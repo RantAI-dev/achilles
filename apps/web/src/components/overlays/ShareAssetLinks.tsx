@@ -1,0 +1,428 @@
+import React, { useMemo, useRef, useState } from 'react';
+import type { ShareLinkResponse } from '../../api/clients/workspace';
+import { formatMutationError } from '../../api/errors';
+import {
+  useCreateShareLink,
+  useRevokeShareLink,
+  useUpdateShareLink,
+} from '../../api/queries/useWorkspaceShareLinks';
+import { useAchilles } from '../../store/AchillesContext';
+import { Button } from '../ui/button';
+import { Select } from '../ui/select';
+import { RowRequestStatus } from './memberRowParts';
+import {
+  isAboveCeiling,
+  shareCeiling,
+  shareRoleLabel,
+  shareRoleOptions,
+  type ShareRole,
+} from './shareRoles';
+
+const DAY_MS = 86_400_000;
+
+const STATUS_LABELS: Record<string, string> = {
+  live: 'Active',
+  expired: 'Expired',
+  revoked: 'Revoked',
+  creator_inactive: 'Creator no longer has access',
+};
+
+function statusLabel(status: string): string {
+  return STATUS_LABELS[status] ?? status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+function audienceLabel(audience: string, orgName: string): string {
+  return audience === 'members_and_guests'
+    ? `People and guests in ${orgName}`
+    : `People in ${orgName}`;
+}
+
+function expiryLabel(expiresAt: string | null | undefined): string {
+  return expiresAt ? `Expires ${expiresAt.slice(0, 10)}` : 'No expiry';
+}
+
+function presetInstant(days: number): string {
+  return new Date(Date.now() + days * DAY_MS).toISOString();
+}
+
+/** The instant a picked date names (at midday, so the day itself is in the future), or why not. */
+function customInstant(
+  date: string
+): { instant: string } | { error: string } {
+  if (!date) return { error: 'Pick a date for the expiry.' };
+  const picked = new Date(`${date}T12:00:00`);
+  const now = Date.now();
+  if (Number.isNaN(picked.getTime()) || picked.getTime() <= now) {
+    return { error: 'Pick a date in the future.' };
+  }
+  if (picked.getTime() > now + 365 * DAY_MS) {
+    return { error: 'Pick a date at most 365 days ahead.' };
+  }
+  return { instant: picked.toISOString() };
+}
+
+function dateOnly(from: Date): string {
+  return from.toISOString().slice(0, 10);
+}
+
+interface LinkRowProps {
+  assetId: string;
+  link: ShareLinkResponse;
+  ceiling: ShareRole;
+  orgName: string;
+  creatorName: string;
+}
+
+/**
+ * One share link. The row owns its requests: a role or expiry change and a revoke run here
+ * alone, and a refusal shows under this row. Controls appear on a live link only — a revoked
+ * link cannot be changed, and an expired one has nothing left to change.
+ */
+const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, creatorName }) => {
+  const updateLink = useUpdateShareLink();
+  const revokeLink = useRevokeShareLink();
+  const [confirmingRevoke, setConfirmingRevoke] = useState(false);
+  const [expiryPick, setExpiryPick] = useState('7');
+  const [customDate, setCustomDate] = useState('');
+  const [dateError, setDateError] = useState<string | null>(null);
+
+  const live = link.status === 'live';
+  const pending = updateLink.isPending || revokeLink.isPending;
+  const error = dateError ?? updateLink.error ?? revokeLink.error;
+
+  const patch = (body: { role?: ShareRole; expiresAt?: string }) => {
+    revokeLink.reset();
+    setDateError(null);
+    updateLink.mutate({ assetId, linkId: link.id, body });
+  };
+
+  const setCustomExpiry = () => {
+    const result = customInstant(customDate);
+    if ('error' in result) {
+      setDateError(result.error);
+      return;
+    }
+    patch({ expiresAt: result.instant });
+  };
+
+  return (
+    <div className="px-3 py-2 space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-foreground">
+          {shareRoleLabel(link.role)}
+        </span>
+        <span className="text-xs text-muted-foreground">{statusLabel(link.status)}</span>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        {audienceLabel(link.audience, orgName)} · {expiryLabel(link.expiresAt)} · Created by{' '}
+        {creatorName}
+      </p>
+      {live && (
+        <div className="flex flex-wrap items-center gap-2">
+          {isAboveCeiling(link.role, ceiling) ? (
+            <span className="text-xs text-muted-foreground">
+              {shareRoleLabel(link.role)}
+            </span>
+          ) : (
+            <Select
+              value={link.role as ShareRole}
+              disabled={pending}
+              onValueChange={(role) => patch({ role })}
+              options={shareRoleOptions(ceiling)}
+              aria-label={`Role for link by ${creatorName}`}
+              className="w-28 shrink-0"
+              size="sm"
+            />
+          )}
+          <Select
+            value={expiryPick}
+            disabled={pending}
+            onValueChange={(value) => {
+              setExpiryPick(value);
+              if (value !== 'custom') patch({ expiresAt: presetInstant(Number(value)) });
+            }}
+            options={[
+              { value: '7', label: '7 days' },
+              { value: '30', label: '30 days' },
+              { value: '90', label: '90 days' },
+              { value: 'custom', label: 'Pick a date' },
+            ]}
+            aria-label={`Expiry for link by ${creatorName}`}
+            className="w-32 shrink-0"
+            size="sm"
+          />
+          {expiryPick === 'custom' && (
+            <>
+              <input
+                type="date"
+                value={customDate}
+                min={dateOnly(new Date())}
+                max={dateOnly(new Date(Date.now() + 365 * DAY_MS))}
+                onChange={(e) => setCustomDate(e.target.value)}
+                aria-label={`Expiry date for link by ${creatorName}`}
+                className="h-8 rounded-md border border-input bg-background px-2 text-xs text-muted-foreground focus:outline-none focus:border-primary"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                onClick={setCustomExpiry}
+                aria-label={`Set expiry for link by ${creatorName}`}
+              >
+                Set expiry
+              </Button>
+            </>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={pending}
+            onClick={() => setConfirmingRevoke(true)}
+            aria-label={`Revoke link by ${creatorName}`}
+          >
+            Revoke
+          </Button>
+        </div>
+      )}
+      {live && confirmingRevoke && (
+        <div className="space-y-1.5">
+          <p className="text-xs text-foreground">
+            Revoke this link? Anyone using it will lose access.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              onClick={() => {
+                updateLink.reset();
+                revokeLink.mutate({ assetId, linkId: link.id });
+              }}
+            >
+              Yes, revoke
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={() => setConfirmingRevoke(false)}
+            >
+              Cancel
+            </Button>
+          </div>
+        </div>
+      )}
+      <RowRequestStatus pending={pending} error={error} />
+    </div>
+  );
+};
+
+interface ShareAssetLinksProps {
+  assetId: string;
+  /** The sharer's fixed access role; what may be given comes from its ceiling. */
+  accessRole: string;
+  links: ShareLinkResponse[];
+  orgName: string;
+}
+
+/**
+ * The file's share links, newest first, and the form that makes a new one. A new link's
+ * address is shown once, here and nowhere else: it lives only in this section's state, so
+ * it leaves memory when the dialog closes (the section unmounts) or another link is made.
+ */
+export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
+  assetId,
+  accessRole,
+  links,
+  orgName,
+}) => {
+  const { users } = useAchilles();
+  const createLink = useCreateShareLink();
+  const ceiling = shareCeiling(accessRole);
+
+  const [role, setRole] = useState<ShareRole>('commenter');
+  const effectiveRole = role === 'editor' && ceiling !== 'editor' ? ceiling : role;
+  const [audience, setAudience] = useState('members');
+  const [expiryPick, setExpiryPick] = useState('none');
+  const [customDate, setCustomDate] = useState('');
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [createdUrl, setCreatedUrl] = useState<string | null>(null);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const linkFieldRef = useRef<HTMLInputElement>(null);
+
+  const namesById = useMemo(() => new Map(users.map((u) => [u.id, u.name])), [users]);
+  const nameOf = (userId: string) => namesById.get(userId) ?? 'Unknown person';
+
+  const create = async () => {
+    if (createLink.isPending) return;
+    createLink.reset();
+    setLocalError(null);
+    let expiresAt: string | null = null;
+    if (expiryPick === 'custom') {
+      const result = customInstant(customDate);
+      if ('error' in result) {
+        setLocalError(result.error);
+        return;
+      }
+      expiresAt = result.instant;
+    } else if (expiryPick !== 'none') {
+      expiresAt = presetInstant(Number(expiryPick));
+    }
+    try {
+      const created = await createLink.mutateAsync({
+        assetId,
+        body: { role: effectiveRole, audience, expiresAt },
+      });
+      setCreatedUrl(`${window.location.origin}${created.url}`);
+      setCopyStatus(null);
+      // The answer is the only place the address appears; drop the mutation's copy of it.
+      createLink.reset();
+    } catch {
+      // The refusal shows under the form; what was picked stays picked.
+    }
+  };
+
+  const copyCreated = async () => {
+    if (!createdUrl) return;
+    try {
+      if (!navigator.clipboard) throw new Error('Clipboard unavailable');
+      await navigator.clipboard.writeText(createdUrl);
+      setCopyStatus('Link copied.');
+    } catch {
+      linkFieldRef.current?.select();
+      setCopyStatus('Copy the link by hand.');
+    }
+  };
+
+  const shownError =
+    localError ?? (createLink.error ? formatMutationError(createLink.error) : null);
+
+  return (
+    <section aria-label="Share links" className="space-y-2">
+      <span className="text-xs font-medium text-foreground block">Share links</span>
+      {links.length === 0 ? (
+        <p className="rounded-lg border border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+          No share links yet.
+        </p>
+      ) : (
+        <div className="rounded-lg border border-border divide-y divide-border">
+          {links.map((link) => (
+            <LinkRow
+              key={link.id}
+              assetId={assetId}
+              link={link}
+              ceiling={ceiling}
+              orgName={orgName}
+              creatorName={nameOf(link.createdBy)}
+            />
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-2 pt-1">
+        <span className="text-xs font-medium text-foreground block">Create a link</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={effectiveRole}
+            disabled={createLink.isPending}
+            onValueChange={setRole}
+            options={shareRoleOptions(ceiling)}
+            aria-label="Role for new link"
+            className="w-32 shrink-0"
+          />
+          <Select
+            value={audience}
+            disabled={createLink.isPending}
+            onValueChange={setAudience}
+            options={[
+              { value: 'members', label: audienceLabel('members', orgName) },
+              {
+                value: 'members_and_guests',
+                label: audienceLabel('members_and_guests', orgName),
+              },
+            ]}
+            aria-label="Who can open a new link"
+            className="min-w-44 shrink-0"
+          />
+          <Select
+            value={expiryPick}
+            disabled={createLink.isPending}
+            onValueChange={setExpiryPick}
+            options={[
+              { value: 'none', label: 'No expiry' },
+              { value: '7', label: '7 days' },
+              { value: '30', label: '30 days' },
+              { value: '90', label: '90 days' },
+              { value: 'custom', label: 'Pick a date' },
+            ]}
+            aria-label="Expiry for new link"
+            className="w-36 shrink-0"
+          />
+          {expiryPick === 'custom' && (
+            <input
+              type="date"
+              value={customDate}
+              min={dateOnly(new Date())}
+              max={dateOnly(new Date(Date.now() + 365 * DAY_MS))}
+              onChange={(e) => setCustomDate(e.target.value)}
+              aria-label="Expiry date for new link"
+              className="h-9 rounded-md border border-input bg-background px-2 text-sm text-muted-foreground focus:outline-none focus:border-primary"
+            />
+          )}
+          <Button
+            type="button"
+            size="md"
+            disabled={createLink.isPending}
+            onClick={() => void create()}
+          >
+            Create link
+          </Button>
+        </div>
+        {createLink.isPending && (
+          <p role="status" className="text-[11px] text-muted-foreground">
+            Saving…
+          </p>
+        )}
+        {shownError && (
+          <p role="alert" className="text-xs text-destructive font-medium">
+            {shownError}
+          </p>
+        )}
+      </div>
+
+      {createdUrl && (
+        <div className="rounded-lg border border-border bg-muted/25 px-3 py-2.5 space-y-2">
+          <label htmlFor="share-new-link" className="text-xs font-medium text-foreground block">
+            Your new link
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              id="share-new-link"
+              ref={linkFieldRef}
+              type="text"
+              readOnly
+              value={createdUrl}
+              aria-label="Your new link"
+              className="flex-1 min-w-0 h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:border-primary"
+            />
+            <Button type="button" variant="outline" size="md" onClick={() => void copyCreated()}>
+              Copy
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            Copy this link now. It can&apos;t be shown again.
+          </p>
+          {copyStatus && (
+            <p role="status" className="text-[11px] text-foreground">
+              {copyStatus}
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
+};

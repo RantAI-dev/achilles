@@ -1,9 +1,5 @@
 import type { WorkspaceAssetType } from '../../../types/achilles';
 
-// Sharing moves to the API in a later task, so no list row, card, menu or opened file offers Share
-// yet. This is the one switch: set it to true to bring Share back where the file's rights allow it.
-export const SHARE_OPENED_FILE = false;
-
 /** The type filter of the Drive toolbar: every editor kind, plain files, or no filter. */
 export type DriveTypeFilter = 'all' | WorkspaceAssetType | 'file';
 

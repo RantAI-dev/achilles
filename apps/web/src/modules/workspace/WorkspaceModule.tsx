@@ -14,6 +14,7 @@ import {
 } from '../../api/queries/useWorkspaceAssets';
 import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAssets';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
+import { ShareAssetDialog } from '../../components/overlays/ShareAssetDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { Button } from '../../components/ui/button';
 import { BaseView } from './views/BaseView';
@@ -28,7 +29,6 @@ import { DriveToolbar } from './drive/DriveToolbar';
 import { HiddenKindCard } from './drive/HiddenKindCard';
 import { placeLabel } from './drive/driveCells';
 import {
-  SHARE_OPENED_FILE,
   SORT_DEFAULT_DIR,
   type AssetActionTarget,
   type DriveAssetActions,
@@ -40,6 +40,10 @@ import {
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useEditorAsset } from './drive/useEditorAsset';
+import {
+  clearWorkspaceAssetRequest,
+  useWorkspaceAssetRequest,
+} from './drive/workspaceNav';
 import { useAssetProjectLinks } from './drive/projectLinks';
 
 /** The titles the New menu creates each kind with, as the Drive has always named them. */
@@ -68,7 +72,6 @@ export const WorkspaceModule: React.FC = () => {
     setDriveSection,
     selectedSpaceId,
     setSelectedSpaceId,
-    setShareModalAssetId,
     openBaseTemplateModal,
     toggleStarAsset,
     showToast,
@@ -81,12 +84,21 @@ export const WorkspaceModule: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<DriveTypeFilter>('all');
   const [sortKey, setSortKey] = useState<DriveSortKey>('updatedAt');
   const [sortDir, setSortDir] = useState<DriveSortDir>('desc');
+  const [sharingAssetId, setSharingAssetId] = useState<string | null>(null);
   const [movingAsset, setMovingAsset] = useState<AssetActionTarget | null>(null);
   const [linkingAsset, setLinkingAsset] = useState<LinkAssetTarget | null>(null);
   const [renamingAsset, setRenamingAsset] = useState<{ id: string; title: string } | null>(null);
   const [spaceSettingsOpen, setSpaceSettingsOpen] = useState(false);
   // The dialog belongs to one Space; another one, or none, does not open with it.
   useEffect(() => setSpaceSettingsOpen(false), [selectedSpaceId]);
+
+  // A notification asked for one file: open it here, as the Drive does, then drop the ask.
+  const requestedAssetId = useWorkspaceAssetRequest();
+  useEffect(() => {
+    if (!requestedAssetId) return;
+    if (requestedAssetId !== activeAssetId) setActiveAssetId(requestedAssetId);
+    clearWorkspaceAssetRequest();
+  }, [requestedAssetId, activeAssetId]);
 
   // The search box reaches the server 250 ms after the reader stops typing; trimmed, and an
   // empty box sends no q at all.
@@ -219,7 +231,7 @@ export const WorkspaceModule: React.FC = () => {
   const assetActions: DriveAssetActions = {
     open: setActiveAssetId,
     toggleStar: (asset) => toggleServerStar(asset.id, asset.isStarred),
-    share: setShareModalAssetId,
+    share: setSharingAssetId,
     linkToProject: setLinkingAsset,
     moveToSpace: setMovingAsset,
     rename: setRenamingAsset,
@@ -229,6 +241,17 @@ export const WorkspaceModule: React.FC = () => {
         .catch((err) => failToast('Could not duplicate file', err));
     },
   };
+
+  // Share opens for one asset id, from the list, a card, a menu, or an open file's header.
+  const shareDialog = (
+    <ShareAssetDialog
+      assetId={sharingAssetId}
+      open={Boolean(sharingAssetId)}
+      onOpenChange={(open) => {
+        if (!open) setSharingAssetId(null);
+      }}
+    />
+  );
 
   const handleSortKeyChange = (key: DriveSortKey) => {
     setSortKey(key);
@@ -288,7 +311,7 @@ export const WorkspaceModule: React.FC = () => {
       opened.remote
         ? toggleServerStar(activeAsset.id, Boolean(activeAsset.starred))
         : toggleStarAsset(activeAsset.id);
-    const canShareActiveAsset = SHARE_OPENED_FILE && rights.canShare;
+    const canShareActiveAsset = opened.remote && rights.canShare;
 
     const activeAssetProjects = showProjects
       ? projectIdsFor(activeAsset.id)
@@ -336,6 +359,7 @@ export const WorkspaceModule: React.FC = () => {
             onMoveClose={() => setMovingAsset(null)}
             onLinkClose={() => setLinkingAsset(null)}
           />
+          {shareDialog}
         </div>
       );
     }
@@ -349,8 +373,10 @@ export const WorkspaceModule: React.FC = () => {
             asset={activeAsset}
             canEdit={rights.canEdit}
             canShare={canShareActiveAsset}
+            onShare={() => setSharingAssetId(activeAsset.id)}
             onToggleStar={toggleOpenedStar}
           />
+          {shareDialog}
         </div>
       );
     }
@@ -369,6 +395,7 @@ export const WorkspaceModule: React.FC = () => {
           onMoveClose={() => setMovingAsset(null)}
           onLinkClose={() => setLinkingAsset(null)}
         />
+        {shareDialog}
       </div>
     );
   }
@@ -525,6 +552,8 @@ export const WorkspaceModule: React.FC = () => {
         open={spaceSettingsOpen}
         onOpenChange={setSpaceSettingsOpen}
       />
+
+      {shareDialog}
     </div>
   );
 };

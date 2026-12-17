@@ -84,10 +84,11 @@ export const BaseView: React.FC<{
   asset: WorkspaceAsset;
   canEdit: boolean;
   canShare: boolean;
+  /** Opens the share dialog for this Base; the Workspace module owns that state. */
+  onShare?: () => void;
   onToggleStar: () => void;
-}> = ({ asset, canEdit, canShare, onToggleStar }) => {
+}> = ({ asset, canEdit, canShare, onShare, onToggleStar }) => {
   const {
-    setShareModalAssetId,
     baseRecords,
     baseAccounts,
     baseMilestones,
@@ -486,7 +487,7 @@ export const BaseView: React.FC<{
             <Button
               variant="default"
               size="md"
-              onClick={() => setShareModalAssetId(asset.id)}
+              onClick={() => onShare?.()}
             >
               <Share2 className="h-4 w-4" />
               <span className="hidden sm:inline">Share</span>

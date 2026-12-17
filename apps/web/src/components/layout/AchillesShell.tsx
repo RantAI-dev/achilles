@@ -12,7 +12,6 @@ import { BaseTemplateModal } from '../overlays/BaseTemplateModal';
 import { CommandPalette } from '../overlays/CommandPalette';
 import { ProfileCardHost } from '../profile/ProfileCardHost';
 import { CopilotDrawer } from '../overlays/CopilotDrawer';
-import { GuestShareModal } from '../overlays/GuestShareModal';
 import { ProjectDialog } from '../overlays/ProjectDialog';
 import { WatermarkOverlay } from '../overlays/WatermarkOverlay';
 import { AppRail } from './AppRail';
@@ -232,7 +231,6 @@ export const AchillesShell: React.FC = () => {
             <CallStageHostContext.Provider value={callStageHost}>
               <CallLayer />
             </CallStageHostContext.Provider>
-            {canWorkspace && <GuestShareModal />}
             {canWorkspace && <BaseTemplateModal />}
             {canTasks && <ProjectDialog />}
             {canAgents && <AgentDialog />}

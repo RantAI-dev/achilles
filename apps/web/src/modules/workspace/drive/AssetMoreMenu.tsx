@@ -7,11 +7,12 @@ import {
   FolderKanban,
   MoreHorizontal,
   Pencil,
+  Share2,
   Star,
 } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { AssetResponse } from '../../../api/clients/workspace';
-import { SHARE_OPENED_FILE, type DriveAssetActions } from './driveTypes';
+import type { DriveAssetActions } from './driveTypes';
 
 interface AssetMoreMenuProps {
   asset: AssetResponse;
@@ -26,8 +27,7 @@ const itemClass =
 
 /**
  * The "More actions" menu on a list row or a grid card. What it offers is what the server's
- * `access` allows for this viewer; Share stays out under `SHARE_OPENED_FILE` until sharing
- * moves to the API.
+ * `access` allows for this viewer, Share included.
  */
 export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
   asset: a,
@@ -83,9 +83,9 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
                 <span>Link to Project...</span>
               </Menu.Item>
             )}
-            {/* Share returns under SHARE_OPENED_FILE; see driveTypes. */}
-            {SHARE_OPENED_FILE && a.access.canShare && (
+            {a.access.canShare && (
               <Menu.Item onClick={() => actions.share(a.id)} className={itemClass}>
+                <Share2 className="h-4 w-4 text-muted-foreground" />
                 <span>Share</span>
               </Menu.Item>
             )}
