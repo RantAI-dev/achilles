@@ -71,7 +71,7 @@ export function isNewOrRaised(previous: GrantRole | undefined, role: GrantRole):
 function isActivePerson(store: DemoStore, orgId: string, userId: string): boolean {
   const membership = store.findMembership(orgId, userId);
   const user = store.users.get(userId);
-  return membership !== undefined && user !== undefined && computeMembershipStatus(user, membership) !== 'deactivated';
+  return membership !== undefined && user !== undefined && computeMembershipStatus(user, membership) === 'active';
 }
 
 /**
