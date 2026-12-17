@@ -110,7 +110,7 @@ export function handleListAssets(ctx: RequestContext): Response {
 
   // The Space pointer is judged before the view's rules: a My Drive list never names one.
   if (view === 'my_drive' && spaceId !== undefined) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'My Drive has no Space.')]);
-  if (view === 'space' && spaceId === undefined) return invalid(ctx.requestId, [fieldError('/spaceId', 'required', 'A Space view names a spaceId.')]);
+  if (view === 'space' && spaceId === undefined) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'A Space view names a spaceId.')]);
   if (spaceId !== undefined && !viewedSpace(ctx, caller, spaceId)) return errorResponse('not_found', ctx.requestId);
 
   const rows: KeyedRow<AssetResponse>[] = [];
@@ -145,7 +145,7 @@ export async function handleCreateAsset(ctx: RequestContext): Promise<Response> 
     errors.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID.'));
   }
   const title = typeof obj.title === 'string' ? obj.title : '';
-  const titleProblem = obj.title === undefined || obj.title === null ? fieldError('/title', 'required', 'title is required.') : titleError(title);
+  const titleProblem = titleError(title);
   if (titleProblem) errors.push(titleProblem);
   if (errors.length > 0) return invalid(ctx.requestId, errors);
 
@@ -245,7 +245,7 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
   const shape = collectUnknownFields(obj, MOVE_KEYS);
   if (!('spaceId' in obj) || obj.spaceId === undefined) {
-    shape.push(fieldError('/spaceId', 'required', 'spaceId is required; use null for My Drive.'));
+    shape.push(fieldError('/spaceId', 'invalid', 'spaceId is required; use null for My Drive.'));
   } else if (obj.spaceId !== null && (typeof obj.spaceId !== 'string' || parseUuid(obj.spaceId) === null)) {
     shape.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID or null.'));
   }
