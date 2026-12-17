@@ -62,6 +62,14 @@ while IFS= read -r line; do
   esac
 done <<< "$guard_out"
 
+# One policy for "cannot decide": a guard that could not read the change (exit 2) stops the lane
+# with exit 2 too, whatever reasons were already found. The workflow fails that check, label or not.
+if [ "$guard_err" -eq 2 ]; then
+  detail="$(printf '%s\n' "$guard_out" | awk 'NF { line = $0 } END { print line }')"
+  echo "lane: guard-diff could not read the change${detail:+: $detail}" >&2
+  exit 2
+fi
+
 if [ "$guard_err" -ne 0 ]; then
   if [ "$guard_err" -eq 1 ] && grep -Eq '^guard: [1-9][0-9]* block,' <<<"$guard_out"; then
     : # normal BLOCK findings are already in reasons

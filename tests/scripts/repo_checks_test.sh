@@ -23,6 +23,7 @@ named() { # named <text> <needle>: 1 when the text contains the needle
 
 # ---- Part 1: check_migrations against a temporary git fixture ----
 sed -n '/^check_migrations()/,/^}/p' "$root/scripts/check.sh" >"$work/check_migrations.sh"
+sed -n '/^check_rules()/,/^}/p' "$root/scripts/check.sh" >"$work/check_rules.sh"
 
 mig_rc=0; mig_out=""
 run_migrations() { # run_migrations <fixture> <BASE_REF>
@@ -272,7 +273,7 @@ check "no merge base is explained" 1 "$(named "$mig_out" "cannot find a merge ba
 # ---- Part 2: run_repo_checks + report_repo_checks with stubs ----
 sed -n '/^run_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/run_repo_checks.sh"
 sed -n '/^report_repo_checks()/,/^}/p' "$root/scripts/check.sh" >"$work/report_repo_checks.sh"
-cat "$work/check_migrations.sh" "$work/run_repo_checks.sh" "$work/report_repo_checks.sh" >"$work/repo_fns.sh"
+cat "$work/check_migrations.sh" "$work/check_rules.sh" "$work/run_repo_checks.sh" "$work/report_repo_checks.sh" >"$work/repo_fns.sh"
 
 mapfile -t script_list < <(grep -oE 'tests/scripts/[a-z_]*\.sh' "$work/run_repo_checks.sh" | sort -u)
 check "the script tests named by run_repo_checks were derived" 1 "$([ "${#script_list[@]}" -gt 0 ] && echo 1 || echo 0)"
@@ -290,6 +291,8 @@ make_fixture() { # make_fixture <dir>: a git repo whose every repo step passes
   done
   printf 'dummy_metric\techo 0\n' >"$fix/.agents/ratchet.tsv"
   printf 'E0001\texample message\n' >"$fix/.agents/error-codes.tsv"
+  printf '^docs/secret\\.md$\n' >"$fix/.agents/risky-paths"
+  printf '^tests/contract/\n' >"$fix/.agents/protected-paths"
   printf -- '-- one\n' >"$fix/migrations/1_a.sql"
   git -C "$fix" add -A
   git -C "$fix" commit -q -m fixture
@@ -311,12 +314,12 @@ any_failure() { if grep -qE '^FAILURES: .' <<<"$repo_out"; then echo 1; else ech
 fix="$work/p2-ok"; copy_fixture "$fix"
 run_repo "$fix" changed
 check "all stubs present: no step failed" 0 "$(any_failure)"
-check "all stubs present: steps ran in order" "size errors hooks scripts ratchet migrations target" "$repo_ran"
+check "all stubs present: steps ran in order" "size errors hooks scripts rules ratchet migrations target" "$repo_ran"
 
 run_repo "$fix" staged
 check "staged mode: no step failed" 0 "$(any_failure)"
 # Only ratchet and migrations are skipped; every other step still runs.
-check "staged mode: every step but ratchet and migrations runs" "size errors hooks scripts target" "$repo_ran"
+check "staged mode: every step but ratchet and migrations runs" "size errors hooks scripts rules target" "$repo_ran"
 
 stub_paths=(scripts/file-size.sh scripts/error-codes.sh scripts/ratchet.sh tests/hooks/commit_msg_test.sh "${script_list[@]}")
 all_paths=("${stub_paths[@]}" .agents/error-codes.tsv .agents/ratchet.tsv)
@@ -342,6 +345,18 @@ check "a migration clash: a step failed" 1 "$(any_failure)"
 check "a migration clash: the migrations step failed" 1 "$(named "$(grep '^FAILURES:' <<<"$repo_out")" "migrations")"
 check "a migration clash names the first file" 1 "$(named "$repo_out" "1_a.sql")"
 check "a migration clash names the second file" 1 "$(named "$repo_out" "1_b.sql")"
+
+fix="$work/p2-badrisky"; copy_fixture "$fix"
+printf '[unclosed\n' >>"$fix/.agents/risky-paths"
+run_repo "$fix" changed
+check "an invalid risky-paths pattern: a step failed" 1 "$(any_failure)"
+check "an invalid risky-paths pattern names the file" 1 "$(named "$repo_out" ".agents/risky-paths")"
+
+fix="$work/p2-badprotected"; copy_fixture "$fix"
+printf '[unclosed\n' >>"$fix/.agents/protected-paths"
+run_repo "$fix" changed
+check "an invalid protected-paths pattern: a step failed" 1 "$(any_failure)"
+check "an invalid protected-paths pattern names the file" 1 "$(named "$repo_out" ".agents/protected-paths")"
 
 make_barrier_fixture() { # make_barrier_fixture <fixture> <marker count>
   local fix="$1" want="$2" p

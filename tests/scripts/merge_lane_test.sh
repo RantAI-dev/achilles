@@ -65,12 +65,13 @@ lane_run() {
   (cd "$dir" && bash "$copy/scripts/merge-lane.sh" main 2>&1)
 }
 
-# judge <name> <auto|owner> <exit code> <output>: counts one case.
+# judge <name> <auto|owner|error> <exit code> <output>: counts one case.
 judge() {
   local name="$1" want="$2" rc="$3" out="$4" ok=0 line
   case "$want" in
     auto)  [ "$rc" = 0 ] && ok=1 ;;
     owner) [ "$rc" = 10 ] && ok=1 ;;
+    error) [ "$rc" = 2 ] && ok=1 ;;
   esac
   if [ "$ok" = 1 ]; then
     passed=$((passed + 1))
@@ -105,17 +106,29 @@ else
   failures=$((failures + 1)); echo "FAIL [a pull request behind main] the change could not be made"
 fi
 
-# A base whose protected-paths has a line that is not a regex: the guard cannot read the change, so
-# the lane asks for the owner instead of reading the change as harmless.
+# A base whose protected-paths has a line that is not a regex: the guard cannot read the change
+# (exit 2), and the lane stops with exit 2 too instead of reading the change as harmless.
 dir="$tmp/badrule"
 if { [ -d "$tmp/template" ] || template; } && cp -a "$tmp/template" "$dir" && cd "$dir" && guard_repo \
     && (printf '[unclosed\n' >> .agents/protected-paths && git add -A \
     && git commit -qm "test main" && git switch -q -c pr && printf '# Notes\nMore.\n' >> docs/notes.md \
     && git add -A && git commit -qm "test pr"); then
   out="$(lane_run "$dir")"; rc=$?
-  judge "a bad line in the base's protected-paths is owner, not auto" owner "$rc" "$out"
+  judge "a bad line in the base's protected-paths is an error, not auto" error "$rc" "$out"
 else
   failures=$((failures + 1)); echo "FAIL [a bad line in the base's protected-paths] the change could not be made"
+fi
+
+# A base whose risky-paths has a line that is not a regex: the lane itself cannot decide (exit 2).
+dir="$tmp/badrisky"
+if { [ -d "$tmp/template" ] || template; } && cp -a "$tmp/template" "$dir" && cd "$dir" && guard_repo \
+    && (printf '[unclosed\n' >> .agents/risky-paths && git add -A \
+    && git commit -qm "test main" && git switch -q -c pr && printf '# Notes\nMore.\n' >> docs/notes.md \
+    && git add -A && git commit -qm "test pr"); then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "a bad line in the base's risky-paths is an error, not auto" error "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [a bad line in the base's risky-paths] the change could not be made"
 fi
 
 # A base whose risky-paths ends without a newline: the last pattern is still a pattern.
