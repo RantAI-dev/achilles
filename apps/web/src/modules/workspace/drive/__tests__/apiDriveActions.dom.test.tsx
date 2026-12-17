@@ -103,18 +103,38 @@ describe('Drive row actions on the API hooks', () => {
     expect(screen.getByLabelText('New name')).toBeTruthy();
   });
 
-  it('duplicate asks the server and shows its refusal as a toast', async () => {
+  it('duplicate asks the server, and the copy joins the list', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
     await listRows();
     await openRowMenu();
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
-    // The demo door holds no copy hook yet, so the server answers conflict; the toast says so.
-    expect(await screen.findByText(/cannot be copied/)).toBeTruthy();
+
+    expect(await screen.findByText('Copy of Personal Q1 Leadership Scratchpad')).toBeTruthy();
     await waitForRequest(
       recorded,
-      (r) => r.method === 'POST' && r.path.includes('/duplicate')
+      (r) => r.method === 'POST' && r.path.includes(`${PERSONAL_SCRATCHPAD_ID}/duplicate`)
     );
+  });
+
+  it('a refused duplicate shows the server error as a toast, and no copy', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path.includes('/duplicate')) {
+        throw new ApiError({
+          status: 409,
+          code: 'conflict',
+          message: 'This type of file cannot be copied yet.',
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await listRows();
+    await openRowMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Duplicate' }));
+
+    expect(await screen.findByText(/cannot be copied/)).toBeTruthy();
+    expect((await listRows()).length).toBe(1);
   });
 
   it('moves a file to a Space from its menu, and the Space list gains it', async () => {
