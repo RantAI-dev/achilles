@@ -40,8 +40,6 @@ struct Applied {
 
 /// What the blocking gate decided about one update, before it is applied or refused.
 enum Gate {
-    /// The bytes decode as an empty update: acknowledge and store nothing.
-    Empty,
     /// The wire decoder or the handler check refused the bytes, the bytes do not decode for yrs,
     /// they leave a clock gap, or they write another user's client id. Nothing was applied, so
     /// the room is not rebuilt. The reason is logged, never sent.
@@ -117,10 +115,6 @@ impl Room {
         self.live = Some(live);
         self.sizes = sizes;
         let (applied, fresh_clients) = match gate {
-            Gate::Empty => {
-                self.ack(conn);
-                return Flow::Continue;
-            }
             Gate::Invalid(reason) => {
                 tracing::warn!(asset_id = %self.asset_id, reason, "update refused before its apply");
                 self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
@@ -194,7 +188,7 @@ impl Room {
 /// wire decoder reads the bytes first, so a shape yrs would walk recursively (a deeply nested
 /// `Any`) or read differently (info bit 4) never reaches yrs; the handler then checks the
 /// decoded update against the document before anything is applied. Nothing is applied unless
-/// the update passes: an empty, undecodable, gapped, foreign or oversized update leaves the
+/// the update passes: an undecodable, gapped, foreign or oversized update leaves the
 /// document untouched.
 fn gate(
     live: &mut Live,
@@ -213,9 +207,6 @@ fn gate(
         Ok(update) => update,
         Err(error) => return Gate::Invalid(error.to_string()),
     };
-    if update.is_empty() {
-        return Gate::Empty;
-    }
     let known = live.doc.transact().state_vector();
     let inserted = update.insertions(true);
     if !predecessors(&known, &inserted) {

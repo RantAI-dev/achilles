@@ -134,15 +134,17 @@ async fn the_empty_update_is_acked_even_with_a_stale_generation() {
     assert_eq!(h.store.append_attempts(), 0);
 }
 
-/// Fix 2: an update whose bytes are not the canonical empty encoding but which decodes as empty
-/// is still acknowledged and stores nothing.
+/// An update that names a client but carries no block and no delete changes nothing: it is
+/// acknowledged and stored nowhere. The empty update in a padded form is not canonical: refused.
 #[tokio::test(start_paused = true)]
-async fn a_decoded_empty_update_is_acked_and_stores_nothing() {
+async fn an_update_without_content_is_acked_and_a_padded_empty_one_is_refused() {
     let h = Harness::new();
     let editor = h.member(DocRole::Editor, "Ada");
     let mut client = joined(&h, &editor).await;
-    // Zero clients and zero deletes, with the zero client count in long varuint form.
-    client.update(GENERATION, vec![0x80, 0x00, 0x00]);
+    client.update(GENERATION, vec![1, 0, 5, 0, 0]);
     assert_eq!(client.expect_ack().await, 0);
+    assert_eq!(h.store.append_attempts(), 0);
+    client.update(GENERATION, vec![0x80, 0x00, 0x00]);
+    client.expect_close(4400).await;
     assert_eq!(h.store.append_attempts(), 0);
 }
