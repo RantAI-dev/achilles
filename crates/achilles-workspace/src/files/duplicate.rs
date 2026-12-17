@@ -18,6 +18,8 @@ use crate::storage::{apply_ref_delta, lock_org_storage};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DriveDuplicateHook;
 
+type SourceVersionRow = (Uuid, Option<Uuid>, bool, i64, Option<i64>);
+
 fn hook_error(message: impl Into<String>) -> StorageHookError {
     StorageHookError {
         hook: "drive_duplicate",
@@ -61,7 +63,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
                 .await
                 .map_err(|err| hook_error(err.to_string()))?;
 
-            let source: Option<(Uuid, Option<Uuid>, bool, i64, Option<i64>)> = sqlx::query_as(
+            let source: Option<SourceVersionRow> = sqlx::query_as(
                 "SELECT v.blob_id, v.thumbnail_blob_id, v.is_pinned, b.size, tb.size \
                      FROM workspace_assets a \
                      JOIN workspace_file_versions v \

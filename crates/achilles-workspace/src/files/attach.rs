@@ -47,7 +47,7 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let copy = create_asset(
-            &mut *tx,
+            &mut tx,
             &ctx,
             NewAsset {
                 kind: AssetKind::File,
@@ -58,7 +58,7 @@ impl WorkspaceService {
         )
         .await?;
 
-        let storage = lock_org_storage(&mut *tx, caller.org_id).await?;
+        let storage = lock_org_storage(&mut tx, caller.org_id).await?;
 
         // Another org's blob and another person's blob read exactly like an unknown id.
         let uploaded_by: Option<Option<Uuid>> =
@@ -92,9 +92,9 @@ impl WorkspaceService {
             ));
         }
 
-        let consumed = take_reservation(&mut *tx, caller.org_id, blob_id).await?;
+        let consumed = take_reservation(&mut tx, caller.org_id, blob_id).await?;
 
-        let ready = lock_ready_blob(&mut *tx, caller.org_id, blob_id)
+        let ready = lock_ready_blob(&mut tx, caller.org_id, blob_id)
             .await
             .map_err(from_blob_error)?;
 
@@ -102,7 +102,7 @@ impl WorkspaceService {
             // No reservation was consumed (a plain /v1/blobs upload, or an expired one):
             // the blob counts now, so the full org quota decides under the org lock.
             let used = used_bytes(
-                &mut *tx,
+                &mut tx,
                 caller.org_id,
                 &storage,
                 self.hooks.quota_contributors(),
@@ -114,7 +114,7 @@ impl WorkspaceService {
             }
         }
 
-        apply_ref_delta(&mut *tx, caller.org_id, blob_id, ready.size_bytes, 1, 0).await?;
+        apply_ref_delta(&mut tx, caller.org_id, blob_id, ready.size_bytes, 1, 0).await?;
 
         let version_id = Uuid::now_v7();
         sqlx::query(
@@ -140,7 +140,7 @@ impl WorkspaceService {
         .await?;
         caller
             .audit(
-                &mut *tx,
+                &mut tx,
                 "workspace.file_version_created",
                 "asset",
                 copy.id,
@@ -155,7 +155,7 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, copy.id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let view = load_view(&mut *tx, &ctx, &row).await?;
+        let view = load_view(&mut tx, &ctx, &row).await?;
         tx.commit().await?;
         Ok(view)
     }

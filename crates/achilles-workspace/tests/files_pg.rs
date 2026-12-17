@@ -435,7 +435,7 @@ async fn thumbnail_commit_compensates_when_the_asset_changes() {
     assert_eq!(ledger(&pool, org).await, (200, 0, 30));
 
     // The asset changes between the upload and the commit: it goes to Trash.
-    sqlx::query("UPDATE workspace_assets SET trashed_at = now() WHERE org_id = $1 AND id = $2")
+    sqlx::query("UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' WHERE org_id = $1 AND id = $2")
         .bind(org)
         .bind(asset_id)
         .execute(&pool)
