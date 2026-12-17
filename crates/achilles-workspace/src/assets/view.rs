@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_perm::{ObjectType, Relation};
-use sqlx::PgConnection;
+use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
 use crate::assets::AssetRow;
@@ -29,11 +29,54 @@ pub struct AccessContext {
 
 impl AccessContext {
     /// Loads the context with three `list_objects_shallow` calls on `space` (viewer,
-    /// editor, manager) plus `principals`, once per request.
+    /// editor, manager) plus `principals`, once per request. The listings run through the
+    /// permission service on its own pool connections; the private-Space read runs on `conn`.
     pub async fn load(
         conn: &mut PgConnection,
         ctx: &WorkspaceContext<'_>,
     ) -> Result<AccessContext, WorkspaceError> {
+        let (viewer_space_ids, editor_space_ids, manager_space_ids, principals) =
+            Self::perm_listings(ctx).await?;
+        let private_space_ids =
+            Self::private_space_ids(&mut *conn, ctx.caller.org_id, &viewer_space_ids).await?;
+        Ok(Self::assemble(
+            ctx,
+            viewer_space_ids,
+            editor_space_ids,
+            manager_space_ids,
+            private_space_ids,
+            principals,
+        ))
+    }
+
+    /// Loads the context without the caller holding any pool connection while the permission
+    /// service is asked: the listings need no connection, and the private-Space read takes
+    /// one from `pool` only after them. Callers that are about to lock a row on their
+    /// transaction connection load the context this way, before opening that transaction, so
+    /// the locked section never waits for a second pool connection.
+    pub(crate) async fn load_from_pool(
+        pool: &PgPool,
+        ctx: &WorkspaceContext<'_>,
+    ) -> Result<AccessContext, WorkspaceError> {
+        let (viewer_space_ids, editor_space_ids, manager_space_ids, principals) =
+            Self::perm_listings(ctx).await?;
+        let private_space_ids =
+            Self::private_space_ids(pool, ctx.caller.org_id, &viewer_space_ids).await?;
+        Ok(Self::assemble(
+            ctx,
+            viewer_space_ids,
+            editor_space_ids,
+            manager_space_ids,
+            private_space_ids,
+            principals,
+        ))
+    }
+
+    /// The three Space listings and the caller's principals, all through the permission
+    /// service and therefore on pool connections the caller does not hold.
+    async fn perm_listings(
+        ctx: &WorkspaceContext<'_>,
+    ) -> Result<(HashSet<Uuid>, HashSet<Uuid>, HashSet<Uuid>, Principals), WorkspaceError> {
         let caller = ctx.caller;
         let org = caller.org()?;
         let subject = caller.subject()?;
@@ -59,30 +102,56 @@ impl AccessContext {
             .await?
             .into_iter()
             .collect();
-        let principals = principals(conn, ctx).await?;
-        let private_space_ids: HashSet<Uuid> = if viewer_space_ids.is_empty() {
-            HashSet::new()
-        } else {
-            let viewable: Vec<Uuid> = viewer_space_ids.iter().copied().collect();
-            let ids: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM workspace_spaces \
-                 WHERE org_id = $1 AND visibility = 'private' AND id = ANY($2)",
-            )
-            .bind(caller.org_id)
-            .bind(&viewable)
-            .fetch_all(&mut *conn)
-            .await?;
-            ids.into_iter().collect()
-        };
-        Ok(AccessContext {
-            caller_user_id: caller.user_id,
-            caller_is_guest: caller.is_guest(),
+        let principals = principals(ctx).await?;
+        Ok((
+            viewer_space_ids,
+            editor_space_ids,
+            manager_space_ids,
+            principals,
+        ))
+    }
+
+    /// Which of the caller's viewable Spaces are private, read on `executor`.
+    async fn private_space_ids<'e, E>(
+        executor: E,
+        org_id: Uuid,
+        viewer_space_ids: &HashSet<Uuid>,
+    ) -> Result<HashSet<Uuid>, WorkspaceError>
+    where
+        E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+    {
+        if viewer_space_ids.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let viewable: Vec<Uuid> = viewer_space_ids.iter().copied().collect();
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM workspace_spaces \
+             WHERE org_id = $1 AND visibility = 'private' AND id = ANY($2)",
+        )
+        .bind(org_id)
+        .bind(&viewable)
+        .fetch_all(executor)
+        .await?;
+        Ok(ids.into_iter().collect())
+    }
+
+    fn assemble(
+        ctx: &WorkspaceContext<'_>,
+        viewer_space_ids: HashSet<Uuid>,
+        editor_space_ids: HashSet<Uuid>,
+        manager_space_ids: HashSet<Uuid>,
+        private_space_ids: HashSet<Uuid>,
+        principals: Principals,
+    ) -> AccessContext {
+        AccessContext {
+            caller_user_id: ctx.caller.user_id,
+            caller_is_guest: ctx.caller.is_guest(),
             viewer_space_ids,
             editor_space_ids,
             manager_space_ids,
             private_space_ids,
             principals,
-        })
+        }
     }
 }
 
@@ -329,9 +398,22 @@ pub(crate) async fn load_view(
     row: &AssetRow,
 ) -> Result<AssetView, WorkspaceError> {
     let access = AccessContext::load(conn, ctx).await?;
+    load_view_with_access(conn, ctx, &access, row).await
+}
+
+/// Builds one asset's view from an access context loaded before the transaction, using only
+/// `conn` from here on: the grant role, the star and the current file version. Callers that
+/// lock the org row inside their transaction use this form, so nothing after the lock asks
+/// the permission service for a second pool connection.
+pub(crate) async fn load_view_with_access(
+    conn: &mut PgConnection,
+    ctx: &WorkspaceContext<'_>,
+    access: &AccessContext,
+    row: &AssetRow,
+) -> Result<AssetView, WorkspaceError> {
     let grant_role = grant_role_for(conn, ctx.caller.org_id, row.id, &access.principals).await?;
     let starred = is_starred(conn, ctx.caller.org_id, ctx.caller.user_id, row.id).await?;
-    let mut view = asset_view(&access, row, grant_role, starred);
+    let mut view = asset_view(access, row, grant_role, starred);
     if row.kind == AssetKind::File {
         view.current_version = load_current_version(conn, ctx.caller.org_id, row.id).await?;
     }

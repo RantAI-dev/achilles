@@ -11,7 +11,7 @@ use super::{from_blob_error, storage_limit_reached, within_limit};
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
 use crate::assets::row::{AssetRowLock, fetch_asset_row};
-use crate::assets::view::{AssetView, load_view};
+use crate::assets::view::{AccessContext, AssetView, load_view_with_access};
 use crate::assets::{NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
@@ -44,8 +44,14 @@ impl WorkspaceService {
             },
         };
 
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        // The access context is loaded before the transaction opens: its permission listings
+        // run on pool connections of their own, and after lock_org_storage this request must
+        // need no second connection. With a small pool, nine attaches waiting on the org row
+        // would otherwise hold every connection while the holder waited for one to load its
+        // view, until the acquire timeout failed it.
+        let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
         let copy = create_asset(
             &mut tx,
             &ctx,
@@ -155,7 +161,7 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, copy.id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         tx.commit().await?;
         Ok(view)
     }

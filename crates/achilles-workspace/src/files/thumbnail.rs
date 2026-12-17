@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{from_blob_error, storage_limit_reached, within_limit};
 use crate::WorkspaceService;
 use crate::assets::row::{AssetRowLock, fetch_asset_row};
-use crate::assets::view::{AssetView, load_view};
+use crate::assets::view::{AccessContext, AssetView, load_view_with_access};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
@@ -90,10 +90,30 @@ impl WorkspaceService {
         expected_version_id: Uuid,
         thumbnail_blob_id: Uuid,
     ) -> Result<AssetView, WorkspaceError> {
-        match self
-            .commit_thumbnail_tx(caller, asset_id, expected_version_id, thumbnail_blob_id)
+        // The editor re-check and the access loading run right before the transaction, while
+        // this request holds no pool connection: both ask the permission service, which uses
+        // pool connections of its own. Inside the transaction, after the org row locks, only
+        // the asset lock and the version check remain, on the transaction's own connection.
+        let attempt = async {
+            if !self.check_asset(caller, asset_id, "viewer").await? {
+                return Err(WorkspaceError::NotFound);
+            }
+            if !self.check_asset(caller, asset_id, "editor").await? {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+            let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
+            self.commit_thumbnail_tx(
+                caller,
+                asset_id,
+                expected_version_id,
+                thumbnail_blob_id,
+                &ctx,
+                &access,
+            )
             .await
-        {
+        };
+        match attempt.await {
             Ok(view) => Ok(view),
             Err(err) => {
                 if let Err(cause) = self
@@ -118,9 +138,10 @@ impl WorkspaceService {
         asset_id: Uuid,
         expected_version_id: Uuid,
         thumbnail_blob_id: Uuid,
+        ctx: &WorkspaceContext<'_>,
+        access: &AccessContext,
     ) -> Result<AssetView, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
 
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update)
             .await?
@@ -142,13 +163,6 @@ impl WorkspaceService {
                 "This file has changed; upload the thumbnail again.",
             ));
         }
-        if !self.check_asset(caller, asset_id, "viewer").await? {
-            return Err(WorkspaceError::NotFound);
-        }
-        if !self.check_asset(caller, asset_id, "editor").await? {
-            return Err(WorkspaceError::PermissionDenied);
-        }
-
         let storage = lock_org_storage(&mut tx, caller.org_id).await?;
         let consumed = take_reservation(&mut tx, caller.org_id, thumbnail_blob_id).await?;
         let ready = lock_ready_blob(&mut tx, caller.org_id, thumbnail_blob_id)
@@ -219,7 +233,7 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
+        let view = load_view_with_access(&mut tx, ctx, access, &row).await?;
         tx.commit().await?;
         Ok(view)
     }
