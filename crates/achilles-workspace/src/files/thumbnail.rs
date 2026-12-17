@@ -7,7 +7,6 @@
 use achilles_blobs::lock_ready_blob;
 use achilles_blobs::schedule_blob_reclaim;
 use achilles_core::asset_kind::AssetKind;
-use achilles_core::workspace_hooks::UploadReservationReleaser;
 use uuid::Uuid;
 
 use super::{from_blob_error, storage_limit_reached, within_limit};
