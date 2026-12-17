@@ -107,6 +107,14 @@ pub(crate) fn grant_ceiling(view: &AssetView) -> Result<AssetRole, WorkspaceErro
     })
 }
 
+/// Whether a grant names the caller. Nobody grants themselves (Behaviour 12). A group the caller
+/// belongs to is not a self-grant, and neither is leaving one's own grant. The asset's owner is
+/// excluded: the owner already has full access, which `set_principal_role` answers with the
+/// `409 conflict` of Behaviour 5.
+fn is_self_grant(subject: GrantSubject, caller: &WorkspaceCaller, owner_id: Uuid) -> bool {
+    matches!(subject, GrantSubject::User(id) if id == caller.user_id && id != owner_id)
+}
+
 /// The grant subject an email or group names. An email resolves to a `guest` for a guest and a
 /// `user` otherwise; every unresolved recipient is the same `404`.
 async fn resolve_target(
@@ -186,6 +194,9 @@ impl WorkspaceService {
         let view = load_view(&mut tx, &ctx, &row).await?;
         let ceiling = grant_ceiling(&view)?;
         let subject = resolve_target(&mut tx, caller.org_id, &input.target).await?;
+        if is_self_grant(subject, caller, row.owner_id) {
+            return Err(WorkspaceError::ShareSelfGrant);
+        }
         if input.role > ceiling {
             return Err(WorkspaceError::PermissionDenied);
         }
@@ -254,10 +265,13 @@ impl WorkspaceService {
         let stored = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        let subject = read::subject_of(&stored.subject_type, stored.subject_id)?;
+        if is_self_grant(subject, caller, row.owner_id) {
+            return Err(WorkspaceError::ShareSelfGrant);
+        }
         if role > ceiling {
             return Err(WorkspaceError::PermissionDenied);
         }
-        let subject = read::subject_of(&stored.subject_type, stored.subject_id)?;
         let previous = AssetRole::parse(&stored.role);
         set_principal_role(&mut tx, &ctx, asset_id, subject, Some(role)).await?;
         caller

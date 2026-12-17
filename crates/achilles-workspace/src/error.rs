@@ -32,6 +32,9 @@ pub enum WorkspaceError {
     /// for every reason, so the API does not show who is in the org.
     #[error("share recipient not found")]
     ShareRecipientNotFound,
+    /// The grant names the caller. Nobody grants themselves; leaving one's own grant is allowed.
+    #[error("share self grant")]
+    ShareSelfGrant,
     /// The link's `expires_at` is at or before now. A client asks the sender for a new link.
     #[error("share link expired")]
     ShareLinkExpired,
@@ -79,6 +82,7 @@ impl From<WorkspaceError> for ApiError {
             }
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
             WorkspaceError::ShareRecipientNotFound => Self::new(ErrorCode::ShareRecipientNotFound),
+            WorkspaceError::ShareSelfGrant => Self::new(ErrorCode::ShareSelfGrant),
             WorkspaceError::ShareLinkExpired => Self::new(ErrorCode::ShareLinkExpired),
             WorkspaceError::ShareLinkRevoked => Self::new(ErrorCode::ShareLinkRevoked),
             WorkspaceError::CreateRefused(_) => Self::new(ErrorCode::Conflict),
