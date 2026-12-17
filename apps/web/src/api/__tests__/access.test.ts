@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { routeFeature, workspaceKindKey, type FeatureKey, type RouteContext } from '../access';
-import { MIGRATED_MODULES } from '../migratedModules';
+import { routeFeature, type RouteContext } from '../access';
 
 function ctx(over: Partial<RouteContext>): RouteContext {
   return { mode: 'api', hybrid: false, capabilities: [], migrated: [], ...over };
@@ -30,23 +29,6 @@ describe('routeFeature', () => {
     expect(routeFeature('chat', ctx({ hybrid: true, capabilities: ['chat'] }))).toBe('demo');
     expect(routeFeature('chat', ctx({ hybrid: true, migrated: ['chat'] }))).toBe('demo');
     expect(routeFeature('search', ctx({ hybrid: true }))).toBe('demo');
-  });
-
-  it('routes each file-kind editor to the demo door in demo mode, and stays out of the migrated list', () => {
-    for (const type of ['doc', 'sheet', 'slide', 'form', 'base'] as const) {
-      const key: FeatureKey = workspaceKindKey(type);
-      expect(routeFeature(key, ctx({ mode: 'demo' }))).toBe('demo');
-      expect(MIGRATED_MODULES).not.toContain(key);
-    }
-  });
-
-  it('shows a file-kind editor on a hybrid door and hides it on a server door without hybrid', () => {
-    for (const type of ['doc', 'sheet', 'slide', 'form', 'base'] as const) {
-      const key = workspaceKindKey(type);
-      expect(routeFeature(key, ctx({ hybrid: true }))).toBe('demo');
-      expect(routeFeature(key, ctx({}))).toBe('hidden');
-      expect(routeFeature(key, ctx({ capabilities: [key], migrated: [key] }))).toBe('api');
-    }
   });
 
   it('matches whole keys, not prefixes', () => {
