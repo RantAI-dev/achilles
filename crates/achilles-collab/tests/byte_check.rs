@@ -28,7 +28,7 @@ async fn joined(h: &Harness, session: &SessionContext) -> Client {
 }
 
 /// An `Any` update nested 100,000 arrays deep: tag 117 (array) with one child, repeated, then a
-/// null (tag 127). yrs's decoder walks this recursively; the wire decoder refuses it by depth.
+/// null (tag 126). yrs's decoder walks this recursively; the wire decoder refuses it by depth.
 fn deep_any_update() -> Vec<u8> {
     let mut bytes = vec![
         1, // one client
@@ -40,10 +40,12 @@ fn deep_any_update() -> Vec<u8> {
         7, // root name length
     ];
     bytes.extend_from_slice(b"default");
+    bytes.push(1); // one value
     for _ in 0..100_000 {
         bytes.extend_from_slice(&[117, 1]);
     }
-    bytes.push(127);
+    bytes.push(126); // null
+    bytes.push(0); // empty delete set
     bytes
 }
 
