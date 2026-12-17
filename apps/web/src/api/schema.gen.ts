@@ -3949,6 +3949,13 @@ export interface components {
             name: string;
             updatedAt: string;
         };
+        /**
+         * Format: binary
+         * @description The raw thumbnail image bytes of `PUT /v1/workspace/assets/{assetId}/thumbnail`, sent
+         *     as `image/webp` or `image/jpeg`. Declared for the OpenAPI document only; the handler
+         *     reads the bytes itself under its own size cap.
+         */
+        ThumbnailBody: string;
         /** @description Request body for `POST /v1/conversations/{id}/transfer-ownership`. */
         TransferOwnershipRequest: {
             /** @description The member who becomes the owner. The caller becomes an admin. */
@@ -14393,7 +14400,8 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "text/plain": string;
+                "image/jpeg": components["schemas"]["ThumbnailBody"];
+                "image/webp": components["schemas"]["ThumbnailBody"];
             };
         };
         responses: {
