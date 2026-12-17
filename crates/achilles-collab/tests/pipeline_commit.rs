@@ -126,7 +126,7 @@ async fn a_commit_whose_reply_was_lost_reaches_the_others_as_the_rebuild_diff() 
     let ada = h.member(DocRole::Editor, "Ada");
     let bob = h.member(DocRole::Editor, "Bob");
     let mut ada_client = joined(&h, &ada).await;
-    let mut bob_client = joined(&h, &bob).await;
+    let mut bob_client = h.open(&bob);
     let synced = bob_client.expect_sync().await;
     let bob_peer = Peer::new(3);
     bob_peer.apply(&synced.diff);

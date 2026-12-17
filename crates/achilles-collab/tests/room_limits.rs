@@ -105,6 +105,8 @@ async fn a_join_within_the_byte_cap_is_admitted() {
 async fn a_join_to_a_room_already_loaded_never_fails_the_byte_check() {
     let h = Harness::with_config(CollabConfig {
         byte_cap: 100_000,
+        // The share has its own test; at the default 50% it would refuse the first join here.
+        org_share_percent: 100,
         ..generous()
     });
     h.store.seed(Peer::new(1).paragraph(&text(10_000)));
