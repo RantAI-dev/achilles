@@ -1,24 +1,18 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import { demoRuntime } from '../../../api/demoRuntime';
 import { isRefused } from '../../../api/errors';
 import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import { useAchilles } from '../../../store/AchillesContext';
-import {
-  clearOpenedShareLink,
-  getOpenedShareLink,
-  setRevokedShareLinkNotice,
-  useOpenedShareLink,
-  useShareLinkRevokedFrames,
-} from '../shareLinkOpened';
+import { useOpenedShareLink } from '../shareLinkOpened';
 import { assetRights, isServerAssetId, toEditorAsset, type EditorAsset } from './editorAsset';
 
 /**
  * An open file. `remote` is false for a file the Drive created in this session (see the hook).
- * `viaLink` is true when a share link opened it; `canStar` follows the star route, which asks
- * for a normal viewer — a link alone does not star, though an existing star can still be undone.
+ * `canStar` follows the star route, which asks for a normal viewer: a link alone does not star,
+ * though an existing star can still be undone.
  */
-export type OpenedFile = EditorAsset & { remote: boolean; viaLink: boolean; canStar: boolean };
+export type OpenedFile = EditorAsset & { remote: boolean; canStar: boolean };
 
 /** What an owner may do with a file of this session. The server does not hold it, so it cannot be shared. */
 const OWNER_RIGHTS = { canEdit: true, canComment: true, canShare: false, canMove: true };
@@ -32,7 +26,7 @@ const ROLE_RANK: Record<string, number> = { viewer: 0, commenter: 1, editor: 2, 
  * link raises only the role); when the normal read answers, it wins except a higher link role.
  */
 export function useEditorAsset(assetId: string | null | undefined) {
-  const { currentUser, assets, spaces, setActiveAssetId } = useAchilles();
+  const { currentUser, assets, spaces } = useAchilles();
   const epoch = useSessionEpoch();
   const linkRecord = useOpenedShareLink(epoch, currentUser.id);
   const onServer = Boolean(assetId) && isServerAssetId(assetId!);
@@ -48,7 +42,7 @@ export function useEditorAsset(assetId: string | null | undefined) {
       const own = assets.find((a) => a.id === assetId && a.ownerId === currentUser.id);
       const spaceName = spaces.find((s) => s.id === own?.spaceId)?.name ?? null;
       return own
-        ? { asset: own, rights: OWNER_RIGHTS, spaceName, ownerName: currentUser.name, remote: false, viaLink: false, canStar: true }
+        ? { asset: own, rights: OWNER_RIGHTS, spaceName, ownerName: currentUser.name, remote: false, canStar: true }
         : null;
     }
     const content = demoRuntime?.workspaceContent?.[assetId];
@@ -61,15 +55,14 @@ export function useEditorAsset(assetId: string | null | undefined) {
         (ROLE_RANK[linkRole] ?? 0) > (ROLE_RANK[data.access.role] ?? 0)
           ? assetRights({ ...data.access, role: linkRole })
           : normal.rights;
-      return { ...normal, rights, remote: true, viaLink: true, canStar: true };
+      return { ...normal, rights, remote: true, canStar: true };
     }
-    if (normal) return { ...normal, remote: true, viaLink: false, canStar: true };
+    if (normal) return { ...normal, remote: true, canStar: true };
     if (linkEditor) {
       return {
         ...linkEditor,
         rights: { ...linkEditor.rights, canMove: false, canShare: false },
         remote: true,
-        viaLink: true,
         canStar: linkEditor.asset.starred,
       };
     }
@@ -79,40 +72,6 @@ export function useEditorAsset(assetId: string | null | undefined) {
   // A link-only file whose kind has no editor: the open view says so rather than "not available".
   const linkUnsupported = Boolean(
     linkForAsset && !data && toEditorAsset(linkForAsset.asset) === null
-  );
-
-  // A revocation frame for the open file's link closes a link-only file and leaves a notice;
-  // with a normal read to stand on, only the link's raised role falls away.
-  const latestRef = useRef({ assetId, epoch, userId: currentUser.id, linkOnly: false });
-  latestRef.current = {
-    assetId,
-    epoch,
-    userId: currentUser.id,
-    linkOnly: Boolean(linkForAsset && (refused || !data)),
-  };
-  useShareLinkRevokedFrames(
-    useCallback(
-      (frame) => {
-        const record = getOpenedShareLink();
-        const latest = latestRef.current;
-        if (
-          !record ||
-          record.linkId !== frame.shareLinkId ||
-          record.assetId !== frame.assetId ||
-          record.assetId !== latest.assetId ||
-          record.epoch !== latest.epoch ||
-          record.userId !== latest.userId
-        ) {
-          return;
-        }
-        clearOpenedShareLink();
-        if (latest.linkOnly) {
-          setRevokedShareLinkNotice({ assetId: record.assetId, title: record.asset.title });
-          setActiveAssetId(null);
-        }
-      },
-      [setActiveAssetId]
-    )
   );
 
   return { query, opened, loading: onServer && query.isPending, linkUnsupported };

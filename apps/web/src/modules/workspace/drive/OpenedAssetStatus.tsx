@@ -5,6 +5,8 @@ import { Button } from '../../../components/ui/button';
 
 interface OpenedAssetStatusProps {
   loading: boolean;
+  /** Why a share link shows this file no longer, or null. */
+  linkEnd: string | null;
   /** The file query's error, or null. A refused file is not an error here: see `isRefused`. */
   error: unknown;
   /** The viewer may see the file, but no editor here opens its kind. */
@@ -15,6 +17,7 @@ interface OpenedAssetStatusProps {
 /** What the open view shows instead of a file: the loader while it loads, or why it cannot open. */
 export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
   loading,
+  linkEnd,
   error,
   unsupported,
   onBack,
@@ -24,7 +27,11 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
   }
   return (
     <div className="h-full flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
-      {error && !isRefused(error) ? (
+      {linkEnd ? (
+        <p role="alert" className="text-sm font-medium text-foreground">
+          {linkEnd}
+        </p>
+      ) : error && !isRefused(error) ? (
         <p role="alert" className="text-sm font-medium text-destructive">
           {formatUserFacingError(error, 'This file could not be loaded. Try again.')}
         </p>
