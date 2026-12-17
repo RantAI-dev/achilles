@@ -40,9 +40,9 @@ impl WorkspaceService {
         if row.trashed_at.is_some() {
             return Ok(None);
         }
-        let role = if row.owner_id == caller.user_id {
-            Some(AssetRole::Editor)
-        } else if self.check_asset(caller, asset_id, "editor").await? {
+        let role = if row.owner_id == caller.user_id
+            || self.check_asset(caller, asset_id, "editor").await?
+        {
             Some(AssetRole::Editor)
         } else if self.check_asset(caller, asset_id, "commenter").await? {
             Some(AssetRole::Commenter)
