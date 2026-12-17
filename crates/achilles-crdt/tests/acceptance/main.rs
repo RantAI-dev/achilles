@@ -20,6 +20,7 @@ mod checkpoint;
 mod compaction;
 mod compaction_support;
 mod concurrency;
+mod org_delete_race;
 mod quota_purge;
 mod schema;
 mod support;
