@@ -6,6 +6,7 @@ use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::lists::query::{AssetListQuery, AssetSort, AssetSortKey, View};
 use achilles_workspace::spaces::parse_limit;
+use achilles_workspace::storage::retry_after_prune;
 use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
@@ -303,7 +304,15 @@ pub(crate) async fn create_asset(
         title: request.title.unwrap_or_default(),
         space_id,
     };
-    match state.workspace_service().create_asset(&caller, input).await {
+    let service = state.workspace_service();
+    let created = retry_after_prune(
+        state.pool(),
+        caller.org_id,
+        "workspace.asset.create",
+        || service.create_asset(&caller, input.clone()),
+    )
+    .await;
+    match created {
         Ok(asset) => (StatusCode::CREATED, Json(AssetResponse::from(asset))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -408,11 +417,16 @@ pub(crate) async fn duplicate_asset(
         Err(err) => return err.into_response(),
     };
     let caller = workspace_caller(&caller);
-    match state
-        .workspace_service()
-        .duplicate_asset(&caller, asset_id, request.title)
-        .await
-    {
+    let service = state.workspace_service();
+    let title = request.title;
+    let duplicated = retry_after_prune(
+        state.pool(),
+        caller.org_id,
+        "workspace.asset.duplicate",
+        || service.duplicate_asset(&caller, asset_id, title.clone()),
+    )
+    .await;
+    match duplicated {
         Ok(asset) => (StatusCode::CREATED, Json(AssetResponse::from(asset))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

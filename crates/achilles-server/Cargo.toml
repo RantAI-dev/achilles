@@ -122,5 +122,15 @@ required-features = ["pg-tests"]
 name = "perm_revocation_wake_pg"
 required-features = ["pg-tests"]
 
+# W4-2c slice A: a new Drive doc at the org storage limit answers 409 through the booted server.
+[[test]]
+name = "workspace_storage_pg"
+required-features = ["pg-tests"]
+
+# W4-2c slice A: the prune of a pending blob past its own expiry.
+[[test]]
+name = "workspace_storage_prune_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
