@@ -2,18 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import { Play, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canEditAsset, canViewAsset } from '../../../lib/permissions';
+import { canViewAsset } from '../../../lib/permissions';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
 
-export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
-  asset,
-  canEdit: canEditProp,
-}) => {
+export const SlideView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = ({ asset, canEdit }) => {
   const { organization, currentUser, assets, spaces, teams, baseRecords, showToast } =
     useAchilles();
-  const canEdit = canEditProp ?? canEditAsset(currentUser, asset, spaces, teams);
   const [activeSlide, setActiveSlide] = useState(0);
   const [presenterMode, setPresenterMode] = useState(false);
   const previousFocusRef = useRef<HTMLElement | null>(null);

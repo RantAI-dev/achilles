@@ -10,11 +10,11 @@ import {
   Send,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
-import { canEditAsset, canViewAsset } from '../../../lib/permissions';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
 import { SegmentedControl } from '../../../components/ui/SegmentedControl';
 import { Select, type SelectOption } from '../../../components/ui/select';
+import { useEditorAsset } from '../drive/useEditorAsset';
 
 const DEPT_OPTIONS: SelectOption[] = [
   { value: 'Engineering', label: 'Engineering' },
@@ -23,36 +23,18 @@ const DEPT_OPTIONS: SelectOption[] = [
   { value: 'Operations', label: 'Operations' },
 ];
 
-export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> = ({
-  asset,
-  canEdit: canEditProp,
-}) => {
-  const {
-    currentUser,
-    assets,
-    spaces,
-    teams,
-    baseRecords,
-    addBaseRecord,
-    openWorkspaceAsset,
-    showToast,
-  } = useAchilles();
+export const FormView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean }> = ({ asset, canEdit }) => {
+  const { baseRecords, addBaseRecord, openWorkspaceAsset, showToast } = useAchilles();
   const [tab, setTab] = useState<'builder' | 'summary'>('builder');
   const [sampleTitle, setSampleTitle] = useState('');
   const [sampleDept, setSampleDept] = useState('Engineering');
 
-  const canEdit = canEditProp ?? canEditAsset(currentUser, asset, spaces, teams);
-  // Explicit link first, otherwise the first Base the viewer can see. Undefined when none exists.
-  const backingBaseId =
-    asset.backingBaseId ??
-    assets.find((a) => a.type === 'base' && canViewAsset(currentUser, a, spaces, teams))?.id;
-  const backingBase = backingBaseId ? assets.find((a) => a.id === backingBaseId) : undefined;
-  const canViewBackingBase = Boolean(
-    backingBase && canViewAsset(currentUser, backingBase, spaces, teams)
-  );
-  const canEditBackingBase = Boolean(
-    backingBase && canEditAsset(currentUser, backingBase, spaces, teams)
-  );
+  // Only the explicit link counts. With none, no Base is shown; the form does not pick one.
+  const backingBaseId = asset.backingBaseId;
+  const { opened: backing } = useEditorAsset(backingBaseId);
+  const backingBase = backing?.asset;
+  const canViewBackingBase = backing !== null;
+  const canEditBackingBase = backing?.rights.canEdit ?? false;
   const canSubmitToBackingBase = canEdit && canViewBackingBase && canEditBackingBase;
   const feedbackRows =
     backingBaseId && canViewBackingBase

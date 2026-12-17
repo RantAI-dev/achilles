@@ -1,5 +1,6 @@
 import React from 'react';
 import { FolderInput, FolderKanban, Globe, Lock, Share2, Star } from 'lucide-react';
+import { formatRelative } from '../../../lib/notifications/relativeTime';
 import { AssetIcon } from '../../../components/ui/AssetBadge';
 import { Button } from '../../../components/ui/button';
 import { Tooltip } from '../../../components/ui/tooltip';
@@ -14,6 +15,13 @@ interface AssetHeaderProps {
   canMove: boolean;
   canShare: boolean;
   actions: DriveAssetActions;
+  /** Stars or unstars the open file; the caller owns the server call. */
+  onToggleStar: () => void;
+}
+
+/** The server's ISO time as the Drive shows times ("12m", "3d"); a label that does not parse stays as it is. */
+function updatedLabel(updatedAt: string): string {
+  return formatRelative(updatedAt, new Date()) || updatedAt;
 }
 
 /** The header above an open file: its icon, title, badges, and the file's own actions. */
@@ -25,6 +33,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
   canMove,
   canShare,
   actions,
+  onToggleStar,
 }) => (
   <div className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0">
     <div className="flex items-center gap-3 min-w-0">
@@ -58,7 +67,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
           ))}
         </div>
         <p className="text-xs leading-tight text-muted-foreground truncate tabular-nums mt-0.5">
-          {space ? space.name : 'My Drive'} · Updated {asset.updatedAt}
+          {space ? space.name : 'My Drive'} · Updated {updatedLabel(asset.updatedAt)}
         </p>
       </div>
     </div>
@@ -92,7 +101,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
         <Button
           variant="outline"
           size="icon"
-          onClick={() => actions.toggleStar(asset.id)}
+          onClick={onToggleStar}
           aria-label={asset.starred ? 'Unstar file' : 'Star file'}
         >
           <Star

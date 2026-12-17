@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskProject } from '../../types/achilles';
-import { canEditAsset, canEditInSpace, canManageSpace, canMoveAsset as canMoveAssetPermission, canShareAsset, canViewAsset } from '../../lib/permissions';
+import { canEditInSpace, canManageSpace, canMoveAsset as canMoveAssetPermission } from '../../lib/permissions';
+import { useStarAsset, useUnstarAsset } from '../../api/queries/useWorkspaceAssets';
 import { BaseView } from './views/BaseView';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
 import { AssetHeader } from './drive/AssetHeader';
@@ -12,7 +13,13 @@ import { DriveFileList } from './drive/DriveFileList';
 import { DriveTitleBar } from './drive/DriveTitleBar';
 import { DriveToolbar } from './drive/DriveToolbar';
 import type { DriveAssetActions } from './drive/driveTypes';
+import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { useDriveFilters } from './drive/useDriveFilters';
+import { useEditorAsset } from './drive/useEditorAsset';
+
+// Sharing moves to the API in a later task, so no opened file offers Share yet. This is the one switch:
+// set it to true to bring Share back in the opened header and in BaseView, where the file's rights allow it.
+const SHARE_OPENED_FILE = false;
 
 export const WorkspaceModule: React.FC = () => {
   const {
@@ -43,14 +50,11 @@ export const WorkspaceModule: React.FC = () => {
   const [movingAssetId, setMovingAssetId] = useState<string | null>(null);
   const [linkingAssetId, setLinkingAssetId] = useState<string | null>(null);
 
-  const activeAsset = useMemo(() => {
-    if (!activeAssetId) return null;
-    const foundAsset = assets.find((a) => a.id === activeAssetId);
-    if (!foundAsset || !canViewAsset(currentUser, foundAsset, spaces, teams)) {
-      return null;
-    }
-    return foundAsset;
-  }, [activeAssetId, assets, currentUser, spaces, teams]);
+  // The opened file comes from the server; the Drive list still reads the context.
+  const { query: openedQuery, opened } = useEditorAsset(activeAssetId);
+  const starAsset = useStarAsset();
+  const unstarAsset = useUnstarAsset();
+
   const movingAsset = movingAssetId ? assets.find((a) => a.id === movingAssetId) ?? null : null;
   const linkingAsset = linkingAssetId ? assets.find((a) => a.id === linkingAssetId) ?? null : null;
 
@@ -96,18 +100,41 @@ export const WorkspaceModule: React.FC = () => {
   };
 
   // Active Asset Interactive Editor/Preview
-  if (activeAsset) {
+  if (activeAssetId) {
+    if (!opened) {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          <OpenedAssetStatus
+            loading={openedQuery.isPending}
+            error={openedQuery.error}
+            onBack={() => setActiveAssetId(null)}
+          />
+        </div>
+      );
+    }
+
+    const { asset: activeAsset, rights } = opened;
+    // The header and BaseView each keep their own star control, so both use this one toggle. A file the
+    // server does not hold is starred in this session only.
+    const toggleOpenedStar = () => {
+      if (opened.remote) (activeAsset.starred ? unstarAsset : starAsset).mutate(activeAsset.id);
+      toggleStarAsset(activeAsset.id);
+    };
     const activeAssetSpace = activeAsset.spaceId
       ? spaces.find((s) => s.id === activeAsset.spaceId)
       : undefined;
-    const canEditActiveAsset = canEditAsset(currentUser, activeAsset, spaces, teams);
     const canMoveActiveAsset = canMoveAssetPermission(currentUser, activeAsset, spaces, teams);
-    const canShareActiveAsset = canShareAsset(currentUser, activeAsset, spaces, teams);
+    const canShareActiveAsset = SHARE_OPENED_FILE && rights.canShare;
 
     if (activeAsset.type === 'base') {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
-          <BaseView asset={activeAsset} canEdit={canEditActiveAsset} />
+          <BaseView
+            asset={activeAsset}
+            canEdit={rights.canEdit}
+            canShare={canShareActiveAsset}
+            onToggleStar={toggleOpenedStar}
+          />
         </div>
       );
     }
@@ -122,14 +149,15 @@ export const WorkspaceModule: React.FC = () => {
           asset={activeAsset}
           space={activeAssetSpace}
           projects={activeAssetProjects}
-          canEdit={canEditActiveAsset}
+          canEdit={rights.canEdit}
           canMove={canMoveActiveAsset}
           canShare={canShareActiveAsset}
           actions={assetActions}
+          onToggleStar={toggleOpenedStar}
         />
 
         {/* Route to appropriate asset engine */}
-        <AssetEditorRoute asset={activeAsset} canEdit={canEditActiveAsset} />
+        <AssetEditorRoute asset={activeAsset} rights={rights} />
 
         <MoveAndLinkDialogs
           movingAsset={movingAsset}
