@@ -1,14 +1,11 @@
 import React, { useState } from 'react';
 import {
-  Check,
   CheckCircle2,
   Database,
   ExternalLink,
-  GitPullRequest,
   MessageSquare,
   Send,
   Sparkles,
-  X,
 } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
 import { canViewAsset } from '../../../lib/permissions';
@@ -36,8 +33,6 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
     showToast,
   } = useAchilles();
 
-  const [suggestionMode, setSuggestionMode] = useState(true);
-  const [suggestionState, setSuggestionState] = useState<'pending' | 'accepted' | 'rejected'>('pending');
   const [docNote, setDocNote] = useState(
     'Our Q4 release brings together product, design, and customer operations around three customer-facing improvements: simplified onboarding, faster reporting, and clearer team handoffs across workspaces.'
   );
@@ -100,23 +95,11 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
         {/* Toolbar */}
         <div className="max-w-3xl mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-2.5">
           <div className="flex items-center gap-2.5 text-xs">
-            <span className="rounded border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-xs font-medium text-primary tabular-nums">
-              {canEdit ? 'Live Sync · 3 editors online' : 'Read-only preview'}
-            </span>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canEdit}
-              onClick={() => setSuggestionMode((s) => !s)}
-              className={
-                suggestionMode
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-                  : ''
-              }
-            >
-              <GitPullRequest className="h-3.5 w-3.5" />
-              Suggestion Mode: {suggestionMode ? 'ON' : 'OFF'}
-            </Button>
+            {!canEdit && (
+              <span className="rounded border border-primary/25 bg-primary/10 px-2 py-0.5 font-mono text-xs font-medium text-primary tabular-nums">
+                Read-only preview
+              </span>
+            )}
           </div>
           <Button
             variant="copilot"
@@ -137,17 +120,9 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
             <p className="text-xs font-mono text-muted-foreground mb-1">{asset.folder}</p>
             <h1 className="text-2xl font-bold tracking-[-0.02em] text-foreground">{asset.title}</h1>
             <p className="mt-2 text-xs text-muted-foreground">
-              {canEdit ? (
-                <>
-                  Collaborative Document Editor · Type{' '}
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-muted font-mono text-[11px] text-foreground">
-                    /
-                  </kbd>{' '}
-                  to embed Base tables, Sheets, or checklists
-                </>
-              ) : (
-                'Shared Document · Read-only access (commenting enabled for reviewers)'
-              )}
+              {canEdit
+                ? 'Document editor'
+                : 'Shared Document · Read-only access (commenting enabled for reviewers)'}
             </p>
           </div>
 
@@ -165,57 +140,6 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
             />
           </div>
 
-          {/* Interactive Suggestion Mode Tracked Change */}
-          {suggestionMode && (
-            <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.06] p-4">
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <GitPullRequest className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <span className="font-semibold text-emerald-800 dark:text-emerald-300">
-                    Tracked Suggestion by{' '}
-                    {(users.find((u) => u.id !== asset.ownerId && u.orgRole !== 'guest') ?? currentUser).name}
-                  </span>
-                </div>
-                {suggestionState === 'pending' ? (
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="default"
-                      size="sm"
-                      disabled={!canEdit}
-                      onClick={() => {
-                        setSuggestionState('accepted');
-                        showToast('Suggestion accepted', 'Merged into live document.', 'success');
-                      }}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white"
-                    >
-                      <Check className="h-3.5 w-3.5" /> Accept
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={!canEdit}
-                      onClick={() => setSuggestionState('rejected')}
-                    >
-                      <X className="h-3.5 w-3.5" /> Reject
-                    </Button>
-                  </div>
-                ) : (
-                  <span className="text-xs font-semibold uppercase text-emerald-700 dark:text-emerald-300">
-                    {suggestionState}
-                  </span>
-                )}
-              </div>
-              <p className="text-sm text-foreground/90 leading-relaxed">
-                <span className="line-through text-rose-500/80 mr-1.5">
-                  Send launch webinar invites 3 days before release.
-                </span>
-                <span className="bg-emerald-500/20 px-1 rounded font-medium text-foreground">
-                  Send customer beta invites 2 weeks early and schedule follow-up office hours with Support and Marketing.
-                </span>
-              </p>
-            </div>
-          )}
-
           {/* Live Embedded Base Widget: shown when the doc links a Base the viewer can see */}
           {embeddedBaseAsset && canShowEmbeddedBase && (
             <div className="rounded-lg border border-border bg-background overflow-hidden">
@@ -223,10 +147,7 @@ export const DocView: React.FC<{ asset: WorkspaceAsset; canEdit: boolean; canCom
                 <div className="flex items-center gap-2">
                   <Database className="h-4 w-4 text-primary" />
                   <span className="text-sm font-semibold text-foreground">
-                    Live Embedded Base · {embeddedBaseAsset.title}
-                  </span>
-                  <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                    Live Sync
+                    Embedded Base · {embeddedBaseAsset.title}
                   </span>
                 </div>
                 <button

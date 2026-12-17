@@ -69,9 +69,9 @@ describe('opened file on the demo door', () => {
   it('opens a doc from its row and shows its title and editor', async () => {
     mountDrive();
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
-    expect(await screen.findByText('Live Sync · 3 editors online')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
     expect(headingTexts()).toContain('Q4 Product Launch Plan');
-    expect(screen.queryByText('Read-only', { exact: true })).toBeNull();
+    expect(screen.queryAllByText('Read-only', { exact: true })).toHaveLength(0);
   });
 
   it('a viewer role hides the edit controls', async () => {
@@ -84,7 +84,7 @@ describe('opened file on the demo door', () => {
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     expect(await screen.findByText('Read-only preview')).toBeTruthy();
     expect(screen.getByText('Read-only', { exact: true })).toBeTruthy();
-    expect(screen.queryByText('Live Sync · 3 editors online')).toBeNull();
+    expect(screen.queryAllByText('Live Sync · 3 editors online')).toHaveLength(0);
   });
 
   it('a file the server does not show opens the not-available state, and Back to Drive returns to the list', async () => {
@@ -107,7 +107,7 @@ describe('opened file on the demo door', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
     await userEvent.click(items.find((item) => item.textContent?.trim() === 'Document')!);
-    expect(await screen.findByText('Live Sync · 3 editors online')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
     expect(headingTexts()).toContain('Untitled Document');
   });
 
@@ -139,11 +139,11 @@ describe('opened file on the demo door', () => {
     });
     mountDrive(runtime, client);
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
-    expect(await screen.findByText('Live Sync · 3 editors online')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
     refuse = true;
     await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
-    expect(screen.queryByText('Live Sync · 3 editors online')).toBeNull();
+    expect(screen.queryAllByText('Live Sync · 3 editors online')).toHaveLength(0);
   });
 
   it('names the Space and offers Move as the server says, not as the context says', async () => {

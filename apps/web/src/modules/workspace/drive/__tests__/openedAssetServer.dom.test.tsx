@@ -21,7 +21,7 @@ afterEach(() => {
 
 async function openLaunchPlan(): Promise<void> {
   await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
-  await screen.findByText('Live Sync · 3 editors online');
+  await screen.findByRole('button', { name: 'AI Writing Assist' });
 }
 
 describe('the opened file follows the server', () => {

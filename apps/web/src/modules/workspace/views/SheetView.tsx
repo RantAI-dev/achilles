@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Cpu, Download, Sparkles } from 'lucide-react';
+import { Cpu, Sparkles } from 'lucide-react';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../../types/achilles';
 import { Button } from '../../../components/ui/button';
@@ -136,24 +136,10 @@ export const SheetView: React.FC<{ asset: WorkspaceAsset; canEdit?: boolean }> =
             <Cpu className="h-3.5 w-3.5" />
             Live Formula Engine
           </span>
-          <span className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-mono text-muted-foreground tabular-nums">
-            .xlsx Compatible
-          </span>
           <span className="text-xs text-muted-foreground hidden sm:inline tabular-nums">
             {canEdit ? 'Instant Cell Recalculation' : 'Read-only workbook'}
           </span>
         </div>
-
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() =>
-            showToast('Exported .xlsx workbook', `${asset.title}.xlsx downloaded.`, 'success')
-          }
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export .xlsx
-        </Button>
       </div>
 
       {/* Live Formula Bar + Copilot Formula Helper */}
