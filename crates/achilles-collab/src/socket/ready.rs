@@ -208,29 +208,11 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
     let mut room_closed = outbox.closed_signal();
     let mut ping = tokio::time::interval_at(Instant::now() + PING_INTERVAL, PING_INTERVAL);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // One biased select, in this order: the urgent signals, reading, the idle deadline, the
+    // ping, and last the next queued message. A queue that never empties therefore cannot
+    // starve reading, pings or the idle clock, and one turn writes one message. Nothing is
+    // read once a close is queued.
     loop {
-        if let Some(message) = outbox.pop() {
-            let was_close = matches!(message, DocOutbound::Close { .. });
-            // A frame popped before its close was queued is abandoned when that close lands;
-            // a frame of the close itself (popped after) is written through.
-            let abort_on_room_close = !outbox.is_closed();
-            let outcome = write_raced(
-                transport,
-                message,
-                &mut disconnect,
-                &mut shutdown,
-                &mut room_closed,
-                abort_on_room_close,
-            )
-            .await;
-            if outcome == WriteOutcome::Written && was_close {
-                break;
-            }
-            if after_write(outcome, transport, &outbox).await {
-                break;
-            }
-            continue;
-        }
         let deadline = joined.deadline;
         tokio::select! {
             biased;
@@ -244,24 +226,25 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
             }
             // A room that ended without closing this member (or before its close was queued)
             // closes it at once, dropping what is still queued. A close the room already
-            // queued is drained above instead.
+            // queued is drained by the last branch instead.
             () = room.closed(), if !outbox.is_closed() => {
                 finish_urgent(transport, &outbox, Close::plain(CLOSE_TRY_AGAIN_LATER)).await;
                 break;
             }
-            () = tokio::time::sleep_until(deadline) => outbox.close(Close::coded(CLOSE_TIMEOUT)),
-            () = outbox.notified() => {}
-            inbound = transport.recv(), if inflight.available_permits() > 0 => match inbound {
+            inbound = transport.recv(),
+                if inflight.available_permits() > 0 && !outbox.is_closed() => match inbound {
                 Some(inbound) => joined.on_inbound(inbound),
                 None => break,
             },
             // While no permit is free the recv above is disabled, and nothing else in this
             // select wakes when one comes back: wait for a permit to free, then loop round
             // and read. The permit taken here is given straight back.
-            () = wait_permit(&inflight), if inflight.available_permits() == 0 => {},
-            // The ping runs last: a queued or inbound frame goes first, so a ping never delays
-            // a member's own traffic. A peer flooding frames is not idle anyway.
-            _ = ping.tick() => {
+            () = wait_permit(&inflight),
+                if inflight.available_permits() == 0 && !outbox.is_closed() => {},
+            () = tokio::time::sleep_until(deadline), if !outbox.is_closed() => {
+                outbox.close(Close::coded(CLOSE_TIMEOUT))
+            },
+            _ = ping.tick(), if !outbox.is_closed() => {
                 let outcome = write_raced(
                     transport,
                     DocOutbound::Ping,
@@ -273,6 +256,29 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                 .await;
                 if after_write(outcome, transport, &outbox).await {
                     break;
+                }
+            }
+            () = wait_queued(&outbox) => {
+                if let Some(message) = outbox.pop() {
+                    let was_close = matches!(message, DocOutbound::Close { .. });
+                    // A frame popped before its close was queued is abandoned when that close
+                    // lands; a frame of the close itself (popped after) is written through.
+                    let abort_on_room_close = !outbox.is_closed();
+                    let outcome = write_raced(
+                        transport,
+                        message,
+                        &mut disconnect,
+                        &mut shutdown,
+                        &mut room_closed,
+                        abort_on_room_close,
+                    )
+                    .await;
+                    if outcome == WriteOutcome::Written && was_close {
+                        break;
+                    }
+                    if after_write(outcome, transport, &outbox).await {
+                        break;
+                    }
                 }
             }
         }
@@ -390,6 +396,24 @@ async fn write_raced<T: DocTransport>(
         Ok(Err(_)) => WriteOutcome::Failed,
         Err(_) => WriteOutcome::Dropped,
     }
+}
+
+/// Resolves when the queue holds a message: a push that lands while the loop is elsewhere is
+/// seen at once, and the notified wake covers a push while waiting.
+async fn wait_queued(outbox: &Outbox) {
+    use std::future::Future;
+    use std::task::Poll;
+
+    let notified = outbox.notified();
+    tokio::pin!(notified);
+    std::future::poll_fn(|cx| {
+        if outbox.has_queued() {
+            Poll::Ready(())
+        } else {
+            notified.as_mut().poll(cx)
+        }
+    })
+    .await;
 }
 
 /// Resolves once a permit is free, giving it back at once: the loop only needed the wake-up.
