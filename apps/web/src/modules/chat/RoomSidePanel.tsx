@@ -122,6 +122,8 @@ export const RoomSidePanel: React.FC<RoomSidePanelProps> = ({
     <RoomDock
       open={open}
       contentKey={openThreadRootId ? `thread:${openThreadRootId}` : groupInfoOpen ? 'details' : 'pins'}
+      // A thread opens to write in it, as in Slack; on a phone the keyboard would hide the root, so not there.
+      focusField={openThreadRootId !== null && !archived && !isPhone}
     >
       {openThreadRootId ? (
         <ThreadPanel
