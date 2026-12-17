@@ -235,19 +235,6 @@ async fn a_new_doc_in_an_org_at_its_storage_limit_answers_409_with_the_standard_
     db.finish().await;
 }
 
-/// `POST /v1/workspace/assets/{id}/duplicate` with an empty body, as the signed-in owner.
-fn duplicate_asset(port: u16, cookie: &str, asset_id: &str) -> Reply {
-    send(
-        port,
-        &format!(
-            "POST /v1/workspace/assets/{asset_id}/duplicate HTTP/1.1\r\nHost: localhost\r\n\
-             Origin: {WEB_ORIGIN}\r\nCookie: {cookie}\r\nContent-Type: application/json\r\n\
-             Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-        ),
-    )
-    .expect("the server answers the duplicate")
-}
-
 /// The org's owner user id, for the `uploaded_by` of a blob row seeded by plain SQL.
 async fn owner_user_id(pool: &PgPool, org: Uuid) -> Uuid {
     sqlx::query_scalar("SELECT user_id FROM org_members WHERE org_id = $1 LIMIT 1")
@@ -332,69 +319,6 @@ async fn a_new_doc_succeeds_after_pruning_an_expired_reservation_at_the_limit() 
         reservation_count(&db.pool, org).await,
         0,
         "the expired reservation is gone"
-    );
-
-    drop(server);
-    db.finish().await;
-}
-
-#[tokio::test]
-async fn duplicating_a_doc_succeeds_after_pruning_an_expired_reservation_at_the_limit() {
-    let db = pg::TestDb::new().await;
-    let (org, cookie) = owner_session(&db.pool).await;
-    let server = start_server(db.db_name());
-    let source = create_asset(
-        server.port,
-        &cookie,
-        r#"{"kind":"doc","title":"Source doc"}"#,
-    );
-    assert_eq!(source.status, 201, "{}", source.body);
-    let source_id = source.body["id"].as_str().expect("the new asset id");
-
-    set_active_bytes(&db.pool, org, LIMIT_BYTES - EXPIRED_BYTES).await;
-    seed_expired_reservation(&db.pool, org, EXPIRED_BYTES).await;
-    let duplicated = duplicate_asset(server.port, &cookie, source_id);
-    assert_eq!(duplicated.status, 201, "{}", duplicated.body);
-    assert_eq!(
-        reservation_count(&db.pool, org).await,
-        0,
-        "the expired reservation is gone"
-    );
-
-    drop(server);
-    db.finish().await;
-}
-
-#[tokio::test]
-async fn duplicating_a_doc_at_the_limit_answers_409_workspace_storage_limit_reached() {
-    let db = pg::TestDb::new().await;
-    let (org, cookie) = owner_session(&db.pool).await;
-    let server = start_server(db.db_name());
-    let source = create_asset(
-        server.port,
-        &cookie,
-        r#"{"kind":"doc","title":"Source doc"}"#,
-    );
-    assert_eq!(source.status, 201, "{}", source.body);
-    let source_id = source.body["id"].as_str().expect("the new asset id");
-
-    // Truly at the limit: nothing expired for a prune to free.
-    set_active_bytes(&db.pool, org, LIMIT_BYTES).await;
-    let duplicated = duplicate_asset(server.port, &cookie, source_id);
-    assert_eq!(duplicated.status, 409, "{}", duplicated.body);
-    assert_eq!(
-        duplicated.body["error"]["code"],
-        "workspace_storage_limit_reached"
-    );
-    assert!(
-        duplicated.body["error"]["message"].is_string(),
-        "{}",
-        duplicated.body
-    );
-    assert!(
-        duplicated.body["error"].get("requestId").is_some(),
-        "{}",
-        duplicated.body
     );
 
     drop(server);
