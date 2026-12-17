@@ -8,11 +8,18 @@ interface OpenedAssetStatusProps {
   loading: boolean;
   /** The file query's error, or null. A missing file is not an error here: see `isMissingOnServer`. */
   error: unknown;
+  /** The viewer may see the file, but no editor here opens its kind. */
+  unsupported: boolean;
   onBack: () => void;
 }
 
 /** What the open view shows instead of a file: the loader while it loads, or why it cannot open. */
-export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({ loading, error, onBack }) => {
+export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
+  loading,
+  error,
+  unsupported,
+  onBack,
+}) => {
   if (loading) {
     return <AchillesLoader label="Opening file" className="h-full w-full bg-background" />;
   }
@@ -24,7 +31,9 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({ loading, e
         </p>
       ) : (
         <p className="text-sm font-medium text-foreground">
-          This file is not available. It may have been moved, or your access changed.
+          {unsupported && !error
+            ? 'This type of file cannot be opened here yet.'
+            : 'This file is not available. It may have been moved, or your access changed.'}
         </p>
       )}
       <Button variant="outline" size="md" onClick={onBack}>

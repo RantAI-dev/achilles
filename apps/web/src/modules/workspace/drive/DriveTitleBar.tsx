@@ -8,6 +8,8 @@ import type { DriveSection, Team, WorkspaceSpace } from '../../../types/achilles
 
 interface DriveTitleBarProps {
   driveSection: DriveSection;
+  /** Whether a Space is selected, also while it loads or when it is not available. */
+  inSpace: boolean;
   activeSpace: SpaceResponse | null;
   activeSpaceTeam: Team | null;
   canEditActiveSpace: boolean;
@@ -19,6 +21,7 @@ interface DriveTitleBarProps {
 /** Left half of the Drive header: the section or space name, its count, and the space badges. */
 export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
   driveSection,
+  inSpace,
   activeSpace,
   activeSpaceTeam,
   canEditActiveSpace,
@@ -27,13 +30,15 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
 }) => {
   const sectionTitle = activeSpace
     ? activeSpace.name
-    : driveSection === 'starred'
-      ? 'Starred'
-      : driveSection === 'my-drive'
-        ? 'My Drive'
-        : driveSection === 'shared-with-me'
-          ? 'Shared with Me'
-          : 'Recent';
+    : inSpace
+      ? 'Space'
+      : driveSection === 'starred'
+        ? 'Starred'
+        : driveSection === 'my-drive'
+          ? 'My Drive'
+          : driveSection === 'shared-with-me'
+            ? 'Shared with Me'
+            : 'Recent';
 
   const SpaceBadgeIcon =
     activeSpace?.visibility === 'company'

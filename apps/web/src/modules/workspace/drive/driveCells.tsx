@@ -16,6 +16,11 @@ export const AssetKindIcon: React.FC<{ kind: string }> = ({ kind }) => {
   );
 };
 
+/** The place chip of a file in no Space the viewer can see: their own Drive, or someone else's. */
+export function placeLabel(ownerId: string, currentUserId: string): string {
+  return ownerId === currentUserId ? 'My Drive' : 'Shared with Me';
+}
+
 /** The full date behind a relative Modified label, for its `title`. */
 function fullDateLabel(iso: string): string {
   const date = new Date(iso);

@@ -53,7 +53,7 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
     } ${pending ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`;
 
   return (
-    <Dialog open={open && Boolean(asset)} onOpenChange={onOpenChange}>
+    <Dialog open={open && Boolean(asset)} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent className="max-w-sm p-0 overflow-hidden" showCloseButton={false}>
         {asset && (
           <>
@@ -118,6 +118,7 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
                           type="button"
                           disabled={pending}
                           onClick={() => void handleMove(space.id)}
+                          aria-current={isCurrent || undefined}
                           className={rowClass(isCurrent)}
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
@@ -141,6 +142,7 @@ export const MoveToSpaceDialog: React.FC<MoveToSpaceDialogProps> = ({
                     type="button"
                     disabled={pending}
                     onClick={() => void handleMove(null)}
+                    aria-current={!asset.spaceId || undefined}
                     className={rowClass(!asset.spaceId)}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">

@@ -3,12 +3,15 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '../../../../api/errors';
 import { useAchilles } from '../../../../store/AchillesContext';
 import {
+  createBulkDocs,
   driveRuntime,
   mountDrive,
   resetDemo,
   Q4_LAUNCH_PROJECT_ID,
+  type RecordedRequest,
 } from './demoDriveHarness';
 
 afterEach(() => {
@@ -62,5 +65,48 @@ describe('project UI and the tasks door', () => {
     // The scope changes nothing: the unlinked My Drive file is still listed in Recent.
     expect(await screen.findByText('Personal Q1 Leadership Scratchpad')).toBeTruthy();
     expect((await listRows()).length).toBe(rows.length);
+  });
+
+  it('a scoped list whose next page fails shows the rows so far and Try again, and does not ask again by itself', async () => {
+    await createBulkDocs(51);
+    const recorded: RecordedRequest[] = [];
+    let refuse = true;
+    const runtime = driveRuntime(recorded, (req, body) => {
+      if (refuse && req.path.includes('cursor=')) {
+        throw new ApiError({ status: 500, code: 'internal', message: 'Internal error' });
+      }
+      return body;
+    });
+    mountDrive(runtime, { extra: <ProjectScopeProbe /> });
+    await listRows();
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByRole('heading', { level: 1, name: 'My Drive' });
+    await userEvent.click(screen.getByRole('button', { name: 'Scope to Q4 Launch' }));
+
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.queryByRole('status', { name: 'Loading files' })).toBeNull();
+    const asked = () => recorded.filter((r) => r.path.includes('cursor=')).length;
+    const before = asked();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(asked()).toBe(before);
+
+    refuse = false;
+    await userEvent.click(retry);
+    expect(await screen.findByText(/^No files linked to .+ yet\.$/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  }, 30000);
+
+  it('an opened file offers Link to Project only with tasks', async () => {
+    const open = async () => {
+      await listRows();
+      await userEvent.click(screen.getByText('Personal Q1 Leadership Scratchpad'));
+      await screen.findByRole('button', { name: 'Move to Space' });
+      return screen.queryByRole('button', { name: 'Link to Project' });
+    };
+    mountDrive(driveRuntime([]));
+    expect(await open()).toBeTruthy();
+    cleanup();
+    mountDrive(driveRuntime([]), { access: { capabilities: ['workspace'], migrated: ['workspace'] } });
+    expect(await open()).toBeNull();
   });
 });

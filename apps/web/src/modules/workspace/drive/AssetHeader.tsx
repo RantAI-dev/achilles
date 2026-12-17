@@ -13,6 +13,7 @@ interface AssetHeaderProps {
   projects: TaskProject[];
   canEdit: boolean;
   canMove: boolean;
+  canLinkToProject: boolean;
   canShare: boolean;
   actions: DriveAssetActions;
   /** Stars or unstars the open file; the caller owns the server call. */
@@ -31,6 +32,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
   projects,
   canEdit,
   canMove,
+  canLinkToProject,
   canShare,
   actions,
   onToggleStar,
@@ -73,7 +75,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
     </div>
 
     <div className="flex items-center gap-2 shrink-0">
-      {canMove && (
+      {canLinkToProject && (
         <Tooltip content="Link to Project">
           <Button
             variant="outline"

@@ -111,6 +111,13 @@ describe('opened file on the demo door', () => {
     expect(headingTexts()).toContain('Untitled Document');
   });
 
+  it('a kind no editor opens says so, and not that access was lost', async () => {
+    mountDrive(servedWith(EMPLOYEE_HANDBOOK, (record) => ({ ...record, kind: 'file' })));
+    await userEvent.click(await screen.findByText('Employee handbook'));
+    expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
+    expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
+  });
+
   it('a Base from a template, still kept in this session only, opens at once, can be starred, and the server is not asked', async () => {
     const asked: string[] = [];
     mountDrive(servedWith('', (record) => record, (path) => asked.push(path)), new QueryClient());
