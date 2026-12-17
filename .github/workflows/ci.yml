@@ -302,12 +302,11 @@ jobs:
           docker logs --tail 100 achilles-pg || true
           docker logs --tail 50 seaweedfs || true
 
-  # The deploy and wasm parts and the repository checks. The repository checks always run, so this job
-  # always runs. Each step is skipped when its part was not planned; a failed part does not stop the
-  # ones after it.
+  # The deploy and wasm parts and the repository checks. The job runs whenever the plan succeeded, and
+  # its run step reads the parts from the plan, so no per-part output can skip one.
   deploy-wasm-repo:
     needs: plan
-    if: success() && (needs.plan.outputs.deploy == 'true' || needs.plan.outputs.wasm == 'true' || needs.plan.outputs.repo == 'true')
+    if: success()
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -345,21 +344,20 @@ jobs:
           set -uo pipefail
           now="$(scripts/check.sh --plan ${MODE:+"$MODE"})"
           [ "$now" = "$PLANNED" ] || { echo "The parts changed after setup: planned $PLANNED, now $now."; git status --short; exit 1; }
-      - name: Run the deploy part
-        if: ${{ !cancelled() && needs.plan.outputs.deploy == 'true' }}
+      - name: Run the planned deploy, wasm and repository parts
         env:
           MODE: ${{ needs.plan.outputs.mode }}
-        run: CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part deploy
-      - name: Run the wasm part
-        if: ${{ !cancelled() && needs.plan.outputs.wasm == 'true' }}
-        env:
-          MODE: ${{ needs.plan.outputs.mode }}
-        run: CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part wasm
-      - name: Run the repository checks
-        if: ${{ !cancelled() }}
-        env:
-          MODE: ${{ needs.plan.outputs.mode }}
-        run: CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part repo
+          PLANNED: ${{ needs.plan.outputs.parts }}
+        run: |
+          set -uo pipefail
+          jq -e 'type == "array"' <<<"$PLANNED" >/dev/null || { echo "The planned parts are not a JSON list: $PLANNED"; exit 1; }
+          # A part that fails does not stop the ones after it, and the job fails if any did.
+          fail=0
+          for part in deploy wasm repo; do
+            jq -e --arg p "$part" 'index($p) != null' <<<"$PLANNED" >/dev/null || continue
+            CHECK_LOG_DIR="$RUNNER_TEMP/check-logs" scripts/check.sh ${MODE:+"$MODE"} --part "$part" || fail=1
+          done
+          exit "$fail"
       - name: Upload part logs
         if: always()
         uses: actions/upload-artifact@v4
