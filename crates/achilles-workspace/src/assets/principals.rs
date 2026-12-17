@@ -2,7 +2,6 @@
 //! later rows extend grants without touching call sites.
 
 use achilles_perm::{ObjectType, Relation};
-use sqlx::PgConnection;
 
 use crate::assets::grants::GrantSubject;
 use crate::caller::WorkspaceContext;
@@ -17,10 +16,7 @@ pub struct Principals {
 
 /// Builds the caller's principals for `ctx`. Group membership comes from perm, so the answer
 /// matches `check`. A guest gets no group principal: a group grant never reaches a guest.
-pub async fn principals(
-    _conn: &mut PgConnection,
-    ctx: &WorkspaceContext<'_>,
-) -> Result<Principals, WorkspaceError> {
+pub async fn principals(ctx: &WorkspaceContext<'_>) -> Result<Principals, WorkspaceError> {
     let caller = ctx.caller;
     if caller.is_guest() {
         return Ok(Principals {
