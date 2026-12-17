@@ -11,6 +11,7 @@ import { Button } from '../ui/button';
 import { Select } from '../ui/select';
 import { RowRequestStatus } from './memberRowParts';
 import {
+  clampShareRole,
   isAboveCeiling,
   shareCeiling,
   shareRoleLabel,
@@ -245,7 +246,7 @@ export const ShareAssetLinks: React.FC<ShareAssetLinksProps> = ({
   const ceiling = shareCeiling(accessRole);
 
   const [role, setRole] = useState<ShareRole>('commenter');
-  const effectiveRole = role === 'editor' && ceiling !== 'editor' ? ceiling : role;
+  const effectiveRole = clampShareRole(role, ceiling);
   const [audience, setAudience] = useState('members');
   const [expiryPick, setExpiryPick] = useState('none');
   const [customDate, setCustomDate] = useState('');
