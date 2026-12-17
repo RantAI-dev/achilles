@@ -18,6 +18,9 @@
 # depend on the user's git config or on the pull request's own attributes. merge-lane.sh keeps the
 # same list; change both together.
 set -uo pipefail
+# One byte is one character, so a pattern such as [^/]* also matches a name or a line that is not
+# valid UTF-8. A path is a path: a name that starts with ":(top)" is not pathspec magic.
+export LC_ALL=C GIT_LITERAL_PATHSPECS=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 top="$(git rev-parse --show-toplevel)" || exit 2
 [ -n "$top" ] || { echo "guard: git cannot find the repository root" >&2; exit 2; }
@@ -59,7 +62,7 @@ trap 'rm -rf "$work"' EXIT
 # never read as an empty change.
 lane_read() {
   local out="$1"; shift
-  git --attr-source="$attr_tree" diff "${pins[@]}" "$@" "$mb" HEAD -- >"$out" 2>"$work/err" || {
+  git -c core.attributesFile=/dev/null --attr-source="$attr_tree" diff "${pins[@]}" "$@" "$mb" HEAD -- >"$out" 2>"$work/err" || {
     echo "guard: git diff failed: $(head -n 1 "$work/err")" >&2; exit 2; }
 }
 # test_cases <rev> <path>: the test declarations in the file at <rev>, zero when the path is
@@ -103,7 +106,7 @@ grep -Ev '^(#|$)' "$rules/protected-paths" > "$work/protected.txt"; rc=$?
 [ "$rc" -le 1 ] || { echo "guard: cannot read $rules/protected-paths" >&2; exit 2; }
 mapfile -t protected < "$work/protected.txt"
 if [ "${#protected[@]}" -gt 0 ]; then
-  printf '%s\n' "${protected[@]}" > "$work/protected.re"
+  printf '%s\n' "${protected[@]}" > "$work/protected.re" || { echo "guard: cannot write the patterns" >&2; exit 2; }
   # grep exits 2 on a bad pattern: that stops the guard, instead of reading as "nothing protected".
   # -a: a name that is not valid UTF-8 makes grep treat the list as binary and hide the match.
   grep -azqE -f "$work/protected.re" "$work/names"; hit=$?
@@ -150,22 +153,19 @@ awk '
 # of the three patterns, so a large move (24,000 lines) does not fork a grep for every line.
 grep -aE -- "$secret_pat|$skip_pat|$suppress_pat" "$work/added" > "$work/suspects"; rc=$?
 [ "$rc" -le 1 ] || { echo "guard: cannot scan the added lines" >&2; exit 2; }
+# line_has <pattern>: whether the line in $work/line matches. It reads a file, not a here-string:
+# bash reports a here-string it could not write as 1, the same as "no match".
+line_has() {
+  grep -aEq -- "$1" "$work/line"; local rc=$?
+  [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
+  return "$rc"
+}
 while IFS= read -r line; do
   loc="${line%%$'\t'*}"; text="${line#*$'\t'}"
-  grep -Eq -- "$secret_pat" <<<"$text"; rc=$?
-  [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
-  if [ "$rc" -eq 0 ]; then
-    block "secret: $loc looks like a credential"
-  else
-    grep -Eq -- "$skip_pat" <<<"$text"; rc=$?
-    [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
-    if [ "$rc" -eq 0 ]; then
-      block "skip: $loc: $(printf '%s' "$text" | cut -c1-100)"
-    else
-      grep -Eq -- "$suppress_pat" <<<"$text"; rc=$?
-      [ "$rc" -le 1 ] || { echo "guard: cannot scan an added line" >&2; exit 2; }
-      [ "$rc" -eq 0 ] && warn "suppression: $loc: $(printf '%s' "$text" | cut -c1-100)"
-    fi
+  printf '%s\n' "$text" > "$work/line" || { echo "guard: cannot write an added line" >&2; exit 2; }
+  if line_has "$secret_pat"; then block "secret: $loc looks like a credential"
+  elif line_has "$skip_pat"; then block "skip: $loc: $(printf '%s' "$text" | cut -c1-100)"
+  elif line_has "$suppress_pat"; then warn "suppression: $loc: $(printf '%s' "$text" | cut -c1-100)"
   fi
 done < "$work/suspects"
 
@@ -173,9 +173,22 @@ done < "$work/suspects"
 name_grep "$work/hits" "$work/names" -- "$deps_file"
 while IFS= read -r -d '' f; do warn "deps: $f changed — a new dependency needs the owner's approval"; done \
   < "$work/hits"
+# A submodule commit (mode 160000) is a dependency too, also when .gitmodules does not change.
+lane_read "$work/raw" --raw
+grep -aE '^:(160000 |[0-7]{6} 160000 )' "$work/raw" > "$work/hits"; rc=$?
+[ "$rc" -le 1 ] || { echo "guard: cannot read the changed modes" >&2; exit 2; }
+while IFS= read -r line; do warn "deps: submodule ${line#*$'\t'} changed — a new dependency needs the owner's approval"; done \
+  < "$work/hits"
 
-# 8. Size: added and removed lines, with renames already split into a delete and an add
+# 8. Size: added and removed lines, with renames already split into a delete and an add. git counts
+# no lines in a file it reads as binary (one NUL byte is enough), so such a file has no known size
+# unless its name says that it is an image, a font or other media.
 lane_read "$work/numstat" --numstat
+binary_file='\.(png|jpe?g|gif|webp|avif|ico|icns|woff2?|ttf|otf|wasm|pdf|mp3|mp4|m4a|webm|ogg|wav|zip|gz|docx|xlsx|pptx)"?$'
+awk '$1 == "-" { sub(/^-\t-\t/, ""); print }' "$work/numstat" > "$work/binary" || { echo "guard: cannot read the sizes" >&2; exit 2; }
+grep -aivE -- "$binary_file" "$work/binary" > "$work/hits"; rc=$?
+[ "$rc" -le 1 ] || { echo "guard: cannot read the binary files" >&2; exit 2; }
+while IFS= read -r line; do warn "size: $line reads as binary, so its changed lines cannot be counted"; done < "$work/hits"
 lines=$(awk '$1 != "-" { s += $1 + $2 } END { print s + 0 }' "$work/numstat") \
   || { echo "guard: cannot count the changed lines" >&2; exit 2; }
 [ "$lines" -gt "$max_lines" ] && warn "size: $lines changed lines (limit $max_lines) — review quality drops on large diffs; split it"

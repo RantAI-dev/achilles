@@ -19,7 +19,7 @@ seed="${LANE_SEED:-$root}"
 tmp="$(mktemp -d)" || exit 2
 tmp="$(cd "$tmp" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
-passed=0; failures=0; n=0
+passed=0; failures=0; n=0; last_out=""
 
 # The files lane.yml writes out from the base branch. The lane reads nothing else.
 lane_files=(scripts/merge-lane.sh scripts/guard-diff.sh .agents/risky-paths .agents/protected-paths)
@@ -94,6 +94,7 @@ expect() {
     failures=$((failures + 1)); echo "FAIL [$name] the change could not be made"; return
   fi
   out="$(lane_run "$dir")"; rc=$?
+  last_out="$out"
   judge "$name" "$want" "$rc" "$out"
 }
 
@@ -206,6 +207,90 @@ expect "emptying both rule files and changing a protected file is owner" owner \
   ": > .agents/risky-paths && : > .agents/protected-paths && printf 'it(\"contract v2\", () => {});\n' > tests/contract/auth.contract.test.ts"
 expect "a skip at the end of a very long line is owner" owner \
   "head -c 3000000 /dev/zero | tr '\000' 'x' > docs/long.md && printf ' it.skip(\"y\", () => {});\n' >> docs/long.md"
+
+# The pattern groups that only the added-line scan finds. The words are split here, so that this
+# file does not match them itself.
+expect "an added credential is owner" owner \
+  "printf 'const k = \"AKIA%s\";\n' ABCDEFGHIJKLMNOP >> apps/web/src/app.ts"
+expect "an added suppression is owner" owner \
+  "printf '// @ts-%s\n' ignore >> apps/web/src/app.ts"
+expect "a risky file with a non-UTF-8 name is owner" owner \
+  "f=\$(printf 'infra/a\377b.tf') && mkdir -p infra && printf 'x\n' > \"\$f\""
+expect "a dependency file with a non-UTF-8 name is owner" owner \
+  "f=\$(printf 'requirements\377.txt') && printf 'x\n' > \"\$f\""
+expect "emptying both rule files and changing a risky file is owner, for the risky rule" owner \
+  ": > .agents/risky-paths && : > .agents/protected-paths && mkdir -p infra && printf 'x\n' > infra/x.tf"
+case "$last_out" in *"risky path: infra/x.tf"*) passed=$((passed + 1)) ;;
+  *) failures=$((failures + 1)); echo "FAIL [the risky rule comes from the base] no risky path reason" ;; esac
+expect "a source file with a NUL byte has no known size and is owner" owner \
+  "{ printf 'const a = 1;\\0\n'; seq 1 700; } > apps/web/src/nul.ts"
+expect "a new image is auto" auto \
+  "mkdir -p apps/web/public && head -c 300000 /dev/urandom > apps/web/public/a.png"
+expect "a submodule commit without .gitmodules is owner" owner \
+  "git update-index --add --cacheinfo 160000,\$(git rev-parse HEAD),vendor/x && mkdir -p vendor/x && git -C vendor/x init -q && git -C vendor/x commit -q --allow-empty -m 'test module'"
+
+# Test files whose names look like pathspec magic. The base holds each with two cases.
+magic_base() {
+  { [ -d "$tmp/template" ] || template; } && cp -a "$tmp/template" "$1" && cd "$1" && guard_repo || return 1
+  for f in ':(top)x.test.ts' ':(glob)x.test.ts' ':!x.test.ts'; do
+    printf 'it("a", () => {});\nit("b", () => {});\n' > "$f" || return 1
+  done
+  git add -A && git commit -qm "test main" && git switch -q -c pr
+}
+i=0
+for f in ':(top)x.test.ts' ':(glob)x.test.ts' ':!x.test.ts'; do
+  for want in owner auto; do
+    i=$((i + 1)); dir="$tmp/magic$i"
+    if [ "$want" = owner ]; then text='it("a", () => {});\n'
+    else text='it("a", () => {});\nit("b", () => {});\nit("c", () => {});\n'; fi
+    # shellcheck disable=SC2059 # the text is a format on purpose
+    if magic_base "$dir" && printf "$text" > "$f" && git add -A && git commit -qm "test pr"; then
+      out="$(lane_run "$dir")"; rc=$?
+      judge "$f with a test $([ "$want" = owner ] && echo lost || echo added) is $want" "$want" "$rc" "$out"
+    else
+      failures=$((failures + 1)); echo "FAIL [$f] the change could not be made"
+    fi
+  done
+done
+
+# Rule files that exist but cannot be read: the lane cannot decide. Root reads every file.
+if [ "$(id -u)" != 0 ]; then
+  for f in risky-paths protected-paths; do
+    dir="$tmp/unreadable-$f"
+    if new_case "$dir" && mkdir -p infra && printf 'x\n' > infra/x.tf && git add -A && git commit -qm "test pr" \
+        && lane_run "$dir" >/dev/null; [ -f "$dir.lane/.agents/$f" ]; then
+      chmod 000 "$dir.lane/.agents/$f"
+      out="$(cd "$dir" && bash "$dir.lane/scripts/merge-lane.sh" main 2>&1)"; rc=$?
+      chmod 600 "$dir.lane/.agents/$f"
+      judge "an unreadable $f is an error" error "$rc" "$out"
+    else
+      failures=$((failures + 1)); echo "FAIL [an unreadable $f] the change could not be made"
+    fi
+  done
+fi
+
+# Run where git finds no repository root (inside .git), with HOME set to the checkout: cd "" must
+# not continue there.
+dir="$tmp/notop"
+if new_case "$dir" && lane_run "$dir" >/dev/null; [ -d "$dir.lane" ]; then
+  out="$(cd "$dir/.git" && HOME="$dir" bash "$dir.lane/scripts/merge-lane.sh" main 2>&1)"; rc=$?
+  judge "a run outside a work tree is an error" error "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [a run outside a work tree] the case could not be made"
+fi
+
+# Two merge bases: main and the pull request each merged the other's commit. A diff from one base
+# can hide what the merge changes.
+dir="$tmp/crossed"
+if new_case "$dir" && (printf 'a\n' > docs/a.md && git add -A && git commit -qm "test a" \
+    && git switch -q main && printf 'b\n' > docs/b.md && git add -A && git commit -qm "test b" \
+    && b="$(git rev-parse HEAD)" && git merge -q --no-edit pr && git switch -q pr && git merge -q --no-edit "$b" \
+    && printf 'c\n' > docs/c.md && git add -A && git commit -qm "test c"); then
+  out="$(lane_run "$dir")"; rc=$?
+  judge "a branch with two merge bases is owner" owner "$rc" "$out"
+else
+  failures=$((failures + 1)); echo "FAIL [two merge bases] the change could not be made"
+fi
 
 echo "merge_lane_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]

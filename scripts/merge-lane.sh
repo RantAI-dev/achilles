@@ -15,6 +15,9 @@
 # .github/workflows/lane.yml runs the copy from the base branch, so a pull request cannot change the
 # rules that judge it. Every diff is read with the pinned options of guard-diff.sh.
 set -uo pipefail
+# One byte is one character, so a pattern such as [^/]* also matches a name or a line that is not
+# valid UTF-8. A path is a path: a name that starts with ":(top)" is not pathspec magic.
+export LC_ALL=C GIT_LITERAL_PATHSPECS=1
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 top="$(git rev-parse --show-toplevel)" || exit 2
 [ -n "$top" ] || { echo "lane: git cannot find the repository root" >&2; exit 2; }
@@ -34,10 +37,15 @@ attr_tree="$(git hash-object -t tree /dev/null)" || { echo "lane: cannot read an
 mb="$(git merge-base "$base" HEAD)" || { echo "lane: no merge base between $base and HEAD" >&2; exit 2; }
 work="$(mktemp -d)" || exit 2
 trap 'rm -rf "$work"' EXIT
-git --attr-source="$attr_tree" diff "${pins[@]}" -z --name-only "$mb" HEAD -- > "$work/names" \
+cat "$rules/risky-paths" > "$work/risky.txt" || { echo "lane: cannot read $rules/risky-paths" >&2; exit 2; }
+git merge-base --all "$base" HEAD > "$work/bases" || { echo "lane: cannot list the merge bases" >&2; exit 2; }
+git -c core.attributesFile=/dev/null --attr-source="$attr_tree" diff "${pins[@]}" -z --name-only "$mb" HEAD -- > "$work/names" \
   || { echo "lane: git cannot list the change since $base" >&2; exit 2; }
 
 reasons=()
+# With crossed merges there are two merge bases, and a diff from one of them can hide what the
+# merge would change. It cannot happen while the base branch has no merge commits.
+[ "$(wc -l < "$work/bases")" -le 1 ] || reasons+=("history: the branch has more than one merge base with $base")
 # Names only, NUL-separated: a quoted or non-ASCII name stays one path that the patterns can match.
 while IFS= read -r pat || [ -n "$pat" ]; do
   case "$pat" in ''|'#'*) continue ;; esac
@@ -50,7 +58,7 @@ while IFS= read -r pat || [ -n "$pat" ]; do
   if [ "$hit" -eq 0 ] && [ "$found" -eq 0 ]; then
     echo "lane: a risky-paths pattern matched a name but no name could be read" >&2; exit 2
   fi
-done < "$rules/risky-paths"
+done < "$work/risky.txt"
 
 guard_err=0
 # bash, not the file itself: lane.yml writes the guard out with cat-file, which keeps no exec bit.
