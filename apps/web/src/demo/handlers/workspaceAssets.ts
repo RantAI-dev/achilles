@@ -231,7 +231,11 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   if (!obj) return errorResponse('invalid_request', ctx.requestId);
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
-  const shape = patchFieldErrors(obj, DUPLICATE_KEYS, 'title');
+  // The server reads a null title as no title and copies, so only a non-string non-null title fails here.
+  const shape = collectUnknownFields(obj, DUPLICATE_KEYS);
+  if ('title' in obj && obj.title !== null && typeof obj.title !== 'string') {
+    shape.push(fieldError('/title', 'invalid_type', 'title must be a string.'));
+  }
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
   const caller = auth.caller;

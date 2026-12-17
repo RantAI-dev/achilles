@@ -160,6 +160,16 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
     expect(((await sourceRes.json()) as AssetLike).title).toBe('Plan');
   });
 
+  test('a null title copies with the default title, like the server Option', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    const res = await duplicate(fetch, alex, source.id, { title: null });
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as AssetLike;
+    expect(copy.title).toBe('Copy of Plan');
+  });
+
   test('a trashed source answers 409 asset_trashed', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
