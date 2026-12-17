@@ -16,6 +16,8 @@ pub(crate) struct Slot {
     pub(crate) tx: UnboundedSender<RoomMsg>,
     /// The bytes this room counts against the caps. Zero until its load is admitted.
     pub(crate) cost: u64,
+    /// The room appended at least once since it opened: at shutdown it is drained first.
+    pub(crate) dirty: bool,
 }
 
 /// The caps the rooms are admitted under.
@@ -74,6 +76,7 @@ impl Rooms {
                 org_id,
                 tx: tx.clone(),
                 cost: 0,
+                dirty: false,
             },
         );
         Some(Found::Opened { tx, rx, room_id })
@@ -147,6 +150,25 @@ impl Rooms {
         }
         self.set_cost(asset_id, room_id, 0);
         self.slots.remove(&asset_id);
+    }
+
+    /// Marks the room dirty: it appended successfully, so at shutdown it drains first.
+    pub(crate) fn mark_dirty(&mut self, asset_id: Uuid, room_id: u64) {
+        if let Some(slot) = self
+            .slots
+            .get_mut(&asset_id)
+            .filter(|slot| slot.room_id == room_id)
+        {
+            slot.dirty = true;
+        }
+    }
+
+    /// Every open room's sender with its dirty flag, for the phased shutdown.
+    pub(crate) fn senders_with_dirty(&self) -> Vec<(Uuid, UnboundedSender<RoomMsg>, bool)> {
+        self.slots
+            .iter()
+            .map(|(asset_id, slot)| (*asset_id, slot.tx.clone(), slot.dirty))
+            .collect()
     }
 
     /// The senders of the open rooms that `pick` accepts, as `(asset, org, sender)`.

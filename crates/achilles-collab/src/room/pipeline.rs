@@ -34,6 +34,8 @@ struct Applied {
     noop: bool,
     /// The blob ids the changed content references.
     blobs: BTreeSet<Uuid>,
+    /// The update carries a non-empty delete set.
+    has_deletes: bool,
 }
 
 /// What the blocking gate decided about one update, before it is applied or refused.
@@ -173,7 +175,8 @@ impl Room {
                 }
             }
         }
-        self.commit(conn, bytes, pre_sv, &fresh_clients).await
+        self.commit(conn, bytes, pre_sv, &fresh_clients, applied.has_deletes)
+            .await
     }
 
     /// Closes the sender with `close`, then reloads the room so its document holds only what the
@@ -259,8 +262,10 @@ fn owns(
     })
 }
 
-/// The size rules of plan item 11: the estimate is refreshed by a full encode only when it is
-/// suspect. False when the update would add content past the document's cap.
+/// The size rules of plan item 11, as amended: the estimate is refreshed by a full encode only
+/// when it is suspect — past twice the real size, a megabyte of updates applied, or a delete
+/// applied since the last encode (an edited-down document must not keep refusing inserts on
+/// its stale estimate). False when the update would add content past the document's cap.
 fn fits(
     sizes: &mut Sizes,
     len: usize,
@@ -274,16 +279,20 @@ fn fits(
             estimate: real,
             real,
             applied_since: 0,
+            deleted_since: false,
         };
     }
     if sizes.estimate.saturating_add(len) > max
-        && (sizes.real.saturating_add(MIB) < max || sizes.applied_since >= MIB)
+        && (sizes.real.saturating_add(MIB) < max
+            || sizes.applied_since >= MIB
+            || sizes.deleted_since)
     {
         let real = measure();
         *sizes = Sizes {
             estimate: real,
             real,
             applied_since: 0,
+            deleted_since: false,
         };
     }
     !(adds_content && sizes.estimate.saturating_add(len) > max)
@@ -296,6 +305,7 @@ fn apply_update(
     handler: &dyn CrdtAssetHandler,
     update: Update,
 ) -> Result<Applied, Failure> {
+    let has_deletes = !update.delete_set().is_empty();
     let before = live.doc.transact().state_vector();
     let mut recorder = ChangeRecorder::start(&live.doc, handler.roots());
     recorder
@@ -307,10 +317,92 @@ fn apply_update(
         return Ok(Applied {
             noop: true,
             blobs: BTreeSet::new(),
+            has_deletes,
         });
     }
     let blobs = handler
         .validate_changes(&live.doc, &changes, &mut *live.state)
         .map_err(|_| Failure::Violation)?;
-    Ok(Applied { noop: false, blobs })
+    Ok(Applied {
+        noop: false,
+        blobs,
+        has_deletes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::{Sizes, fits};
+
+    fn sizes(estimate: usize, real: usize, applied_since: usize, deleted_since: bool) -> Sizes {
+        Sizes {
+            estimate,
+            real,
+            applied_since,
+            deleted_since,
+        }
+    }
+
+    #[test]
+    fn typing_near_the_cap_does_not_reencode_on_every_update() {
+        let calls = Cell::new(0_usize);
+        let mut sizes = sizes(9900, 9900, 0, false);
+        let accepted = fits(&mut sizes, 200, true, 10_000, || {
+            calls.set(calls.get() + 1);
+            5000
+        });
+        assert!(!accepted, "the estimate itself is past the cap");
+        assert_eq!(calls.get(), 0, "no encode happens for the refusal");
+        // A megabyte of further applied updates makes the estimate suspect: one encode, after
+        // which the true size fits again.
+        sizes.applied_since = 1 << 20;
+        let accepted = fits(&mut sizes, 200, true, 10_000, || {
+            calls.set(calls.get() + 1);
+            5000
+        });
+        assert!(accepted);
+        assert_eq!(calls.get(), 1, "exactly one encode for the megabyte");
+        assert_eq!(sizes.estimate, 5000);
+        // Near the cap again, with neither a delete nor a megabyte applied: refused from the
+        // estimate alone, still without an encode.
+        sizes.estimate = 9900;
+        let accepted = fits(&mut sizes, 200, true, 10_000, || {
+            calls.set(calls.get() + 1);
+            5000
+        });
+        assert!(!accepted);
+        assert_eq!(
+            calls.get(),
+            1,
+            "typing near the cap never re-encodes per update"
+        );
+    }
+
+    #[test]
+    fn a_delete_since_the_last_encode_reencodes_before_refusing_an_insert() {
+        let calls = Cell::new(0_usize);
+        let mut sizes = sizes(9900, 9900, 0, true);
+        let accepted = fits(&mut sizes, 200, true, 10_000, || {
+            calls.set(calls.get() + 1);
+            100
+        });
+        assert!(accepted, "the edited-down document takes the insert");
+        assert_eq!(calls.get(), 1);
+        assert!(!sizes.deleted_since, "the encode clears the suspicion");
+        assert_eq!(sizes.estimate, 100);
+    }
+
+    #[test]
+    fn a_delete_only_update_is_never_refused_by_the_cap() {
+        let calls = Cell::new(0_usize);
+        let mut sizes = sizes(20_000, 20_000, 0, false);
+        let accepted = fits(&mut sizes, 200, false, 10_000, || {
+            calls.set(calls.get() + 1);
+            20_000
+        });
+        assert!(accepted);
+        assert_eq!(calls.get(), 0);
+    }
 }
