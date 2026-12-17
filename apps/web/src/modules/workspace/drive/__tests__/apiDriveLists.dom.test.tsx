@@ -172,12 +172,16 @@ describe('Drive lists on the API hooks', () => {
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     const firstPage = await listRows();
     await waitFor(() => expect(firstPage.length).toBe(50));
-    expect(await screen.findByText('50+')).toBeTruthy();
+    // NumberFlow splits the count into animated pieces, so read the badge off its row.
+    const badgeText = () =>
+      screen.getByRole('heading', { level: 1 }).parentElement?.textContent ?? '';
+    expect(badgeText()).toContain('50+');
 
     await userEvent.click(screen.getByRole('button', { name: 'Show more' }));
     await waitFor(async () => {
       expect((await listRows()).length).toBe(52);
     });
+    expect(badgeText()).not.toContain('52+');
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
   }, 30000);
 

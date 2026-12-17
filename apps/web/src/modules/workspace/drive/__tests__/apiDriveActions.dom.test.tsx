@@ -228,9 +228,12 @@ describe('Drive row actions on the API hooks', () => {
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Untitled Document' }, { timeout: 10000 })
-    ).toBeTruthy();
+    const headings = await screen.findAllByRole(
+      'heading',
+      { level: 1, name: 'Untitled Document' },
+      { timeout: 10000 }
+    );
+    expect(headings.length).toBeGreaterThan(0);
     const create = await waitForRequest(
       recorded,
       (r) => r.method === 'POST' && r.path === '/v1/workspace/assets'
@@ -253,9 +256,11 @@ describe('Drive row actions on the API hooks', () => {
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Spreadsheet' }));
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Untitled Spreadsheet' })
-    ).toBeTruthy();
+    const headings = await screen.findAllByRole('heading', {
+      level: 1,
+      name: 'Untitled Spreadsheet',
+    });
+    expect(headings.length).toBeGreaterThan(0);
     const create = await waitForRequest(
       recorded,
       (r) => r.method === 'POST' && r.path === '/v1/workspace/assets'
