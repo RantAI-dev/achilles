@@ -1,0 +1,276 @@
+{
+  "spaces": [
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000001",
+      "name": "Company handbook",
+      "description": "Policies, rituals and references for everyone at RantAI.",
+      "visibility": "company",
+      "defaultAccess": "view",
+      "teamId": null,
+      "isTeamDefault": false,
+      "icon": "book",
+      "members": []
+    },
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000002",
+      "name": "Leadership",
+      "description": "Quarterly planning for the leadership team.",
+      "visibility": "private",
+      "defaultAccess": "edit",
+      "teamId": null,
+      "isTeamDefault": false,
+      "icon": "lock",
+      "members": [
+        {
+          "userId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+          "role": "manager",
+          "orgAdmin": true
+        },
+        {
+          "userId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+          "role": "member",
+          "orgAdmin": true
+        }
+      ]
+    },
+    {
+      "id": "00637132-63b1-519f-89a2-5521e22275b6",
+      "name": "Engineering",
+      "description": "PRDs, architecture specs, Q4 Product Ops Base, and sprint docs",
+      "visibility": "team",
+      "defaultAccess": "edit",
+      "teamId": "abba459e-8f2d-5ac3-900c-5b961a21b6ff",
+      "isTeamDefault": true,
+      "icon": "users",
+      "members": []
+    },
+    {
+      "id": "65b745b4-94e0-54c3-973e-c8f7d9271ecb",
+      "name": "Finance & Ops",
+      "description": "Budget forecasts, vendor trackers, and operational records",
+      "visibility": "team",
+      "defaultAccess": "edit",
+      "teamId": "52bb7af8-e10f-57f0-a486-1b9070c4fb3d",
+      "isTeamDefault": true,
+      "icon": "briefcase",
+      "members": []
+    },
+    {
+      "id": "4140ff2f-b509-52b5-ace3-81d443f38abd",
+      "name": "Enterprise Pilot (External)",
+      "description": "Isolated external workspace shared with Northstar Studio partners for SAML pilot onboarding",
+      "visibility": "private",
+      "defaultAccess": "edit",
+      "teamId": null,
+      "isTeamDefault": false,
+      "icon": "lock",
+      "members": [
+        {
+          "userId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+          "role": "manager",
+          "orgAdmin": false
+        },
+        {
+          "userId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+          "role": "member",
+          "orgAdmin": false
+        }
+      ]
+    }
+  ],
+  "assets": [
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000003",
+      "kind": "doc",
+      "title": "Employee handbook",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": "7a1e0000-0000-4000-8000-000000000001",
+      "starredBy": []
+    },
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000004",
+      "kind": "sheet",
+      "title": "2026 budget assumptions",
+      "ownerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "spaceId": "7a1e0000-0000-4000-8000-000000000001",
+      "starredBy": []
+    },
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000005",
+      "kind": "doc",
+      "title": "Platform architecture overview",
+      "ownerId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "spaceId": "00637132-63b1-519f-89a2-5521e22275b6",
+      "starredBy": []
+    },
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000006",
+      "kind": "base",
+      "title": "Release tracker",
+      "ownerId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "spaceId": "00637132-63b1-519f-89a2-5521e22275b6",
+      "starredBy": []
+    },
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000007",
+      "kind": "doc",
+      "title": "2027 strategy draft",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": "7a1e0000-0000-4000-8000-000000000002",
+      "starredBy": []
+    },
+    {
+      "id": "7a1e0000-0000-4000-8000-000000000008",
+      "kind": "sheet",
+      "title": "Q3 forecast working notes",
+      "ownerId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "spaceId": null,
+      "starredBy": []
+    },
+    {
+      "id": "5006adc9-ab6f-58c6-9997-b44aacfa4ef0",
+      "kind": "doc",
+      "title": "Q4 Product Launch Plan",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": "00637132-63b1-519f-89a2-5521e22275b6",
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "59cd5757-90e0-5c1d-b6c4-0d478fabfd8c",
+      "kind": "doc",
+      "title": "Team Onboarding Guide",
+      "ownerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "spaceId": "7a1e0000-0000-4000-8000-000000000001",
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "461c34b1-cc61-5594-941f-bcff5bc1d770",
+      "kind": "sheet",
+      "title": "Q4 Marketing Budget",
+      "ownerId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "spaceId": "65b745b4-94e0-54c3-973e-c8f7d9271ecb",
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af",
+      "kind": "slide",
+      "title": "Q4 Team Kickoff Deck",
+      "ownerId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+      "spaceId": "00637132-63b1-519f-89a2-5521e22275b6",
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "304a6457-9782-59e2-8e4d-d324f4109199",
+      "kind": "form",
+      "title": "Customer Feedback Survey",
+      "ownerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "spaceId": null,
+      "starredBy": []
+    },
+    {
+      "id": "b62e0f49-9497-5dc1-b67e-ab41b5e8633d",
+      "kind": "base",
+      "title": "Product Roadmap",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": "00637132-63b1-519f-89a2-5521e22275b6",
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "d1b5191e-b674-5945-8df3-7201b71abf72",
+      "kind": "base",
+      "title": "Customer Feedback Tracker",
+      "ownerId": "cfee272a-fb45-51e4-ae97-94771712ebae",
+      "spaceId": null,
+      "starredBy": []
+    },
+    {
+      "id": "8c8ec940-719b-5212-a287-45babe110307",
+      "kind": "doc",
+      "title": "HR Compensation Guidelines",
+      "ownerId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "spaceId": "7a1e0000-0000-4000-8000-000000000002",
+      "starredBy": []
+    },
+    {
+      "id": "74b6c39d-7e5d-5f30-a470-fd8b8fdb2448",
+      "kind": "doc",
+      "title": "Q4 Executive Strategy & M&A Brief",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": "7a1e0000-0000-4000-8000-000000000002",
+      "starredBy": []
+    },
+    {
+      "id": "0db64d98-e0dd-50f0-9ef7-1ca6b4477998",
+      "kind": "doc",
+      "title": "Northstar Enterprise Pilot Scope & SAML Guide",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": "4140ff2f-b509-52b5-ace3-81d443f38abd",
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "15718811-c6cc-56b4-b98e-0a813df1cda0",
+      "kind": "doc",
+      "title": "Personal Q1 Leadership Scratchpad",
+      "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+      "spaceId": null,
+      "starredBy": []
+    },
+    {
+      "id": "f7c3a427-03b3-5af7-8221-3949d5c07d39",
+      "kind": "doc",
+      "title": "Eng 1:1 Career Growth Notes (Private)",
+      "ownerId": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+      "spaceId": null,
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "b76f3363-9a24-5a8e-9a64-0485a25d667a",
+      "kind": "doc",
+      "title": "Q4 Audit Prep Working Notes (Private)",
+      "ownerId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+      "spaceId": null,
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    },
+    {
+      "id": "9617ed6d-6b73-5c9e-8d0b-10693a824fd8",
+      "kind": "doc",
+      "title": "Frontend Performance Scratchpad",
+      "ownerId": "ac096b88-e5d9-5f54-b911-206c27aecfd2",
+      "spaceId": null,
+      "starredBy": []
+    },
+    {
+      "id": "8aa4b3c4-4728-558a-b316-300a5b57a47a",
+      "kind": "doc",
+      "title": "Northstar Pilot Integration Checklist",
+      "ownerId": "fa369b35-6fe9-5689-bddb-96773dfb0a6c",
+      "spaceId": null,
+      "starredBy": [
+        "94bcde57-5863-5a56-8dac-48bc39c90cef"
+      ]
+    }
+  ],
+  "grants": [
+    {
+      "assetId": "0db64d98-e0dd-50f0-9ef7-1ca6b4477998",
+      "userId": "fa369b35-6fe9-5689-bddb-96773dfb0a6c",
+      "role": "viewer"
+    }
+  ]
+}
