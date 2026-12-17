@@ -187,6 +187,44 @@ async fn duplicating_a_sheet_and_a_slide_copies_their_content() {
     env.finish().await;
 }
 
+/// Holds the Space row `FOR UPDATE` on a side connection, starts a duplicate by `editor` so it
+/// waits inside its transaction, starts the delete of `org` so it waits too, then releases the
+/// Space row. Returns the duplicate's and the delete's results.
+pub(crate) async fn duplicate_and_delete_when_the_duplicate_waits_on_its_space(
+    pool: &PgPool,
+    ws: &WorkspaceService,
+    editor: &WorkspaceCaller,
+    source: Uuid,
+    space: Uuid,
+    org: Uuid,
+) -> (Result<AssetView, WorkspaceError>, Result<u64, sqlx::Error>) {
+    let mut holder = pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM workspace_spaces WHERE id = $1 FOR UPDATE")
+        .bind(space)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let duplicating = tokio::spawn({
+        let (ws, caller) = (ws.clone(), editor.clone());
+        async move { ws.duplicate_asset(&caller, source, None).await }
+    });
+    wait_for_lock_waits(pool, 1).await;
+    let deleting = tokio::spawn({
+        let pool = pool.clone();
+        async move {
+            sqlx::query("DELETE FROM organizations WHERE id = $1")
+                .bind(org)
+                .execute(&pool)
+                .await
+                .map(|done| done.rows_affected())
+        }
+    });
+    wait_for_lock_waits(pool, 2).await;
+    holder.commit().await.unwrap();
+
+    (join(duplicating).await, join(deleting).await)
+}
+
 /// Why this order deadlocks without the organization lock taken first (B11). The duplicate locks the
 /// source asset `FOR SHARE`, then waits on the Space row that connection T holds. The delete locks
 /// the organization row, then waits on the source asset the duplicate holds. Once T commits, the
@@ -215,32 +253,17 @@ async fn organization_delete_and_duplicate_never_deadlock_when_the_duplicate_wai
     )
     .await;
 
-    let mut holder = pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM workspace_spaces WHERE id = $1 FOR UPDATE")
-        .bind(space.id)
-        .execute(&mut *holder)
-        .await
-        .unwrap();
-    let duplicating = tokio::spawn({
-        let (ws, caller, source) = (env.ws.clone(), env.caller(&editor), source.id);
-        async move { ws.duplicate_asset(&caller, source, None).await }
-    });
-    wait_for_lock_waits(&pool, 1).await;
-    let deleting = tokio::spawn({
-        let (pool, org) = (pool.clone(), env.org);
-        async move {
-            sqlx::query("DELETE FROM organizations WHERE id = $1")
-                .bind(org)
-                .execute(&pool)
-                .await
-                .map(|done| done.rows_affected())
-        }
-    });
-    wait_for_lock_waits(&pool, 2).await;
-    holder.commit().await.unwrap();
-
-    expect_delete(0, join(deleting).await);
-    expect_duplicate(0, join(duplicating).await);
+    let (duplicate, delete) = duplicate_and_delete_when_the_duplicate_waits_on_its_space(
+        &pool,
+        &env.ws,
+        &env.caller(&editor),
+        source.id,
+        space.id,
+        env.org,
+    )
+    .await;
+    expect_delete(0, delete);
+    expect_duplicate(0, duplicate);
     assert_eq!(rows(&pool, "workspace_assets", env.org).await, 0);
     assert_eq!(rows(&pool, "crdt_heads", env.org).await, 0);
     env.finish().await;
@@ -252,6 +275,7 @@ pub(crate) struct Fixture {
     pub(crate) org: Uuid,
     pub(crate) editor: WorkspaceCaller,
     pub(crate) source: Uuid,
+    pub(crate) space: Uuid,
 }
 
 pub(crate) async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixture {
@@ -278,16 +302,21 @@ pub(crate) async fn fresh_org(env: &Env, store: &CrdtStore, race: usize) -> Fixt
         org,
         editor,
         source: source.id,
+        space: space.id,
     }
 }
 
 /// 100 races between a duplicate and the delete of its organization, each with a fresh organization,
-/// started behind one barrier. Neither may fail with 40P01, and the delete leaves no row behind.
+/// started behind one barrier. The delete is delayed by 1 ms per race number, from none to 99 ms,
+/// so early races let the delete win and late ones let the duplicate win; at least 10 duplicates
+/// must copy. Neither side may fail with 40P01, and the delete leaves no row behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn organization_delete_and_duplicate_never_deadlock() {
     let env = Env::with_hooks(duplicate_hooks()).await;
     let pool = env.pool().clone();
     let store = crdt_store(&pool);
+    let mut copied = 0;
+    let mut not_found = 0;
     for race in 0..100 {
         let fixture = fresh_org(&env, &store, race).await;
         let barrier = Arc::new(Barrier::new(2));
@@ -302,8 +331,10 @@ async fn organization_delete_and_duplicate_never_deadlock() {
         let deleting = tokio::spawn({
             let (pool, org) = (pool.clone(), fixture.org);
             let barrier = barrier.clone();
+            let delay = Duration::from_millis(race as u64);
             async move {
                 barrier.wait().await;
+                sleep(delay).await;
                 sqlx::query("DELETE FROM organizations WHERE id = $1")
                     .bind(org)
                     .execute(&pool)
@@ -311,7 +342,11 @@ async fn organization_delete_and_duplicate_never_deadlock() {
                     .map(|done| done.rows_affected())
             }
         });
-        expect_duplicate(race, join(duplicating).await);
+        if expect_duplicate(race, join(duplicating).await) {
+            copied += 1;
+        } else {
+            not_found += 1;
+        }
         expect_delete(race, join(deleting).await);
         assert_eq!(
             rows(&pool, "workspace_assets", fixture.org).await,
@@ -324,6 +359,8 @@ async fn organization_delete_and_duplicate_never_deadlock() {
             "race {race}"
         );
     }
+    println!("organization delete races: {copied} duplicates copied, {not_found} not found");
+    assert!(copied >= 10, "only {copied} of 100 duplicates copied");
     env.finish().await;
 }
 
@@ -455,10 +492,11 @@ pub(crate) fn expect_delete(race: usize, delete: Result<u64, sqlx::Error>) {
 }
 
 /// The duplicate copies the asset, or finds the source gone. Any other error fails the race, and a
-/// 40P01 deadlock is named.
-pub(crate) fn expect_duplicate(race: usize, duplicate: Result<AssetView, WorkspaceError>) {
+/// 40P01 deadlock is named. Returns whether the duplicate copied the asset.
+pub(crate) fn expect_duplicate(race: usize, duplicate: Result<AssetView, WorkspaceError>) -> bool {
     match duplicate {
-        Ok(_) | Err(WorkspaceError::NotFound) => {}
+        Ok(_) => true,
+        Err(WorkspaceError::NotFound) => false,
         Err(WorkspaceError::Database(err)) => panic!(
             "race {race}: the duplicate failed with SQLSTATE {:?}: {err}",
             sqlstate(&err)
