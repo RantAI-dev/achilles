@@ -72,12 +72,13 @@ pub async fn prune_expired(
 }
 
 /// [`prune_expired`] in its own short transaction that commits, so the result survives a rollback
-/// of the caller's transaction. It locks the org row first, as every writer does.
+/// of the caller's transaction. It locks the org row first, as every writer does. It runs inside a
+/// request, so it opens a request transaction (`lock_timeout` applies).
 pub async fn prune_expired_committed(
     pool: &PgPool,
     org_id: Uuid,
 ) -> Result<PruneOutcome, WorkspaceError> {
-    let mut tx = pool.begin().await?;
+    let mut tx = achilles_db::begin_request(pool).await?;
     lock_row(&mut tx, org_id).await?;
     let outcome = prune_expired(&mut tx, org_id).await?;
     tx.commit().await?;
