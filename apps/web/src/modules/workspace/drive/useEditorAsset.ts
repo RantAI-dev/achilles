@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
 import { demoRuntime } from '../../../api/demoRuntime';
+import { isRefused } from '../../../api/errors';
 import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import { useAchilles } from '../../../store/AchillesContext';
-import { isMissingOnServer, isServerAssetId, toEditorAsset, type EditorAsset } from './editorAsset';
+import { isServerAssetId, toEditorAsset, type EditorAsset } from './editorAsset';
 
 /** An open file. `remote` is false for a file the Drive created in this session (see the hook). */
 export type OpenedFile = EditorAsset & { remote: boolean };
@@ -22,7 +23,7 @@ export function useEditorAsset(assetId: string | null | undefined) {
   const query = useWorkspaceAsset(assetId, { enabled: onServer });
   const data = query.data;
   // A refused refetch keeps the old `data`, so the refusal is checked first.
-  const refused = isMissingOnServer(query.error);
+  const refused = isRefused(query.error);
 
   const opened = useMemo<OpenedFile | null>(() => {
     if (!assetId || refused) return null;

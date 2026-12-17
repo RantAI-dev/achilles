@@ -1,6 +1,7 @@
 // The shared mounting pieces of the API Drive tests: the full shell on the demo door, with
 // every request recorded and, where a test needs it, rewritten (a viewer role, a refused move).
 import type { ReactNode } from 'react';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -67,6 +68,8 @@ interface MountOptions {
   access?: { capabilities: string[]; migrated: string[] };
   /** A test-only probe rendered inside the providers, beside the shell. */
   extra?: ReactNode;
+  /** The app's own client retries; without one the hooks use a fallback that does not. */
+  client?: QueryClient;
 }
 
 /** The Drive on the demo door, at /workspace, optionally behind a restricted AccessProvider. */
@@ -91,8 +94,9 @@ export function mountDrive(runtime?: RuntimeHandle, options: MountOptions = {}) 
   ) : (
     shell
   );
+  const routed = runtime ? <RuntimeProvider runtime={runtime}>{placed}</RuntimeProvider> : placed;
   return render(
-    runtime ? <RuntimeProvider runtime={runtime}>{placed}</RuntimeProvider> : placed
+    options.client ? <QueryClientProvider client={options.client}>{routed}</QueryClientProvider> : routed
   );
 }
 

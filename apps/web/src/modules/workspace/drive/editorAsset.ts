@@ -1,5 +1,4 @@
 import type { AssetAccessResponse, AssetResponse } from '../../../api/clients/workspace';
-import { isApiError } from '../../../api/errors';
 import type { WorkspaceAsset, WorkspaceAssetType } from '../../../types/achilles';
 import type { WorkspaceAssetContent } from '../../../types/workspaceAssetContent';
 
@@ -8,11 +7,6 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** False for a file the Drive made in this session only: its id is not a UUID, so the server has no such file. */
 export function isServerAssetId(assetId: string): boolean {
   return UUID.test(assetId);
-}
-
-/** Whether the server refuses to show the file: it is gone, or the viewer may not see it. */
-export function isMissingOnServer(error: unknown): boolean {
-  return isApiError(error) && (error.status === 404 || error.status === 400);
 }
 
 /** What the viewer may do with one open file, as the server's `access` says. */

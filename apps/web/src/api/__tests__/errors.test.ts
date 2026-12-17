@@ -1,6 +1,6 @@
 // Admin and Contacts forms share one formatter, so the same failed request reads the same in both.
 import { describe, expect, it } from 'bun:test';
-import { ApiError, formatMutationError } from '../errors';
+import { ApiError, formatMutationError, isRefused } from '../errors';
 
 describe('formatMutationError', () => {
   it('joins field error messages when the envelope has any', () => {
@@ -24,5 +24,14 @@ describe('formatMutationError', () => {
   it('falls back to one fixed text for an error without a message or a non-error value', () => {
     expect(formatMutationError(new Error(''))).toBe('Something went wrong. Try again.');
     expect(formatMutationError('boom')).toBe('Something went wrong. Try again.');
+  });
+});
+
+describe('isRefused', () => {
+  it('is true for 403 and 404 only', () => {
+    const answered = (status: number) => new ApiError({ status, code: 'any', message: 'Any.' });
+    expect([400, 401, 403, 404, 409, 500].filter((status) => isRefused(answered(status)))).toEqual([403, 404]);
+    expect(isRefused(new Error('The network is down.'))).toBe(false);
+    expect(isRefused(null)).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskProject, WorkspaceAssetType } from '../../types/achilles';
 import { useAccess } from '../../api/AccessProvider';
@@ -198,13 +198,20 @@ export const WorkspaceModule: React.FC = () => {
   const failToast = (title: string, err: unknown) =>
     showToast(title, formatMutationError(err), 'info');
 
+  // One star change per file at a time: a second click on the old state would send it again.
+  const starring = useRef(new Set<string>());
+  const toggleServerStar = (assetId: string, starred: boolean) => {
+    if (starring.current.has(assetId)) return;
+    starring.current.add(assetId);
+    void (starred ? unstarAsset : starAsset)
+      .mutateAsync(assetId)
+      .catch((err) => failToast('Could not update star', err))
+      .finally(() => starring.current.delete(assetId));
+  };
+
   const assetActions: DriveAssetActions = {
     open: setActiveAssetId,
-    toggleStar: (asset) => {
-      void (asset.isStarred ? unstarAsset : starAsset)
-        .mutateAsync(asset.id)
-        .catch((err) => failToast('Could not update star', err));
-    },
+    toggleStar: (asset) => toggleServerStar(asset.id, asset.isStarred),
     share: setShareModalAssetId,
     linkToProject: setLinkingAsset,
     moveToSpace: setMovingAsset,
@@ -269,15 +276,10 @@ export const WorkspaceModule: React.FC = () => {
     const { asset: activeAsset, rights, spaceName } = opened;
     // The header and BaseView each keep their own star control, so both use this one toggle. A file the
     // server does not hold is starred in this session only.
-    const toggleOpenedStar = () => {
-      if (!opened.remote) {
-        toggleStarAsset(activeAsset.id);
-        return;
-      }
-      void (activeAsset.starred ? unstarAsset : starAsset)
-        .mutateAsync(activeAsset.id)
-        .catch((err) => failToast('Could not update star', err));
-    };
+    const toggleOpenedStar = () =>
+      opened.remote
+        ? toggleServerStar(activeAsset.id, Boolean(activeAsset.starred))
+        : toggleStarAsset(activeAsset.id);
     const canShareActiveAsset = SHARE_OPENED_FILE && rights.canShare;
 
     if (activeAsset.type === 'base') {
@@ -307,7 +309,8 @@ export const WorkspaceModule: React.FC = () => {
           spaceName={spaceName}
           projects={activeAssetProjects}
           canEdit={rights.canEdit}
-          canMove={rights.canMove}
+          // Move goes to the server, which does not hold a file made in this session only.
+          canMove={rights.canMove && opened.remote}
           canLinkToProject={rights.canMove && showProjects}
           canShare={canShareActiveAsset}
           actions={assetActions}
