@@ -9,9 +9,8 @@ import {
   noContentResponse,
   parseRawQuery,
   parseUuid,
-  readJsonObject,
 } from '../http';
-import { assetAccess, canViewAsset } from '../workspaceAccess';
+import { assetAccess, viewedAsset } from '../workspaceAccess';
 import {
   grantBySubject,
   grantCeiling,
@@ -23,8 +22,9 @@ import {
   type GrantSubjectRef,
 } from '../workspaceGrantAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseGrantLimit, type KeyedRow } from '../workspaceLists';
-import type { AssetGrantRecord, AssetRecord } from '../workspaceStore';
+import type { AssetGrantRecord } from '../workspaceStore';
 import type { DemoStore } from '../store';
+import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 
 type AssetGrantResponse = components['schemas']['AssetGrantResponse'];
@@ -63,12 +63,6 @@ function describeGrant(store: DemoStore, grant: AssetGrantRecord): AssetGrantRes
   };
 }
 
-/** The asset the path names, when the caller can view it (trashed or not): 404 otherwise. */
-function viewableAsset(ctx: RequestContext, caller: CallerContext, assetId: string): AssetRecord | undefined {
-  const asset = ctx.store.workspace.assets.get(assetId);
-  return asset && asset.orgId === caller.orgId && canViewAsset(ctx.store, asset, caller) ? asset : undefined;
-}
-
 /** Whether the grant names the caller themself; the asset's owner is excluded (theirs is a conflict). */
 function isSelfGrant(subject: GrantSubjectRef, caller: CallerContext, ownerId: string): boolean {
   return subject.type === 'user' && subject.id === caller.userId && subject.id !== ownerId;
@@ -91,11 +85,11 @@ export function handleListGrants(ctx: RequestContext): Response {
   const caller = auth.caller;
   // The server's order: guest first, then viewable, then canShare; the cursor is read last.
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
-  const asset = viewableAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (grantCeiling(assetAccess(ctx.store, asset, caller)) === null) return errorResponse('permission_denied', ctx.requestId);
 
-  const scope = listScope({ assetId });
+  const scope = listScope({ list: 'asset_grants' });
   let after = null;
   if (query.values.has('cursor')) {
     after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
@@ -132,8 +126,9 @@ export async function handleCreateGrant(ctx: RequestContext): Promise<Response> 
   if (!auth.ok) return auth.response;
   const assetId = parseUuid(ctx.params.assetId ?? '');
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = [...collectUnknownFields(obj, CREATE_KEYS), ...scalarTypeErrors(obj, ['email', 'groupId', 'role'], ['notify'])];
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
@@ -156,7 +151,7 @@ export async function handleCreateGrant(ctx: RequestContext): Promise<Response> 
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
-  const asset = viewableAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
   const ceiling = grantCeiling(assetAccess(ctx.store, asset, caller));
@@ -209,8 +204,9 @@ export async function handleUpdateGrant(ctx: RequestContext): Promise<Response> 
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
   const grantId = parseUuid(ctx.params.grantId ?? '');
   if (!grantId) return invalid(ctx.requestId, [fieldError('/grantId', 'invalid', 'Use a valid UUID.')]);
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = [...collectUnknownFields(obj, PATCH_KEYS), ...scalarTypeErrors(obj, ['role'], [])];
   if (shape.length > 0) return invalid(ctx.requestId, shape);
   const role = typeof obj.role === 'string' ? parseGrantRole(obj.role) : undefined;
@@ -218,12 +214,13 @@ export async function handleUpdateGrant(ctx: RequestContext): Promise<Response> 
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
-  const asset = viewableAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
   const ceiling = grantCeiling(assetAccess(ctx.store, asset, caller));
   if (ceiling === null) return errorResponse('permission_denied', ctx.requestId);
-  // PATCH reads the grant after the share check, unlike DELETE: a missing grant is 404 only here.
+  // PATCH reads the grant after the share check, DELETE before it: without share rights a missing
+  // grant is 403 here and 404 there.
   const grant = ctx.store.workspace.grants.find((g) => g.orgId === caller.orgId && g.assetId === assetId && g.id === grantId);
   if (!grant) return errorResponse('not_found', ctx.requestId);
   const subject: GrantSubjectRef = { type: grant.subjectType, id: grant.subjectId };
@@ -254,7 +251,7 @@ export function handleDeleteGrant(ctx: RequestContext): Response {
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
-  const asset = viewableAsset(ctx, caller, assetId);
+  const asset = viewedAsset(ctx.store, caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
   // DELETE reads the grant before the share check: a missing grant is 404 for every caller.
@@ -263,6 +260,9 @@ export function handleDeleteGrant(ctx: RequestContext): Response {
   const isOwnUserGrant = grant.subjectType === 'user' && grant.subjectId === caller.userId;
   if (!assetAccess(ctx.store, asset, caller).canShare && !isOwnUserGrant) {
     return errorResponse('permission_denied', ctx.requestId);
+  }
+  if (ownerAsSubject({ type: grant.subjectType, id: grant.subjectId }, asset.ownerId)) {
+    return errorResponse('conflict', ctx.requestId);
   }
   ctx.store.workspace.grants = ctx.store.workspace.grants.filter((g) => g !== grant);
   ctx.store.audit(caller.orgId, 'workspace.asset_unshared', 'asset', assetId, {

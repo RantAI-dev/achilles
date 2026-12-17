@@ -1,8 +1,9 @@
 import type { components } from '../../api/schema.gen';
-import { collectUnknownFields, errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid, readJsonObject } from '../http';
+import { collectUnknownFields, errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
 import { isOrgAdmin, spaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import type { SpaceMemberRecord, SpaceMemberRole } from '../workspaceStore';
+import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import { isEligibleTeamMember } from './teamsValidate';
 import { orgSpace, viewedSpace } from './workspaceSpaces';
@@ -67,8 +68,9 @@ export async function handleSetSpaceMember(ctx: RequestContext): Promise<Respons
   if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
   const userId = parseUuid(ctx.params.userId ?? '');
   if (!userId) return invalid(ctx.requestId, [fieldError('/userId', 'invalid', 'Use a valid UUID.')]);
-  const obj = await readJsonObject(ctx.init.body);
-  if (!obj) return errorResponse('invalid_request', ctx.requestId);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
   const shape = collectUnknownFields(obj, SET_MEMBER_KEYS);
   if (obj.role !== undefined && obj.role !== null && typeof obj.role !== 'string') {
     shape.push(fieldError('/role', 'invalid_type', 'role must be a string.'));
