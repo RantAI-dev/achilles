@@ -140,7 +140,9 @@ pub(crate) async fn run(init: RoomInit) {
         Err(end) => end,
     };
     registration.checkpoint = end.checkpoint;
-    lock(&shared.rooms).remove(asset_id, room_id);
+    // Dropping the registration now removes the slot and spawns the checkpoint, before `done`
+    // is signalled: whoever waited for the room can then drain a checkpoint that exists.
+    drop(registration);
     rx.close();
     while let Ok(message) = rx.try_recv() {
         match message {
