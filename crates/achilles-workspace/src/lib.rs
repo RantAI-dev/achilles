@@ -8,6 +8,7 @@
 pub mod assets;
 pub mod caller;
 pub mod error;
+pub mod files;
 pub mod hooks;
 pub mod lists;
 pub mod settings;

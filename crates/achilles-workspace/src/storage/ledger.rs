@@ -255,6 +255,29 @@ async fn adjust_ledger(
     Ok(())
 }
 
+/// Consumes one blob's upload reservation: deletes its row and lowers `reserved_bytes` by its
+/// size, returning that size, or `None` when the blob had no reservation. The caller holds the
+/// org row `FOR UPDATE`, so the delete and the subtraction are one ledger move (attach and the
+/// thumbnail commit; Decision 17: reserved plus active is unchanged by consuming).
+pub async fn take_reservation(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<Option<i64>, WorkspaceError> {
+    let size: Option<i64> = sqlx::query_scalar(
+        "DELETE FROM workspace_upload_reservations \
+         WHERE org_id = $1 AND blob_id = $2 RETURNING size_bytes",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(size) = size {
+        subtract_reserved(conn, org_id, size).await?;
+    }
+    Ok(size)
+}
+
 /// Lowers `reserved_bytes` by `size`, never below zero. The caller holds the org row, so the row
 /// exists. A drifted counter that cannot cover `size` would trip the `reserved_bytes >= 0` check
 /// and could never be repaired by removing its reservations, so the subtraction clamps at zero

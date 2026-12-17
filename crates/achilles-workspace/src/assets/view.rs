@@ -133,6 +133,18 @@ pub struct AssetSpace {
     pub name: String,
 }
 
+/// The current file version of a Drive file asset, as the API returns it on attach, thumbnail
+/// and duplicate answers (and single-asset reads). `has_thumbnail` lives here, not on the asset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CurrentVersionView {
+    pub id: Uuid,
+    pub version_number: i32,
+    pub size_bytes: i64,
+    pub content_type: String,
+    pub filename: String,
+    pub has_thumbnail: bool,
+}
+
 /// One asset as the API returns it, already judged for this caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetView {
@@ -148,6 +160,8 @@ pub struct AssetView {
     pub trashed_at: Option<String>,
     pub purge_at: Option<String>,
     pub access: AssetAccess,
+    /// The file's current version; `None` for non-file assets and inside list pages.
+    pub current_version: Option<CurrentVersionView>,
 }
 
 /// Computes one asset's view from the request context, its row, the caller's direct
@@ -244,6 +258,7 @@ pub fn asset_view(
             can_share,
             can_duplicate,
         },
+        current_version: None,
     }
 }
 
@@ -316,5 +331,42 @@ pub(crate) async fn load_view(
     let access = AccessContext::load(conn, ctx).await?;
     let grant_role = grant_role_for(conn, ctx.caller.org_id, row.id, &access.principals).await?;
     let starred = is_starred(conn, ctx.caller.org_id, ctx.caller.user_id, row.id).await?;
-    Ok(asset_view(&access, row, grant_role, starred))
+    let mut view = asset_view(&access, row, grant_role, starred);
+    if row.kind == AssetKind::File {
+        view.current_version = load_current_version(conn, ctx.caller.org_id, row.id).await?;
+    }
+    Ok(view)
+}
+
+/// The asset's current file version joined with its blob, in this org only.
+pub(crate) async fn load_current_version(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    asset_id: Uuid,
+) -> Result<Option<CurrentVersionView>, WorkspaceError> {
+    let row: Option<(Uuid, i32, i64, String, String, bool)> = sqlx::query_as(
+        "SELECT v.id, v.version_number, b.size, b.content_type, b.filename, \
+         v.thumbnail_blob_id IS NOT NULL \
+         FROM workspace_assets a \
+         JOIN workspace_file_versions v \
+           ON v.org_id = a.org_id AND v.asset_id = a.id AND v.id = a.current_file_version_id \
+         JOIN blobs b ON b.org_id = v.org_id AND b.id = v.blob_id \
+         WHERE a.org_id = $1 AND a.id = $2",
+    )
+    .bind(org_id)
+    .bind(asset_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(row.map(
+        |(id, version_number, size_bytes, content_type, filename, has_thumbnail)| {
+            CurrentVersionView {
+                id,
+                version_number,
+                size_bytes,
+                content_type,
+                filename,
+                has_thumbnail,
+            }
+        },
+    ))
 }
