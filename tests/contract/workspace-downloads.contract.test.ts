@@ -845,4 +845,62 @@ describeContract("workspace-downloads", (target) => {
       "invalid_request",
     );
   });
+
+  test("twenty opens of one link at once all answer 200", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "a.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("a"),
+    });
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        api(target(), "POST", "/v1/workspace/share-links/open", { cookie: org.member.cookie, body: { token: link.token } }),
+      ),
+    );
+    for (const res of responses) {
+      const text = await res.text();
+      expect(res.status, text).toBe(200);
+    }
+  });
+
+  test("twenty downloads of one link at once all answer 200", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "a.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("a"),
+    });
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () => linkDownload(target(), org.member, { token: link.token })),
+    );
+    for (const res of responses) {
+      const text = await res.text();
+      expect(res.status, text).toBe(200);
+    }
+  });
+
+  test("twenty downloads of a Space file link at once all answer 200", async () => {
+    const org = await freshOrg(target());
+    const space = await editSpace(target(), org.owner);
+    const asset = await attachedFile(target(), org.member, {
+      filename: "a.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("a"),
+      spaceId: space.id,
+    });
+    const link = await makeLink(target(), org.owner, asset.id);
+
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () => linkDownload(target(), org.member, { token: link.token })),
+    );
+    for (const res of responses) {
+      const text = await res.text();
+      expect(res.status, text).toBe(200);
+    }
+  });
 });
