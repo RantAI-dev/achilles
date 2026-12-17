@@ -123,3 +123,24 @@ describe('POST a private Space: the creator is its manager and leaves memberIds'
   });
 });
 
+describe('GET settings: canCreateSpace is the rule POST /spaces applies', () => {
+  test('a team lead can create a Space under the default admins_and_leads policy', async () => {
+    const fetch = createDemoFetch();
+    const jordan = await login(fetch, 'jordan@rantai.test');
+
+    const settings = await call(fetch, jordan, 'GET', '/v1/workspace/settings');
+    expect(settings.status).toBe(200);
+    expect(await settings.json()).toMatchObject({ spaceCreationPolicy: 'admins_and_leads', canCreateSpace: true });
+    expect((await call(fetch, jordan, 'POST', '/v1/workspace/spaces', { name: 'Lead company', visibility: 'company' })).status).toBe(201);
+  });
+
+  test('a member who leads no team cannot create a Space by default', async () => {
+    const fetch = createDemoFetch();
+    const maya = await login(fetch, 'maya@rantai.test');
+
+    const settings = await call(fetch, maya, 'GET', '/v1/workspace/settings');
+    expect(await settings.json()).toMatchObject({ canCreateSpace: false });
+    expect((await call(fetch, maya, 'POST', '/v1/workspace/spaces', { name: 'Maya company', visibility: 'company' })).status).toBe(403);
+  });
+});
+
