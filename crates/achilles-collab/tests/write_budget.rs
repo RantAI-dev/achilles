@@ -221,7 +221,9 @@ async fn a_send_that_misses_the_close_budget_is_dropped_and_nothing_follows_it()
 
     let registry = Arc::clone(&h.registry);
     tokio::spawn(async move { registry.shutdown(Duration::from_secs(60)).await });
+    h.settle().await;
     tokio::time::advance(Duration::from_secs(2)).await;
+    h.settle().await;
     wait_finished(&socket.task).await;
 
     let (events, violated) = {

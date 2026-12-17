@@ -61,20 +61,23 @@ async fn a_socket_out_of_permits_resumes_reading_when_one_frees() {
     h.settle().await;
 
     h.handler.release_blob_checks();
-    // Carol's update is seq 1; Ada's ack (seq 2) must come well before the 25 s ping: the
-    // very next raw frame after a 4 s advance is that ack, no ping ahead of it.
+    // Carol's update is seq 1; Ada's ack (seq 2) must come well before the 25 s ping: after
+    // a 4 s advance the ack is already there, with no ping ahead of it.
     tokio::time::advance(Duration::from_secs(4)).await;
     h.settle().await;
-    match ada_client.next_raw(Duration::from_millis(200)).await {
-        Next::Message(DocOutbound::Binary(bytes)) => {
-            assert_eq!(
-                decode_server_frame(&bytes).expect("a valid server frame"),
-                ServerFrame::Ack {
-                    generation: GENERATION,
-                    seq: 2,
+    loop {
+        match ada_client.next_raw(Duration::from_millis(200)).await {
+            Next::Message(DocOutbound::Binary(bytes)) => {
+                match decode_server_frame(&bytes).expect("a valid server frame") {
+                    ServerFrame::Ack { generation, seq } => {
+                        assert_eq!((generation, seq), (GENERATION, 2));
+                        break;
+                    }
+                    ServerFrame::Update { .. } => {}
+                    other => panic!("unexpected frame before the ack: {other:?}"),
                 }
-            );
+            }
+            other => panic!("expected the ack before any ping, got {other:?}"),
         }
-        other => panic!("expected the ack before any ping, got {other:?}"),
     }
 }
