@@ -130,14 +130,14 @@ async fn recheck_of_an_organization_and_user_covers_that_user_in_every_asset_of_
     let h = Harness::new();
     let second_asset = h.new_asset();
     let ada = h.member(DocRole::Editor, "Ada");
-    let ada_second = h.member_on(second_asset, h.org, DocRole::Editor, "Ada");
+    h.access.grant(second_asset, &ada, DocRole::Editor, "Ada");
     let bob = h.member(DocRole::Editor, "Bob");
     let mut ada_first_client = joined(&h, &ada).await;
-    let mut ada_second_client = h.open_on(&ada_second, second_asset);
+    let mut ada_second_client = h.open_on(&ada, second_asset);
     ada_second_client.expect_sync().await;
     let mut bob_client = joined(&h, &bob).await;
     h.access.revoke(h.asset, ada.user_id);
-    h.access.revoke(second_asset, ada_second.user_id);
+    h.access.revoke(second_asset, ada.user_id);
     h.manager
         .recheck(RecheckScope::OrgUser {
             org_id: h.org,
