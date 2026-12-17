@@ -12,6 +12,8 @@ use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::error::WorkspaceError;
+use crate::storage::failure::hook_failure;
 use crate::storage::{apply_ref_delta, lock_org_storage};
 
 /// Copies one Drive file's current version onto a duplicate. Registered in `serve.rs`.
@@ -25,6 +27,16 @@ fn hook_error(message: impl Into<String>) -> StorageHookError {
         hook: "drive_duplicate",
         message: message.into(),
         is_retryable: false,
+    }
+}
+
+/// Maps a workspace failure onto the hook error the caller sees, keeping a database
+/// failure's retryability (a deadlock or lock timeout may run the transaction again).
+fn workspace_failure(err: WorkspaceError) -> StorageHookError {
+    match err {
+        WorkspaceError::Database(cause) => hook_failure(cause),
+        WorkspaceError::Hook(hook_err) => hook_err,
+        other => hook_error(other.to_string()),
     }
 }
 
@@ -61,7 +73,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             // the canonical order, before any refs row is locked.
             lock_org_storage(conn, dup.org_id)
                 .await
-                .map_err(|err| hook_error(err.to_string()))?;
+                .map_err(workspace_failure)?;
 
             let source: Option<SourceVersionRow> = sqlx::query_as(
                 "SELECT v.blob_id, v.thumbnail_blob_id, b.size, tb.size \
@@ -78,7 +90,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             .bind(dup.source_asset_id)
             .fetch_optional(&mut *conn)
             .await
-            .map_err(|err| hook_error(err.to_string()))?;
+            .map_err(hook_failure)?;
             let Some((blob_id, thumbnail_blob_id, size_bytes, thumbnail_size)) = source else {
                 return Err(hook_error("the source file has no current version"));
             };
@@ -100,7 +112,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             .bind(dup.actor.user_id)
             .execute(&mut *conn)
             .await
-            .map_err(|err| hook_error(err.to_string()))?;
+            .map_err(hook_failure)?;
             sqlx::query(
                 "UPDATE workspace_assets \
                  SET current_file_version_id = $3, updated_at = now() \
@@ -111,7 +123,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             .bind(version_id)
             .execute(&mut *conn)
             .await
-            .map_err(|err| hook_error(err.to_string()))?;
+            .map_err(hook_failure)?;
 
             // Two blobs in one transaction are locked in id order, by their refs rows here.
             let mut refs: Vec<(Uuid, i64)> = vec![(blob_id, size_bytes)];
@@ -123,7 +135,7 @@ impl AssetDuplicateHook<PgConnection> for DriveDuplicateHook {
             for (ref_blob_id, ref_size) in refs {
                 apply_ref_delta(conn, dup.org_id, ref_blob_id, ref_size, 1, 0)
                     .await
-                    .map_err(|err| hook_error(err.to_string()))?;
+                    .map_err(workspace_failure)?;
             }
 
             achilles_audit::record(

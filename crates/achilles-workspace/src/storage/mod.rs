@@ -32,7 +32,7 @@ use sqlx::PgConnection;
 
 mod asset_guard;
 mod blob_guard;
-mod failure;
+pub(crate) mod failure;
 mod ledger;
 mod prune;
 mod reconcile;
