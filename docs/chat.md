@@ -22,7 +22,8 @@ All payloads are `camelCase`; timestamps are UTC `YYYY-MM-DDTHH:MM:SS.mmmZ`.
   `{ id, kind ("channel" | "dm" | "ext_dm"), name (string | null), description, peer ({ userId, displayName } | null), hasExternalGuests, memberCount, lastSeq, lastReadSeq, unreadCount, lastMessageAt (string | null), createdAt, updatedAt, archivedAt (string | null), archivedBy (string | null) }`
   (`lastReadSeq`, `unreadCount`, and `peer` are computed for the caller).
 - `Message`:
-  `{ id, conversationId, seq, senderId, body, attachments: [{ blobId, filename, contentType, sizeBytes }], createdAt }`
+  `{ id, conversationId, seq, senderId, body, attachments: [{ blobId, filename, contentType, sizeBytes, durationMs?, waveform? }], createdAt }`
+  (`durationMs` and `waveform` are absent unless the sender set them, W4-24)
 - `Member`:
   `{ userId, displayName, isGuest, isExternal, isActive }`
 - `ReadState`:
@@ -78,11 +79,13 @@ control character is `400` on `/body`, and length over 4,000 characters is `400`
    Guests receive `403 permission_denied`; `dm` and `ext_dm` receive `409 conflict`. `userIds` must
    have `1..=100` active members of the caller's org (`400` on `/userIds` or `/userIds/<i>`).
    Existing members are ignored; newly added ids emit `conversation.members_added`.
-8. `POST /v1/conversations/{id}/messages` with header `Idempotency-Key` and `{ body, attachmentIds? }` -> `201 Message`
+8. `POST /v1/conversations/{id}/messages` with header `Idempotency-Key` and `{ body, attachmentIds? }` or `{ body, attachments? }` -> `201 Message`
+   Both fields present (each not `null`) is `400 /attachments`. `attachments` is described in the W4-24 section.
    `Idempotency-Key` must be `1..=128` chars of `[A-Za-z0-9._-]`. Empty trimmed body with no
    attachments is `400 /body`. `attachmentIds` allows at most `10` distinct `ready` blobs in the
    caller's org on which the caller holds `viewer`. Same `Idempotency-Key` and identical
-   `(storedBody, attachmentIds)` replays the original `201 Message` without writing or emitting an
+   `(storedBody, attachments)` (an `attachmentIds` list counts as attachments without media) replays
+   the original `201 Message` without writing or emitting an
    event; same key with a different payload returns `409 conflict`. Sending in an `ext_dm` whose
    contact pair or either membership is no longer active returns `403 permission_denied` (history
    remains readable). Updates the sender's `last_read_seq = GREATEST(last_read_seq, seq)` and the
@@ -376,11 +379,15 @@ message cannot be buzzed and carries no mentions.
 ### Idempotency normalization (both doors)
 
 - Ids are compared in lower-case hyphenated form.
-- Route 8: the hash input is `(body, attachmentIds)`.
+- Route 8: the hash input is `(body, attachments)`. `attachmentIds: [id]` and `attachments: [{ blobId: id }]`
+  hash the same.
   - It adds `threadRootId` when one is set (PR2).
   - It adds `(mentionUserIds, hasMentionAll)` when mentions are present. Here `mentionUserIds` is
     sorted, and keeps the sender's id and non-member ids. A repeated id never reaches the hash,
     because it is `400` (W2-15). The hash covers the request, not the stored set.
+  - It appends one last part, `["media", [[blobId, durationMs or null, waveform or null], ...]]`, in
+    request order, when an attachment carries `durationMs` or `waveform` (W4-24). Without media the
+    hash is the one above, unchanged.
 - Route 21: the hash input is `(isAll, recipientIds sorted)`.
 - Routes 8 and 21 keep separate key spaces. A key starting with `sys.` is `400` on
   `Idempotency-Key` on both routes.
@@ -917,6 +924,58 @@ audits names the actor.
   (`lock_member_status`), then the whole roster `FOR UPDATE`. It writes no conversation row.
 - The deactivation hand-over finds no roster row for a dissolved channel and skips it, so a deactivation that
   waits behind a dissolve writes no `owner_transferred`.
+
+## W4-24 additions: voice message media
+
+A voice message is an audio attachment that carries its length and a short waveform. The server
+stores and returns both. It computes neither: the sender supplies them.
+
+### Shapes
+
+- Request item of `attachments`: `{ blobId: string, durationMs?: integer, waveform?: integer[] }`.
+  Unknown keys are refused.
+- Response: an attachment of a message carries `durationMs` and `waveform` when the sender set them.
+  The keys are absent otherwise, not `null`, so an attachment without media is exactly
+  `{ blobId, filename, contentType, sizeBytes }`. The same keys appear in the send response, in
+  history, in a thread page, in a pin, on a replay and in the `message.created` payload.
+- Storage: `message_attachments.duration_ms integer` (1 to 86,400,000) and `waveform bytea` (1 to 256
+  bytes), both `NULL` for every other attachment.
+
+### Routes
+
+- `POST /v1/conversations/{id}/messages` takes `attachments` or `attachmentIds`. Both present, each not
+  `null`, is `400 /attachments` `invalid`. `attachments: []` and `attachments: null` mean no attachments,
+  as `attachmentIds: []` does.
+- An attachment with `durationMs` or `waveform` needs a blob whose declared `contentType` starts with
+  `audio/`. The declared type decides, because a sniffed type can be absent for valid audio. Nothing is
+  written when this check fails.
+
+### Bounds and error paths
+
+Every error is `400 invalid_request` with `errors` (one entry per bad field), and all field errors of
+one request are collected in one response. The field paths are JSON Pointers into the body.
+
+| Field | Code | When |
+|---|---|---|
+| `/attachments` | `invalid` | Not a list; or both `attachments` and `attachmentIds` are present |
+| `/attachments` | `too_many` | More than 10 items. No item is checked |
+| `/attachments/{i}` | `invalid` | Not an object; a key other than `blobId`, `durationMs`, `waveform`; `durationMs` or `waveform` on a blob that is not audio |
+| `/attachments/{i}/blobId` | `invalid` | Missing, not a string, not a UUID, or nil; a blob that is not ready, is in another org, or the caller may not view |
+| `/attachments/{i}/blobId` | `duplicate` | The same blob id is repeated in one message |
+| `/attachments/{i}/durationMs` | `invalid` | Not a JSON integer from 1 to 86400000. `0`, `86400001`, `1.5`, `1.0`, `"5"` and `true` all fail |
+| `/attachments/{i}/waveform` | `invalid` | Not a list, an empty list, or more than 256 entries |
+| `/attachments/{i}/waveform/{j}` | `invalid` | Entry `j` is not an integer from 0 to 255. One error per attachment: the first bad entry, the rest are not checked |
+
+`durationMs` and `waveform` accept `null` as well as an absent key, and both mean no media.
+
+The existing blob checks (ready, same org, viewer permission) report at `/attachments/{i}/blobId` when
+the request used `attachments`. They report at `/attachmentIds/{i}` when it used `attachmentIds`, as
+they always have. `attachmentIds` has no media, so it never reports at `/attachments`.
+
+### Web mapping
+
+The web records a waveform as floats from 0 to 1, one per bar. It sends each bar as an integer:
+`round(p * 255)`. The server does not clamp or rescale. A bar outside 0 to 255 is `400` at `/attachments/{i}/waveform/{j}`.
 
 ## Deviations from `docs/ARCHITECTURE.md` §4.3
 
