@@ -22,6 +22,13 @@ export type GrantSubjectResponse = components['schemas']['GrantSubjectResponse']
 export type AssetGrantPageResponse = components['schemas']['AssetGrantPageResponse'];
 export type CreateGrantRequest = components['schemas']['CreateGrantRequest'];
 export type PatchGrantRequest = components['schemas']['PatchGrantRequest'];
+export type ShareLinkResponse = components['schemas']['ShareLinkResponse'];
+export type CreatedShareLinkResponse = components['schemas']['CreatedShareLinkResponse'];
+export type ShareLinkPageResponse = components['schemas']['ShareLinkPageResponse'];
+export type CreateShareLinkRequest = components['schemas']['CreateShareLinkRequest'];
+export type PatchShareLinkRequest = components['schemas']['PatchShareLinkRequest'];
+export type OpenShareLinkRequest = components['schemas']['OpenShareLinkRequest'];
+export type OpenedShareLinkResponse = components['schemas']['OpenedShareLinkResponse'];
 
 export type AssetView = 'my_drive' | 'shared_with_me' | 'starred' | 'space';
 
@@ -189,4 +196,55 @@ export function updateGrant(
 
 export function removeGrant(t: Transport, assetId: string, grantId: string): Promise<void> {
   return t.request<void>({ method: 'DELETE', path: grantPath(assetId, grantId) });
+}
+
+function shareLinksPath(assetId: string): string {
+  return `${assetPath(assetId)}/share-links`;
+}
+
+function shareLinkPath(assetId: string, linkId: string): string {
+  return `${shareLinksPath(assetId)}/${encodeURIComponent(linkId)}`;
+}
+
+/** The query string of one share-link list page: the page size and the cursor. */
+export function shareLinkListPath(assetId: string, limit: number, cursor: string | null): string {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== null) params.set('cursor', cursor);
+  return `${shareLinksPath(assetId)}?${params.toString()}`;
+}
+
+export function listShareLinksPage(
+  t: Transport,
+  assetId: string,
+  cursor: string | null,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<ShareLinkPageResponse> {
+  return t.request<ShareLinkPageResponse>({ method: 'GET', path: shareLinkListPath(assetId, limit, cursor), signal });
+}
+
+export function createShareLink(
+  t: Transport,
+  assetId: string,
+  body: CreateShareLinkRequest,
+): Promise<CreatedShareLinkResponse> {
+  return t.request<CreatedShareLinkResponse>({ method: 'POST', path: shareLinksPath(assetId), body });
+}
+
+export function updateShareLink(
+  t: Transport,
+  assetId: string,
+  linkId: string,
+  body: PatchShareLinkRequest,
+): Promise<ShareLinkResponse> {
+  return t.request<ShareLinkResponse>({ method: 'PATCH', path: shareLinkPath(assetId, linkId), body });
+}
+
+export function revokeShareLink(t: Transport, assetId: string, linkId: string): Promise<void> {
+  return t.request<void>({ method: 'DELETE', path: shareLinkPath(assetId, linkId) });
+}
+
+/** Opens a share link by its token. The token travels in the body, never in a URL or a query key. */
+export function openShareLink(t: Transport, body: OpenShareLinkRequest): Promise<OpenedShareLinkResponse> {
+  return t.request<OpenedShareLinkResponse>({ method: 'POST', path: '/v1/workspace/share-links/open', body });
 }
