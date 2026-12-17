@@ -44,8 +44,8 @@ enum Gate {
     Empty,
     /// The wire decoder or the handler check refused the bytes, the bytes do not decode for yrs,
     /// they leave a clock gap, or they write another user's client id. Nothing was applied, so
-    /// the room is not rebuilt.
-    Invalid,
+    /// the room is not rebuilt. The reason is logged, never sent.
+    Invalid(String),
     /// The update would take the document past its cap.
     TooBig,
     /// The apply refused the update; the document may hold part of it and must be rebuilt.
@@ -121,7 +121,8 @@ impl Room {
                 self.ack(conn);
                 return Flow::Continue;
             }
-            Gate::Invalid => {
+            Gate::Invalid(reason) => {
+                tracing::warn!(asset_id = %self.asset_id, reason, "update refused before its apply");
                 self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
                 return Flow::Continue;
             }
@@ -206,21 +207,22 @@ fn gate(
 ) -> Gate {
     let wire = match WireUpdate::decode(bytes) {
         Ok(wire) => wire,
-        Err(error) => {
-            tracing::warn!(reason = %error, "update refused by the wire decoder");
-            return Gate::Invalid;
-        }
+        Err(error) => return Gate::Invalid(error.to_string()),
     };
-    let Ok(update) = Update::decode_v1(bytes) else {
-        return Gate::Invalid;
+    let update = match Update::decode_v1(bytes) {
+        Ok(update) => update,
+        Err(error) => return Gate::Invalid(error.to_string()),
     };
     if update.is_empty() {
         return Gate::Empty;
     }
     let known = live.doc.transact().state_vector();
     let inserted = update.insertions(true);
-    if !predecessors(&known, &inserted) || !owns(bindings, &known, &inserted, user) {
-        return Gate::Invalid;
+    if !predecessors(&known, &inserted) {
+        return Gate::Invalid("clock gap".to_owned());
+    }
+    if !owns(bindings, &known, &inserted, user) {
+        return Gate::Invalid("client id of another user".to_owned());
     }
     let fresh: Vec<ClientID> = inserted
         .iter()
@@ -237,8 +239,7 @@ fn gate(
         return Gate::TooBig;
     }
     if let Err(violation) = handler.check_update(&live.doc, &wire, &mut *live.state) {
-        tracing::warn!(violation = ?violation, "update refused by the handler check");
-        return Gate::Invalid;
+        return Gate::Invalid(format!("handler check: {violation:?}"));
     }
     match apply_update(live, handler, update) {
         Ok(applied) => Gate::Applied { applied, fresh },
