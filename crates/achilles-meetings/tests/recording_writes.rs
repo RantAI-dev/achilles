@@ -26,6 +26,18 @@ fn byte_at(bytes: &[u8], idx: usize) -> Option<u8> {
     bytes.get(idx).copied()
 }
 
+/// Length of the char literal that starts at `idx` (a `'`), or `None` for a lifetime.
+fn char_literal_len(src: &str, idx: usize) -> Option<usize> {
+    let body = src.get(idx + 1..)?;
+    let first = body.chars().next()?;
+    if first == '\\' {
+        // The escaped character itself may be a quote, so look for the close after it.
+        return Some(body.get(2..)?.find('\'')? + 4);
+    }
+    let close = first.len_utf8();
+    (body.as_bytes().get(close) == Some(&b'\'')).then_some(close + 2)
+}
+
 fn normalize_with_lines(src: &str) -> (String, Vec<usize>) {
     let bytes = src.as_bytes();
     let mut norm = String::with_capacity(bytes.len());
@@ -44,7 +56,8 @@ fn normalize_with_lines(src: &str) -> (String, Vec<usize>) {
     let mut state = State::Code;
 
     let push = |norm: &mut String, lines: &mut Vec<usize>, ch: char, ln: usize| {
-        norm.push(ch);
+        // One byte per `lines` entry, or a word near the end of the file loses its line.
+        norm.push(if ch.is_ascii() { ch } else { '?' });
         lines.push(ln);
     };
     let push_space = |norm: &mut String, lines: &mut Vec<usize>, ln: usize| {
@@ -166,6 +179,11 @@ fn normalize_with_lines(src: &str) -> (String, Vec<usize>) {
                         push(&mut norm, &mut lines, 'r', line);
                         i += 1;
                     }
+                } else if b == b'\''
+                    && let Some(len) = char_literal_len(src, i)
+                {
+                    push_space(&mut norm, &mut lines, line);
+                    i += len;
                 } else if b == b'"' {
                     push(&mut norm, &mut lines, '"', line);
                     i += 1;
@@ -191,6 +209,9 @@ fn tokenize(norm: &str, lines: &[usize]) -> Vec<Token> {
     let bytes = norm.as_bytes();
     let mut tokens = Vec::new();
     let mut i = 0;
+    // A `'` opens an SQL literal only inside a Rust string. Outside one it is a lifetime:
+    // `normalize_with_lines` already removed the char literals.
+    let mut in_string = false;
 
     while let Some(b) = byte_at(bytes, i) {
         if b == b' ' {
@@ -203,7 +224,7 @@ fn tokenize(norm: &str, lines: &[usize]) -> Vec<Token> {
             if let (Some(slice), Some(&ln)) = (norm.get(start..i), lines.get(start)) {
                 tokens.push(Token::Word(slice.to_owned(), ln));
             }
-        } else if b == b'\'' {
+        } else if b == b'\'' && in_string {
             let mut j = i + 1;
             let mut closed = false;
             while let Some(ch) = byte_at(bytes, j) {
@@ -229,6 +250,7 @@ fn tokenize(norm: &str, lines: &[usize]) -> Vec<Token> {
                 i += 1;
             }
         } else {
+            in_string ^= b == b'"';
             tokens.push(Token::Delim(b as char));
             i += 1;
         }
@@ -412,6 +434,7 @@ fn scan_rejects_recording_status_and_ended_at_writes_and_allows_other_updates_an
         "UPDATE meeting_recordings SET (updated_at, status) = (now(), 'failed') WHERE id = $1",
         "MERGE INTO meeting_recordings USING s ON true WHEN MATCHED THEN UPDATE SET status = 'failed'",
         "UPDATE meeting_recordings SET ended_at = now() WHERE id = $1",
+        "UPDATE \"meeting_recordings\" SET \"ended_at\" = now() WHERE id = $1",
         "UPDATE meeting_recordings SET (updated_at, ended_at) = (now(), now()) WHERE id = $1",
         "UPDATE public.meeting_recordings AS r SET end_reason = 'egress_lost', ended_at = NULL WHERE id = $1",
     ] {
@@ -481,19 +504,39 @@ fn crates_only_write_recording_status_and_ended_at_in_transitions() -> Result<()
     Ok(())
 }
 
-/// Function names that register a server object in `blobs`. Only the files in
-/// `EGRESS_REGISTRATION_ALLOWED_FILES` may call them in production code.
-const EGRESS_REGISTRATION_FUNCTIONS: [&str; 3] = [
-    "register_server_object",
-    "insert_server_object_in_tx",
-    "insert_verified_object_in_tx",
+/// Names that put a server object in `blobs`, each with the only production files (relative
+/// to `crates/`) that may mention it: where it is defined, and the recording hash worker's path.
+const EGRESS_REGISTRATION_FUNCTIONS: [(&str, &[&str]); 4] = [
+    (
+        "register_server_object",
+        &["achilles-blobs/src/service/server_object.rs"],
+    ),
+    (
+        "insert_server_object_in_tx",
+        &["achilles-blobs/src/service/server_object.rs"],
+    ),
+    (
+        "insert_verified_object_in_tx",
+        &[
+            "achilles-blobs/src/service/server_object.rs",
+            "achilles-server/src/recordings/blob_store.rs",
+        ],
+    ),
+    (
+        "insert_blob",
+        &[
+            "achilles-meetings/src/recordings/hash_worker.rs",
+            "achilles-meetings/src/recordings/store.rs",
+            "achilles-server/src/recordings/blob_store.rs",
+        ],
+    ),
 ];
 
-/// Production files allowed to call the functions above, relative to the `crates/` directory:
-/// the `achilles-blobs` definitions themselves and the recording hash worker's blob adapter.
-const EGRESS_REGISTRATION_ALLOWED_FILES: [&str; 2] = [
+/// Production files that may hold an `INSERT INTO blobs` statement.
+const BLOB_INSERT_FILES: [&str; 3] = [
+    "achilles-blobs/src/service.rs",
     "achilles-blobs/src/service/server_object.rs",
-    "achilles-server/src/recordings/blob_store.rs",
+    "achilles-blobs/src/service/trusted_write.rs",
 ];
 
 /// If a `#[cfg(test)] mod name {` attribute starts at `idx`, returns the index of its `{`.
@@ -541,10 +584,8 @@ fn cfg_test_mod_open_brace(tokens: &[Token], idx: usize) -> Option<usize> {
     }
 }
 
-fn scan_egress_registration(src: &str, allowed_file: bool) -> Vec<Violation> {
-    if allowed_file {
-        return Vec::new();
-    }
+/// `file` is the path relative to `crates/`.
+fn scan_egress_registration(src: &str, file: &str) -> Vec<Violation> {
     let (norm, lines) = normalize_with_lines(src);
     let tokens = tokenize(&norm, &lines);
     let mut violations = Vec::new();
@@ -572,7 +613,9 @@ fn scan_egress_registration(src: &str, allowed_file: bool) -> Vec<Violation> {
             continue;
         }
         if let Some((w, ln)) = word_at(&tokens, i)
-            && EGRESS_REGISTRATION_FUNCTIONS.contains(&w)
+            && EGRESS_REGISTRATION_FUNCTIONS
+                .iter()
+                .any(|(name, files)| *name == w && !files.contains(&file))
         {
             violations.push(Violation {
                 line: ln,
@@ -580,6 +623,16 @@ fn scan_egress_registration(src: &str, allowed_file: bool) -> Vec<Violation> {
                     "calls {w}: a key under `egress/` may be registered only by the \
                      recording hash worker"
                 ),
+            });
+        }
+        if let Some(("insert", ln)) = word_at(&tokens, i)
+            && let Some(("into", _)) = word_at(&tokens, i + 1)
+            && let Some(("blobs", _)) = table_at(&tokens, i + 2)
+            && !BLOB_INSERT_FILES.contains(&file)
+        {
+            violations.push(Violation {
+                line: ln,
+                reason: "INSERT INTO blobs outside achilles-blobs".to_owned(),
             });
         }
         i += 1;
@@ -590,15 +643,22 @@ fn scan_egress_registration(src: &str, allowed_file: bool) -> Vec<Violation> {
 
 #[test]
 fn scan_rejects_new_egress_registration_callers_and_skips_cfg_test_modules() {
+    const OTHER_FILE: &str = "achilles-message/src/service.rs";
     for forbidden in [
         "let blob = svc.register_server_object(org_id, key, name, ct, 1024).await;",
         "svc.insert_server_object_in_tx(&mut tx, input).await",
         "svc.insert_verified_object_in_tx(&mut tx, input).await",
         "#[cfg(test)] mod tests { fn t() { svc.register_server_object(a, b, c, d, e); } } \
          svc.insert_verified_object_in_tx(&mut tx, input).await",
+        "store.insert_blob(&mut tx, input).await",
+        "sqlx::query(\"INSERT INTO blobs (id, status) VALUES ($1, 'ready')\")",
+        "fn n() -> &'static str { svc.register_server_object(a); } fn f<'a>(x: &'a str) {}",
+        "let q = '\"'; svc.register_server_object(a); let r = '\"';",
+        "let q = '\\''; svc.register_server_object(a); let r = '\\\\';",
+        "let s = \"éééééééééé\"; svc.insert_blob(a)",
     ] {
         assert_eq!(
-            scan_egress_registration(forbidden, false).len(),
+            scan_egress_registration(forbidden, OTHER_FILE).len(),
             1,
             "{forbidden}"
         );
@@ -606,13 +666,20 @@ fn scan_rejects_new_egress_registration_callers_and_skips_cfg_test_modules() {
     for allowed in [
         "#[cfg(test)] mod tests { fn t() { svc.register_server_object(a, b, c, d, e); } }",
         "let blob = svc.verify_server_object(key, ct, 1024).await;",
+        "let q = '\"'; // register_server_object",
     ] {
         assert!(
-            scan_egress_registration(allowed, false).is_empty(),
+            scan_egress_registration(allowed, OTHER_FILE).is_empty(),
             "{allowed}"
         );
     }
-    assert!(scan_egress_registration("svc.register_server_object(a, b, c, d, e)", true).is_empty());
+    // A file is allowed its own names only.
+    let adapter = "achilles-server/src/recordings/blob_store.rs";
+    assert!(scan_egress_registration("svc.insert_verified_object_in_tx(a)", adapter).is_empty());
+    assert_eq!(
+        scan_egress_registration("svc.register_server_object(a)", adapter).len(),
+        1
+    );
 }
 
 #[test]
@@ -638,8 +705,7 @@ fn egress_keys_register_only_by_the_recording_hash_worker() -> Result<(), Box<dy
             .to_string_lossy()
             .replace('\\', "/");
         let src = fs::read_to_string(&path)?;
-        let allowed = EGRESS_REGISTRATION_ALLOWED_FILES.contains(&rel.as_str());
-        for v in scan_egress_registration(&src, allowed) {
+        for v in scan_egress_registration(&src, &rel) {
             all_violations.push(format!("{}:{}: {}", path.display(), v.line, v.reason));
         }
     }
