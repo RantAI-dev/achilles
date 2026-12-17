@@ -3,7 +3,9 @@
 //! must follow the same rule as `egress_gc`, so an old failed row's file is deleted with its entry,
 //! while a young one keeps its file and its entry.
 
-use achilles_meetings::recordings_for_test::{ProcessingInput, lock_recording, to_processing};
+use achilles_meetings::recordings_for_test::{
+    ProcessingInput, lock_recording, to_processing, to_recording, to_stopping,
+};
 use achilles_meetings::{
     HashOutcome, RecordingEndReason, RecordingStatus, apply_livekit_webhook_event,
     drain_orphan_recording_keys, hash_once,
@@ -323,6 +325,72 @@ async fn failed_row_at_23_and_a_half_hours_is_not_revived_and_keeps_its_file() {
     drain_orphan_recording_keys(&deps).await.unwrap();
     assert!(store.delete_calls().is_empty());
     assert_eq!(orphan_entries(&db.pool, &key).await, 1);
+
+    db.finish().await;
+}
+
+/// A `failed` row that ended 23 hours and 1 minute ago, with a reason that a late file may revive,
+/// stays failed under every transition that moves a recording to a live or processing state.
+/// Only the 23-hour window refuses `to_processing` here, so it is the guard under test.
+#[tokio::test]
+async fn failed_row_over_23_hours_stays_failed_on_every_transition() {
+    let db = TestDb::new().await;
+    let fix = setup_live_meeting(&db.pool, false).await;
+    let rec_id = create_recording_in_status(
+        &db.pool,
+        fix.org_id,
+        fix.meeting_id,
+        fix.session_number,
+        &fix.room_name,
+        Some(fix.host_id),
+        RecordingStatus::Failed,
+    )
+    .await;
+    sqlx::query(
+        "UPDATE meeting_recordings \
+         SET end_reason = 'egress_lost', ended_at = now() - interval '23 hours 1 minute' \
+         WHERE id = $1",
+    )
+    .bind(rec_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+
+    // Each transition reports the refusal as `Ok(false)`, the result that is not a change.
+    let mut tx = db.pool.begin().await.unwrap();
+    assert!(lock_recording(&mut tx, rec_id).await.unwrap().is_some());
+    assert!(
+        !to_recording(&mut tx, rec_id).await.unwrap(),
+        "to_recording moved a failed row to recording"
+    );
+    assert!(
+        !to_stopping(&mut tx, rec_id, RecordingEndReason::MeetingEnded)
+            .await
+            .unwrap(),
+        "to_stopping moved a failed row to stopping"
+    );
+    assert!(
+        !to_processing(
+            &mut tx,
+            rec_id,
+            ProcessingInput {
+                size_bytes: 2048,
+                duration_seconds: Some(12),
+                reason_if_unset: RecordingEndReason::EgressInterrupted,
+            },
+        )
+        .await
+        .unwrap(),
+        "to_processing revived a row that failed more than 23 hours ago"
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        recording_status_and_reason(&db.pool, rec_id).await,
+        (
+            RecordingStatus::Failed,
+            Some(RecordingEndReason::EgressLost)
+        )
+    );
 
     db.finish().await;
 }
