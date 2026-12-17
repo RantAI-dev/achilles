@@ -671,6 +671,38 @@ describeContract("workspace-files", (target) => {
     });
   });
 
+  test("guest duplicate: a guest viewer cannot duplicate a file into My Drive, and the blob refcount does not change", async () => {
+    const org = await freshOrg(target());
+    const asset = await attachedFile(target(), org.owner, {
+      filename: "shared.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("guest copy"),
+    });
+    await json(
+      await api(target(), "POST", `${ASSETS_PATH}/${asset.id}/grants`, {
+        cookie: org.owner.cookie,
+        body: { email: org.guest.email, role: "viewer" },
+      }),
+      201,
+    );
+    const [source] = await fileVersionsOf(org.orgId, asset.id);
+    const before = await refsRow(org.orgId, source?.blobId as string);
+
+    const view = await json<FileAsset>(await api(target(), "GET", `${ASSETS_PATH}/${asset.id}`, { cookie: org.guest.cookie }), 200);
+    expect(view.access.canDuplicate).toBe(false);
+    await expectErrorEnvelope(
+      await api(target(), "POST", `${ASSETS_PATH}/${asset.id}/duplicate`, { cookie: org.guest.cookie, body: {} }),
+      "permission_denied",
+    );
+    expect(await refsRow(org.orgId, source?.blobId as string)).toEqual(before);
+    const drive = await json<{ data: FileAsset[] }>(
+      await api(target(), "GET", `${ASSETS_PATH}?view=my_drive&limit=100`, { cookie: org.guest.cookie }),
+      200,
+    );
+    expect(drive.data.map((row) => row.id)).not.toContain(asset.id);
+    expect(drive.data).toHaveLength(0);
+  });
+
   test("11: a new doc in a full org is 409 workspace_storage_limit_reached", async () => {
     const org = await freshOrg(target());
     await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);

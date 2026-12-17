@@ -1,6 +1,12 @@
 // Duplicate on the demo door, like WorkspaceService::duplicate_asset on the server: doc, sheet,
 // slide and file are copied to the caller (in the source Space only when the caller can edit there),
-// the other kinds answer 409 conflict, and the checks run not found, trashed, permission, kind, title.
+// the other kinds answer 409 conflict, and the checks run not found, trashed, permission, title, kind.
+// A guest keeps no copy of someone else's asset in My Drive (403, canDuplicate false); a guest who
+// owns the source, and any member, are unaffected. The demo gives a guest no standing on any Space
+// (spaceRelation in workspaceAccess.ts: Space rows name the user subject), so a guest editing a
+// Space cannot be built in this store; that case runs on the server in
+// tests/contract/workspace-guest-duplicate.contract.test.ts, and the Space cases here put the
+// guest on an asset inside a Space through the store and a direct grant.
 import { describe, expect, test } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
@@ -8,6 +14,7 @@ import { createDemoFetchWithStore } from '../transport';
 
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
 const MAYA = usersFixture.find((u) => u.email === 'maya@rantai.test')!.id;
+const TAYLOR = usersFixture.find((u) => u.email === 'taylor@northstar.test')!.id;
 
 type Fetch = ReturnType<typeof createDemoFetchWithStore>;
 
@@ -20,6 +27,7 @@ interface AssetLike {
   isStarred: boolean;
   trashedAt: string | null;
   purgeAt: string | null;
+  access: { role: string; canRename: boolean; canDuplicate: boolean };
 }
 
 function demo(): { store: DemoStore; fetch: Fetch } {
@@ -58,6 +66,30 @@ function duplicate(fetch: Fetch, cookie: string, id: string, body: Record<string
 
 async function errorOf(res: Response): Promise<{ code: string; message?: string; errors?: { field: string }[] }> {
   return ((await res.json()) as { error: { code: string; message?: string; errors?: { field: string }[] } }).error;
+}
+
+async function grantByEmail(fetch: Fetch, cookie: string, assetId: string, email: string, role: string): Promise<void> {
+  const res = await call(fetch, cookie, 'POST', `/v1/workspace/assets/${assetId}/grants`, { email, role });
+  expect(res.status).toBe(201);
+}
+
+async function fetched(fetch: Fetch, cookie: string, id: string): Promise<AssetLike> {
+  const res = await call(fetch, cookie, 'GET', `/v1/workspace/assets/${id}`);
+  expect(res.status).toBe(200);
+  return (await res.json()) as AssetLike;
+}
+
+async function myDriveIds(fetch: Fetch, cookie: string): Promise<string[]> {
+  const res = await call(fetch, cookie, 'GET', '/v1/workspace/assets?view=my_drive&limit=100');
+  expect(res.status).toBe(200);
+  const page = (await res.json()) as { data: AssetLike[] };
+  return page.data.map((asset) => asset.id);
+}
+
+async function createSpace(fetch: Fetch, cookie: string, body: Record<string, unknown>): Promise<string> {
+  const res = await call(fetch, cookie, 'POST', '/v1/workspace/spaces', body);
+  expect(res.status).toBe(201);
+  return ((await res.json()) as { id: string }).id;
 }
 
 describe('POST duplicate: doc, sheet and slide are copied like the server hook does', () => {
@@ -205,5 +237,104 @@ describe('POST duplicate: doc, sheet and slide are copied like the server hook d
     const res = await duplicate(fetch, alex, source.id, {});
     expect(res.status).toBe(409);
     expect((await errorOf(res)).code).toBe('asset_trashed');
+  });
+
+  test('a form with a blank title is 400 on /title, before the missing copy hook', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const source = await createAsset(fetch, alex, { kind: 'form', title: 'Plan' });
+    const res = await duplicate(fetch, alex, source.id, { title: '   ' });
+    expect(res.status).toBe(400);
+    const error = await errorOf(res);
+    expect(error.code).toBe('invalid_request');
+    expect(error.errors?.map((e) => e.field)).toContain('/title');
+  });
+});
+
+describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My Drive', () => {
+  test('a guest with a direct viewer or editor grant is refused, for a copyable kind and a form', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const before = await myDriveIds(fetch, taylor);
+
+    for (const [kind, role] of [
+      ['doc', 'viewer'],
+      ['doc', 'editor'],
+      ['form', 'viewer'],
+    ] as const) {
+      const source = await createAsset(fetch, alex, { kind, title: 'Plan' });
+      await grantByEmail(fetch, alex, source.id, 'taylor@northstar.test', role);
+      expect((await fetched(fetch, taylor, source.id)).access.canDuplicate).toBe(false);
+      const res = await duplicate(fetch, taylor, source.id, {});
+      expect(res.status).toBe(403);
+      expect((await errorOf(res)).code).toBe('permission_denied');
+      // The refusal also wins over a blank title.
+      const blank = await duplicate(fetch, taylor, source.id, { title: '   ' });
+      expect(blank.status).toBe(403);
+    }
+    expect(await myDriveIds(fetch, taylor)).toEqual(before);
+  });
+
+  test('a guest who only reaches a Space asset by a direct grant is refused', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const spaceId = await createSpace(fetch, alex, { name: 'Read only', visibility: 'company', defaultAccess: 'view' });
+    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan', spaceId });
+    await grantByEmail(fetch, alex, source.id, 'taylor@northstar.test', 'editor');
+
+    expect((await fetched(fetch, taylor, source.id)).access.canDuplicate).toBe(false);
+    const res = await duplicate(fetch, taylor, source.id, {});
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('permission_denied');
+  });
+
+  test('a guest who owns the source duplicates into My Drive', async () => {
+    const { fetch } = demo();
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const source = await createAsset(fetch, taylor, { kind: 'doc', title: 'Guest notes' });
+    expect((await fetched(fetch, taylor, source.id)).access.canDuplicate).toBe(true);
+
+    const res = await duplicate(fetch, taylor, source.id, {});
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as AssetLike;
+    expect(copy.space).toBeNull();
+    expect(copy.owner.id).toBe(TAYLOR);
+    expect(await myDriveIds(fetch, taylor)).toContain(copy.id);
+  });
+
+  test('a guest who owns an asset inside a Space duplicates it into My Drive', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const spaceId = await createSpace(fetch, alex, { name: 'Shared', visibility: 'company', defaultAccess: 'view' });
+    const seed = await createAsset(fetch, alex, { kind: 'doc', title: 'Seed' });
+    const record = store.workspace.assets.get(seed.id)!;
+    const ownedId = crypto.randomUUID();
+    store.workspace.assets.set(ownedId, { ...record, id: ownedId, title: 'Guest in space', ownerId: TAYLOR, spaceId });
+
+    expect((await fetched(fetch, taylor, ownedId)).access.canDuplicate).toBe(true);
+    const res = await duplicate(fetch, taylor, ownedId, {});
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as AssetLike;
+    expect(copy.space).toBeNull();
+    expect(copy.owner.id).toBe(TAYLOR);
+  });
+
+  test('a member with a direct viewer grant duplicates into their My Drive', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const maya = await login(fetch, 'maya@rantai.test');
+    const source = await createAsset(fetch, alex, { kind: 'doc', title: 'Plan' });
+    await grantByEmail(fetch, alex, source.id, 'maya@rantai.test', 'viewer');
+
+    expect((await fetched(fetch, maya, source.id)).access.canDuplicate).toBe(true);
+    const res = await duplicate(fetch, maya, source.id, {});
+    expect(res.status).toBe(201);
+    const copy = (await res.json()) as AssetLike;
+    expect(copy.space).toBeNull();
+    expect(copy.owner.id).toBe(MAYA);
+    expect(await myDriveIds(fetch, maya)).toContain(copy.id);
   });
 });
