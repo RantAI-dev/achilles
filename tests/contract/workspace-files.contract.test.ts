@@ -4,6 +4,8 @@
 // only. Written before the slice; do not edit to make them pass. Numbers refer to the plan.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
+import { signInOn, spawnServer } from "./calendar-rsvp-fixtures.ts";
+import { freshIp, WEB_ORIGIN } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope, type ErrorEnvelope } from "./harness.ts";
 import { api, json, person, type Person } from "./org-fixtures.ts";
 import { syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
@@ -22,6 +24,7 @@ import {
   fileVersionCreatedAudit,
   fileVersionsOf,
   freshOrg,
+  grantGuestSpaceAccess,
   hasThumbnailOf,
   hiddenSpace,
   initPlainBlob,
@@ -616,7 +619,8 @@ describeContract("workspace-files", (target) => {
     );
     expect(copy.id).not.toBe(asset.id);
     expect(copy.kind).toBe("file");
-    if (copy.currentVersion) expect(copy.currentVersion.hasThumbnail).toBe(true);
+    expect(currentVersionOf(copy).hasThumbnail).toBe(true);
+    expect(currentVersionOf(copy).versionNumber).toBe(1);
 
     const versions = await fileVersionsOf(org.orgId, copy.id);
     expect(versions).toHaveLength(1);
@@ -713,6 +717,96 @@ describeContract("workspace-files", (target) => {
       await putThumbnail(target(), org.member, asset.id, webpBytes(320, 240), "image/webp"),
       "asset_trashed",
     );
+  });
+
+  test("currentVersion: GET carries the version and list rows carry null", async () => {
+    const org = await freshOrg(target());
+    const asset = await imageAsset(org.member, "jpeg");
+
+    const fetched = await json<FileAsset>(
+      await api(target(), "GET", `${ASSETS_PATH}/${asset.id}`, { cookie: org.member.cookie }),
+      200,
+    );
+    const version = currentVersionOf(fetched);
+    expect(version.id).toBe(await assetCurrentVersionId(asset.id));
+    expect(version.versionNumber).toBe(1);
+    expect(version.hasThumbnail).toBe(false);
+
+    const page = await json<{ data: FileAsset[] }>(
+      await api(target(), "GET", `${ASSETS_PATH}?view=my_drive`, { cookie: org.member.cookie }),
+      200,
+    );
+    const row = page.data.find((candidate) => candidate.id === asset.id);
+    expect(row, "the file is in the caller's list").toBeDefined();
+    expect("currentVersion" in (row as object)).toBe(true);
+    expect(row?.currentVersion).toBeNull();
+  });
+
+  test("16: a guest plain blob cannot attach into My Drive, but can into a Space they edit", async () => {
+    const org = await freshOrg(target());
+    const blob = await readyPlainBlob(target(), org.guest, {
+      filename: "guest.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("guest file"),
+    });
+
+    await expectErrorEnvelope(await attachRaw(target(), org.guest, { blobId: blob.blobId }), "permission_denied");
+
+    const space = await editSpace(target(), org.owner);
+    await grantGuestSpaceAccess(org.orgId, space.id, org.guest.userId);
+    const attached = await expectAttached(
+      await attachRaw(target(), org.guest, { blobId: blob.blobId, spaceId: space.id }),
+    );
+    expect(attached.space?.id).toBe(space.id);
+  });
+
+  test("20: without object storage the three routes answer 503 unavailable after the session check", async () => {
+    if (target().name !== "server") return;
+    const org = await freshOrg(target());
+    const server = await spawnServer(target());
+    try {
+      const member = await signInOn(server, org.member);
+      const blobId = crypto.randomUUID();
+      const assetId = crypto.randomUUID();
+
+      const headers = (contentType: string) => ({
+        cookie: `achilles_session=${member.cookie}`,
+        origin: WEB_ORIGIN,
+        "content-type": contentType,
+        "x-forwarded-for": freshIp(),
+      });
+      for (const res of [
+        await server.target.fetch("/v1/workspace/uploads", {
+          method: "POST",
+          headers: headers("application/json"),
+          body: JSON.stringify({ filename: "a.txt", contentType: "text/plain", sizeBytes: 1, sha256: "0".repeat(64) }),
+        }),
+        await server.target.fetch("/v1/workspace/files", {
+          method: "POST",
+          headers: headers("application/json"),
+          body: JSON.stringify({ blobId }),
+        }),
+        await server.target.fetch(`/v1/workspace/assets/${assetId}/thumbnail`, {
+          method: "PUT",
+          headers: headers("image/webp"),
+          body: webpBytes(10, 10),
+        }),
+      ]) {
+        await expectErrorEnvelope(res, "unavailable");
+        expect(res.headers.get("retry-after")).not.toBeNull();
+      }
+
+      await expectErrorEnvelope(
+        await server.target.fetch("/v1/workspace/uploads", {
+          method: "POST",
+          headers: { origin: WEB_ORIGIN, "content-type": "application/json", "x-forwarded-for": freshIp() },
+          body: JSON.stringify({ filename: "a.txt", contentType: "text/plain", sizeBytes: 1, sha256: "0".repeat(64) }),
+        }),
+        "unauthenticated",
+      );
+    } finally {
+      await server.stop();
+    }
   });
 });
 

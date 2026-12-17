@@ -1212,3 +1212,181 @@ async fn thumbnail_store_and_commit_survive_a_dropped_caller() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn attaching_a_pinned_blob_is_a_conflict() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+
+    // A Doc whose snapshot pins the blob, as a CRDT compaction leaves it.
+    let doc = svc
+        .create_asset(
+            &who,
+            CreateAssetInput {
+                kind: achilles_core::asset_kind::AssetKind::Doc,
+                title: "Pinned doc".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let blob = ready_blob(&pool, org, user, 100, "image/png", Some("image/png")).await;
+    reservation(&pool, org, blob, 100, 3600.0).await;
+    let snapshot = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO crdt_snapshots (id, org_id, asset_id, generation, compacted_seq, kind, name, \
+         size_bytes, sha256, compression, storage_backend, storage_key) \
+         VALUES ($1, $2, $3, 1, 0, 'working', NULL, 10, $4, 'zstd', 'pg', NULL)",
+    )
+    .bind(snapshot)
+    .bind(org)
+    .bind(doc.id)
+    .bind(vec![0_u8; 32])
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_snapshot_blob_pins (id, org_id, asset_id, snapshot_id, blob_id) \
+         VALUES ($1, $2, $3, $4, $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(doc.id)
+    .bind(snapshot)
+    .bind(blob)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let refused = svc.attach_file(&who, blob, None, None).await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::Conflict(_))),
+        "a pinned blob cannot also attach: {refused:?}"
+    );
+    assert_eq!(refs(&pool, org, blob).await, None);
+    assert_eq!(
+        reservation_size(&pool, org, blob).await,
+        Some(100),
+        "the rolled-back attach leaves the reservation in place"
+    );
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn thumbnail_commit_after_version_change_compensates() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, version_id) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+
+    // The current version moves on between the upload and the commit.
+    let newer_blob = ready_blob(&pool, org, user, 210, "image/jpeg", Some("image/jpeg")).await;
+    let newer_version = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_file_versions \
+         (id, org_id, asset_id, version_number, blob_id, is_pinned, created_by) \
+         VALUES ($1, $2, $3, 2, $4, false, $5)",
+    )
+    .bind(newer_version)
+    .bind(org)
+    .bind(asset_id)
+    .bind(newer_blob)
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE workspace_assets SET current_file_version_id = $3 WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(asset_id)
+    .bind(newer_version)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let refused = svc
+        .commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::Conflict(_))),
+        "a moved-on version refuses: {refused:?}"
+    );
+    assert_eq!(reservation_size(&pool, org, thumb).await, None);
+    assert_eq!(reclaim_count(&pool, org, thumb).await, 1);
+    assert_eq!(refs(&pool, org, thumb).await, None);
+    let thumbnail_on_old: Option<Uuid> = sqlx::query_scalar(
+        "SELECT thumbnail_blob_id FROM workspace_file_versions WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(version_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(thumbnail_on_old, None);
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn thumbnail_commit_after_losing_editor_compensates() {
+    let db = TestDb::new().await;
+    let pool = wide_pool(&db).await;
+    let org = org(&pool).await;
+    let user = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000, true);
+    let who = caller(user, org);
+    let (asset_id, _) = image_asset(&pool, &svc, org, user).await;
+    let prep = svc.prepare_thumbnail(&who, asset_id).await.unwrap();
+    let thumb = ready_blob(&pool, org, user, 30, "image/webp", Some("image/webp")).await;
+    reservation(&pool, org, thumb, 30, 3600.0).await;
+
+    // The caller keeps viewer on the asset but loses editor after the upload.
+    sqlx::query(
+        "DELETE FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'asset' AND object_id = $2 \
+           AND subject_type = 'user' AND subject_id = $3",
+    )
+    .bind(org)
+    .bind(asset_id)
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+         (id, org_id, subject_type, subject_id, relation, object_type, object_id) \
+         VALUES ($1, $2, 'user', $3, 'viewer', 'asset', $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(user)
+    .bind(asset_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let refused = svc
+        .commit_thumbnail(&who, asset_id, prep.version_id, thumb)
+        .await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::PermissionDenied)),
+        "a viewer-only caller is refused: {refused:?}"
+    );
+    assert_eq!(reservation_size(&pool, org, thumb).await, None);
+    assert_eq!(reclaim_count(&pool, org, thumb).await, 1);
+    assert_eq!(refs(&pool, org, thumb).await, None);
+    pool.close().await;
+    db.finish().await;
+}
