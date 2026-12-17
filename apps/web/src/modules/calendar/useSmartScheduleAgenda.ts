@@ -1,13 +1,13 @@
 import { useCallback } from 'react';
 import { useAccess } from '../../api/AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../../api/RuntimeProvider';
+import { listAssetsPage, listSpaces } from '../../api/clients/workspace';
 import {
-  listAssetsPage,
-  listSpaces,
-  type AssetListQuery,
-  type AssetResponse,
-} from '../../api/clients/workspace';
-import { RECENT_PER_PART, RECENT_SPACES } from '../../api/queries/useRecentWorkspaceAssets';
+  mergeNewestFirst,
+  RECENT_PER_PART,
+  RECENT_SPACES,
+  recentParts,
+} from '../../api/queries/useRecentWorkspaceAssets';
 import {
   useWorkspaceQueryClient,
   workspaceKeys,
@@ -45,18 +45,10 @@ export function useSmartScheduleAgenda() {
     } catch {
       return { status: 'error' };
     }
-    const parts: AssetListQuery[] = [
-      { view: 'my_drive', kind: ['doc'], sort: '-updatedAt' },
-      { view: 'shared_with_me', kind: ['doc'], sort: '-updatedAt' },
-      ...spaces.slice(0, RECENT_SPACES).map(
-        (space): AssetListQuery => ({
-          view: 'space',
-          spaceId: space.id,
-          kind: ['doc'],
-          sort: '-updatedAt',
-        })
-      ),
-    ];
+    const parts = recentParts(
+      { kind: ['doc'] },
+      spaces.slice(0, RECENT_SPACES).map((space) => space.id)
+    );
     const settled = await Promise.allSettled(
       parts.map((part) =>
         queryClient.fetchQuery({
@@ -66,19 +58,9 @@ export function useSmartScheduleAgenda() {
         })
       )
     );
-    const byId = new Map<string, AssetResponse>();
-    let anyRejected = false;
-    for (const result of settled) {
-      if (result.status === 'rejected') {
-        anyRejected = true;
-        continue;
-      }
-      for (const asset of result.value.data) {
-        if (!byId.has(asset.id)) byId.set(asset.id, asset);
-      }
-    }
-    const merged = [...byId.values()].sort(
-      (a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id)
+    const anyRejected = settled.some((result) => result.status === 'rejected');
+    const merged = mergeNewestFirst(
+      settled.map((result) => (result.status === 'fulfilled' ? result.value : undefined))
     );
     const first = merged[0];
     if (first) return { status: 'ok', agendaDocId: first.id };
