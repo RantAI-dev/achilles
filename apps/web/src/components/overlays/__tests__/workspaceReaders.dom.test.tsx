@@ -192,6 +192,35 @@ describe('dialog forms survive Spaces landing late', () => {
     release();
     expect(await screen.findByText('Late Space')).toBeTruthy();
     expect((input as HTMLInputElement).value).toBe('Half Typed');
+    // Untouched choice: the late list fills the preselection (one grid button active).
+    const lateButton = screen.getByText('Late Space').closest('button');
+    const grid = lateButton?.parentElement;
+    expect(
+      [...(grid?.querySelectorAll('button') ?? [])].some((b) => b.className.includes('bg-muted/60'))
+    ).toBe(true);
+  });
+
+  it('project dialog: a late Spaces list fills the untouched default and keeps the name', async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const setup = readerSetup(async (path, base) => {
+      if (path.includes('/v1/workspace/spaces')) await held;
+      return base(path);
+    });
+    await setup.createSpace({ name: 'Late Space', visibility: 'company', description: 'Made on server' });
+    renderOnDemo(setup, <OpenDialogs />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open project dialog' }));
+    const input = await screen.findByPlaceholderText('e.g., Q4 Launch');
+    await user.type(input, 'Half Typed Project');
+    release();
+    // Default filled from the landed list (first listed Space, not None).
+    await waitFor(() =>
+      expect(screen.getByLabelText('Default Space').textContent).not.toContain('None (My Drive)')
+    );
+    expect((input as HTMLInputElement).value).toBe('Half Typed Project');
   });
 
   it('project dialog: a refetch with a new Space keeps the name and the chosen default', async () => {
