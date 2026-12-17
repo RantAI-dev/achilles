@@ -11,7 +11,9 @@ use achilles_meetings::{
     EgressPlane, RecordingHashDeps, RecordingReconcileDeps, RecordingWakes,
     run_recording_hash_worker, run_recording_reconcile,
 };
-use achilles_workspace::storage::{STORAGE_RECONCILE_INTERVAL, run_storage_reconcile_loop};
+use achilles_workspace::storage::{
+    STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_INTERVAL, run_storage_reconcile_loop,
+};
 use sqlx::PgPool;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -86,6 +88,7 @@ impl RecordingWorkers {
 
         let storage_reconcile = tokio::spawn(run_storage_reconcile_loop(
             pool.clone(),
+            STORAGE_RECONCILE_FIRST_DELAY,
             STORAGE_RECONCILE_INTERVAL,
             shutdown_tx.subscribe(),
         ));
