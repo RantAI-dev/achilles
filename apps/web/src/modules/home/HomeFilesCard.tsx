@@ -30,11 +30,8 @@ export const HomeFilesCard: React.FC<HomeFilesCardProps> = ({
   if (isPending) {
     return (
       <HomeCard title="Recent files" icon={Clock3} action={<HomeLink onClick={onAll}>All files</HomeLink>}>
-        {/* Same height as the loaded cards, so the widget does not jump when they land. */}
         <div role="status" aria-label="Loading files" className="min-h-[150px]">
-          <div className="h-[108px] rounded-xl bg-muted/60" />
-          <div className="mt-2 h-3.5 w-2/3 rounded bg-muted/60" />
-          <div className="mt-1.5 h-3 w-1/2 rounded bg-muted/60" />
+          <FilesPlaceholder />
         </div>
       </HomeCard>
     );
@@ -80,3 +77,19 @@ export const HomeFilesCard: React.FC<HomeFilesCardProps> = ({
     </>
   );
 };
+
+/** Same height as the loaded cards, so the widget does not jump when they land. */
+const FilesPlaceholder: React.FC = () => (
+  <div className="min-h-[150px]">
+    <div className="h-[108px] rounded-xl bg-muted/60" />
+    <div className="mt-2 h-3.5 w-2/3 rounded bg-muted/60" />
+    <div className="mt-1.5 h-3 w-1/2 rounded bg-muted/60" />
+  </div>
+);
+
+/** The widget gallery's picture of Recent files: drawn, never read, so browsing widgets asks nothing. */
+export const HomeFilesPreview: React.FC = () => (
+  <HomeCard title="Recent files" icon={Clock3}>
+    <FilesPlaceholder />
+  </HomeCard>
+);
