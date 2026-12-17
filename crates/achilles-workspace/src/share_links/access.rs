@@ -112,6 +112,9 @@ async fn admit(
 }
 
 /// Records the first open and moves `last_used_at` on every later one, in the open's transaction.
+/// The update keeps the later of the stored instant and this transaction's `now()`: a
+/// transaction that began before the row was first written would otherwise move
+/// `last_used_at` before `first_used_at`, which the order check refuses.
 /// `org_id` is the link's org, which the caller shares with the link.
 async fn record_use(
     conn: &mut PgConnection,
@@ -124,7 +127,8 @@ async fn record_use(
          (org_id, link_id, user_id, first_used_at, last_used_at, created_at, updated_at) \
          VALUES ($1, $2, $3, now(), now(), now(), now()) \
          ON CONFLICT (link_id, user_id) \
-         DO UPDATE SET last_used_at = now(), updated_at = now()",
+         DO UPDATE SET last_used_at = GREATEST(workspace_share_link_uses.last_used_at, now()), \
+         updated_at = now()",
     )
     .bind(org_id)
     .bind(link_id)
