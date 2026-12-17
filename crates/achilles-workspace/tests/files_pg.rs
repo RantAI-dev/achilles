@@ -449,8 +449,8 @@ async fn thumbnail_commit_compensates_when_the_asset_changes() {
         .commit_thumbnail(&who, asset_id, prep.version_id, thumb)
         .await;
     match &result {
-        Err(WorkspaceError::Conflict(_)) => {}
-        other => panic!("expected a conflict, got {other:?}"),
+        Err(WorkspaceError::AssetTrashed) => {}
+        other => panic!("expected asset_trashed, got {other:?}"),
     }
     // The compensating transaction ran inside commit_thumbnail.
     assert_eq!(reservation_size(&pool, org, thumb).await, None);
@@ -1185,7 +1185,7 @@ async fn thumbnail_store_and_commit_survive_a_dropped_caller() {
         })
     };
     outer.abort();
-    let _ = join(outer).await;
+    let _ = outer.await;
 
     // The detached commit lands within a few seconds: thumbnail set, reservation consumed.
     let outcome = tokio::time::timeout(Duration::from_secs(10), async {
