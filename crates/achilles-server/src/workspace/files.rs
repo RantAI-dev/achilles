@@ -65,14 +65,14 @@ pub(super) fn router() -> Router<OrgState> {
 }
 
 /// The 503 the blob routes give without S3, with its retry hint.
-fn unavailable() -> ApiError {
+pub(super) fn unavailable() -> ApiError {
     ApiError::new(ErrorCode::Unavailable)
         .with_retry_after(60)
         .with_cause("S3 object storage is not configured")
 }
 
 /// The blob-service caller behind an org caller: the same session, in blob terms.
-fn blob_caller(caller: &OrgCaller) -> BlobCaller {
+pub(super) fn blob_caller(caller: &OrgCaller) -> BlobCaller {
     BlobCaller {
         org_id: caller.0.org_id,
         user_id: caller.0.user_id,

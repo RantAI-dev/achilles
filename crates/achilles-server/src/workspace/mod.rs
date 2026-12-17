@@ -5,6 +5,7 @@
 //! parsed into the domain enums so a bad value answers with a field pointer.
 
 mod assets;
+mod downloads;
 mod files;
 mod settings;
 mod share_links;
@@ -36,6 +37,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(sharing::router())
         .merge(share_links::router())
         .merge(files::router())
+        .merge(downloads::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -48,6 +50,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(sharing::SharingDoc::openapi());
     doc.merge(share_links::ShareLinksDoc::openapi());
     doc.merge(files::FilesDoc::openapi());
+    doc.merge(downloads::DownloadsDoc::openapi());
     doc
 }
 
