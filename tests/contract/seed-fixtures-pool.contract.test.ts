@@ -1,11 +1,12 @@
 // Contract for the query helper in seed-fixtures.ts. Repeated calls reuse one PostgreSQL connection: a
 // connection per call left a TIME_WAIT socket on the PostgreSQL port for every query, which is how one
-// calendar run made about 15,000 connections. A pool also holds its connections for as long as the test
-// process lives, so the helper caps each pool at one connection and lets idle ones close. This file
-// creates and drops its own databases (achilles_seed_pool_*) and never touches another test's rows.
+// calendar run made about 15,000 connections. A pool keeps its connection until closePools(), so the
+// helper caps each pool at one connection and closes every pool at the end. A query that runs longer
+// than a timeout must still complete. This file creates and drops its own databases (achilles_seed_pool_*)
+// and never touches another test's rows.
 import { afterAll, describe, expect, test } from "bun:test";
 
-import { closePools, query, SLOW } from "./seed-fixtures.ts";
+import { closePools, dropDatabases, query, SLOW } from "./seed-fixtures.ts";
 
 const ADMIN_URL = process.env.TEST_DATABASE_URL ?? "";
 // The helper's limit for one database while it is in use: its pool has max 1.
@@ -20,8 +21,9 @@ function urlFor(name: string): string {
 
 async function createDatabase(): Promise<string> {
   const name = `achilles_seed_pool_${Bun.randomUUIDv7().replaceAll("-", "")}`;
-  await query(ADMIN_URL, `CREATE DATABASE "${name}"`);
+  // Recorded before CREATE is sent, so a CREATE that fails on the client is still dropped.
   created.push(name);
+  await query(ADMIN_URL, `CREATE DATABASE "${name}"`);
   return name;
 }
 
@@ -38,9 +40,34 @@ async function heldBy(names: string[]): Promise<number> {
 
 afterAll(async () => {
   await closePools();
-  for (const name of created) await query(ADMIN_URL, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
-  await closePools();
+  try {
+    await dropDatabases(created);
+  } finally {
+    await closePools();
+  }
 }, SLOW);
+
+describe("dropDatabases", () => {
+  test("a failed DROP does not stop the other drops, and the failure is reported", async () => {
+    const first = await createDatabase();
+    const second = await createDatabase();
+    const bad = 'achilles_seed_pool_bad"name';
+    let thrown: unknown;
+    try {
+      await dropDatabases([first, bad, second]);
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toContain(bad);
+    const [row] = await query<{ n: number }>(
+      ADMIN_URL,
+      "SELECT count(*)::int AS n FROM pg_database WHERE datname = ANY(string_to_array($1, ','))",
+      [first, second].join(","),
+    );
+    expect(row.n).toBe(0);
+  }, SLOW);
+});
 
 describe("query", () => {
   test("repeated calls reuse one backend connection", async () => {
