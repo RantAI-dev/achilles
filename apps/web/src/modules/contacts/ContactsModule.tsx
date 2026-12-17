@@ -16,9 +16,10 @@ import { cn } from '../../lib/cn';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { canViewAgent } from '../../lib/permissions';
 import { AddExternalContact } from './AddExternalContact';
-import { ContactProfilePanel } from './ContactProfilePanel';
+import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
 import { ContactsPhoneHeader } from './ContactsPhoneHeader';
 import { useIsPhone } from '../../lib/phone';
+import { usePhoneBack } from '../../lib/usePhoneBack';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
 import { effectiveContactsTab } from './contactsAccess';
 import { matchesPerson, useScopedPeople, type ContactPerson } from './contactPeople';
@@ -94,6 +95,13 @@ export const ContactsModule: React.FC = () => {
   const openProfile = useCallback((id: string) => setProfileId(profileId === id ? null : id), [profileId, setProfileId]);
 
   const peopleTab = tab === 'org' || tab === 'teams' || tab === 'groups';
+  const showChart = tab === 'org' && chartOpen && showDepartments;
+  // On a phone the profile is a page over the list: browser back closes it, and the list is out of reach meanwhile.
+  const phoneProfile = isPhone && !!profile && peopleTab && !showChart;
+  usePhoneBack(phoneProfile, closeProfile);
+  // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
+  const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
+  const listCovered = (isPhone || overlaysList) && !!profile && peopleTab && !showChart;
   const title =
     tab === 'agents'
       ? 'AI agents'
@@ -126,10 +134,6 @@ export const ContactsModule: React.FC = () => {
 
   const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
-  const showChart = tab === 'org' && chartOpen && showDepartments;
-  // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
-  const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
-  const listCovered = overlaysList && !!profile && peopleTab && !showChart;
 
   let body: React.ReactNode;
   if (tab === 'external') {
@@ -171,7 +175,14 @@ export const ContactsModule: React.FC = () => {
 
   return (
     <div className="relative flex h-full overflow-hidden bg-background">
-      <div inert={listCovered} className="flex min-w-0 flex-1 flex-col">
+      <div
+        inert={listCovered}
+        onClickCapture={(e) => {
+          const row = (e.target as Element).closest<HTMLElement>('[role="listitem"] button[aria-pressed]');
+          if (row) rememberProfileOpener(row);
+        }}
+        className="flex min-w-0 flex-1 flex-col"
+      >
         {isPhone ? (
           <ContactsPhoneHeader title={title} count={count}>
           {!showChart && (
