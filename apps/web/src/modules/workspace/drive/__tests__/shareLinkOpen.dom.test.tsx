@@ -69,18 +69,12 @@ function personaDataSource(userId: string): WorkspaceDataSource {
   };
 }
 
-interface MountOptions {
-  ws?: WsTransport;
-  client?: QueryClient;
-  strict?: boolean;
-}
-
 function mountShareLink(
   personaId: string,
   token: string,
   recorded: RecordedRequest[] = [],
   rewrite?: DemoRewrite,
-  options: MountOptions = {}
+  options: { ws?: WsTransport; client?: QueryClient; strict?: boolean } = {}
 ) {
   window.localStorage?.removeItem(PERSISTENCE_STORAGE_KEY);
   window.history.replaceState(null, '', `/share/${token}`);
@@ -114,11 +108,22 @@ function fakeWsTransport() {
         handlers.delete(handler);
       };
     },
-    onResync() {
-      return () => {};
-    },
+    onResync: () => () => {},
   };
   return { ws, emit: (frame: unknown) => [...handlers].forEach((h) => h(frame)) };
+}
+
+/** Holds the open answer until `release`, so the loading state and address timing are visible. */
+function gatedOpen() {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const rewrite: DemoRewrite = async (req, body) => {
+    if (req.method === 'POST' && req.path.endsWith('/share-links/open')) await gate;
+    return body;
+  };
+  return { rewrite, release: () => release() };
 }
 
 describe('opening a share link', () => {
@@ -144,14 +149,7 @@ describe('opening a share link', () => {
 
   it('2: the link opens once per visit, also under a double mount, with loading shown', async () => {
     const { token } = await createLinkedDoc();
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const rewrite: DemoRewrite = async (req, body) => {
-      if (req.method === 'POST' && req.path.endsWith('/share-links/open')) await gate;
-      return body;
-    };
+    const { rewrite, release } = gatedOpen();
     const recorded: RecordedRequest[] = [];
     mountShareLink(JORDAN_ID, token, recorded, rewrite, { strict: true });
     await waitFor(() =>
@@ -168,14 +166,7 @@ describe('opening a share link', () => {
 
   it('3: an editor link shows the file editable and replaces the address with /workspace', async () => {
     const { token } = await createLinkedDoc('editor');
-    let release: () => void = () => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const rewrite: DemoRewrite = async (req, body) => {
-      if (req.method === 'POST' && req.path.endsWith('/share-links/open')) await gate;
-      return body;
-    };
+    const { rewrite, release } = gatedOpen();
     const history = window.history as unknown as {
       replaceState: (...args: unknown[]) => void;
       pushState: (...args: unknown[]) => void;

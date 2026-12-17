@@ -6,9 +6,8 @@ import { registerStoreReset } from '../../store/resetRegistry';
 
 /**
  * The file one share link opened, kept in memory for this session only: never storage, never a
- * query key, never a log line or toast (the link's token is not kept here at all). The record
- * names the session epoch and person that opened it, so another session — a persona switch or
- * a sign-out, both of which reset these stores — starts without it.
+ * query key (the link's token is not kept here at all). It names the session epoch and person
+ * that opened it, so another session starts without it.
  */
 export interface OpenedShareLink {
   linkId: string;
