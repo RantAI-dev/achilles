@@ -3,7 +3,7 @@
 //! and holders store `Arc<dyn X<PgConnection>>`.
 //!
 //! The canonical lock order is
-//! `teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
+//! `organizations (FOR KEY SHARE) -> teams -> workspace_assets -> workspace_spaces -> crdt head row -> blob_multipart_uploads -> workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs`.
 //! Every transaction touching more than one of these takes them in that order.
 //!
 //! Any `Err` from a hook leaves the caller's transaction unusable for further
