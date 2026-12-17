@@ -230,7 +230,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .with_duplicate_hook(Arc::new(achilles_crdt::CrdtDuplicateHook::default()))
         .with_duplicate_hook(Arc::new(achilles_workspace::files::DriveDuplicateHook))
         .build()?;
+    let thumbnail_tasks = crate::PendingTasks::new();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
+        .with_thumbnail_tasks(thumbnail_tasks.clone())
         .with_blobs(blobs.clone())
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
@@ -441,6 +443,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 leftover_repair_handle,
                 recording_workers.join(),
             );
+            thumbnail_tasks.wait().await;
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
@@ -457,6 +460,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     leftover_repair_handle,
                     recording_workers.join(),
                 );
+                // After the HTTP server, the detached thumbnail tasks: their commits and
+                // compensations must land (or lose to this timeout) before the process goes.
+                thumbnail_tasks.wait().await;
                 server_res
             };
             match tokio::time::timeout(config.shutdown_timeout, shutdown).await {
