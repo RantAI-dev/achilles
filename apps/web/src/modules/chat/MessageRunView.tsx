@@ -106,7 +106,7 @@ export const MessageRunView: React.FC<MessageRunViewProps> = ({
 
   const senderLine = (
     <span
-      className={`${toneClass(toneForColor(profile.avatarColor, profile.id))} flex flex-wrap items-baseline gap-2 text-[13px] font-semibold text-[var(--ce-text)]`}
+      className={`${toneClass(toneForColor(profile.avatarColor, profile.id))} flex min-w-0 flex-wrap items-baseline gap-2 text-[13px] font-semibold text-[var(--ce-text)] [overflow-wrap:anywhere]`}
     >
       {displayName}
       {member?.isExternal && <span className="text-[11px] font-normal text-amber-700 dark:text-amber-300">External Contact</span>}

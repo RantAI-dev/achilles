@@ -81,8 +81,8 @@ const alice: UserProfile = {
   avatarColor: '#4a9ee0',
 };
 
-function renderRun(kind: ConversationKind, isSelf: boolean, members: Member[]) {
-  const senderId = isSelf ? 'u-me' : 'u-alice';
+function renderRun(kind: ConversationKind, isSelf: boolean, members: Member[], otherSenderId = 'u-alice') {
+  const senderId = isSelf ? 'u-me' : otherSenderId;
   const run = {
     senderId,
     isSelf,
@@ -125,16 +125,25 @@ describe('bubbles laid out like WhatsApp and Telegram', () => {
     renderRun('channel', false, [member('u-alice', 0), member('u-me', 2)]);
     const [first, second] = screen.getAllByTestId('message-bubble');
     expect(within(first).getByText('Alice Chen')).toBeTruthy();
-    expect(within(second).queryByText('Alice Chen')).toBeNull();
+    expect(within(second).queryByText('Alice Chen') === null).toBe(true);
     expect(screen.getAllByTestId('bubble-stamp')).toHaveLength(2);
     const rows = document.querySelectorAll('[data-message-id]');
-    expect(rows[0].querySelector('.user-avatar')).toBeNull();
-    expect(rows[1].querySelector('.user-avatar')).not.toBeNull();
+    expect(rows[0].querySelector('.user-avatar') === null).toBe(true);
+    expect(rows[1].querySelector('.user-avatar') === null).toBe(false);
+  });
+
+  it('lets a long unbroken sender name wrap inside the bubble instead of spilling out', () => {
+    const long = 'A'.repeat(60);
+    renderRun('channel', false, [{ ...member('u-long', 0), displayName: long }, member('u-me', 2)], 'u-long');
+    const [first] = screen.getAllByTestId('message-bubble');
+    const name = within(first).getByText(long);
+    expect(name.className).toContain('min-w-0');
+    expect(name.className).toContain('[overflow-wrap:anywhere]');
   });
 
   it('leaves the name out of a direct message, where the header already names the person', () => {
     renderRun('dm', false, [member('u-alice', 0), member('u-me', 2)]);
-    expect(screen.queryByText('Alice Chen')).toBeNull();
+    expect(screen.queryByText('Alice Chen') === null).toBe(true);
     expect(screen.getAllByTestId('bubble-stamp')).toHaveLength(2);
   });
 
