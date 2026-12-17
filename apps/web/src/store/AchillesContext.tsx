@@ -156,6 +156,7 @@ import type {
   TaskScope,
   TasksFilter,
 } from './types';
+import { resetAssetContent } from './assetContent';
 import { resetAllStores } from './resetRegistry';
 import { initCalendarUiStore, useCalendarUiStore } from './calendarUiStore';
 import { initUiStore, useUiStore } from './uiStore';
@@ -6436,6 +6437,7 @@ export const AchillesProvider: React.FC<{
 
   const resetDemoData = useCallback(() => {
     resetDemo();
+    resetAssetContent();
     resetAllStores();
     // The store reset keeps preferences; a demo reset clears them like the saved workspace.
     initCalendarUiStore({});

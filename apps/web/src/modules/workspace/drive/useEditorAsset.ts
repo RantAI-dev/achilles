@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
-import { demoRuntime } from '../../../api/demoRuntime';
 import { isRefused } from '../../../api/errors';
+import { useAssetContent } from '../../../store/assetContent';
 import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import { useAchilles } from '../../../store/AchillesContext';
@@ -35,6 +35,7 @@ export function useEditorAsset(assetId: string | null | undefined) {
   // A refused refetch keeps the old `data`, so the refusal is checked first.
   const refused = isRefused(query.error);
   const linkForAsset = linkRecord && assetId && linkRecord.assetId === assetId ? linkRecord : null;
+  const content = useAssetContent(assetId);
 
   const opened = useMemo<OpenedFile | null>(() => {
     if (!assetId) return null;
@@ -45,7 +46,6 @@ export function useEditorAsset(assetId: string | null | undefined) {
         ? { asset: own, rights: OWNER_RIGHTS, spaceName, ownerName: currentUser.name, remote: false, canStar: true }
         : null;
     }
-    const content = demoRuntime?.workspaceContent?.[assetId];
     const normal = !refused && data ? toEditorAsset(data, content) : null;
     const linkEditor = linkForAsset ? toEditorAsset(linkForAsset.asset, content) : null;
     if (normal && linkForAsset && data) {
@@ -82,7 +82,7 @@ export function useEditorAsset(assetId: string | null | undefined) {
       };
     }
     return null;
-  }, [assetId, onServer, data, refused, assets, spaces, currentUser, linkForAsset]);
+  }, [assetId, onServer, data, refused, assets, spaces, currentUser, linkForAsset, content]);
 
   // A link-only file whose kind has no editor: the open view says so rather than "not available".
   // A refused refetch keeps the old `data`, so the refusal counts here too.
