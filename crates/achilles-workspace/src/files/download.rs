@@ -103,6 +103,10 @@ impl WorkspaceService {
     }
 }
 
+/// One asset row joined with its current file version: the kind, whether it is in Trash,
+/// the version's file and thumbnail blobs, and whether a current version exists.
+type ResolvedRow = (String, bool, Option<Uuid>, Option<Uuid>, bool);
+
 /// The blob `variant` hands out for one asset in one org, from the asset row joined with
 /// its current file version. The org filter is on the asset, so another org's id answers
 /// exactly like an unknown one.
@@ -116,7 +120,7 @@ async fn resolve_blob<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let row: Option<(String, bool, Option<Uuid>, Option<Uuid>, bool)> = sqlx::query_as(
+    let row: Option<ResolvedRow> = sqlx::query_as(
         "SELECT a.kind, a.trashed_at IS NOT NULL AS trashed, \
          v.blob_id, v.thumbnail_blob_id, a.current_file_version_id IS NOT NULL AS has_version \
          FROM workspace_assets a \
