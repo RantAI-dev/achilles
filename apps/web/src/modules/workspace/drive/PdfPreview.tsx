@@ -138,9 +138,9 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         }
         // isEvalSupported is not a v6 DocumentInitParameters field (eval support was removed
         // upstream); it is still passed so the no-eval contract holds by construction.
-        // maxImageSize / canvasMaxAreaInBytes are DocumentInitParameters in pdf.js v6: one
-        // embedded image is capped at the canvas pixel budget, and the worker downsizes
-        // offscreen canvases past ~64 MiB instead of guessing.
+        // maxImageSize / canvasMaxAreaInBytes are DocumentInitParameters in pdf.js v6.
+        // maxImageSize 64M px: a 600 dpi A4 scan is ~35 Mpx; 64 Mpx still bounds one image at ~256 MB RGBA.
+        // The worker downsizes offscreen canvases past ~64 MiB instead of guessing.
         // The decoder data (wasm image decoders, CMaps, standard fonts, ICC profiles) is
         // served same-origin from `pdfjs/…` by the vite plugin in vite/pdfjsAssets.ts.
         // useWasm stays true: in v6 a failed wasm decode falls back to importing
@@ -151,7 +151,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
           data: new Uint8Array(bytes),
           isEvalSupported: false,
           enableXfa: false,
-          maxImageSize: PDF_MAX_CANVAS_PIXELS,
+          maxImageSize: 64_000_000,
           canvasMaxAreaInBytes: 64 * 1024 * 1024,
           useWasm: true,
           cMapPacked: true,

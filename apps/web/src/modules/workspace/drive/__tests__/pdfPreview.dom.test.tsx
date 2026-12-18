@@ -329,7 +329,7 @@ describe('PdfPreview routing and load', () => {
     const params = state.getDocumentCalls[0]!;
     expect(params.isEvalSupported).toBe(false);
     expect(params.enableXfa).toBe(false);
-    expect(params.maxImageSize).toBe(16_000_000);
+    expect(params.maxImageSize).toBe(64_000_000);
     expect(params.canvasMaxAreaInBytes).toBe(64 * 1024 * 1024);
     expect(params.wasmUrl).toMatch(/\/pdfjs\/wasm\/$/);
     expect(params.useWasm).toBe(true);
