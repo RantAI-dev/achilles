@@ -23,7 +23,7 @@ import {
   storePendingBlob,
   toBlobResource,
 } from './blobs';
-import { isGifBytes } from './gifMagic';
+import { isGifBytes } from '../../api/clients/gifMagic';
 import { newAsset, validTitle } from './workspaceAssets';
 import { viewedSpace } from './workspaceSpaces';
 import { withinThumbnailCap } from './workspaceImageDims';
