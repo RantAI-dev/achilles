@@ -3,10 +3,13 @@
 // active+trashed bytes), the 500-per-call Empty Trash cap, and the 2^53-1 limit clamp.
 import { describe, expect, test } from 'bun:test';
 import orgFixture from '../fixtures/org.json';
+import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
+import type { AssetRecord } from '../workspaceStore';
 
 const ORG = orgFixture.id;
+const ALEX_ID = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
 
 function demo(): { store: DemoStore; fetch: ReturnType<typeof createDemoFetchWithStore> } {
   const store = new DemoStore();
@@ -113,5 +116,46 @@ describe('workspace.asset_purged audit metadata', () => {
       { assetId: file.id, kind: 'file', reason: 'manual', freedBytes: 0 },
       { assetId: copy.id, kind: 'file', reason: 'manual', freedBytes: bytes.byteLength },
     ]);
+  });
+});
+
+describe('Empty Trash cap and storage limit', () => {
+  test('Empty Trash purges at most 500 per call and reports hasMore until the rest go', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    for (let i = 0; i < 501; i += 1) {
+      const record: AssetRecord = {
+        id: crypto.randomUUID(),
+        orgId: ORG,
+        kind: 'doc',
+        title: `Trashed ${i}`,
+        ownerId: ALEX_ID,
+        spaceId: null,
+        trashedAt: '2026-12-01T00:00:00.000Z',
+        purgeAt: '2026-12-31T00:00:00.000Z',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      };
+      store.workspace.assets.set(record.id, record);
+    }
+
+    const first = await call(fetch, alex, 'POST', '/v1/workspace/trash/empty', {});
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ purgedCount: 500, skippedHeldCount: 0, failedCount: 0, hasMore: true });
+
+    const second = await call(fetch, alex, 'POST', '/v1/workspace/trash/empty', {});
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+  });
+
+  test('the storage limit clamps to the largest exact JSON integer', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    store.workspaceFiles.orgQuotaBytes.set(ORG, 2 ** 62);
+
+    const res = await call(fetch, alex, 'GET', '/v1/workspace/storage');
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { limitBytes: number };
+    expect(body.limitBytes).toBe(9_007_199_254_740_991);
   });
 });

@@ -86,7 +86,7 @@ export class WorkspaceFilesStore {
     return { activeBytes, trashBytes, reservedBytes };
   }
 
-  /** The bytes the storage ledger counts for one org: the three partitions summed. */
+  /** The bytes the storage ledger counts for one org: the three partitions summed, with no CRDT contributors because the demo registers none (the server adds each registered contributor's bytes). */
   usedBytes(store: DemoStore, orgId: string): number {
     const figures = this.storageFigures(store, orgId);
     return figures.activeBytes + figures.trashBytes + figures.reservedBytes;
