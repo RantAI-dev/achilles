@@ -40,6 +40,8 @@ interface DriveToolbarProps {
   onUploadFiles: (files: FileList) => void;
   /** Whether the Sort by select shows. Recent is always newest first, so it never does. */
   showSort: boolean;
+  /** In Trash neither the layout toggle nor the New menu (nor its read-only stand-in) shows. */
+  inTrash?: boolean;
   /** Inside a Space every row shares it, so sorting by Space is left out. */
   inSpace: boolean;
   sortKey: DriveSortKey;
@@ -60,6 +62,7 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
   canUpload,
   onUploadFiles,
   showSort,
+  inTrash = false,
   inSpace,
   sortKey,
   onSortKeyChange,
@@ -90,23 +93,27 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
       />
     )}
 
-    <SegmentedControl<'list' | 'grid'>
-      size="md"
-      value={layout}
-      onValueChange={setLayout}
-      ariaLabel="Layout view"
-      options={[
-        { value: 'list', label: 'List', icon: <List className="h-4 w-4" /> },
-        { value: 'grid', label: 'Grid', icon: <LayoutGrid className="h-4 w-4" /> },
-      ]}
-    />
+    {!inTrash && (
+      <SegmentedControl<'list' | 'grid'>
+        size="md"
+        value={layout}
+        onValueChange={setLayout}
+        ariaLabel="Layout view"
+        options={[
+          { value: 'list', label: 'List', icon: <List className="h-4 w-4" /> },
+          { value: 'grid', label: 'Grid', icon: <LayoutGrid className="h-4 w-4" /> },
+        ]}
+      />
+    )}
 
-    <DriveNewMenu
-      canEdit={canEditActiveSpace}
-      onCreateAsset={onCreateAsset}
-      onOpenBaseTemplate={onOpenBaseTemplate}
-      canUpload={canUpload}
-      onUploadFiles={onUploadFiles}
-    />
+    {!inTrash && (
+      <DriveNewMenu
+        canEdit={canEditActiveSpace}
+        onCreateAsset={onCreateAsset}
+        onOpenBaseTemplate={onOpenBaseTemplate}
+        canUpload={canUpload}
+        onUploadFiles={onUploadFiles}
+      />
+    )}
   </div>
 );

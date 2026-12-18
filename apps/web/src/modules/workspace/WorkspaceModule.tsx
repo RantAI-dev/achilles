@@ -132,8 +132,9 @@ export const WorkspaceModule: React.FC = () => {
 
   // Upload follows creating, except a guest into My Drive (the server answers 403 there);
   // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
+  // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
   const canUpload =
-    canEditActiveSpace && !isTrash && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
+    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
   const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
@@ -443,12 +444,13 @@ export const WorkspaceModule: React.FC = () => {
           setTypeFilter={setTypeFilter}
           layout={layout}
           setLayout={setLayout}
-          canEditActiveSpace={canEditActiveSpace && !isTrash}
+          canEditActiveSpace={canEditActiveSpace}
           onCreateAsset={handleCreateAsset}
           onOpenBaseTemplate={openBaseTemplateModal}
           canUpload={canUpload}
           onUploadFiles={handleUploadFiles}
           showSort={!isRecent && !isTrash}
+          inTrash={isTrash}
           inSpace={Boolean(selectedSpaceId)}
           sortKey={sort.key}
           onSortKeyChange={handleSortKeyChange}
