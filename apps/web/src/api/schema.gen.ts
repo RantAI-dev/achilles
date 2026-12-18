@@ -2473,6 +2473,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{projectId}/finance-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_finance_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/finance-access/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["upsert_finance_access"];
+        post?: never;
+        delete: operations["revoke_finance_access"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/projects/{projectId}/handovers": {
         parameters: {
             query?: never;
@@ -6165,6 +6197,14 @@ export interface components {
             }[];
             nextCursor?: string | null;
         };
+        Page_ProjectFinanceAccess: {
+            data: {
+                access: string;
+                projectId: string;
+                userId: string;
+            }[];
+            nextCursor?: string | null;
+        };
         Page_ProjectHandover: {
             data: {
                 createdAt: string;
@@ -6842,6 +6882,11 @@ export interface components {
             targetOn?: string | null;
             /** Format: int64 */
             version: number;
+        };
+        ProjectFinanceAccess: {
+            access: string;
+            projectId: string;
+            userId: string;
         };
         ProjectHandover: {
             createdAt: string;
@@ -7676,6 +7721,9 @@ export interface components {
             expectedVersion?: number | null;
             note?: string | null;
             spent: components["schemas"]["Money"];
+        };
+        UpsertFinanceAccess: {
+            access: string;
         };
         UserAvailabilityResponse: {
             status: string;
@@ -18105,6 +18153,76 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProjectControls"];
                 };
+            };
+        };
+    };
+    list_finance_access: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProjectFinanceAccess"];
+                };
+            };
+        };
+    };
+    upsert_finance_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertFinanceAccess"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectFinanceAccess"];
+                };
+            };
+        };
+    };
+    revoke_finance_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
