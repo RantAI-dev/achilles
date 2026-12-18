@@ -299,6 +299,7 @@ export const WorkspaceModule: React.FC = () => {
               setSelectedSpaceId(null);
               setActiveAssetId(null);
             }}
+            onBackToDrive={() => setActiveAssetId(null)}
           />
         </div>
       );
