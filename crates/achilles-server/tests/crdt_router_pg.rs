@@ -21,6 +21,7 @@ use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, O
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::config::WebConfig;
+use achilles_core::workspace_hooks::UploadReservationReleaser;
 use achilles_crdt::{CompactKind, CompactOutcome};
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_realtime::BoxFuture;
@@ -41,7 +42,7 @@ use axum::http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use pg::TestDb;
 use serde_json::Value;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -79,6 +80,13 @@ impl PresenceVisibility for EmptyVisibility {
     ) -> BoxFuture<'a, Result<HashSet<Uuid>, VisibilityError>> {
         Box::pin(async { Ok(HashSet::new()) })
     }
+}
+
+/// The releaser boot registers, from the same workspace hooks boot calls.
+fn workspace_releaser() -> Arc<dyn UploadReservationReleaser<PgConnection>> {
+    let contributors = achilles_server::storage_boot::quota_contributors();
+    let hooks = achilles_server::storage_boot::workspace_hooks(1_000_000, &contributors).unwrap();
+    hooks.reservation_releaser().clone()
 }
 
 fn client() -> ClientInfo {
@@ -261,6 +269,7 @@ async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
+        workspace_releaser(),
         Arc::new(Notify::new()),
         tickets,
         gateway,
@@ -407,6 +416,7 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
+        workspace_releaser(),
         Arc::new(Notify::new()),
         tickets,
         gateway,
@@ -540,6 +550,7 @@ async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
+        workspace_releaser(),
         Arc::new(Notify::new()),
         tickets,
         gateway,

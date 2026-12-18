@@ -313,6 +313,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let crdt_boot = crate::crdt::boot::build(
         db.pool().clone(),
         org.workspace_service(),
+        purge_trash_hooks.reservation_releaser().clone(),
         Arc::clone(&notify),
         Arc::clone(&ws.tickets),
         Arc::clone(&gateway),
