@@ -10,9 +10,12 @@ import {
   type WorkspaceStorageResponse,
 } from '../clients/workspace';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
+import { isApiError } from '../errors';
 import {
+  invalidateAssetReads,
   invalidateEmptyTrashReads,
   invalidateTrashReads,
+  rereadWhenRefused,
   useWorkspaceQueryClient,
   workspaceKeys,
   workspaceReadRetry,
@@ -66,6 +69,10 @@ export function useRestoreAsset() {
     {
       mutationFn: (assetId: string) => restoreAsset(transport, assetId),
       onSuccess: () => invalidateTrashReads(queryClient, epoch),
+      // Already restored elsewhere (409 conflict): the lists on screen are stale, so reread them.
+      onError: (error) => {
+        if (isApiError(error, 'conflict')) void invalidateAssetReads(queryClient, epoch);
+      },
     },
     queryClient
   );
@@ -81,6 +88,8 @@ export function usePurgeAsset() {
     {
       mutationFn: (assetId: string) => purgeAsset(transport, assetId),
       onSuccess: (_data, assetId) => invalidateTrashReads(queryClient, epoch, assetId),
+      // Already purged elsewhere (404): reread the lists, as a sharing write does on a refusal.
+      onError: rereadWhenRefused(queryClient, epoch),
     },
     queryClient
   );
