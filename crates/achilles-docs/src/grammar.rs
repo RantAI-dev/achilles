@@ -34,7 +34,17 @@ enum Slot {
     Text,
     CodeBlockText,
     Attribute { element: Arc<str>, key: Arc<str> },
-    Gone { parent: Option<Arc<str>> },
+    Gone { parent: GoneParent },
+}
+
+/// What a collected item nominally sits under, as far as the grammar can still tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GoneParent {
+    /// No nominal parent, or one that is no longer known to the index or the update.
+    Unknown,
+    Element(Arc<str>),
+    /// An XmlText or another non-element type: it never holds an XmlText child.
+    NotElement,
 }
 
 /// Whether the wire is a live update checked against the committed index, or the loaded
@@ -131,7 +141,7 @@ impl Grammar<'_> {
                 Ok(Slot::Root)
             }
             ExactPlace::Collected => Ok(Slot::Gone {
-                parent: self.gone_element_parent(resolved),
+                parent: self.gone_parent(resolved),
             }),
             ExactPlace::Child { parent, key, .. } => {
                 let parent = *parent;
@@ -172,16 +182,17 @@ impl Grammar<'_> {
         }
     }
 
-    /// The element a collected item nominally sits under, when its nominal place names
-    /// one: the XmlText-under-a-leaf rule must hold there too, because a deleted element
-    /// is never converted, so nothing downstream would refuse it.
-    fn gone_element_parent(&mut self, resolved: &ResolvedBlock) -> Option<Arc<str>> {
+    /// What a collected item nominally sits under: the XmlText rules must hold there
+    /// too, because collected ground is never converted, so nothing downstream would
+    /// refuse an XmlText under a leaf element, an XmlText or another type.
+    fn gone_parent(&mut self, resolved: &ResolvedBlock) -> GoneParent {
         let NominalPlace::Child { parent, .. } = &resolved.nominal else {
-            return None;
+            return GoneParent::Unknown;
         };
         match self.parent_kind(*parent) {
-            Some(ParentKind::XmlElement(name)) => Some(name),
-            _ => None,
+            Some(ParentKind::XmlElement(name)) => GoneParent::Element(name),
+            Some(ParentKind::XmlText | ParentKind::Other) => GoneParent::NotElement,
+            None => GoneParent::Unknown,
         }
     }
 
@@ -306,7 +317,11 @@ impl Grammar<'_> {
                     Ok(())
                 }
                 WireContent::Type(WireTypeRef::XmlText)
-                    if parent.as_deref().is_none_or(|name| self.holds_text(name)) =>
+                    if match &parent {
+                        GoneParent::Unknown => true,
+                        GoneParent::Element(name) => self.holds_text(name),
+                        GoneParent::NotElement => false,
+                    } =>
                 {
                     Ok(())
                 }

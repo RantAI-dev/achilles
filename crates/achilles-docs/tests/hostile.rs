@@ -736,6 +736,24 @@ async fn xml_text_under_a_deleted_leaf_element_is_refused_at_check() {
 }
 
 #[tokio::test]
+async fn xml_text_under_a_deleted_xml_text_is_refused_at_check() {
+    // (43, 0) is a new XmlText under the deleted paragraph (42, 0), so collected. The
+    // XmlText under it is collected too, and an XmlText never holds an XmlText, in
+    // collected ground as anywhere else. Its parent is known from the update itself; a
+    // parent already garbage-collected from the room is unknown and stays accepted.
+    let mut room = room_with_deleted_paragraph();
+    let update = UpdateSpec::one_client(
+        43,
+        0,
+        vec![
+            RawBlock::item(BlockSpec::child((42, 0), ContentSpec::TypeXmlText)),
+            RawBlock::item(BlockSpec::child((43, 0), ContentSpec::TypeXmlText)),
+        ],
+    );
+    assert_eq!(room.check_spec(&update), Err(S));
+}
+
+#[tokio::test]
 async fn a_new_type_in_collected_ground_deleted_in_its_update_is_not_live() {
     // The new XmlText's own place is collected (its parent paragraph is deleted), so it
     // does not become a live text for its child even though the same update deletes the
