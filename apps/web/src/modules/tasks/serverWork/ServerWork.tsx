@@ -9,6 +9,7 @@ import { writeWorkNav } from '../workShell/workNavStore';
 import { ServerContexts } from './contexts';
 import { TeamView } from './contexts/TeamView';
 import { ServerDelivery } from './delivery';
+import { ServerItemResources } from './resources';
 import { ServerItems } from './items';
 import { serverLocation, useServerNavigation, useWorkQueryClient } from './navigation';
 import { collectWorkPages } from './pages';
@@ -71,7 +72,10 @@ export function ServerWork() {
     return () => window.removeEventListener('popstate', restore);
   }, [scope]);
 
-  const items = <ServerItems renderResources={item => <CalendarSource kind="item" id={item.id} />} itemId={itemId ?? undefined}
+  const items = <ServerItems renderResources={item => <>
+    <CalendarSource kind="item" id={item.id} />
+    <ServerItemResources item={item} />
+  </>} itemId={itemId ?? undefined}
     projectId={view.kind === 'project' ? view.id : projectId}
     productId={view.kind === 'product' ? view.id : view.kind === 'project' ? undefined : productId}
     teamId={teamPage?.kind === 'team' ? teamPage.teamId : undefined}
