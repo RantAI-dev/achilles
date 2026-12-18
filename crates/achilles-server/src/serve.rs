@@ -90,6 +90,8 @@ pub enum ServerError {
 /// and serves until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's
 /// deploy step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
+    // Taken before `config` is partially moved below.
+    let gateway_share = gateway_wait(&config);
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
         DbError::InvalidUrl => ServerError::InvalidDatabaseUrl,
         other => ServerError::Db(other),
@@ -452,10 +454,6 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .into_future()
     );
 
-    // The gateway drain gets only the share of the shutdown timeout the room
-    // checkpoints do not need, so a socket ignoring the close cannot starve them.
-    let gateway_wait = crate::crdt::boot::shutdown_budget(config.shutdown_timeout).0;
-
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
@@ -466,7 +464,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 drain_and_join_workers(
                     &gateway,
                     &crdt_boot,
-                    gateway_wait,
+                    gateway_share,
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,
@@ -490,7 +488,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     drain_and_join_workers(
                         &gateway,
                         &crdt_boot,
-                        gateway_wait,
+                        gateway_share,
                         dispatcher_handle,
                         notify_consumer_handle,
                         sweeper_handle,
@@ -516,6 +514,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     Ok(())
 }
 
+/// The gateway drain's share of the shutdown timeout: what `shutdown_budget` leaves
+/// after the room checkpoints' share, so a socket ignoring the close cannot starve
+/// the checkpoints. Never the whole timeout while the checkpoint share is positive.
+fn gateway_wait(config: &Config) -> Duration {
+    crate::crdt::boot::shutdown_budget(config.shutdown_timeout).0
+}
+
 /// Drains the gateway and rooms and joins every background worker in the same
 /// `tokio::join!`, so a slow worker pass gets the same share of the shutdown bound on
 /// both exit paths. Sockets close first, then rooms checkpoint, and only then does the
@@ -526,7 +531,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     clippy::too_many_arguments,
     reason = "shutdown joins one handle per background worker"
 )]
-async fn drain_and_join_workers(
+pub(crate) async fn drain_and_join_workers(
     gateway: &Gateway,
     crdt_boot: &crate::crdt::boot::CrdtBoot,
     gateway_wait: Duration,
@@ -674,6 +679,33 @@ mod tests {
 
         let finished = run_bounded_shutdown(Duration::from_secs(5), async { 7_u8 }).await;
         assert_eq!(finished.unwrap(), 7);
+    }
+
+    #[test]
+    fn gateway_wait_is_the_budget_share_and_less_than_the_timeout() {
+        let mut config = Config::from_lookup(|key| {
+            (key == "DATABASE_URL").then(|| "postgres://u:p@127.0.0.1:1/db".to_owned())
+        })
+        .unwrap();
+        for timeout in [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(10),
+            Duration::from_secs(120),
+        ] {
+            config.shutdown_timeout = timeout;
+            let wait = gateway_wait(&config);
+            assert_eq!(
+                wait,
+                crate::crdt::boot::shutdown_budget(timeout).0,
+                "the gateway gets its budget share of {timeout:?}"
+            );
+            assert!(
+                wait < timeout,
+                "the gateway wait {wait:?} must stay below the whole timeout {timeout:?}, \
+                 or a stuck socket starves the room checkpoints"
+            );
+        }
     }
 
     #[test]

@@ -424,4 +424,116 @@ mod tests {
             .expect("the worker stops after the drop")
             .unwrap();
     }
+
+    #[tokio::test]
+    async fn drain_and_join_workers_drains_then_joins_every_handle() {
+        use std::net::{IpAddr, Ipv4Addr};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let boot = Arc::new(test_boot());
+        boot.spawn_worker();
+        let probe = boot.compaction_shutdown.subscribe();
+        let gateway = Arc::clone(&boot.state.gateway);
+        let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        assert!(
+            gateway.admit(localhost).is_ok(),
+            "the gateway admits before the drain"
+        );
+
+        // Seven worker handles pending on one release gate, each marking itself done.
+        let (release_tx, release_rx) = watch::channel(false);
+        let mut flags = Vec::new();
+        let mut handles = Vec::new();
+        for _ in 0..7 {
+            let flag = Arc::new(AtomicBool::new(false));
+            flags.push(Arc::clone(&flag));
+            let mut release = release_rx.clone();
+            handles.push(tokio::spawn(async move {
+                while !*release.borrow() {
+                    if release.changed().await.is_err() {
+                        break;
+                    }
+                }
+                flag.store(true, Ordering::SeqCst);
+            }));
+        }
+        let [h1, h2, h3, h4, h5, h6, h7]: [JoinHandle<()>; 7] = handles.try_into().unwrap();
+
+        // Real recording workers over an unreachable pool, left unsignalled: only the
+        // storage reconcile loop runs, sleeping until its shutdown signal.
+        let rec_db = Db::connect_lazy(&DbConfig {
+            url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
+            max_connections: 1,
+            acquire_timeout: Duration::from_millis(100),
+        })
+        .unwrap();
+        let (rec_shutdown_tx, _rec_shutdown_rx) = watch::channel(false);
+        let recording_workers = crate::recordings::RecordingWorkers::spawn(
+            rec_db.pool(),
+            None,
+            None,
+            None,
+            false,
+            &achilles_meetings::RecordingWakes::new(None),
+            &rec_shutdown_tx,
+        );
+
+        let drain_gateway = Arc::clone(&gateway);
+        let drain_boot = Arc::clone(&boot);
+        let drain = tokio::spawn(async move {
+            crate::serve::drain_and_join_workers(
+                &drain_gateway,
+                &drain_boot,
+                Duration::from_secs(2),
+                h1,
+                h2,
+                h3,
+                h4,
+                h5,
+                h6,
+                h7,
+                recording_workers,
+            )
+            .await;
+        });
+
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !drain.is_finished(),
+            "the drain waits for every worker handle"
+        );
+        release_tx.send(true).expect("release the worker handles");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(
+            !drain.is_finished(),
+            "the drain waits for the recording workers after every handle"
+        );
+        rec_shutdown_tx
+            .send(true)
+            .expect("signal the recording workers");
+        tokio::time::timeout(Duration::from_secs(10), drain)
+            .await
+            .expect("the drain finishes once every worker is signalled")
+            .unwrap();
+
+        assert!(
+            flags.iter().all(|flag| flag.load(Ordering::SeqCst)),
+            "every worker handle ran to completion"
+        );
+        assert!(
+            matches!(
+                gateway.admit(localhost),
+                Err(achilles_realtime::gateway::AdmitError::ShuttingDown)
+            ),
+            "the gateway drained before the workers were joined"
+        );
+        assert!(
+            *probe.borrow(),
+            "drain_after_gateway reached: the compaction shutdown signal was sent"
+        );
+        assert!(
+            lock(&boot.compaction_worker).is_none(),
+            "drain_after_gateway reached: the compaction worker handle was taken to join it"
+        );
+    }
 }
