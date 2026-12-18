@@ -4580,10 +4580,16 @@ export const AchillesProvider: React.FC<{
         }
       }
 
+      // Bindings already on the agent stay; only newly added ids are checked against the cache,
+      // so a save while Spaces are loading or failed does not silently drop them.
       const cachedForUpdate = readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch);
       const nextSpaceIds =
         patch.knowledgeSpaceIds !== undefined
-          ? patch.knowledgeSpaceIds.filter((sid) => cachedForUpdate.spaces.some((s) => s.id === sid))
+          ? patch.knowledgeSpaceIds.filter(
+              (sid) =>
+                existing.knowledgeSpaceIds.includes(sid) ||
+                cachedForUpdate.spaces.some((s) => s.id === sid)
+            )
           : existing.knowledgeSpaceIds;
 
       const nextKnowledgeProjectIds =
@@ -4598,7 +4604,11 @@ export const AchillesProvider: React.FC<{
 
       const nextAssetIds =
         patch.knowledgeAssetIds !== undefined
-          ? patch.knowledgeAssetIds.filter((aid) => cachedForUpdate.assets.some((a) => a.id === aid))
+          ? patch.knowledgeAssetIds.filter(
+              (aid) =>
+                existing.knowledgeAssetIds.includes(aid) ||
+                cachedForUpdate.assets.some((a) => a.id === aid)
+            )
           : existing.knowledgeAssetIds;
 
       const canManageGuestFlag = Boolean(
