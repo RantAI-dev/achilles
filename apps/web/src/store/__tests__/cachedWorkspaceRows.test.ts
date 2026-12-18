@@ -241,15 +241,26 @@ describe('mapAsset least-revealing defaults', () => {
       allowed: false,
       reason: 'confidential_excluded',
     });
-    // A listed file with no content entry is not per-file excluded.
-    const plain = mapAsset(assetRow({}));
+    // A listed file with no content entry has unknown exclusion, so it is excluded.
+    const noEntry = mapAsset(assetRow({}));
+    expect(noEntry.aiExcluded).toBe(true);
+    expect(serverRetrievalCheck(noEntry, [space({})], [])).toEqual({
+      allowed: false,
+      reason: 'confidential_excluded',
+    });
+    // A content entry that does not exclude the file leaves it retrievable.
+    const plain = mapAsset(
+      assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', title: 'Team Onboarding Guide' })
+    );
     expect(serverRetrievalCheck(plain, [space({})], [])).toEqual({ allowed: true });
   });
 });
 
 describe('serverRetrievalCheck', () => {
   it('allows a listed file in a listed Space', () => {
-    const asset = mapAsset(assetRow({}));
+    const asset = mapAsset(
+      assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', title: 'Team Onboarding Guide' })
+    );
     expect(serverRetrievalCheck(asset, [space({})], [])).toEqual({ allowed: true });
   });
 
@@ -263,7 +274,11 @@ describe('serverRetrievalCheck', () => {
 
   it('does not treat a company-visible Space as secret because of its name', () => {
     const asset = mapAsset(
-      assetRow({ space: { id: 'space-1', name: 'Leadership Strategy' } })
+      assetRow({
+        id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c',
+        title: 'Team Onboarding Guide',
+        space: { id: 'space-1', name: 'Leadership Strategy' },
+      })
     );
     expect(
       serverRetrievalCheck(asset, [space({ name: 'Leadership Strategy', visibility: 'company' })], [])
@@ -292,7 +307,13 @@ describe('serverRetrievalCheck', () => {
   });
 
   it('denies a file in an AI-excluded folder', () => {
-    const asset = mapAsset(assetRow({ space: { id: 'space-1', name: 'Legal & Contracts' } }));
+    const asset = mapAsset(
+      assetRow({
+        id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c',
+        title: 'Team Onboarding Guide',
+        space: { id: 'space-1', name: 'Legal & Contracts' },
+      })
+    );
     expect(
       serverRetrievalCheck(asset, [space({ name: 'Legal & Contracts' })], excluded)
     ).toEqual({ allowed: false, reason: 'folder_excluded' });

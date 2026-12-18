@@ -15,7 +15,8 @@ const AT = '2026-01-01T00:00:00.000Z';
 const HANDBOOK_SPACE = '7a1e0000-0000-4000-8000-000000000001';
 const LEADERSHIP_SPACE = 'leadership-space';
 const HANDBOOK = '7a1e0000-0000-4000-8000-000000000003';
-const STRATEGY_NOTES = 'strategy-notes';
+const STRATEGY_NOTES = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
+const SEEDED_DOC = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
 const SECRET_DRAFT = '7a1e0000-0000-4000-8000-000000000007';
 const RELEASE_BASE = 'release-base';
 const OPS_BASE = 'ops-base';
@@ -129,13 +130,33 @@ afterEach(async () => {
 });
 
 describe('Copilot over cached server rows', () => {
-  it('cites a file the server listed for this person', () => {
+  it('cites a seeded file the server listed for this person', () => {
+    mount();
+    seedCache();
+    act(() => {
+      client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+        pages: [
+          {
+            data: [assetRow({ id: SEEDED_DOC, title: 'Team Onboarding Guide' })],
+            nextCursor: null,
+          },
+        ],
+        pageParams: [null],
+      });
+    });
+    act(() => ctx.sendCopilotPrompt('Summarize Team Onboarding Guide'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Team Onboarding Guide');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(SEEDED_DOC);
+  });
+
+  it('does not cite a listed file with no content entry', () => {
     mount();
     seedCache();
     act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
     const reply = lastAssistant();
-    expect(reply.content).toContain('Employee handbook');
-    expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
   });
 
   it('does not cite a file whose read was refused on refetch', async () => {
@@ -187,6 +208,17 @@ describe('agent knowledge scope over cached server rows', () => {
   it('keeps only server-listed Spaces and files, leaving unlisted ids out silently', () => {
     mount();
     seedCache();
+    act(() => {
+      client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+        pages: [
+          {
+            data: [assetRow({ id: SEEDED_DOC, title: 'Team Onboarding Guide' })],
+            nextCursor: null,
+          },
+        ],
+        pageParams: [null],
+      });
+    });
     let created: ReturnType<typeof ctx.createAgent>;
     act(() => {
       created = ctx.createAgent({
@@ -194,10 +226,39 @@ describe('agent knowledge scope over cached server rows', () => {
         visibility: 'personal',
         instructions: 'Answer from bound sources only.',
         knowledgeSpaceIds: [HANDBOOK_SPACE, 'unlisted-space'],
-        knowledgeAssetIds: [HANDBOOK, 'unlisted-asset'],
+        knowledgeAssetIds: [SEEDED_DOC, 'unlisted-asset'],
       });
     });
     expect(created?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
+    expect(created?.knowledgeAssetIds).toEqual([SEEDED_DOC]);
+
+    act(() =>
+      ctx.invokeAgentPrompt({
+        agentId: created!.id,
+        prompt: 'Summarize the guide',
+        surface: 'agents-playground',
+      })
+    );
+    const messages = ctx.agentPlaygroundMessages[`${ctx.currentUser.id}:${created!.id}`] ?? [];
+    const reply = messages[messages.length - 1];
+    expect(reply.content).toContain('Team Onboarding Guide');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(SEEDED_DOC);
+  });
+
+  it('reports a listed file with no content entry as excluded', () => {
+    mount();
+    seedCache();
+    let created: ReturnType<typeof ctx.createAgent>;
+    act(() => {
+      created = ctx.createAgent({
+        name: 'Bound Helper',
+        visibility: 'organization',
+        instructions: 'Answer from bound sources only.',
+        knowledgeSpaceIds: [HANDBOOK_SPACE],
+        knowledgeAssetIds: [HANDBOOK],
+        allowedTools: ['search_workspace'],
+      });
+    });
     expect(created?.knowledgeAssetIds).toEqual([HANDBOOK]);
 
     act(() =>
@@ -210,7 +271,8 @@ describe('agent knowledge scope over cached server rows', () => {
     const messages = ctx.agentPlaygroundMessages[`${ctx.currentUser.id}:${created!.id}`] ?? [];
     const reply = messages[messages.length - 1];
     expect(reply.content).toContain('Employee handbook');
-    expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
+    expect(reply.content).toContain('Excluded: confidential file');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
   });
 
   it('keeps existing bindings on update while Spaces are unavailable', () => {
