@@ -15,6 +15,8 @@ pub mod manager;
 pub mod protocol;
 pub mod socket;
 pub mod store;
+#[cfg(feature = "test-support")]
+pub mod test_support;
 pub mod transport;
 
 pub use access::{AccessCheck, AccessError, DocRole, DocumentAccess};

@@ -54,6 +54,9 @@ pub(crate) struct Shared {
     /// check and carries it in its join; a join under an older epoch is not admitted, so a
     /// recheck that raced the check is never passed by a stale grant.
     pub(crate) access_epoch: AtomicU64,
+    /// The test pause between a socket taking a frame and writing it, if a test installed one.
+    #[cfg(feature = "test-support")]
+    pub(crate) serve_pause: Mutex<Option<Arc<crate::test_support::PauseGate>>>,
 }
 
 /// Locks a `std` mutex the rooms share. The lock is never held across an await.
@@ -94,6 +97,8 @@ impl RoomManager {
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
             rooms: Mutex::new(Rooms::default()),
             access_epoch: AtomicU64::new(0),
+            #[cfg(feature = "test-support")]
+            serve_pause: Mutex::new(None),
             caps,
             config,
             store,
@@ -176,6 +181,18 @@ impl RoomManager {
     /// The current access epoch. A socket reads it before its access check.
     pub(crate) fn access_epoch(&self) -> u64 {
         self.shared.access_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Installs the pause a socket hits after taking a queued frame and before writing it.
+    #[cfg(feature = "test-support")]
+    pub fn install_serve_pause(&self, gate: Arc<crate::test_support::PauseGate>) {
+        *lock(&self.shared.serve_pause) = Some(gate);
+    }
+
+    /// The installed serve pause, if any.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn serve_pause(&self) -> Option<Arc<crate::test_support::PauseGate>> {
+        lock(&self.shared.serve_pause).clone()
     }
 
     /// The permission check, bounded by the store timeout. `Unavailable` is not a refusal.

@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# Test controls for the acceptance tests (a pause gate between two steps).
+test-support = []
 # PostgreSQL acceptance test of one room on the real CrdtStore. scripts/contract.sh enables it where
 # TEST_DATABASE_URL is set.
 pg-tests = []
@@ -28,6 +30,7 @@ uuid.workspace = true
 yrs = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+achilles-collab = { path = ".", features = ["test-support"] }
 # The PostgreSQL test builds the real Docs handler; the other tests use a test handler.
 achilles-docs.workspace = true
 sqlx.workspace = true
