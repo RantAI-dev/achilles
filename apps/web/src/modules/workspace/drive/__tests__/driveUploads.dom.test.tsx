@@ -6,9 +6,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike } from '../../../../api/http';
+import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
 import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { DriveUploadsPanel } from '../DriveUploadsPanel';
 import type { UploadItem } from '../../uploads/useDriveUploads';
@@ -119,6 +121,26 @@ describe('uploading through the panel', () => {
     });
     await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/uploads');
     await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/files');
+  });
+
+  it('an attached upload refreshes the storage figures', async () => {
+    const recorded: RecordedRequest[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const epoch of [0, 1, 2, 3]) {
+      client.setQueryData(workspaceKeys.storage(epoch), { usedBytes: 0, activeBytes: 0, trashBytes: 0, limitBytes: 100 });
+    }
+    mountDrive(driveRuntime(recorded), { client });
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+
+    await waitFor(() => {
+      const refreshed = client
+        .getQueryCache()
+        .findAll({ queryKey: ['workspace'] })
+        .some((query) => query.queryKey[2] === 'storage' && query.state.isInvalidated);
+      expect(refreshed).toBe(true);
+    });
   });
 
   it('a full org shows the storage-limit banner and no Retry', async () => {
