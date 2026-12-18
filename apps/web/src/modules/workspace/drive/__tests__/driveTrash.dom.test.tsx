@@ -134,6 +134,11 @@ async function openRowMenu(title: string): Promise<void> {
   await userEvent.click(within(rowFor(title)).getByRole('button', { name: 'More actions' }));
 }
 
+/** Opens the phone menu of a Trash row, whose trigger names its file. */
+async function openTrashRowMenu(title: string): Promise<void> {
+  await userEvent.click(within(rowFor(title)).getByRole('button', { name: `More actions for ${title}` }));
+}
+
 describe('the Trash view', () => {
   it('shows its empty state, with Empty Trash disabled', async () => {
     const recorded: RecordedRequest[] = [];
@@ -236,7 +241,7 @@ describe('the Trash view', () => {
     await screen.findByRole('table');
     await openTrash();
     await screen.findByText('Menu restore me');
-    await openRowMenu('Menu restore me');
+    await openTrashRowMenu('Menu restore me');
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore' }));
     await waitFor(() => expect(screen.queryAllByText('Menu restore me')).toHaveLength(0));
   });

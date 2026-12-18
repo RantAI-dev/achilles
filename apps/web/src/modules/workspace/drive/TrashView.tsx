@@ -167,7 +167,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
                         </div>
                         <Menu.Root>
                           <Menu.Trigger
-                            aria-label="More actions"
+                            aria-label={`More actions for ${a.title}`}
                             className="inline-flex sm:hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
                           >
                             <MoreHorizontal className="h-4 w-4" />
