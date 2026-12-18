@@ -1,8 +1,9 @@
 import React, { useCallback, useState } from 'react';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { triggerFileDownload } from '../../../api/clients/fileDownload';
-import { formatMutationError } from '../../../api/errors';
-import { useRuntime } from '../../../api/RuntimeProvider';
+import { formatMutationError, isRefused } from '../../../api/errors';
+import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
+import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
 import { formatBytes } from '../../../lib/formatBytes';
 import { FilePreview } from './FilePreview';
@@ -27,6 +28,8 @@ interface FileViewProps {
  */
 export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd, onBack, onError, mint: mintOverride }) => {
   const external = useRuntime().router.external('workspace');
+  const epoch = useSessionEpoch();
+  const queryClient = useWorkspaceQueryClient();
   const hookMint = useMintFileDownload(asset.id, shareLinkId);
   const mint = mintOverride ?? hookMint;
   // The end of a link is kept with that link's id: it shows only while that link opened the file, so
@@ -52,6 +55,11 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
         const target = await mint('attachment');
         await triggerFileDownload(external, target.url, target.filename);
       } catch (err) {
+        // A refused mint may mean access was lost: the open file's read decides whether the
+        // file stays open (a refused re-read closes this view) or this mint alone failed.
+        if (isRefused(err)) {
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.asset(epoch, asset.id) });
+        }
         if (isShareLinkEndError(err)) {
           setLocalLinkEnd({ linkId: shareLinkId, message: formatMutationError(err) });
         } else {
@@ -59,7 +67,7 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
         }
       }
     })();
-  }, [mint, external, onError, shareLinkId]);
+  }, [mint, external, onError, shareLinkId, queryClient, epoch, asset.id]);
 
   const meta = [sizeText, contentType].filter(Boolean).join(' · ');
 
