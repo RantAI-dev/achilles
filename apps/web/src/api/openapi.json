@@ -17145,6 +17145,185 @@
         }
       }
     },
+    "/v1/work-items/{itemId}/approval-requests": {
+      "get": {
+        "tags": [
+          "approval_handlers"
+        ],
+        "operationId": "list_work_item_approval_requests",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (1..=100, default 50)",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approval gates for this work item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_WorkItemApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid item id or query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found or unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "approval_handlers"
+        ],
+        "operationId": "create_work_item_approval_request",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Unique command key for safe retry",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateItemApprovalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Approval request linked to the work item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkItemApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid approval request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot request approval",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found or unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, archived item, or key reuse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/work-items/{itemId}/checklist": {
       "post": {
         "tags": [
@@ -18374,6 +18553,183 @@
           },
           "409": {
             "description": "Origin link cannot be removed, or stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-items/{itemId}/time-blocks": {
+      "get": {
+        "tags": [],
+        "summary": "Lists only the caller's own time blocks for a readable work item, read live from Calendar.",
+        "operationId": "list_time_blocks",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caller's time blocks with authoritative Calendar fields",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_TimeBlockView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Creates one private, attendee-free Calendar event for the caller and links it to the item.\nThe Idempotency-Key is durable across a lost response: retries reuse the same deterministic event.",
+        "operationId": "create_time_block",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Command idempotency key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewTimeBlock"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Time block linked to a private Calendar event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TimeBlockView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid time block payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot schedule time for this item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item or Calendar event not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale version, conflicting idempotency key or calendar state",
             "content": {
               "application/json": {
                 "schema": {
@@ -24589,6 +24945,41 @@
         },
         "additionalProperties": false
       },
+      "CreateItemApprovalRequest": {
+        "type": "object",
+        "required": [
+          "expectedVersion",
+          "approverId"
+        ],
+        "properties": {
+          "approverId": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "stepName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateMeetingRequest": {
         "type": "object",
         "description": "Request body for `POST /v1/meetings`.",
@@ -28659,6 +29050,35 @@
         },
         "additionalProperties": false
       },
+      "NewTimeBlock": {
+        "type": "object",
+        "required": [
+          "expectedVersion",
+          "startsAt",
+          "endsAt",
+          "timeZone",
+          "title"
+        ],
+        "properties": {
+          "endsAt": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "startsAt": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "NewWorkComment": {
         "type": "object",
         "description": "Request body to post a comment on a work item.",
@@ -31270,6 +31690,86 @@
           }
         }
       },
+      "Page_TimeBlockView": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "itemId",
+                "eventId",
+                "status",
+                "title",
+                "startsAt",
+                "endsAt",
+                "timeZone",
+                "version",
+                "sourceEventVersion",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "cancelledAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "endsAt": {
+                  "type": "string"
+                },
+                "eventId": {
+                  "type": "string"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "itemId": {
+                  "type": "string"
+                },
+                "sourceEventVersion": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "startsAt": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "timeZone": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Page_WorkComment": {
         "type": "object",
         "required": [
@@ -31378,6 +31878,110 @@
                     "string",
                     "null"
                   ]
+                },
+                "version": {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Page_WorkItemApproval": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "itemId",
+                "requestId",
+                "requestNumber",
+                "requestVersion",
+                "stepId",
+                "stepName",
+                "revision",
+                "status",
+                "version",
+                "itemVersion",
+                "createdAt",
+                "updatedAt"
+              ],
+              "properties": {
+                "approverId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "decidedAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "decidedBy": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "itemId": {
+                  "type": "string"
+                },
+                "itemVersion": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "requestId": {
+                  "type": "string"
+                },
+                "requestNumber": {
+                  "type": "string"
+                },
+                "requestVersion": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "revision": {
+                  "type": "integer",
+                  "format": "int32"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "stepId": {
+                  "type": "string"
+                },
+                "stepName": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
                 },
                 "version": {
                   "type": "integer",
@@ -35713,6 +36317,69 @@
         "format": "binary",
         "description": "The raw thumbnail image bytes of `PUT /v1/workspace/assets/{assetId}/thumbnail`, sent\nas `image/webp` or `image/jpeg`. Declared for the OpenAPI document only; the handler\nreads the bytes itself under its own size cap."
       },
+      "TimeBlockView": {
+        "type": "object",
+        "required": [
+          "id",
+          "itemId",
+          "eventId",
+          "status",
+          "title",
+          "startsAt",
+          "endsAt",
+          "timeZone",
+          "version",
+          "sourceEventVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "cancelledAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "endsAt": {
+            "type": "string"
+          },
+          "eventId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "sourceEventVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "startsAt": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "TransferOwnershipRequest": {
         "type": "object",
         "description": "Request body for `POST /v1/conversations/{id}/transfer-ownership`.",
@@ -36394,6 +37061,93 @@
               "string",
               "null"
             ]
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "WorkItemApproval": {
+        "type": "object",
+        "required": [
+          "id",
+          "itemId",
+          "requestId",
+          "requestNumber",
+          "requestVersion",
+          "stepId",
+          "stepName",
+          "revision",
+          "status",
+          "version",
+          "itemVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "approverId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "itemVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "requestNumber": {
+            "type": "string"
+          },
+          "requestVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "status": {
+            "type": "string"
+          },
+          "stepId": {
+            "type": "string"
+          },
+          "stepName": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
           },
           "version": {
             "type": "integer",

@@ -3101,6 +3101,22 @@ export interface paths {
         patch: operations["patch_work_item"];
         trace?: never;
     };
+    "/v1/work-items/{itemId}/approval-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_work_item_approval_requests"];
+        put?: never;
+        post: operations["create_work_item_approval_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/work-items/{itemId}/checklist": {
         parameters: {
             query?: never;
@@ -3269,6 +3285,27 @@ export interface paths {
         post?: never;
         /** Soft-unlinks a reference after rechecking item edit access and source readability. */
         delete: operations["unlink_item_resource_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/time-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists only the caller's own time blocks for a readable work item, read live from Calendar. */
+        get: operations["list_time_blocks"];
+        put?: never;
+        /**
+         * Creates one private, attendee-free Calendar event for the caller and links it to the item.
+         *     The Idempotency-Key is durable across a lost response: retries reuse the same deterministic event.
+         */
+        post: operations["create_time_block"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4523,6 +4560,14 @@ export interface components {
             name: string;
             occursOn: string;
         };
+        CreateItemApprovalRequest: {
+            approverId: string;
+            description?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            stepName?: string | null;
+            title?: string | null;
+        };
         /** @description Request body for `POST /v1/meetings`. */
         CreateMeetingRequest: {
             isLobbyEnabled?: boolean;
@@ -5548,6 +5593,14 @@ export interface components {
             newTargetOn: string;
             reason: string;
         };
+        NewTimeBlock: {
+            endsAt: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            startsAt: string;
+            timeZone: string;
+            title: string;
+        };
         /** @description Request body to post a comment on a work item. */
         NewWorkComment: {
             attachmentIds?: string[];
@@ -6150,6 +6203,26 @@ export interface components {
             }[];
             nextCursor?: string | null;
         };
+        Page_TimeBlockView: {
+            data: {
+                cancelledAt?: string | null;
+                createdAt: string;
+                endsAt: string;
+                eventId: string;
+                id: string;
+                itemId: string;
+                /** Format: int64 */
+                sourceEventVersion: number;
+                startsAt: string;
+                status: string;
+                timeZone: string;
+                title: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
         Page_WorkComment: {
             data: {
                 actorId: string;
@@ -6172,6 +6245,32 @@ export interface components {
                 id: string;
                 itemId: string;
                 reason?: string | null;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkItemApproval: {
+            data: {
+                approverId?: string | null;
+                createdAt: string;
+                decidedAt?: string | null;
+                decidedBy?: string | null;
+                id: string;
+                itemId: string;
+                /** Format: int64 */
+                itemVersion: number;
+                reason?: string | null;
+                requestId: string;
+                requestNumber: string;
+                /** Format: int64 */
+                requestVersion: number;
+                /** Format: int32 */
+                revision: number;
+                status: string;
+                stepId: string;
+                stepName: string;
+                updatedAt: string;
                 /** Format: int64 */
                 version: number;
             }[];
@@ -7306,6 +7405,23 @@ export interface components {
          *     reads the bytes itself under its own size cap.
          */
         ThumbnailBody: string;
+        TimeBlockView: {
+            cancelledAt?: string | null;
+            createdAt: string;
+            endsAt: string;
+            eventId: string;
+            id: string;
+            itemId: string;
+            /** Format: int64 */
+            sourceEventVersion: number;
+            startsAt: string;
+            status: string;
+            timeZone: string;
+            title: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
         /** @description Request body for `POST /v1/conversations/{id}/transfer-ownership`. */
         TransferOwnershipRequest: {
             /** @description The member who becomes the owner. The caller becomes an admin. */
@@ -7471,6 +7587,29 @@ export interface components {
             id: string;
             itemId: string;
             reason?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
+        WorkItemApproval: {
+            approverId?: string | null;
+            createdAt: string;
+            decidedAt?: string | null;
+            decidedBy?: string | null;
+            id: string;
+            itemId: string;
+            /** Format: int64 */
+            itemVersion: number;
+            reason?: string | null;
+            requestId: string;
+            requestNumber: string;
+            /** Format: int64 */
+            requestVersion: number;
+            /** Format: int32 */
+            revision: number;
+            status: string;
+            stepId: string;
+            stepName: string;
+            updatedAt: string;
             /** Format: int64 */
             version: number;
         };
@@ -20309,6 +20448,136 @@ export interface operations {
             };
         };
     };
+    list_work_item_approval_requests: {
+        parameters: {
+            query?: {
+                /** @description Page size (1..=100, default 50) */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approval gates for this work item */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkItemApproval"];
+                };
+            };
+            /** @description Invalid item id or query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found or unreadable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_work_item_approval_request: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique command key for safe retry */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateItemApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description Approval request linked to the work item */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemApproval"];
+                };
+            };
+            /** @description Invalid approval request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot request approval */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found or unreadable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version, archived item, or key reuse */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     add_work_item_checklist_entry: {
         parameters: {
             query?: never;
@@ -21191,6 +21460,136 @@ export interface operations {
                 };
             };
             /** @description Origin link cannot be removed, or stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_time_blocks: {
+        parameters: {
+            query?: {
+                /** @description Page size */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Caller's time blocks with authoritative Calendar fields */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TimeBlockView"];
+                };
+            };
+            /** @description Invalid query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_time_block: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Command idempotency key */
+                "Idempotency-Key": string;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTimeBlock"];
+            };
+        };
+        responses: {
+            /** @description Time block linked to a private Calendar event */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimeBlockView"];
+                };
+            };
+            /** @description Invalid time block payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot schedule time for this item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item or Calendar event not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version, conflicting idempotency key or calendar state */
             409: {
                 headers: {
                     [name: string]: unknown;
