@@ -313,6 +313,20 @@ async fn reclaim_jobs(pool: &PgPool, org_id: Uuid, blob: Uuid) -> i64 {
     .unwrap()
 }
 
+/// Seconds from now to each `blob.reclaim` job's `run_at` for one blob.
+async fn reclaim_offsets(pool: &PgPool, org_id: Uuid, blob: Uuid) -> Vec<f64> {
+    sqlx::query_scalar(
+        "SELECT extract(epoch FROM run_at - now())::float8 FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2 \
+         ORDER BY run_at",
+    )
+    .bind(org_id)
+    .bind(blob.to_string())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
 async fn count1(pool: &PgPool, sql: &str, org_id: Uuid, asset_id: Uuid) -> i64 {
     sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
         .bind(org_id)
@@ -401,14 +415,14 @@ async fn join<T>(handle: tokio::task::JoinHandle<T>) -> T {
 }
 
 /// Makes a trashed asset due for the hourly job while the `purge_at > trashed_at` check holds.
-async fn make_due(pool: &PgPool, asset_id: Uuid, purge_hours_ago: i32) {
+async fn make_due(pool: &PgPool, asset_id: Uuid, purge_minutes_ago: i32) {
     sqlx::query(
         "UPDATE workspace_assets \
          SET trashed_at = now() - interval '31 days', \
-             purge_at = now() - ($1 * interval '1 hour') \
+             purge_at = now() - ($1 * interval '1 minute') \
          WHERE id = $2",
     )
-    .bind(purge_hours_ago)
+    .bind(purge_minutes_ago)
     .bind(asset_id)
     .execute(pool)
     .await
@@ -487,6 +501,16 @@ async fn purge_trashed_file_with_two_versions_and_thumbnail_frees_bytes_and_sche
     assert_eq!(refs(&pool, org_id, thumb).await, None);
     assert_eq!(reclaim_jobs(&pool, org_id, blob).await, 1);
     assert_eq!(reclaim_jobs(&pool, org_id, thumb).await, 1);
+    for (each_blob, label) in [(blob, "content"), (thumb, "thumbnail")] {
+        let offsets = reclaim_offsets(&pool, org_id, each_blob).await;
+        assert_eq!(offsets.len(), 1, "{label} reclaim jobs");
+        for offset in offsets {
+            assert!(
+                (offset - 86_400.0).abs() < 60.0,
+                "{label} run_at is {offset}s out, not 24 h"
+            );
+        }
+    }
     assert_eq!(asset_rows(&pool, org_id, asset).await, 0);
     assert_eq!(
         audit_count(&pool, org_id, "workspace.asset_purged").await,
@@ -767,17 +791,21 @@ async fn purge_job_pages_due_assets_and_skips_future_held_and_failing() {
     let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
     let svc = service(pool.clone(), plain_hooks());
     let mut assets = Vec::new();
-    for _ in 0..4 {
+    for _ in 0..5 {
         let (asset, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
         svc.trash_asset(&owner_caller(owner, org_id), asset)
             .await
             .unwrap();
         assets.push(asset);
     }
-    let (due, held, failing, future) = (assets[0], assets[1], assets[2], assets[3]);
-    make_due(&pool, due, 3).await;
-    make_due(&pool, held, 2).await;
-    make_due(&pool, failing, 1).await;
+    // Keyset order is due, held, failing, late, then the future one: a pass that stopped at
+    // the failing asset would never reach `late`, across the one-asset pages.
+    let (due, held, failing, late, future) =
+        (assets[0], assets[1], assets[2], assets[3], assets[4]);
+    make_due(&pool, due, 180).await;
+    make_due(&pool, held, 120).await;
+    make_due(&pool, failing, 60).await;
+    make_due(&pool, late, 30).await;
 
     let hooks = WorkspaceHooks::builder()
         .with_legal_hold_guard(Arc::new(HoldingGuard(Arc::new(HashSet::from([held])))))
@@ -785,10 +813,11 @@ async fn purge_job_pages_due_assets_and_skips_future_held_and_failing() {
         .build()
         .unwrap();
     let report = run_purge_trash_once(&pool, &hooks, 1).await.unwrap();
-    assert_eq!(report.purged, 1);
+    assert_eq!(report.purged, 2);
     assert_eq!(report.held, 1);
     assert_eq!(report.failed, 1);
     assert_eq!(asset_rows(&pool, org_id, due).await, 0);
+    assert_eq!(asset_rows(&pool, org_id, late).await, 0);
     for kept in [held, failing, future] {
         let still: Option<bool> =
             sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE id = $1")
@@ -798,16 +827,19 @@ async fn purge_job_pages_due_assets_and_skips_future_held_and_failing() {
                 .unwrap();
         assert_eq!(still, Some(true), "asset {kept} must survive the pass");
     }
-    let (actor_type, reason): (String, String) = sqlx::query_as(
+    let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT actor_type, metadata->>'reason' FROM audit_logs \
          WHERE org_id = $1 AND action = 'workspace.asset_purged'",
     )
     .bind(org_id)
-    .fetch_one(&pool)
+    .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(actor_type, "system");
-    assert_eq!(reason, "expired");
+    assert_eq!(rows.len(), 2);
+    for (actor_type, reason) in &rows {
+        assert_eq!(actor_type, "system");
+        assert_eq!(reason, "expired");
+    }
 
     pool.close().await;
     db.finish().await;
@@ -1148,6 +1180,163 @@ async fn purge_races_restore_empty_trash_and_shared_purges_without_drift() {
         assert_eq!(ledger(&pool, org_id).await, (0, 0, 0));
         assert!(reclaim_jobs(&pool, org_id, blob).await >= 1);
         assert_reconcile_agrees(&pool, org_id).await;
+    }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Removes one manager's Space manager tuples the first time the decoy asset is purged, as a
+/// concurrent role removal landing between the candidate listing and the next purge would.
+struct RevokeManagerHook {
+    decoy: Uuid,
+    space_id: Uuid,
+    manager: Uuid,
+    done: Arc<Mutex<bool>>,
+}
+
+impl AssetPurgeHook<PgConnection> for RevokeManagerHook {
+    fn name(&self) -> &'static str {
+        "revoke-manager"
+    }
+
+    fn purge_asset<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        asset_id: Uuid,
+        _kind: AssetKind,
+    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
+        Box::pin(async move {
+            if asset_id == self.decoy && !*self.done.lock().unwrap() {
+                *self.done.lock().unwrap() = true;
+                sqlx::query(
+                    "DELETE FROM permission_tuples \
+                     WHERE org_id = $1 AND object_type = 'space' AND object_id = $2 \
+                       AND subject_type = 'user' AND subject_id = $3 AND relation = 'manager'",
+                )
+                .bind(org_id)
+                .bind(self.space_id)
+                .bind(self.manager)
+                .execute(&mut *conn)
+                .await
+                .map_err(|cause| StorageHookError {
+                    hook: "revoke-manager",
+                    message: cause.to_string(),
+                    is_retryable: false,
+                })?;
+            }
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn empty_trash_rechecks_the_callers_right_on_the_locked_row() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let manager = member(&pool, org_id, "member", OrgRole::Member).await;
+    let svc = service(pool.clone(), plain_hooks());
+    let me = owner_caller(owner, org_id);
+    let space = svc
+        .create_space(
+            &me,
+            CreateSpace {
+                name: "Managed".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: Some(DefaultAccess::View),
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner, manager],
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let (target, _, _) =
+        file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, Some(space.id)).await;
+    svc.trash_asset(&me, target).await.unwrap();
+    let (decoy, _, _) =
+        file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, Some(space.id)).await;
+    svc.trash_asset(&me, decoy).await.unwrap();
+
+    // The manager is listed with both candidates; purging the decoy (newest first) revokes
+    // the manager role inside that transaction, so the target must survive the re-check.
+    let hooks = WorkspaceHooks::builder()
+        .with_purge_hook(Arc::new(RevokeManagerHook {
+            decoy,
+            space_id: space.id,
+            manager,
+            done: Arc::new(Mutex::new(false)),
+        }))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let emptied = guarded
+        .empty_trash(&caller(manager, org_id), 500)
+        .await
+        .unwrap();
+    assert_eq!(emptied.purged_count, 1);
+    assert_eq!(asset_rows(&pool, org_id, decoy).await, 0);
+    let still: Option<bool> =
+        sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE id = $1")
+            .bind(target)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(still, Some(true), "target purged after the right was lost");
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn empty_trash_does_not_starve_purgeable_assets_behind_held_ones() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let svc = service(pool.clone(), plain_hooks());
+    let me = owner_caller(owner, org_id);
+
+    let mut purgeable = Vec::new();
+    for _ in 0..2 {
+        let (asset, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
+        svc.trash_asset(&me, asset).await.unwrap();
+        purgeable.push(asset);
+    }
+    let mut held_assets = Vec::new();
+    for _ in 0..3 {
+        let (asset, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
+        svc.trash_asset(&me, asset).await.unwrap();
+        held_assets.push(asset);
+    }
+
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(HoldingGuard(Arc::new(
+            held_assets.iter().copied().collect(),
+        ))))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let emptied = guarded.empty_trash(&me, 2).await.unwrap();
+    assert_eq!(emptied.purged_count, 2);
+    assert_eq!(emptied.skipped_held_count, 3);
+    assert!(!emptied.has_more);
+    for gone in &purgeable {
+        assert_eq!(asset_rows(&pool, org_id, *gone).await, 0);
+    }
+    for kept in &held_assets {
+        let still: Option<bool> =
+            sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE id = $1")
+                .bind(*kept)
+                .fetch_optional(&pool)
+                .await
+                .unwrap();
+        assert_eq!(still, Some(true));
     }
 
     pool.close().await;
