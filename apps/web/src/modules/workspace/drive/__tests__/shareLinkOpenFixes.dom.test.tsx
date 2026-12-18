@@ -36,6 +36,25 @@ const CONNECTION_LOST = 'The connection was lost. Open the share link again to s
 const opensOf = (recorded: RecordedRequest[]) =>
   recorded.filter((r) => r.method === 'POST' && r.path.endsWith('/share-links/open'));
 
+/** A mounted `useConnectionRestored` subscriber counting reconnects, on a hand-driven socket. */
+function RestoredProbe({ onRestored }: { onRestored: () => void }) {
+  useConnectionRestored(onRestored);
+  return null;
+}
+
+function probeRuntime(ws: RuntimeHandle['ws']): RuntimeHandle {
+  const unused: Transport = { request: () => Promise.reject(new Error('unused')) };
+  const noFetch: FetchLike = () => Promise.reject(new Error('unused'));
+  return {
+    router: { auth: unused, forFeature: () => unused, external: () => noFetch },
+    setActingUser: () => {},
+    resetDemo: () => {},
+    ws,
+  };
+}
+
+const readyFrame = () => ({ type: 'ready', userId: JORDAN_ID, orgId: 'org-1' });
+
 afterEach(() => {
   cleanup();
   resetDemo();
@@ -292,6 +311,81 @@ describe('opening a share link: the review fixes', () => {
     ready();
     expect(first).toBe(2);
     expect(second).toBe(2);
+  });
+
+  it('a subscriber mounting after the first ready counts the next ready as a reconnect', () => {
+    resetAllStores();
+    const fake = fakeWsTransport();
+    let first = 0;
+    let second = 0;
+    const runtime = probeRuntime(fake.ws);
+    const view = render(
+      <RuntimeProvider runtime={runtime}>
+        <RestoredProbe
+          onRestored={() => {
+            first += 1;
+          }}
+        />
+      </RuntimeProvider>
+    );
+    const ready = () =>
+      act(() => {
+        fake.emit(readyFrame());
+      });
+    ready();
+    expect(first).toBe(0);
+
+    view.rerender(
+      <RuntimeProvider runtime={runtime}>
+        <RestoredProbe
+          onRestored={() => {
+            first += 1;
+          }}
+        />
+        <RestoredProbe
+          onRestored={() => {
+            second += 1;
+          }}
+        />
+      </RuntimeProvider>
+    );
+    ready();
+    expect(first).toBe(1);
+    expect(second).toBe(1);
+  });
+
+  it('a new socket starts ready counting over: its first ready is not a reconnect', () => {
+    resetAllStores();
+    const fake1 = fakeWsTransport();
+    const fake2 = fakeWsTransport();
+    let restored = 0;
+    const onRestored = () => {
+      restored += 1;
+    };
+    const firstMount = render(
+      <RuntimeProvider runtime={probeRuntime(fake1.ws)}>
+        <RestoredProbe onRestored={onRestored} />
+      </RuntimeProvider>
+    );
+    act(() => {
+      fake1.emit(readyFrame());
+    });
+    expect(restored).toBe(0);
+
+    firstMount.unmount();
+    render(
+      <RuntimeProvider runtime={probeRuntime(fake2.ws)}>
+        <RestoredProbe onRestored={onRestored} />
+      </RuntimeProvider>
+    );
+    act(() => {
+      fake2.emit(readyFrame());
+    });
+    expect(restored).toBe(0);
+    act(() => {
+      fake2.emit(readyFrame());
+    });
+    expect(restored).toBe(1);
   });
 
   it('7: normal access keeps the file after missed frames', async () => {
