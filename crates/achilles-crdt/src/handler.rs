@@ -92,8 +92,9 @@ pub struct Changes {
     /// never lists a branch the same apply created, because `add_changed_type` checks
     /// `has_added`: one update that adds a paragraph with text inside an existing blockquote
     /// B lists B and its ancestors, not the new paragraph or its text. A handler must
-    /// re-validate the subtrees of the listed branches, or use `added_roots`, to see new
-    /// content.
+    /// re-validate the subtrees of the listed branches, or use
+    /// `Resolution::added_roots()` (obtained from `resolve_update` before the apply), to see
+    /// new content.
     pub changed: Vec<BranchID>,
     /// The ranges the apply deleted. This can also hold deletes the update never carried:
     /// `new_document()` leaves yrs's format cleanup on, so a remote apply makes the server
