@@ -174,7 +174,7 @@ describe('ServerDelivery sprints', () => {
     expect(await screen.findByRole('button', { name: 'Start sprint' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit items' }));
     const editForm = screen.getByRole('form', { name: 'Edit sprint items' });
-    fireEvent.click(await within(editForm).findByRole('checkbox', { name: /Ship docs$/ }));
+    fireEvent.click(await within(editForm).findByRole('checkbox', { name: 'PRJ-2 Ship docs done' }));
     fireEvent.click(within(editForm).getByRole('button', { name: 'Save membership' }));
     await waitFor(() => expect(calls.some(call => call.key === 'PUT /v1/sprints/sp1/items')).toBe(true));
     expect(calls.find(call => call.key === 'PUT /v1/sprints/sp1/items')?.body).toEqual({
