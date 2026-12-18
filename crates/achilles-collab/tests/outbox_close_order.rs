@@ -72,7 +72,9 @@ async fn a_room_close_between_the_look_and_the_write_puts_error_before_close() {
     h.manager.install_serve_pause(Arc::clone(&gate));
     gate.arm();
     ada_client.update(GENERATION, Peer::new(1).paragraph("held"));
-    gate.wait_reached().await;
+    tokio::time::timeout(WAIT, gate.wait_reached())
+        .await
+        .expect("the pause gate was never reached");
 
     // The room closes her 4403 in that window: the recheck answers only once the close is
     // queued, so the release below provably happens after it.
