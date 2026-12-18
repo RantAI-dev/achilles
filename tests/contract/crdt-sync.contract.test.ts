@@ -30,6 +30,7 @@ import {
   nextAwareness,
   ONE_MIB,
   ownedDoc,
+  ROOT,
   sameState,
   sharedWith,
   TAG,
@@ -208,6 +209,10 @@ describeContract("crdt-sync", (target) => {
       }
       expect(xmlOf(B.doc)).toBe("<paragraph>one</paragraph><paragraph>two</paragraph><paragraph>three</paragraph>");
       expect(sameState(docOfState((await fetchState(target(), a, asset.id)).update), A.doc)).toBe(true);
+      // B's own write is the later event: once it is ACKed, any fourth relay of the merge would be here.
+      B.socket.update(B.generation, editOf(B.doc, () => appendParagraph(B.doc, "from B")));
+      await B.socket.next(TAG.ACK);
+      expect(B.socket.history.filter((frame) => frame.tag === TAG.UPDATE)).toHaveLength(3);
       A.socket.close();
       B.socket.close();
     });
@@ -398,10 +403,18 @@ describeContract("crdt-sync", (target) => {
     test("8: a merged update whose Skip covers clocks the server lacks is refused with 4400 and not broadcast", async () => {
       const r = await room(target());
       // Paragraph two is never sent, so the Skip over its clocks leaves a gap the server does not hold.
+      // Three goes first in the fragment, so its only origin is clock 0 of one, which the merge carries:
+      // the gap under the Skip is the one reason left to refuse it.
       const scratch = new Y.Doc();
       const u1 = editOf(scratch, () => appendParagraph(scratch, "one"));
       editOf(scratch, () => appendParagraph(scratch, "two"));
-      const u3 = editOf(scratch, () => appendParagraph(scratch, "three"));
+      const u3 = editOf(scratch, () => {
+        const paragraph = new Y.XmlElement("paragraph");
+        scratch.getXmlFragment(ROOT).insert(0, [paragraph]);
+        const run = new Y.XmlText();
+        paragraph.insert(0, [run]);
+        run.insert(0, "three");
+      });
       const merged = Y.mergeUpdates([u1, u3]);
       expect(Y.decodeUpdate(merged).structs.some((struct) => struct instanceof Y.Skip)).toBe(true);
       await expectRefused(target(), r, merged);
