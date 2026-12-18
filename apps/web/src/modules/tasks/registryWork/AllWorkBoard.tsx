@@ -1,0 +1,190 @@
+import React, { useState } from 'react';
+import { AlertCircle } from 'lucide-react';
+import { Checkbox } from '../../../components/ui/checkbox';
+import { cn } from '../../../lib/cn';
+import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
+import type { TaskItem, TaskProject, TaskStatus, UserProfile } from '../../../types/achilles';
+import { PersonChip, WorkStatusBadge, WorkTypeIcon } from './Visuals';
+import type { CustomWorkType } from './types';
+import { directMoveBlocked, flowFor, flowKey, kindOf, statusForStage } from './workflow';
+import { isBlocked, isTaskArchived } from './workRules';
+
+const DRAG_TYPE = 'application/x-achilles-work';
+const SHARED_LABELS = ['To do', 'In progress', 'In review', 'Done'] as const;
+
+export interface AllWorkBoardProps {
+  items: TaskItem[];
+  allItems: TaskItem[];
+  projects: TaskProject[];
+  getUser: (id: string) => UserProfile;
+  customTypes: CustomWorkType[];
+  selectedIds: Set<string>;
+  onToggleSelect: (id: string, checked: boolean) => void;
+  onOpen: (id: string) => void;
+  onMove: (id: string, status: TaskStatus) => void;
+}
+
+function columnOf(task: TaskItem): number {
+  if (task.status === 'declined' || task.status === 'done') return 3;
+  if (task.status === 'in_review') return 2;
+  if (task.status === 'in_progress') return 1;
+  return 0;
+}
+
+export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
+  items,
+  allItems,
+  projects,
+  getUser,
+  customTypes,
+  selectedIds,
+  onToggleSelect,
+  onOpen,
+  onMove,
+}) => {
+  const [dragId, setDragId] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const keys = new Set(items.map((item) => flowKey(item, customTypes)));
+  const common = keys.size === 1 && items.length > 0 ? flowFor(items[0], customTypes) : null;
+  const labels: readonly string[] = common ?? SHARED_LABELS;
+  return (
+    <div className="-mx-1.5 grid min-h-0 grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {labels.map((label, index) => {
+        const columnItems = items.filter((item) => columnOf(item) === index);
+        const dragged = dragId ? items.find((item) => item.id === dragId) : undefined;
+        const target = dragOver === index && dragged !== undefined && columnOf(dragged) !== index;
+        return (
+          <section
+            key={`${index}-${label}`}
+            role="region"
+            aria-label={label}
+            onDragOver={(event) => {
+              if (!event.dataTransfer.types.includes(DRAG_TYPE)) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (dragOver !== index) setDragOver(index);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setDragOver((current) => (current === index ? null : current));
+              }
+            }}
+            onDrop={(event) => {
+              event.preventDefault();
+              const id = event.dataTransfer.getData(DRAG_TYPE);
+              const task = items.find((item) => item.id === id);
+              if (task && columnOf(task) !== index) onMove(id, statusForStage(index));
+              setDragOver(null);
+              setDragId(null);
+            }}
+            className={cn(
+              'flex min-h-[320px] flex-col gap-2 rounded-xl p-1.5 transition-colors duration-150',
+              target && 'bg-hover',
+            )}
+          >
+            <header className="flex h-8 items-center gap-2 px-1.5">
+              <h3 className="truncate whitespace-nowrap text-[13px] font-medium text-foreground">{label}</h3>
+              <span className="text-[13px] tabular-nums text-fg-3">{columnItems.length}</span>
+            </header>
+            {columnItems.length === 0 ? (
+              <p className="px-1.5 py-2 text-[13px] text-fg-3">{target ? 'Drop here' : 'No work'}</p>
+            ) : (
+              columnItems.map((task) => {
+                const locked = directMoveBlocked(task);
+                const archived = isTaskArchived(task, projects);
+                const blocked = isBlocked(task, allItems);
+                const late = isTaskOverdue(task.dueDate, task.completed, task.status);
+                const assignee = getUser(task.assigneeId);
+                const currentIndex = columnOf(task);
+                return (
+                  <article
+                    key={task.id}
+                    className={cn(
+                      'flex flex-col gap-2 rounded-lg border border-border bg-card p-3 transition-[border-color,opacity] duration-150',
+                      dragId === task.id && 'opacity-40',
+                    )}
+                  >
+                    <div className="flex items-start gap-2">
+                      <span onClick={(event) => event.stopPropagation()}>
+                        <Checkbox
+                          checked={selectedIds.has(task.id)}
+                          disabled={archived}
+                          onCheckedChange={(checked) => onToggleSelect(task.id, checked)}
+                          aria-label={`Select ${task.key ?? task.title}`}
+                        />
+                      </span>
+                      <button
+                        type="button"
+                        draggable={!archived}
+                        onDragStart={(event) => {
+                          event.dataTransfer.setData(DRAG_TYPE, task.id);
+                          event.dataTransfer.effectAllowed = 'move';
+                          setDragId(task.id);
+                        }}
+                        onDragEnd={() => {
+                          setDragId(null);
+                          setDragOver(null);
+                        }}
+                        onClick={() => onOpen(task.id)}
+                        aria-label={`${task.key ?? ''} ${task.title}`.trim()}
+                        className="min-w-0 flex-1 rounded-md text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40"
+                      >
+                        <span className="flex items-center gap-1.5 text-xs text-fg-3">
+                          <WorkTypeIcon kind={kindOf(task)} className="h-3 w-3" />
+                          <span className="truncate tabular-nums">{task.key ?? '—'}</span>
+                        </span>
+                        <span className={cn('mt-1 line-clamp-2 block text-[13.5px] font-medium leading-snug', task.completed ? 'text-fg-3 line-through decoration-border' : 'text-foreground')}>
+                          {task.title}
+                        </span>
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      {common ? null : <WorkStatusBadge item={task} customTypes={customTypes} />}
+                      {blocked && (
+                        <span className="cal-tone-red inline-flex items-center gap-1 text-xs font-medium text-[var(--ce-text)]">
+                          <AlertCircle className="h-3 w-3" />
+                          Blocked
+                        </span>
+                      )}
+                      {locked && <span className="text-xs text-fg-3">{locked}</span>}
+                    </div>
+                    <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                      {task.dueDate && (
+                        <span className={cn('tabular-nums', late ? 'cal-tone-red font-medium text-[var(--ce-text)]' : 'text-fg-2')}>
+                          {formatTaskDueDate(task.dueDate, { completed: task.completed, status: task.status })}
+                        </span>
+                      )}
+                      {task.priority === 'urgent' && <span className="cal-tone-red font-medium text-[var(--ce-text)]">Urgent</span>}
+                      <span className="ml-auto inline-flex max-w-[55%]">
+                        <PersonChip user={assignee} className="text-xs" />
+                      </span>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-xs text-fg-3">
+                      <span className="shrink-0">Status</span>
+                      <select
+                        aria-label={`Move ${task.key ?? task.title}`}
+                        value={String(currentIndex)}
+                        disabled={archived || !!locked}
+                        onChange={(event) => {
+                          const next = Number(event.target.value);
+                          if (next !== currentIndex) onMove(task.id, statusForStage(next));
+                        }}
+                        className="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 max-md:h-11"
+                      >
+                        {labels.map((optionLabel, optionIndex) => (
+                          <option key={optionLabel} value={String(optionIndex)}>
+                            {optionLabel}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </article>
+                );
+              })
+            )}
+          </section>
+        );
+      })}
+    </div>
+  );
+};
