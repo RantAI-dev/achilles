@@ -37,7 +37,8 @@ pub enum RecheckScope {
     /// Every member of every asset of one organization.
     Org { org_id: Uuid },
     /// Every member of every asset: the boot recheck that covers sockets accepted
-    /// while the revocation tailer's first watermark read was in flight.
+    /// while the revocation tailer's first watermark snapshot was read, and what the
+    /// tailer's owed set widens to when unfinished scopes pass its bound.
     All,
 }
 
