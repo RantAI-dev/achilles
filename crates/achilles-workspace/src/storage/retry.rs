@@ -1,6 +1,8 @@
 //! Retrying a Workspace write once after a prune frees quota.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use achilles_blobs::BlobError;
 use sqlx::PgPool;
@@ -93,20 +95,72 @@ impl IsRetryable for WorkspaceError {
     }
 }
 
+/// The first retry's backoff cap; each later retry doubles it, up to [`BACKOFF_MAX`].
+const BACKOFF_BASE: Duration = Duration::from_millis(50);
+
+/// The largest backoff cap, so a later retry never waits longer than this before jitter.
+const BACKOFF_MAX: Duration = Duration::from_millis(500);
+
+/// The total time, attempts included, after which no further retry starts: the error that
+/// crosses the limit is returned instead of sleeping past it.
+const RETRY_TOTAL_LIMIT: Duration = Duration::from_secs(5);
+
+/// One source of jitter entropy: a counter mixed with the wall clock and the process id, so
+/// concurrent callers do not sleep in lockstep through a failover or a lock storm. The value
+/// only spreads the retries; it needs no cryptographic quality.
+fn random_u64() -> u64 {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let tick = COUNTER.fetch_add(0x9E37_79B9_7F4A_7C15, AtomicOrdering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+    let mut x = tick ^ nanos ^ (u64::from(std::process::id()) << 32);
+    x ^= x >> 12;
+    x ^= x << 25;
+    x ^= x >> 27;
+    x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+}
+
+/// The wait before retry `attempt` (1-based), or `None` when it would cross the total limit.
+/// The wait is the exponential cap halved plus a jittered share of the other half, so it lies
+/// in `[cap / 2, cap]` and two callers that fail together do not retry in the same instant.
+fn backoff_delay(attempt: u32, elapsed: Duration, random: u64) -> Option<Duration> {
+    let shift = attempt.saturating_sub(1).min(16);
+    let cap = BACKOFF_BASE.checked_mul(1_u32.checked_shl(shift)?)?;
+    let cap = cap.min(BACKOFF_MAX);
+    let cap_ms = u64::try_from(cap.as_millis()).ok()?;
+    let half_ms = cap_ms / 2;
+    let jitter_ms = (random % 1_000).saturating_mul(half_ms) / 1_000;
+    let delay = Duration::from_millis(half_ms.saturating_add(jitter_ms));
+    if elapsed >= RETRY_TOTAL_LIMIT || elapsed.checked_add(delay)? > RETRY_TOTAL_LIMIT {
+        return None;
+    }
+    Some(delay)
+}
+
 /// Runs `op`, retrying a retryable error at most three times, each time on the fresh
-/// transaction `op` opens for itself. The purge callers run one asset per transaction, so a
-/// deadlock, a serialization failure or a lock timeout (`40P01`, `40001`, `55P03`) clears here.
+/// transaction `op` opens for itself. Between attempts the caller sleeps a jittered
+/// exponential backoff (see [`backoff_delay`]), and no retry starts past the total time
+/// limit. The purge callers run one asset per transaction, so a deadlock, a serialization
+/// failure or a lock timeout (`40P01`, `40001`, `55P03`) clears here.
 pub async fn retry_retryable<T, E, F, Fut>(mut op: F) -> Result<T, E>
 where
     E: IsRetryable,
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
-    let mut retries = 0;
+    let started = tokio::time::Instant::now();
+    let mut retries = 0_u32;
     loop {
         match op().await {
             Ok(value) => return Ok(value),
-            Err(err) if retries < 3 && err.is_retryable() => retries += 1,
+            Err(err) if retries < 3 && err.is_retryable() => {
+                retries += 1;
+                let Some(delay) = backoff_delay(retries, started.elapsed(), random_u64()) else {
+                    return Err(err);
+                };
+                tokio::time::sleep(delay).await;
+            }
             Err(err) => return Err(err),
         }
     }
@@ -120,4 +174,154 @@ fn quota_rejected(org_id: Uuid, operation: &str) {
         operation,
         "workspace storage quota rejected a write"
     );
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tokio::time::Instant;
+
+    use super::{IsRetryable, RETRY_TOTAL_LIMIT, backoff_delay, retry_retryable};
+
+    /// An error whose retryability the test chooses.
+    #[derive(Debug)]
+    struct Flaky(bool);
+
+    impl IsRetryable for Flaky {
+        fn is_retryable(&self) -> bool {
+            self.0
+        }
+    }
+
+    /// Three retries, each behind a backoff of at least half its exponential cap
+    /// (50, 100 and 200 ms), measured on the paused clock: the retries must not
+    /// land in the same instant.
+    #[tokio::test(start_paused = true)]
+    async fn retries_are_spaced_by_a_backoff() {
+        let calls: Arc<Mutex<Vec<Instant>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&calls);
+        let result: Result<(), Flaky> = retry_retryable(|| {
+            let seen = Arc::clone(&seen);
+            async move {
+                seen.lock().unwrap().push(Instant::now());
+                Err(Flaky(true))
+            }
+        })
+        .await;
+        assert!(result.is_err(), "an always-retryable error is returned");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.len(), 4, "one attempt and three retries");
+        let floors = [
+            Duration::from_millis(25),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+        ];
+        let caps = [
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            Duration::from_millis(200),
+        ];
+        for (gap, (floor, cap)) in calls.windows(2).zip(floors.iter().zip(caps.iter())) {
+            let spaced = gap[1] - gap[0];
+            assert!(
+                spaced >= *floor,
+                "retry landed {spaced:?} after the previous attempt, below the {floor:?} floor"
+            );
+            assert!(
+                spaced <= *cap,
+                "retry landed {spaced:?} after the previous attempt, above its {cap:?} cap"
+            );
+        }
+    }
+
+    /// The delay for an attempt is half its cap plus a jittered share of the other half:
+    /// random 0 gives the floor, a maximal draw stays at the cap, and the caps double.
+    #[test]
+    fn backoff_delay_doubles_from_a_floored_jitter() {
+        let zero = Duration::ZERO;
+        assert_eq!(
+            backoff_delay(1, zero, 0),
+            Some(Duration::from_millis(25)),
+            "attempt 1 floor"
+        );
+        assert_eq!(
+            backoff_delay(1, zero, 999),
+            Some(Duration::from_millis(49)),
+            "attempt 1 under its 50 ms cap"
+        );
+        assert_eq!(
+            backoff_delay(2, zero, 0),
+            Some(Duration::from_millis(50)),
+            "attempt 2 floor doubles"
+        );
+        assert_eq!(
+            backoff_delay(3, zero, 0),
+            Some(Duration::from_millis(100)),
+            "attempt 3 floor doubles again"
+        );
+        assert_eq!(
+            backoff_delay(9, zero, 0),
+            Some(Duration::from_millis(250)),
+            "the cap stops at 500 ms"
+        );
+    }
+
+    /// No retry starts at or past the total limit, and a delay that would cross it is refused.
+    #[test]
+    fn backoff_delay_stops_at_the_total_limit() {
+        assert_eq!(backoff_delay(1, RETRY_TOTAL_LIMIT, 0), None);
+        assert_eq!(
+            backoff_delay(1, RETRY_TOTAL_LIMIT - Duration::from_millis(24), u64::MAX,),
+            None,
+            "a 49 ms delay starting 24 ms before the limit crosses it"
+        );
+        assert_eq!(
+            backoff_delay(1, RETRY_TOTAL_LIMIT - Duration::from_millis(30), 0),
+            Some(Duration::from_millis(25)),
+            "a delay that fits inside the limit still runs"
+        );
+    }
+
+    /// A non-retryable error returns at once: one call, no waiting.
+    #[tokio::test(start_paused = true)]
+    async fn a_non_retryable_error_is_not_retried() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let result: Result<(), Flaky> = retry_retryable(|| {
+            let seen = Arc::clone(&seen);
+            async move {
+                *seen.lock().unwrap() += 1;
+                Err(Flaky(false))
+            }
+        })
+        .await;
+        assert!(result.is_err());
+        assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    /// An error that clears on the second retry succeeds after two backoffs.
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_that_succeeds_returns_its_value() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let result: Result<u32, Flaky> = retry_retryable(|| {
+            let seen = Arc::clone(&seen);
+            async move {
+                let mut count = seen.lock().unwrap();
+                *count += 1;
+                if *count < 3 { Err(Flaky(true)) } else { Ok(7) }
+            }
+        })
+        .await;
+        assert_eq!(result.unwrap(), 7);
+        assert_eq!(*calls.lock().unwrap(), 3);
+    }
 }
