@@ -12,7 +12,7 @@ import { PAGE_SEARCH, usePageSearchOpen } from './pageSearch';
 import { useMyPhoneBar } from './useMyPhoneBar';
 
 /** Pages that follow the project scope; elsewhere the picker would only crowd the bar. */
-const SCOPED: ModuleId[] = ['tasks', 'workspace'];
+const SCOPED: ModuleId[] = ['tasks', 'workspace', 'approvals'];
 
 /** Floating round buttons, as on iOS: a frosted fill so they read over the Home art and over content. Colour comes from each button. */
 const FLOAT_BUTTON =
@@ -87,11 +87,19 @@ export const PhoneTitleBar: React.FC<{
         </button>
         <div className="min-w-0 flex-1">
           {!(onPage && module === 'home') && (
-            <h1 className="truncate text-[20px] font-semibold tracking-tight text-foreground">{title}</h1>
+            <h1
+              className={
+                onPage && (module === 'tasks' || module === 'approvals')
+                  ? 'sr-only'
+                  : 'truncate text-[20px] font-semibold tracking-tight text-foreground'
+              }
+            >
+              {title}
+            </h1>
           )}
         </div>
         {onPage && SCOPED.includes(module) && canAccess('tasks') && (
-          <div className="pointer-events-auto shrink-0 [&>div]:h-10">
+          <div className="pointer-events-auto min-w-0 shrink [&>div]:h-10 [&>div]:max-w-full">
             <ProjectScopeMenu />
           </div>
         )}

@@ -19,6 +19,7 @@ import { sentVoice } from './state/voiceOutbox';
 import { readState } from './state/messageGroups';
 import { SystemMessageRow } from './SystemMessageRow';
 import { ThreadSummary } from './ThreadSummary';
+import { ChatMessageWorkLinks, useChatMessageWorkMenu } from './ChatWorkBridge';
 
 export type BubblePosition = 'single' | 'first' | 'middle' | 'last';
 
@@ -149,6 +150,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   const isTopLevel = (message.threadRootId ?? null) === null;
   const isPinned = Boolean(message.pinnedAt);
   const isBuzzed = Boolean(message.buzzedAt);
+  const workMenu = useChatMessageWorkMenu(message.id);
 
   const selectedEmojis = useMemo(() => {
     const set = new Set<string>();
@@ -262,6 +264,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       onTogglePin={chatFeatures.pins && allowPin && onTogglePin ? () => onTogglePin(message.id, isPinned) : undefined}
       isPinned={isPinned}
       onBuzz={allowBuzz && onBuzz ? () => onBuzz(message.id) : undefined}
+      onCreateWork={workMenu?.onCreate}
+      onLinkExistingWork={workMenu?.onLink}
+      workDisabledReason={workMenu?.disabledReason ?? undefined}
     >
       <div
       data-testid="message-bubble"
@@ -287,6 +292,9 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
         onSelectEmoji={(emoji) => onToggleReaction?.(message.id, emoji, selectedEmojis.has(emoji))}
         onPin={allowPin ? () => onTogglePin?.(message.id, isPinned) : undefined}
         onBuzz={allowBuzz ? () => onBuzz?.(message.id) : undefined}
+        onCreateWork={workMenu?.onCreate}
+        onLinkExistingWork={workMenu?.onLink}
+        workDisabledReason={workMenu?.disabledReason ?? undefined}
       />
 
       {sender && <div className="mb-0.5">{sender}</div>}
@@ -382,6 +390,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
       <div data-message-id={message.id} className="flex w-full min-w-0 flex-col items-end gap-1">
         <div className="flex w-full min-w-0 justify-end">{bubbleNode}</div>
         {belowBubble}
+        <ChatMessageWorkLinks messageId={message.id} conversationId={conversationId} isSelf />
         {metaNode}
       </div>
     );
@@ -395,6 +404,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
           {bubbleNode}
         </div>
         {belowBubble && <div className="pl-12 max-md:pl-[54px]">{belowBubble}</div>}
+        <ChatMessageWorkLinks messageId={message.id} conversationId={conversationId} />
         {metaNode}
       </div>
     );
@@ -404,6 +414,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
     <div data-message-id={message.id} className="flex w-full min-w-0 flex-col items-start gap-1">
       <div className="flex w-full min-w-0 justify-start">{bubbleNode}</div>
       {belowBubble}
+      <ChatMessageWorkLinks messageId={message.id} conversationId={conversationId} />
       {metaNode}
     </div>
   );

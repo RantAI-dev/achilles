@@ -12,6 +12,7 @@ mod external;
 pub(crate) mod profile;
 mod teams;
 mod user_groups;
+mod work;
 
 use std::sync::Arc;
 
@@ -288,6 +289,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(departments::router())
         .merge(profile::router())
         .merge(user_groups::router())
+        .merge(work::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -301,6 +303,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(departments::DepartmentsDoc::openapi());
     doc.merge(profile::ProfileDoc::openapi());
     doc.merge(user_groups::UserGroupsDoc::openapi());
+    doc.merge(work::openapi());
     doc
 }
 

@@ -10,6 +10,8 @@ interface ContactsState {
   /** The department the people list is narrowed to; null lists everyone. */
   selectedDepartmentId: string | null;
   selectedTeamId: string | null;
+  /** The People Teams directory (all teams with context counts), rather than one team's members. */
+  teamsDirectory: boolean;
   selectedGroupId: string | null;
   /** The person whose profile is open beside the list. */
   profileId: string | null;
@@ -25,6 +27,7 @@ interface ContactsState {
 const INITIAL = {
   selectedDepartmentId: null,
   selectedTeamId: null,
+  teamsDirectory: false,
   selectedGroupId: null,
   profileId: null,
   chartOpen: false,
