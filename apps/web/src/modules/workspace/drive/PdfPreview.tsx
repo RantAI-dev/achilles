@@ -1,0 +1,216 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { formatMutationError } from '../../../api/errors';
+import { useRuntime } from '../../../api/RuntimeProvider';
+import { Button } from '../../../components/ui/button';
+import { PDF_PREVIEW_MAX_BYTES } from './filePreviewKind';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from './pdfJs';
+import { isShareLinkEndError, type MintFileDownload } from './useAssetDownload';
+import { useInlineFileUrl, type InlineFileKey } from './useInlineFileUrl';
+
+interface PdfPreviewProps {
+  mint: MintFileDownload;
+  fileKey: InlineFileKey;
+  filename: string;
+  sizeBytes: number | null;
+  onDownload: () => void;
+  /** Tells the file view the link ended, with the error registry's wording for the refusal. */
+  onLinkEnd: (message: string) => void;
+}
+
+type PdfPhase = 'loading' | 'ready' | 'failed';
+
+/** The same height the image and video stages reserve, so the page does not shift as a PDF loads. */
+const PDF_STAGE =
+  'flex h-[min(60vh,32rem)] min-h-56 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30';
+
+/** The download-only card, with the reason there is no preview here. */
+const PdfDownloadOnlyCard: React.FC<{ message: string; onDownload: () => void }> = ({ message, onDownload }) => (
+  <div className="flex min-h-40 flex-col items-center justify-center gap-4 rounded-lg border border-border bg-muted/30 px-6 py-10 text-center">
+    <p className="max-w-md text-sm text-muted-foreground">{message}</p>
+    <Button type="button" variant="default" size="md" onClick={onDownload} aria-label="Download file">
+      Download file
+    </Button>
+  </div>
+);
+
+/**
+ * A PDF on a canvas, from its attachment bytes. pdf.js loads lazily behind `./pdfJs` only when
+ * this mounts, and renders page by page with the bare canvas API: no viewer, annotation or text
+ * layer and no forms, so no embedded script ever runs. Any failure (password, damage, a refused
+ * fetch) is the download-only card, never pdf.js's own words.
+ */
+export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename, sizeBytes, onDownload, onLinkEnd }) => {
+  const external = useRuntime().router.external('workspace');
+  const externalRef = useRef(external);
+  externalRef.current = external;
+  const onLinkEndRef = useRef(onLinkEnd);
+  onLinkEndRef.current = onLinkEnd;
+  const tooLarge =
+    sizeBytes !== null && Number.isFinite(sizeBytes) && sizeBytes > PDF_PREVIEW_MAX_BYTES;
+  const { data, error, isError } = useInlineFileUrl(fileKey, mint, !tooLarge, 'attachment');
+  const url = data ?? null;
+  const [phase, setPhase] = useState<PdfPhase>('loading');
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [page, setPage] = useState(1);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const loadingTaskRef = useRef<PDFDocumentLoadingTask | null>(null);
+  const renderTaskRef = useRef<RenderTask | null>(null);
+  const annotationModeRef = useRef(0);
+  const loadTokenRef = useRef(0);
+  const renderTokenRef = useRef(0);
+
+  useEffect(() => {
+    if (!isError) return;
+    if (isShareLinkEndError(error)) onLinkEndRef.current(formatMutationError(error));
+    else setPhase('failed');
+  }, [isError, error]);
+
+  // Load the document once per minted URL: lazy pdf.js, the passthrough fetch through the
+  // router (so the demo door's bytes arrive the same way), then getDocument on the bytes.
+  useEffect(() => {
+    if (tooLarge || url === null) return;
+    const controller = new AbortController();
+    const token = ++loadTokenRef.current;
+    const stale = () => controller.signal.aborted || loadTokenRef.current !== token;
+    setPhase('loading');
+    setDoc(null);
+    setNumPages(0);
+    setPage(1);
+    void (async () => {
+      try {
+        const pdfjs = await import('./pdfJs');
+        if (stale()) return;
+        annotationModeRef.current = pdfjs.AnnotationMode.DISABLE;
+        const res = await externalRef.current(url, { signal: controller.signal });
+        if (!res.ok) throw new Error('download refused');
+        const bytes = await res.arrayBuffer();
+        if (stale()) return;
+        // isEvalSupported is not a v6 DocumentInitParameters field (eval support was removed
+        // upstream); it is still passed so the no-eval contract holds by construction.
+        const params = { data: new Uint8Array(bytes), isEvalSupported: false, enableXfa: false };
+        const loadingTask = pdfjs.getDocument(params);
+        loadingTaskRef.current = loadingTask;
+        const loaded = await loadingTask.promise;
+        if (stale()) return;
+        setDoc(loaded);
+        setNumPages(loaded.numPages);
+      } catch {
+        if (stale()) return;
+        setPhase('failed');
+      }
+    })();
+    return () => {
+      controller.abort();
+      loadTokenRef.current += 1;
+      renderTaskRef.current?.cancel();
+      renderTaskRef.current = null;
+      const loadingTask = loadingTaskRef.current;
+      loadingTaskRef.current = null;
+      void loadingTask?.destroy()?.catch(() => {});
+    };
+  }, [url, tooLarge]);
+
+  // Render only the current page, sized to the stage at device-pixel ratio; a page change
+  // cancels the in-flight task before the next one starts.
+  useEffect(() => {
+    if (doc === null) return;
+    const token = ++renderTokenRef.current;
+    const stale = () => renderTokenRef.current !== token;
+    void (async () => {
+      try {
+        renderTaskRef.current?.cancel();
+        renderTaskRef.current = null;
+        const canvas = canvasRef.current;
+        if (canvas === null) throw new Error('no canvas');
+        const pageProxy = await doc.getPage(page);
+        if (stale()) return;
+        const base = pageProxy.getViewport({ scale: 1 });
+        const stageWidth = stageRef.current?.clientWidth || canvas.clientWidth || base.width;
+        const fitScale = stageWidth > 0 ? stageWidth / base.width : 1;
+        const ratio = window.devicePixelRatio || 1;
+        const viewport = pageProxy.getViewport({ scale: fitScale * ratio });
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+        const task = pageProxy.render({
+          canvas,
+          viewport,
+          annotationMode: annotationModeRef.current,
+        });
+        renderTaskRef.current = task;
+        await task.promise;
+        if (stale()) return;
+        setPhase('ready');
+      } catch {
+        if (stale()) return;
+        setPhase('failed');
+      }
+    })();
+    return () => {
+      renderTokenRef.current += 1;
+      renderTaskRef.current?.cancel();
+      renderTaskRef.current = null;
+    };
+  }, [doc, page]);
+
+  if (tooLarge) {
+    return (
+      <PdfDownloadOnlyCard
+        message="This PDF is too large to preview here. Download it to read it."
+        onDownload={onDownload}
+      />
+    );
+  }
+  if (phase === 'failed') {
+    return (
+      <PdfDownloadOnlyCard
+        message="This PDF could not be shown here. Download it to read it."
+        onDownload={onDownload}
+      />
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2">
+      <div className={PDF_STAGE} ref={stageRef}>
+        {phase === 'loading' ? (
+          <p role="status" className="px-6 py-10 text-sm text-muted-foreground">
+            Loading preview…
+          </p>
+        ) : null}
+        <canvas
+          ref={canvasRef}
+          aria-label={filename}
+          className={phase === 'ready' ? 'block h-full w-full object-contain' : 'hidden'}
+        />
+      </div>
+      {phase === 'ready' ? (
+        <div className="flex items-center justify-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setPage((current) => Math.max(1, current - 1))}
+            disabled={page <= 1}
+            aria-label="Previous page"
+          >
+            Previous
+          </Button>
+          <p aria-live="polite" className="text-sm text-muted-foreground">
+            Page {page} of {numPages}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setPage((current) => Math.min(numPages, current + 1))}
+            disabled={page >= numPages}
+            aria-label="Next page"
+          >
+            Next
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+};
