@@ -187,7 +187,8 @@ export const ContactsModule: React.FC = () => {
         )
       : null;
 
-  const fab = !isPhone || phoneSearching || phoneProfile ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
+  // The org chart picks a department rather than people, so it offers no group chat.
+  const fab = !isPhone || phoneSearching || phoneProfile || showChart ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
 
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
 

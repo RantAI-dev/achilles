@@ -237,6 +237,8 @@ describe('Contacts on a phone', () => {
     fireEvent.click(chart);
     expect(await screen.findByRole('heading', { level: 1, name: 'Org chart' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Org chart' }).getAttribute('aria-pressed')).toBe('true');
+    // The chart picks a department, so it offers no group chat.
+    expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Org chart' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Contacts' })).toBeTruthy();
   }, 15000);
