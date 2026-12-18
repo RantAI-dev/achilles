@@ -1,3 +1,4 @@
+import type { SpaceResponse } from '../../../api/clients/workspace';
 import type { WorkspaceAssetType } from '../../../types/achilles';
 
 /** The type filter of the Drive toolbar: every editor kind, plain files, or no filter. */
@@ -41,4 +42,20 @@ export interface DriveAssetActions {
   rename: (asset: { id: string; title: string }) => void;
   duplicate: (asset: { id: string }) => void;
   download: (asset: { id: string }) => void;
+  trash: (asset: { id: string; title: string }) => void;
+}
+
+/**
+ * Whether the caller may move this asset to Trash, as the server judges it (owner, or a manager
+ * of its Space): the row's `role` names the owner, and the Spaces list names managers. A direct
+ * editor grant reads `editor` too, so role alone would wrongly offer Trash to a grantee.
+ */
+export function mayTrashAsset(
+  asset: { trashedAt?: string | null; space?: { id: string } | null; access: { role: string } },
+  spacesById: ReadonlyMap<string, SpaceResponse>
+): boolean {
+  if (asset.trashedAt) return false;
+  if (asset.access.role === 'owner') return true;
+  if (!asset.space) return false;
+  return spacesById.get(asset.space.id)?.access.canManage === true;
 }

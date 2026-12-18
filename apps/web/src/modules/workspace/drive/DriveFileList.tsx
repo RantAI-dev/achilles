@@ -2,11 +2,11 @@ import React from 'react';
 import { ArrowDown, ArrowUp, Folder, Share2, Star } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
-import type { AssetResponse } from '../../../api/clients/workspace';
+import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import type { TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetMoreMenu } from './AssetMoreMenu';
 import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
-import type { DriveAssetActions, DriveSortDir, DriveSortKey } from './driveTypes';
+import { mayTrashAsset, type DriveAssetActions, type DriveSortDir, type DriveSortKey } from './driveTypes';
 
 interface DriveFileListProps {
   assets: AssetResponse[];
@@ -18,6 +18,8 @@ interface DriveFileListProps {
   /** The directory, by user id, for owner avatars. */
   usersById: Map<string, UserProfile>;
   currentUserId: string;
+  /** The caller's Spaces by id, for who may trash a row; empty until they load. */
+  spacesById?: ReadonlyMap<string, SpaceResponse>;
   /** Whether the Name, Owner and Modified headers sort. Recent never sorts. */
   sortable: boolean;
   sortKey: DriveSortKey;
@@ -57,6 +59,8 @@ const SortHeader: React.FC<{
   );
 };
 
+const EMPTY_SPACES: ReadonlyMap<string, SpaceResponse> = new Map();
+
 /** The list layout of the Drive browser: one table row per file, straight from the server. */
 export const DriveFileList: React.FC<DriveFileListProps> = ({
   assets,
@@ -66,6 +70,7 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
   projectIdsFor,
   usersById,
   currentUserId,
+  spacesById,
   sortable,
   sortKey,
   sortDir,
@@ -232,7 +237,12 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
                       </button>
                     </Tooltip>
                   )}
-                  <AssetMoreMenu asset={a} showProjects={showProjects} actions={actions} />
+                  <AssetMoreMenu
+                    asset={a}
+                    showProjects={showProjects}
+                    canTrash={mayTrashAsset(a, spacesById ?? EMPTY_SPACES)}
+                    actions={actions}
+                  />
                 </div>
               </td>
             </tr>
