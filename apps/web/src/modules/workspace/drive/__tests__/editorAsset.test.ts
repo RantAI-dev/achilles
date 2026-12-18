@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import type { WorkspaceAssetContent } from '../../../../types/workspaceAssetContent';
-import { assetRights, toEditorAsset } from '../editorAsset';
+import { assetRights, effectiveRights, toEditorAsset } from '../editorAsset';
 
 const OWNER_ID = '94bcde57-5863-5a56-8dac-48bc39c90cef';
 const SPACE_ID = '00637132-63b1-519f-89a2-5521e22275b6';
@@ -62,6 +62,21 @@ describe('assetRights', () => {
       canComment: false,
       canShare: true,
       canMove: false,
+    });
+  });
+});
+
+describe('effectiveRights', () => {
+  test('a trashed file takes nothing from a higher link role, and is never shared', () => {
+    const normal = serverAsset({
+      trashedAt: '2026-11-11T08:30:00.000Z',
+      access: { role: 'viewer', canRename: false, canMove: true, canShare: true, canDuplicate: false },
+    });
+    expect(effectiveRights(normal, { asset: normal, linkRole: 'editor' })).toEqual({
+      canEdit: false,
+      canComment: false,
+      canShare: false,
+      canMove: true,
     });
   });
 });
