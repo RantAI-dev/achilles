@@ -45,8 +45,8 @@ describe('calendar module menu on a phone', () => {
   it('starts out of the way at phone width, so the calendar keeps the full width', () => {
     setPhone(true);
     mountShell('/calendar');
-    expect(screen.queryByLabelText(/^(Show|Hide) module menu$/)).toBeNull();
-    expect(screen.queryByText('Calendars')).toBeNull();
+    expect(screen.queryByLabelText(/^(Show|Hide) module menu$/) === null).toBe(true);
+    expect(screen.queryByText('Calendars') === null).toBe(true);
   });
 
   it('stays open on a desktop', () => {
