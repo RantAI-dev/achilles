@@ -5,11 +5,15 @@ import { asRecord } from '../../lib/frameRecord';
 import { registerStoreReset } from '../../store/resetRegistry';
 
 // The page's first `ready` can land just after a view opened a moment before it; only a later
-// `ready` means the socket came back and frames in between may have been lost.
+// `ready` means the socket came back and frames in between may have been lost. A store reset
+// (persona switch, sign-out) starts that counting over for every mounted subscriber, not only
+// for the module flag: `generation` is what a mounted hook resyncs its own `seen` against.
 let readySeen = false;
 let readySocket: WsTransport | null = null;
+let generation = 0;
 
 registerStoreReset(() => {
+  generation += 1;
   readySeen = false;
 });
 
@@ -31,8 +35,13 @@ export function useConnectionRestored(onRestored: () => void): void {
       readySeen = false;
     }
     let seen = readySeen;
+    let seenGeneration = generation;
     const offFrame = ws.onFrame((frame) => {
       if (asRecord(frame)?.type !== 'ready') return;
+      if (seenGeneration !== generation) {
+        seenGeneration = generation;
+        seen = false;
+      }
       if (!seen) {
         seen = true;
         readySeen = true;
