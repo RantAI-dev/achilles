@@ -16,7 +16,9 @@ use achilles_crdt::{
     ExactPlace, HandlerViolation, NominalPlace, PlaceIndex, Wid, WireUpdate, intern_comparisons,
     reset_intern_comparisons, resolve_build, resolve_update,
 };
-use encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec, nested_via_origins};
+use encoder::{
+    AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec, nested_elements, nested_via_origins,
+};
 use std::sync::Arc;
 
 use yrs::branch::{Branch, BranchID};
@@ -1033,5 +1035,45 @@ fn a_root_name_longer_than_the_cap_is_refused_and_one_at_the_cap_passes() {
     assert_eq!(
         resolve_update(&doc, &PlaceIndex::empty(), &wire(&over_cap)).err(),
         Some(HandlerViolation::Structural)
+    );
+}
+
+#[test]
+fn a_type_chain_stacked_over_a_stored_parent_past_the_cap_is_refused() {
+    // Stored: 40 nested elements (total depths 1..=40) from client 42, committed.
+    // Client 43 stacks more under the deepest stored element (42, 39): 24 more
+    // levels stay within the total cap, 25 pass it, though each update on its own
+    // is far shallower than the cap.
+    let base = nested_elements(42, 40, false);
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&base.encode()).unwrap())
+        .unwrap();
+    let state = {
+        let txn = doc.transact();
+        txn.encode_state_as_update_v1(&StateVector::default())
+    };
+    let (index, _) = resolve_build(&doc, &WireUpdate::decode(&state).unwrap()).unwrap();
+    assert_eq!(index.depth_at(Wid::new(42, 39)), Some(40));
+    let stacked = |levels: u32| {
+        let mut blocks = Vec::with_capacity(levels as usize);
+        for level in 0..levels {
+            let parent = if level == 0 {
+                (42, 39)
+            } else {
+                (43, level - 1)
+            };
+            blocks.push(RawBlock::item(BlockSpec::child(
+                parent,
+                ContentSpec::TypeXmlElement("blockquote".into()),
+            )));
+        }
+        UpdateSpec::one_client(43, 0, blocks)
+    };
+    let within = resolve_update(&doc, &index, &wire(&stacked(24))).unwrap();
+    assert_eq!(within.blocks()[23].depth, 64);
+    assert_eq!(
+        resolve_update(&doc, &index, &wire(&stacked(25))).err(),
+        Some(HandlerViolation::TooDeep)
     );
 }

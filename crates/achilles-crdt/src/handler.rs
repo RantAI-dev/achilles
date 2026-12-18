@@ -96,6 +96,13 @@ pub struct Changes {
 
 /// Checks and bounds one asset kind's documents in a live room. Extraction for compaction is the
 /// supertrait's job.
+///
+/// A handler must bound the total depth of the document, stored part included. Place
+/// resolution counts a new type's depth from its stored ancestors and refuses a total
+/// past its own cap, so shallow updates cannot stack past it unchecked; but a handler
+/// limit shallower than that cap must still be applied to the same total — the stored
+/// ancestors count, they are not depth zero. One delete makes yrs recurse over the
+/// whole chain, however it was assembled.
 pub trait CrdtAssetHandler: CompactionExtractor {
     /// The size limits. The store must accept updates up to `max_update_bytes`, checked at boot.
     fn limits(&self) -> HandlerLimits;
