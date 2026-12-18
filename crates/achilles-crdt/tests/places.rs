@@ -22,8 +22,8 @@ use std::sync::Arc;
 use yrs::branch::{Branch, BranchID};
 use yrs::updates::decoder::Decode;
 use yrs::{
-    Doc, ReadTxn, StateVector, Transact, Update, XmlElementPrelim, XmlElementRef, XmlFragment,
-    XmlTextPrelim,
+    Any, Doc, Map, Out, ReadTxn, StateVector, Transact, Update, XmlElementPrelim, XmlElementRef,
+    XmlFragment, XmlTextPrelim,
 };
 
 fn wire(update: &UpdateSpec) -> WireUpdate {
@@ -71,7 +71,10 @@ fn a_valid_update_resolves_and_stages_without_committing() {
     assert_eq!(resolution.blocks().len(), 3);
     assert_eq!(
         resolution.blocks()[0].exact,
-        ExactPlace::Root("default".into())
+        ExactPlace::Root {
+            name: "default".into(),
+            key: None
+        }
     );
     assert_eq!(
         resolution.blocks()[2].nominal,
@@ -338,7 +341,7 @@ fn a_huge_root_name_shared_by_fifty_thousand_origins_resolves() {
     assert_eq!(resolution.blocks().len(), 50_000);
     assert!(matches!(
         &resolution.blocks()[49_999].exact,
-        ExactPlace::Root(name) if name.len() == 500_000
+        ExactPlace::Root { name, key: None } if name.len() == 500_000
     ));
 }
 
@@ -664,7 +667,7 @@ fn equal_huge_root_names_are_interned_to_one_arc() {
     let doc = Doc::new();
     let mut resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
     let root_arc = |index: usize| match &resolution.blocks()[index].exact {
-        NominalPlace::Root(shared) => shared.clone(),
+        NominalPlace::Root { name: shared, .. } => shared.clone(),
         other => panic!("root place at {index}: {other:?}"),
     };
     let first_root = root_arc(0);
@@ -676,12 +679,16 @@ fn equal_huge_root_names_are_interned_to_one_arc() {
     assert_eq!(index.known_clock(2), 50_000);
     for clock in [0, 49_999] {
         match index.nominal_at(Wid::new(2, clock)) {
-            Some(NominalPlace::Root(shared)) => assert!(Arc::ptr_eq(&first_root, &shared)),
+            Some(NominalPlace::Root { name: shared, .. }) => {
+                assert!(Arc::ptr_eq(&first_root, &shared))
+            }
             other => panic!("stored place of (2, {clock}): {other:?}"),
         }
     }
     match index.nominal_at(Wid::new(3, 0)) {
-        Some(NominalPlace::Root(shared)) => assert!(Arc::ptr_eq(&first_root, &shared)),
+        Some(NominalPlace::Root { name: shared, .. }) => {
+            assert!(Arc::ptr_eq(&first_root, &shared))
+        }
         other => panic!("stored place of (3, 0): {other:?}"),
     }
 }
@@ -870,4 +877,92 @@ fn a_parent_sub_key_longer_than_the_cap_is_refused_and_one_at_the_cap_passes() {
         resolve_update(&doc, &PlaceIndex::empty(), &wire(&over_cap)).err(),
         Some(HandlerViolation::Structural)
     );
+}
+
+/// A stored document whose root map `meta` holds `title` at (5, 0) and an unkeyed
+/// value at (5, 1).
+fn doc_with_keyed_root() -> (Doc, PlaceIndex) {
+    let base = UpdateSpec::one_client(
+        5,
+        0,
+        vec![
+            RawBlock::item(
+                BlockSpec::root(ContentSpec::Any(vec![AnySpec::Text("old".into())]), "meta")
+                    .with_parent_sub("title"),
+            ),
+            RawBlock::item(BlockSpec::root(
+                ContentSpec::Any(vec![AnySpec::Text("plain".into())]),
+                "meta",
+            )),
+        ],
+    );
+    let doc = Doc::new();
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&base.encode()).unwrap())
+        .unwrap();
+    let state = {
+        let txn = doc.transact();
+        txn.encode_state_as_update_v1(&StateVector::default())
+    };
+    let (index, _) = resolve_build(&doc, &WireUpdate::decode(&state).unwrap()).unwrap();
+    (doc, index)
+}
+
+#[test]
+fn an_inherited_item_under_a_keyed_root_resolves_to_that_key() {
+    // Client 9's item has origin (5, 0) and no parent bytes. yrs seats it under
+    // meta["title"], taking the key from its left neighbour: the resolve must say
+    // the same, and applying the update to a yrs document must land there.
+    let (doc, index) = doc_with_keyed_root();
+    assert_eq!(
+        index.nominal_at(Wid::new(5, 0)),
+        Some(NominalPlace::Root {
+            name: "meta".into(),
+            key: Some("title".into())
+        })
+    );
+    let update = UpdateSpec::one_client(
+        9,
+        0,
+        vec![RawBlock::item(BlockSpec::inherited(
+            (5, 0),
+            ContentSpec::Any(vec![AnySpec::Text("new".into())]),
+        ))],
+    );
+    let resolution = resolve_update(&doc, &index, &wire(&update)).unwrap();
+    let keyed_root = NominalPlace::Root {
+        name: "meta".into(),
+        key: Some("title".into()),
+    };
+    assert_eq!(resolution.blocks()[0].nominal, keyed_root);
+    assert_eq!(resolution.blocks()[0].exact, keyed_root);
+    doc.transact_mut()
+        .apply_update(Update::decode_v1(&update.encode()).unwrap())
+        .unwrap();
+    let meta = doc.get_or_insert_map("meta");
+    let txn = doc.transact();
+    assert_eq!(
+        meta.get(&txn, "title"),
+        Some(Out::Any(Any::String("new".into())))
+    );
+}
+
+#[test]
+fn a_right_origin_on_a_keyed_root_item_is_refused() {
+    // Yjs writes a null right origin on keyed items, roots included: an item seated
+    // only by a right origin pointing at the keyed `title` value is refused, while
+    // the same shape against the unkeyed root value at (5, 1) resolves.
+    let (doc, index) = doc_with_keyed_root();
+    let right_only = |target: (u64, u32)| {
+        let mut spec =
+            BlockSpec::inherited(target, ContentSpec::Any(vec![AnySpec::Text("x".into())]));
+        spec.origin = None;
+        spec.right_origin = Some(target);
+        UpdateSpec::one_client(9, 0, vec![RawBlock::item(spec)])
+    };
+    assert_eq!(
+        resolve_update(&doc, &index, &wire(&right_only((5, 0)))).err(),
+        Some(HandlerViolation::Structural)
+    );
+    assert!(resolve_update(&doc, &index, &wire(&right_only((5, 1)))).is_ok());
 }
