@@ -2,11 +2,16 @@ import { describe, expect, it } from 'bun:test';
 import type { Transport, TransportRequest } from '../../http';
 import {
   assetListPath,
+  emptyTrash,
+  getWorkspaceStorage,
   listAssetsPage,
   listSpaces,
+  purgeAsset,
   removeSpaceMember,
+  restoreAsset,
   setSpaceMember,
   starAsset,
+  trashAsset,
   unstarAsset,
 } from '../workspace';
 
@@ -72,6 +77,38 @@ describe('workspace clients', () => {
       { method: 'PUT', path: '/v1/workspace/assets/a%2Fb/star' },
       { method: 'DELETE', path: '/v1/workspace/assets/a%2Fb/star' },
     ]);
+  });
+
+  it('sends trash, restore and purge to their asset paths', async () => {
+    const { transport, requests } = recordingTransport([{ id: 'a' }, { id: 'a' }, undefined]);
+
+    await trashAsset(transport, 'a');
+    await restoreAsset(transport, 'a');
+    await purgeAsset(transport, 'a');
+
+    expect(requests).toEqual([
+      { method: 'POST', path: '/v1/workspace/assets/a/trash' },
+      { method: 'POST', path: '/v1/workspace/assets/a/restore' },
+      { method: 'DELETE', path: '/v1/workspace/assets/a' },
+    ]);
+  });
+
+  it('empties Trash and reads the storage figures at their routes', async () => {
+    const { transport, requests } = recordingTransport([
+      { purgedCount: 2, skippedHeldCount: 0, failedCount: 0, hasMore: false },
+      { usedBytes: 3, activeBytes: 3, trashBytes: 0, limitBytes: 100 },
+    ]);
+
+    expect(await emptyTrash(transport)).toEqual({ purgedCount: 2, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+    expect(await getWorkspaceStorage(transport)).toEqual({ usedBytes: 3, activeBytes: 3, trashBytes: 0, limitBytes: 100 });
+    expect(requests).toEqual([
+      { method: 'POST', path: '/v1/workspace/trash/empty' },
+      { method: 'GET', path: '/v1/workspace/storage' },
+    ]);
+  });
+
+  it('lists the Trash view like any other view', () => {
+    expect(assetListPath({ view: 'trash' }, 50, null)).toBe('/v1/workspace/assets?view=trash&limit=50');
   });
 
   it('sends the member role as the body and removes by user id', async () => {
