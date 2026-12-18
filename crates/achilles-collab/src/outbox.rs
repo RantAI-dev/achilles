@@ -270,9 +270,11 @@ mod tests {
         queue.push(frame(10)).expect("fits");
         assert!(matches!(queue.next(), Next::Frame(DocOutbound::Binary(_))));
         queue.push(frame(10)).expect("fits");
-        // The room's close lands after the writer queued its next read: `next()` decides
-        // under one lock, so the queued frame is not taken ahead of the close, and the
-        // close's ERROR frame is not stranded behind it.
+        // The second frame is gone whatever the writer does next: the close dropped it. What
+        // `next()` decides under one lock is that no frame is handed out ahead of the queued
+        // close, so the writer goes to drain the close's ERROR frame before `Close(4403)`.
+        // That the socket really writes them in that order is pinned at the socket level in
+        // `tests/outbox_close_order.rs`.
         queue.close_dropping_queued(Close::coded(crate::protocol::CLOSE_FORBIDDEN));
         assert_eq!(queue.next(), Next::Closed);
         assert!(matches!(queue.pop(), Some(DocOutbound::Binary(_))));
