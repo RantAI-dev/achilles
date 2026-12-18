@@ -38,7 +38,8 @@ pub const STORAGE_RECONCILE_RETRY_DELAY: Duration = Duration::from_secs(900);
 
 /// How long releasing the pass's advisory lock may take: five seconds, like the request
 /// transaction's `lock_timeout`. A hung release must not hold the loop hostage; when the limit
-/// ends, dropping the lock connection closes its session and PostgreSQL releases the lock.
+/// ends, dropping the lock connection closes its socket. PostgreSQL frees the lock once it sees the
+/// close, which on a half-open connection waits for TCP keepalive.
 pub const STORAGE_RECONCILE_UNLOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Organizations read per keyset page by [`run_storage_reconcile_loop`].
@@ -451,8 +452,8 @@ async fn run_storage_reconcile_once_with_page_size(
     let result = reconcile_all_orgs(pool, page_size).await;
 
     // Bound the release, unlock and close together. When the limit ends, the future is dropped,
-    // which drops `lock_conn` and closes its TCP session, so PostgreSQL releases the advisory
-    // lock instead of the loop waiting on a hung session.
+    // which drops `lock_conn` and closes its socket. PostgreSQL frees the advisory lock once it
+    // sees the close, which on a half-open connection waits for TCP keepalive.
     match tokio::time::timeout(STORAGE_RECONCILE_UNLOCK_TIMEOUT, async {
         sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
             .bind(STORAGE_RECONCILE_LOCK_NAME)
