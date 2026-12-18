@@ -1,7 +1,23 @@
 import { useCallback, useEffect } from 'react';
+import type { QueryClient } from '@tanstack/react-query';
 import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
 import { useConnectionRestored } from '../connectionRestored';
+
+/**
+ * Re-reads one file by invalidating its asset read, so the read itself decides whether the
+ * file stays open: a refused re-read closes the view, an answered one changes nothing. The
+ * triggers are a return or a reconnect (below) and a refused download mint, which may mean
+ * the access behind the open file was lost while nobody was looking.
+ */
+export function invalidateAssetRead(
+  queryClient: QueryClient,
+  epoch: number,
+  assetId: string,
+  options?: { cancelRefetch?: boolean }
+): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: workspaceKeys.asset(epoch, assetId) }, options);
+}
 
 /**
  * Re-reads the open file when the person comes back or the socket comes back: frames sent
@@ -19,10 +35,7 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
     if (assetId) {
       // One return fires `visibilitychange`, `focus` and the client's own focus refetch, and
       // each invalidate would otherwise cancel and restart the read the others just started.
-      void queryClient.invalidateQueries(
-        { queryKey: workspaceKeys.asset(epoch, assetId) },
-        { cancelRefetch: false }
-      );
+      void invalidateAssetRead(queryClient, epoch, assetId, { cancelRefetch: false });
     }
   }, [assetId, epoch, queryClient]);
 
