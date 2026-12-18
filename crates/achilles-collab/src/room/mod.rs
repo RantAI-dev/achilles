@@ -112,7 +112,7 @@ pub(crate) struct Room {
     /// The spawned task of the round in flight, if any.
     pub(crate) check_handle: Option<JoinHandle<()>>,
     /// Who waits for the round in flight to be applied.
-    pub(crate) round_dones: Vec<oneshot::Sender<()>>,
+    pub(crate) round_dones: Vec<oneshot::Sender<bool>>,
     /// The rechecks merged while a round is in flight: one next round.
     pub(crate) pending_recheck: Option<revalidate::PendingRecheck>,
 }
@@ -151,10 +151,11 @@ pub(crate) async fn run(init: RoomInit) {
                     let _ = join.reply.send(JoinReply::Refused(close));
                 }
             }
-            RoomMsg::CloseAsset { done }
-            | RoomMsg::Shutdown { done }
-            | RoomMsg::Recheck { done, .. } => {
+            RoomMsg::CloseAsset { done } | RoomMsg::Shutdown { done } => {
                 let _ = done.send(());
+            }
+            RoomMsg::Recheck { done, .. } => {
+                let _ = done.send(true);
             }
             RoomMsg::Update { .. } | RoomMsg::Awareness { .. } | RoomMsg::Leave { .. } => {}
         }
