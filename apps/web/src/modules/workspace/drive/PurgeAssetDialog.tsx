@@ -29,6 +29,7 @@ export const PurgeAssetDialog: React.FC<PurgeAssetDialogProps> = ({ asset, onClo
 
   const handleConfirm = async () => {
     if (!asset || pending) return;
+    setError(null);
     try {
       await purge.mutateAsync(asset.id);
       onClose();
@@ -45,19 +46,23 @@ export const PurgeAssetDialog: React.FC<PurgeAssetDialogProps> = ({ asset, onClo
             <div className="px-4 py-3.5 border-b border-border flex items-center gap-3 shrink-0">
               <div className="min-w-0 flex-1">
                 <DialogTitle className="text-sm">Delete forever?</DialogTitle>
-                <DialogDescription className="truncate">
+                <DialogDescription>
                   {asset.title} will be permanently deleted. This cannot be undone.
                 </DialogDescription>
               </div>
               <DialogClose />
             </div>
-            <div className="px-4 py-3.5">
-              {error && (
-                <p role="alert" className="text-xs text-destructive">
-                  {error}
-                </p>
-              )}
-            </div>
+            {(error || pending) && (
+              <div className="px-4 py-3.5">
+                {error ? (
+                  <p role="alert" className="text-xs text-destructive">
+                    {error}
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Deleting…</p>
+                )}
+              </div>
+            )}
             <div className="px-4 py-2.5 bg-muted/35 border-t border-border flex items-center justify-end gap-2">
               <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={onClose}>
                 Cancel
