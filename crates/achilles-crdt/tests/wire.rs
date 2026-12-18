@@ -12,7 +12,9 @@
 #[path = "support/encoder.rs"]
 mod encoder;
 
-use achilles_crdt::{Wid, WireContent, WireError, WireParent, WireTypeRef, WireUpdate};
+use achilles_crdt::{
+    Wid, WireBlockKind, WireContent, WireError, WireParent, WireTypeRef, WireUpdate,
+};
 
 use encoder::{AnySpec, BlockSpec, ClientSpec, ContentSpec, RawBlock, UpdateSpec, deep_any_bytes};
 
@@ -707,5 +709,688 @@ fn fifty_thousand_clients_look_up_without_scanning() {
             !decoded.range_wholly_deleted(client, 0, 2),
             "range past deleted end {client}"
         );
+    }
+}
+
+// --- yrs parity (W4-3): the same bytes through both decoders -------------------
+//
+// yrs 0.28 keeps `Update`'s blocks crate-private, so parity cannot be read off
+// `Update::decode_v1` directly. It is checked through yrs's public surface instead:
+// `delete_set()` and `insertions(true)` on the yrs side must equal the wire blocks
+// and delete ranges exactly (ids and lengths), and yrs's own decode-encode round
+// trip must preserve every block id, length and content kind the wire decoder reads.
+
+use std::collections::BTreeMap;
+
+use yrs::updates::decoder::Decode as _;
+use yrs::updates::encoder::Encode as _;
+
+/// Sorts ranges and merges overlapping or adjacent ones, dropping empty ones.
+fn merge_ranges(ranges: &[(u32, u32)]) -> Vec<(u32, u32)> {
+    let mut sorted: Vec<(u32, u32)> = ranges.iter().copied().filter(|(s, e)| s < e).collect();
+    sorted.sort_unstable();
+    let mut out: Vec<(u32, u32)> = Vec::new();
+    for (start, end) in sorted {
+        match out.last_mut() {
+            Some(last) if start <= last.1 => {
+                if end > last.1 {
+                    last.1 = end;
+                }
+            }
+            _ => out.push((start, end)),
+        }
+    }
+    out
+}
+
+fn idset_ranges(set: &yrs::IdSet) -> BTreeMap<u64, Vec<(u32, u32)>> {
+    let mut out: BTreeMap<u64, Vec<(u32, u32)>> = BTreeMap::new();
+    for (client, ranges) in set.iter() {
+        let list: Vec<(u32, u32)> = ranges
+            .into_iter()
+            .map(|range| (range.start, range.end))
+            .collect();
+        let merged = merge_ranges(&list);
+        if !merged.is_empty() {
+            out.insert(client.get(), merged);
+        }
+    }
+    out
+}
+
+fn wire_delete_ranges(update: &WireUpdate) -> BTreeMap<u64, Vec<(u32, u32)>> {
+    let mut out: BTreeMap<u64, Vec<(u32, u32)>> = BTreeMap::new();
+    for entry in &update.delete_set {
+        let list: Vec<(u32, u32)> = entry
+            .ranges
+            .iter()
+            .map(|range| (range.start, range.end))
+            .collect();
+        let merged = merge_ranges(&list);
+        if !merged.is_empty() {
+            out.insert(entry.client, merged);
+        }
+    }
+    out
+}
+
+fn wire_block_ranges(update: &WireUpdate) -> BTreeMap<u64, Vec<(u32, u32)>> {
+    let mut out: BTreeMap<u64, Vec<(u32, u32)>> = BTreeMap::new();
+    for entry in &update.clients {
+        let list: Vec<(u32, u32)> = entry
+            .blocks
+            .iter()
+            .map(|block| (block.id.clock, block.end_clock()))
+            .collect();
+        let merged = merge_ranges(&list);
+        if !merged.is_empty() {
+            out.insert(entry.client, merged);
+        }
+    }
+    out
+}
+
+/// Every block as `(client, clock, len, kind)`, sorted: the shape both decoders must agree on.
+fn block_sigs(update: &WireUpdate) -> Vec<(u64, u32, u32, String)> {
+    let mut sigs = Vec::new();
+    for block in update.iter_blocks() {
+        let kind = match &block.kind {
+            WireBlockKind::Gc => "gc".to_string(),
+            WireBlockKind::Item(item) => match &item.content {
+                WireContent::Deleted => "deleted".to_string(),
+                WireContent::Text(text) => format!("text:{text}"),
+                WireContent::Format { key, value_json } => format!("format:{key}={value_json}"),
+                WireContent::Any(summary) => {
+                    format!(
+                        "any:{}:{}:{}",
+                        summary.count, summary.has_buffer, summary.has_bigint
+                    )
+                }
+                WireContent::Type(WireTypeRef::XmlElement(name)) => {
+                    format!("type:xml-element:{name}")
+                }
+                WireContent::Type(WireTypeRef::XmlText) => "type:xml-text".to_string(),
+                WireContent::Type(WireTypeRef::Other(tag)) => format!("type:other:{tag}"),
+            },
+        };
+        sigs.push((block.id.client, block.id.clock, block.len, kind));
+    }
+    sigs.sort();
+    sigs
+}
+
+fn assert_yrs_parity(bytes: &[u8]) {
+    let wire = WireUpdate::decode(bytes).unwrap();
+    let update = yrs::Update::decode_v1(bytes).unwrap();
+    assert_eq!(
+        wire_delete_ranges(&wire),
+        idset_ranges(update.delete_set()),
+        "delete sets differ"
+    );
+    assert_eq!(
+        wire_block_ranges(&wire),
+        idset_ranges(&update.insertions(true)),
+        "block coverage (ids and lengths) differs"
+    );
+    let reencoded = update.encode_v1();
+    let wire2 = WireUpdate::decode(&reencoded).unwrap();
+    assert_eq!(
+        block_sigs(&wire),
+        block_sigs(&wire2),
+        "yrs re-encode changed a block"
+    );
+}
+
+/// A yrs document counting text in UTF-16 units, as Yjs does.
+fn utf16_doc(client: u64) -> yrs::Doc {
+    let mut options = yrs::Options::with_client_id(yrs::ClientID::new(client));
+    options.offset_kind = yrs::OffsetKind::Utf16;
+    yrs::Doc::with_options(options)
+}
+
+#[test]
+fn real_yrs_updates_read_the_same_in_wire_as_in_yrs() {
+    use yrs::ReadTxn as _;
+    use yrs::Text as _;
+    use yrs::Transact as _;
+    use yrs::Xml as _;
+    use yrs::XmlFragment as _;
+
+    let doc_one = utf16_doc(11);
+    let fragment = doc_one.get_or_insert_xml_fragment("default");
+    {
+        let mut txn = doc_one.transact_mut();
+        let element = fragment.insert(&mut txn, 0, yrs::XmlElementPrelim::empty("paragraph"));
+        element.insert_attribute(&mut txn, "id", "p1");
+        let text = element.push_back(&mut txn, yrs::XmlTextPrelim::new(""));
+        text.insert(&mut txn, 0, "héllo😀");
+        let mut attrs = yrs::types::Attrs::new();
+        attrs.insert(std::sync::Arc::from("bold"), yrs::Any::Bool(true));
+        text.format(&mut txn, 0, 2, attrs);
+        let mut map = std::collections::HashMap::new();
+        map.insert("answer".to_string(), yrs::Any::from(42));
+        map.insert(
+            "tags".to_string(),
+            yrs::Any::Array(std::sync::Arc::from([
+                yrs::Any::from("x"),
+                yrs::Any::Bool(true),
+                yrs::Any::Null,
+            ])),
+        );
+        // Embedded Any map and array, held as attributes of the XmlText. yrs writes
+        // text embeds as Embed content, which the wire grammar refuses by design, so
+        // Any content inside an XML tree rides as an attribute value, as in Yjs.
+        text.insert_attribute(&mut txn, "data", yrs::Any::Map(std::sync::Arc::new(map)));
+        text.insert_attribute(
+            &mut txn,
+            "list",
+            yrs::Any::Array(std::sync::Arc::from([
+                yrs::Any::from(1.5),
+                yrs::Any::Null,
+                yrs::Any::from("y"),
+            ])),
+        );
+        text.remove_range(&mut txn, 0, 1);
+        fragment.insert(&mut txn, 1, yrs::XmlElementPrelim::empty("aside"));
+        fragment.remove(&mut txn, 1);
+    }
+    let full_one = doc_one
+        .transact()
+        .encode_state_as_update_v1(&yrs::StateVector::default());
+    assert_yrs_parity(&full_one);
+    let state_one = doc_one.transact().state_vector();
+
+    let doc_two = utf16_doc(22);
+    {
+        let mut txn = doc_two.transact_mut();
+        txn.apply_update(yrs::Update::decode_v1(&full_one).unwrap())
+            .unwrap();
+    }
+    let fragment_two = doc_two.get_or_insert_xml_fragment("default");
+    {
+        let mut txn = doc_two.transact_mut();
+        let note = fragment_two.push_back(&mut txn, yrs::XmlElementPrelim::empty("note"));
+        note.push_back(&mut txn, yrs::XmlTextPrelim::new("hi2"));
+        fragment_two.remove(&mut txn, 0);
+    }
+    let full_two = doc_two
+        .transact()
+        .encode_state_as_update_v1(&yrs::StateVector::default());
+    assert_yrs_parity(&full_two);
+    // Incremental diff against doc_one's state before doc_two existed.
+    let diff_two = doc_two.transact().encode_state_as_update_v1(&state_one);
+    assert_yrs_parity(&diff_two);
+
+    {
+        let mut txn = doc_one.transact_mut();
+        txn.apply_update(yrs::Update::decode_v1(&diff_two).unwrap())
+            .unwrap();
+    }
+    {
+        let mut txn = doc_one.transact_mut();
+        fragment.push_back(&mut txn, yrs::XmlElementPrelim::empty("footer"));
+    }
+    let diff_one = doc_one.transact().encode_state_as_update_v1(&state_one);
+    assert_yrs_parity(&diff_one);
+}
+
+#[test]
+fn yrs_verdicts_on_hand_written_updates_are_pinned() {
+    // Every shape the tests above build by hand, run through yrs's decoder too.
+    // The `yrs_ok` flag pins what yrs 0.28 actually does with the bytes: for shapes
+    // the wire decoder refuses, yrs often accepts anyway (it masks client ids,
+    // wraps wide varints, drops empty blocks and ignores trailing bytes), which is
+    // exactly what the wire decoder's bounds exist to refuse before yrs sees them.
+    // Two hostile shapes are not fed to yrs: `Any` integer magnitudes past i64 (yrs
+    // negates the wrapped magnitude and panics in debug builds) and 50,000-deep
+    // `Any` nesting (yrs recurses and overflows the stack). The wire decoder refuses
+    // both iteratively, as its own tests show. `parity` additionally requires the
+    // full block-level parity check above on accepted updates.
+    type Verdict = (&'static str, Vec<u8>, Result<(), WireError>, bool, bool);
+    let mut cases: Vec<Verdict> = Vec::new();
+    let one = |blocks: Vec<RawBlock>| UpdateSpec::one_client(42, 0, blocks).encode();
+    let root = |content: ContentSpec| RawBlock::item(BlockSpec::root(content, "default"));
+
+    // Accepted by both decoders, with full parity.
+    let mut full = paragraph_blocks();
+    full.push(RawBlock::item(BlockSpec::child(
+        (42, 1),
+        ContentSpec::Format {
+            key: "bold".into(),
+            value_json: "{}".into(),
+        },
+    )));
+    full.push(RawBlock::item(
+        BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(2)])).with_parent_sub("level"),
+    ));
+    full.push(RawBlock::item(BlockSpec::child(
+        (42, 1),
+        ContentSpec::Deleted(2),
+    )));
+    full.push(RawBlock::gc(3));
+    cases.push((
+        "valid paragraph update",
+        UpdateSpec::one_client(42, 0, full)
+            .with_deletes(vec![(42, vec![(9, 1)])])
+            .encode(),
+        Ok(()),
+        true,
+        true,
+    ));
+    cases.push((
+        "utf16 string",
+        UpdateSpec::one_client(7, 0, vec![root(ContentSpec::Text("😀".into()))]).encode(),
+        Ok(()),
+        true,
+        true,
+    ));
+    let mut flagged = paragraph_blocks();
+    flagged.push(RawBlock::item(
+        BlockSpec::inherited((42, 2), ContentSpec::Text("x".into())).with_parent_sub("lang"),
+    ));
+    cases.push((
+        "parent_sub flagged with origin",
+        one(flagged),
+        Ok(()),
+        true,
+        true,
+    ));
+    for tag in [0_u8, 1, 2, 4] {
+        cases.push((
+            "reported type ref",
+            one(vec![root(ContentSpec::TypeOther(tag))]),
+            Ok(()),
+            true,
+            true,
+        ));
+    }
+    cases.push((
+        "any buffer",
+        one(vec![root(ContentSpec::Any(vec![AnySpec::Buffer(vec![9])]))]),
+        Ok(()),
+        true,
+        true,
+    ));
+    // No parity flag: yrs reads tag 122 into Number::Int and writes a small int back
+    // as tag 125, so its re-encode drops the BigInt tag this decoder reports. That
+    // normalization is yrs's; the wire summary still reports the tag as written.
+    cases.push((
+        "any bigint nested",
+        one(vec![root(ContentSpec::Any(vec![AnySpec::Array(vec![
+            AnySpec::Map(vec![("k".into(), AnySpec::BigInt(-7))]),
+        ])]))]),
+        Ok(()),
+        true,
+        false,
+    ));
+    let limit = (1_i64 << 53) - 1;
+    cases.push((
+        "any int at limit",
+        one(vec![root(ContentSpec::Any(vec![AnySpec::Int(limit)]))]),
+        Ok(()),
+        true,
+        true,
+    ));
+    cases.push((
+        "any minus zero",
+        one(vec![root(ContentSpec::AnyRaw {
+            count: 1,
+            bytes: vec![125, 0x40],
+        })]),
+        Ok(()),
+        true,
+        true,
+    ));
+    cases.push((
+        "large any of nulls",
+        one(vec![root(ContentSpec::AnyRaw {
+            count: 200_000,
+            bytes: vec![126; 200_000],
+        })]),
+        Ok(()),
+        true,
+        true,
+    ));
+    cases.push((
+        "adjacent delete ranges",
+        UpdateSpec::one_client(42, 0, paragraph_blocks())
+            .with_deletes(vec![(42, vec![(0, 1), (1, 2)])])
+            .encode(),
+        Ok(()),
+        true,
+        true,
+    ));
+    cases.push((
+        "start clock at i32 max, no blocks",
+        UpdateSpec {
+            clients: vec![ClientSpec {
+                client: 42,
+                start_clock: i32::MAX as u32,
+                blocks: Vec::new(),
+            }],
+            deletes: Vec::new(),
+        }
+        .encode(),
+        Ok(()),
+        true,
+        true,
+    ));
+    cases.push((
+        "largest client id",
+        UpdateSpec::one_client((1_u64 << 53) - 1, 0, paragraph_blocks()).encode(),
+        Ok(()),
+        true,
+        true,
+    ));
+
+    // Refused by the wire decoder. The yrs flag is yrs 0.28's observed verdict.
+    let valid_bytes = UpdateSpec::one_client(42, 0, paragraph_blocks()).encode();
+    cases.push((
+        "truncated",
+        valid_bytes[..valid_bytes.len() - 1].to_vec(),
+        Err(WireError::Truncated),
+        false,
+        false,
+    ));
+    let mut trailing = valid_bytes.clone();
+    trailing.push(0);
+    cases.push((
+        "trailing byte",
+        trailing,
+        Err(WireError::TrailingBytes),
+        true,
+        false,
+    ));
+    // yrs debug-asserts the 53-bit bound in ClientID::new, so feeding it this header
+    // panics in a debug build instead of returning an error (the verdict check below
+    // reads that panic as a refusal). In release it would mask onto client 0.
+    cases.push((
+        "oversized client id",
+        UpdateSpec::one_client(1_u64 << 53, 0, paragraph_blocks()).encode(),
+        Err(WireError::LengthOverflow),
+        false,
+        false,
+    ));
+    cases.push((
+        "padded client varint",
+        // Client 42 in two bytes, then clock 0 and an empty delete set: the padding
+        // is the only defect, and yrs accepts the longer form.
+        vec![1, 0, 0xaa, 0x00, 0, 0],
+        Err(WireError::NonCanonicalVarint),
+        true,
+        false,
+    ));
+    cases.push((
+        "signed int past limit",
+        one(vec![root(ContentSpec::Any(vec![AnySpec::Int(limit + 1)]))]),
+        Err(WireError::LengthOverflow),
+        true,
+        false,
+    ));
+    cases.push((
+        "start clock past i32 max, no blocks",
+        UpdateSpec {
+            clients: vec![ClientSpec {
+                client: 42,
+                start_clock: (i32::MAX as u32) + 1,
+                blocks: Vec::new(),
+            }],
+            deletes: Vec::new(),
+        }
+        .encode(),
+        Err(WireError::ClockOverflow),
+        true,
+        false,
+    ));
+    let entry = ClientSpec {
+        client: 42,
+        start_clock: 0,
+        blocks: vec![root(ContentSpec::TypeXmlElement("paragraph".into()))],
+    };
+    cases.push((
+        "duplicate client",
+        UpdateSpec {
+            clients: vec![entry.clone(), entry],
+            deletes: Vec::new(),
+        }
+        .encode(),
+        Err(WireError::DuplicateClient),
+        true,
+        false,
+    ));
+    cases.push((
+        "duplicate delete client",
+        UpdateSpec::one_client(42, 0, paragraph_blocks())
+            .with_deletes(vec![(43, vec![(0, 1)]), (43, vec![(2, 1)])])
+            .encode(),
+        Err(WireError::DuplicateClient),
+        true,
+        false,
+    ));
+    cases.push((
+        "empty gc block",
+        one(vec![RawBlock::gc(0)]),
+        Err(WireError::EmptyBlock),
+        false,
+        false,
+    ));
+    cases.push((
+        "empty text block",
+        one(vec![root(ContentSpec::Text(String::new()))]),
+        Err(WireError::EmptyBlock),
+        true,
+        false,
+    ));
+    cases.push((
+        "empty any block",
+        one(vec![root(ContentSpec::Any(Vec::new()))]),
+        Err(WireError::EmptyBlock),
+        true,
+        false,
+    ));
+    cases.push((
+        "empty deleted block",
+        one(vec![RawBlock::item(BlockSpec::child(
+            (42, 0),
+            ContentSpec::Deleted(0),
+        ))]),
+        Err(WireError::EmptyBlock),
+        true,
+        false,
+    ));
+    cases.push((
+        "clock range past i32 max",
+        UpdateSpec::one_client(
+            42,
+            i32::MAX as u32,
+            vec![root(ContentSpec::Text("x".into()))],
+        )
+        .encode(),
+        Err(WireError::ClockOverflow),
+        true,
+        false,
+    ));
+    cases.push((
+        "info bit 4",
+        one(vec![RawBlock::item(
+            BlockSpec::root(ContentSpec::Text("x".into()), "default").with_info_extra(0x10),
+        )]),
+        Err(WireError::InfoBit4),
+        true,
+        false,
+    ));
+    cases.push((
+        "flagged gc",
+        one(vec![RawBlock::Gc {
+            len: 1,
+            info_extra: 0x80,
+        }]),
+        Err(WireError::BadGcSkipFlags),
+        false,
+        false,
+    ));
+    cases.push((
+        "flagged skip",
+        one(vec![RawBlock::Skip {
+            len: 1,
+            info_extra: 0x40,
+        }]),
+        Err(WireError::BadGcSkipFlags),
+        false,
+        false,
+    ));
+    cases.push((
+        "plain skip",
+        one(vec![RawBlock::Skip {
+            len: 1,
+            info_extra: 0,
+        }]),
+        Err(WireError::SkipBlock),
+        true,
+        false,
+    ));
+    let mut bad_parent =
+        BlockSpec::root(ContentSpec::TypeXmlElement("paragraph".into()), "default");
+    bad_parent.parent_info_override = Some(2);
+    cases.push((
+        "parent info 2",
+        one(vec![RawBlock::item(bad_parent)]),
+        Err(WireError::BadParentInfo),
+        false,
+        false,
+    ));
+    // yrs reads one more JSON string than the count declares, so this shape fails
+    // its decode as well as ours.
+    cases.push((
+        "json content",
+        one(vec![root(ContentSpec::Json(vec!["1".into()]))]),
+        Err(WireError::UnsupportedContent),
+        false,
+        false,
+    ));
+    for (name, content) in [
+        ("binary content", ContentSpec::Binary(vec![1, 2, 3])),
+        ("embed content", ContentSpec::Embed("{}".into())),
+    ] {
+        cases.push((
+            name,
+            one(vec![root(content)]),
+            Err(WireError::UnsupportedContent),
+            true,
+            false,
+        ));
+    }
+    cases.push((
+        "doc content",
+        one(vec![root(ContentSpec::Doc)]),
+        Err(WireError::UnsupportedContent),
+        false,
+        false,
+    ));
+    cases.push((
+        "move content",
+        one(vec![root(ContentSpec::Move)]),
+        Err(WireError::UnsupportedContent),
+        false,
+        false,
+    ));
+    cases.push((
+        "unknown content ref 12",
+        one(vec![root(ContentSpec::RawRef(12))]),
+        Err(WireError::UnsupportedContent),
+        false,
+        false,
+    ));
+    for (tag, yrs_ok) in [(7_u8, false), (5, true), (9, true), (15, true)] {
+        cases.push((
+            "refused type ref",
+            one(vec![root(ContentSpec::TypeOther(tag))]),
+            Err(WireError::UnsupportedTypeRef),
+            yrs_ok,
+            false,
+        ));
+    }
+    let mut deep = paragraph_blocks();
+    deep.push(RawBlock::item(BlockSpec::child(
+        (42, 1),
+        ContentSpec::AnyRaw {
+            count: 1,
+            bytes: deep_any_bytes(65),
+        },
+    )));
+    cases.push((
+        "any nested 65 deep",
+        one(deep),
+        Err(WireError::AnyTooDeep),
+        true,
+        false,
+    ));
+    cases.push((
+        "bad format json",
+        one(vec![RawBlock::item(BlockSpec::child(
+            (42, 1),
+            ContentSpec::Format {
+                key: "bold".into(),
+                value_json: "{".into(),
+            },
+        ))]),
+        Err(WireError::BadJson),
+        false,
+        false,
+    ));
+    cases.push((
+        "empty delete range",
+        UpdateSpec::one_client(42, 0, paragraph_blocks())
+            .with_deletes(vec![(42, vec![(0, 0)])])
+            .encode(),
+        Err(WireError::EmptyDeleteRange),
+        true,
+        false,
+    ));
+    cases.push((
+        "overlapping delete ranges",
+        UpdateSpec::one_client(42, 0, paragraph_blocks())
+            .with_deletes(vec![(42, vec![(0, 3), (2, 1)])])
+            .encode(),
+        Err(WireError::OverlappingDeleteRange),
+        true,
+        false,
+    ));
+    cases.push((
+        "delete range past i32 max",
+        UpdateSpec::one_client(42, 0, paragraph_blocks())
+            .with_deletes(vec![(42, vec![(1_u32 << 31, 1)])])
+            .encode(),
+        Err(WireError::ClockOverflow),
+        true,
+        false,
+    ));
+    // One block whose text string is a lone 0xFF byte: invalid UTF-8.
+    let mut bad_utf8 = vec![1, 1, 42, 0, 0x04, 1, 7];
+    bad_utf8.extend_from_slice(b"default");
+    bad_utf8.extend_from_slice(&[1, 0xff, 0]);
+    cases.push((
+        "invalid utf-8 string",
+        bad_utf8,
+        Err(WireError::BadUtf8),
+        false,
+        false,
+    ));
+
+    for (name, bytes, wire, yrs_ok, parity) in cases {
+        match wire {
+            Ok(()) => assert!(WireUpdate::decode(&bytes).is_ok(), "{name}: wire refused"),
+            Err(error) => assert_eq!(WireUpdate::decode(&bytes), Err(error), "{name}"),
+        }
+        // A panic inside yrs counts as a refusal: it has no error to return for these
+        // bytes (see the oversized client id case).
+        let yrs_actual = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            yrs::Update::decode_v1(&bytes).is_ok()
+        }))
+        .unwrap_or(false);
+        assert_eq!(yrs_actual, yrs_ok, "{name}: yrs verdict");
+        if parity {
+            assert_yrs_parity(&bytes);
+        }
     }
 }
