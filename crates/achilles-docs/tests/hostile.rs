@@ -1192,7 +1192,7 @@ async fn a_huge_key_on_a_deleted_paragraph_before_chained_items_is_refused() {
 }
 
 #[tokio::test]
-async fn thirty_thousand_distinct_link_formats_build_the_allowed_map_once() {
+async fn thirty_thousand_distinct_link_formats_build_no_allowed_map_after_warm_up() {
     // Distinct valid link values each run the codec once, but the schema's
     // allowed-child map is the codec's per-process cache: after a warm-up check
     // builds it, a second check builds it zero times. Building it per check
