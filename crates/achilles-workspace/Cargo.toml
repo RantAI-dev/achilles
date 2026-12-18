@@ -83,6 +83,11 @@ name = "trash_purge_pg"
 path = "tests/trash_purge_pg.rs"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "trash_purge_budget_pg"
+path = "tests/trash_purge_budget_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"
