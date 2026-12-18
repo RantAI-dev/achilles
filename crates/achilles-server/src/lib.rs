@@ -21,6 +21,7 @@ mod router;
 pub mod seed_dev;
 mod serve;
 mod storage_quota;
+pub mod storage_boot;
 pub mod test_jobs;
 mod web_guard;
 pub mod workspace;

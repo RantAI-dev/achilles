@@ -19,9 +19,7 @@ use std::time::Duration;
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::config::{AppEnv, WebConfig};
-use achilles_core::workspace_hooks::{
-    BoxFuture, HookActor, LegalHoldGuard, StorageHookError, StorageQuotaContributor,
-};
+use achilles_core::workspace_hooks::{BoxFuture, HookActor, LegalHoldGuard, StorageHookError};
 use achilles_crdt::CrdtPurgeHook;
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
@@ -117,7 +115,7 @@ impl NotificationSource for NoopSource {
     fn visible<'a>(
         &'a self,
         _viewer: &'a achilles_notify::Viewer,
-        targets: &'a [Uuid],
+        targets: &'a [achilles_notify::TargetRef],
     ) -> achilles_notify::BoxFuture<'a, Result<Vec<bool>, achilles_notify::SourceError>> {
         Box::pin(async move { Ok(vec![false; targets.len()]) })
     }
@@ -497,7 +495,7 @@ async fn delete_route_follows_owner_or_space_manager() {
     let (org_id, owner, owner_cookie) = owner_session(&pool, &auth).await;
     let (manager, manager_cookie) =
         invite_member(&pool, &auth, org_id, owner, "manager@acme.test").await;
-    let (editor, editor_cookie) =
+    let (_editor, editor_cookie) =
         invite_member(&pool, &auth, org_id, owner, "editor@acme.test").await;
     let (viewer, viewer_cookie) =
         invite_member(&pool, &auth, org_id, owner, "viewer@acme.test").await;
