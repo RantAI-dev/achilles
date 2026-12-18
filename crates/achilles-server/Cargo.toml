@@ -133,6 +133,11 @@ required-features = ["pg-tests"]
 name = "workspace_trash_pg"
 required-features = ["pg-tests"]
 
+# Permanent Trash purge through HTTP and the boot hooks.
+[[test]]
+name = "workspace_trash_purge_pg"
+required-features = ["pg-tests"]
+
 # W4-2c slice A: the prune of a pending blob past its own expiry.
 [[test]]
 name = "workspace_storage_prune_pg"
