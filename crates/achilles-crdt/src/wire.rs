@@ -39,8 +39,10 @@ const TYPE_REF_TEXT: u8 = 2;
 const TYPE_REF_XML_ELEMENT: u8 = 3;
 const TYPE_REF_XML_FRAGMENT: u8 = 4;
 const TYPE_REF_XML_TEXT: u8 = 6;
-// Refs 5 (XmlHook), 9 (Doc) and 15 (undefined) are refused in `read_type_ref`: Yjs cannot
-// read them back, so reporting them as data would let a check pass bytes no client can apply.
+// Ref 5 (XmlHook) is refused in `read_type_ref`: Yjs reads a hook-name key after the ref
+// and yrs reads no payload for it, so the two readers disagree on the bytes that follow.
+// Refs 9 (Doc) and 15 (undefined) are refused too: Yjs has no reader for them, so
+// reporting them as data would pass bytes no Yjs client can read back.
 
 /// One block address: a raw client id and a clock. Mirrors `yrs::ID` without its masking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
