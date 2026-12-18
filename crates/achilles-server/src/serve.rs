@@ -377,6 +377,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     );
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    crdt_boot.spawn_worker();
     let dispatcher_handle = tokio::spawn(achilles_db::outbox::run_dispatcher(
         db.pool().clone(),
         outbox_router,
