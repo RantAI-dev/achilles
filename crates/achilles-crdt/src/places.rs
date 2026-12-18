@@ -412,12 +412,12 @@ impl<'a> Ctx<'a> {
 
     /// The document already holds this id and the index says where it sits. `None` from
     /// `stored_nominal` (unseen clock, unresolvable stored root name, or unresolvable
-    /// stored key) makes this false, which
-    /// alone refuses nothing: `id_present`, `parent_state` and `place_of_id` fall through
-    /// to the update's own block for the id and refuse only when it carries none either,
-    /// `deps_of` keeps the wire dependency instead of skipping it, and the depth count in
-    /// `compute_block` takes the in-update parent's depth instead of the stored one. It
-    /// reaches a stored lookup in `place_of_id` only once this has returned true.
+    /// stored key) makes this false, which alone refuses nothing: `id_present`,
+    /// `parent_state` and `place_of_id` fall through to the update's own block for the
+    /// id and refuse only when it carries none either, `deps_of` keeps the wire
+    /// dependency instead of skipping it, and the depth count in `compute_block` takes
+    /// the in-update parent's depth instead of the stored one. It reaches a stored
+    /// lookup in `place_of_id` only once this has returned true.
     fn stored_shortcut(&self, id: Wid) -> bool {
         self.index.is_some()
             && id.clock < self.known_clock(id.client)
