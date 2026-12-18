@@ -24,6 +24,7 @@ pub enum View {
     SharedWithMe,
     Starred,
     Space,
+    Trash,
 }
 
 impl View {
@@ -35,6 +36,7 @@ impl View {
             Self::SharedWithMe => "shared_with_me",
             Self::Starred => "starred",
             Self::Space => "space",
+            Self::Trash => "trash",
         }
     }
 }
@@ -47,6 +49,7 @@ pub enum AssetSortKey {
     Owner,
     Kind,
     Space,
+    TrashedAt,
 }
 
 impl AssetSortKey {
@@ -59,6 +62,7 @@ impl AssetSortKey {
             Self::Owner => "owner",
             Self::Kind => "kind",
             Self::Space => "space",
+            Self::TrashedAt => "trashedAt",
         }
     }
 }
@@ -136,7 +140,8 @@ fn escape_like(raw: &str) -> String {
 
 /// One list row as the query reads it: the `AssetRow` fields, the microsecond-precision
 /// `updated_at` the cursor carries, the Space sort key (a Space name the caller may
-/// see, or empty, so a cursor never names an unseen Space), and the joined file summary.
+/// see, or empty, so a cursor never names an unseen Space), the microsecond-precision
+/// `trashed_at` the Trash cursor carries (empty outside Trash), and the joined file summary.
 #[derive(sqlx::FromRow)]
 struct RawListRow {
     id: Uuid,
@@ -153,6 +158,7 @@ struct RawListRow {
     updated_at: String,
     updated_sort_key: String,
     space_sort_key: String,
+    trashed_sort_key: String,
     file_size_bytes: Option<i64>,
     file_content_type: Option<String>,
     file_has_thumbnail: Option<bool>,
@@ -163,6 +169,7 @@ struct ListRow {
     updated_sort_key: String,
     space_sort_key: String,
     file_summary: Option<FileSummaryView>,
+    trashed_sort_key: String,
 }
 
 fn list_row_of(row: RawListRow) -> ListRow {
@@ -203,6 +210,7 @@ fn list_row_of(row: RawListRow) -> ListRow {
         updated_sort_key: row.updated_sort_key,
         space_sort_key: row.space_sort_key,
         file_summary,
+        trashed_sort_key: row.trashed_sort_key,
     }
 }
 
@@ -265,13 +273,22 @@ pub(crate) async fn run_list(
         ));
     }
     let limit = query.limit.min(100);
+    // Trash always reads newest `trashed_at` first, whatever sort was asked for.
+    let sort = if view == View::Trash {
+        AssetSort {
+            key: AssetSortKey::TrashedAt,
+            descending: true,
+        }
+    } else {
+        query.sort
+    };
 
     let filters = canonical_filters(query);
-    let sort_name = query.sort.as_str();
+    let sort_name = sort.as_str();
     let (cursor_k1, cursor_k2, cursor_id): (Option<String>, Option<String>, Option<Uuid>) =
         match cursor {
             None => (None, None, None),
-            Some(raw) if query.sort.key == AssetSortKey::Kind => {
+            Some(raw) if sort.key == AssetSortKey::Kind => {
                 let decoded: AssetCursor<Vec<String>> = decode_asset(raw)?;
                 if decoded.s != sort_name || decoded.f != filters || decoded.k.len() != 2 {
                     return Err(invalid_cursor());
@@ -285,9 +302,11 @@ pub(crate) async fn run_list(
                 if decoded.s != sort_name || decoded.f != filters {
                     return Err(invalid_cursor());
                 }
-                // An updatedAt key is cast to timestamptz in SQL; a key that is not RFC 3339
-                // would fail that cast as a 500, so it is refused here as a bad cursor.
-                if query.sort.key == AssetSortKey::UpdatedAt && !is_rfc3339(&decoded.k) {
+                // An updatedAt or trashedAt key is cast to timestamptz in SQL; a key that is
+                // not RFC 3339 would fail that cast as a 500, so it is refused as a bad cursor.
+                if (sort.key == AssetSortKey::UpdatedAt || sort.key == AssetSortKey::TrashedAt)
+                    && !is_rfc3339(&decoded.k)
+                {
                     return Err(invalid_cursor());
                 }
                 (Some(decoded.k), None, Some(decoded.id))
@@ -296,6 +315,7 @@ pub(crate) async fn run_list(
 
     let access = AccessContext::load(conn, ctx).await?;
     let viewable: Vec<Uuid> = access.viewer_space_ids.iter().copied().collect();
+    let manageable: Vec<Uuid> = access.manager_space_ids.iter().copied().collect();
     let principal_types: Vec<&str> = access
         .principals
         .items
@@ -320,13 +340,21 @@ pub(crate) async fn run_list(
         View::Space => "a.space_id = $3".to_owned(),
         View::SharedWithMe => format!("a.owner_id <> $2 AND {GRANT_EXISTS}"),
         View::Starred => format!("(a.owner_id = $2 OR a.space_id = ANY($7) OR {GRANT_EXISTS})"),
+        // Only what the caller may restore: their own assets, plus any asset in a Space
+        // they manage (`$14`).
+        View::Trash => "a.owner_id = $2 OR a.space_id = ANY($14)".to_owned(),
     };
-    let (cmp, dir) = if query.sort.descending {
+    let trash_filter = if view == View::Trash {
+        "a.trashed_at IS NOT NULL"
+    } else {
+        "a.trashed_at IS NULL"
+    };
+    let (cmp, dir) = if sort.descending {
         ("<", "DESC")
     } else {
         (">", "ASC")
     };
-    let (keyset, order) = match query.sort.key {
+    let (keyset, order) = match sort.key {
         AssetSortKey::UpdatedAt => (
             format!(
                 "($10::text IS NULL OR (a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"
@@ -352,6 +380,12 @@ pub(crate) async fn run_list(
             format!("($10::text IS NULL OR ({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid))"),
             format!("{SPACE_KEY} {dir}, a.id {dir}"),
         ),
+        AssetSortKey::TrashedAt => (
+            format!(
+                "($10::text IS NULL OR (a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"
+            ),
+            format!("a.trashed_at {dir}, a.id {dir}"),
+        ),
     };
     let kind_names: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
     let q_pattern = query.q.as_deref().map(escape_like);
@@ -370,6 +404,8 @@ pub(crate) async fn run_list(
          to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
            AS updated_sort_key, \
          {SPACE_KEY} AS space_sort_key, \
+         coalesce(to_char(a.trashed_at AT TIME ZONE 'UTC', \
+           'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '') AS trashed_sort_key, \
          b.size AS file_size_bytes, b.content_type AS file_content_type, \
          CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
            AS file_has_thumbnail \
@@ -380,7 +416,7 @@ pub(crate) async fn run_list(
            ON fv.org_id = a.org_id AND fv.asset_id = a.id AND fv.id = a.current_file_version_id \
          LEFT JOIN blobs b ON b.org_id = fv.org_id AND b.id = fv.blob_id \
          {join} \
-         WHERE a.org_id = $1 AND a.trashed_at IS NULL AND ({view_where}) \
+         WHERE a.org_id = $1 AND {trash_filter} AND ({view_where}) \
            AND ($3::uuid IS NULL OR a.space_id = $3) \
            AND ($4::text IS NULL OR a.title ILIKE '%' || $4 || '%' ESCAPE '\\') \
            AND ($5::text[] = '{{}}'::text[] OR a.kind = ANY($5)) \
@@ -403,6 +439,7 @@ pub(crate) async fn run_list(
         .bind(&cursor_k2)
         .bind(cursor_id)
         .bind(limit + 1)
+        .bind(&manageable)
         .fetch_all(&mut *conn)
         .await?;
     let mut rows: Vec<ListRow> = rows.into_iter().map(list_row_of).collect();
@@ -411,7 +448,7 @@ pub(crate) async fn run_list(
     let next_cursor = if rows.len() > page_len {
         rows.truncate(page_len);
         let last = rows.last().ok_or_else(invalid_cursor)?;
-        Some(match query.sort.key {
+        Some(match sort.key {
             AssetSortKey::Kind => encode_asset(&AssetCursor {
                 v: CURSOR_VERSION,
                 s: sort_name.clone(),
@@ -445,6 +482,13 @@ pub(crate) async fn run_list(
                 s: sort_name.clone(),
                 f: filters.clone(),
                 k: last.space_sort_key.clone(),
+                id: last.row.id,
+            })?,
+            AssetSortKey::TrashedAt => encode_asset(&AssetCursor {
+                v: CURSOR_VERSION,
+                s: sort_name.clone(),
+                f: filters.clone(),
+                k: last.trashed_sort_key.clone(),
                 id: last.row.id,
             })?,
         })
