@@ -314,6 +314,8 @@ export interface AchillesContextValue {
   updateProject: (projectId: string, patch: UpdateProjectInput) => void;
   promoteChecklist: (taskId: string, stepId: string) => string | null;
   addTask: (input: {
+    environment?: string;
+    stepsToReproduce?: string;
     teamId?: string;
     parentId?: string;
     workType?: string;

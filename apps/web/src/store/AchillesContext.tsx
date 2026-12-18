@@ -1143,6 +1143,8 @@ export const AchillesProvider: React.FC<{
       const item: TaskItem = {
         id,
         teamId: input.teamId,
+        environment: input.environment,
+        stepsToReproduce: input.stepsToReproduce,
         workType: input.workType,
         publishDate: input.publishDate,
         acceptance: input.acceptance,

@@ -3,7 +3,7 @@ import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { WORKSPACE_TODAY_ISO } from '../../../lib/taskDates';
 import { useAchilles } from '../../../store/AchillesContext';
-import type { TaskItem, TaskPriority, TaskStatus } from '../../../types/achilles';
+import type { TaskPriority, TaskStatus } from '../../../types/achilles';
 import type { WorkSurface } from '../workSurface';
 import { inputClass, labelClass, textareaClass } from './formStyles';
 import type { CreateDraft, CustomWorkType } from './types';
@@ -71,35 +71,22 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
   defaults,
   onCreated,
 }) => {
-  const { currentUser, users, teams, tasks, addTask, updateTask, showToast } = useAchilles();
+  const { currentUser, users, teams, addTask, showToast } = useAchilles();
   const { state: prefs } = useWorkPrefs();
   const customTypes = prefs.customTypes;
   const defaultsRef = useRef(defaults ?? {});
   defaultsRef.current = defaults ?? {};
-  const pending = useRef<{ id: string; patch: Partial<TaskItem>; teamId?: string } | null>(null);
   const [draft, setDraft] = useState<CreateDraft>(() => blankDraft(surface, defaultsRef.current, currentUser.id, customTypes));
   const [error, setError] = useState('');
 
+  const wasOpen = useRef(open);
   useEffect(() => {
-    if (!open) return;
+    const opening = open && !wasOpen.current;
+    wasOpen.current = open;
+    if (!opening) return;
     setDraft(blankDraft(surface, defaultsRef.current, currentUser.id, customTypes));
     setError('');
-    // Reset only when the dialog opens; typing must not be reset by a parent rerender.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-
-  // The store action closures read the task list from the render before addTask commits. Apply
-  // fields addTask does not accept (and team ownership) once the new row is in the store.
-  useEffect(() => {
-    const row = pending.current;
-    if (!row || !tasks.some((task) => task.id === row.id)) return;
-    pending.current = null;
-    if (Object.keys(row.patch).length) updateTask(row.id, row.patch);
-    if (row.teamId) {
-      const teamError = surface.teams.assign(row.id, row.teamId);
-      if (teamError) showToast('Team not assigned', teamError, 'info');
-    }
-  }, [tasks, updateTask, surface.teams, showToast]);
+  }, [open, surface, currentUser.id, customTypes]);
 
   const info = typeInfo(draft.typeName, customTypes);
   const kindShape = { issueType: info.issueType, workType: info.workType };
@@ -167,6 +154,9 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
     const id = addTask({
       title,
       issueType: info.issueType,
+      teamId: draft.teamId && draft.teamId !== '__none__' ? draft.teamId : undefined,
+      environment: isBug(kindShape) ? draft.environment.trim() : undefined,
+      stepsToReproduce: isBug(kindShape) ? draft.stepsToReproduce.trim() || undefined : undefined,
       workType: info.workType,
       projectId: draft.projectId || undefined,
       parentId: draft.parentId || undefined,
@@ -191,13 +181,6 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
       setError('Could not create work. Check the project and parent.');
       return;
     }
-    const extra: Partial<TaskItem> = {};
-    if (isBug(kindShape)) {
-      extra.environment = draft.environment.trim();
-      if (draft.stepsToReproduce.trim()) extra.stepsToReproduce = draft.stepsToReproduce.trim();
-    }
-    const teamId = draft.teamId && draft.teamId !== '__none__' ? draft.teamId : undefined;
-    if (Object.keys(extra).length || teamId) pending.current = { id, patch: extra, teamId };
     onOpenChange(false);
     onCreated?.(id);
     surface.open({ kind: 'item', id });
