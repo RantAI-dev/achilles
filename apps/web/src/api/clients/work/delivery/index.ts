@@ -26,18 +26,11 @@ export type ProjectBudget = Schema['ProjectBudget'];
 export type UpsertBudget = Schema['UpsertBudget'];
 export type RecordBudgetPayment = Schema['RecordBudgetPayment'];
 export type FinanceAccessLevel = 'read' | 'manage';
-export interface ProjectFinanceAccess {
-  projectId: string;
-  userId: string;
-  access: FinanceAccessLevel;
-}
-export interface ProjectFinanceAccessPage {
+export type ProjectFinanceAccess = Schema['ProjectFinanceAccess'] & { access: FinanceAccessLevel };
+export type ProjectFinanceAccessPage = Omit<Schema['Page_ProjectFinanceAccess'], 'data'> & {
   data: ProjectFinanceAccess[];
-  nextCursor: string | null;
-}
-export interface UpsertFinanceAccess {
-  access: FinanceAccessLevel;
-}
+};
+export type UpsertFinanceAccess = Schema['UpsertFinanceAccess'] & { access: FinanceAccessLevel };
 export type ProjectRisk = Schema['ProjectRisk'];
 export type NewRisk = Schema['NewRisk'];
 export type PatchRisk = Schema['PatchRisk'];
