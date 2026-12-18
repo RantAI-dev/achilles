@@ -1,4 +1,4 @@
-//! Where each item sits (W4-3), generic over asset kinds. A place is read
+//! Where each item sits, generic over asset kinds. A place is read
 //! from every neighbour an item names; if the neighbours disagree the update is refused,
 //! because yrs and Yjs would seat the item differently. Stored places never go stale on
 //! their own: with garbage collection on, the children of a deleted type become GC blocks,
