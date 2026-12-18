@@ -203,7 +203,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const bulkCandidates = filtered.filter((task) => !isTaskArchived(task, surface.projects) && canEdit(task));
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 md:px-6 md:pt-4">
       <header className="flex flex-wrap items-center gap-2">
         <span className="cal-tone-blue inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--ce-bg)] text-[var(--ce-text)]">
           <Layers className="h-4 w-4" />
@@ -244,7 +244,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <label className="relative min-w-[180px] flex-1 sm:max-w-xs">
+        <label className="relative min-w-[136px] flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
           <input
             type="search"
@@ -390,7 +390,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
           </div>
         </div>
       ) : (
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-4">
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-24 md:pb-4">
           {groups.map((workGroup) => (
             <section key={workGroup.key || 'all'} aria-label={workGroup.label || 'All work'} className="space-y-2">
               {workGroup.label && (

@@ -250,6 +250,8 @@ describe('Work item inspector, routes and phone', () => {
     await ready();
     const task = SEED_TASKS.find((row) => row.id === visibleTaskId)!;
     const row = await screen.findByRole('button', { name: task.title });
+    expect(row.closest('ul[aria-label="Work items"]')).toBeTruthy();
+    expect(document.querySelector('table[aria-label="Work items"]')).toBeNull();
     fireEvent.click(row);
     const page = await waitFor(() => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label$="details"]');

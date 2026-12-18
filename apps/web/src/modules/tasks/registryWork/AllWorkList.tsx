@@ -1,3 +1,4 @@
+import { useIsPhone } from '../../../lib/phone';
 import React from 'react';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
@@ -33,7 +34,7 @@ const Cell: React.FC<{ children: React.ReactNode; className?: string }> = ({ chi
   <td className={cn('px-2.5 py-2.5 text-[13px] align-middle', className)}>{children}</td>
 );
 
-export const AllWorkList: React.FC<AllWorkListProps> = ({
+const DesktopWorkList: React.FC<AllWorkListProps> = ({
   items,
   allItems,
   projects,
@@ -175,3 +176,44 @@ export const AllWorkList: React.FC<AllWorkListProps> = ({
     </table>
   </div>
 );
+
+export function AllWorkList(props: AllWorkListProps) {
+  const phone = useIsPhone();
+  if (!phone) return <DesktopWorkList {...props} />;
+  const { items, projects, allItems, selectedIds, onToggleSelect, onOpen, customTypes } = props;
+  return (
+    <ul aria-label={props.caption ?? 'Work items'} className="divide-y divide-border border-y border-border">
+      {items.map(task => {
+        const project = projectOf(task, projects);
+        const readiness = readinessOf(task, allItems);
+        const done = task.completed || task.status === 'done';
+        const due = task.dueDate && formatTaskDueDate(task.dueDate, task);
+        return (
+          <li key={task.id} className="flex min-w-0 items-start gap-2 py-1">
+            <Checkbox
+              className="mt-3"
+              checked={selectedIds.has(task.id)}
+              onCheckedChange={checked => onToggleSelect(task.id, checked)}
+              aria-label={`Select ${task.key ?? task.title}`}
+            />
+            <button type="button" aria-label={task.title} onClick={() => onOpen(task.id)}
+              className="flex min-w-0 flex-1 flex-col gap-1.5 rounded py-2 text-left focus-visible:ring-2 focus-visible:ring-ring">
+              <span className={cn('text-sm font-medium [overflow-wrap:anywhere]', done && 'text-fg-3 line-through')}>
+                {task.title}
+              </span>
+              <span className="flex max-w-full items-center gap-2 text-xs text-fg-3">
+                <span className="shrink-0">{task.key}</span>
+                <span className="truncate">{project?.name ?? 'No project'}</span>
+                {due && <span className={cn('shrink-0', isTaskOverdue(task.dueDate, task.completed, task.status) && 'text-destructive')}>{due}</span>}
+              </span>
+              <span className="flex flex-wrap items-center gap-2 text-xs text-fg-2">
+                <WorkStatusBadge item={task} customTypes={customTypes} />
+                {readiness !== 'Ready' && readiness !== 'Done' && readiness}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
