@@ -230,7 +230,8 @@ describe('PdfPreview routing and load', () => {
     const { container } = mountPdf(recordingMint(dispositions));
     expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
     const canvas = container.querySelector('canvas');
-    expect(canvas?.getAttribute('aria-label')).toBe('slides.pdf');
+    expect(canvas?.getAttribute('role')).toBe('img');
+    expect(canvas?.getAttribute('aria-label')).toBe('slides.pdf, page 1 of 2');
     expect(canvas !== null && canvas.width > 0).toBe(true);
     expect(dispositions).toEqual(['attachment']);
     expect(state.getDocumentCalls).toHaveLength(1);
@@ -256,6 +257,7 @@ describe('PdfPreview routing and load', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(document.querySelector('canvas')?.getAttribute('aria-label')).toBe('slides.pdf, page 2 of 2');
     expect(state.getPageCalls).toContain(2);
     expect(firstTask.cancelCalls).toBeGreaterThanOrEqual(1);
 
