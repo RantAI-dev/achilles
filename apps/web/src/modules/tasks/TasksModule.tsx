@@ -9,7 +9,7 @@ const WorkDisabled: React.FC = () => (
       <Lock className="h-4 w-4" />
     </span>
     <h1 className="text-base font-semibold text-foreground">Work</h1>
-    <p role="status" className="max-w-sm text-sm text-fg-2">
+    <p className="max-w-sm text-sm text-fg-2">
       Work isn’t available in this workspace. Nothing was loaded from the server.
     </p>
   </div>

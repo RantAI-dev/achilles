@@ -1,3 +1,4 @@
+import { ServerSidebar } from './serverWork/ServerSidebar';
 import { openPeopleTeamsDirectory } from './workTeams/ui/WorkTeamBits';
 import React, { useMemo } from 'react';
 import NumberFlow from '@number-flow/react';
@@ -16,6 +17,7 @@ import {
   Sun,
   Users,
 } from 'lucide-react';
+import { Select } from '../../components/ui/select';
 import { useAccess } from '../../api/AccessProvider';
 import { cn } from '../../lib/cn';
 import { getTaskDateBucket } from '../../lib/taskDates';
@@ -44,7 +46,12 @@ const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 
 /** Work's single, quiet menu: My work, All Work / Portfolio, the active focus, and My teams. */
 export const TasksSidebarSection: React.FC = () => {
+  return useAccess().route('tasks') === 'api' ? <ServerSidebar /> : <LocalSidebar />;
+};
+
+const LocalSidebar: React.FC = () => {
   const app = useAchilles();
+  const [teamFilter, setTeamFilter] = React.useState('all');
   const access = useAccess();
   const { canAccess } = access;
   const nav = useWorkNavigation();
@@ -210,9 +217,17 @@ export const TasksSidebarSection: React.FC = () => {
 
         {(surface.teams.myTeams.length > 0 || canAccess('contacts')) && (
           <section aria-label="My teams">
-            <Heading>My teams</Heading>
+            <div className="flex items-center justify-between">
+              <Heading>My teams</Heading>
+              <Select variant="property" aria-label="Filter my teams" value={teamFilter}
+                onValueChange={setTeamFilter} className="h-6 text-xs text-fg-3"
+                options={[{ value: 'all', label: 'All' }, { value: 'pinned', label: 'Pinned' }]} />
+            </div>
+            {teamFilter === 'pinned' && !surface.teams.myTeams.some(t => surface.teams.pinnedIds.includes(t.id)) && (
+              <p className="px-2 py-1 text-xs text-fg-3">No pinned teams</p>
+            )}
             <div className="mb-5 space-y-0.5">
-              {surface.teams.myTeams.map((team) => {
+              {surface.teams.myTeams.filter(t => teamFilter === 'all' || surface.teams.pinnedIds.includes(t.id)).map((team) => {
                 const active = surface.teams.page?.kind === 'team' && surface.teams.page.teamId === team.id;
                 const pinned = surface.teams.pinnedIds.includes(team.id);
                 return (

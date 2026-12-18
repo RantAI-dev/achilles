@@ -17,6 +17,7 @@ import { canViewProject } from '../../lib/permissions';
 import type { ModuleId } from '../../types/achilles';
 import type { WorkDestination } from '../../modules/tasks/workSurface';
 import { NewProjectDialog } from '../../modules/tasks/deliveryWork/ui/NewProjectDialog';
+import { useServerPicker } from '../../modules/tasks/serverWork/useServerPicker';
 import { useWorkNavigation } from '../../modules/tasks/workShell/workNavStore';
 import { useWorkSurface } from '../../modules/tasks/workShell/useWorkSurface';
 import { useWorkTeams } from '../../modules/tasks/workTeams/useWorkTeams';
@@ -54,7 +55,9 @@ export const ProjectScopeMenu: React.FC = () => {
   const { activeModule, currentUser, teams: orgTeams, projects, setActiveProjectScope } = app;
   const workDemo = access.canAccess('tasks') && access.route('tasks') === 'demo';
   const accessTeams = useWorkTeams();
-  const nav = useWorkNavigation();
+  const localNav = useWorkNavigation();
+  const server = useServerPicker();
+  const nav = server.enabled ? server.nav : localNav;
   const surface = useWorkSurface(nav.open);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -72,7 +75,7 @@ export const ProjectScopeMenu: React.FC = () => {
       ),
     [projects, currentUser, orgTeams],
   );
-  const productRows = useMemo<PickerRow[]>(
+  const localProducts = useMemo<PickerRow[]>(
     () =>
       accessTeams.contexts
         .filter((context) => context.key.startsWith('product:'))
@@ -85,7 +88,7 @@ export const ProjectScopeMenu: React.FC = () => {
         .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
     [accessTeams.contexts],
   );
-  const projectRows = useMemo<PickerRow[]>(
+  const localProjects = useMemo<PickerRow[]>(
     () =>
       viewableProjects
         .map((project) => ({
@@ -100,6 +103,8 @@ export const ProjectScopeMenu: React.FC = () => {
     [viewableProjects],
   );
 
+  const productRows = server.enabled ? server.products : localProducts;
+  const projectRows = server.enabled ? server.projects : localProjects;
   const duplicateNames = useMemo(() => {
     const counts = new Map<string, number>();
     for (const row of [...productRows, ...projectRows]) {
@@ -115,11 +120,11 @@ export const ProjectScopeMenu: React.FC = () => {
     viewableProjects.some((project) => project.id === app.activeProjectScope)
       ? `project:${app.activeProjectScope}`
       : null;
-  const focus = accessTeams.focus ?? fallbackFocus;
+  const focus = server.enabled ? server.nav.focusKey : accessTeams.focus ?? fallbackFocus;
   const focusRow = focus
     ? [...productRows, ...projectRows].find((row) => `${row.kind}:${row.id}` === focus)
     : undefined;
-  const focusLabel = focusRow?.name ?? (focus ?? 'All products & projects');
+  const focusLabel = focusRow?.name ?? (focus ? 'Current focus' : 'All products & projects');
 
   const filteredProducts = productRows.filter((row) =>
     `${row.name} ${row.id}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -129,7 +134,9 @@ export const ProjectScopeMenu: React.FC = () => {
   );
 
   const applyFocus = (key: string | null) => {
-    if (accessTeams.enabled) {
+    if (server.enabled) {
+      server.nav.setFocus(key as `product:${string}` | `project:${string}` | null);
+    } else if (accessTeams.enabled) {
       accessTeams.setFocus(key as `product:${string}` | `project:${string}` | null);
     } else {
       setActiveProjectScope(key?.startsWith('project:') ? key.slice('project:'.length) : null);
@@ -313,6 +320,9 @@ export const ProjectScopeMenu: React.FC = () => {
             </button>
 
             <div className="max-h-[min(56vh,420px)] overflow-y-auto">
+              {server.enabled && server.loading && <p className="p-2 text-xs text-fg-3">Loading products and projects…</p>}
+              {server.enabled && server.failed && <button type="button" className="p-2 text-xs text-brand-text"
+                onClick={server.retry}>Couldn’t load all options. Try again</button>}
               <PickerGroup
                 label="Products"
                 count={filteredProducts.length}

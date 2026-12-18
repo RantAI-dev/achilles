@@ -13,6 +13,7 @@ export type WorkView =
   | { kind: 'legacy'; scope: 'triage' | 'reported' };
 
 export interface WorkNavState {
+  teamPage?: TeamPage;
   view: WorkView;
   itemId: string | null;
 }

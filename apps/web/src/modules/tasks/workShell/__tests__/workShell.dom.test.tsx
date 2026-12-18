@@ -219,7 +219,7 @@ describe('Work item inspector, routes and phone', () => {
     expect(window.location.search).toContain('view=all');
   }, 20000);
 
-  it('opens a team into the slot fallback with the real TeamIntake and returns to Work', async () => {
+  it('opens the team Intake tab with the shared queue and returns to Work', async () => {
     mount('/tasks?view=all');
     await ready();
     const teamSection = await screen.findByRole('region', { name: 'My teams' });
@@ -227,8 +227,9 @@ describe('Work item inspector, routes and phone', () => {
       .getAllByRole('button')
       .find((button) => button.textContent !== 'Browse all teams')!;
     fireEvent.click(teamButton);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Intake' }));
     expect(await screen.findByRole('heading', { name: /Team inbox/ })).toBeTruthy();
-    expect(document.querySelectorAll('section[aria-label$="intake"]').length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('section[aria-label$="team inbox"]').length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: 'Back to Work' }));
     expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
   }, 20000);
