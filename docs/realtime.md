@@ -112,8 +112,8 @@ Close codes:
 | Code | Why | Client rule |
 |---|---|---|
 | 4400 | A malformed or out-of-order frame, or an update the document rules refuse. | Discard the local document and reload it from `GET .../state`. |
-| 4401 | A missing, expired, used, or wrongly scoped ticket, or no valid auth or HELLO in time. | Get a new ticket and reconnect. |
-| 4403 | You may not write (a viewer's or commenter's UPDATE), or the asset has no handler. | Reconnect read-only, or stop. |
+| 4401 | A missing or malformed auth frame; a missing, expired, used, or wrongly scoped ticket; or a revoked session. | Get a new ticket and reconnect. |
+| 4403 | You lost view access, you may not write (a viewer's or commenter's UPDATE), or the asset has no handler. | Reconnect read-only if you can still view it, or stop. |
 | 4408 | Auth or HELLO did not arrive in time, or the socket went idle. | Reconnect. |
 | 4409 | The generation is not the document's, or the SYNC did not fit. `ERROR` says `conflict`, or `state_refetch` when the SYNC itself did not fit. | Fetch the state again. If its generation is the one you sent, merge it into your document, rejoin, and send your missing diff first after SYNC. If it is another generation, discard your local document, reload from the fetched state, and rejoin with the new generation. |
 | 4429 | Too many sockets or frames, or too many refused frames on this asset. | Back off, then reconnect. |
