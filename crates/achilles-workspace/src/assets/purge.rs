@@ -19,6 +19,7 @@ use crate::assets::trash::asset_blob_refs;
 use crate::assets::view::AccessContext;
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
+use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode, is_rfc3339};
 use crate::storage::{apply_ref_delta, lock_org_storage, retry_retryable};
 
 /// Why a trashed asset is being purged permanently.
@@ -58,7 +59,7 @@ pub enum PurgeOutcome {
 }
 
 /// What one Empty Trash call did.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EmptyTrashOutcome {
     pub purged_count: usize,
     pub skipped_held_count: usize,
@@ -67,6 +68,9 @@ pub struct EmptyTrashOutcome {
     pub skipped_refused_count: usize,
     pub failed_count: usize,
     pub has_more: bool,
+    /// The opaque position after the last row this call examined, for continuing with
+    /// `cursor` on the next call; `None` when the walk reached the end.
+    pub next_cursor: Option<String>,
 }
 
 /// Candidates one Empty Trash page reads at a time: the page is the memory bound, so a
@@ -339,22 +343,40 @@ impl WorkspaceService {
     /// a walk that reached the end reports false, whatever held or refused rows it left. A
     /// read that fails after at least one asset was purged stops the walk there: the purges
     /// stand, the failure is logged, `has_more` reports true, and the partial outcome is
-    /// still audited and returned; a read failure before any purge propagates.
+    /// still audited and returned; a read failure before any purge propagates. `cursor`
+    /// continues after the rows an earlier call already examined: the walk stops at the
+    /// scan bound or the attempt limit with `next_cursor` set, so a purgeable asset behind
+    /// more held rows than one call may scan is reached by the next call, never rescanned
+    /// from the top forever.
     #[tracing::instrument(
         name = "workspace.trash_empty",
-        skip(self, caller),
+        skip(self, caller, cursor),
         fields(limit = %limit)
     )]
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
         limit: usize,
+        cursor: Option<&str>,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
         let manageable = self.manageable_space_ids(caller).await?;
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
         let mut scanned = 0_usize;
-        let mut cursor: Option<(String, Uuid)> = None;
+        let mut cursor: Option<(String, Uuid)> = match cursor {
+            Some(raw) => {
+                let decoded: PageCursor<String> = decode(raw)?;
+                if !is_rfc3339(&decoded.k) {
+                    return Err(WorkspaceError::field(
+                        "/cursor",
+                        "invalid",
+                        "Cursor is invalid.",
+                    ));
+                }
+                Some((decoded.k, decoded.id))
+            }
+            None => None,
+        };
         let mut exhausted = false;
         let mut read_failed = false;
         'walk: loop {
@@ -449,6 +471,16 @@ impl WorkspaceService {
                 }
                 Err(err) => return Err(err),
             }
+        }
+        if outcome.has_more {
+            outcome.next_cursor = match &cursor {
+                Some((at, id)) => Some(encode(&PageCursor {
+                    v: CURSOR_VERSION,
+                    k: at.clone(),
+                    id: *id,
+                })?),
+                None => None,
+            };
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller

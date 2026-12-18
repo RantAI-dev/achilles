@@ -3090,6 +3090,7 @@ export interface components {
             /** Format: int64 */
             failedCount: number;
             hasMore: boolean;
+            nextCursor?: string | null;
             /** Format: int64 */
             purgedCount: number;
             /** Format: int64 */
@@ -15684,7 +15685,10 @@ export interface operations {
     };
     empty_trash: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Opaque cursor from a previous Empty Trash response, to continue after the rows it already examined */
+                cursor?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -15698,6 +15702,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmptyTrashResponse"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description No live session */

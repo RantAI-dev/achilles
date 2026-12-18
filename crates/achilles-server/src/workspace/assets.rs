@@ -651,6 +651,7 @@ pub(crate) struct EmptyTrashResponse {
     pub skipped_refused_count: u64,
     pub failed_count: u64,
     pub has_more: bool,
+    pub next_cursor: Option<String>,
 }
 
 /// Permanently deletes one trashed asset the caller may purge.
@@ -691,17 +692,27 @@ pub(crate) async fn purge_asset(
 #[utoipa::path(
     post,
     path = "/v1/workspace/trash/empty",
+    params(
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous Empty Trash response, to continue after the rows it already examined"),
+    ),
     responses(
         (status = 200, description = "Trash emptied", body = EmptyTrashResponse),
+        (status = 400, description = "Invalid cursor", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn empty_trash(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
+    uri: Uri,
 ) -> Response {
     let caller = workspace_caller(&caller);
-    match state.workspace_service().empty_trash(&caller, 500).await {
+    let cursor = query_value(&uri, "cursor");
+    match state
+        .workspace_service()
+        .empty_trash(&caller, 500, cursor.as_deref())
+        .await
+    {
         Ok(outcome) => (
             StatusCode::OK,
             Json(EmptyTrashResponse {
@@ -711,6 +722,7 @@ pub(crate) async fn empty_trash(
                     .unwrap_or(u64::MAX),
                 failed_count: u64::try_from(outcome.failed_count).unwrap_or(u64::MAX),
                 has_more: outcome.has_more,
+                next_cursor: outcome.next_cursor,
             }),
         )
             .into_response(),
