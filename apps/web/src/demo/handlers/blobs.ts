@@ -21,7 +21,7 @@ import { randomUuid } from '../../lib/randomUuid';
 import { requireSubtle } from '../../lib/subtleCrypto';
 
 const MAX_FILENAME_CHARS = 255;
-const MAX_SIZE_BYTES = 26_214_400;
+export const MAX_SIZE_BYTES = 26_214_400;
 const UPLOAD_TTL_MS = 900 * 1000;
 const DOWNLOAD_TTL_MS = 300 * 1000;
 
@@ -114,7 +114,7 @@ function parseByteRange(header: string, total: number): ByteRange | 'unsatisfiab
   return { start, end };
 }
 
-async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
+export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   // Rejects bare on purpose: the browser client hashes before create and fails with the same
@@ -162,40 +162,39 @@ export function issueDemoBlobDownload(
   );
 }
 
-export async function handleCreateBlob(ctx: RequestContext): Promise<Response> {
-  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
-  if (!auth.ok) return auth.response;
-  const { caller } = auth;
+export interface NewBlobFields {
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  sha256: string;
+}
 
-  const parsed = await parseChatJsonBody(ctx.init, ctx.requestId, MAX_BODY_BYTES);
-  if (!parsed.ok) return parsed.response;
-  if (!isPlainObject(parsed.value)) {
-    return errorResponse('invalid_request', ctx.requestId);
-  }
-
-  const shapeErrors = collectUnknownFields(parsed.value, CREATE_BLOB_KEYS);
-  if (!('filename' in parsed.value) || typeof parsed.value.filename !== 'string') {
+/** Unknown-field and type errors of a create-blob body; `allowedKeys` widens the plain blob keys. */
+export function createBlobShapeErrors(value: Record<string, unknown>, allowedKeys: Set<string>): FieldError[] {
+  const shapeErrors = collectUnknownFields(value, allowedKeys);
+  if (!('filename' in value) || typeof value.filename !== 'string') {
     shapeErrors.push(fieldError('/filename', 'invalid_type', 'filename must be a string.'));
   }
-  if (!('contentType' in parsed.value) || typeof parsed.value.contentType !== 'string') {
+  if (!('contentType' in value) || typeof value.contentType !== 'string') {
     shapeErrors.push(fieldError('/contentType', 'invalid_type', 'contentType must be a string.'));
   }
   if (
-    !('sizeBytes' in parsed.value) ||
-    typeof parsed.value.sizeBytes !== 'number' ||
-    !Number.isSafeInteger(parsed.value.sizeBytes)
+    !('sizeBytes' in value) ||
+    typeof value.sizeBytes !== 'number' ||
+    !Number.isSafeInteger(value.sizeBytes)
   ) {
     shapeErrors.push(fieldError('/sizeBytes', 'invalid_type', 'sizeBytes must be an integer.'));
   }
-  if (!('sha256' in parsed.value) || typeof parsed.value.sha256 !== 'string') {
+  if (!('sha256' in value) || typeof value.sha256 !== 'string') {
     shapeErrors.push(fieldError('/sha256', 'invalid_type', 'sha256 must be a string.'));
   }
-  if (shapeErrors.length > 0) {
-    return errorResponse('invalid_request', ctx.requestId, { errors: shapeErrors });
-  }
+  return shapeErrors;
+}
 
+/** Field validation of a create-blob body whose shape already passed. */
+export function createBlobFieldErrors(value: Record<string, unknown>): FieldError[] {
   const errors: FieldError[] = [];
-  const filename = trimWhitespace(parsed.value.filename as string);
+  const filename = trimWhitespace(value.filename as string);
   if (filename.length === 0) {
     errors.push(fieldError('/filename', 'required', 'Must not be empty.'));
   } else if (charLength(filename) > MAX_FILENAME_CHARS) {
@@ -204,32 +203,51 @@ export async function handleCreateBlob(ctx: RequestContext): Promise<Response> {
     errors.push(fieldError('/filename', 'invalid_format', 'Must not contain slashes or control characters.'));
   }
 
-  const contentType = (parsed.value.contentType as string).toLowerCase();
+  const contentType = (value.contentType as string).toLowerCase();
   if (!isValidContentType(contentType)) {
     errors.push(fieldError('/contentType', 'invalid_format', 'Must be a valid media type such as application/pdf.'));
   }
 
-  const sizeBytes = parsed.value.sizeBytes as number;
+  const sizeBytes = value.sizeBytes as number;
   if (sizeBytes < 1) {
     errors.push(fieldError('/sizeBytes', 'out_of_range', 'Must be at least 1 byte.'));
   }
 
-  const rawSha = parsed.value.sha256 as string;
+  const rawSha = value.sha256 as string;
   if (!SHA256_RE.test(rawSha)) {
     errors.push(fieldError('/sha256', 'invalid_format', 'Must be 64 hexadecimal characters.'));
   }
 
-  if (errors.length > 0) {
-    return errorResponse('invalid_request', ctx.requestId, { errors });
-  }
+  return errors;
+}
 
-  if (sizeBytes > MAX_SIZE_BYTES) {
-    return errorResponse('payload_too_large', ctx.requestId, {
-      message: 'The file exceeds the maximum allowed size in bytes.',
-    });
-  }
+/** The normalized fields of a validated create-blob body. */
+export function newBlobFields(value: Record<string, unknown>): NewBlobFields {
+  return {
+    filename: trimWhitespace(value.filename as string),
+    contentType: (value.contentType as string).toLowerCase(),
+    sizeBytes: value.sizeBytes as number,
+    sha256: (value.sha256 as string).toLowerCase(),
+  };
+}
 
-  const sha256 = rawSha.toLowerCase();
+export interface StoredPendingBlob {
+  blob: BlobRecord;
+  upload: {
+    method: string;
+    url: string;
+    headers: { name: string; value: string }[];
+    expiresAt: string;
+  };
+}
+
+/** Stores one pending blob with its upload token and target, as `POST /v1/blobs` answers. */
+export function storePendingBlob(
+  ctx: RequestContext,
+  caller: { orgId: string; userId: string },
+  fields: NewBlobFields
+): StoredPendingBlob {
+  const { filename, contentType, sizeBytes, sha256 } = fields;
   const id = randomUuid();
   const nowMs = Date.now();
   const createdAt = new Date(nowMs).toISOString();
@@ -260,23 +278,52 @@ export async function handleCreateBlob(ctx: RequestContext): Promise<Response> {
   ctx.store.chat.uploadTokens.set(token, { token, blobId: id, expiresAtMs });
   ctx.store.audit(caller.orgId, 'blob.created', 'blob', id);
 
-  const disposition = contentDisposition(filename);
-  const checksumB64 = sha256HexToBase64(sha256);
-
-  return jsonResponse(
-    {
-      blob: toBlobResource(blob),
-      upload: {
-        method: 'PUT',
-        url: `https://blobs.demo.invalid/demo-uploads/${id}?token=${token}`,
-        headers: [
-          { name: 'Content-Type', value: contentType },
-          { name: 'Content-Disposition', value: disposition },
-          { name: 'x-amz-checksum-sha256', value: checksumB64 },
-        ],
-        expiresAt,
-      },
+  return {
+    blob,
+    upload: {
+      method: 'PUT',
+      url: `https://blobs.demo.invalid/demo-uploads/${id}?token=${token}`,
+      headers: [
+        { name: 'Content-Type', value: contentType },
+        { name: 'Content-Disposition', value: contentDisposition(filename) },
+        { name: 'x-amz-checksum-sha256', value: sha256HexToBase64(sha256) },
+      ],
+      expiresAt,
     },
+  };
+}
+
+export async function handleCreateBlob(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const { caller } = auth;
+
+  const parsed = await parseChatJsonBody(ctx.init, ctx.requestId, MAX_BODY_BYTES);
+  if (!parsed.ok) return parsed.response;
+  if (!isPlainObject(parsed.value)) {
+    return errorResponse('invalid_request', ctx.requestId);
+  }
+
+  const shapeErrors = createBlobShapeErrors(parsed.value, CREATE_BLOB_KEYS);
+  if (shapeErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: shapeErrors });
+  }
+
+  const errors = createBlobFieldErrors(parsed.value);
+  if (errors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+
+  const fields = newBlobFields(parsed.value);
+  if (fields.sizeBytes > MAX_SIZE_BYTES) {
+    return errorResponse('payload_too_large', ctx.requestId, {
+      message: 'The file exceeds the maximum allowed size in bytes.',
+    });
+  }
+
+  const { blob, upload } = storePendingBlob(ctx, caller, fields);
+  return jsonResponse(
+    { blob: toBlobResource(blob), upload },
     201,
     ctx.requestId,
     { 'Cache-Control': 'no-store' }
@@ -327,6 +374,8 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
   }
 
   ctx.store.chat.blobs.delete(id);
+  // A cancelled Workspace upload gives its quota reservation back with the blob.
+  ctx.store.workspaceFiles.reservations.delete(id);
   for (const [token, rec] of ctx.store.chat.uploadTokens) {
     if (rec.blobId === id) ctx.store.chat.uploadTokens.delete(token);
   }

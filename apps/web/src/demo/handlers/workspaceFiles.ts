@@ -1,0 +1,372 @@
+import type { BlobRecord } from '../chatStore';
+import {
+  charLength,
+  collectUnknownFields,
+  errorResponse,
+  type FieldError,
+  fieldError,
+  generateToken,
+  hasControlChars,
+  jsonResponse,
+  parseRawQuery,
+  parseUuid,
+  trimWhitespace,
+} from '../http';
+import { detectMediaType } from '../../lib/mediaSniff';
+import { randomUuid } from '../../lib/randomUuid';
+import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
+import { readWorkspaceBody } from '../workspaceBody';
+import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import {
+  computeSha256Hex,
+  createBlobFieldErrors,
+  createBlobShapeErrors,
+  MAX_SIZE_BYTES,
+  newBlobFields,
+  storePendingBlob,
+  toBlobResource,
+} from './blobs';
+import { newAsset } from './workspaceAssets';
+import { viewedSpace } from './workspaceSpaces';
+import { withinThumbnailCap } from './workspaceImageDims';
+
+const WORKSPACE_CREATE_KEYS = new Set(['filename', 'contentType', 'sizeBytes', 'sha256', 'spaceId', 'assetId']);
+const ATTACH_KEYS = new Set(['blobId', 'spaceId', 'title']);
+const THUMBNAIL_MAX_BYTES = 262_144;
+const DOWNLOAD_TTL_MS = 300 * 1000;
+const UPLOAD_TTL_MS = 900 * 1000;
+
+function invalid(requestId: string, errors: FieldError[]): Response {
+  return errorResponse('invalid_request', requestId, { errors });
+}
+
+function storageLimit(requestId: string): Response {
+  return errorResponse('workspace_storage_limit_reached', requestId);
+}
+
+/** A Drive title is 1 to 255 characters after trimming, with no control characters. */
+function validTitle(raw: string): string | null {
+  const title = trimWhitespace(raw);
+  return charLength(title) >= 1 && charLength(title) <= 255 && !hasControlChars(title) ? title : null;
+}
+
+/** The type sniffed from a blob's bytes, with the GIF magic `detectMediaType` does not name. */
+function detectedTypeOf(blob: BlobRecord): string | null {
+  if (blob.detectedType) return blob.detectedType;
+  const bytes = blob.finalBytes ?? blob.stagedBytes;
+  if (!bytes) return null;
+  const sniffed = detectMediaType(bytes);
+  if (sniffed) return sniffed;
+  const gif =
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61;
+  return gif ? 'image/gif' : null;
+}
+
+function parseTargetId(
+  raw: unknown,
+  field: string,
+  requestId: string
+): { ok: true; id: string | null } | { ok: false; response: Response } {
+  if (raw === undefined || raw === null) return { ok: true, id: null };
+  if (typeof raw !== 'string' || parseUuid(raw) === null) {
+    return {
+      ok: false,
+      response: invalid(requestId, [fieldError(field, 'invalid', 'Use a valid UUID.')]),
+    };
+  }
+  return { ok: true, id: raw };
+}
+
+// crates/achilles-server/src/workspace/files.rs create_workspace_upload, and
+// crates/achilles-workspace/src/files/upload_target.rs:21-69 check_upload_target.
+export async function handleCreateWorkspaceUpload(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
+
+  const shapeErrors = createBlobShapeErrors(obj, WORKSPACE_CREATE_KEYS);
+  if (shapeErrors.length > 0) return invalid(ctx.requestId, shapeErrors);
+
+  const hasSpace = obj.spaceId !== undefined && obj.spaceId !== null;
+  const hasAsset = obj.assetId !== undefined && obj.assetId !== null;
+  if (hasSpace && hasAsset) {
+    return invalid(ctx.requestId, [
+      fieldError('/assetId', 'invalid', 'spaceId and assetId cannot be used together.'),
+    ]);
+  }
+  const spaceParsed = parseTargetId(obj.spaceId, '/spaceId', ctx.requestId);
+  if (!spaceParsed.ok) return spaceParsed.response;
+  const assetParsed = parseTargetId(obj.assetId, '/assetId', ctx.requestId);
+  if (!assetParsed.ok) return assetParsed.response;
+
+  if (assetParsed.id !== null) {
+    const asset = viewedAsset(ctx.store, caller, assetParsed.id);
+    if (!asset) return errorResponse('not_found', ctx.requestId);
+    const role = assetAccess(ctx.store, asset, caller).role;
+    if (role !== 'owner' && role !== 'editor') return errorResponse('permission_denied', ctx.requestId);
+    if (asset.kind !== 'doc' && asset.kind !== 'slide') return errorResponse('conflict', ctx.requestId);
+    if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
+  } else if (spaceParsed.id !== null) {
+    const seen = viewedSpace(ctx, caller, spaceParsed.id);
+    if (!seen) return errorResponse('not_found', ctx.requestId);
+    if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
+  } else if (caller.role === 'guest') {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const fieldErrors = createBlobFieldErrors(obj);
+  if (fieldErrors.length > 0) return invalid(ctx.requestId, fieldErrors);
+  const fields = newBlobFields(obj);
+  if (fields.sizeBytes > MAX_SIZE_BYTES) {
+    return errorResponse('payload_too_large', ctx.requestId, {
+      message: 'The file exceeds the maximum allowed size in bytes.',
+    });
+  }
+  if (!ctx.store.workspaceFiles.fits(ctx.store, caller.orgId, fields.sizeBytes)) {
+    return storageLimit(ctx.requestId);
+  }
+
+  const { blob, upload } = storePendingBlob(ctx, caller, fields);
+  ctx.store.workspaceFiles.reservations.set(blob.id, {
+    orgId: caller.orgId,
+    blobId: blob.id,
+    sizeBytes: fields.sizeBytes,
+  });
+  return jsonResponse(
+    { blob: toBlobResource(blob), upload },
+    201,
+    ctx.requestId,
+    { 'Cache-Control': 'no-store' }
+  );
+}
+
+// crates/achilles-workspace/src/files/attach.rs attach_file (guest, then title, then the Space
+// create, then the blob under the org lock: another person's blob reads as unknown, an attached
+// or pending blob conflicts, and an unreserved blob counts against the quota only now).
+export async function handleAttachWorkspaceFile(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller: CallerContext = auth.caller;
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
+
+  const errors = collectUnknownFields(obj, ATTACH_KEYS);
+  if (typeof obj.blobId !== 'string' || parseUuid(obj.blobId) === null) {
+    errors.push(fieldError('/blobId', 'invalid', 'Use a valid UUID.'));
+  }
+  const spaceParsed = parseTargetId(obj.spaceId, '/spaceId', ctx.requestId);
+  if (!spaceParsed.ok) return spaceParsed.response;
+  if (obj.title !== undefined && obj.title !== null && typeof obj.title !== 'string') {
+    errors.push(fieldError('/title', 'invalid_type', 'title must be a string.'));
+  }
+  if (errors.length > 0) return invalid(ctx.requestId, errors);
+  const blobId = obj.blobId as string;
+  const spaceId = spaceParsed.id;
+
+  if (spaceId === null && caller.role === 'guest') {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  let title: string;
+  if (typeof obj.title === 'string') {
+    const valid = validTitle(obj.title);
+    if (valid === null) {
+      return invalid(ctx.requestId, [
+        fieldError('/title', 'invalid', 'Use 1 to 255 characters, with no control characters.'),
+      ]);
+    }
+    title = valid;
+  } else {
+    const peeked = ctx.store.chat.blobs.get(blobId);
+    const fromBlob =
+      peeked && peeked.orgId === caller.orgId && peeked.ownerUserId === caller.userId
+        ? validTitle(peeked.filename)
+        : null;
+    title = fromBlob ?? 'Untitled file';
+  }
+
+  if (spaceId !== null) {
+    const seen = viewedSpace(ctx, caller, spaceId);
+    if (!seen) return errorResponse('not_found', ctx.requestId);
+    if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
+  }
+
+  const blob = ctx.store.chat.blobs.get(blobId);
+  if (!blob || blob.orgId !== caller.orgId || blob.ownerUserId !== caller.userId) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (ctx.store.workspaceFiles.versionForBlob(caller.orgId, blobId)) {
+    return errorResponse('conflict', ctx.requestId);
+  }
+  if (blob.status !== 'ready') {
+    return errorResponse('conflict', ctx.requestId);
+  }
+
+  const reservation = ctx.store.workspaceFiles.reservations.get(blobId);
+  if (reservation && reservation.orgId === caller.orgId) {
+    ctx.store.workspaceFiles.reservations.delete(blobId);
+  } else if (!ctx.store.workspaceFiles.fits(ctx.store, caller.orgId, blob.sizeBytes)) {
+    return storageLimit(ctx.requestId);
+  }
+
+  const asset = newAsset(ctx, caller, 'file', title, spaceId);
+  ctx.store.workspace.assets.set(asset.id, asset);
+  const now = ctx.store.nowIso();
+  ctx.store.workspaceFiles.versionsByAsset.set(asset.id, {
+    id: randomUuid(),
+    orgId: caller.orgId,
+    assetId: asset.id,
+    versionNumber: 1,
+    blobId,
+    thumbnailBlobId: null,
+    createdBy: caller.userId,
+    createdAt: now,
+  });
+  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
+  ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', asset.id, {
+    versionNumber: 1,
+    blobId,
+    sizeBytes: blob.sizeBytes,
+  });
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 201, ctx.requestId);
+}
+
+async function readBodyBytes(init: RequestInit): Promise<Uint8Array> {
+  if (init.body === undefined || init.body === null) return new Uint8Array(0);
+  return new Uint8Array(await new Response(init.body).arrayBuffer());
+}
+
+// crates/achilles-server/src/workspace/files.rs set_asset_thumbnail (permission before the body
+// is read, the byte cap while reading, then type and dimensions on /body), and
+// crates/achilles-workspace/src/files/thumbnail.rs:30-80 prepare_thumbnail.
+export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) {
+    return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  }
+  const asset = viewedAsset(ctx.store, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  const role = assetAccess(ctx.store, asset, caller).role;
+  if (role !== 'owner' && role !== 'editor') return errorResponse('permission_denied', ctx.requestId);
+  if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
+  if (asset.kind !== 'file') return errorResponse('conflict', ctx.requestId);
+  const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
+  if (!version) return errorResponse('conflict', ctx.requestId);
+  const fileBlob = ctx.store.chat.blobs.get(version.blobId);
+  const detected = fileBlob ? detectedTypeOf(fileBlob) : null;
+  if (!detected || !detected.startsWith('image/')) return errorResponse('conflict', ctx.requestId);
+
+  const bytes = await readBodyBytes(ctx.init);
+  if (bytes.byteLength > THUMBNAIL_MAX_BYTES) {
+    return errorResponse('payload_too_large', ctx.requestId);
+  }
+  const declared = (new Headers(ctx.init.headers).get('content-type') ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const sniffed = detectMediaType(bytes);
+  const typeMatches =
+    (sniffed === 'image/webp' || sniffed === 'image/jpeg') && sniffed === declared;
+  if (!typeMatches || !withinThumbnailCap(bytes)) {
+    return invalid(ctx.requestId, [
+      fieldError('/body', 'invalid', 'Thumbnail must be a WebP or JPEG image no larger than 400 by 400 pixels.'),
+    ]);
+  }
+  if (!ctx.store.workspaceFiles.fits(ctx.store, caller.orgId, bytes.byteLength)) {
+    return storageLimit(ctx.requestId);
+  }
+
+  const nowMs = Date.now();
+  const thumbnailId = randomUuid();
+  const thumbnail: BlobRecord = {
+    id: thumbnailId,
+    orgId: caller.orgId,
+    ownerUserId: caller.userId,
+    filename: declared === 'image/webp' ? 'thumbnail.webp' : 'thumbnail.jpg',
+    contentType: declared,
+    sizeBytes: bytes.byteLength,
+    sha256: await computeSha256Hex(bytes),
+    status: 'ready',
+    createdAt: new Date(nowMs).toISOString(),
+    uploadedAt: new Date(nowMs).toISOString(),
+    expiresAt: new Date(nowMs + UPLOAD_TTL_MS).toISOString(),
+    expiresAtMs: nowMs + UPLOAD_TTL_MS,
+    stagedBytes: null,
+    finalBytes: bytes,
+    detectedType: declared,
+    sourceUrl: null,
+  };
+  ctx.store.chat.blobs.set(thumbnailId, thumbnail);
+  version.thumbnailBlobId = thumbnailId;
+  ctx.store.audit(caller.orgId, 'workspace.thumbnail_set', 'asset', asset.id);
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
+}
+
+// crates/achilles-server/src/workspace/downloads.rs download_asset_file (variant and disposition
+// parsed before the viewer check), and crates/achilles-workspace/src/files/download.rs
+// resolve_viewer_download (404 unseen, 409 asset_trashed, 409 conflict not a live file with
+// content, 404 a thumbnail variant without one).
+export function handleDownloadAssetFile(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) {
+    return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  }
+  const query = parseRawQuery(ctx.rawQuery);
+  const variantRaw = query.values.get('variant');
+  if (variantRaw !== undefined && variantRaw !== 'file' && variantRaw !== 'thumbnail') {
+    return invalid(ctx.requestId, [fieldError('/variant', 'invalid', 'Variant must be file or thumbnail.')]);
+  }
+  const dispositionRaw = query.values.get('disposition');
+  if (dispositionRaw !== undefined && dispositionRaw !== 'attachment' && dispositionRaw !== 'inline') {
+    return invalid(ctx.requestId, [
+      fieldError('/disposition', 'invalid', 'Disposition must be attachment or inline.'),
+    ]);
+  }
+
+  const asset = viewedAsset(ctx.store, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
+  if (asset.kind !== 'file') return errorResponse('conflict', ctx.requestId);
+  const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
+  if (!version) return errorResponse('conflict', ctx.requestId);
+  const targetBlobId = variantRaw === 'thumbnail' ? version.thumbnailBlobId : version.blobId;
+  if (targetBlobId === null) return errorResponse('not_found', ctx.requestId);
+  const blob = ctx.store.chat.blobs.get(targetBlobId);
+  if (!blob) return errorResponse('not_found', ctx.requestId);
+  if (blob.status !== 'ready') return errorResponse('conflict', ctx.requestId);
+
+  const nowMs = Date.now();
+  const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
+  const token = generateToken();
+  ctx.store.chat.downloadTokens.set(token, {
+    token,
+    blobId: blob.id,
+    expiresAtMs,
+    disposition: dispositionRaw === 'inline' ? 'inline' : 'attachment',
+  });
+  ctx.store.audit(caller.orgId, 'blob.download_issued', 'blob', blob.id);
+  return jsonResponse(
+    {
+      url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}`,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      filename: blob.filename,
+      contentType: blob.detectedType ?? blob.contentType,
+      sizeBytes: blob.sizeBytes,
+    },
+    200,
+    ctx.requestId,
+    { 'Cache-Control': 'no-store' }
+  );
+}

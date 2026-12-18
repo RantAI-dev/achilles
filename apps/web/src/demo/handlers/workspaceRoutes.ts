@@ -23,6 +23,12 @@ import {
   handleSetSpaceMember,
 } from './workspaceSpaceMembers';
 import { handleCreateSpace, handleGetSpace, handleListSpaces, handleUpdateSpace } from './workspaceSpaces';
+import {
+  handleAttachWorkspaceFile,
+  handleCreateWorkspaceUpload,
+  handleDownloadAssetFile,
+  handleSetAssetThumbnail,
+} from './workspaceFiles';
 
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 
@@ -55,4 +61,8 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
     { PATCH: handleUpdateShareLink, DELETE: handleRevokeShareLink },
   ],
   ['/v1/workspace/share-links/open', true, { POST: handleOpenShareLink }],
+  ['/v1/workspace/uploads', true, { POST: handleCreateWorkspaceUpload }],
+  ['/v1/workspace/files', true, { POST: handleAttachWorkspaceFile }],
+  ['/v1/workspace/assets/:assetId/thumbnail', true, { PUT: handleSetAssetThumbnail }],
+  ['/v1/workspace/assets/:assetId/download', true, { GET: handleDownloadAssetFile }],
 ];

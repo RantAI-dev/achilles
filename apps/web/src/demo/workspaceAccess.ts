@@ -196,10 +196,18 @@ export function assetAccess(store: DemoStore, asset: AssetRecord, caller: Caller
   };
 }
 
-export function toAssetResponse(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetResponse {
+export function toAssetResponse(
+  store: DemoStore,
+  asset: AssetRecord,
+  caller: CallerContext,
+  options?: { detail?: boolean }
+): AssetResponse {
   const rel = assetRelation(store, asset, caller);
   const owner = store.users.get(asset.ownerId);
   const space = rel.space && rel.spaceRel?.viewer ? { id: rel.space.id, name: rel.space.name } : null;
+  // List rows never carry the version; a single-asset answer carries the current file version.
+  const version = options?.detail ? store.workspaceFiles.versionsByAsset.get(asset.id) : undefined;
+  const versionBlob = version ? store.chat.blobs.get(version.blobId) : undefined;
   return {
     id: asset.id,
     kind: asset.kind,
@@ -212,5 +220,15 @@ export function toAssetResponse(store: DemoStore, asset: AssetRecord, caller: Ca
     trashedAt: asset.trashedAt,
     purgeAt: asset.purgeAt,
     access: assetAccess(store, asset, caller),
+    currentVersion: version
+      ? {
+          id: version.id,
+          versionNumber: version.versionNumber,
+          sizeBytes: versionBlob?.sizeBytes ?? 0,
+          contentType: versionBlob?.contentType ?? '',
+          filename: versionBlob?.filename ?? asset.title,
+          hasThumbnail: version.thumbnailBlobId !== null,
+        }
+      : null,
   };
 }
