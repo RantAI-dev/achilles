@@ -4,7 +4,7 @@ import { triggerFileDownload } from '../../../api/clients/fileDownload';
 import { formatMutationError } from '../../../api/errors';
 import { useRuntime } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
-import { formatBytes } from '../../meetings/MeetingRecordingsPanel';
+import { formatBytes } from '../../../lib/formatBytes';
 import { FilePreview } from './FilePreview';
 import { isShareLinkEndError, useMintFileDownload, type MintFileDownload } from './useAssetDownload';
 

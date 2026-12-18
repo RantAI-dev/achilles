@@ -9,8 +9,8 @@ import { formatUserFacingError } from '../../api/errors';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { formatBytes } from '../../lib/formatBytes';
 import {
-  formatBytes,
   formatRecordingDate,
   formatRecordingDuration,
   recordingDownloadFilename,
