@@ -30,6 +30,17 @@ export function createWorkspaceContractHook(store: DemoStore) {
         asset.updatedAt = isoTime;
       }
     },
+    /** Sets one trashed asset's trash timestamps, so a suite can order the Trash view exactly. */
+    setTrashedAt(assetId: string, isoTime: string): void {
+      const asset = ws.assets.get(assetId);
+      if (!asset) throw new Error(`no asset ${assetId} to date`);
+      asset.trashedAt = isoTime;
+      asset.purgeAt = new Date(Date.parse(isoTime) + THIRTY_DAYS_MS).toISOString();
+    },
+    /** Deletes one Space row, leaving its assets pointing at nothing, as a deleted Space would. */
+    deleteSpace(spaceId: string): void {
+      if (!ws.spaces.delete(spaceId)) throw new Error(`no space ${spaceId} to delete`);
+    },
     /** Sets one link's expiry; like the SQL, it leaves everything else alone. */
     setShareLinkExpiresAt(linkId: string, isoTime: string): void {
       const link = ws.shareLinks.find((row) => row.id === linkId);
