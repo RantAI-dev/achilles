@@ -8,16 +8,11 @@ export function isDemoBlobUrl(url: string): boolean {
   return url.startsWith(DEMO_BLOB_PREFIX);
 }
 
-/**
- * Triggers a browser file download for a real presigned URL or a demo `blobs.demo.invalid` URL.
- * The demo bytes become a `blob:` URL typed `contentType` (plain `createObjectURL`, not the media
- * guard in `objectUrls`: the anchor's `download` saves the bytes, they never render on this origin).
- */
-export async function triggerFileDownload(
+async function triggerDownload(
   externalFetch: FetchLike,
   url: string,
   filename: string,
-  contentType = 'application/octet-stream'
+  blobType: string
 ): Promise<void> {
   const anchor = document.createElement('a');
   anchor.download = filename;
@@ -32,7 +27,9 @@ export async function triggerFileDownload(
       });
     }
     const blob = await res.blob();
-    const objectUrl = URL.createObjectURL(new Blob([blob], { type: contentType }));
+    // Plain `createObjectURL`, not the media guard in `objectUrls`: the anchor's `download`
+    // saves the bytes, they never render on this origin.
+    const objectUrl = URL.createObjectURL(new Blob([blob], { type: blobType }));
     anchor.href = objectUrl;
     document.body.appendChild(anchor);
     anchor.click();
@@ -44,4 +41,30 @@ export async function triggerFileDownload(
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
+}
+
+/**
+ * Triggers a browser file download for a real presigned URL or a demo `blobs.demo.invalid` URL.
+ * The saved Blob is always typed `application/octet-stream`: a server-supplied type is never
+ * trusted for a user file (the `contentType` argument is accepted for caller compatibility and
+ * ignored). Recordings use `triggerTypedFileDownload` to keep their `video/mp4` type.
+ */
+export async function triggerFileDownload(
+  externalFetch: FetchLike,
+  url: string,
+  filename: string,
+  contentType?: string
+): Promise<void> {
+  void contentType;
+  return triggerDownload(externalFetch, url, filename, 'application/octet-stream');
+}
+
+/** Like `triggerFileDownload`, but the saved Blob carries the caller's own type (recordings). */
+export async function triggerTypedFileDownload(
+  externalFetch: FetchLike,
+  url: string,
+  filename: string,
+  blobType: string
+): Promise<void> {
+  return triggerDownload(externalFetch, url, filename, blobType);
 }

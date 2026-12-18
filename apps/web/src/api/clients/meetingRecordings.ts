@@ -2,7 +2,7 @@ import { ApiError } from '../errors';
 import type { FetchLike, Transport } from '../http';
 import { createMediaObjectUrl, holdObjectUrl } from '../queries/objectUrls';
 import type { components } from '../schema.gen';
-import { isDemoBlobUrl, triggerFileDownload } from './fileDownload';
+import { isDemoBlobUrl, triggerTypedFileDownload } from './fileDownload';
 
 export type ActiveRecordingResponse = components['schemas']['ActiveRecordingResponse'];
 export type DownloadRecordingResponse = components['schemas']['DownloadRecordingResponse'];
@@ -123,5 +123,5 @@ export async function triggerRecordingDownload(
   url: string,
   filename: string
 ): Promise<void> {
-  return triggerFileDownload(externalFetch, url, filename, 'video/mp4');
+  return triggerTypedFileDownload(externalFetch, url, filename, 'video/mp4');
 }
