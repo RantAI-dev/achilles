@@ -19,6 +19,9 @@ interface PdfPreviewProps {
 
 type PdfPhase = 'loading' | 'ready' | 'failed';
 
+/** Canvas pixel ceiling for one page: 16M px (~64 MiB of RGBA) bounds memory on tall pages. */
+const PDF_MAX_CANVAS_PIXELS = 16_000_000;
+
 /** The same height the image and video stages reserve, so the page does not shift as a PDF loads. */
 const PDF_STAGE =
   'flex h-[min(60vh,32rem)] min-h-56 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30';
@@ -89,7 +92,16 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         if (stale()) return;
         // isEvalSupported is not a v6 DocumentInitParameters field (eval support was removed
         // upstream); it is still passed so the no-eval contract holds by construction.
-        const params = { data: new Uint8Array(bytes), isEvalSupported: false, enableXfa: false };
+        // maxImageSize / canvasMaxAreaInBytes are DocumentInitParameters in pdf.js v6: one
+        // embedded image is capped at the canvas pixel budget, and the worker downsizes
+        // offscreen canvases past ~64 MiB instead of guessing.
+        const params = {
+          data: new Uint8Array(bytes),
+          isEvalSupported: false,
+          enableXfa: false,
+          maxImageSize: PDF_MAX_CANVAS_PIXELS,
+          canvasMaxAreaInBytes: 64 * 1024 * 1024,
+        };
         const loadingTask = pdfjs.getDocument(params);
         loadingTaskRef.current = loadingTask;
         const loaded = await loadingTask.promise;
@@ -126,9 +138,21 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         if (stale()) return;
         const base = pageProxy.getViewport({ scale: 1 });
         const stageWidth = stageRef.current?.clientWidth || canvas.clientWidth || base.width;
-        const fitScale = stageWidth > 0 ? stageWidth / base.width : 1;
-        const ratio = window.devicePixelRatio || 1;
-        const viewport = pageProxy.getViewport({ scale: fitScale * ratio });
+        const stageHeight = stageRef.current?.clientHeight || canvas.clientHeight || base.height;
+        // Fit the stage both ways: width alone asks a 5x4000 pt page for a 1200x960000 canvas.
+        const fitScale = Math.min(
+          stageWidth > 0 ? stageWidth / base.width : 1,
+          stageHeight > 0 ? stageHeight / base.height : 1,
+        );
+        // DPR past 2 buys little legibility and squares the pixel cost.
+        const ratio = Math.min(window.devicePixelRatio || 1, 2);
+        let scale = fitScale * ratio;
+        // Lower the scale until the backing store fits the pixel budget.
+        if (base.width > 0 && base.height > 0) {
+          const budgetScale = Math.sqrt(PDF_MAX_CANVAS_PIXELS / (base.width * base.height));
+          if (scale > budgetScale) scale = budgetScale;
+        }
+        const viewport = pageProxy.getViewport({ scale });
         canvas.width = Math.floor(viewport.width);
         canvas.height = Math.floor(viewport.height);
         const task = pageProxy.render({
