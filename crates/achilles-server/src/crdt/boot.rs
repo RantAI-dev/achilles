@@ -68,6 +68,13 @@ impl CrdtBoot {
     fn take_worker(&self) -> Option<JoinHandle<()>> {
         lock(&self.compaction_worker).take()
     }
+
+    /// The store the compaction worker runs on, so a pg test can compact through the
+    /// store `build` wired instead of one it assembles itself.
+    #[cfg(any(test, feature = "pg-tests"))]
+    pub fn compaction_store(&self) -> Arc<CrdtStore> {
+        Arc::clone(&self.compaction_store)
+    }
 }
 
 impl Drop for CrdtBoot {
