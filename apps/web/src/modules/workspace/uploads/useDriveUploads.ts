@@ -1,4 +1,4 @@
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   cancelBlob,
   completeBlob,
@@ -170,6 +170,11 @@ export class DriveUploadQueue {
     this.pump();
   }
 
+  /** Cancels every queued and running item (a session switch or unmount ends the queue). */
+  cancelAll(): void {
+    for (const id of [...this.order]) this.cancel(id);
+  }
+
   dismiss(id: string): void {
     if (!this.items.has(id)) return;
     this.cancel(id);
@@ -316,23 +321,39 @@ export class DriveUploadQueue {
   }
 }
 
-/** The Drive's upload queue on the workspace door: attach refreshes every asset read. */
+/**
+ * The Drive's upload queue on the workspace door: attach refreshes every asset read. The queue
+ * belongs to one session epoch: a persona switch cancels it and starts a fresh one, unmount
+ * cancels it, and the attach refresh reads the epoch current when the attach lands.
+ */
 export function useDriveUploads() {
   const transport = useFeatureTransport('workspace');
   const external = useRuntime().router.external('workspace');
   const queryClient = useWorkspaceQueryClient();
   const epoch = useSessionEpoch();
-  const queueRef = useRef<DriveUploadQueue | null>(null);
-  if (queueRef.current === null) {
-    queueRef.current = new DriveUploadQueue({
-      transport,
-      external,
-      onAttached: () => {
-        void invalidateAssetReads(queryClient, epoch);
-      },
-    });
+  const epochRef = useRef(epoch);
+  epochRef.current = epoch;
+  const queueStateRef = useRef<{ epoch: number; queue: DriveUploadQueue } | null>(null);
+  if (queueStateRef.current === null || queueStateRef.current.epoch !== epoch) {
+    queueStateRef.current?.queue.cancelAll();
+    queueStateRef.current = {
+      epoch,
+      queue: new DriveUploadQueue({
+        transport,
+        external,
+        onAttached: () => {
+          void invalidateAssetReads(queryClient, epochRef.current);
+        },
+      }),
+    };
   }
-  const queue = queueRef.current;
+  const queue = queueStateRef.current.queue;
+  useEffect(
+    () => () => {
+      queueStateRef.current?.queue.cancelAll();
+    },
+    []
+  );
   const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
   const [quotaDismissed, setQuotaDismissed] = useState(false);
   const quotaReached =

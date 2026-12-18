@@ -263,6 +263,24 @@ describe('DriveUploadQueue', () => {
     expect(done.assetId).toBe('asset-1');
   });
 
+  test('cancelAll aborts running uploads and cancels queued ones without a PUT', async () => {
+    const { external, queue } = harness();
+    external.hangPuts = true;
+    const ids = queue.enqueue(
+      ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map((name) => source(name, PDF_BYTES, 'application/pdf')),
+      null
+    );
+    await waitFor(queue, ids[0], 'uploading');
+    expect(external.puts).toHaveLength(3);
+
+    queue.cancelAll();
+    for (const id of ids) {
+      const item = await waitFor(queue, id, 'cancelled');
+      expect(item.assetId).toBeNull();
+    }
+    expect(external.puts).toHaveLength(3);
+  });
+
   test('at most three uploads run at once', async () => {
     const { external, queue } = harness();
     external.hangPuts = true;

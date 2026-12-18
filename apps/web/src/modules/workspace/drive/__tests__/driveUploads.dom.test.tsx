@@ -136,6 +136,56 @@ describe('uploading through the panel', () => {
   });
 });
 
+/** A runtime whose presigned PUTs hang until their abort signal fires. */
+function hangingPutRuntime(
+  recorded: RecordedRequest[],
+  state: { puts: number; aborted: boolean }
+): RuntimeHandle {
+  const base = driveRuntime(recorded);
+  const external: FetchLike = (_input, init) => {
+    state.puts += 1;
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        state.aborted = true;
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  return { ...base, router: { ...base.router, external: () => external } };
+}
+
+describe('the queue is tied to the session', () => {
+  it('a persona switch cancels the upload and clears the panel', async () => {
+    const state = { puts: 0, aborted: false };
+    mountDrive(hangingPutRuntime([], state), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+    await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
+
+    act(() => switchToUser!(JORDAN_ID));
+    await waitFor(() => {
+      expect(screen.queryAllByRole('progressbar').length).toBe(0);
+    });
+    expect(state.aborted).toBe(true);
+    expect(screen.queryAllByText('Upload cancelled').length).toBe(0);
+  });
+
+  it('unmounting the Drive aborts the PUT', async () => {
+    const state = { puts: 0, aborted: false };
+    const mounted = mountDrive(hangingPutRuntime([], state));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+    await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
+
+    act(() => mounted.unmount());
+    expect(state.aborted).toBe(true);
+  });
+});
+
 /** Uploads+attaches one PDF on the demo door itself, as the default persona. */
 async function seedUploadedFile(title: string): Promise<string> {
   const fetch = demoRuntime!.fetch;
