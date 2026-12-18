@@ -16,6 +16,7 @@ import { ERROR_CODES } from '../../../../api/error-codes.gen';
 import { ApiError } from '../../../../api/errors';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import { DriveStorageBar } from '../DriveStorageBar';
+import { MAX_EMPTY_TRASH_CALLS, drainEmptyTrash } from '../EmptyTrashDialog';
 import {
   DAVID_ID,
   JORDAN_ID,
@@ -217,6 +218,69 @@ describe('the Trash view', () => {
     expect(screen.getByText(/1 could not be deleted\./)).toBeTruthy();
     expect(calls).toBe(2);
     expect(recorded.filter((r) => r.path === '/v1/workspace/trash/empty')).toHaveLength(2);
+  });
+
+  it('stops after one call when a call purges nothing but hasMore stays true', async () => {
+    await createTrashedDoc('Stuck file');
+    let calls = 0;
+    const scripted: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
+        calls += 1;
+        return { purgedCount: 0, skippedHeldCount: 0, failedCount: 5, hasMore: true };
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], scripted));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Stuck file');
+    await userEvent.click(screen.getByRole('button', { name: 'Empty Trash' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Empty Trash?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Empty Trash' }));
+
+    expect(await screen.findByText(/5 could not be deleted\./)).toBeTruthy();
+    expect(screen.getByText(/Deleted 0 files forever\./)).toBeTruthy();
+    expect(calls).toBe(1);
+  });
+
+  it('a later Empty Trash call that throws toasts the purged totals with the error', async () => {
+    await createTrashedDoc('Empty throw one');
+    let calls = 0;
+    const scripted: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
+        calls += 1;
+        if (calls === 1) {
+          return { purgedCount: 2, skippedHeldCount: 0, failedCount: 0, hasMore: true };
+        }
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: ERROR_CODES.permission_denied.message,
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], scripted));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Empty throw one');
+    await userEvent.click(screen.getByRole('button', { name: 'Empty Trash' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Empty Trash?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Empty Trash' }));
+
+    expect(await screen.findByText(/Deleted 2 files forever\./)).toBeTruthy();
+    expect(screen.getByText(new RegExp(ERROR_CODES.permission_denied.message))).toBeTruthy();
+    expect(calls).toBe(2);
+  });
+
+  it('draining stops at the call cap however long hasMore stays true', async () => {
+    let calls = 0;
+    const totals = await drainEmptyTrash(async () => {
+      calls += 1;
+      return { purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: true };
+    });
+    expect(calls).toBe(MAX_EMPTY_TRASH_CALLS);
+    expect(totals).toEqual({ purged: MAX_EMPTY_TRASH_CALLS, skippedHeld: 0, failed: 0, error: null });
   });
 });
 
