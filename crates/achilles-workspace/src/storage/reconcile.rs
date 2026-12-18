@@ -45,6 +45,10 @@ pub const STORAGE_RECONCILE_UNLOCK_TIMEOUT: Duration = Duration::from_secs(5);
 /// Organizations read per keyset page by [`run_storage_reconcile_loop`].
 const RECONCILE_PAGE_SIZE: usize = 100;
 
+/// The foreign key from `workspace_org_storage` to `organizations`, as PostgreSQL names it. It
+/// refuses the ledger row of an organization deleted after the pass read it.
+const ORG_STORAGE_ORG_FOREIGN_KEY: &str = "workspace_org_storage_org_id_fkey";
+
 /// The session advisory lock one whole pass takes, so two servers never walk the organizations
 /// together and wait on each other's locks.
 const STORAGE_RECONCILE_LOCK_NAME: &str = "achilles_storage_reconcile";
@@ -491,11 +495,22 @@ fn is_retryable(err: &WorkspaceError) -> bool {
     }
 }
 
+/// Whether `err` is the organization foreign key refusing the ledger row: the organization was
+/// deleted after the pass read it. No later pass finds it either, so there is nothing to retry.
+fn is_deleted_org(err: &WorkspaceError) -> bool {
+    matches!(
+        err,
+        WorkspaceError::Database(sqlx::Error::Database(db))
+            if db.code().as_deref() == Some("23503")
+                && db.constraint() == Some(ORG_STORAGE_ORG_FOREIGN_KEY)
+    )
+}
+
 /// One pass over every organization, in id order, `page_size` organizations at a time. A failure
 /// to list the organizations fails the pass at once. A failing organization is logged and skipped
 /// so the rest still run. The first retryable failure is returned at the end, so a pass that hit
 /// one counts as failed and the loop retries it soon. A permanent failure is logged and the pass
-/// keeps its daily schedule.
+/// keeps its daily schedule. An organization deleted during the pass is a warning, not an error.
 async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) -> Result<(), WorkspaceError> {
     let limit = i64::try_from(page_size).unwrap_or(i64::MAX);
     let mut after = Uuid::nil();
@@ -521,6 +536,12 @@ async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) -> Result<(), Works
                     if first_retryable.is_none() {
                         first_retryable = Some(err);
                     }
+                } else if is_deleted_org(&err) {
+                    tracing::warn!(
+                        %org_id,
+                        error = %err,
+                        "storage reconcile skipped an organization deleted during the pass"
+                    );
                 } else {
                     tracing::error!(
                         %org_id,
