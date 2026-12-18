@@ -1,5 +1,6 @@
 // W1-8b acceptance: the External contacts tab requests, accepts, blocks and removes contacts through
 // /v1/contacts/external, behind the real SessionGate, runtime and transport router.
+import { useState } from 'react';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
@@ -26,7 +27,17 @@ const OUTGOING: ExternalContact = { id: 'c-out', direction: 'outgoing', status: 
 const ACCEPTED: ExternalContact = { id: 'c-acc', direction: 'outgoing', status: 'accepted', email: 'acey@northwind.test', contact: person(2, 'acey@northwind.test', 'Acey Accepted'), createdAt: AT, updatedAt: AT };
 const BLOCKED: ExternalContact = { id: 'c-blk', direction: 'incoming', status: 'blocked', email: 'bo@northwind.test', contact: null, createdAt: AT, updatedAt: AT };
 
-function setup(extra: (rows: ExternalContact[]) => Record<string, Route> = () => ({})) {
+function SearchableTab() {
+  const [search, setSearch] = useState('');
+  return (
+    <>
+      <input aria-label="Filter" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <ExternalContactsTab search={search} />
+    </>
+  );
+}
+
+function setup(extra: (rows: ExternalContact[]) => Record<string, Route> = () => ({}), searchable = false) {
   const rows: ExternalContact[] = [INCOMING, OUTGOING, ACCEPTED, BLOCKED].map((r) => ({ ...r }));
   const me = { ...ME, organization: { ...ME.organization, role: 'member' as const }, capabilities: ['admin', 'contacts'] };
   const { runtime, calls } = scriptedRuntime(
@@ -43,7 +54,7 @@ function setup(extra: (rows: ExternalContact[]) => Record<string, Route> = () =>
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/contacts', search: '' }}>
         <AddExternalContact />
-        <ExternalContactsTab />
+        {searchable ? <SearchableTab /> : <ExternalContactsTab />}
       </SessionGate>
     </QueryClientProvider>
   );
@@ -170,5 +181,29 @@ describe('External contacts tab', () => {
     await tick(80);
     expect(screen.queryByRole('listitem', { name: /otto@northwind\.test/ })).toBeNull();
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('does not steal focus from the search box after cancelling the only visible invite', async () => {
+    setup(
+      (rows) => ({
+        'DELETE /v1/contacts/external/c-out': () => {
+          rows.splice(1, 1);
+          return new Response(null, { status: 204 });
+        },
+      }),
+      true
+    );
+    const filter = (await screen.findByLabelText('Filter')) as HTMLInputElement;
+    await userEvent.type(filter, 'otto');
+    await row(OUTGOING.email);
+    await choose(OUTGOING.email, 'Cancel invite');
+    await tick(80);
+    expect(screen.queryByText(/No external contacts match/) === null).toBe(false);
+    expect(document.activeElement).not.toBe(document.body);
+    await userEvent.click(filter);
+    await userEvent.keyboard('{Backspace}{Backspace}');
+    await tick(50);
+    expect(filter.value).toBe('ot');
+    expect(document.activeElement).toBe(filter);
   });
 });

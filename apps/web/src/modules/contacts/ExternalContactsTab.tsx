@@ -86,13 +86,22 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
 
   const visible = useMemo(() => filterExternalContacts(contacts, search), [contacts, search]);
   const listRef = useRef<HTMLDivElement>(null);
+  const emptyRef = useRef<HTMLParagraphElement>(null);
   /** Where focus goes once the row that was acted on has left its group: the next row, else its heading. */
   const focusAfter = useRef<{ rowId: string; bucket: Bucket; nextId: string | null } | null>(null);
 
   useEffect(() => {
     const pending = focusAfter.current;
     const list = listRef.current;
-    if (!pending || !list) return;
+    if (!pending) return;
+    if (!list) {
+      // The action emptied the visible list, so there is no row to land on. Drop the move (it must not fire
+      // once rows come back) and, if focus fell to the page, put it on the empty message.
+      focusAfter.current = null;
+      const active = document.activeElement;
+      if (emptyRef.current && (!active || active === document.body)) emptyRef.current.focus();
+      return;
+    }
     const current = list.querySelector<HTMLElement>(`[data-row-id="${pending.rowId}"]`);
     if (current?.closest<HTMLElement>('[data-bucket]')?.dataset.bucket === pending.bucket) return;
     focusAfter.current = null;
@@ -131,7 +140,7 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
   if (isLoading) return <ListEmpty>Loading external contacts…</ListEmpty>;
   if (loadError) return <ListEmpty role="alert">{formatMutationError(loadError)}</ListEmpty>;
   if (visible.length === 0) {
-    return <ListEmpty>{search.trim() ? `No external contacts match “${search}”.` : 'No external contacts yet. Add one by email.'}</ListEmpty>;
+    return <ListEmpty ref={emptyRef} tabIndex={-1}>{search.trim() ? `No external contacts match “${search}”.` : 'No external contacts yet. Add one by email.'}</ListEmpty>;
   }
 
   return (

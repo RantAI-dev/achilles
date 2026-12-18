@@ -132,9 +132,19 @@ export const PeopleList: React.FC<PeopleListProps> = ({ people, label, selectedI
     </ListShell>
   );
 
-/** The quiet line a list shows when it has nothing: one sentence, no box. */
-export const ListEmpty: React.FC<{ children: React.ReactNode; role?: 'alert' }> = ({ children, role }) => (
-  <p role={role} className={cn('px-6 py-16 text-center text-sm', role ? 'text-destructive' : 'text-muted-foreground')}>
+/** The quiet line a list shows when it has nothing: one sentence, no box. Focusable when something has to land on it. */
+export const ListEmpty: React.FC<{
+  children: React.ReactNode;
+  role?: 'alert';
+  tabIndex?: number;
+  ref?: React.Ref<HTMLParagraphElement>;
+}> = ({ children, role, tabIndex, ref }) => (
+  <p
+    ref={ref}
+    role={role}
+    tabIndex={tabIndex}
+    className={cn('px-6 py-16 text-center text-sm focus:outline-none', role ? 'text-destructive' : 'text-muted-foreground')}
+  >
     {children}
   </p>
 );
