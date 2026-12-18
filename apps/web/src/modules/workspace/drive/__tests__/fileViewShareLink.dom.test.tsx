@@ -82,7 +82,8 @@ describe('a file opened through a share link', () => {
     const linkDownloads = () =>
       recorded.filter((r) => r.method === 'POST' && r.path === '/v1/workspace/share-links/download');
     await waitFor(() => expect(linkDownloads().length).toBeGreaterThan(0));
-    expect(linkDownloads()[0]!.body).toEqual({ linkId, variant: 'file', disposition: 'attachment' });
+    // The text preview shares the file's cached inline URL; the server signs text as an attachment anyway.
+    expect(linkDownloads()[0]!.body).toEqual({ linkId, variant: 'file', disposition: 'inline' });
     expect(recorded.some((r) => r.path.includes('/download') && r.path.includes('/assets/'))).toBe(false);
 
     const before = linkDownloads().length;

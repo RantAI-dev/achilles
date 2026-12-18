@@ -96,6 +96,7 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
             contentType={contentType}
             filename={filename}
             sizeBytes={sizeBytes}
+            fileKey={{ assetId: asset.id, versionId: version.id, shareLinkId }}
             mint={mint}
             onDownload={download}
             onLinkEnd={handleLinkEnd}

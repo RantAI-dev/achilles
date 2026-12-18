@@ -8,6 +8,7 @@ import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike, Transport } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
+import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
 import type { MintFileDownload } from '../useAssetDownload';
 
@@ -58,7 +59,11 @@ function mount(asset: AssetResponse, mint: MintFileDownload, external: FetchLike
 const downloadAnswer = (url: string, filename: string) =>
   ({ url, expiresAt: '2026-01-01T00:05:00.000Z', filename, contentType: 'text/plain', sizeBytes: 2048 });
 
-afterEach(() => cleanup());
+// The fallback query client is shared by every test in the file; a cached inline URL must not carry over.
+afterEach(() => {
+  cleanup();
+  workspaceQueryClient.clear();
+});
 
 describe('FileView header', () => {
   it('shows the file name, human size and type, with Download and Back to Drive', async () => {
