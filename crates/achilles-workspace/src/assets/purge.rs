@@ -358,6 +358,7 @@ impl WorkspaceService {
                     break;
                 }
                 if held_ids.contains(&asset_id) {
+                    log_outcome(PurgeReason::EmptyTrash, &PurgeOutcome::Held);
                     outcome.skipped_held_count += 1;
                     index += 1;
                     continue;
