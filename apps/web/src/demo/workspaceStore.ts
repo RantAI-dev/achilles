@@ -110,6 +110,11 @@ export function starKey(orgId: string, userId: string, assetId: string): string 
   return `${orgId}\u0000${userId}\u0000${assetId}`;
 }
 
+/** The guest Space access key of one (org, space, guest user) tuple pair. */
+export function guestSpaceKey(orgId: string, spaceId: string, userId: string): string {
+  return `${orgId}\u0000${spaceId}\u0000${userId}`;
+}
+
 /** Spaces, their explicit rows, assets, grants, stars and the creation policy of the demo org (door 1 data). */
 export class WorkspaceStore {
   spaces = new Map<string, SpaceRecord>();
@@ -118,6 +123,8 @@ export class WorkspaceStore {
   grants: AssetGrantRecord[] = [];
   shareLinks: ShareLinkRecord[] = [];
   shareLinkUses: ShareLinkUseRecord[] = [];
+  /** Guest viewer-plus-editor Space tuples the server writes as `guest` permission rows. */
+  guestSpaceAccess = new Set<string>();
   stars = new Set<string>();
   policies = new Map<string, SpaceCreationPolicy>();
 
@@ -130,6 +137,7 @@ export class WorkspaceStore {
     this.grants = [];
     this.shareLinks = [];
     this.shareLinkUses = [];
+    this.guestSpaceAccess.clear();
     this.stars.clear();
     this.policies.clear();
 

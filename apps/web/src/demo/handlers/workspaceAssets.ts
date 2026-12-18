@@ -51,6 +51,11 @@ function trashed(requestId: string): Response {
   return errorResponse('asset_trashed', requestId);
 }
 
+/** The server's asset-create guard: a new or duplicated non-file asset in a full org is refused. */
+function storageFull(ctx: RequestContext, orgId: string): boolean {
+  return ctx.store.workspaceFiles.usedBytes(ctx.store, orgId) >= ctx.store.workspaceFiles.quotaFor(orgId);
+}
+
 /** A title is 1 to 255 characters after trimming, with no control characters. */
 export function validTitle(raw: string): string | null {
   const title = trimWhitespace(raw);
@@ -192,6 +197,7 @@ export async function handleCreateAsset(ctx: RequestContext): Promise<Response> 
     if (!seen) return errorResponse('not_found', ctx.requestId);
     if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
   }
+  if (storageFull(ctx, caller.orgId)) return errorResponse('workspace_storage_limit_reached', ctx.requestId);
   const asset = newAsset(ctx, caller, obj.kind as string, trimWhitespace(title), spaceId);
   ctx.store.workspace.assets.set(asset.id, asset);
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
@@ -270,6 +276,12 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   } else {
     // Rust's chars().take(255): count code points, as charLength does, never UTF-16 units.
     title = [...`Copy of ${asset.title}`].slice(0, 255).join('');
+  }
+  // The server's create guard runs inside create_asset, before the copy-hook lookup: a duplicated
+  // non-file asset in a full org is refused with the quota answer even for a kind with no hook yet.
+  // A file copy writes no new bytes and is never refused here.
+  if (asset.kind !== 'file' && storageFull(ctx, caller.orgId)) {
+    return errorResponse('workspace_storage_limit_reached', ctx.requestId);
   }
   // The server checks the title before it looks for a copy hook, so a blank title on a form
   // or base is 400 there, not the missing-hook conflict.

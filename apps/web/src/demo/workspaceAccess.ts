@@ -10,6 +10,7 @@ import {
   type SpaceMemberRecord,
   type SpaceRecord,
   type SpaceVisibility,
+  guestSpaceKey,
   starKey,
 } from './workspaceStore';
 
@@ -53,11 +54,16 @@ function isActiveTeamMember(store: DemoStore, orgId: string, teamId: string, use
 /**
  * The rules of crates/achilles-workspace (rules 1-10): a company Space is open to the non-guest org; a team
  * Space follows its team; a private Space is only its explicit rows. Team and company Spaces give
- * management to the org owner and admin; a private Space does not. A guest has no standing on any Space:
- * rows and team memberships left from before a demotion name the `user` subject, which a guest is not.
+ * management to the org owner and admin; a private Space does not. A guest has standing only through
+ * explicit guest tuples: rows and team memberships left from before a demotion name the `user`
+ * subject, which a guest is not.
  */
 export function spaceRelation(store: DemoStore, space: SpaceRecord, caller: CallerContext): SpaceRelation {
-  if (caller.role === 'guest') return { manager: false, viewer: false, editor: false };
+  // A guest sees a Space only through explicit guest tuples, never through its visibility.
+  if (caller.role === 'guest') {
+    const granted = store.workspace.guestSpaceAccess.has(guestSpaceKey(caller.orgId, space.id, caller.userId));
+    return { manager: false, viewer: granted, editor: granted };
+  }
   const row = explicitRow(store, space.id, caller.userId);
   const admin = isOrgAdmin(caller.role);
   const team = teamOf(store, space);
