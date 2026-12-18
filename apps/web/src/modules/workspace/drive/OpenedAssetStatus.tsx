@@ -12,8 +12,6 @@ interface OpenedAssetStatusProps {
   /** The viewer may see the file, but no editor here opens its kind. */
   unsupported: boolean;
   onBack: () => void;
-  /** For a Drive file: downloads its bytes even though no editor here opens it. */
-  onDownload?: () => void;
 }
 
 /** What the open view shows instead of a file: the loader while it loads, or why it cannot open. */
@@ -23,7 +21,6 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
   error,
   unsupported,
   onBack,
-  onDownload,
 }) => {
   if (loading) {
     return <AchillesLoader label="Opening file" className="h-full w-full bg-background" />;
@@ -46,11 +43,6 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
         </p>
       )}
       <div className="flex items-center gap-2">
-        {onDownload && (
-          <Button variant="default" size="md" onClick={onDownload} aria-label="Download">
-            Download
-          </Button>
-        )}
         <Button variant="outline" size="md" onClick={onBack}>
           Back to Drive
         </Button>

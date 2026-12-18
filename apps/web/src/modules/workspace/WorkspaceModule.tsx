@@ -327,15 +327,8 @@ export const WorkspaceModule: React.FC = () => {
             loading={openedLoading}
             linkEnd={shareLinkEnd}
             error={openedQuery.error}
-            unsupported={
-              (openedQuery.data?.kind === 'file' && !isRefused(openedQuery.error)) || linkUnsupported
-            }
+            unsupported={linkUnsupported}
             onBack={() => setActiveAssetId(null)}
-            onDownload={
-              openedQuery.data?.kind === 'file'
-                ? () => assetActions.download({ id: activeAssetId ?? '' })
-                : undefined
-            }
           />
         </div>
       );
