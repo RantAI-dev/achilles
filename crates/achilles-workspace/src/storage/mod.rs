@@ -35,6 +35,7 @@ mod blob_guard;
 pub(crate) mod failure;
 mod ledger;
 mod prune;
+mod read;
 mod reconcile;
 mod retry;
 
@@ -43,6 +44,7 @@ pub use blob_guard::{PgBlobQuotaGuard, PgUploadReservationReleaser};
 pub(crate) use ledger::lock_organization_row;
 pub use ledger::{OrgStorage, apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
+pub use read::WorkspaceStorage;
 pub use reconcile::{
     LedgerCorrection, ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_INTERVAL,
     STORAGE_RECONCILE_RETRY_DELAY, STORAGE_RECONCILE_UNLOCK_TIMEOUT, reconcile_org,

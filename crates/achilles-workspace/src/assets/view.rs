@@ -206,6 +206,16 @@ pub struct CurrentVersionView {
     pub has_thumbnail: bool,
 }
 
+/// The file facts a list row carries so the Drive grid needs no GET per file: the same
+/// size, content type and thumbnail flag as [`CurrentVersionView`], without its id,
+/// version number or filename.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSummaryView {
+    pub size_bytes: i64,
+    pub content_type: String,
+    pub has_thumbnail: bool,
+}
+
 /// One asset as the API returns it, already judged for this caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetView {
@@ -223,6 +233,9 @@ pub struct AssetView {
     pub access: AssetAccess,
     /// The file's current version; `None` for non-file assets and inside list pages.
     pub current_version: Option<CurrentVersionView>,
+    /// The file summary on list rows and single reads; `None` for every non-file asset
+    /// and for a file with no current version.
+    pub file_summary: Option<FileSummaryView>,
 }
 
 /// Whether a guest may not copy this asset into My Drive: a guest who does not own the
@@ -335,6 +348,7 @@ pub fn asset_view(
             can_duplicate,
         },
         current_version: None,
+        file_summary: None,
     }
 }
 
@@ -423,6 +437,14 @@ pub(crate) async fn load_view_with_access(
     let mut view = asset_view(access, row, grant_role, starred);
     if row.kind == AssetKind::File {
         view.current_version = load_current_version(conn, ctx.caller.org_id, row.id).await?;
+        view.file_summary = view
+            .current_version
+            .as_ref()
+            .map(|version| FileSummaryView {
+                size_bytes: version.size_bytes,
+                content_type: version.content_type.clone(),
+                has_thumbnail: version.has_thumbnail,
+            });
     }
     Ok(view)
 }

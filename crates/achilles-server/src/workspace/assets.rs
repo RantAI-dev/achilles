@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::{
     AssetAccessResponse, AssetOwnerResponse, AssetPageResponse, AssetResponse, AssetSpaceResponse,
-    field_error, parse_uuid, query_value, read_json, workspace_caller,
+    FileSummaryResponse, field_error, parse_uuid, query_value, read_json, workspace_caller,
 };
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
@@ -45,6 +45,7 @@ use crate::org::{OrgCaller, OrgState};
         AssetOwnerResponse,
         AssetSpaceResponse,
         AssetAccessResponse,
+        FileSummaryResponse,
     ))
 )]
 pub(super) struct AssetsDoc;
