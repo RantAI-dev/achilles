@@ -1,7 +1,7 @@
 // Contract for the Workspace storage read behind the web quota bar, and the file summary on
 // asset rows that lets the Drive grid show size, type and thumbnail without one GET per file.
-// Server target only. Written before the build; do not edit to make them pass. The Trash case
-// (bytes moving from active to trash) is added once Trash ships (W4-2d).
+// Both targets. Written before the build; do not edit the original cases to make them pass. The
+// Trash case (bytes moving from active to trash and back, then gone after purge) is at the end.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
@@ -116,5 +116,33 @@ describeContract("workspace-storage", (target) => {
 
     await json(await putThumbnail(target(), org.member, file.id, webpBytes(320, 240), "image/webp"), 200);
     expect((await myDriveRow(org.member, file.id)).fileSummary?.hasThumbnail).toBe(true);
+  });
+
+  test("trash moves bytes from active to trash, restore moves them back, purge frees them", async () => {
+    const org = await freshOrg(target());
+    const bytes = bytesOf("trash me");
+    const file = await attachedFile(target(), org.member, { filename: "numbers.txt", contentType: "text/plain", bytes });
+    const trashPath = `${ASSETS_PATH}/${file.id}/trash`;
+    const restorePath = `${ASSETS_PATH}/${file.id}/restore`;
+
+    await json(await api(target(), "POST", trashPath, { cookie: org.member.cookie }), 200);
+    expect(await storageOf(org.member)).toEqual({
+      usedBytes: bytes.length,
+      activeBytes: 0,
+      trashBytes: bytes.length,
+      limitBytes: ORG_QUOTA_LIMIT,
+    });
+
+    await json(await api(target(), "POST", restorePath, { cookie: org.member.cookie }), 200);
+    expect(await storageOf(org.member)).toEqual({
+      usedBytes: bytes.length,
+      activeBytes: bytes.length,
+      trashBytes: 0,
+      limitBytes: ORG_QUOTA_LIMIT,
+    });
+
+    await json(await api(target(), "POST", trashPath, { cookie: org.member.cookie }), 200);
+    expect((await api(target(), "DELETE", `${ASSETS_PATH}/${file.id}`, { cookie: org.member.cookie })).status).toBe(204);
+    expect(await storageOf(org.member)).toEqual({ usedBytes: 0, activeBytes: 0, trashBytes: 0, limitBytes: ORG_QUOTA_LIMIT });
   });
 });
