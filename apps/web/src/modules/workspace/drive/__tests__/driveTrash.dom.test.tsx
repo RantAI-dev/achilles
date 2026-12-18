@@ -135,6 +135,17 @@ describe('the Trash view', () => {
     expect(await screen.findByText('Restore me')).toBeTruthy();
   });
 
+  it('the phone actions menu restores a row, so the name keeps its width below sm', async () => {
+    await createTrashedDoc('Menu restore me');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Menu restore me');
+    await openRowMenu('Menu restore me');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore' }));
+    await waitFor(() => expect(screen.queryAllByText('Menu restore me')).toHaveLength(0));
+  });
+
   it('opening a trashed row shows its trashed state, not the editor', async () => {
     await createTrashedDoc('Open trashed');
     mountDrive(driveRuntime([]));
