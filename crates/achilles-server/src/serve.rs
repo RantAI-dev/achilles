@@ -451,6 +451,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .into_future()
     );
 
+    // The gateway drain gets only the share of the shutdown timeout the room
+    // checkpoints do not need, so a socket ignoring the close cannot starve them.
+    let gateway_wait = crate::crdt::boot::shutdown_budget(config.shutdown_timeout).0;
+
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
@@ -458,7 +462,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             // timeout the signal path has always had: sockets close, rooms checkpoint,
             // then the compaction worker stops, all inside the one bounded shutdown.
             let shutdown = async {
-                gateway.shutdown(config.shutdown_timeout).await;
+                gateway.shutdown(gateway_wait).await;
                 crdt_boot.drain_after_gateway().await;
                 let _ = tokio::join!(
                     dispatcher_handle,
@@ -481,7 +485,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 let (server_res, (), _, _, _, _, _, _, _, ()) = tokio::join!(
                     &mut server,
                     async {
-                        gateway.shutdown(config.shutdown_timeout).await;
+                        gateway.shutdown(gateway_wait).await;
                         crdt_boot.drain_after_gateway().await;
                     },
                     dispatcher_handle,
@@ -523,7 +527,7 @@ where
         Err(err) => {
             tracing::warn!(
                 timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
-                "shutdown timed out waiting for in-flight requests"
+                "shutdown timed out before sockets, rooms and workers finished"
             );
             Err(err)
         }
