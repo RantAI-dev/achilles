@@ -22,6 +22,7 @@ import {
   DocSocket,
   docTicket,
   editOf,
+  encodeVaruint,
   eventually,
   expectOnlyMissing,
   fetchState,
@@ -79,17 +80,6 @@ async function expectRefused(t: ContractTarget, r: Room, refused: Uint8Array): P
 
 /** The v1 update struct info byte for a Skip. */
 const SKIP_INFO = 10;
-
-/** A lib0 variable-length unsigned integer, as the v1 update encoding writes a client id. */
-function varUint(value: number): number[] {
-  const bytes: number[] = [];
-  while (value > 0x7f) {
-    bytes.push((value & 0x7f) | 0x80);
-    value = Math.floor(value / 128);
-  }
-  bytes.push(value);
-  return bytes;
-}
 
 describeContract("crdt-sync", (target) => {
   describe("sync", () => {
@@ -438,7 +428,8 @@ describeContract("crdt-sync", (target) => {
       const r = await room(target());
       // The room's clock-gap check reads only inserted ranges and a Skip inserts none, so this
       // reaches the place index's Skip check (crates/achilles-crdt/src/places.rs) alone.
-      const skipOnly = Uint8Array.from([1, 1, ...varUint(r.bad.doc.clientID), 0, SKIP_INFO, 5, 0]);
+      // One client, one struct, the client id, clock 0, a Skip of length 5, an empty delete set.
+      const skipOnly = Uint8Array.from([1, 1, ...encodeVaruint(r.bad.doc.clientID), 0, SKIP_INFO, 5, 0]);
       const structs = Y.decodeUpdate(skipOnly).structs;
       expect(structs).toHaveLength(1);
       expect(structs[0]).toBeInstanceOf(Y.Skip);
