@@ -1999,7 +1999,8 @@ export interface paths {
         get: operations["get_asset"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Permanently deletes one trashed asset the caller may purge. */
+        delete: operations["purge_asset"];
         options?: never;
         head?: never;
         /** Renames one live asset the caller can edit. */
@@ -2349,6 +2350,23 @@ export interface paths {
         post?: never;
         /** Removes one explicit member: by a manager, or by the member themself. */
         delete: operations["remove_space_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/trash/empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently deletes the caller's trashed assets, at most 500 per call. */
+        post: operations["empty_trash"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3049,6 +3067,14 @@ export interface components {
         };
         /** @description Optional empty JSON body for `decline`, `cancel`, and `leave`. */
         EmptyCallActionRequest: Record<string, never>;
+        /** @description What one Empty Trash call purged. */
+        EmptyTrashResponse: {
+            hasMore: boolean;
+            /** Format: int64 */
+            purgedCount: number;
+            /** Format: int64 */
+            skippedHeldCount: number;
+        };
         /**
          * @description Reason a meeting session ended.
          * @enum {string}
@@ -13604,6 +13630,72 @@ export interface operations {
             };
         };
     };
+    purge_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asset permanently deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid asset id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not purge this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is not in Trash, or is under a legal hold */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     rename_asset: {
         parameters: {
             query?: never;
@@ -15495,6 +15587,35 @@ export interface operations {
             };
             /** @description The last manager cannot leave */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    empty_trash: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trash emptied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmptyTrashResponse"];
+                };
+            };
+            /** @description No live session */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

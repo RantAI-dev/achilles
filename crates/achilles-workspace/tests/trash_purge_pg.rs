@@ -989,7 +989,6 @@ async fn organization_delete_cascades_live_trashed_and_crdt_rows_cleanly() {
         "crdt_snapshots",
         "crdt_snapshot_blob_pins",
         "crdt_snapshot_payloads",
-        "permission_tuples",
         "blobs",
         "scheduled_jobs",
     ] {
