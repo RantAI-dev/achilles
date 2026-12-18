@@ -1,16 +1,13 @@
 import type { BlobRecord } from '../chatStore';
 import {
-  charLength,
   collectUnknownFields,
   errorResponse,
   type FieldError,
   fieldError,
   generateToken,
-  hasControlChars,
   jsonResponse,
   parseRawQuery,
   parseUuid,
-  trimWhitespace,
 } from '../http';
 import { detectMediaType } from '../../lib/mediaSniff';
 import { randomUuid } from '../../lib/randomUuid';
@@ -26,7 +23,8 @@ import {
   storePendingBlob,
   toBlobResource,
 } from './blobs';
-import { newAsset } from './workspaceAssets';
+import { isGifBytes } from './gifMagic';
+import { newAsset, validTitle } from './workspaceAssets';
 import { viewedSpace } from './workspaceSpaces';
 import { withinThumbnailCap } from './workspaceImageDims';
 
@@ -44,12 +42,6 @@ function storageLimit(requestId: string): Response {
   return errorResponse('workspace_storage_limit_reached', requestId);
 }
 
-/** A Drive title is 1 to 255 characters after trimming, with no control characters. */
-function validTitle(raw: string): string | null {
-  const title = trimWhitespace(raw);
-  return charLength(title) >= 1 && charLength(title) <= 255 && !hasControlChars(title) ? title : null;
-}
-
 /** The type sniffed from a blob's bytes, with the GIF magic `detectMediaType` does not name. */
 function detectedTypeOf(blob: BlobRecord): string | null {
   if (blob.detectedType) return blob.detectedType;
@@ -57,11 +49,7 @@ function detectedTypeOf(blob: BlobRecord): string | null {
   if (!bytes) return null;
   const sniffed = detectMediaType(bytes);
   if (sniffed) return sniffed;
-  const gif =
-    bytes.length >= 6 &&
-    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
-    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61;
-  if (gif) return 'image/gif';
+  if (isGifBytes(bytes)) return 'image/gif';
   // crates/achilles-blobs/src/sniff.rs:73-75 detect_file names a PDF the five-type sniff misses.
   const pdf =
     bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;

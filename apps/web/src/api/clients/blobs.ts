@@ -18,7 +18,7 @@ export interface UploadFileOptions {
   onCreated?: (blobId: string) => void;
 }
 
-function createAbortError(): Error {
+export function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
     return new DOMException('Aborted', 'AbortError');
   }
@@ -74,7 +74,7 @@ export type UploadTarget = components['schemas']['UploadTarget'];
 export async function putUploadedBytes(
   external: FetchLike,
   upload: UploadTarget,
-  bytes: ArrayBuffer,
+  bytes: ArrayBuffer | Blob,
   signal?: AbortSignal
 ): Promise<void> {
   const headers: Record<string, string> = {};

@@ -52,9 +52,13 @@ function trashed(requestId: string): Response {
 }
 
 /** A title is 1 to 255 characters after trimming, with no control characters. */
-function titleError(raw: string): FieldError | null {
+export function validTitle(raw: string): string | null {
   const title = trimWhitespace(raw);
-  return charLength(title) < 1 || charLength(title) > 255 || hasControlChars(title)
+  return charLength(title) >= 1 && charLength(title) <= 255 && !hasControlChars(title) ? title : null;
+}
+
+function titleError(raw: string): FieldError | null {
+  return validTitle(raw) === null
     ? fieldError('/title', 'invalid', 'Use 1 to 255 characters, with no control characters.')
     : null;
 }
