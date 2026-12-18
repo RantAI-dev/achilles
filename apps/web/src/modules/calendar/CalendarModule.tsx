@@ -39,7 +39,9 @@ import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
 import { calendarNowInZone } from './calendarNow';
-import { useWorkHoursPrefs } from './workHoursPrefs';
+import { useOwnHours, useProfileHours } from './useOwnHours';
+import { buildHourScale, type FoldEdge } from './hourScale';
+import { segmentOnDate } from './calendarSegments';
 import type { FocusRequest } from './useGridScroll';
 import { useMinuteTick } from './useCalendarTodayIso';
 import { EventFormModal } from './EventFormModal';
@@ -225,9 +227,38 @@ export const CalendarModule: React.FC = () => {
   );
 
   // The grid follows the person's own hours; Smart schedule and Rooms keep the company's.
-  const { prefs: hourPrefs, toggleFold } = useWorkHoursPrefs(callerId);
-  const gridStartHour = hourPrefs.hours?.start ?? calSettings.workStartHour;
-  const gridEndHour = hourPrefs.hours?.end ?? calSettings.workEndHour;
+  // Another person's calendar folds around the hours on their profile; the folds stay the caller's.
+  const { hours: ownHours, prefs: hourPrefs, toggleFold } = useOwnHours(callerId, calSettings);
+  const viewedProfileHours = useProfileHours(viewedUser.id && viewedUser.id !== callerId ? viewedUser.id : null);
+  const gridHours =
+    viewedUser.id && viewedUser.id !== callerId
+      ? (viewedProfileHours ?? { start: calSettings.workStartHour, end: calSettings.workEndHour })
+      : ownHours;
+  const gridStartHour = gridHours.start;
+  const gridEndHour = gridHours.end;
+  // A run opened for a notification's event, on top of the saved folds; Fold puts it back.
+  const [openedFor, setOpenedFor] = useState<Record<FoldEdge, boolean>>({ early: false, late: false });
+  const foldedOffHours = useMemo(
+    () => ({ early: hourPrefs.folded.early && !openedFor.early, late: hourPrefs.folded.late && !openedFor.late }),
+    [hourPrefs.folded, openedFor]
+  );
+  const onToggleFold = useCallback(
+    (edge: FoldEdge) => {
+      if (openedFor[edge]) setOpenedFor((o) => ({ ...o, [edge]: false }));
+      else toggleFold(edge);
+    },
+    [openedFor, toggleFold]
+  );
+  // A focused event inside a folded run is not drawn: open its run first, so its popover has a block.
+  const openFocused = useCallback(
+    (key: string, match: CalendarViewEvent) => {
+      const segment = segmentOnDate(match, match.date, ianaTimeZone);
+      const edge = segment ? buildHourScale(gridStartHour, gridEndHour, foldedOffHours).isFolded(segment) : null;
+      if (edge) setOpenedFor((o) => ({ ...o, [edge]: true }));
+      openFocusedEventKey(key);
+    },
+    [ianaTimeZone, gridStartHour, gridEndHour, foldedOffHours, openFocusedEventKey]
+  );
 
   const calendarFocus = useCalendarFocus({
     effectiveViewMode,
@@ -235,7 +266,7 @@ export const CalendarModule: React.FC = () => {
     ianaTimeZone,
     events: mappedEvents,
     eventsReady: eventsQuery.isSuccess && !eventsQuery.isFetching,
-    openFocusedEventKey,
+    openFocusedEventKey: openFocused,
   });
 
   const busyBlocks = useMemo(() => {
@@ -501,8 +532,8 @@ export const CalendarModule: React.FC = () => {
           hasSecondaryTz={hasSecondaryTz}
           formatSecondaryHour={formatSecondaryHour}
           nowHour={nowHour}
-          foldedOffHours={hourPrefs.folded}
-          onToggleFold={toggleFold}
+          foldedOffHours={foldedOffHours}
+          onToggleFold={onToggleFold}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
           focusRequest={focusRequest}
@@ -535,8 +566,8 @@ export const CalendarModule: React.FC = () => {
           hasSecondaryTz={hasSecondaryTz}
           formatSecondaryHour={formatSecondaryHour}
           nowHour={nowHour}
-          foldedOffHours={hourPrefs.folded}
-          onToggleFold={toggleFold}
+          foldedOffHours={foldedOffHours}
+          onToggleFold={onToggleFold}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
           focusRequest={focusRequest}
