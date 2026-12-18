@@ -113,6 +113,9 @@ async fn stop_failing_org_ledger_inserts(pool: &PgPool) {
         .unwrap();
 }
 
+/// The message the loop logs when a whole pass fails.
+const PASS_FAILED_MESSAGE: &str = "storage reconcile pass failed";
+
 /// One `warn!` event as the test saw it: its fields as text.
 struct Recorded {
     fields: Vec<(String, String)>,
@@ -159,13 +162,14 @@ impl Events {
             .count()
     }
 
-    /// Whether a whole pass has failed and been logged by the loop (an `error` with no org).
+    /// Whether the loop has logged a failed pass. It logs that message once per failed pass, and an
+    /// organization's own failure logs a different one.
     fn pass_failed(&self) -> bool {
         self.0
             .lock()
             .unwrap()
             .iter()
-            .any(|event| event.field("org_id").is_none() && event.field("error").is_some())
+            .any(|event| event.field("message").as_deref() == Some(PASS_FAILED_MESSAGE))
     }
 }
 
