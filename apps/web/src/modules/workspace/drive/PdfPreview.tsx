@@ -103,12 +103,25 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         // maxImageSize / canvasMaxAreaInBytes are DocumentInitParameters in pdf.js v6: one
         // embedded image is capped at the canvas pixel budget, and the worker downsizes
         // offscreen canvases past ~64 MiB instead of guessing.
+        // The decoder data (wasm image decoders, CMaps, standard fonts, ICC profiles) is
+        // served same-origin from `pdfjs/…` by the vite plugin in vite/pdfjsAssets.ts.
+        // useWasm stays true: in v6 a failed wasm decode falls back to importing
+        // `<name>_nowasm_fallback.js` under wasmUrl, which is same-origin and not emitted,
+        // so it 404s in the worker instead of loading code from elsewhere; useWasm:false
+        // would go straight to that JS fallback.
+        const assetBase = `${import.meta.env.BASE_URL || '/'}pdfjs/`;
         const params = {
           data: new Uint8Array(bytes),
           isEvalSupported: false,
           enableXfa: false,
           maxImageSize: PDF_MAX_CANVAS_PIXELS,
           canvasMaxAreaInBytes: 64 * 1024 * 1024,
+          wasmUrl: `${assetBase}wasm/`,
+          useWasm: true,
+          cMapUrl: `${assetBase}cmaps/`,
+          cMapPacked: true,
+          standardFontDataUrl: `${assetBase}standard_fonts/`,
+          iccUrl: `${assetBase}iccs/`,
         };
         const loadingTask = pdfjs.getDocument(params);
         loadingTaskRef.current = loadingTask;
