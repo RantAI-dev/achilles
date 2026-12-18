@@ -4,11 +4,15 @@
 // leaving the mutation cache on refusal.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
+import type { FetchLike, Transport } from '../../../../api/http';
+import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
+import { useConnectionRestored } from '../../connectionRestored';
+import { resetAllStores } from '../../../../store/resetRegistry';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import { ALEX_ID, JORDAN_ID, navigateToEntity, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 import {
@@ -236,6 +240,58 @@ describe('opening a share link: the review fixes', () => {
       Date.now = realNow;
       globalThis.setTimeout = realSetTimeout;
     }
+  });
+
+  it('after a store reset the first ready is the first again, for every mounted subscriber', () => {
+    const fake = fakeWsTransport();
+    let first = 0;
+    let second = 0;
+    const unused: Transport = { request: () => Promise.reject(new Error('unused')) };
+    const noFetch: FetchLike = () => Promise.reject(new Error('unused'));
+    const runtime: RuntimeHandle = {
+      router: { auth: unused, forFeature: () => unused, external: () => noFetch },
+      setActingUser: () => {},
+      resetDemo: () => {},
+      ws: fake.ws,
+    };
+    const Probe = ({ onRestored }: { onRestored: () => void }) => {
+      useConnectionRestored(onRestored);
+      return null;
+    };
+    render(
+      <RuntimeProvider runtime={runtime}>
+        <Probe
+          onRestored={() => {
+            first += 1;
+          }}
+        />
+        <Probe
+          onRestored={() => {
+            second += 1;
+          }}
+        />
+      </RuntimeProvider>
+    );
+    const ready = () =>
+      act(() => {
+        fake.emit({ type: 'ready', userId: JORDAN_ID, orgId: 'org-1' });
+      });
+    ready();
+    expect(first).toBe(0);
+    expect(second).toBe(0);
+    ready();
+    expect(first).toBe(1);
+    expect(second).toBe(1);
+
+    // Persona switch / sign-out reset: the next ready is the new session's first, so a link
+    // opened after it stays open; only the ready after that counts as a reconnect.
+    resetAllStores();
+    ready();
+    expect(first).toBe(1);
+    expect(second).toBe(1);
+    ready();
+    expect(first).toBe(2);
+    expect(second).toBe(2);
   });
 
   it('7: normal access keeps the file after missed frames', async () => {
