@@ -310,6 +310,7 @@ dependencies = [
  "achilles-notify",
  "achilles-perm",
  "achilles-realtime",
+ "achilles-tasks",
  "achilles-workspace",
  "axum",
  "base64ct",
@@ -330,6 +331,23 @@ dependencies = [
  "utoipa",
  "uuid",
  "yrs",
+]
+
+[[package]]
+name = "achilles-tasks"
+version = "0.1.0"
+dependencies = [
+ "achilles-audit",
+ "achilles-contacts",
+ "achilles-core",
+ "achilles-db",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sqlx",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]

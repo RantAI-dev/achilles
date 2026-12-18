@@ -461,7 +461,7 @@ fn service(state: &OrgState) -> TeamService {
 }
 
 /// Extracts raw `limit` and `cursor` values from a URL query string without requiring `axum/query`.
-fn page_query(query: Option<&str>) -> (Option<String>, Option<String>) {
+pub(super) fn page_query(query: Option<&str>) -> (Option<String>, Option<String>) {
     let Some(query) = query else {
         return (None, None);
     };
