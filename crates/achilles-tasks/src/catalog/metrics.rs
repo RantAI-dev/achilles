@@ -442,11 +442,10 @@ pub async fn list_metrics(
             .fetch_all(&mut *tx)
             .await
             .map_err(db)?;
-        if rows.is_empty() {
-            break;
-        }
         let fetched = rows.len();
-        let last_id = rows[fetched - 1].id;
+        let Some(last_id) = rows.last().map(|row| row.id) else {
+            break;
+        };
         for row in rows {
             if can_read_metric(&mut tx, caller, &row).await? {
                 out.push(hydrate_metric(&mut tx, caller.org_id, row).await?);

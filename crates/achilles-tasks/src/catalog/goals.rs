@@ -440,11 +440,10 @@ pub async fn list_goals(
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        if ids.is_empty() {
-            break;
-        }
         let fetched = ids.len();
-        let last_id = ids[fetched - 1];
+        let Some(last_id) = ids.last().copied() else {
+            break;
+        };
         for gid in ids {
             if can_read_goal(&mut tx, caller, gid).await? {
                 out.push(hydrate_goal(&mut tx, caller, gid).await?);
@@ -804,11 +803,10 @@ pub async fn list_initiatives(
         .fetch_all(&mut *tx)
         .await
         .map_err(db)?;
-        if ids.is_empty() {
-            break;
-        }
         let fetched = ids.len();
-        let last_id = ids[fetched - 1];
+        let Some(last_id) = ids.last().copied() else {
+            break;
+        };
         for id in ids {
             if can_read_initiative(&mut tx, caller, id).await? {
                 out.push(hydrate_initiative(&mut tx, caller, id).await?);

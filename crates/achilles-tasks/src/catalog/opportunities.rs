@@ -426,7 +426,7 @@ pub async fn list_opportunities(
         let rows: Vec<OpportunityRow> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
             .bind(caller.org_id)
             .bind(product_id)
-            .bind(query.horizon)
+            .bind(&query.horizon)
             .bind(include_archived)
             .bind(feature_id)
             .bind(query.stage.as_deref())
@@ -435,11 +435,10 @@ pub async fn list_opportunities(
             .fetch_all(&mut *tx)
             .await
             .map_err(db)?;
-        if rows.is_empty() {
-            break;
-        }
         let fetched = rows.len();
-        let last_id = rows[fetched - 1].id;
+        let Some(last_id) = rows.last().map(|row| row.id) else {
+            break;
+        };
         for row in rows {
             let hydrated = hydrate_opportunity(&mut tx, caller, row).await?;
             if let Some(ref want_stage) = query.stage
