@@ -2,7 +2,7 @@
 // near the viewport that has one, a failed image re-mints exactly once, a refused mint falls
 // back without re-reading the asset, and type and size come from the file summary.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type QueryClient } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { envelope, tick, type Route } from '../../../../auth/__tests__/fakeServer';
@@ -220,7 +220,67 @@ describe('Drive grid thumbnails', () => {
     await tick(30);
     expect(thumbnailMints(calls, 'asset-refused-remint')).toHaveLength(2);
   });
+
+  it('keeps a shown thumbnail when a background refetch fails, then takes the new URL', async () => {
+    const stage = { n: 0 };
+    const asset = fileAsset('asset-latch', 'latch.png', {
+      contentType: 'image/png',
+      sizeBytes: 1536,
+      hasThumbnail: true,
+    });
+    const route: Route = () => {
+      stage.n += 1;
+      if (stage.n === 2) return envelope(403, 'permission_denied');
+      return Response.json({
+        url: `https://files.test/asset-latch-${stage.n}.png`,
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        filename: 'asset-latch.png',
+        contentType: 'image/png',
+        sizeBytes: 1536,
+      });
+    };
+    const clientRef: { current: QueryClient | null } = { current: null };
+    const { calls } = mountGrid([asset], { [downloadKey('asset-latch')]: route }, <QueryClientProbe clientRef={clientRef} />);
+    await screen.findByText('latch.png');
+    showNear('asset-latch');
+    const stageEl = document.querySelector('[data-drive-thumbnail="asset-latch"]');
+    await waitFor(() => expect(stageEl?.querySelectorAll('img')).toHaveLength(1));
+    expect(stageEl?.querySelector('img')?.getAttribute('src')).toContain('asset-latch-1');
+
+    const thumbnailKey = () =>
+      clientRef.current
+        ?.getQueryCache()
+        .findAll({ queryKey: ['workspace'] })
+        .find((q) => q.queryKey.includes('asset-latch') && q.queryKey.includes('thumbnail'))?.queryKey;
+    const refetchInBackground = async () => {
+      await act(async () => {
+        await clientRef.current?.invalidateQueries({ queryKey: thumbnailKey() });
+      });
+    };
+
+    // A background refetch (not an image error) is refused: the good image already on
+    // screen stays, because the retained URL is still the shown one.
+    await refetchInBackground();
+    await tick(30);
+    expect(thumbnailMints(calls, 'asset-latch')).toHaveLength(2);
+    expect(stageEl?.querySelectorAll('img')).toHaveLength(1);
+    expect(stageEl?.querySelector('img')?.getAttribute('src')).toContain('asset-latch-1');
+    expect(stageEl?.querySelectorAll('svg')).toHaveLength(0);
+
+    // The next background refetch succeeds: the card takes the fresh URL.
+    await refetchInBackground();
+    await waitFor(() => expect(stageEl?.querySelector('img')?.getAttribute('src')).toContain('asset-latch-3'));
+    expect(stageEl?.querySelectorAll('img')).toHaveLength(1);
+    await tick(30);
+    expect(thumbnailMints(calls, 'asset-latch')).toHaveLength(3);
+  });
 });
+
+/** Hands the test the mounted query client, so a background refetch can be driven directly. */
+function QueryClientProbe({ clientRef }: { clientRef: { current: QueryClient | null } }) {
+  clientRef.current = useWorkspaceQueryClient();
+  return null;
+}
 
 /** Reads one asset detail, so a refused thumbnail mint that invalidated the read would show. */
 function AssetReadProbe({ assetId }: { assetId: string }) {
