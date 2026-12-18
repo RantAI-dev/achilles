@@ -17073,9 +17073,15 @@
         "required": [
           "purgedCount",
           "skippedHeldCount",
+          "failedCount",
           "hasMore"
         ],
         "properties": {
+          "failedCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
           "hasMore": {
             "type": "boolean"
           },

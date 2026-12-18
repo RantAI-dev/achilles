@@ -3087,6 +3087,8 @@ export interface components {
         EmptyCallActionRequest: Record<string, never>;
         /** @description What one Empty Trash call purged. */
         EmptyTrashResponse: {
+            /** Format: int64 */
+            failedCount: number;
             hasMore: boolean;
             /** Format: int64 */
             purgedCount: number;
