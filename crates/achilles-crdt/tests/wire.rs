@@ -1589,7 +1589,11 @@ fn one_block_per_client_frame_peak_stays_pinned() {
     // for one stored block; with shrinking it retains one. Pin the retained
     // bytes the same way as the single-client shape above, counting block and
     // skipped capacities plus the client entries themselves, so this shape
-    // cannot grow back past the single-client worst case unnoticed.
+    // cannot grow back past the single-client worst case unnoticed. The 40 MiB
+    // pin is not the full peak: the counted measure leaves out the `clients`
+    // doubling while it grows (about 8.4 + 16.8 MB), `block_index` (about
+    // 4.5 MB), `seen_clients` (about 2.4 MB) and allocator headers. The true
+    // peak for this shape is about 50 MB, not the about 35 MB counted here.
     let block_size = std::mem::size_of::<WireBlock>();
     let client_size = std::mem::size_of::<WireClient>();
     assert!(block_size <= 176, "WireBlock grew to {block_size} bytes");
