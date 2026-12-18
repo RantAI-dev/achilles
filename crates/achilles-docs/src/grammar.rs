@@ -10,7 +10,9 @@ use achilles_crdt::{
     ExactPlace, HandlerViolation, LivenessCache, NominalPlace, PlaceIndex, Resolution,
     ResolvedBlock, Wid, WireBlock, WireContent, WireItem, WireTypeRef, WireUpdate,
 };
-use achilles_doc_codec::{YAny, YNode, YRun, allowed_map, schema, validate_y_element_with_allowed};
+use achilles_doc_codec::{
+    YAny, YNode, YRun, allowed_map_cached, schema, validate_y_element_with_allowed,
+};
 use yrs::branch::BranchID;
 use yrs::types::TypeRef;
 use yrs::{Doc, Transact};
@@ -78,7 +80,7 @@ struct Grammar<'a> {
     mode: CheckMode,
     parents: HashMap<Wid, Option<ParentKind>>,
     formats: HashMap<(String, String, bool), bool>,
-    allowed: HashMap<String, BTreeSet<String>>,
+    allowed: &'static HashMap<String, BTreeSet<String>>,
 }
 
 /// Checks every block of `wire` against the slot its resolved place gives it.
@@ -99,8 +101,8 @@ pub(crate) fn check_wire(
         mode,
         parents: HashMap::new(),
         formats: HashMap::new(),
-        // Built once per check: a format verdict must not rebuild the schema map per item.
-        allowed: allowed_map(schema),
+        // The codec's cached map: one per process, not one per check.
+        allowed: allowed_map_cached(schema),
     };
     let mut cache = LivenessCache::new();
     for (block, resolved) in wire.iter_blocks().zip(resolution.blocks()) {
@@ -385,7 +387,7 @@ impl Grammar<'_> {
                 }],
             };
             count_codec_run();
-            validate_y_element_with_allowed(&node, Some("doc"), 1, &self.allowed).is_ok()
+            validate_y_element_with_allowed(&node, Some("doc"), 1, self.allowed).is_ok()
         };
         self.formats.insert(cache_key, verdict);
         if verdict {
