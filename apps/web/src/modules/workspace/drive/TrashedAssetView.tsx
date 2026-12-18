@@ -1,0 +1,69 @@
+import React, { useState } from 'react';
+import { Trash2 } from 'lucide-react';
+import { formatMutationError } from '../../../api/errors';
+import type { AssetResponse } from '../../../api/clients/workspace';
+import { useRestoreAsset } from '../../../api/queries/useWorkspaceTrash';
+import { Button } from '../../../components/ui/button';
+import { AssetKindIcon, fullDateLabel, placeLabel } from './driveCells';
+
+interface TrashedAssetViewProps {
+  asset: AssetResponse;
+  currentUserId: string;
+  onBack: () => void;
+}
+
+/**
+ * What opening a trashed row shows instead of the editor: where it was, when it was deleted and
+ * when it goes forever, with Restore. A refusal keeps this screen and shows the server's message;
+ * a restore refreshes the read, so the module then opens the editor itself.
+ */
+export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({ asset, currentUserId, onBack }) => {
+  const restore = useRestoreAsset();
+  const [error, setError] = useState<string | null>(null);
+  const place = asset.space?.name ?? placeLabel(asset.owner.id, currentUserId);
+
+  const handleRestore = async () => {
+    if (restore.isPending) return;
+    setError(null);
+    try {
+      await restore.mutateAsync(asset.id);
+    } catch (err) {
+      setError(formatMutationError(err));
+    }
+  };
+
+  return (
+    <div className="h-full flex flex-col items-center justify-center gap-4 bg-background px-6 text-center">
+      <span className="h-12 w-12 rounded-full bg-muted/60 inline-flex items-center justify-center">
+        <Trash2 className="h-5 w-5 text-muted-foreground" />
+      </span>
+      <div className="space-y-1.5 max-w-md">
+        <p className="text-sm font-medium text-foreground">
+          <span className="inline-flex items-center gap-2 align-middle">
+            <AssetKindIcon kind={asset.kind} />
+            {asset.title}
+          </span>{' '}
+          is in Trash.
+        </p>
+        <p className="text-sm text-muted-foreground">
+          It was in {place}
+          {asset.trashedAt ? ` and was deleted on ${fullDateLabel(asset.trashedAt)}` : ''}.
+          {asset.purgeAt ? ` Deleted forever on ${fullDateLabel(asset.purgeAt)}.` : ''}
+        </p>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button type="button" variant="outline" size="md" onClick={onBack}>
+          Back to Drive
+        </Button>
+        <Button type="button" variant="default" size="md" disabled={restore.isPending} onClick={handleRestore}>
+          Restore
+        </Button>
+      </div>
+    </div>
+  );
+};

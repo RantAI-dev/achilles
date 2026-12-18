@@ -35,13 +35,15 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
     ? activeSpace.name
     : inSpace
       ? 'Space'
-      : driveSection === 'starred'
-        ? 'Starred'
-        : driveSection === 'my-drive'
-          ? 'My Drive'
-          : driveSection === 'shared-with-me'
-            ? 'Shared with Me'
-            : 'Recent';
+      : driveSection === 'trash'
+        ? 'Trash'
+        : driveSection === 'starred'
+          ? 'Starred'
+          : driveSection === 'my-drive'
+            ? 'My Drive'
+            : driveSection === 'shared-with-me'
+              ? 'Shared with Me'
+              : 'Recent';
 
   const SpaceBadgeIcon =
     activeSpace?.visibility === 'company'

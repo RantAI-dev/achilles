@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Clock, HardDrive, Lock, Star, Users } from 'lucide-react';
+import { Clock, HardDrive, Lock, Star, Trash2, Users } from 'lucide-react';
 import {
   useWorkspaceSettings,
   useWorkspaceSpaces,
@@ -17,6 +17,7 @@ const DRIVE_ENTRIES: { id: DriveSection; label: string; Icon: React.FC<{ classNa
   { id: 'my-drive', label: 'My Drive', Icon: HardDrive },
   { id: 'shared-with-me', label: 'Shared with Me', Icon: Users },
   { id: 'starred', label: 'Starred', Icon: Star },
+  { id: 'trash', label: 'Trash', Icon: Trash2 },
 ];
 
 /**

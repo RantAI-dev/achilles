@@ -10,6 +10,7 @@ import {
   Pencil,
   Share2,
   Star,
+  Trash2,
 } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import type { AssetResponse } from '../../../api/clients/workspace';
@@ -20,6 +21,8 @@ interface AssetMoreMenuProps {
   compact?: boolean;
   /** Whether project UI may render (the tasks door); Link to Project follows it. */
   showProjects: boolean;
+  /** Whether the server would let this caller trash the asset; Move to Trash follows it. */
+  canTrash?: boolean;
   actions: DriveAssetActions;
 }
 
@@ -34,6 +37,7 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
   asset: a,
   compact = false,
   showProjects,
+  canTrash = false,
   actions,
 }) => {
   const target = {
@@ -100,6 +104,12 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
               <Star className="h-4 w-4 text-muted-foreground" />
               <span>{a.isStarred ? 'Unstar' : 'Star'}</span>
             </Menu.Item>
+            {canTrash && (
+              <Menu.Item onClick={() => actions.trash(a)} className={itemClass}>
+                <Trash2 className="h-4 w-4 text-muted-foreground" />
+                <span>Move to Trash</span>
+              </Menu.Item>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
