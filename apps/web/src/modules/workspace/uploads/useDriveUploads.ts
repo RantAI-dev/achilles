@@ -37,7 +37,8 @@ export interface UploadItem {
 
 interface InternalItem {
   view: UploadItem;
-  source: UploadSource;
+  /** Dropped once the item settles done or cancelled; a failed item keeps it for retry. */
+  source: UploadSource | null;
   controller: AbortController;
   cancelled: boolean;
   queued: boolean;
@@ -140,6 +141,7 @@ export class DriveUploadQueue {
     if (!item.running) {
       item.queued = false;
       this.setStatus(item, 'cancelled');
+      this.releasePayload(item);
       this.emit();
       this.pump();
     }
@@ -183,6 +185,12 @@ export class DriveUploadQueue {
     this.emit();
   }
 
+  /** Drops the held bytes and source once an item settles: a done or cancelled row keeps neither. */
+  private releasePayload(item: InternalItem): void {
+    item.bytes = null;
+    item.source = null;
+  }
+
   private setStatus(item: InternalItem, status: UploadStatus): void {
     item.view.status = status;
     // A settled item (done, failed, cancelled) keeps the step it stopped at.
@@ -218,14 +226,18 @@ export class DriveUploadQueue {
       // An attach that answered after a cancel still landed in the Drive: settle done, never stuck.
       if (item.view.assetId !== null || (!item.cancelled && this.items.has(item.view.id))) {
         this.setStatus(item, 'done');
+        this.releasePayload(item);
       } else if (item.cancelled && this.items.has(item.view.id)) {
         this.setStatus(item, 'cancelled');
+        this.releasePayload(item);
       }
     } catch (err) {
       if (item.view.assetId !== null) {
         this.setStatus(item, 'done');
+        this.releasePayload(item);
       } else if (item.cancelled || isAbortError(err)) {
         this.setStatus(item, 'cancelled');
+        this.releasePayload(item);
       } else {
         item.view.error = err;
         item.view.retryable = !isFinalError(err);
@@ -248,7 +260,7 @@ export class DriveUploadQueue {
       this.setStatus(item, step);
       this.emit();
       if (step === 'hashing') {
-        const hashed = await hashUploadFile(item.source, signal());
+        const hashed = await hashUploadFile(item.source!, signal());
         item.bytes = hashed.bytes;
         item.sha256 = hashed.sha256;
         item.resumeStep = 'starting';
@@ -257,9 +269,9 @@ export class DriveUploadQueue {
         const created = await initWorkspaceUpload(
           transport,
           {
-            filename: item.source.name,
-            contentType: item.source.type || 'application/octet-stream',
-            sizeBytes: item.source.size,
+            filename: item.source!.name,
+            contentType: item.source!.type || 'application/octet-stream',
+            sizeBytes: item.source!.size,
             sha256: item.sha256!,
             ...(item.view.spaceId ? { spaceId: item.view.spaceId } : {}),
           },
@@ -306,7 +318,7 @@ export class DriveUploadQueue {
   /** A thumbnail failure never fails the upload: it is made and stored best effort. */
   private async tryThumbnail(item: InternalItem, assetId: string): Promise<void> {
     try {
-      if (!item.bytes) return;
+      if (!item.bytes || !item.source) return;
       if (!isRasterImage(new Uint8Array(item.bytes, 0, Math.min(64, item.bytes.byteLength)))) return;
       // The picker's File is a Blob; only the thumbnail maker needs that wider shape.
       const make =

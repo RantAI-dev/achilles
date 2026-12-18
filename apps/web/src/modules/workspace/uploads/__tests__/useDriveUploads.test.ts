@@ -281,6 +281,37 @@ describe('DriveUploadQueue', () => {
     expect(external.puts).toHaveLength(3);
   });
 
+  test('a done or cancelled item drops its bytes and source; a failed one keeps them for retry', async () => {
+    const internalOf = (queue: DriveUploadQueue, id: string) =>
+      (
+        queue as unknown as {
+          items: Map<string, { bytes: ArrayBuffer | null; source: unknown }>;
+        }
+      ).items.get(id)!;
+
+    const doneHarness = harness();
+    const [doneId] = doneHarness.queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    await waitFor(doneHarness.queue, doneId, 'done');
+    expect(internalOf(doneHarness.queue, doneId).bytes).toBeNull();
+    expect(internalOf(doneHarness.queue, doneId).source).toBeNull();
+
+    const cancelHarness = harness();
+    cancelHarness.external.hangPuts = true;
+    const [cancelId] = cancelHarness.queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    await waitFor(cancelHarness.queue, cancelId, 'uploading');
+    cancelHarness.queue.cancel(cancelId);
+    await waitFor(cancelHarness.queue, cancelId, 'cancelled');
+    expect(internalOf(cancelHarness.queue, cancelId).bytes).toBeNull();
+    expect(internalOf(cancelHarness.queue, cancelId).source).toBeNull();
+
+    const failHarness = harness();
+    failHarness.external.failFirstPut = true;
+    const [failId] = failHarness.queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    await waitFor(failHarness.queue, failId, 'failed');
+    expect(internalOf(failHarness.queue, failId).bytes).not.toBeNull();
+    expect(internalOf(failHarness.queue, failId).source).not.toBeNull();
+  });
+
   test('at most three uploads run at once', async () => {
     const { external, queue } = harness();
     external.hangPuts = true;
