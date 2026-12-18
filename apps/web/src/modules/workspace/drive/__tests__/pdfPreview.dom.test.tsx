@@ -480,6 +480,33 @@ describe('PdfPreview URL pinning', () => {
     expect(state.getDocumentCalls).toHaveLength(2);
   });
 
+  it('a refused first fetch re-mints once and shows the fresh URL', async () => {
+    const { mint } = countingMintAndFetch();
+    const fetchUrls: string[] = [];
+    const external: FetchLike = (url) => {
+      fetchUrls.push(String(url));
+      return Promise.resolve(
+        fetchUrls.length === 1 ? new Response('expired', { status: 403 }) : new Response(new Uint8Array(PDF_BYTES), { status: 200 })
+      );
+    };
+    mountPdf(mint, external);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-2.pdf']);
+  });
+
+  it('two refused fetches show the card after exactly two fetches', async () => {
+    const { mint } = countingMintAndFetch();
+    const fetchUrls: string[] = [];
+    const external: FetchLike = (url) => {
+      fetchUrls.push(String(url));
+      return Promise.resolve(new Response('expired', { status: 403 }));
+    };
+    mountPdf(mint, external);
+    expect(await screen.findByText('This PDF could not be shown here. Download it to read it.')).toBeTruthy();
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-2.pdf']);
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+
   it('re-opening inside the stale window fetches and loads exactly once per open', async () => {
     const { mint, external, fetchUrls, mintCount } = countingMintAndFetch();
     const first = mountPdf(mint, external);
