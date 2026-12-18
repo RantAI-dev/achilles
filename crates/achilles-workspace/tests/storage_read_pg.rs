@@ -406,3 +406,63 @@ async fn an_attached_file_counts_active_and_list_rows_carry_the_file_summary() {
     );
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_file_without_a_current_version_has_no_file_summary() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let org = org(pool).await;
+    let member = person(pool, org, "member").await;
+    let svc = service(pool.clone(), 0);
+    let who = caller(member, org, OrgRole::Member);
+
+    // Attached through the service, so the owner's grant exists, then the current version pointer
+    // is cleared. The joins of the list query and the single read both find nothing, so neither
+    // answer may invent a zero summary.
+    let blob = ready_blob(pool, org, member, 200, "image/jpeg").await;
+    reservation(pool, org, blob, 200).await;
+    let file_id = svc.attach_file(&who, blob, None, None).await.unwrap().id;
+    sqlx::query(
+        "UPDATE workspace_assets SET current_file_version_id = NULL \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(file_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let page = svc
+        .list_assets(
+            &who,
+            &AssetListQuery {
+                view: View::MyDrive,
+                space_id: None,
+                q: None,
+                kinds: Vec::new(),
+                owner_id: None,
+                sort: AssetSort::default(),
+                limit: 50,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    let row = page
+        .data
+        .iter()
+        .find(|row| row.id == file_id)
+        .expect("the file is in My Drive");
+    assert!(
+        row.file_summary.is_none(),
+        "a list row of a file with no version has no summary"
+    );
+
+    let single = svc.get_asset(&who, file_id).await.unwrap();
+    assert!(
+        single.file_summary.is_none(),
+        "a single read of a file with no version has no summary"
+    );
+    assert!(single.current_version.is_none());
+    db.finish().await;
+}
