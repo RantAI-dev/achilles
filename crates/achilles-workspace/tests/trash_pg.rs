@@ -297,6 +297,19 @@ fn code_of(err: &WorkspaceError) -> ErrorCode {
     }
 }
 
+/// A racing call may lose to its rival (`asset_trashed`, `conflict`) but never fail otherwise:
+/// a deadlock or a ledger invariant error fails the round.
+fn assert_clean<T>(round: usize, what: &str, result: &Result<T, WorkspaceError>) {
+    assert!(
+        matches!(
+            result,
+            Ok(_) | Err(WorkspaceError::AssetTrashed | WorkspaceError::Conflict(_))
+        ),
+        "round {round}: {what} failed: {:?}",
+        result.as_ref().err()
+    );
+}
+
 async fn join<T>(handle: tokio::task::JoinHandle<T>) -> T {
     match handle.await {
         Ok(value) => value,
@@ -951,13 +964,14 @@ async fn trash_restore_and_duplicate_racing_never_drive_counts_negative_and_reco
             let who = who.clone();
             tokio::spawn(async move { svc.duplicate_asset(&who, asset, None).await })
         };
-        let _ = join(trash).await;
-        let _ = join(restore).await;
+        assert_clean(round, "trash", &join(trash).await);
+        assert_clean(round, "restore", &join(restore).await);
         let dup = join(duplicate).await;
+        assert_clean(round, "duplicate", &dup);
         if let Ok(copy) = &dup {
             // A duplicate that landed is a live copy sharing both blobs; trash it so the
             // round's expectations stay about the original asset only.
-            let _ = svc.trash_asset(&who, copy.id).await;
+            assert_clean(round, "trash copy", &svc.trash_asset(&who, copy.id).await);
         }
         for blob_id in [blob, thumb] {
             let (_, live, trashed_count) = refs(&pool, org, blob_id).await.unwrap();

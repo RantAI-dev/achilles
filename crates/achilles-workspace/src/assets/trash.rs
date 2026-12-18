@@ -1,6 +1,7 @@
 //! Moving an asset to Trash and restoring it, with the storage ledger's live-wins partition
 //! moved in the same transaction. Lock order: the organization row `FOR KEY SHARE`, the asset
-//! row, the org storage row, then the per-blob refs rows in blob id order.
+//! row, on restore the Space row `FOR SHARE`, the org storage row, then the per-blob refs rows in
+//! blob id order (the canonical order in `achilles_core::workspace_hooks`).
 
 use std::collections::HashMap;
 
@@ -173,19 +174,6 @@ impl WorkspaceService {
         if !self.may_trash_on(&mut tx, caller, &row).await? {
             return Err(WorkspaceError::PermissionDenied);
         }
-        lock_org_storage(&mut tx, caller.org_id).await?;
-        for (blob_id, size, count) in asset_blob_refs(&mut tx, caller.org_id, asset_id).await? {
-            shift_blob_to_live(&mut tx, caller.org_id, blob_id, size, count).await?;
-        }
-        sqlx::query(
-            "UPDATE workspace_assets \
-             SET trashed_at = NULL, purge_at = NULL, updated_at = now() \
-             WHERE org_id = $1 AND id = $2",
-        )
-        .bind(caller.org_id)
-        .bind(asset_id)
-        .execute(&mut *tx)
-        .await?;
         // A Space deleted while the asset sat in Trash (the delete lands in a later slice)
         // leaves `space_id` pointing at nothing; the asset returns to the owner's My Drive.
         let fell_back = match row.space_id {
@@ -201,6 +189,19 @@ impl WorkspaceService {
             }
             None => false,
         };
+        lock_org_storage(&mut tx, caller.org_id).await?;
+        for (blob_id, size, count) in asset_blob_refs(&mut tx, caller.org_id, asset_id).await? {
+            shift_blob_to_live(&mut tx, caller.org_id, blob_id, size, count).await?;
+        }
+        sqlx::query(
+            "UPDATE workspace_assets \
+             SET trashed_at = NULL, purge_at = NULL, updated_at = now() \
+             WHERE org_id = $1 AND id = $2",
+        )
+        .bind(caller.org_id)
+        .bind(asset_id)
+        .execute(&mut *tx)
+        .await?;
         let current = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
