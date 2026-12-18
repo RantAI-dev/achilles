@@ -25,6 +25,13 @@ import { CancelledEventBadge } from './CancelledEventBadge';
 import { foldLabel, scaledBox, type FoldEdge, type HourScale } from './hourScale';
 import { escapedAttributeValue } from './useGridScroll';
 
+/** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */
+export function foldCountText(events: number, busy: number): string {
+  const parts: string[] = [];
+  if (events > 0) parts.push(`${events} ${events === 1 ? 'event' : 'events'}`);
+  if (busy > 0) parts.push(`${busy} busy`);
+  return parts.join(' · ');
+}
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };
@@ -126,21 +133,26 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
   });
 
   // Items wholly inside a folded run are counted on the fold instead of drawn.
-  const folded: Record<FoldEdge, { count: number; firstId: string | null }> = {
-    early: { count: 0, firstId: null },
-    late: { count: 0, firstId: null },
+  // Events and busy blocks are counted apart: a busy block on someone's calendar is not an event.
+  const folded: Record<FoldEdge, { events: number; busy: number; firstId: string | null }> = {
+    early: { events: 0, busy: 0, firstId: null },
+    late: { events: 0, busy: 0, firstId: null },
   };
   for (let i = dayEntries.length - 1; i >= 0; i--) {
     const edge = scale.isFolded(dayEntries[i].segment);
     if (edge) {
-      folded[edge].count += 1;
+      folded[edge][dayEntries[i].kind === 'busy' ? 'busy' : 'events'] += 1;
       // Entries are sorted by start, so the last one written is the earliest in the run.
       folded[edge].firstId = dayEntries[i].id;
       dayEntries.splice(i, 1);
     }
   }
 
-  const layouts = layoutSegments(dayEntries.map((entry) => ({ id: entry.id, segment: entry.segment })));
+  // Columns come from the boxes as drawn, so blocks clipped to a fold edge never overlap on screen.
+  const layouts = layoutSegments(
+    dayEntries.map((entry) => ({ id: entry.id, segment: entry.segment })),
+    (segment) => scaledBox(segment, scale)
+  );
   // Two busy blocks of one person can share an id, so the popover keys are made unique by position.
   const triggerKeys = uniqueKeys(
     dayEntries.map((entry) => segmentPopoverKey(`${isDayView ? 'day' : 'week'}-${entry.id}`, entry.segment, dateIso))
@@ -157,8 +169,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
       {(['early', 'late'] as const).map((edge) => {
         const fold = scale[edge];
         const count = folded[edge];
-        if (!fold || count.count === 0) return null;
-        const text = `${count.count} ${count.count === 1 ? 'event' : 'events'}`;
+        if (!fold || count.events + count.busy === 0) return null;
+        const text = foldCountText(count.events, count.busy);
         const firstId = count.firstId;
         return (
           <button

@@ -1,5 +1,6 @@
 // Layout stubs and fixtures shared by the full-day grid tests. happy-dom has no layout, so the
 // calendar scrollers and the all-day row keep their own scroll positions and report fixed sizes.
+import type { ReactNode } from 'react';
 import { act, screen } from '@testing-library/react';
 import { ME } from '../../../auth/__tests__/fakeServer';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
@@ -149,11 +150,16 @@ export function timedEvent(id: string, title: string, startAt: string, endAt: st
 export async function mountView(
   viewMode: 'day' | 'week' | 'rooms',
   dateIso: string,
-  opts: { events?: Record<string, unknown>[]; handlers?: Record<string, Handler>; eventsById?: Record<string, Record<string, unknown> | null> } = {}
+  opts: {
+    events?: Record<string, unknown>[];
+    handlers?: Record<string, Handler>;
+    eventsById?: Record<string, Record<string, unknown> | null>;
+    aside?: ReactNode;
+  } = {}
 ) {
   resetCalendarStore(dateIso);
   act(() => useCalendarUiStore.setState({ viewMode }));
-  const mounted = mountCalendar({ events: opts.events ?? [], handlers: opts.handlers, eventsById: opts.eventsById });
+  const mounted = mountCalendar({ events: opts.events ?? [], handlers: opts.handlers, eventsById: opts.eventsById, aside: opts.aside });
   await ready();
   return mounted;
 }

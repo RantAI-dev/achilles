@@ -215,7 +215,7 @@ describe('clicking an empty slot and form defaults', () => {
     await mountView('day', '2026-12-15');
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 20:00' }));
-    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
     expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('20:00');
   });
 
@@ -280,7 +280,7 @@ describe('keyboard slots', () => {
 
     const user = userEvent.setup();
     await user.keyboard('{Enter}');
-    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
   });
 });
 

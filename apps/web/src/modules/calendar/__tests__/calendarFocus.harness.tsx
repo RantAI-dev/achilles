@@ -1,4 +1,5 @@
 // Shared by the focus and viewed-user DOM tests: the Calendar behind a scripted /v1 server.
+import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
 import { createAppRuntime } from '../../../api/runtime';
@@ -66,6 +67,8 @@ export interface MountOptions {
   handlers?: Record<string, Handler>;
   /** Held by tests that refetch a query with changed data while a dialog is open. */
   queryClient?: QueryClient;
+  /** Rendered beside the module, inside the same session, e.g. a sidebar control. */
+  aside?: ReactNode;
 }
 
 /** Mounts the Calendar with the caller and two other people in the directory, and no teams. */
@@ -123,6 +126,7 @@ export function mountCalendar(opts: MountOptions = {}) {
       <SessionGate runtime={runtime} navigate={() => {}} location={{ pathname: '/calendar', search: '' }}>
         <TooltipProvider>
           <CalendarModule />
+          {opts.aside}
         </TooltipProvider>
       </SessionGate>
     </QueryClientProvider>
