@@ -129,6 +129,13 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
           }
           throw new Error('download refused');
         }
+        // A declared length over the cap refuses before the body is read; the byte check
+        // below still binds when the header is absent or lies under.
+        const declaredLength = Number(res.headers.get('content-length'));
+        if (Number.isFinite(declaredLength) && declaredLength > PDF_PREVIEW_MAX_BYTES) {
+          setBytesTooLarge(true);
+          return;
+        }
         const bytes = await res.arrayBuffer();
         if (stale()) return;
         // The declared size can be null or wrong; the cap binds on the bytes actually fetched.
