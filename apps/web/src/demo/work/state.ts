@@ -19,6 +19,7 @@ export class WorkState {
   sprints = new Map<string, Schema['WorkSprint']>();
   requests = new Map<string, Schema['WorkRequest']>();
   teamLinks = new Map<string, Map<string, Schema['TeamLink']>>();
+  budgetGrants = new Map<string, Map<string, 'read' | 'manage'>>();
   private counters = new Map<string, number>();
 
   nextKey(prefix: string): string {

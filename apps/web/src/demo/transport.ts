@@ -593,3 +593,5 @@ export const contractFixtures: ContractFixturesApi = contractStore.contractFixtu
 
 export const contractRecordings = createRecordingContractHook(contractStore);
 export const contractWorkspace = createWorkspaceContractHook(contractStore);
+
+export const contractWork = (orgId: string) => contractStore.work.get(orgId);

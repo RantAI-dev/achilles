@@ -11677,6 +11677,42 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "patch_product",
+        "parameters": [
+          {
+            "name": "productId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchProduct"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkProduct"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/products/{productId}/areas": {
@@ -12571,6 +12607,42 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [],
+        "operationId": "patch_project",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkProject"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/projects/{projectId}/archive": {
@@ -13156,6 +13228,50 @@
       }
     },
     "/v1/projects/{projectId}/product-links": {
+      "get": {
+        "tags": [],
+        "operationId": "list_product_links",
+        "parameters": [
+          {
+            "name": "projectId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ProjectProductLinkView"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "tags": [],
         "operationId": "replace_links",
@@ -28693,6 +28809,49 @@
           }
         }
       },
+      "Page_ProjectProductLinkView": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "productId",
+                "mode",
+                "itemIds"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "itemIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "mode": {
+                  "type": "string"
+                },
+                "productId": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Page_ProjectRisk": {
         "type": "object",
         "required": [
@@ -29582,6 +29741,12 @@
                     "null"
                   ]
                 },
+                "budgetAccess": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "color": {
                   "type": "string"
                 },
@@ -30344,6 +30509,40 @@
         },
         "additionalProperties": false
       },
+      "PatchProduct": {
+        "type": "object",
+        "required": [
+          "expectedVersion",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "$ref": "#/components/schemas/ProductChanges"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatchProject": {
+        "type": "object",
+        "required": [
+          "expectedVersion",
+          "changes"
+        ],
+        "properties": {
+          "changes": {
+            "$ref": "#/components/schemas/ProjectChanges"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "additionalProperties": false
+      },
       "PatchRisk": {
         "type": "object",
         "required": [
@@ -30803,6 +31002,36 @@
           }
         }
       },
+      "ProductChanges": {
+        "type": "object",
+        "properties": {
+          "audience": {
+            "type": "string"
+          },
+          "isArchived": {
+            "type": "boolean"
+          },
+          "memberIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          },
+          "vision": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
       "ProductContribution": {
         "type": "object",
         "description": "Visible reasons why an item contributes to a product (`direct`, `feature`, `project`).",
@@ -30861,6 +31090,36 @@
             "format": "int64"
           }
         }
+      },
+      "ProjectChanges": {
+        "type": "object",
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "leadId": {
+            "type": "string"
+          },
+          "memberIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string"
+          },
+          "ownerTeamId": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
       },
       "ProjectControls": {
         "type": "object",
@@ -31098,6 +31357,32 @@
           }
         },
         "additionalProperties": false
+      },
+      "ProjectProductLinkView": {
+        "type": "object",
+        "required": [
+          "id",
+          "productId",
+          "mode",
+          "itemIds"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "itemIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "type": "string"
+          },
+          "productId": {
+            "type": "string"
+          }
+        }
       },
       "ProjectRisk": {
         "type": "object",
@@ -34683,6 +34968,12 @@
         ],
         "properties": {
           "baselineTargetOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budgetAccess": {
             "type": [
               "string",
               "null"

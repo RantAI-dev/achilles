@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from 'bun:test';
-import { exec } from './fixtures.ts';
+import { workFixtures } from './work-fixtures.ts';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { invitedPerson, json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProduct, newProject, workApi } from './work-v7-fixtures.ts';
@@ -42,29 +42,8 @@ interface ProductLinkView {
   itemIds: string[];
 }
 
-async function insertTask(
-  orgId: string,
-  actorId: string,
-  projectId: string,
-  title: string,
-): Promise<string> {
-  const id = Bun.randomUUIDv7();
-  const key = 'CTX-' + id.replaceAll('-', '').slice(-10);
-  await exec(
-    "WITH _ AS (SELECT set_config('achilles.work_org',$1,true)) " +
-      'INSERT INTO tasks(id,org_id,key,title,type_key,project_id,assignee_id,reporter_id) ' +
-      "VALUES($2,$1,$3,$4,'task',$5,$6,$6)",
-    orgId,
-    id,
-    key,
-    title,
-    projectId,
-    actorId,
-  );
-  return id;
-}
-
 describeContract('tasks', (target) => {
+  const { seedTask, setBudgetAccess } = workFixtures(target);
   test('product and project patches enforce validation, versions, ACLs, revocation and budget access', async () => {
     const { orgId, owner, admin, member, guest } = await orgWithRoles(target());
     const ownerApi = workApi(target(), owner);
@@ -187,23 +166,9 @@ describeContract('tasks', (target) => {
       'conflict',
     );
 
-    await exec(
-      "WITH _ AS (SELECT set_config('achilles.work_org',$1,true)) " +
-        'INSERT INTO project_budget_access(id,org_id,project_id,user_id,can_manage) ' +
-        'VALUES($2,$1::uuid,$3::uuid,$4::uuid,false)',
-      orgId,
-      Bun.randomUUIDv7(),
-      project.id,
-      member.userId,
-    );
+    await setBudgetAccess(orgId, project.id, member.userId, 'read');
     expect((await json<WorkProject>(await memberApi('GET', `/projects/${project.id}`), 200)).budgetAccess).toBe('read');
-    await exec(
-      "WITH _ AS (SELECT set_config('achilles.work_org',$1,true)) " +
-        'UPDATE project_budget_access SET can_manage=true WHERE org_id=$1::uuid AND project_id=$2::uuid AND user_id=$3::uuid',
-      orgId,
-      project.id,
-      member.userId,
-    );
+    await setBudgetAccess(orgId, project.id, member.userId, 'manage');
     expect((await json<WorkProject>(await memberApi('GET', `/projects/${project.id}`), 200)).budgetAccess).toBe('manage');
 
     const patchedProject = await json<WorkProject>(
@@ -347,8 +312,8 @@ describeContract('tasks', (target) => {
       }),
       201,
     );
-    const task = await insertTask(orgId, owner.userId, project.id, 'Selected task');
-    const foreignTask = await insertTask(orgId, owner.userId, other.id, 'Foreign task');
+    const task = await seedTask(orgId, owner.userId, { projectId: project.id, key: 'CTX-project', title: 'Selected task' });
+    const foreignTask = await seedTask(orgId, owner.userId, { projectId: other.id, key: 'CTX-other', title: 'Foreign task' });
     const outsiderProduct = await json<WorkProduct>(
       await outsiderApi('POST', '/products', newProduct(outsider.userId)),
       201,

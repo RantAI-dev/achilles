@@ -6,7 +6,7 @@ use super::{
 use crate::delivery::validate_text;
 use crate::{Caller, Result, access, begin, conflict, db, denied, invalid, missing, parse_id};
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, PgPool};
 use uuid::Uuid;
 
 fn present<'de, D, T>(deserializer: D) -> std::result::Result<Option<Option<T>>, D::Error>
@@ -115,104 +115,6 @@ pub struct PatchProject {
     pub changes: ProjectChanges,
 }
 
-/// Validates P01 product archival: zero planned releases (when catalog exists), zero active linked
-/// projects, and zero open attributed work. Restore is allowed through the same PATCH.
-async fn ensure_product_archivable(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    product_id: Uuid,
-) -> Result<()> {
-    let has_releases: bool =
-        sqlx::query_scalar("SELECT to_regclass('product_releases') IS NOT NULL")
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(db)?;
-    if has_releases {
-        let has_planned_release: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM product_releases
-             WHERE org_id=$1 AND product_id=$2 AND status='planned')",
-        )
-        .bind(org_id)
-        .bind(product_id)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db)?;
-        if has_planned_release {
-            return Err(conflict());
-        }
-    }
-    let has_active_project: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM project_products pp
-            JOIN task_projects p ON p.org_id=pp.org_id AND p.id=pp.project_id
-            WHERE pp.org_id=$1 AND pp.product_id=$2 AND p.state='active'
-        )",
-    )
-    .bind(org_id)
-    .bind(product_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db)?;
-    if has_active_project {
-        return Err(conflict());
-    }
-    let has_open_work: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM tasks w
-            WHERE w.org_id=$1 AND w.category NOT IN ('done','declined')
-              AND (
-                EXISTS(SELECT 1 FROM work_products wp
-                       WHERE wp.org_id=$1 AND wp.item_id=w.id AND wp.product_id=$2)
-                OR EXISTS(
-                    SELECT 1 FROM project_products pp
-                    JOIN task_projects p ON p.org_id=pp.org_id AND p.id=pp.project_id
-                    WHERE pp.org_id=$1 AND pp.product_id=$2
-                      AND pp.project_id=w.project_id AND pp.mode='all'
-                )
-                OR EXISTS(
-                    SELECT 1 FROM project_product_items ppi
-                    WHERE ppi.org_id=$1 AND ppi.product_id=$2
-                      AND ppi.project_id=w.project_id AND ppi.item_id=w.id
-                )
-              )
-        )",
-    )
-    .bind(org_id)
-    .bind(product_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db)?;
-    if has_open_work {
-        return Err(conflict());
-    }
-    let has_features: bool = sqlx::query_scalar(
-        "SELECT to_regclass('features') IS NOT NULL AND to_regclass('work_features') IS NOT NULL",
-    )
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db)?;
-    if has_features {
-        let feature_open: bool = sqlx::query_scalar(
-            "SELECT EXISTS(
-                SELECT 1 FROM tasks w
-                JOIN work_features wf ON wf.org_id=w.org_id AND wf.item_id=w.id
-                JOIN features f ON f.org_id=wf.org_id AND f.id=wf.feature_id
-                WHERE w.org_id=$1 AND f.product_id=$2
-                  AND w.category NOT IN ('done','declined')
-            )",
-        )
-        .bind(org_id)
-        .bind(product_id)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db)?;
-        if feature_open {
-            return Err(conflict());
-        }
-    }
-    Ok(())
-}
-
 pub async fn patch_product(
     pool: &PgPool,
     caller: &Caller,
@@ -274,7 +176,9 @@ pub async fn patch_product(
     match (is_archived, is_archived_change) {
         (true, Some(false)) => {}
         (true, _) => return Err(conflict()),
-        (false, Some(true)) => ensure_product_archivable(&mut tx, caller.org_id, id).await?,
+        (false, Some(true)) => {
+            crate::catalog::check_product_archivable(&mut tx, caller.org_id, id).await?
+        }
         (false, _) => {}
     }
 

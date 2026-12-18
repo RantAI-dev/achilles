@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from 'bun:test';
-import { exec } from './fixtures.ts';
+import { workFixtures } from './work-fixtures.ts';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
@@ -67,16 +67,8 @@ async function createTaskViaRequest(
   return accepted.resultItemId;
 }
 
-async function markDone(orgId: string, taskId: string): Promise<void> {
-  await exec(
-    "WITH _ AS (SELECT set_config('achilles.work_org', $1, true)) " +
-      "UPDATE tasks SET category = 'done' WHERE org_id = $1::uuid AND id = $2::uuid",
-    orgId,
-    taskId,
-  );
-}
-
 describeContract('tasks', (target) => {
+  const { markTaskDone } = workFixtures(target);
   test('sprints enforce project scope, single active sprint, snapshots, replay-safe carry-over and ACLs', async () => {
     const { orgId, owner, admin, member, guest } = await orgWithRoles(target());
     const ownerApi = workApi(target(), owner);
@@ -205,7 +197,7 @@ describeContract('tasks', (target) => {
     );
 
     // Complete taskA1; leave taskA2 open.
-    await markDone(orgId, taskA1);
+    await markTaskDone(orgId, taskA1);
 
     // Carrying into a foreign-project sprint or with stale version fails with 409.
     await expectErrorEnvelope(

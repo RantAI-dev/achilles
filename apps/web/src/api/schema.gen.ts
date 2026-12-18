@@ -2124,7 +2124,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["patch_product"];
         trace?: never;
     };
     "/v1/products/{productId}/areas": {
@@ -2284,7 +2284,7 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        patch: operations["patch_project"];
         trace?: never;
     };
     "/v1/projects/{projectId}/archive": {
@@ -2438,7 +2438,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["list_product_links"];
         put: operations["replace_links"];
         post?: never;
         delete?: never;
@@ -5676,6 +5676,15 @@ export interface components {
             }[];
             nextCursor?: string | null;
         };
+        Page_ProjectProductLinkView: {
+            data: {
+                id: string;
+                itemIds: string[];
+                mode: string;
+                productId: string;
+            }[];
+            nextCursor?: string | null;
+        };
         Page_ProjectRisk: {
             data: {
                 createdAt: string;
@@ -5876,6 +5885,7 @@ export interface components {
         Page_WorkProject: {
             data: {
                 baselineTargetOn?: string | null;
+                budgetAccess?: string | null;
                 color: string;
                 description: string;
                 id: string;
@@ -6073,6 +6083,16 @@ export interface components {
             targetOn?: string | null;
             title?: string | null;
         };
+        PatchProduct: {
+            changes: components["schemas"]["ProductChanges"];
+            /** Format: int64 */
+            expectedVersion: number;
+        };
+        PatchProject: {
+            changes: components["schemas"]["ProjectChanges"];
+            /** Format: int64 */
+            expectedVersion: number;
+        };
         PatchRisk: {
             /** Format: int64 */
             expectedVersion: number;
@@ -6193,6 +6213,15 @@ export interface components {
             /** Format: int64 */
             version: number;
         };
+        ProductChanges: {
+            audience?: string;
+            isArchived?: boolean;
+            memberIds?: string[];
+            name?: string;
+            ownerId?: string;
+            visibility?: string;
+            vision?: string;
+        };
         /** @description Visible reasons why an item contributes to a product (`direct`, `feature`, `project`). */
         ProductContribution: {
             productId: string;
@@ -6208,6 +6237,15 @@ export interface components {
             updatedAt: string;
             /** Format: int64 */
             version: number;
+        };
+        ProjectChanges: {
+            color?: string;
+            description?: string;
+            leadId?: string;
+            memberIds?: string[];
+            name?: string;
+            ownerTeamId?: string;
+            visibility?: string;
         };
         ProjectControls: {
             baselineTargetOn?: string | null;
@@ -6262,6 +6300,12 @@ export interface components {
             version: number;
         };
         ProjectProductLink: {
+            itemIds: string[];
+            mode: string;
+            productId: string;
+        };
+        ProjectProductLinkView: {
+            id: string;
             itemIds: string[];
             mode: string;
             productId: string;
@@ -7186,6 +7230,7 @@ export interface components {
         };
         WorkProject: {
             baselineTargetOn?: string | null;
+            budgetAccess?: string | null;
             color: string;
             description: string;
             id: string;
@@ -16391,6 +16436,31 @@ export interface operations {
             };
         };
     };
+    patch_product: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchProduct"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProduct"];
+                };
+            };
+        };
+    };
     list_areas: {
         parameters: {
             query?: {
@@ -16872,6 +16942,31 @@ export interface operations {
             };
         };
     };
+    patch_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchProject"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
     archive_project: {
         parameters: {
             query?: never;
@@ -17216,6 +17311,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectMilestone"];
+                };
+            };
+        };
+    };
+    list_product_links: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProjectProductLinkView"];
                 };
             };
         };

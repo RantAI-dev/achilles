@@ -1,4 +1,4 @@
-import { SQL } from 'bun';
+import { workFixtures } from './work-fixtures.ts';
 import { expect, setDefaultTimeout, test } from 'bun:test';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { createTeam, deactivateInDb, json, orgWithRoles, person } from './org-fixtures.ts';
@@ -39,22 +39,8 @@ interface WorkRequestRow {
   steps: RequestStep[];
 }
 
-function testSql(): SQL {
-  const url = process.env.TEST_DATABASE_URL;
-  if (!url) throw new Error('TEST_DATABASE_URL is unset.');
-  return new SQL(url);
-}
-
-async function taskRowsForOrg(orgId: string): Promise<{ id: string; key: string; reporter_id: string }[]> {
-  const db = testSql();
-  return (await db.unsafe(
-    "WITH _ AS (SELECT set_config('achilles.work_org', $1, true)) " +
-      'SELECT id::text, key, reporter_id::text FROM tasks WHERE org_id = $1::uuid ORDER BY id',
-    [orgId],
-  )) as { id: string; key: string; reporter_id: string }[];
-}
-
 describeContract('tasks', (target) => {
+  const { taskRowsForOrg } = workFixtures(target);
   test('work-requests triage enforces reporter invariant, permissions, stale versions and single-task replay', async () => {
     const { orgId, owner, member, guest } = await orgWithRoles(target());
     const teamLead = await person(target(), 'member', orgId);

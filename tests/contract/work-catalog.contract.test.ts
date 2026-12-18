@@ -1,51 +1,10 @@
-import { SQL } from 'bun';
+import { workFixtures } from './work-fixtures.ts';
 import { expect, setDefaultTimeout, test } from 'bun:test';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { deactivateInDb, json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProduct, workApi, type WorkRow } from './work-v7-fixtures.ts';
 
 setDefaultTimeout(30000);
-
-let db: SQL | undefined;
-function sql(): SQL {
-  const url = process.env.TEST_DATABASE_URL;
-  if (!url) throw new Error('TEST_DATABASE_URL is unset.');
-  db ??= new SQL(url);
-  return db;
-}
-
-async function seedTask(orgId: string, actorId: string, opts: { key: string; title: string; category?: string }) {
-  const id = Bun.randomUUIDv7();
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe(
-      `INSERT INTO tasks(id, org_id, key, title, type_key, category, priority, assignee_id, reporter_id)
-       VALUES($1, $2, $3, $4, 'task', $5, 'medium', $6, $6)`,
-      [id, orgId, opts.key, opts.title, opts.category ?? 'todo', actorId],
-    );
-  });
-  return id;
-}
-
-async function linkWorkFeature(orgId: string, itemId: string, featureId: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe(
-      'INSERT INTO work_features(id, org_id, item_id, feature_id) VALUES($1, $2, $3, $4)',
-      [Bun.randomUUIDv7(), orgId, itemId, featureId],
-    );
-  });
-}
-
-async function setTaskCategory(orgId: string, itemId: string, category: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe(
-      'UPDATE tasks SET category=$3, version=version+1, updated_at=now() WHERE org_id=$1 AND id=$2',
-      [orgId, itemId, category],
-    );
-  });
-}
 
 type AreaRow = { id: string; productId: string; name: string; isDefault: boolean; isArchived: boolean; version: number };
 type FeatureRow = {
@@ -64,6 +23,7 @@ type FeatureRow = {
 };
 
 describeContract('tasks', (target) => {
+  const { seedTask, linkWorkFeature, mutateTask } = workFixtures(target);
   test('areas, two-level features, sibling uniqueness, area move and atomic merge (CAT-02)', async () => {
     const owner = await person(target(), 'owner');
     const client = workApi(target(), owner);
@@ -257,7 +217,7 @@ describeContract('tasks', (target) => {
     );
 
     // Mark work done, now retirement succeeds.
-    await setTaskCategory(owner.orgId, openItem, 'done');
+    await mutateTask(owner.orgId, openItem, { category: 'done' });
     const bRetired = await json<FeatureRow>(
       await ownerApi('PATCH', `/features/${featB.id}`, { expectedVersion: bDep.version, stage: 'retired' }),
       200,

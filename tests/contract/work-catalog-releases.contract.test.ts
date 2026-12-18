@@ -1,109 +1,10 @@
-import { SQL } from 'bun';
+import { workFixtures } from './work-fixtures.ts';
 import { expect, setDefaultTimeout, test } from 'bun:test';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProduct, newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
 
 setDefaultTimeout(30000);
-
-let db: SQL | undefined;
-function sql(): SQL {
-  const url = process.env.TEST_DATABASE_URL;
-  if (!url) throw new Error('TEST_DATABASE_URL is unset.');
-  db ??= new SQL(url);
-  return db;
-}
-
-async function seedTask(
-  orgId: string,
-  actorId: string,
-  opts: { key: string; title: string; category?: string; projectId?: string | null },
-) {
-  const id = Bun.randomUUIDv7();
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe(
-      `INSERT INTO tasks(id, org_id, key, title, type_key, category, priority, project_id, assignee_id, reporter_id)
-       VALUES($1, $2, $3, $4, 'task', $5, 'medium', $6, $7, $7)`,
-      [id, orgId, opts.key, opts.title, opts.category ?? 'todo', opts.projectId ?? null, actorId],
-    );
-  });
-  return id;
-}
-
-async function linkWorkProduct(orgId: string, itemId: string, productId: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe(
-      'INSERT INTO work_products(id, org_id, item_id, product_id) VALUES($1, $2, $3, $4)',
-      [Bun.randomUUIDv7(), orgId, itemId, productId],
-    );
-  });
-}
-
-async function unlinkWorkProduct(orgId: string, itemId: string, productId: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe('DELETE FROM work_products WHERE org_id=$1 AND item_id=$2 AND product_id=$3', [
-      orgId,
-      itemId,
-      productId,
-    ]);
-  });
-}
-
-async function linkWorkFeature(orgId: string, itemId: string, featureId: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe(
-      'INSERT INTO work_features(id, org_id, item_id, feature_id) VALUES($1, $2, $3, $4)',
-      [Bun.randomUUIDv7(), orgId, itemId, featureId],
-    );
-  });
-}
-
-async function unlinkWorkFeature(orgId: string, itemId: string, featureId: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe('DELETE FROM work_features WHERE org_id=$1 AND item_id=$2 AND feature_id=$3', [
-      orgId,
-      itemId,
-      featureId,
-    ]);
-  });
-}
-
-async function mutateTask(orgId: string, itemId: string, change: { title?: string; category?: string }) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    if (change.title !== undefined && change.category !== undefined) {
-      await tx.unsafe(
-        'UPDATE tasks SET title=$3, category=$4, version=version+1, updated_at=now() WHERE org_id=$1 AND id=$2',
-        [orgId, itemId, change.title, change.category],
-      );
-    } else if (change.title !== undefined) {
-      await tx.unsafe(
-        'UPDATE tasks SET title=$3, version=version+1, updated_at=now() WHERE org_id=$1 AND id=$2',
-        [orgId, itemId, change.title],
-      );
-    } else if (change.category !== undefined) {
-      await tx.unsafe(
-        'UPDATE tasks SET category=$3, version=version+1, updated_at=now() WHERE org_id=$1 AND id=$2',
-        [orgId, itemId, change.category],
-      );
-    }
-  });
-}
-
-async function closeProject(orgId: string, projectId: string) {
-  await sql().begin(async (tx) => {
-    await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
-    await tx.unsafe("UPDATE task_projects SET state='closed', version=version+1, updated_at=now() WHERE org_id=$1 AND id=$2", [
-      orgId,
-      projectId,
-    ]);
-  });
-}
 
 type OppRow = {
   id: string;
@@ -148,6 +49,7 @@ type MetricRow = {
 };
 
 describeContract('tasks', (target) => {
+  const { seedTask, linkWorkFeature, unlinkWorkFeature, linkWorkProduct, unlinkWorkProduct, mutateTask, closeProject } = workFixtures(target);
   test('opportunities, evidence dedup, and needs_relink recovery (P02, REL-05)', async () => {
     const owner = await person(target(), 'owner');
     const client = workApi(target(), owner);

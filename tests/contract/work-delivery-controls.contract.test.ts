@@ -1,5 +1,5 @@
 import { expect, setDefaultTimeout, test } from 'bun:test';
-import { exec } from './fixtures.ts';
+import { workFixtures } from './work-fixtures.ts';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { json, orgWithRoles, person } from './org-fixtures.ts';
 import { newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
@@ -67,26 +67,8 @@ interface ProjectControls {
   budget: ProjectBudget | null;
 }
 
-async function markTaskDone(orgId: string, taskId: string, dueOn?: string): Promise<void> {
-  if (dueOn) {
-    await exec(
-      "WITH _ AS (SELECT set_config('achilles.work_org', $1, true)) " +
-        'UPDATE tasks SET due_on = $3::date WHERE org_id = $1::uuid AND id = $2::uuid',
-      orgId,
-      taskId,
-      dueOn,
-    );
-    return;
-  }
-  await exec(
-    "WITH _ AS (SELECT set_config('achilles.work_org', $1, true)) " +
-      "UPDATE tasks SET category = 'done' WHERE org_id = $1::uuid AND id = $2::uuid",
-    orgId,
-    taskId,
-  );
-}
-
 describeContract('tasks', (target) => {
+  const { markTaskDone } = workFixtures(target);
   test('baseline target changes, minor-unit budgets, atomic payments, risks and finance redaction', async () => {
     const { orgId, owner, admin, member } = await orgWithRoles(target());
     const ownerApi = workApi(target(), owner);
