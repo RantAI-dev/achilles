@@ -33,6 +33,8 @@ class FakeTransport implements Transport {
   failThumbnail = false;
   firstUploadExpired = false;
   attachGate: Promise<void> | null = null;
+  completeGate: Promise<void> | null = null;
+  realUploadUrl = false;
 
   async request<T>(req: TransportRequest): Promise<T> {
     this.calls.push({
@@ -50,7 +52,9 @@ class FakeTransport implements Transport {
         blob: { id: `blob-${n}`, status: 'pending' },
         upload: {
           method: 'PUT',
-          url: `https://blobs.demo.invalid/demo-uploads/blob-${n}?token=t${n}`,
+          url: this.realUploadUrl
+            ? `https://storage.example/demo-uploads/blob-${n}?token=t${n}`
+            : `https://blobs.demo.invalid/demo-uploads/blob-${n}?token=t${n}`,
           headers: [{ name: 'Content-Type', value: 'application/octet-stream' }],
           expiresAt: expired ? '2000-01-01T00:00:00.000Z' : '2999-01-01T00:00:00.000Z',
         },
@@ -61,6 +65,7 @@ class FakeTransport implements Transport {
         this.completeFailures -= 1;
         throw new ApiError({ status: 409, code: 'conflict', message: 'PUT missing' });
       }
+      if (this.completeGate) await this.completeGate;
       return { blob: { id: req.path.split('/')[3], status: 'ready' } } as T;
     }
     if (req.method === 'POST' && req.path === '/v1/workspace/files') {
@@ -108,6 +113,33 @@ class FakeExternal {
     }
     return Promise.resolve(new Response(null, { status: 200 }));
   };
+}
+
+/** A held XHR the test drives: partial progress first, then the load that lands the PUT. */
+class HeldXhr {
+  static last: HeldXhr | null = null;
+  upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = {
+    onprogress: null,
+  };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  status = 200;
+
+  open(): void {}
+  setRequestHeader(): void {}
+  send(): void {
+    HeldXhr.last = this;
+  }
+  abort(): void {
+    this.onabort?.();
+  }
+  reportPartial(): void {
+    this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 2 });
+  }
+  land(): void {
+    this.onload?.();
+  }
 }
 
 const SETTLED: ReadonlySet<UploadItem['status']> = new Set(['done', 'failed', 'cancelled']);
@@ -380,6 +412,44 @@ describe('DriveUploadQueue', () => {
       const failed = await waitFor(queue, id, 'failed');
       expect(failed.step).toBe('starting');
       expect(failed.retryable).toBe(false);
+    }
+  });
+
+  test('the row progress moves 0 -> partial -> 1 while the PUT and complete are held', async () => {
+    const transport = new FakeTransport();
+    transport.realUploadUrl = true;
+    let releaseComplete: () => void = () => {};
+    transport.completeGate = new Promise<void>((resolve) => {
+      releaseComplete = resolve;
+    });
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({ transport, external: external.fetch });
+    const realXhr = globalThis.XMLHttpRequest;
+    (globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = HeldXhr;
+    HeldXhr.last = null;
+    try {
+      const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+      await waitFor(queue, id, 'uploading');
+      for (let i = 0; i < 200 && HeldXhr.last === null; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      const xhr = HeldXhr.last!;
+      expect(xhr).not.toBeNull();
+      expect(queue.getSnapshot().find((u) => u.id === id)?.progress).toBe(0);
+
+      xhr.reportPartial();
+      const partial = queue.getSnapshot().find((u) => u.id === id)?.progress ?? -1;
+      expect(partial).toBeGreaterThan(0);
+      expect(partial).toBeLessThan(1);
+
+      xhr.land();
+      await waitFor(queue, id, 'finishing');
+      expect(queue.getSnapshot().find((u) => u.id === id)?.progress).toBe(1);
+
+      releaseComplete();
+      await waitFor(queue, id, 'done');
+    } finally {
+      (globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = realXhr;
     }
   });
 
