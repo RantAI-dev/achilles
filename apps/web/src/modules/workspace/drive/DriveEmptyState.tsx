@@ -13,6 +13,15 @@ interface DriveEmptyStateProps {
   onClearFilters: () => void;
 }
 
+/** Rows of skeleton shown while the first page loads. */
+export const DriveLoadingRows: React.FC = () => (
+  <div className="space-y-2" role="status" aria-label="Loading files">
+    {[0, 1, 2, 3, 4].map((row) => (
+      <div key={row} className="h-12 rounded-lg bg-muted/40 animate-pulse motion-reduce:animate-none" />
+    ))}
+  </div>
+);
+
 /** Shown in the browser when the loaded list has no files: by scope, by filter, or not yet. */
 export const DriveEmptyState: React.FC<DriveEmptyStateProps> = ({
   scopedProject,

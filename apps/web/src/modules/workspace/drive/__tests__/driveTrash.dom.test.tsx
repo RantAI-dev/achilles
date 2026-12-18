@@ -23,6 +23,7 @@ import {
   PersonaSwitcher,
   driveRuntime,
   mountDrive,
+  openWorkspaceAsset,
   resetDemo,
   setSelectedSpace,
   switchToUser,
@@ -146,6 +147,35 @@ describe('the Trash view', () => {
     expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
     await userEvent.click(screen.getByRole('button', { name: 'Restore' }));
     await waitFor(() => expect(screen.queryAllByText(/is in Trash\./)).toHaveLength(0));
+  });
+
+  it('a Space editor who is not a manager sees no Restore on a trashed Space doc; the manager does', async () => {
+    const created = await apiPost('/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Editor trashed doc',
+      spaceId: ENGINEERING_SPACE_ID,
+    });
+    const id = created.id as string;
+    await apiPost(`/v1/workspace/assets/${id}/trash`);
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+
+    // David edits in Engineering but does not manage it: he can read the trashed doc, and the
+    // server would refuse his restore, so no Restore is offered — only who may restore it.
+    act(() => switchToUser!(DAVID_ID));
+    act(() => openWorkspaceAsset!(id));
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(
+      screen.getByText('Only the owner or a Space manager can restore this file.')
+    ).toBeTruthy();
+
+    // Jordan manages Engineering, so Jordan gets the Restore the rule allows.
+    act(() => switchToUser!(JORDAN_ID));
+    expect(await screen.findByRole('button', { name: 'Restore' })).toBeTruthy();
+    expect(
+      screen.queryAllByText('Only the owner or a Space manager can restore this file.')
+    ).toHaveLength(0);
   });
 
   it('Delete forever confirms by name, then the row is gone', async () => {
