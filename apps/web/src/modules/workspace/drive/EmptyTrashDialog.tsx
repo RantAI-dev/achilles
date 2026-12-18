@@ -17,7 +17,7 @@ interface EmptyTrashDialogProps {
   onClose: () => void;
 }
 
-/** The plain total Empty Trash reports after its last call: purged always, held and failed when not 0. */
+/** The plain total Empty Trash reports after its last call: purged always, held and missed when not 0. */
 export function emptyTrashToast(purged: number, skippedHeld: number, failed: number): string {
   const deleted = `Deleted ${purged} ${purged === 1 ? 'file' : 'files'} forever.`;
   const held = skippedHeld > 0 ? ` ${skippedHeld} kept because of a legal hold.` : '';
@@ -37,25 +37,27 @@ export interface EmptyTrashTotals {
 }
 
 /**
- * Repeats one Empty Trash call while the server says `hasMore`, gathering the totals. A call
- * that purges nothing stops the drain: the server leaves a failed asset in Trash and lists it
- * first again, so `hasMore` would answer true forever. A throwing call stops it too, with the
- * totals already gathered kept beside the error.
+ * Repeats one Empty Trash call while the server says `hasMore`, passing its `nextCursor` so the
+ * next call starts after the rows already examined. A call that purges nothing with no cursor
+ * stops the drain: it would start again from the top, where the server lists the same failed
+ * rows first, so `hasMore` could answer true forever. A throwing call stops it too, with the
+ * totals already gathered kept beside the error. Refused rows count as missed.
  */
 export async function drainEmptyTrash(
-  emptyOnce: () => Promise<EmptyTrashResponse>
+  emptyOnce: (cursor: string | null) => Promise<EmptyTrashResponse>
 ): Promise<EmptyTrashTotals> {
   const totals: EmptyTrashTotals = { purged: 0, skippedHeld: 0, failed: 0, error: null };
   try {
     let calls = 0;
-    let outcome = await emptyOnce();
+    let outcome = await emptyOnce(null);
     calls += 1;
     for (;;) {
       totals.purged += outcome.purgedCount;
       totals.skippedHeld += outcome.skippedHeldCount;
-      totals.failed += outcome.failedCount;
-      if (!outcome.hasMore || outcome.purgedCount === 0 || calls >= MAX_EMPTY_TRASH_CALLS) break;
-      outcome = await emptyOnce();
+      totals.failed += outcome.failedCount + outcome.skippedRefusedCount;
+      const cursor = outcome.nextCursor ?? null;
+      if (!outcome.hasMore || (outcome.purgedCount === 0 && cursor === null) || calls >= MAX_EMPTY_TRASH_CALLS) break;
+      outcome = await emptyOnce(cursor);
       calls += 1;
     }
   } catch (err) {
@@ -77,8 +79,8 @@ export const EmptyTrashDialog: React.FC<EmptyTrashDialogProps> = ({ open, onClos
   const handleConfirm = async () => {
     if (pending) return;
     setError(null);
-    const { purged, skippedHeld, failed, error: drainError } = await drainEmptyTrash(() =>
-      emptyTrash.mutateAsync()
+    const { purged, skippedHeld, failed, error: drainError } = await drainEmptyTrash((cursor) =>
+      emptyTrash.mutateAsync(cursor)
     );
     if (drainError) {
       const message = formatMutationError(drainError);
