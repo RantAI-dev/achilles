@@ -128,11 +128,17 @@ function mountGatedContacts(opts: {
   role?: 'owner' | 'member' | 'guest';
   tab?: ContactsTab;
   departmentId?: string;
+  routes?: Record<string, Route>;
 }) {
-  const { runtime, calls } = scriptedRuntime({
-    ...directoryRoutes(),
-    'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
-  });
+  const { runtime, calls } = scriptedRuntime(
+    {
+      ...directoryRoutes(),
+      'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
+      ...opts.routes,
+    },
+    { migrated: ALL_FEATURES }
+  );
+  runtime.setCapabilities(opts.capabilities);
   const view = render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RuntimeProvider runtime={runtime}>
@@ -236,17 +242,25 @@ describe('ContactsModule feature gating and tab fallbacks', () => {
 
   it("offers the team's Space in its menu only with the workspace capability", async () => {
     const withSpace = seedWorkspaceDataSource.loadInitialSnapshot().teams.find((t) => t.defaultSpaceId)!;
+    const spacesPath = 'GET /v1/workspace/spaces?limit=100';
+    const routes = {
+      [spacesPath]: () =>
+        Response.json({ data: [{ id: withSpace.defaultSpaceId, name: 'Server Space', icon: 'users' }], nextCursor: null }),
+    };
     useContactsStore.setState({ selectedTeamId: withSpace.id });
-    const view = mountGatedContacts({ capabilities: ['contacts'], tab: 'teams' });
-    const menu = await screen.findByRole('button', { name: /actions$/ });
-    await userEvent.click(menu);
-    expect(await screen.findByRole('menuitem', { name: /Manage team/ })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: /^Open / })).toBeNull();
-    view.view.unmount();
-
-    mountGatedContacts({ capabilities: ['contacts', 'workspace'], tab: 'teams' });
+    const without = mountGatedContacts({ capabilities: ['contacts'], tab: 'teams', routes });
     await userEvent.click(await screen.findByRole('button', { name: /actions$/ }));
-    expect(await screen.findByRole('menuitem', { name: /^Open / })).toBeTruthy();
+    expect(await screen.findByRole('menuitem', { name: /Manage team/ })).toBeTruthy();
+    await tick(50);
+    expect(without.calls.filter((c) => c.key === spacesPath)).toHaveLength(0);
+    // Neither the server's name nor the one in the sample data.
+    expect(screen.queryAllByRole('menuitem', { name: /^Open / })).toHaveLength(0);
+    without.view.unmount();
+
+    useContactsStore.setState({ selectedTeamId: withSpace.id });
+    mountGatedContacts({ capabilities: ['contacts', 'workspace'], tab: 'teams', routes });
+    await userEvent.click(await screen.findByRole('button', { name: /actions$/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Open Server Space' })).toBeTruthy();
   });
 
   it('falls back hidden tabs to everyone for missing capabilities and for guests', async () => {
