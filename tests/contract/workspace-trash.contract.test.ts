@@ -137,6 +137,29 @@ describeContract("workspace-trash", (target) => {
     expect((await getAsset(org.owner, asset.id)).trashedAt).toBeNull();
   });
 
+  // The server's restore judges not-trashed (409 `conflict`) before the
+  // owner-or-Space-manager permission (crates/achilles-workspace/src/assets/trash.rs
+  // `restore_asset`), so a non-manager editor restoring a live asset gets the
+  // conflict, not `permission_denied` — the reverse of purge, judged earlier.
+  test("a non-manager restoring a live asset is 409 conflict, before permission", async () => {
+    const org = await freshOrg(target());
+    const editor = await person(target(), "member", org.orgId);
+    const space = await createSpaceAs(target(), org.owner, {
+      name: "Rules",
+      visibility: "company",
+      defaultAccess: "view",
+      managerIds: [org.owner.userId],
+    });
+    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Live", spaceId: space.id });
+    await grant(org.owner, asset.id, editor.email, "editor");
+
+    await expectErrorEnvelope(
+      await api(target(), "POST", assetPath(asset.id, "/restore"), { cookie: editor.cookie }),
+      "conflict",
+    );
+    expect((await getAsset(org.owner, asset.id)).trashedAt).toBeNull();
+  });
+
   test("the Trash view is newest trashedAt first, and a trashed asset leaves every other view", async () => {
     const org = await freshOrg(target());
     const space = await createSpaceAs(target(), org.owner, { name: "Launch", visibility: "company", defaultAccess: "edit" });
