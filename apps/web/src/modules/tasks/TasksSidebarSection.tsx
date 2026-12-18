@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import NumberFlow from '@number-flow/react';
-import { AlertCircle, CalendarClock, CheckCircle2, ChevronDown, Flag, Inbox, Lock, Settings, Sun } from 'lucide-react';
+import { AlertCircle, CalendarClock, CheckCircle2, ChevronDown, Flag, Inbox, Lock, Pin, PinOff, Settings, Sun, UsersRound } from 'lucide-react';
 import { SidebarSectionAddButton } from '../../components/layout/SidebarSectionAddButton';
 import { Select } from '../../components/ui/select';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
-import { canManageProject, canViewProject } from '../../lib/permissions';
+import { canDeleteOrCreateTeam, canManageProject, canViewProject } from '../../lib/permissions';
 import { getTaskDateBucket } from '../../lib/taskDates';
 import { useAchilles } from '../../store/AchillesContext';
+import { useWorkTeams } from './workTeams/useWorkTeams';
+import { CreateWorkTeamDialog } from './workTeams/ui/CreateWorkTeamDialog';
+import { openPeopleTeamsDirectory } from './workTeams/ui/WorkTeamBits';
 
 const itemClass = (active: boolean) =>
   cn(
@@ -47,8 +50,12 @@ export const TasksSidebarSection: React.FC = () => {
     setSelectedTaskId,
     tasksFilter,
     setTasksFilter,
+    setActiveModule,
+    setContactsTab,
   } = useAchilles();
+  const workTeams = useWorkTeams();
   const [teamFilter, setTeamFilter] = useState('all');
+  const [newTeamOpen, setNewTeamOpen] = useState(false);
 
   const allViewable = projects.filter((p) => p.status !== 'archived' && canViewProject(currentUser, p, teams));
   const viewableIds = new Set(allViewable.map((p) => p.id));
@@ -71,8 +78,17 @@ export const TasksSidebarSection: React.FC = () => {
   const shownProjects = allViewable.filter((p) => teamFilter === 'all' || p.ownerTeamId === teamFilter);
   const go = (fn: () => void) => () => {
     fn();
+    if (workTeams.enabled && workTeams.page !== null) workTeams.navigate(null);
     setSelectedTaskId(null);
   };
+  const openProjectRoster = (projectId: string) => {
+    if (!workTeams.enabled) return;
+    const key = `project:${projectId}` as const;
+    workTeams.setFocus(key);
+    workTeams.navigate({ kind: 'roster', context: key });
+    setSelectedTaskId(null);
+  };
+  const openPeopleDirectory = () => openPeopleTeamsDirectory(setActiveModule, setContactsTab);
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -154,6 +170,7 @@ export const TasksSidebarSection: React.FC = () => {
             const openCount = tasks.filter(
               (t) => !t.completed && t.issueType !== 'epic' && t.status !== 'triage' && t.status !== 'declined' && t.projectId === proj.id
             ).length;
+            const projectHasActions = workTeams.enabled || canManage;
             return (
               <div key={proj.id} className="group relative">
                 <Tooltip
@@ -177,31 +194,104 @@ export const TasksSidebarSection: React.FC = () => {
                     <span
                       className={cn(
                         'ml-auto shrink-0 text-xs tabular-nums text-fg-3 transition-opacity duration-150',
-                        // Touch has no hover, so the gear stays shown: the count steps left of it instead of under it.
-                        canManage && '[@media(hover:none)]:mr-7',
-                        canManage && 'group-hover:opacity-0 group-focus-within:opacity-0'
+                        // Touch has no hover, so the actions stay shown: the count steps left of them instead of under them.
+                        projectHasActions && (workTeams.enabled && canManage ? '[@media(hover:none)]:mr-14' : '[@media(hover:none)]:mr-7'),
+                        projectHasActions && 'group-hover:opacity-0 group-focus-within:opacity-0'
                       )}
                     >
                       {openCount}
                     </span>
                   </button>
                 </Tooltip>
-                {canManage && (
-                  <Tooltip content="Edit project" side="right">
-                    <button
-                      type="button"
-                      onClick={() => openEditProjectDialog(proj.id)}
-                      aria-label={`Edit ${proj.name}`}
-                      className="absolute right-1 top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-fg-3 opacity-0 transition-[opacity,color,background-color] duration-150 hover:bg-background/80 hover:text-foreground focus:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 cursor-pointer"
-                    >
-                      <Settings className="h-3.5 w-3.5" />
-                    </button>
-                  </Tooltip>
+                {projectHasActions && (
+                  <div className="absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100">
+                    {workTeams.enabled && (
+                      <Tooltip content="Teams" side="right">
+                        <button
+                          type="button"
+                          onClick={() => openProjectRoster(proj.id)}
+                          aria-label={`Teams for ${proj.name}`}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-fg-3 transition-[color,background-color] duration-150 hover:bg-background/80 hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          <UsersRound className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                      </Tooltip>
+                    )}
+                    {canManage && (
+                      <Tooltip content="Edit project" side="right">
+                        <button
+                          type="button"
+                          onClick={() => openEditProjectDialog(proj.id)}
+                          aria-label={`Edit ${proj.name}`}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-fg-3 transition-[color,background-color] duration-150 hover:bg-background/80 hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          <Settings className="h-3.5 w-3.5" />
+                        </button>
+                      </Tooltip>
+                    )}
+                  </div>
                 )}
               </div>
             );
           })}
         </div>
+
+        {workTeams.enabled && (
+          <>
+            <Heading
+              aside={
+                canDeleteOrCreateTeam(currentUser) ? (
+                  <SidebarSectionAddButton tooltip="New team" onClick={() => setNewTeamOpen(true)} />
+                ) : undefined
+              }
+            >
+              My teams
+            </Heading>
+            <div className="space-y-0.5 pb-2">
+              {workTeams.myTeams.length === 0 && <p className="px-2 py-1.5 text-[13px] text-fg-3">No teams yet.</p>}
+              {workTeams.myTeams.map((team) => {
+                const active = workTeams.page?.kind === 'team' && workTeams.page.teamId === team.id;
+                const pinned = workTeams.pinnedIds.includes(team.id);
+                return (
+                  <div key={team.id} className="group relative flex items-center">
+                    <button
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => {
+                        workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' });
+                        setSelectedTaskId(null);
+                      }}
+                      className={cn(itemClass(active), 'min-w-0 flex-1 pr-7')}
+                    >
+                      <UsersRound className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                      <span className="truncate">{team.name}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => workTeams.togglePin(team.id)}
+                      aria-label={pinned ? `Unpin ${team.name}` : `Pin ${team.name}`}
+                      aria-pressed={pinned}
+                      title={pinned ? 'Unpin team' : 'Pin team'}
+                      className={cn(
+                        'absolute right-0.5 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                        pinned
+                          ? 'text-brand-text hover:bg-sidebar-accent'
+                          : 'text-fg-3 opacity-0 hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100'
+                      )}
+                    >
+                      {pinned ? <Pin className="h-3 w-3" aria-hidden="true" /> : <PinOff className="h-3 w-3" aria-hidden="true" />}
+                    </button>
+                  </div>
+                );
+              })}
+              <button type="button" onClick={openPeopleDirectory} className={itemClass(false)}>
+                <UsersRound className="h-4 w-4 shrink-0 opacity-80" aria-hidden="true" />
+                <span className="truncate">Browse all teams</span>
+              </button>
+            </div>
+            <CreateWorkTeamDialog open={newTeamOpen} onOpenChange={setNewTeamOpen} workTeams={workTeams} />
+          </>
+        )}
       </div>
     </div>
   );

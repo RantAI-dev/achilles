@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertCircle,
   Bug,
-  Calendar,
   GitBranch,
   Kanban,
   Layers,
@@ -13,9 +11,7 @@ import {
 import { useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 import { useAchilles } from '../../store/AchillesContext';
-import { DatePicker } from '../../components/ui/date-picker';
 import { Button } from '../../components/ui/button';
-import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
 import { MenuGroup, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../../components/ui/menu';
 import { PageHeader, PageMoreMenu } from '../../components/layout/PageHeader';
@@ -31,7 +27,7 @@ import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from './Phone
 import { useIsPhone } from '../../lib/phone';
 import { TriageEmpty, TriageIdle, TriageQueue, TriageReview } from './TaskTriage';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
-import { Select, type SelectOption } from '../../components/ui/select';
+import type { SelectOption } from '../../components/ui/select';
 import {
   canManageProject,
   canTriageProject,
@@ -39,7 +35,6 @@ import {
 } from '../../lib/permissions';
 import {
   WORKSPACE_TODAY_ISO,
-  addDaysIso,
   computeTimelineWindow,
   getTaskDateBucket,
 } from '../../lib/taskDates';
@@ -47,107 +42,15 @@ import type {
   TaskIssueType,
   TaskItem,
   TaskPriority,
-  TaskStatus,
 } from '../../types/achilles';
+import { useWorkTeams } from './workTeams/useWorkTeams';
+import { WorkTeamsPage } from './workTeams/ui/WorkTeamsPage';
+import { FocusSwitcher } from './workTeams/ui/FocusSwitcher';
+import { CreateIssueDialog, type CreatedIssueInput, type IssueDraft } from './CreateIssueDialog';
+import { ReportIssueDialog, type ReportedIssueInput } from './ReportIssueDialog';
 
 type ProjectViewTab = 'board' | 'backlog' | 'list' | 'timeline';
 type MyViewTab = 'list' | 'board';
-
-const STATUS_SELECT_OPTIONS: SelectOption<TaskStatus>[] = [
-  { value: 'triage', label: 'In Triage' },
-  { value: 'backlog', label: 'Backlog' },
-  { value: 'todo', label: 'To Do' },
-  { value: 'in_progress', label: 'In Progress' },
-  { value: 'in_review', label: 'In Review' },
-  { value: 'done', label: 'Done' },
-  { value: 'declined', label: 'Declined' },
-];
-
-const PRIORITY_SELECT_OPTIONS: SelectOption<TaskPriority>[] = [
-  { value: 'urgent', label: 'Urgent' },
-  { value: 'high', label: 'High' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'low', label: 'Low' },
-];
-
-const ISSUE_TYPE_SELECT_OPTIONS: SelectOption<TaskIssueType>[] = [
-  { value: 'epic', label: 'Epic' },
-  { value: 'story', label: 'Story' },
-  { value: 'task', label: 'Task' },
-  { value: 'bug', label: 'Bug' },
-];
-
-const REPORT_TYPE_SELECT_OPTIONS: SelectOption<TaskIssueType>[] = [
-  { value: 'bug', label: 'Bug' },
-  { value: 'task', label: 'Task' },
-  { value: 'story', label: 'Story' },
-];
-
-const STORY_POINTS_OPTIONS: SelectOption[] = [
-  { value: '__none__', label: 'Unestimated' },
-  { value: '1', label: '1 pt' },
-  { value: '2', label: '2 pts' },
-  { value: '3', label: '3 pts' },
-  { value: '5', label: '5 pts' },
-  { value: '8', label: '8 pts' },
-  { value: '13', label: '13 pts' },
-];
-
-const QUICK_LABELS = ['frontend', 'design', 'release', 'mobile', 'ops'];
-
-const DueDatePresetPills: React.FC<{
-  value: string;
-  onChange: (nextIso: string) => void;
-  sprintEndDate?: string;
-}> = ({ value, onChange, sprintEndDate }) => {
-  const todayIso = WORKSPACE_TODAY_ISO;
-  const tomorrowIso = addDaysIso(WORKSPACE_TODAY_ISO, 1);
-  const plus3Iso = addDaysIso(WORKSPACE_TODAY_ISO, 3);
-
-  const presets: Array<{ label: string; iso: string; disabled?: boolean }> = [
-    { label: 'Today', iso: todayIso },
-    { label: 'Tomorrow', iso: tomorrowIso },
-    { label: '+3d', iso: plus3Iso },
-  ];
-  if (sprintEndDate !== undefined) {
-    presets.push({
-      label: 'End of Sprint',
-      iso: sprintEndDate || addDaysIso(WORKSPACE_TODAY_ISO, 13),
-      disabled: !sprintEndDate,
-    });
-  }
-
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-      {presets.map((p) => {
-        const active = value === p.iso && !p.disabled;
-        return (
-          <button
-            key={p.label}
-            type="button"
-            disabled={p.disabled}
-            onClick={() => onChange(p.iso)}
-            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium transition-[background-color,border-color,color,transform] duration-150 cursor-pointer active:scale-[0.97] disabled:opacity-45 disabled:pointer-events-none ${
-              active
-                ? 'border-primary/40 bg-primary/10 text-primary'
-                : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground hover:bg-muted/70'
-            }`}
-          >
-            {p.label}
-          </button>
-        );
-      })}
-      <button
-        type="button"
-        onClick={() => onChange('')}
-        disabled={!value}
-        className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-[background-color,color,transform] duration-150 cursor-pointer active:scale-[0.97] disabled:opacity-40 disabled:pointer-events-none"
-      >
-        Clear
-      </button>
-    </div>
-  );
-};
 
 export const TasksModule: React.FC = () => {
   const {
@@ -188,6 +91,7 @@ export const TasksModule: React.FC = () => {
   const isPhone = useIsPhone();
   const [phoneGrouping, setPhoneGrouping] = usePhoneTaskGrouping();
   const calSettings = useOrgCalendarSettings();
+  const workTeams = useWorkTeams();
 
   const holidayByDate = useMemo(
     () => new Map(calSettings.holidays.map((h) => [h.date, h] as const)),
@@ -208,32 +112,27 @@ export const TasksModule: React.FC = () => {
   // Drawer interactive inputs
 
   // Create Issue Dialog state. Open state lives in context so AppRail and CommandPalette can open it.
-  const [draftType, setDraftType] = useState<TaskIssueType>('story');
-  const [draftProjectId, setDraftProjectId] = useState<string>(activeProjectId);
-  const [draftTitle, setDraftTitle] = useState('');
-  const [draftNotes, setDraftNotes] = useState('');
-  const [draftStatus, setDraftStatus] = useState<TaskStatus>('todo');
-  const [draftPriority, setDraftPriority] = useState<TaskPriority>('medium');
-  const [draftAssigneeId, setDraftAssigneeId] = useState<string>(currentUser.id);
-  const [draftSprintId, setDraftSprintId] = useState<string>('__backlog__');
-  const [draftEpicId, setDraftEpicId] = useState<string>('__none__');
-  const [draftPoints, setDraftPoints] = useState<string>('3');
-  const [draftStartDate, setDraftStartDate] = useState(WORKSPACE_TODAY_ISO);
-  const [draftDueDate, setDraftDueDate] = useState('2026-12-10');
-  const [draftLabels, setDraftLabels] = useState<string[]>(['frontend']);
-
-  // Triage View state
+  const [createDefaults, setCreateDefaults] = useState<IssueDraft>(() => ({
+    projectId: activeProjectId || '__none__',
+    teamId: '__none__',
+    type: 'story',
+    title: '',
+    notes: '',
+    status: 'todo',
+    priority: 'medium',
+    assigneeId: currentUser.id,
+    sprintId: '__backlog__',
+    epicId: '__none__',
+    points: '3',
+    startDate: WORKSPACE_TODAY_ISO,
+    dueDate: '2026-12-10',
+    labels: ['frontend'],
+  }));
+  const [pendingTeamAssign, setPendingTeamAssign] = useState<{ taskId: string; teamId: string } | null>(null);
 
   // Report Issue Dialog state
   const [reportModalOpen, setReportModalOpen] = useState(false);
-  const [reportTitle, setReportTitle] = useState('');
-  const [reportType, setReportType] = useState<TaskIssueType>('bug');
-  const [reportPriority, setReportPriority] = useState<TaskPriority>('medium');
-  const [reportProjectId, setReportProjectId] = useState<string>('__general__');
-  const [reportAssigneeId, setReportAssigneeId] = useState<string>('__auto__');
-  const [reportDueDate, setReportDueDate] = useState('');
-  const [reportEnvironment, setReportEnvironment] = useState('');
-  const [reportSteps, setReportSteps] = useState('');
+  const [reportDefaultProjectId, setReportDefaultProjectId] = useState<string>('__general__');
 
   const isGuest = currentUser.orgRole === 'guest';
 
@@ -502,7 +401,7 @@ export const TasksModule: React.FC = () => {
     return null;
   }, [tasks, selectedTaskId, projects, currentUser, teams, isGuest]);
   // Triage reviews its issue in place, without the details.
-  const detailOpen = selectedTask !== null && taskScope !== 'triage';
+  const detailOpen = selectedTask !== null && (taskScope !== 'triage' || Boolean(workTeams.enabled && workTeams.page));
   const pageRoot = usePhoneTaskPage(isPhone && detailOpen, () => setSelectedTaskId(null));
 
   const selectedTaskSprints = useMemo(() => {
@@ -526,75 +425,82 @@ export const TasksModule: React.FC = () => {
   };
 
   const openReportIssueDialog = (defaultProjId?: string) => {
-    setReportTitle('');
-    setReportType('bug');
-    setReportPriority('medium');
-    setReportProjectId(
+    setReportDefaultProjectId(
       defaultProjId ??
         (taskScope === 'project'
           ? resolvedActiveProjectId || '__general__'
           : scopedProject?.id ?? '__general__')
     );
-    setReportAssigneeId('__auto__');
-    setReportDueDate('');
-    setReportEnvironment('');
-    setReportSteps('');
     setReportModalOpen(true);
   };
 
-  const handleReportIssueSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!reportTitle.trim()) return;
-    const created = reportIssue({
-      title: reportTitle.trim(),
-      projectId: reportProjectId === '__general__' ? undefined : reportProjectId,
-      issueType: reportType,
-      priority: reportPriority,
-      dueDate: reportDueDate || undefined,
-      environment: reportEnvironment.trim() || undefined,
-      stepsToReproduce: reportSteps.trim() || undefined,
-      assigneeId: reportAssigneeId === '__auto__' ? undefined : reportAssigneeId,
-    });
+  const handleReportIssueSubmit = (input: ReportedIssueInput) => {
+    const created = reportIssue(input);
     setReportModalOpen(false);
     setTaskScope('triage');
     setSelectedTaskId(created.id);
   };
 
-  // Resets the Create Issue draft to its defaults for the current scope.
-  const prepareCreateIssueDraft = () => {
+  const buildCreateIssueDefaults = (overrides?: { projectId?: string; teamId?: string }): IssueDraft => {
     const targetProjId =
-      taskScope === 'project'
+      overrides?.projectId ??
+      (taskScope === 'project'
         ? resolvedActiveProjectId || viewableProjects[0]?.id || '__none__'
-        : scopedProject?.id ?? viewableProjects[0]?.id ?? '__none__';
+        : scopedProject?.id ?? viewableProjects[0]?.id ?? '__none__');
     const projActiveSprint = sprints.find(
       (s) => s.projectId === targetProjId && s.status === 'active'
     );
     const projEpic = tasks.find((t) => t.projectId === targetProjId && t.issueType === 'epic');
-    setDraftProjectId(targetProjId);
-    setDraftType('story');
-    setDraftTitle('');
-    setDraftNotes('');
-    setDraftStatus('todo');
-    setDraftPriority('medium');
-    setDraftAssigneeId(currentUser.id);
-    setDraftSprintId(projActiveSprint?.id ?? '__backlog__');
-    setDraftEpicId(projEpic?.id ?? '__none__');
-    setDraftPoints('3');
-    setDraftStartDate(WORKSPACE_TODAY_ISO);
-    setDraftDueDate(projActiveSprint?.endDate ?? '2026-12-10');
-    setDraftLabels(['frontend']);
+    return {
+      projectId: targetProjId,
+      teamId: overrides?.teamId ?? '__none__',
+      type: 'story',
+      title: '',
+      notes: '',
+      status: 'todo',
+      priority: 'medium',
+      assigneeId: currentUser.id,
+      sprintId: projActiveSprint?.id ?? '__backlog__',
+      epicId: projEpic?.id ?? '__none__',
+      points: '3',
+      startDate: WORKSPACE_TODAY_ISO,
+      dueDate: projActiveSprint?.endDate ?? '2026-12-10',
+      labels: ['frontend'],
+    };
   };
 
-  const openCreateIssueDialog = () => {
-    prepareCreateIssueDraft();
+  const createDefaultsPreparedRef = useRef(false);
+  const buildCreateDefaultsRef = useRef(buildCreateIssueDefaults);
+  useEffect(() => {
+    buildCreateDefaultsRef.current = buildCreateIssueDefaults;
+  });
+  useEffect(() => {
+    if (!createIssueModalOpen) {
+      createDefaultsPreparedRef.current = false;
+      return;
+    }
+    if (createDefaultsPreparedRef.current) return;
+    createDefaultsPreparedRef.current = true;
+    setCreateDefaults(buildCreateDefaultsRef.current());
+  }, [createIssueModalOpen]);
+
+  const openCreateIssueDialog = (overrides?: { projectId?: string; teamId?: string }) => {
+    createDefaultsPreparedRef.current = true;
+    setCreateDefaults(buildCreateIssueDefaults(overrides));
     setCreateIssueModalOpen(true);
   };
 
-  // AppRail and CommandPalette open the dialog by flipping the context flag, so
-  // the draft must be prepared whenever the flag turns on.
-  const prepareDraftRef = useRef(prepareCreateIssueDraft);
-  useEffect(() => { prepareDraftRef.current = prepareCreateIssueDraft; });
-  useEffect(() => { if (createIssueModalOpen) prepareDraftRef.current(); }, [createIssueModalOpen]);
+  const openWorkTeamsCreate = (defaults: { teamId?: string; projectId?: string }) => {
+    openCreateIssueDialog({ projectId: defaults.projectId ?? '__none__', teamId: defaults.teamId });
+  };
+
+  useEffect(() => {
+    if (!pendingTeamAssign) return;
+    if (!tasks.some((t) => t.id === pendingTeamAssign.taskId)) return;
+    const problem = workTeams.assign(pendingTeamAssign.taskId, pendingTeamAssign.teamId);
+    setPendingTeamAssign(null);
+    if (problem) showToast('Team not assigned', problem, 'info');
+  }, [pendingTeamAssign, tasks, workTeams, showToast]);
 
   const handleQuickAdd = (e: React.FormEvent) => {
     e.preventDefault();
@@ -633,34 +539,19 @@ export const TasksModule: React.FC = () => {
     );
   };
 
-  const handleCreateIssueSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const title = draftTitle.trim();
-    if (!title) return;
-    if (draftStartDate && draftDueDate && draftDueDate < draftStartDate) return;
-    const proj = projects.find((p) => p.id === draftProjectId);
-    const pointsNum = draftPoints === '__none__' ? undefined : Number.parseInt(draftPoints, 10);
+  const handleCreateIssueSubmit = (input: CreatedIssueInput) => {
+    const { teamId, ...taskInput } = input;
+    const proj = projects.find((p) => p.id === input.projectId);
     const newId = addTask({
-      title,
-      issueType: draftType,
-      notes: draftNotes.trim() || undefined,
-      status: draftType === 'epic' ? (draftStatus === 'backlog' ? 'todo' : draftStatus) : draftStatus,
-      priority: draftPriority,
-      assigneeId: draftAssigneeId,
-      projectId: draftProjectId === '__none__' ? undefined : draftProjectId,
-      sprintId:
-        draftType === 'epic' || draftSprintId === '__backlog__' ? undefined : draftSprintId,
-      epicId: draftType === 'epic' || draftEpicId === '__none__' ? undefined : draftEpicId,
-      storyPoints: Number.isNaN(pointsNum ?? NaN) ? undefined : pointsNum,
-      labels: draftLabels,
-      startDate: draftStartDate,
-      dueDate: draftDueDate,
+      ...taskInput,
+      projectId: input.projectId,
       sourceType: 'personal',
       sourceLabel: proj ? proj.name : 'Personal To-Do',
     });
     setCreateIssueModalOpen(false);
     setSelectedTaskId(newId);
-    showToast('Issue created', `${title} added to ${proj ? proj.name : 'My Tasks'}.`, 'success');
+    if (workTeams.enabled && teamId) setPendingTeamAssign({ taskId: newId, teamId });
+    showToast('Issue created', `${input.title} added to ${proj ? proj.name : 'My Tasks'}.`, 'success');
   };
 
   const getSprintSelectOptions = (projectId: string): SelectOption[] => [
@@ -788,8 +679,49 @@ export const TasksModule: React.FC = () => {
     </form>
   );
 
+  const currentWorkPage = workTeams.enabled ? workTeams.page : null;
+  const workPageBack =
+    currentWorkPage?.kind === 'team'
+      ? teams.find((t) => t.id === currentWorkPage.teamId)?.name ?? 'Team'
+      : currentWorkPage?.kind === 'roster'
+        ? workTeams.contexts.find((c) => c.key === currentWorkPage.context)?.name ?? 'Teams'
+        : pageTitle;
+  const detailPanel = selectedTask ? (
+    <TaskDetailPanel
+      key={selectedTask.id}
+      task={selectedTask}
+      onClose={() => setSelectedTaskId(null)}
+      onOpenTask={setSelectedTaskId}
+      tasksByKey={tasksByKey}
+      assigneeOptions={assigneeOptions}
+      projectOptions={projectOptions}
+      sprints={selectedTaskSprints}
+      epics={selectedTaskEpics}
+      sprintEndDate={
+        selectedTask.projectId
+          ? sprints.find((s) => s.id === selectedTask.sprintId)?.endDate ??
+            sprints.find((s) => s.projectId === selectedTask.projectId && s.status === 'active')?.endDate
+          : undefined
+      }
+      weekStartsOn={calSettings.weekStartsOn}
+      workingDays={calSettings.workingDays}
+      holidayByDate={holidayByDate}
+      phone={isPhone ? { back: workPageBack } : undefined}
+    />
+  ) : null;
+
   return (
     <div {...pageRoot} className="h-full flex flex-col bg-background overflow-hidden outline-none">
+      {currentWorkPage ? (
+        <>
+          <FocusSwitcher teams={workTeams} />
+          <div className="flex-1 flex min-h-0 overflow-hidden">
+            <WorkTeamsPage onCreateWork={openWorkTeamsCreate} />
+            {detailPanel}
+          </div>
+        </>
+      ) : (
+        <>
       <PageHeader
         title={pageTitle}
         count={
@@ -888,7 +820,7 @@ export const TasksModule: React.FC = () => {
             Report issue
           </Button>
         ) : (
-          <Button size="sm" aria-label="New task" onClick={openCreateIssueDialog} className={phoneMy ? 'h-8 w-8 p-0' : 'h-8 text-[13px]'}>
+          <Button size="sm" aria-label="New task" onClick={() => openCreateIssueDialog()} className={phoneMy ? 'h-8 w-8 p-0' : 'h-8 text-[13px]'}>
             <Plus className="h-4 w-4" />
             {!phoneMy && 'New task'}
           </Button>
@@ -912,6 +844,8 @@ export const TasksModule: React.FC = () => {
           />
         </div>
       )}
+
+      <FocusSwitcher teams={workTeams} />
 
       {/* Main Content + Right-Side Issue Drawer */}
       <div className="flex-1 flex min-h-0 overflow-hidden">
@@ -1117,433 +1051,40 @@ export const TasksModule: React.FC = () => {
           )}
         </div>
 
-        {selectedTask && (
-          <TaskDetailPanel
-            key={selectedTask.id}
-            task={selectedTask}
-            onClose={() => setSelectedTaskId(null)}
-            onOpenTask={setSelectedTaskId}
-            tasksByKey={tasksByKey}
-            assigneeOptions={assigneeOptions}
-            projectOptions={projectOptions}
-            sprints={selectedTaskSprints}
-            epics={selectedTaskEpics}
-            sprintEndDate={
-              selectedTask.projectId
-                ? sprints.find((s) => s.id === selectedTask.sprintId)?.endDate ??
-                  sprints.find((s) => s.projectId === selectedTask.projectId && s.status === 'active')?.endDate
-                : undefined
-            }
-            weekStartsOn={calSettings.weekStartsOn}
-            workingDays={calSettings.workingDays}
-            holidayByDate={holidayByDate}
-            phone={isPhone ? { back: pageTitle } : undefined}
-          />
-        )}
+        {detailPanel}
           </>
         )}
       </div>
+        </>
+      )}
 
-      {/* Report Issue Modal (Base UI Dialog) */}
-      <Dialog open={reportModalOpen} onOpenChange={setReportModalOpen}>
-        <DialogContent
-          title="Report Issue"
-          description="Submit a bug or issue to Triage. A Project Lead will review, assign, and schedule it."
-          className="max-w-lg p-0 overflow-hidden max-h-[82vh] flex flex-col"
-        >
-          <form onSubmit={handleReportIssueSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
-            <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
-              <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground block">Issue Title</span>
-                <input
-                  type="text"
-                  autoFocus
-                  required
-                  value={reportTitle}
-                  onChange={(e) => setReportTitle(e.target.value)}
-                  placeholder="e.g. Checkout 3DS redirect stalls on iOS Safari"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                />
-              </label>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Type</span>
-                  <Select
-                    value={reportType}
-                    onValueChange={setReportType}
-                    options={REPORT_TYPE_SELECT_OPTIONS}
-                    aria-label="Report issue type"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Priority</span>
-                  <Select
-                    value={reportPriority}
-                    onValueChange={setReportPriority}
-                    options={PRIORITY_SELECT_OPTIONS}
-                    aria-label="Report priority"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">
-                    Target Project
-                  </span>
-                  <Select
-                    value={reportProjectId}
-                    onValueChange={setReportProjectId}
-                    options={reportProjectOptions}
-                    aria-label="Target project"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
-                  <Select
-                    value={reportAssigneeId}
-                    onValueChange={setReportAssigneeId}
-                    options={reportAssigneeOptions}
-                    aria-label="Report assignee"
-                    className="w-full"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
-                <label className="space-y-1.5 block">
-                  <span className="text-xs font-medium text-muted-foreground block">
-                    Environment <span className="opacity-70">(optional)</span>
-                  </span>
-                  <input
-                    type="text"
-                    value={reportEnvironment}
-                    onChange={(e) => setReportEnvironment(e.target.value)}
-                    placeholder="e.g. iOS 18 Safari · Production"
-                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                  />
-                </label>
-
-                <div className="space-y-1.5 block">
-                  <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                    <Calendar className="h-3.5 w-3.5" /> Target Due Date{' '}
-                    <span className="opacity-70">(optional)</span>
-                  </span>
-                  <DatePicker
-                    className="w-full"
-                    value={reportDueDate}
-                    onValueChange={setReportDueDate}
-                    clearable
-                    weekStartsOn={calSettings.weekStartsOn}
-                    workingDays={calSettings.workingDays}
-                    holidayByDate={holidayByDate}
-                    aria-label="Target due date"
-                  />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">Requested deadline:</span>
-                <DueDatePresetPills
-                  value={reportDueDate}
-                  onChange={setReportDueDate}
-                  sprintEndDate={
-                    reportProjectId !== '__general__'
-                      ? sprints.find(
-                          (s) => s.projectId === reportProjectId && s.status === 'active'
-                        )?.endDate
-                      : undefined
-                  }
-                />
-              </div>
-
-              <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground block">
-                  Steps to Reproduce / Details
-                </span>
-                <textarea
-                  rows={4}
-                  value={reportSteps}
-                  onChange={(e) => setReportSteps(e.target.value)}
-                  placeholder="1. Open...&#10;2. Click...&#10;Expected vs actual behavior..."
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-                />
-              </label>
-            </div>
-
-            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setReportModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={!reportTitle.trim()}>
-                Submit to Triage
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {/* Create Issue Modal (Base UI Dialog) */}
-      <Dialog open={createIssueModalOpen} onOpenChange={setCreateIssueModalOpen}>
-        <DialogContent
-          title="New Issue"
-          description="Add an Epic, Story, Task, or Bug to your project sprint or personal backlog."
-          className="max-w-xl p-0 overflow-hidden max-h-[82vh] flex flex-col"
-        >
-          <form onSubmit={handleCreateIssueSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
-            <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Project</span>
-                  <Select
-                    value={draftProjectId}
-                    onValueChange={(next) => {
-                      setDraftProjectId(next);
-                      const nextActiveSprint = sprints.find(
-                        (s) => s.projectId === next && s.status === 'active'
-                      );
-                      setDraftSprintId(nextActiveSprint?.id ?? '__backlog__');
-                      setDraftEpicId('__none__');
-                    }}
-                    options={projectOptions}
-                    aria-label="Issue project"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Issue Type</span>
-                  <Select
-                    value={draftType}
-                    onValueChange={setDraftType}
-                    options={ISSUE_TYPE_SELECT_OPTIONS}
-                    aria-label="Issue type"
-                    className="w-full"
-                  />
-                </div>
-              </div>
-
-              <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground block">Title</span>
-                <input
-                  type="text"
-                  autoFocus
-                  required
-                  value={draftTitle}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  placeholder="e.g. Polish pricing table mobile breakpoints"
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                />
-              </label>
-
-              <label className="space-y-1.5 block">
-                <span className="text-xs font-medium text-muted-foreground block">Description</span>
-                <textarea
-                  rows={3}
-                  value={draftNotes}
-                  onChange={(e) => setDraftNotes(e.target.value)}
-                  placeholder="Context, acceptance criteria, or related links..."
-                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary resize-none"
-                />
-              </label>
-
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Status</span>
-                  <Select
-                    value={draftStatus}
-                    onValueChange={setDraftStatus}
-                    options={STATUS_SELECT_OPTIONS}
-                    aria-label="Issue status"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Priority</span>
-                  <Select
-                    value={draftPriority}
-                    onValueChange={setDraftPriority}
-                    options={PRIORITY_SELECT_OPTIONS}
-                    aria-label="Issue priority"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Story Points</span>
-                  <Select
-                    value={draftPoints}
-                    onValueChange={setDraftPoints}
-                    options={STORY_POINTS_OPTIONS}
-                    aria-label="Story points"
-                    className="w-full"
-                  />
-                </div>
-
-                <div className="space-y-1.5">
-                  <span className="text-xs font-medium text-muted-foreground block">Assignee</span>
-                  <Select
-                    value={draftAssigneeId}
-                    onValueChange={setDraftAssigneeId}
-                    options={assigneeOptions}
-                    aria-label="Assignee"
-                    className="w-full"
-                  />
-                </div>
-
-                {draftProjectId !== '__none__' && draftType !== 'epic' && (
-                  <>
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-medium text-muted-foreground block">Sprint</span>
-                      <Select
-                        value={draftSprintId}
-                        onValueChange={setDraftSprintId}
-                        options={getSprintSelectOptions(draftProjectId)}
-                        aria-label="Sprint"
-                        className="w-full"
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <span className="text-xs font-medium text-muted-foreground block">
-                        Parent Epic
-                      </span>
-                      <Select
-                        value={draftEpicId}
-                        onValueChange={setDraftEpicId}
-                        options={[
-                          { value: '__none__', label: 'None' },
-                          ...tasks
-                            .filter((t) => t.projectId === draftProjectId && t.issueType === 'epic')
-                            .map((ep) => ({
-                              value: ep.id,
-                              label: `${ep.key ?? ''} ${ep.title}`.trim(),
-                            })),
-                        ]}
-                        aria-label="Parent epic"
-                        className="w-full"
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <span className="text-xs font-medium text-muted-foreground block">Labels</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {QUICK_LABELS.map((lbl) => {
-                    const active = draftLabels.includes(lbl);
-                    return (
-                      <button
-                        key={lbl}
-                        type="button"
-                        onClick={() =>
-                          setDraftLabels((prev) =>
-                            prev.includes(lbl) ? prev.filter((l) => l !== lbl) : [...prev, lbl]
-                          )
-                        }
-                        className={`rounded-md border px-2 py-1 text-xs font-medium transition-[background-color,border-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer ${
-                          active
-                            ? 'border-primary/40 bg-primary/10 text-primary'
-                            : 'border-border bg-muted/40 text-muted-foreground hover:text-foreground'
-                        }`}
-                      >
-                        {lbl}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1.5 block">
-                    <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5" /> Start Date
-                    </span>
-                    <DatePicker
-                      className="w-full"
-                      value={draftStartDate}
-                      onValueChange={setDraftStartDate}
-                      clearable
-                      weekStartsOn={calSettings.weekStartsOn}
-                      workingDays={calSettings.workingDays}
-                      holidayByDate={holidayByDate}
-                      aria-label="Start date"
-                    />
-                  </div>
-
-                  <div className="space-y-1.5 block">
-                    <span className="text-xs font-medium text-muted-foreground inline-flex items-center gap-1">
-                      <Calendar className="h-3.5 w-3.5" /> Due Date
-                    </span>
-                    <DatePicker
-                      className="w-full"
-                      value={draftDueDate}
-                      onValueChange={setDraftDueDate}
-                      clearable
-                      weekStartsOn={calSettings.weekStartsOn}
-                      workingDays={calSettings.workingDays}
-                      holidayByDate={holidayByDate}
-                      aria-label="Due date"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">Quick deadline:</span>
-                  <DueDatePresetPills
-                    value={draftDueDate}
-                    onChange={setDraftDueDate}
-                    sprintEndDate={
-                      draftProjectId !== '__none__'
-                        ? sprints.find(
-                            (s) => s.projectId === draftProjectId && s.status === 'active'
-                          )?.endDate
-                        : undefined
-                    }
-                  />
-                </div>
-
-                {draftStartDate && draftDueDate && draftDueDate < draftStartDate && (
-                  <p className="text-xs text-red-600 dark:text-red-400 flex items-center gap-1">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                    <span>Due date cannot be earlier than start date.</span>
-                  </p>
-                )}
-              </div>
-            </div>
-
-            <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setCreateIssueModalOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={
-                  !draftTitle.trim() ||
-                  Boolean(draftStartDate && draftDueDate && draftDueDate < draftStartDate)
-                }
-              >
-                New Issue
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <ReportIssueDialog
+        open={reportModalOpen}
+        onOpenChange={setReportModalOpen}
+        defaultProjectId={reportDefaultProjectId}
+        projectOptions={reportProjectOptions}
+        assigneeOptions={reportAssigneeOptions}
+        sprints={sprints}
+        weekStartsOn={calSettings.weekStartsOn}
+        workingDays={calSettings.workingDays}
+        holidayByDate={holidayByDate}
+        onSubmit={handleReportIssueSubmit}
+      />
+      <CreateIssueDialog
+        open={createIssueModalOpen}
+        onOpenChange={setCreateIssueModalOpen}
+        defaults={createDefaults}
+        projectOptions={projectOptions}
+        assigneeOptions={assigneeOptions}
+        teamOptions={teams.map((t) => ({ value: t.id, label: t.name }))}
+        showTeam={workTeams.enabled}
+        sprints={sprints}
+        tasks={tasks}
+        weekStartsOn={calSettings.weekStartsOn}
+        workingDays={calSettings.workingDays}
+        holidayByDate={holidayByDate}
+        onSubmit={handleCreateIssueSubmit}
+      />
     </div>
   );
 };

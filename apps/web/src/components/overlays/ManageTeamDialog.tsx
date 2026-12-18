@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Lock, Search, Trash2, Users } from 'lucide-react';
+import { Lock, Trash2, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import type { PatchTeamRequest } from '../../api/clients/teams';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -16,7 +16,9 @@ import { buildTeamPickerCandidates } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
+import { useWorkTeams } from '../../modules/tasks/workTeams/useWorkTeams';
 import { Button } from '../ui/button';
+import { TeamMemberPicker } from './TeamMemberPicker';
 import {
   Dialog,
   DialogClose,
@@ -50,6 +52,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   onOpenChange,
 }) => {
   const { currentUser, users, setTeamDefaultSpace, getUserById } = useAchilles();
+  const workTeams = useWorkTeams();
   const { canAccess, route } = useAccess();
   const canWorkspace = canAccess('workspace');
   const canPresence = canAccess('presence');
@@ -139,18 +142,6 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
   }, [spacesQuery.data, spacesQuery.isError, team?.defaultSpaceId]);
 
-  const filteredUsers = useMemo(() => {
-    const q = memberSearch.trim().toLowerCase();
-    if (!q) return memberCandidates;
-    return memberCandidates.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.role.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.departmentName.toLowerCase().includes(q)
-    );
-  }, [memberCandidates, memberSearch]);
-
   const membersPending = canContacts && Boolean(team) && teamMembersQuery.isPending;
   const membersError =
     canContacts && teamMembersQuery.isError ? formatMutationError(teamMembersQuery.error) : null;
@@ -181,6 +172,18 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     const nextName = name.trim();
     const cleanedHandle = normalizeHandleInput(handle).replace(/-+$/, '') || team.handle;
     const nextDescription = description.trim();
+    const existingIds = new Set(
+      teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds
+    );
+    const desiredIds = new Set([effectiveLeadId, ...memberIds]);
+    if (workTeams.membershipConflict(team.id, Array.from(desiredIds))) {
+      setError('Reassign open work and context roles before removing a member.');
+      return;
+    }
+    const toAdd = Array.from(desiredIds).filter(
+      (id) => !existingIds.has(id) && !(effectiveLeadId !== team.leadId && id === effectiveLeadId)
+    );
+    const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
 
     try {
       if (isOrgAdminUser) {
@@ -193,17 +196,6 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
           await updateTeamMutation.mutateAsync({ teamId: team.id, patch });
         }
       }
-
-      const existingIds = new Set(
-        teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds
-      );
-      const desiredIds = new Set([effectiveLeadId, ...memberIds]);
-      const leadChanged = effectiveLeadId !== team.leadId;
-
-      const toAdd = Array.from(desiredIds).filter(
-        (id) => !existingIds.has(id) && !(leadChanged && id === effectiveLeadId)
-      );
-      const toRemove = Array.from(existingIds).filter((id) => !desiredIds.has(id));
 
       for (const userId of toAdd) {
         await addMemberMutation.mutateAsync({ teamId: team.id, userId });
@@ -412,88 +404,27 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
               </div>
 
               {/* Members Multi-Select Checklist */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-foreground">
-                    Team Members
-                  </span>
-                  <span className="text-xs font-mono text-muted-foreground tabular-nums">
-                    {membersPending
-                      ? 'Loading members...'
-                      : `${memberIds.length} / ${memberCandidates.length} selected`}
-                  </span>
-                </div>
+              <TeamMemberPicker
+                candidates={memberCandidates}
+                leadId={leadId}
+                selectedIds={memberIds}
+                search={memberSearch}
+                onSearchChange={setMemberSearch}
+                onToggle={toggleMember}
+                pending={membersPending}
+                canPresence={canPresence}
+              />
 
-                <div className="relative">
-                  <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={memberSearch}
-                    onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder="Filter organization members..."
-                    className="w-full h-8 rounded-md border border-input bg-background pl-8 pr-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
-                  />
-                </div>
-
-                <div className="max-h-44 overflow-y-auto rounded-md border border-border divide-y divide-border">
-                  {filteredUsers.length === 0 ? (
-                    <p className="py-5 text-center text-xs text-muted-foreground">
-                      No members match &ldquo;{memberSearch}&rdquo;.
-                    </p>
-                  ) : (
-                    filteredUsers.map((u) => {
-                      const isLead = u.id === leadId;
-                      const selected = isLead || memberIds.includes(u.id);
-                      const subtitle = [u.role, u.departmentName].filter(Boolean).join(' · ') || u.email;
-                      return (
-                        <button
-                          key={u.id}
-                          type="button"
-                          onClick={() => toggleMember(u.id)}
-                          disabled={isLead || membersPending}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                            isLead
-                              ? 'bg-primary/[0.06] cursor-default'
-                              : selected
-                                ? 'bg-primary/[0.05] hover:bg-primary/[0.09] active:scale-[0.99] cursor-pointer'
-                                : 'hover:bg-muted/50 active:scale-[0.99] cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <UserAvatar user={u} size="sm" showPresence={canPresence} />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-sm font-medium text-foreground truncate">
-                                  {u.name}
-                                </span>
-                                {isLead && (
-                                  <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary shrink-0">
-                                    Lead
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground truncate">
-                                {subtitle}
-                              </p>
-                            </div>
-                          </div>
-
-                          <span
-                            aria-hidden="true"
-                            className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-colors duration-150 ${
-                              selected
-                                ? 'bg-primary border-primary text-primary-foreground'
-                                : 'border-input bg-background'
-                            } ${isLead ? 'opacity-80' : ''}`}
-                          >
-                            {selected && <Check className="h-3 w-3" />}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                This changes membership in People across Achilles. It can change access to team Spaces, chat, meetings and team-visible projects. Reassign open work and local roles before removing a member.
+                {(() => {
+                  const currentIds = teamMembersQuery.data ? teamMembersQuery.data.map((m) => m.userId) : team.memberIds;
+                  const removed = currentIds.filter((id) => id !== leadId && !memberIds.includes(id));
+                  return removed.length > 0
+                    ? ` ${removed.length} ${removed.length === 1 ? 'member will be removed' : 'members will be removed'}.`
+                    : '';
+                })()}
+              </p>
 
               {alertMessage && (
                 <p role="alert" className="text-xs text-destructive font-medium">

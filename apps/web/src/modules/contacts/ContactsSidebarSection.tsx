@@ -69,6 +69,7 @@ export const ContactsSidebarSection: React.FC = () => {
     : directory.length;
   const incoming = external.filter((c) => c.direction === 'incoming' && c.status === 'pending').length;
   const activeTeamId = store.selectedTeamId ?? teams[0]?.id ?? null;
+  const teamsDirectory = tab === 'teams' && store.teamsDirectory;
   const activeGroupId = store.selectedGroupId ?? groups[0]?.id ?? null;
 
   const go = (next: typeof contactsTab, patch: Partial<Parameters<typeof useContactsStore.setState>[0]> = {}) => () => {
@@ -156,13 +157,13 @@ export const ContactsSidebarSection: React.FC = () => {
             <Heading>Teams</Heading>
             <div className="space-y-0.5">
               {teams.map((team) => {
-                const active = tab === 'teams' && activeTeamId === team.id;
+                const active = tab === 'teams' && !teamsDirectory && activeTeamId === team.id;
                 return (
                   <button
                     key={team.id}
                     type="button"
                     aria-current={active ? 'page' : undefined}
-                    onClick={go('teams', { selectedTeamId: team.id })}
+                    onClick={go('teams', { selectedTeamId: team.id, teamsDirectory: false })}
                     className={itemClass(active)}
                   >
                     <span className="truncate">{team.name}</span>
