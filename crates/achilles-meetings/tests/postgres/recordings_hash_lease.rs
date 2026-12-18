@@ -473,7 +473,10 @@ async fn claim_waits_for_hash_advisory_lock_and_row_stays_unclaimed() {
     assert!(store.verify_calls().is_empty());
 
     holder.rollback().await.unwrap();
-    assert_eq!(worker.await.unwrap(), HashOutcome::Ready);
+    let outcome = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("timed out waiting for the hash worker to finish");
+    assert_eq!(outcome.unwrap(), HashOutcome::Ready);
     assert_eq!(
         recording_status_and_reason(&db.pool, rec_id).await.0,
         RecordingStatus::Ready
@@ -735,7 +738,10 @@ async fn expired_lease_not_claimed_by_anyone_else_can_still_finish() {
     assert_eq!(attempts, 1);
 
     gate.release.notify_one();
-    assert_eq!(worker.await.unwrap(), HashOutcome::Ready);
+    let outcome = tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("timed out waiting for the hash worker to finish after the gate released");
+    assert_eq!(outcome.unwrap(), HashOutcome::Ready);
     assert_eq!(
         recording_status_and_reason(&db.pool, rec_id).await.0,
         RecordingStatus::Ready
