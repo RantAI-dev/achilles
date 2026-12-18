@@ -171,3 +171,12 @@ test('read-only, archived, disabled and guest writes fail and assignment honors 
     expect(v.saveLink({ ...link, context: 'project:q' }, 'create')).toBeTruthy();
   }
 });
+
+test('general triage rights never expose unrelated personal work to team leads', () => {
+  const { app, view } = setup();
+  app.tasks = [
+    task('personal', { projectId: undefined, teamId: 'other', assigneeId: 'outside' }),
+    task('request', { projectId: undefined, teamId: 'other', assigneeId: 'outside', status: 'triage' }),
+  ];
+  expect(view().work('other', null).map((item) => item.id)).toEqual(['request']);
+});

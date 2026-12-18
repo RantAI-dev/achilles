@@ -59,7 +59,7 @@ export function workModel(
   const tasks = new Map<string, TaskItem>();
   const owned = new Map<string, TaskItem[]>();
   for (const task of enabled ? app.tasks : []) {
-    if (task.projectId ? !active.has(task.projectId) : !personal(task) && !triage) continue;
+    if (task.projectId ? !active.has(task.projectId) : !personal(task) && !isOrgAdmin(actor) && !(task.status === 'triage' && triage)) continue;
     if (tasks.has(task.id)) continue;
     tasks.set(task.id, task);
     if (!task.teamId || !directory.has(task.teamId)) continue;
