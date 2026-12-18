@@ -61,7 +61,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 truncate text-sm font-medium text-foreground">{u.name}</p>
         <div className="flex shrink-0 items-center gap-2">
-          {!settled && (
+          {!settled && u.assetId === null && (
             <Button
               type="button"
               variant="outline"

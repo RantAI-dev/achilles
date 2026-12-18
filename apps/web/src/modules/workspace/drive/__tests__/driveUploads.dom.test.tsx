@@ -4,12 +4,14 @@
 // "Not offered" is asserted on a match count: a failing `expect(element).toBeNull()` makes bun
 // serialize the whole React-fiber element, which hangs the run instead of reporting the rule.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike } from '../../../../api/http';
 import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
+import { DriveUploadsPanel } from '../DriveUploadsPanel';
+import type { UploadItem } from '../../uploads/useDriveUploads';
 import {
   ALEX_ID,
   JORDAN_ID,
@@ -337,5 +339,37 @@ describe('Download', () => {
       recorded,
       (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
     );
+  });
+});
+
+describe('the uploads panel rows', () => {
+  it('hides Cancel once the file is attached, and shows it before', () => {
+    const attached: UploadItem = {
+      id: 'u-attached',
+      name: 'attached.jpg',
+      status: 'attaching',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: 'asset-1',
+    };
+    const pending: UploadItem = {
+      id: 'u-pending',
+      name: 'pending.pdf',
+      status: 'uploading',
+      step: 'uploading',
+      progress: 0,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    render(
+      <DriveUploadsPanel uploads={[attached, pending]} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />
+    );
+    expect(screen.queryAllByRole('button', { name: 'Cancel upload of attached.jpg' }).length).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Cancel upload of pending.pdf' }).length).toBe(1);
   });
 });
