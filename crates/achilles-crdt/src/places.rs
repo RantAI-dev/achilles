@@ -841,3 +841,57 @@ pub fn resolve_build(
     index.commit(resolution.staged().clone());
     Ok((index, resolution))
 }
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+    use yrs::updates::decoder::Decode;
+    use yrs::{StateVector, Update, XmlElementPrelim, XmlFragment};
+
+    #[test]
+    fn an_unresolvable_stored_key_fails_closed() {
+        let src = Doc::new();
+        let client = src.client_id().get();
+        let fragment = src.get_or_insert_xml_fragment("default");
+        let base = {
+            let mut txn = src.transact_mut();
+            fragment.push_back(&mut txn, XmlElementPrelim::empty("heading"));
+            txn.encode_update_v1()
+        };
+        let doc = Doc::new();
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(&base).expect("base decodes"))
+            .expect("base applies");
+        let state = {
+            let txn = doc.transact();
+            txn.encode_state_as_update_v1(&StateVector::default())
+        };
+        let (mut index, _) =
+            resolve_build(&doc, &WireUpdate::decode(&state).expect("state decodes"))
+                .expect("state resolves");
+        // Commit only grows the key table, so corrupt the stored run directly: its key
+        // index now points at no entry the table holds.
+        let run = index
+            .runs
+            .get_mut(&client)
+            .expect("client run")
+            .first_mut()
+            .expect("first run");
+        assert!(matches!(run.place, StoredPlace::Root { .. }));
+        if let StoredPlace::Root { key, .. } = &mut run.place {
+            *key = Some(u32::MAX);
+        }
+        assert_eq!(index.nominal_at(Wid::new(client, 0)), None);
+        let edit = {
+            let mut txn = src.transact_mut();
+            fragment.push_back(&mut txn, XmlElementPrelim::empty("heading"));
+            txn.encode_update_v1()
+        };
+        let wire = WireUpdate::decode(&edit).expect("edit decodes");
+        assert_eq!(
+            resolve_update(&doc, &index, &wire).err(),
+            Some(HandlerViolation::Structural)
+        );
+    }
+}
