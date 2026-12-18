@@ -51,7 +51,11 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
   const tooLarge =
     sizeBytes !== null && Number.isFinite(sizeBytes) && sizeBytes > PDF_PREVIEW_MAX_BYTES;
   const { data, error, isError } = useInlineFileUrl(fileKey, mint, !tooLarge, 'attachment');
-  const url = data ?? null;
+  // Pin the first URL this mounted view gets: FileView is keyed by asset id, so one mount is
+  // one file, and a background re-mint must not restart the load (a second download, page 1).
+  const pinnedUrlRef = useRef<string | null>(null);
+  if (pinnedUrlRef.current === null && data) pinnedUrlRef.current = data;
+  const url = pinnedUrlRef.current;
   const [phase, setPhase] = useState<PdfPhase>('loading');
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -66,6 +70,8 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
 
   useEffect(() => {
     if (!isError) return;
+    // A background re-mint failing after a URL is held must not replace a shown page.
+    if (pinnedUrlRef.current !== null) return;
     if (isShareLinkEndError(error)) onLinkEndRef.current(formatMutationError(error));
     else setPhase('failed');
   }, [isError, error]);
@@ -76,7 +82,9 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
     if (tooLarge || url === null) return;
     const controller = new AbortController();
     const token = ++loadTokenRef.current;
-    const stale = () => controller.signal.aborted || loadTokenRef.current !== token;
+    // Cleanup bumps the token in the same step as it aborts, so the token alone names a
+    // superseded load; the abort still cancels the fetch itself.
+    const stale = () => loadTokenRef.current !== token;
     setPhase('loading');
     setDoc(null);
     setNumPages(0);
