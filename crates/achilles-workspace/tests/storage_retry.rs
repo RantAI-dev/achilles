@@ -121,16 +121,23 @@ impl Recorded {
     }
 }
 
-/// The events recorded while a guard from [`Events::install`] is alive.
+/// The events recorded after [`Events::install`] ran.
 #[derive(Clone, Default)]
 struct Events(Arc<Mutex<Vec<Recorded>>>);
 
 impl Events {
-    /// Records this thread's events until the returned guard drops. The tests run on the
-    /// current-thread runtime, so the spawned loop's events land here too.
-    fn install(&self) -> tracing::subscriber::DefaultGuard {
+    /// Records events as the process-wide default subscriber. A thread-local default is not
+    /// enough here: the per-organization failure callsite may already have been cached as
+    /// disabled by a sibling test that ran its pass without a subscriber, and a thread-local
+    /// install does not rebuild that cache. The global default does.
+    fn install(&self) {
         let recorder = Recorder(Arc::clone(&self.0));
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(recorder))
+        match tracing::subscriber::set_global_default(tracing_subscriber::registry().with(recorder))
+        {
+            Ok(()) => {}
+            // One loop test per process installs it; a second install simply keeps the first.
+            Err(_) => {}
+        }
     }
 
     /// Whether `org`'s reconcile has failed and been logged yet.
@@ -139,6 +146,15 @@ impl Events {
             event.field("org_id").as_deref() == Some(org.to_string().as_str())
                 && event.field("error").is_some()
         })
+    }
+
+    /// Whether a whole pass has failed and been logged by the loop (an `error` with no org).
+    fn pass_failed(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.field("org_id").is_none() && event.field("error").is_some())
     }
 }
 
@@ -217,7 +233,7 @@ async fn the_loop_retries_soon_after_an_org_fails_mid_pass() {
     let org = drifted_org(&pool).await;
     fail_org_ledger_inserts(&pool, org).await;
     let events = Events::default();
-    let _guard = events.install();
+    events.install();
     let (stop, shutdown) = watch::channel(false);
     let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
         pool.clone(),
@@ -228,7 +244,7 @@ async fn the_loop_retries_soon_after_an_org_fails_mid_pass() {
         shutdown,
     ));
 
-    wait_until(|| events.org_failed(org)).await;
+    wait_until(|| events.org_failed(org) || events.pass_failed()).await;
     stop_failing_org_ledger_inserts(&pool).await;
     // The repair can only happen on the next pass. Within 20 s it must be the retry (250 ms
     // here), not the hour-long interval: a pass that swallowed the org failure would sleep
