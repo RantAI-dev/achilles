@@ -37,7 +37,7 @@ export interface UploadItem {
 
 interface InternalItem {
   view: UploadItem;
-  /** Dropped once the item settles done or cancelled; a failed item keeps it for retry. */
+  /** Dropped once the item settles done or cancelled, or fails beyond retry; a retryable failure keeps it. */
   source: UploadSource | null;
   controller: AbortController;
   cancelled: boolean;
@@ -161,7 +161,7 @@ export class DriveUploadQueue {
 
   retry(id: string): void {
     const item = this.items.get(id);
-    if (!item || item.view.status !== 'failed') return;
+    if (!item || item.view.status !== 'failed' || !item.view.retryable) return;
     item.cancelled = false;
     item.controller = new AbortController();
     item.view.error = null;
@@ -254,6 +254,9 @@ export class DriveUploadQueue {
         item.view.error = err;
         item.view.retryable = !isFinalError(err, item.view.step);
         this.setStatus(item, 'failed');
+        // A final failure is never retried (the panel hides Retry), so its payload can go.
+        if (!item.view.retryable) this.releasePayload(item);
+
       }
     } finally {
       item.running = false;
