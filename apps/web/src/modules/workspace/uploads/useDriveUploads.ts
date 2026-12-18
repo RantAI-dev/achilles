@@ -292,6 +292,11 @@ export class DriveUploadQueue {
         );
         item.blobId = created.blob.id;
         item.upload = created.upload;
+        if (signal().aborted) {
+          // Cancel landed while init was in flight and saw no blob yet: delete the pending
+          // blob this late answer just created. The loop-top abort check settles the row.
+          void cancelBlob(transport, created.blob.id).catch(() => undefined);
+        }
         item.resumeStep = 'uploading';
         step = 'uploading';
       } else if (step === 'uploading') {

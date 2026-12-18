@@ -33,6 +33,7 @@ class FakeTransport implements Transport {
   failThumbnail = false;
   firstUploadExpired = false;
   attachGate: Promise<void> | null = null;
+  initGate: Promise<void> | null = null;
   completeGate: Promise<void> | null = null;
   realUploadUrl = false;
 
@@ -46,6 +47,7 @@ class FakeTransport implements Transport {
     if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
       if (this.failInitWith) throw this.failInitWith;
       this.inits += 1;
+      if (this.initGate) await this.initGate;
       const n = this.inits;
       const expired = this.firstUploadExpired && n === 1;
       return {
@@ -413,6 +415,27 @@ describe('DriveUploadQueue', () => {
       expect(failed.step).toBe('starting');
       expect(failed.retryable).toBe(false);
     }
+  });
+
+  test('a cancel racing the init answer deletes the blob the late answer created', async () => {
+    const { transport, external, queue } = harness();
+    let releaseInit: () => void = () => {};
+    transport.initGate = new Promise<void>((resolve) => {
+      releaseInit = resolve;
+    });
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    for (let i = 0; i < 200 && transport.inits === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(transport.inits).toBe(1);
+
+    queue.cancel(id);
+    releaseInit();
+    const cancelled = await waitFor(queue, id, 'cancelled');
+    expect(cancelled.assetId).toBeNull();
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(external.puts).toEqual([]);
+    expect(transport.attachAttempts).toEqual([]);
   });
 
   test('the row progress moves 0 -> partial -> 1 while the PUT and complete are held', async () => {
