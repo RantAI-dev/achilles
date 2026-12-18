@@ -18,6 +18,7 @@ import { ShareAssetDialog } from '../../components/overlays/ShareAssetDialog';
 import { SpaceSettingsDialog } from '../../components/overlays/SpaceSettingsDialog';
 import { Button } from '../../components/ui/button';
 import { BaseView } from './views/BaseView';
+import { WorkspaceWorkLinks } from './WorkspaceWorkLinks';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
 import { AssetHeader } from './drive/AssetHeader';
 import { DriveDialogs, MoveAndLinkDialogs } from './drive/DriveDialogs';
@@ -365,6 +366,7 @@ export const WorkspaceModule: React.FC = () => {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
           {prototypeNote}
+          <WorkspaceWorkLinks assetId={activeAsset.id} />
           <BaseView
             key={activeAsset.id}
             asset={activeAsset}
@@ -381,6 +383,7 @@ export const WorkspaceModule: React.FC = () => {
     return (
       <div className="h-full flex flex-col bg-background overflow-hidden">
         {assetHeader}
+        <WorkspaceWorkLinks assetId={activeAsset.id} />
         {prototypeNote}
 
         {/* Route to appropriate asset engine */}

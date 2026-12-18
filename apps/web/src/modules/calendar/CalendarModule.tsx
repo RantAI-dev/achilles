@@ -36,6 +36,7 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarViewMode, CompanyHoliday } from '../../types/achilles';
 import { CalendarDayView } from './CalendarDayView';
 import { CalendarHeader } from './CalendarHeader';
+import { CalendarWorkLayer } from './CalendarWorkLayer';
 import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
@@ -455,6 +456,18 @@ export const CalendarModule: React.FC = () => {
         onClearViewedUser={viewedUser.clear}
         focusUnavailable={calendarFocus.unavailable}
         onDismissFocusUnavailable={calendarFocus.dismissUnavailable}
+      />
+
+      <CalendarWorkLayer
+        selectedDate={selectedDate}
+        viewMode={effectiveViewMode}
+        visibleDates={
+          effectiveViewMode === 'month'
+            ? monthGridCells.map((cell) => cell.iso)
+            : effectiveViewMode === 'week'
+              ? visibleWeekDates
+              : [selectedDate]
+        }
       />
 
       {effectiveViewMode === 'month' && (
