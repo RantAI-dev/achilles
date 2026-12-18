@@ -9,7 +9,13 @@ export type WorkProduct = S['WorkProduct'];
 export type NewProject = S['NewProject'];
 export type NewProduct = S['NewProduct'];
 export type ProjectProductLink = S['ProjectProductLink'];
+export type ProjectProductLinkView = S['ProjectProductLinkView'];
+export type ProjectProductLinkPage = S['Page_ProjectProductLinkView'];
 export type ReplaceProjectLinks = S['ReplaceProjectLinks'];
+export type ProductChanges = S['ProductChanges'];
+export type ProjectChanges = S['ProjectChanges'];
+export type PatchProduct = S['PatchProduct'];
+export type PatchProject = S['PatchProject'];
 export type TeamLink = S['TeamLink'];
 export type TeamRosterRow = S['TeamRosterRow'];
 export type CreateTeamLink = S['CreateTeamLink'];
@@ -53,14 +59,29 @@ export interface WorkContextsClient {
   listProjects(query?: ListQuery, signal?: AbortSignal): Promise<WorkProjectPage>;
   createProject(body: NewProject, idempotencyKey?: string, signal?: AbortSignal): Promise<WorkProject>;
   getProject(projectId: string, signal?: AbortSignal): Promise<WorkProject>;
+  patchProject(
+    projectId: string,
+    body: PatchProject,
+    signal?: AbortSignal
+  ): Promise<WorkProject>;
   replaceProjectLinks(
     projectId: string,
     body: ReplaceProjectLinks,
     signal?: AbortSignal
   ): Promise<WorkProject>;
+  listProjectProductLinks(
+    projectId: string,
+    query?: ListQuery,
+    signal?: AbortSignal
+  ): Promise<ProjectProductLinkPage>;
   listProducts(query?: ListQuery, signal?: AbortSignal): Promise<WorkProductPage>;
   createProduct(body: NewProduct, idempotencyKey?: string, signal?: AbortSignal): Promise<WorkProduct>;
   getProduct(productId: string, signal?: AbortSignal): Promise<WorkProduct>;
+  patchProduct(
+    productId: string,
+    body: PatchProduct,
+    signal?: AbortSignal
+  ): Promise<WorkProduct>;
   listProjectTeams(
     projectId: string,
     query?: RosterListQuery,
@@ -205,6 +226,8 @@ function listPath(path: string, query: ListQuery | undefined): string {
 export function createWorkContextsClient(transport: Transport): WorkContextsClient {
   const projectPath = (id: string) => `/v1/projects/${enc(id)}`;
   const productPath = (id: string) => `/v1/products/${enc(id)}`;
+  const projectProductLinks = (id: string) =>
+    `/v1/projects/${enc(id)}/product-links`;
   const projectTeams = (id: string) =>
     `/v1/projects/${enc(id)}/teams`;
   const productTeams = (id: string) =>
@@ -238,11 +261,26 @@ export function createWorkContextsClient(transport: Transport): WorkContextsClie
         signal,
       });
     },
+    patchProject(projectId, body, signal) {
+      return transport.request<WorkProject>({
+        method: 'PATCH',
+        path: projectPath(projectId),
+        body,
+        signal,
+      });
+    },
     replaceProjectLinks(projectId, body, signal) {
       return transport.request<WorkProject>({
         method: 'PUT',
-        path: `${projectPath(projectId)}/product-links`,
+        path: projectProductLinks(projectId),
         body,
+        signal,
+      });
+    },
+    listProjectProductLinks(projectId, query, signal) {
+      return transport.request<ProjectProductLinkPage>({
+        method: 'GET',
+        path: listPath(projectProductLinks(projectId), query),
         signal,
       });
     },
@@ -266,6 +304,14 @@ export function createWorkContextsClient(transport: Transport): WorkContextsClie
       return transport.request<WorkProduct>({
         method: 'GET',
         path: productPath(productId),
+        signal,
+      });
+    },
+    patchProduct(productId, body, signal) {
+      return transport.request<WorkProduct>({
+        method: 'PATCH',
+        path: productPath(productId),
+        body,
         signal,
       });
     },

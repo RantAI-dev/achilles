@@ -6,8 +6,12 @@ import {
   handleGetProduct,
   handleListProjects,
   handleListProducts,
-  handleReplaceProductLinks,
 } from './handlers-contexts';
+import {
+  handleListProductLinks,
+  handleReplaceProductLinks,
+} from './handlers-product-links';
+import { handlePatchProduct, handlePatchProject } from './edits';
 import {
   handleLinkProductTeam,
   handleLinkProjectTeam,
@@ -42,14 +46,25 @@ import { handleCreateWorkTeam } from './handlers-create-team';
 /** `/v1` Work context and team roster routes for the in-process demo transport. */
 export const CONTEXT_ROUTES: WorkRoutes = [
   ['/v1/projects', true, { GET: handleListProjects, POST: [handleCreateProject, 'json'] }],
-  ['/v1/projects/:projectId', true, { GET: handleGetProject }],
+  [
+    '/v1/projects/:projectId',
+    true,
+    { GET: handleGetProject, PATCH: [handlePatchProject, 'json'] },
+  ],
   [
     '/v1/projects/:projectId/product-links',
     true,
-    { PUT: [handleReplaceProductLinks, 'json'] },
+    {
+      GET: handleListProductLinks,
+      PUT: [handleReplaceProductLinks, 'json'],
+    },
   ],
   ['/v1/products', true, { GET: handleListProducts, POST: [handleCreateProduct, 'json'] }],
-  ['/v1/products/:productId', true, { GET: handleGetProduct }],
+  [
+    '/v1/products/:productId',
+    true,
+    { GET: handleGetProduct, PATCH: [handlePatchProduct, 'json'] },
+  ],
   [
     '/v1/projects/:projectId/teams',
     true,

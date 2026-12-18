@@ -32,16 +32,8 @@ import {
 import {
   validateNewProduct,
   validateNewProject,
-  validateReplaceProjectLinks,
 } from './validate';
-
-function projectView(row: SchemaOf<'WorkProject'>): SchemaOf<'WorkProject'> {
-  return { ...row, memberIds: [...row.memberIds].sort() };
-}
-
-function productView(row: SchemaOf<'WorkProduct'>): SchemaOf<'WorkProduct'> {
-  return { ...row, memberIds: [...row.memberIds].sort() };
-}
+import { budgetAccessFor, productView, projectView } from './views';
 
 function checkMembers(
   auth: WorkRequestAuth,
@@ -97,7 +89,11 @@ function createProject(
     const saved = replay.value;
     const row = state.projects.get(saved.id);
     if (!row || !acl.project(row.id, false)) return fail('not_found');
-    return ok(projectView(row));
+    return ok({
+      ...saved,
+      memberIds: [...saved.memberIds].sort(),
+      budgetAccess: budgetAccessFor(state, caller, row),
+    });
   }
 
   const members = checkMembers(auth, input.leadId, input.memberIds);
@@ -155,7 +151,7 @@ function createProject(
   };
   state.projects.set(id, row);
   store.audit(caller.orgId, 'work.project_created', 'project', id, {});
-  const result = projectView(row);
+  const result = projectView(state, caller, row);
   saveReceipt(state, caller.userId, '/projects', key, input, result);
   return ok(result);
 }
@@ -178,7 +174,7 @@ function createProduct(
     const saved = replay.value;
     const row = state.products.get(saved.id);
     if (!row || !acl.product(row.id, false)) return fail('not_found');
-    return ok(productView(row));
+    return ok(productView(saved));
   }
 
   const members = checkMembers(auth, input.ownerId, input.memberIds);
@@ -226,7 +222,9 @@ export async function handleListProjects(ctx: RequestContext): Promise<Response>
     .filter((row) => auth.acl.project(row.id, false) && row.id > bounds.value.cursor)
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const hasMore = rows.length > bounds.value.limit;
-  const data = rows.slice(0, bounds.value.limit).map(projectView);
+  const data = rows
+    .slice(0, bounds.value.limit)
+    .map((row) => projectView(auth.state, auth.caller, row));
   const nextCursor = hasMore && data.length > 0 ? data[data.length - 1].id : null;
   return jsonResponse({ data, nextCursor }, 200, ctx.requestId);
 }
@@ -250,92 +248,7 @@ export async function handleGetProject(ctx: RequestContext): Promise<Response> {
   if (!id.ok) return sendFail(ctx, id);
   const row = auth.state.projects.get(id.value);
   if (!row || !auth.acl.project(id.value, false)) return respond(ctx, fail('not_found'));
-  return jsonResponse(projectView(row), 200, ctx.requestId);
-}
-
-export async function handleReplaceProductLinks(ctx: RequestContext): Promise<Response> {
-  const auth = openWork(ctx);
-  if (!auth.ok) return auth.response;
-  const raw = await readObject(ctx);
-  if (!raw.ok) return sendFail(ctx, raw);
-  const input = validateReplaceProjectLinks(raw.value);
-  if (!input.ok) return sendFail(ctx, input);
-  const id = parseUuidField(ctx.params.projectId ?? '', 'projectId');
-  if (!id.ok) return sendFail(ctx, id);
-  const body = input.value;
-  const { caller, state, store } = auth;
-  const projectId = id.value;
-  const projectAccess = checkProjectManage(auth, projectId);
-  if (!projectAccess.ok) return sendFail(ctx, projectAccess);
-
-  const previous = state.projectLinks.get(projectId) ?? [];
-  for (const old of previous) {
-    const productAccess = checkProductManage(auth, old.productId);
-    if (!productAccess.ok) return sendFail(ctx, productAccess);
-  }
-  const project = state.projects.get(projectId)!;
-  if (project.version !== body.expectedVersion) {
-    return respond(ctx, fail('conflict'));
-  }
-
-  const normalizedLinks: SchemaOf<'ProjectProductLink'>[] = [];
-  const seenProducts = new Set<string>();
-  for (const link of body.links) {
-    const productId = parseUuidField(link.productId, '/links/productId');
-    if (!productId.ok) return sendFail(ctx, productId);
-    const productAccess = checkProductManage(auth, productId.value);
-    if (!productAccess.ok) return sendFail(ctx, productAccess);
-    if (
-      !['all', 'selected'].includes(link.mode) ||
-      (link.mode === 'all' && link.itemIds.length > 0)
-    ) {
-      return sendFail(ctx, invalidField('/links/mode'));
-    }
-    if (seenProducts.has(productId.value)) return respond(ctx, fail('conflict'));
-    seenProducts.add(productId.value);
-    const seenItems = new Set<string>();
-    const itemIds: string[] = [];
-    for (const rawItem of link.itemIds) {
-      const itemId = parseUuid(rawItem);
-      if (!itemId) return sendFail(ctx, invalidField('/links/itemIds'));
-      const item = state.items.get(itemId);
-      if (!item || item.projectId !== projectId || seenItems.has(itemId)) {
-        return respond(ctx, fail('conflict'));
-      }
-      seenItems.add(itemId);
-      itemIds.push(itemId);
-    }
-    normalizedLinks.push({ productId: productId.value, mode: link.mode, itemIds });
-  }
-
-  const updated: SchemaOf<'WorkProject'> = {
-    ...project,
-    version: project.version + 1,
-  };
-  state.projects.set(projectId, updated);
-  state.projectLinks.set(projectId, normalizedLinks);
-  store.audit(caller.orgId, 'work.project_products_changed', 'project', projectId, {});
-  return jsonResponse(projectView(updated), 200, ctx.requestId);
-}
-
-function checkProjectManage(auth: WorkRequestAuth, id: string): Res<void> {
-  const { caller, state, acl } = auth;
-  const row = state.projects.get(id);
-  if (!row || !acl.project(id, false)) return fail('not_found');
-  if (caller.role === 'guest') return fail('permission_denied');
-  if (!acl.project(id, true)) return fail('permission_denied');
-  if (row.state !== 'active') return fail('conflict');
-  return ok(undefined);
-}
-
-function checkProductManage(auth: WorkRequestAuth, id: string): Res<void> {
-  const { caller, state, acl } = auth;
-  const row = state.products.get(id);
-  if (!row || !acl.product(id, false)) return fail('not_found');
-  if (caller.role === 'guest') return fail('permission_denied');
-  if (!acl.product(id, true)) return fail('permission_denied');
-  if (row.isArchived) return fail('conflict');
-  return ok(undefined);
+  return jsonResponse(projectView(auth.state, auth.caller, row), 200, ctx.requestId);
 }
 
 export async function handleListProducts(ctx: RequestContext): Promise<Response> {

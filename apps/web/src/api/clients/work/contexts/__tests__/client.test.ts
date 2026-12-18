@@ -7,6 +7,8 @@ import {
   type CreateWorkTeamRequest,
   type NewProduct,
   type NewProject,
+  type PatchProduct,
+  type PatchProject,
   type ReplaceProjectLinks,
   type UpdateContributor,
   type UpdateTeamLink,
@@ -28,6 +30,8 @@ test('client covers every work context and roster route with typed bodies, keys 
   const project = { key: 'Q4L', name: 'Q4', description: '', color: '#000', visibility: 'company', leadId: 'u1', memberIds: [] } as NewProject;
   const product = { name: 'P', vision: '', audience: '', visibility: 'company', ownerId: 'u1', memberIds: [] } as NewProduct;
   const links = { expectedVersion: 1, links: [{ productId: 'p1', mode: 'all', itemIds: [] }] } as ReplaceProjectLinks;
+  const patchProject = { expectedVersion: 1, changes: { name: 'Renamed project' } } as PatchProject;
+  const patchProduct = { expectedVersion: 1, changes: { name: 'Renamed product' } } as PatchProduct;
   const link = { teamId: 't1', responsibility: 'Lead', contactId: 'u1', participants: [{ userId: 'u1', roleLabel: 'Lead' }] } as CreateTeamLink;
   const updateLink = { responsibility: 'Lead 2', contactId: 'u1', participants: [{ userId: 'u1', roleLabel: 'Lead' }], expectedVersion: 1 } as UpdateTeamLink;
   const contributor = { userId: 'u1', roleLabel: 'Reviewer' } as CreateContributor;
@@ -38,10 +42,13 @@ test('client covers every work context and roster route with typed bodies, keys 
   await client.listProjects({ limit: 2, cursor: 'abc' }, signal);
   await client.createProject(project, 'key-project', signal);
   await client.getProject('p/1', signal);
+  await client.patchProject('p/1', patchProject, signal);
   await client.replaceProjectLinks('p1', links, signal);
+  await client.listProjectProductLinks('p1', { limit: 2, cursor: 'link-cursor' }, signal);
   await client.listProducts({ limit: 3 }, signal);
   await client.createProduct(product, 'key-product', signal);
   await client.getProduct('pr/1', signal);
+  await client.patchProduct('pr/1', patchProduct, signal);
   await client.listProjectTeams('p1', { source: 'workOnly', limit: 4, cursor: 'c1' }, signal);
   await client.linkProjectTeam('p1', link, 'key-link-project', signal);
   await client.updateProjectTeam('p1', 't1', updateLink, signal);
@@ -68,9 +75,10 @@ test('client covers every work context and roster route with typed bodies, keys 
   await client.unpinWorkTeam('t1', signal);
 
   const reqs = transport.requests;
-  expect(reqs).toHaveLength(31);
+  expect(reqs).toHaveLength(34);
   const [
-    listProjects, createProject, getProject, replaceLinks, listProducts, createProduct, getProduct,
+    listProjects, createProject, getProject, patchProjectRequest, replaceLinks, listProjectProductLinks,
+    listProducts, createProduct, getProduct, patchProductRequest,
     lpTeams, linkPTeam, updPTeam, delPTeam, lprTeams, linkPrTeam, updPrTeam, delPrTeam,
     lpContrib, addPContrib, updPContrib, delPContrib, lprContrib, addPrContrib, updPrContrib, delPrContrib,
     listWorkTeams, createWorkTeam, listTeamContexts, getSettings, updateSettingsRequest, listRoles, pin, unpin,
@@ -80,11 +88,28 @@ test('client covers every work context and roster route with typed bodies, keys 
   expect(createProject).toMatchObject({ method: 'POST', path: '/v1/projects', body: project, signal });
   expect(createProject.headers).toEqual({ 'Idempotency-Key': 'key-project' });
   expect(getProject).toMatchObject({ method: 'GET', path: '/v1/projects/p%2F1', signal });
+  expect(patchProjectRequest).toMatchObject({
+    method: 'PATCH',
+    path: '/v1/projects/p%2F1',
+    body: patchProject,
+    signal,
+  });
   expect(replaceLinks).toMatchObject({ method: 'PUT', path: '/v1/projects/p1/product-links', body: links, signal });
+  expect(listProjectProductLinks).toMatchObject({
+    method: 'GET',
+    path: '/v1/projects/p1/product-links?limit=2&cursor=link-cursor',
+    signal,
+  });
   expect(listProducts).toMatchObject({ method: 'GET', path: '/v1/products?limit=3', signal });
   expect(createProduct).toMatchObject({ method: 'POST', path: '/v1/products', body: product, signal });
   expect(createProduct.headers).toEqual({ 'Idempotency-Key': 'key-product' });
   expect(getProduct).toMatchObject({ method: 'GET', path: '/v1/products/pr%2F1', signal });
+  expect(patchProductRequest).toMatchObject({
+    method: 'PATCH',
+    path: '/v1/products/pr%2F1',
+    body: patchProduct,
+    signal,
+  });
   expect(lpTeams).toMatchObject({ method: 'GET', path: '/v1/projects/p1/teams?source=workOnly&limit=4&cursor=c1', signal });
   expect(linkPTeam).toMatchObject({ method: 'POST', path: '/v1/projects/p1/teams', body: link, signal });
   expect(linkPTeam.headers).toEqual({ 'Idempotency-Key': 'key-link-project' });

@@ -10,7 +10,7 @@ import {
 
 type Obj = Record<string, unknown>;
 
-function isObj(value: unknown): value is Obj {
+export function isObj(value: unknown): value is Obj {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -58,7 +58,7 @@ function readBoolean(
   return value;
 }
 
-function readInteger(
+export function readInteger(
   obj: Obj,
   key: string,
   pointer: string,
