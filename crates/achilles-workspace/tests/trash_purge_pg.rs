@@ -710,7 +710,7 @@ async fn purge_hooks_run_inside_the_transaction_and_a_failure_rolls_back() {
     let svc = service(pool.clone(), plain_hooks());
     let actor = owner_caller(owner, org_id).hook_actor();
 
-    let (asset, blob, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
+    let (asset, _blob, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
     svc.trash_asset(&owner_caller(owner, org_id), asset)
         .await
         .unwrap();
