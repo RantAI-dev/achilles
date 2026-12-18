@@ -440,9 +440,6 @@ impl WorkspaceService {
                 }
                 Err(err) => return Err(err),
             };
-            if page.is_empty() || page.len() < EMPTY_TRASH_PAGE {
-                exhausted = page.is_empty();
-            }
             let take = page.len().min(EMPTY_TRASH_MAX_SCANNED - scanned);
             let rows = page.get(..take).unwrap_or(&[]);
             let held_ids = match self.held_asset_ids(caller.org_id, rows).await {
@@ -506,6 +503,13 @@ impl WorkspaceService {
                         );
                     }
                 }
+            }
+            // A short page whose every row this call examined is the last page: no rows
+            // sit past its last row, so the walk ends here instead of reading one more
+            // empty page and its holds query. A page the attempt limit or the budget cut
+            // short keeps `exhausted` false, so the probe below reports the remainder.
+            if page.len() < EMPTY_TRASH_PAGE && take == page.len() {
+                exhausted = true;
             }
             if exhausted || take < page.len() {
                 break;
