@@ -92,6 +92,7 @@ describeContract("workspace-storage", (target) => {
     const org = await freshOrg(target());
     const bytes = bytesOf("not attached yet");
     await expectCreatedUpload(
+      target(),
       await initUpload(target(), org.member, { filename: "draft.txt", contentType: "text/plain", bytes }),
       org.orgId,
     );
