@@ -32,6 +32,7 @@ import { usePhoneOpenItem } from './phone/usePhoneOpenItem';
 import { usePhoneSwipeOpen } from './phone/usePhoneSwipeOpen';
 import { mobilePaneClasses } from './mobilePanes';
 import { setMailReaderOpen, useMailReaderOpen } from '../../modules/mail/mailReaderState';
+import { useContactsPageOpen } from '../../modules/contacts/contactsPageState';
 import { useTaskPageOpen } from '../../modules/tasks/taskPageState';
 import { NotificationSyncBridge } from './NotificationSyncBridge';
 import { MeetingRosterSync } from '../../modules/meetings/state/MeetingRosterSync';
@@ -149,6 +150,7 @@ export const AchillesShell: React.FC = () => {
   const composing = usePhoneComposing();
   const mailReaderOpen = useMailReaderOpen();
   const taskPageOpen = useTaskPageOpen();
+  const contactsPageOpen = useContactsPageOpen();
   const inDocs = effectiveAppMode === 'docs';
   // Compose belongs to Mail: left open elsewhere, it would keep the phone's tab bar hidden.
   useEffect(() => {
@@ -164,7 +166,8 @@ export const AchillesShell: React.FC = () => {
     ((effectiveModule === 'chat' && openItem.chatConversationOpen) ||
       (effectiveModule === 'meetings' && openItem.meetingOpen) ||
       (effectiveModule === 'mail' && (mailReaderOpen || composeMailOpen)) ||
-      (effectiveModule === 'tasks' && taskPageOpen));
+      (effectiveModule === 'tasks' && taskPageOpen) ||
+      (effectiveModule === 'contacts' && contactsPageOpen));
   const menuInRow = !isPhone || (effectiveModule !== null && PHONE_LIST_MODULES.includes(effectiveModule));
   // The phone's top buttons float over the page; every page but Home's overview (whose art runs under them) starts below.
   const floatingTop = isPhone && !phoneDetail && (inDocs || effectiveModule !== 'home' || homeInConversation);
