@@ -5,6 +5,7 @@ import {
   invalidateEmptyTrashReads,
   invalidateSettingsReads,
   invalidateSpaceReads,
+  invalidateStorageReads,
   invalidateTrashReads,
   workspaceKeys,
 } from '../workspaceKeys';
@@ -14,6 +15,8 @@ function seededClient(): QueryClient {
   client.setQueryData(workspaceKeys.spaces(1), []);
   client.setQueryData(workspaceKeys.members(1, 'sp-1'), []);
   client.setQueryData(workspaceKeys.assetList(1, { view: 'my_drive' }), { pages: [], pageParams: [] });
+  client.setQueryData(workspaceKeys.recentPart(1, { view: 'my_drive' }), { pages: [], pageParams: [] });
+  client.setQueryData(workspaceKeys.assetList(1, { view: 'trash' }), { pages: [], pageParams: [] });
   client.setQueryData(workspaceKeys.asset(1, 'a-1'), {});
   client.setQueryData(workspaceKeys.settings(1), {});
   client.setQueryData(workspaceKeys.storage(1), {});
@@ -44,6 +47,8 @@ describe('workspace invalidation', () => {
 
     expect(invalidated(client, workspaceKeys.asset(1, 'a-1'))).toBe(true);
     expect(invalidated(client, workspaceKeys.assetList(1, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(client, workspaceKeys.recentPart(1, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(client, workspaceKeys.assetList(1, { view: 'trash' }))).toBe(true);
     expect(invalidated(client, workspaceKeys.spaces(1))).toBe(false);
   });
 
@@ -62,6 +67,8 @@ describe('workspace invalidation', () => {
     await invalidateTrashReads(client, 1);
 
     expect(invalidated(client, workspaceKeys.assetList(1, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(client, workspaceKeys.recentPart(1, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(client, workspaceKeys.assetList(1, { view: 'trash' }))).toBe(true);
     expect(invalidated(client, workspaceKeys.asset(1, 'a-1'))).toBe(true);
     expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
     expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeDefined();
@@ -95,5 +102,15 @@ describe('workspace invalidation', () => {
     await invalidateSpaceReads(client, 1);
 
     expect(invalidated(client, workspaceKeys.spaces(2))).toBe(false);
+  });
+
+  it('the storage figures of one epoch stay apart from the next', async () => {
+    const client = seededClient();
+    client.setQueryData(workspaceKeys.storage(2), {});
+
+    await invalidateStorageReads(client, 1);
+
+    expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
+    expect(invalidated(client, workspaceKeys.storage(2))).toBe(false);
   });
 });
