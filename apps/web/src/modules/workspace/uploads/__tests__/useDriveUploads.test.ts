@@ -103,10 +103,16 @@ class FakeExternal {
   };
 }
 
+const SETTLED: ReadonlySet<UploadItem['status']> = new Set(['done', 'failed', 'cancelled']);
+
+/** Waits for `status`; settling in another state ends the wait at once, so a broken rule fails by name, not by timeout. */
 async function waitFor(queue: DriveUploadQueue, id: string, status: UploadItem['status']): Promise<UploadItem> {
   for (let i = 0; i < 200; i += 1) {
     const item = queue.getSnapshot().find((u) => u.id === id);
     if (item?.status === status) return item;
+    if (item && SETTLED.has(item.status)) {
+      throw new Error(`upload ${id} settled as ${item.status}, not ${status}: ${JSON.stringify(item)}`);
+    }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   throw new Error(`upload ${id} never reached ${status}; now ${JSON.stringify(queue.getSnapshot())}`);
