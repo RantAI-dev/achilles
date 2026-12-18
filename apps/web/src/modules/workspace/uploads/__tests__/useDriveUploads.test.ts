@@ -218,9 +218,7 @@ describe('DriveUploadQueue', () => {
       ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map((name) => source(name, PDF_BYTES, 'application/pdf')),
       null
     );
-    for (let i = 0; i < 100 && external.puts.length < 3; i += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    await new Promise((resolve) => setTimeout(resolve, 150));
     expect(external.puts).toHaveLength(3);
     queue.cancel(ids[0]);
     await waitFor(queue, ids[0], 'cancelled');
