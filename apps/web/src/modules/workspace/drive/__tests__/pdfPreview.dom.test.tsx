@@ -586,6 +586,57 @@ describe('PdfPreview URL pinning', () => {
     expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-2.pdf']);
   });
 
+  it('a size-cap flip during the re-mint still loads the fresh URL once the cap flips back', async () => {
+    let mintCount = 0;
+    const remint: { answer: ((value: Awaited<ReturnType<MintFileDownload>>) => void) | null } = { answer: null };
+    const mint: MintFileDownload = () => {
+      mintCount += 1;
+      if (mintCount === 1) {
+        return Promise.resolve({
+          url: 'https://files.test/slides-1.pdf',
+          expiresAt: '2026-01-01T00:05:00.000Z',
+          filename: 'slides.pdf',
+          contentType: 'application/pdf',
+          sizeBytes: PDF_BYTES.length,
+        });
+      }
+      return new Promise((resolve) => {
+        remint.answer = resolve;
+      });
+    };
+    const fetchUrls: string[] = [];
+    const fetchAnswers: { answer: (res: Response) => void }[] = [];
+    const external: FetchLike = (url) => {
+      fetchUrls.push(String(url));
+      return new Promise<Response>((resolve) => {
+        fetchAnswers.push({ answer: resolve });
+      });
+    };
+    const view = render(pdfEl(mint, external, null, PDF_BYTES.length, 'asset-1', 'version-1'));
+    await waitFor(() => expect(fetchAnswers).toHaveLength(1));
+    fetchAnswers[0]!.answer(new Response('expired', { status: 403 }));
+    await waitFor(() => expect(remint.answer !== null).toBe(true));
+
+    // The cap flips over and back while the re-mint is still pending: the first load is
+    // superseded, a second fetch of the old URL starts, and the fresh URL must still land.
+    view.rerender(pdfEl(mint, external, null, 26 * 1024 * 1024, 'asset-1', 'version-1'));
+    view.rerender(pdfEl(mint, external, null, PDF_BYTES.length, 'asset-1', 'version-1'));
+    await waitFor(() => expect(fetchAnswers).toHaveLength(2));
+
+    remint.answer!({
+      url: 'https://files.test/slides-2.pdf',
+      expiresAt: '2026-01-01T00:05:00.000Z',
+      filename: 'slides.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: PDF_BYTES.length,
+    });
+    await waitFor(() => expect(fetchAnswers).toHaveLength(3));
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-1.pdf', 'https://files.test/slides-2.pdf']);
+
+    fetchAnswers[2]!.answer(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+  });
+
   it('two refused fetches show the card after exactly two fetches', async () => {
     const { mint } = countingMintAndFetch();
     const fetchUrls: string[] = [];
