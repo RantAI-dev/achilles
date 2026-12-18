@@ -89,7 +89,9 @@ async fn a_recheck_during_the_join_encode_makes_the_join_stale() {
     h.manager.install_join_pause(Arc::clone(&gate));
     gate.arm();
     let mut ada_client = h.open(&ada);
-    gate.wait_reached().await;
+    tokio::time::timeout(WAIT, gate.wait_reached())
+        .await
+        .expect("the pause gate was never reached");
 
     // Inside the encode window now: bump the epoch with a recheck and revoke her grant.
     // The recheck's bump is its first step, so the settle below is all it needs to land it
