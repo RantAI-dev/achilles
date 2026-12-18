@@ -522,15 +522,40 @@ impl<'a> Ctx<'a> {
             }
         }
         for entry in &self.wire.clients {
-            if entry.start_clock > self.known_clock(entry.client) {
+            let known = self.known_clock(entry.client);
+            if entry.start_clock > known {
+                return Err(HandlerViolation::Structural);
+            }
+            // A skipped range steps over clocks this entry does not carry. The index
+            // must already hold the whole gap, as it must hold the start clock: an
+            // update may restate known clocks, never jump over unseen ones. This is
+            // the room's predecessors gate, applied here where the index lives.
+            if entry.skipped.iter().any(|range| range.end > known) {
                 return Err(HandlerViolation::Structural);
             }
         }
         for entry in &self.wire.delete_set {
-            let limit = self
-                .known_clock(entry.client)
-                .max(self.wire.end_clock(entry.client).unwrap_or(0));
-            if entry.ranges.iter().any(|range| range.end > limit) {
+            let known = self.known_clock(entry.client);
+            let limit = known.max(self.wire.end_clock(entry.client).unwrap_or(0));
+            // The end clock spans any skipped gap, but a gap the index does not hold
+            // carries no clocks this update can delete: reaching into it is refused
+            // even when the range ends within the limit.
+            let unheld_gap = |range: &std::ops::Range<u32>| {
+                self.wire
+                    .clients
+                    .iter()
+                    .find(|client| client.client == entry.client)
+                    .is_some_and(|client| {
+                        client.skipped.iter().any(|gap| {
+                            gap.end > known && range.start < gap.end && gap.start < range.end
+                        })
+                    })
+            };
+            if entry
+                .ranges
+                .iter()
+                .any(|range| range.end > limit || unheld_gap(range))
+            {
                 return Err(HandlerViolation::Structural);
             }
         }
