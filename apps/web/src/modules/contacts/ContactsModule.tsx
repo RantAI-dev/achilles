@@ -153,7 +153,7 @@ export const ContactsModule: React.FC = () => {
   const searchLabel = tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people';
   const canGroupChat = peopleTab && !isGuest && canAccess('chat');
 
-  const fab = !isPhone || phoneSearching ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
+  const fab = !isPhone || phoneSearching || phoneProfile ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
 
   const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
