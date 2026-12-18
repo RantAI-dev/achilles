@@ -103,6 +103,7 @@ describe('contract target', () => {
       'admin.chats',
       'admin.departments',
       'admin.groups',
+      'approvals',
       'calendar.events',
       'calendar.notifications',
       'calendar.recurrence',

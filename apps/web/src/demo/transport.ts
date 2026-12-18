@@ -152,14 +152,12 @@ import { createDemoSocketClass } from './docSocket';
 import type { ContractFixturesApi } from './contractFixturesApi';
 import { DemoStore } from './store';
 export type { DemoFetch, DemoFetchOptions };
-
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
 type FixtureUser = (typeof usersFixture)[number];
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 /** `[handler, 'json']` marks a method whose route carries axum's `Json` extractor. */
 type MethodSpec = RouteHandler | [RouteHandler, 'json'];
-
 interface ResolvedMethod {
   handler: RouteHandler;
   /** The method's route has a `Json` extractor, so the body checks run before the handler. */
