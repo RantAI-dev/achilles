@@ -141,10 +141,11 @@ async fn a_merged_update_whose_skip_the_room_already_holds_is_applied_and_broadc
 
 /// The same merged update against a room that holds only u1 is refused before the handler
 /// runs and before anything is applied. This test asserts that outcome only: the 4400 close
-/// with its generic `invalid_request` ERROR code, the handler never consulted, and nothing
-/// stored, broadcast or rebuilt. It does not assert the gate's reason, which is only
-/// logged: a decoder that refused every Skip would pass here, so the held-gap test above
-/// pins the decoder side by applying a Skip the room already holds.
+/// with its generic `invalid_request` ERROR code, the handler never consulted, nothing
+/// stored, broadcast or rebuilt, and a member who joins later receives a sync that holds
+/// only "first". It does not assert the gate's reason, which is only logged: a decoder
+/// that refused every Skip would pass here, so the held-gap test above pins the decoder
+/// side by applying a Skip the room already holds.
 #[tokio::test(start_paused = true)]
 async fn a_merged_update_whose_skip_the_room_does_not_hold_is_refused_before_the_handler() {
     let h = Harness::new();
