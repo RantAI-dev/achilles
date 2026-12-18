@@ -73,14 +73,17 @@ describe('Contacts on a phone', () => {
   it('takes focus into the group sheet and lets browser back close it', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'] });
     const pill = await screen.findByRole('button', { name: 'Show list: Everyone' });
+    const entries = window.history.length;
     fireEvent.click(pill);
     const sheet = await screen.findByRole('dialog');
     await tick(50);
+    // Opening the sheet pushes one history entry, so browser back has something to close.
+    expect(window.history.length).toBe(entries + 1);
     expect(sheet.getAttribute('aria-modal')).toBe('true');
     expect(sheet.contains(document.activeElement)).toBe(true);
 
     window.history.back();
     await tick(50);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog') === null).toBe(true);
   }, 15000);
 });

@@ -51,7 +51,7 @@ the same list on the right, with the same row: avatar, name and title, departmen
 - Rows show no hover actions and no presence column: anything but Available joins the title line.
   Message, Call and Email are on the profile.
 - The profile covers the list as its own page, with a round back button at the top left. Browser Back
-  closes it, so it never leaves Contacts. The list behind is `inert`, focus moves into the page when it
+  closes it, so it never leaves Contacts. The list behind is `inert` (below 1024 px, where the profile overlays it, too), and the shell's title bar and tab bar step aside, as for a task, so Tab never reaches them. Focus moves into the page when it
   opens and back to the row on close. Choosing a team on the profile leaves the profile and shows that
   team's list. The copy-email button is always visible, since there is no hover.
 - The ⋯ menu on external rows and the Configure gear on agents are always visible below 768 px.

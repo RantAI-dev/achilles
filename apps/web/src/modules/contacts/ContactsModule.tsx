@@ -17,6 +17,7 @@ import { useMediaQuery } from '../../lib/useMediaQuery';
 import { canViewAgent } from '../../lib/permissions';
 import { AddExternalContact } from './AddExternalContact';
 import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
+import { setContactsPageOpen } from './contactsPageState';
 import { ContactsPhoneHeader } from './ContactsPhoneHeader';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
@@ -99,6 +100,9 @@ export const ContactsModule: React.FC = () => {
   // On a phone the profile is a page over the list: browser back closes it, and the list is out of reach meanwhile.
   const phoneProfile = isPhone && !!profile && peopleTab && !showChart;
   usePhoneBack(phoneProfile, closeProfile);
+  // The profile page has its own back button, so the shell's title bar and tab bar step aside (as for a task).
+  useEffect(() => setContactsPageOpen(phoneProfile), [phoneProfile]);
+  useEffect(() => () => setContactsPageOpen(false), []);
   // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
   const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
   const listCovered = (isPhone || overlaysList) && !!profile && peopleTab && !showChart;
