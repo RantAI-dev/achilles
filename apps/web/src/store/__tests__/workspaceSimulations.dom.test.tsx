@@ -16,6 +16,8 @@ const LEADERSHIP_SPACE = 'leadership-space';
 const HANDBOOK = '7a1e0000-0000-4000-8000-000000000003';
 const STRATEGY_NOTES = 'strategy-notes';
 const SECRET_DRAFT = '7a1e0000-0000-4000-8000-000000000007';
+const RELEASE_BASE = 'release-base';
+const OPS_BASE = 'ops-base';
 
 function spaceRow(patch: Partial<SpaceResponse>): SpaceResponse {
   return {
@@ -100,6 +102,15 @@ function seedCache() {
           nextCursor: null,
         },
       ],
+      pageParams: [null],
+    });
+  });
+}
+
+function seedBases(rows: AssetResponse[]) {
+  act(() => {
+    client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+      pages: [{ data: rows, nextCursor: null }],
       pageParams: [null],
     });
   });
@@ -231,5 +242,50 @@ describe('agent knowledge scope over cached server rows', () => {
     const updated = ctx.agents.find((a) => a.id === created!.id);
     expect(updated?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
     expect(updated?.knowledgeAssetIds).toEqual([HANDBOOK]);
+  });
+});
+
+describe('approval archive Base from cached server rows', () => {
+  const baseRow = (id: string, title: string) =>
+    assetRow({ id, kind: 'base', title, space: { id: HANDBOOK_SPACE, name: 'Company handbook' } });
+
+  it('prefers a roadmap/ops/approval Base over an earlier plain Base', () => {
+    mount();
+    seedCache();
+    seedBases([baseRow(RELEASE_BASE, 'Release tracker'), baseRow(OPS_BASE, 'Ops tracker')]);
+    let created: ReturnType<typeof ctx.createApprovalRequest>;
+    act(() => {
+      created = ctx.createApprovalRequest({
+        title: 'Gear purchase',
+        category: 'Expense',
+        summary: 'Monitors for new joiners',
+      });
+    });
+    expect(created?.archiveBaseId).toBe(OPS_BASE);
+  });
+
+  it('falls back to the first listed Base, and to none when no Base is listed', () => {
+    mount();
+    seedCache();
+    seedBases([baseRow(RELEASE_BASE, 'Release tracker')]);
+    let created: ReturnType<typeof ctx.createApprovalRequest>;
+    act(() => {
+      created = ctx.createApprovalRequest({
+        title: 'Gear purchase',
+        category: 'Expense',
+        summary: 'Monitors for new joiners',
+      });
+    });
+    expect(created?.archiveBaseId).toBe(RELEASE_BASE);
+
+    seedBases([]);
+    act(() => {
+      created = ctx.createApprovalRequest({
+        title: 'Second gear purchase',
+        category: 'Expense',
+        summary: 'Keyboards for new joiners',
+      });
+    });
+    expect(created?.archiveBaseId).toBeUndefined();
   });
 });
