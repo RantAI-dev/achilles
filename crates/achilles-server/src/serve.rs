@@ -28,6 +28,7 @@ use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_workspace::storage::PgBlobQuotaGuard;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
 
 use crate::auth::{AuthState, CAPABILITIES};
 use crate::calls::CallsState;
@@ -462,9 +463,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             // timeout the signal path has always had: sockets close, rooms checkpoint,
             // then the compaction worker stops, all inside the one bounded shutdown.
             let shutdown = async {
-                gateway.shutdown(gateway_wait).await;
-                crdt_boot.drain_after_gateway().await;
-                let _ = tokio::join!(
+                drain_and_join_workers(
+                    &gateway,
+                    &crdt_boot,
+                    gateway_wait,
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,
@@ -472,8 +474,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     purge_trash_handle,
                     session_repair_handle,
                     leftover_repair_handle,
-                    recording_workers.join(),
-                );
+                    recording_workers,
+                )
+                .await;
                 thumbnail_tasks.wait().await;
             };
             let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
@@ -482,20 +485,21 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _, _, _, _, _, ()) = tokio::join!(
+                let (server_res, ()) = tokio::join!(
                     &mut server,
-                    async {
-                        gateway.shutdown(gateway_wait).await;
-                        crdt_boot.drain_after_gateway().await;
-                    },
-                    dispatcher_handle,
-                    notify_consumer_handle,
-                    sweeper_handle,
-                    recovery_handle,
-                    purge_trash_handle,
-                    session_repair_handle,
-                    leftover_repair_handle,
-                    recording_workers.join(),
+                    drain_and_join_workers(
+                        &gateway,
+                        &crdt_boot,
+                        gateway_wait,
+                        dispatcher_handle,
+                        notify_consumer_handle,
+                        sweeper_handle,
+                        recovery_handle,
+                        purge_trash_handle,
+                        session_repair_handle,
+                        leftover_repair_handle,
+                        recording_workers,
+                    ),
                 );
                 // After the HTTP server, the detached thumbnail tasks: their commits and
                 // compensations must land (or lose to this timeout) before the process goes.
@@ -510,6 +514,46 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
 
     tracing::info!("server stopped");
     Ok(())
+}
+
+/// Drains the gateway and rooms and joins every background worker in the same
+/// `tokio::join!`, so a slow worker pass gets the same share of the shutdown bound on
+/// both exit paths. Sockets close first, then rooms checkpoint, and only then does the
+/// compaction worker stop, inside `drain_after_gateway`.
+///
+/// Shared by the signal and self-stop branches so the two joins cannot drift apart.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shutdown joins one handle per background worker"
+)]
+async fn drain_and_join_workers(
+    gateway: &Gateway,
+    crdt_boot: &crate::crdt::boot::CrdtBoot,
+    gateway_wait: Duration,
+    dispatcher_handle: JoinHandle<()>,
+    notify_consumer_handle: JoinHandle<()>,
+    sweeper_handle: JoinHandle<()>,
+    recovery_handle: JoinHandle<()>,
+    purge_trash_handle: JoinHandle<()>,
+    session_repair_handle: JoinHandle<()>,
+    leftover_repair_handle: JoinHandle<()>,
+    recording_workers: RecordingWorkers,
+) {
+    let drain = async {
+        gateway.shutdown(gateway_wait).await;
+        crdt_boot.drain_after_gateway().await;
+    };
+    let _ = tokio::join!(
+        drain,
+        dispatcher_handle,
+        notify_consumer_handle,
+        sweeper_handle,
+        recovery_handle,
+        purge_trash_handle,
+        session_repair_handle,
+        leftover_repair_handle,
+        recording_workers.join(),
+    );
 }
 
 /// Runs one shutdown to completion, abandoning it when `timeout` elapses and logging
