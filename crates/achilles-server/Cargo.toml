@@ -49,6 +49,7 @@ yrs.workspace = true
 
 [dev-dependencies]
 achilles-audit.workspace = true
+achilles-collab = { workspace = true, features = ["test-support"] }
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true

@@ -523,8 +523,10 @@ fn gateway_wait(config: &Config) -> Duration {
 
 /// Drains the gateway and rooms and joins every background worker in the same
 /// `tokio::join!`, so a slow worker pass gets the same share of the shutdown bound on
-/// both exit paths. Sockets close first, then rooms checkpoint, and only then does the
-/// compaction worker stop, inside `drain_after_gateway`.
+/// both exit paths. The revocation tailer is signalled before the gateway drain
+/// below, its handle is joined inside `drain_after_gateway` before the rooms drain,
+/// rooms checkpoint, and only then does the compaction worker stop. Both exit paths
+/// (signal and self-stop) come through here, so the tailer is stopped and joined on each.
 ///
 /// Shared by the signal and self-stop branches so the two joins cannot drift apart.
 #[allow(
@@ -544,6 +546,9 @@ pub(crate) async fn drain_and_join_workers(
     leftover_repair_handle: JoinHandle<()>,
     recording_workers: RecordingWorkers,
 ) {
+    // Stop the revocation tailer as shutdown begins; its handle is joined inside
+    // `drain_after_gateway`, before the rooms drain.
+    crdt_boot.stop_revocation_tailer();
     let drain = async {
         gateway.shutdown(gateway_wait).await;
         crdt_boot.drain_after_gateway().await;

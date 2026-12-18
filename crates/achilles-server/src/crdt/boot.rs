@@ -1,7 +1,10 @@
 //! Boot wiring of the document sync: one store with the Docs handler, one room manager
-//! over it, and the compaction worker on its own shutdown signal. Shutdown runs in order:
-//! the gateway drains its sockets, the rooms drain and checkpoint, and only then does the
-//! compaction worker stop, so no checkpoint write races a compaction.
+//! over it, the compaction worker on its own shutdown signal, and the revocation tailer
+//! that rechecks sockets after a permission delete. Shutdown runs in order: the tailer
+//! is signalled first (in `drain_and_join_workers`), the gateway drains its sockets,
+//! the tailer is joined, the rooms drain and checkpoint, and only then does the
+//! compaction worker stop, so no checkpoint write races a compaction and no recheck
+//! races the drain.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -36,6 +39,10 @@ pub struct CrdtBoot {
     compaction_receiver: Mutex<Option<watch::Receiver<bool>>>,
     compaction_store: Arc<CrdtStore>,
     compaction_worker: Mutex<Option<JoinHandle<()>>>,
+    revocation_shutdown: watch::Sender<bool>,
+    revocation_receiver: Mutex<Option<watch::Receiver<bool>>>,
+    revocation_pool: PgPool,
+    revocation_worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl CrdtBoot {
@@ -43,20 +50,45 @@ impl CrdtBoot {
     /// listener binds, so a boot that fails before then never polls the database. A second
     /// call does nothing, because the receiver has already gone to the worker.
     pub fn spawn_worker(&self) {
-        let receiver = lock(&self.compaction_receiver).take();
-        let Some(receiver) = receiver else {
-            return;
-        };
-        let worker = tokio::spawn(run_compaction_worker(
-            Arc::clone(&self.compaction_store),
-            receiver,
-        ));
-        *lock(&self.compaction_worker) = Some(worker);
+        if let Some(receiver) = lock(&self.compaction_receiver).take() {
+            let worker = tokio::spawn(run_compaction_worker(
+                Arc::clone(&self.compaction_store),
+                receiver,
+            ));
+            *lock(&self.compaction_worker) = Some(worker);
+        }
+        // The tailer spawns here, but spawning alone cannot guarantee its watermark
+        // precedes an accepted socket: a join may be checked, its grant deleted, and
+        // only then the watermark snapshot read, leaving that row below the boot
+        // cursor. Its first polls therefore recheck every live room (the owed `All`),
+        // which covers that socket.
+        if let Some(receiver) = lock(&self.revocation_receiver).take() {
+            let worker = tokio::spawn(crate::crdt::revocation::run_revocation_tailer(
+                self.revocation_pool.clone(),
+                Arc::clone(&self.state.manager),
+                receiver,
+            ));
+            *lock(&self.revocation_worker) = Some(worker);
+        }
     }
 
-    /// Drains the rooms and checkpoints, then stops the compaction worker. Call only after
-    /// the gateway has drained its sockets, so no room gains a member after this starts.
+    /// Signals the revocation tailer to stop. Its handle is joined at the head of
+    /// `drain_after_gateway`, before the rooms drain.
+    pub fn stop_revocation_tailer(&self) {
+        let _ = self.revocation_shutdown.send(true);
+    }
+
+    /// Stops the revocation tailer, drains the rooms and checkpoints, then stops the
+    /// compaction worker. Call only after the gateway has drained its sockets, so no room
+    /// gains a member after this starts.
     pub async fn drain_after_gateway(&self) {
+        // Stop and join the tailer before the rooms drain: it rechecks into those rooms,
+        // and a recheck racing the drain would both be late and unordered. The tailer
+        // aborts a poll in flight on this signal, so this await stays prompt.
+        self.stop_revocation_tailer();
+        if let Some(worker) = self.take_revocation_worker() {
+            let _ = worker.await;
+        }
         self.state.manager.shutdown().await;
         let _ = self.compaction_shutdown.send(true);
         if let Some(worker) = self.take_worker() {
@@ -66,6 +98,10 @@ impl CrdtBoot {
 
     fn take_worker(&self) -> Option<JoinHandle<()>> {
         lock(&self.compaction_worker).take()
+    }
+
+    fn take_revocation_worker(&self) -> Option<JoinHandle<()>> {
+        lock(&self.revocation_worker).take()
     }
 
     /// The store the compaction worker runs on, so a pg test can compact through the
@@ -81,6 +117,7 @@ impl Drop for CrdtBoot {
         // Signal rather than rely on the sender disappearing with the fields: no path
         // leaves a spawned worker running after the boot is gone.
         let _ = self.compaction_shutdown.send(true);
+        let _ = self.revocation_shutdown.send(true);
     }
 }
 
@@ -160,6 +197,7 @@ pub fn build(
     let store_config = CrdtConfig::default();
     check_handler_limits(&handlers, &store_config)?;
 
+    let revocation_pool = pool.clone();
     let extractor: Arc<dyn CompactionExtractor> = docs;
     let store = Arc::new(
         CrdtStore::new(pool)
@@ -179,6 +217,7 @@ pub fn build(
     let handler_kinds: HashSet<AssetKind> = handlers.keys().copied().collect();
 
     let (compaction_shutdown, compaction_receiver) = watch::channel(false);
+    let (revocation_shutdown, revocation_receiver) = watch::channel(false);
     let compaction_store = Arc::clone(&store);
 
     Ok(CrdtBoot {
@@ -197,6 +236,10 @@ pub fn build(
         compaction_receiver: Mutex::new(Some(compaction_receiver)),
         compaction_store,
         compaction_worker: Mutex::new(None),
+        revocation_shutdown,
+        revocation_receiver: Mutex::new(Some(revocation_receiver)),
+        revocation_pool,
+        revocation_worker: Mutex::new(None),
     })
 }
 
@@ -395,19 +438,37 @@ mod tests {
             lock(&boot.compaction_receiver).is_some(),
             "the receiver waits for spawn_worker"
         );
+        assert!(
+            lock(&boot.revocation_worker).is_none(),
+            "build starts no revocation tailer either"
+        );
+        assert!(
+            lock(&boot.revocation_receiver).is_some(),
+            "the tailer receiver waits for spawn_worker"
+        );
 
         boot.spawn_worker();
         assert!(
             lock(&boot.compaction_worker).is_some(),
             "spawn_worker starts the worker"
         );
+        assert!(
+            lock(&boot.revocation_worker).is_some(),
+            "spawn_worker starts the revocation tailer"
+        );
         boot.spawn_worker();
         assert!(
             lock(&boot.compaction_receiver).is_none(),
             "a second spawn_worker hands out no second receiver"
         );
+        assert!(
+            lock(&boot.revocation_receiver).is_none(),
+            "a second spawn_worker hands out no second tailer receiver"
+        );
 
         let probe = boot.compaction_shutdown.subscribe();
+        let revocation_probe = boot.revocation_shutdown.subscribe();
+        let revocation_worker = boot.take_revocation_worker().expect("the spawned tailer");
         let worker = boot.take_worker().expect("the spawned worker");
         // Let the worker run: its first poll fails on the unreachable pool, so the drop
         // below lands while it waits for the next poll, not before it ever ran.
@@ -418,6 +479,14 @@ mod tests {
             *probe.borrow(),
             "dropping the boot sends the shutdown signal on its own"
         );
+        assert!(
+            *revocation_probe.borrow(),
+            "dropping the boot also signals the revocation tailer"
+        );
+        tokio::time::timeout(Duration::from_secs(2), revocation_worker)
+            .await
+            .expect("the tailer stops after the drop")
+            .unwrap();
         // Under the 5 s poll interval: the signal must end the wait, not the interval.
         tokio::time::timeout(Duration::from_secs(2), worker)
             .await
@@ -432,6 +501,7 @@ mod tests {
         Handle(usize),
         Recording,
         Compaction,
+        Tailer,
     }
 
     /// One worker gate: the worker waits for its own release, then sends its own done
@@ -523,6 +593,10 @@ mod tests {
         // that only takes the handle without awaiting it finishes early.
         let (mut compaction_gate, compaction_handle) = gated_worker();
         *lock(&boot.compaction_worker) = Some(compaction_handle);
+        // The tailer slot likewise: the drain must stop and join it before the rooms
+        // drain, so a drain that drops it finishes before this gate is released.
+        let (mut tailer_gate, tailer_handle) = gated_worker();
+        *lock(&boot.revocation_worker) = Some(tailer_handle);
 
         let mut gates = Vec::new();
         let mut handles = Vec::new();
@@ -569,7 +643,7 @@ mod tests {
         ));
         let last_handle = match last {
             LastBlocker::Handle(index) => Some(index),
-            LastBlocker::Recording | LastBlocker::Compaction => None,
+            LastBlocker::Recording | LastBlocker::Compaction | LastBlocker::Tailer => None,
         };
         let last_worker = match last {
             LastBlocker::Handle(0) => "the dispatcher handle was released",
@@ -582,6 +656,7 @@ mod tests {
             LastBlocker::Handle(_) => "a worker handle was released",
             LastBlocker::Recording => "the recording workers stopped",
             LastBlocker::Compaction => "the compaction worker was released",
+            LastBlocker::Tailer => "the revocation tailer was released",
         };
 
         // The first poll starts the drain: the gateway refuses new admissions.
@@ -596,6 +671,10 @@ mod tests {
 
         if last != LastBlocker::Compaction {
             release_gate(&mut compaction_gate).await;
+            assert_drain_pending(&mut drain, last_worker);
+        }
+        if last != LastBlocker::Tailer {
+            release_gate(&mut tailer_gate).await;
             assert_drain_pending(&mut drain, last_worker);
         }
         if last != LastBlocker::Recording {
@@ -629,6 +708,9 @@ mod tests {
             LastBlocker::Compaction => {
                 release_gate(&mut compaction_gate).await;
             }
+            LastBlocker::Tailer => {
+                release_gate(&mut tailer_gate).await;
+            }
         }
         tokio::time::timeout(Duration::from_secs(10), drain.as_mut())
             .await
@@ -645,6 +727,10 @@ mod tests {
             "the compaction worker ran to completion"
         );
         assert!(
+            tailer_gate.finished.load(Ordering::SeqCst),
+            "the revocation tailer ran to completion"
+        );
+        assert!(
             matches!(
                 gateway.admit(localhost),
                 Err(achilles_realtime::gateway::AdmitError::ShuttingDown)
@@ -658,6 +744,41 @@ mod tests {
         assert!(
             lock(&boot.compaction_worker).is_none(),
             "drain_after_gateway took the compaction worker handle from its slot"
+        );
+        assert!(
+            lock(&boot.revocation_worker).is_none(),
+            "drain_after_gateway took the revocation tailer handle from its slot"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_tailer_ends_before_the_rooms_begin_to_drain() {
+        let boot = Arc::new(test_boot());
+        assert!(
+            !boot.state.manager.is_shutting_down(),
+            "the rooms are open before the drain"
+        );
+        let (mut tailer_gate, tailer_handle) = gated_worker();
+        *lock(&boot.revocation_worker) = Some(tailer_handle);
+
+        let mut drain = Box::pin(boot.drain_after_gateway());
+        assert_drain_pending(&mut drain, "the tailer is released");
+        assert!(
+            !boot.state.manager.is_shutting_down(),
+            "the rooms must not begin draining while the tailer is still running"
+        );
+
+        release_gate(&mut tailer_gate).await;
+        tokio::time::timeout(Duration::from_secs(10), drain.as_mut())
+            .await
+            .expect("the drain finishes once the tailer ends");
+        assert!(
+            boot.state.manager.is_shutting_down(),
+            "the rooms drained after the tailer ended"
+        );
+        assert!(
+            lock(&boot.revocation_worker).is_none(),
+            "the tailer handle was taken and joined"
         );
     }
 
@@ -676,6 +797,7 @@ mod tests {
             LastBlocker::Handle(6),
             LastBlocker::Recording,
             LastBlocker::Compaction,
+            LastBlocker::Tailer,
         ] {
             drain_scenario(last).await;
         }
