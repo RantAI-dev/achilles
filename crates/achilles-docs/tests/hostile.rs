@@ -739,8 +739,9 @@ async fn xml_text_under_a_deleted_leaf_element_is_refused_at_check() {
 async fn xml_text_under_a_deleted_xml_text_is_refused_at_check() {
     // (43, 0) is a new XmlText under the deleted paragraph (42, 0), so collected. The
     // XmlText under it is collected too, and an XmlText never holds an XmlText, in
-    // collected ground as anywhere else. Its parent is known from the update itself; a
-    // parent already garbage-collected from the room is unknown and stays accepted.
+    // collected ground as anywhere else. Its parent is known from the update itself. A
+    // parent already garbage-collected from the room, or a place whose neighbour claims
+    // disagree, is unknown and stays accepted (see `GoneParent::Unknown`).
     let mut room = room_with_deleted_paragraph();
     let update = UpdateSpec::one_client(
         43,
