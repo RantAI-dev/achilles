@@ -3486,15 +3486,16 @@ export const AchillesProvider: React.FC<{
             Boolean(a.spaceId) &&
             cachedSpaces.some((s) => s.id === a.spaceId && s.visibility === 'private')
         );
-        if (execAsset) {
-          const execCheck = serverRetrievalCheck(execAsset, cachedSpaces, aiExcludedFolders);
-          if (!execCheck.allowed) {
+        // Unscoped executive questions refuse when no private file is listed, never a generic answer.
+        if (!scopedProject || execAsset) {
+          const execCheck = execAsset
+            ? serverRetrievalCheck(execAsset, cachedSpaces, aiExcludedFolders)
+            : { allowed: false as const, reason: 'no_space_access' as const };
+          if (!execAsset || !execCheck.allowed) {
             blockedReason = execCheck.reason ?? 'no_space_access';
             reply = makeRefusal(blockedReason);
           } else {
-            const execSpace = execAsset.spaceId
-              ? cachedSpaces.find((s) => s.id === execAsset.spaceId)
-              : undefined;
+            const execSpace = cachedSpaces.find((s) => s.id === execAsset.spaceId);
             reply = {
               id: createUniqueId('cp-a'),
               role: 'assistant',
