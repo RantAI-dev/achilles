@@ -27,6 +27,7 @@ import {
 import {
   findRequest,
   hydrateRequest,
+  replayRequest,
   requireDecideStep,
   requireTriageRequest,
   validateAssigneeForTarget,
@@ -56,7 +57,7 @@ export function handleDecideWorkRequest(ctx: RequestContext): Promise<Response> 
     const replay = lookupReceipt(d, 'POST', route, keyResult.key, input);
     if (replay.kind === 'conflict') return conflict(ctx);
     if (replay.kind === 'replay') {
-      return jsonResponse(hydrateRequest(d, found.raw), 200, ctx.requestId);
+      return jsonResponse(replayRequest(d, replay.receipt.response as WorkRequestRow, found.raw), 200, ctx.requestId);
     }
     const row = found.raw;
     if (
@@ -259,7 +260,7 @@ export function handleDecideRequest(ctx: RequestContext): Promise<Response> {
     const replay = lookupReceipt(d, 'POST', route, keyResult.key, input);
     if (replay.kind === 'conflict') return conflict(ctx);
     if (replay.kind === 'replay') {
-      return jsonResponse(hydrateRequest(d, found.raw), 200, ctx.requestId);
+      return jsonResponse(replayRequest(d, replay.receipt.response as WorkRequestRow, found.raw), 200, ctx.requestId);
     }
     const row = found.raw;
     if (

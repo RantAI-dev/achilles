@@ -77,8 +77,8 @@ pub async fn decide_work_request(
 
     let route = format!("/work-requests/{id}/decide");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
-        return hydrate(&mut tx, caller, row, steps).await;
+    if let Some(saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
+        return Ok(saved.redact_against(hydrate(&mut tx, caller, row, steps).await?));
     }
 
     if row.service_id != "work_request"
@@ -340,8 +340,8 @@ pub async fn decide_service_request(
 
     let route = format!("/requests/{id}/decisions");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
-        return hydrate(&mut tx, caller, row, steps).await;
+    if let Some(saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
+        return Ok(saved.redact_against(hydrate(&mut tx, caller, row, steps).await?));
     }
 
     if row.decision_status != "pending"
@@ -544,8 +544,8 @@ pub async fn resubmit_request(
 
     let route = format!("/requests/{id}/resubmit");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
-        return hydrate(&mut tx, caller, row, steps).await;
+    if let Some(saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
+        return Ok(saved.redact_against(hydrate(&mut tx, caller, row, steps).await?));
     }
 
     if row.decision_status != "changes_requested" || row.version != input.expected_version {
@@ -628,8 +628,8 @@ pub async fn fulfill_request(
 
     let route = format!("/requests/{id}/fulfill");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
-        return hydrate(&mut tx, caller, row, steps).await;
+    if let Some(saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
+        return Ok(saved.redact_against(hydrate(&mut tx, caller, row, steps).await?));
     }
 
     if row.decision_status != "approved" || row.fulfillment_mode != "work_item" {
@@ -756,8 +756,8 @@ pub async fn resolve_request(
 
     let route = format!("/requests/{id}/resolve");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
-        return hydrate(&mut tx, caller, row, steps).await;
+    if let Some(saved) = receipt.replay::<WorkRequest>(&mut tx).await? {
+        return Ok(saved.redact_against(hydrate(&mut tx, caller, row, steps).await?));
     }
 
     if row.decision_status != "approved"

@@ -160,6 +160,7 @@ describeContract('tasks', (target) => {
       reporter_id: member.userId,
     });
 
+    expect(await json(await memberApi('POST', '/work-requests', createBody, createKey), 201)).toEqual(created);
     // Replay with same key returns same result and creates zero duplicate tasks.
     expect(await json(await leadApi('POST', `/work-requests/${created.id}/decide`, acceptBody, acceptKey), 200)).toEqual(
       accepted,

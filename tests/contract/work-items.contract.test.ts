@@ -267,6 +267,12 @@ describeContract('tasks', (target) => {
       }),
       200,
     );
+    const peer = await json<ItemDetail>(await api('GET', `/work-items/${itemX.id}`), 200);
+    expect(peer.relatedIds).toEqual([itemY.id]);
+    expect(peer.version).toBe(itemX.version + 1);
+    await expectErrorEnvelope(await api('PATCH', `/work-items/${itemX.id}`, {
+      expectedVersion: itemX.version, changes: { title: 'Stale update' },
+    }), 'conflict');
     await expectErrorEnvelope(
       await api('PUT', `/work-items/${itemZ.id}/links`, {
         expectedVersion: 1,

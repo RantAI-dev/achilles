@@ -1,3 +1,4 @@
+import { deliverables } from './deliverables';
 import { projectView } from '../contexts/views';
 import { jsonResponse, readJsonObject, type FieldError } from '../../http';
 import {
@@ -133,15 +134,8 @@ function verifyHandoverReady(
   projectId: string,
   riskAcceptanceNote: string | null
 ): boolean {
-  const items = [...d.state.items.values()].filter(
-    (item) => item.projectId === projectId
-  );
-  const total = items.filter((item) => (item.category ?? 'todo') !== 'declined').length;
-  const open = items.filter((item) => {
-    const category = item.category ?? 'todo';
-    return category !== 'done' && category !== 'declined';
-  }).length;
-  if (total === 0 || open > 0) return false;
+  const { deliverableTotal, deliverableDone } = deliverables(d, projectId);
+  if (!deliverableTotal || deliverableTotal !== deliverableDone) return false;
   const extras = deliveryExtras(d.state);
   const incompleteMilestones = [...extras.milestones.values()].some(
     (milestone) =>

@@ -535,16 +535,10 @@ pub async fn get_controls(
     let mut tx = begin(pool, caller, false).await?;
     let proj = project_access(&mut tx, caller, project_id).await?;
 
-    let (deliverable_total, deliverable_done, overdue_tasks, target_exceeded, due_after_publish): (
-        i64,
-        i64,
-        i64,
-        i64,
-        i64,
-    ) = sqlx::query_as(
+    let (deliverable_total, deliverable_done) =
+        deliverables(&mut tx, caller.org_id, project_id).await?;
+    let (overdue_tasks, target_exceeded, due_after_publish): (i64, i64, i64) = sqlx::query_as(
         "SELECT
-            count(*) FILTER (WHERE category <> 'declined'),
-            count(*) FILTER (WHERE category = 'done'),
             count(*) FILTER (WHERE category NOT IN ('done', 'declined') AND due_on < CURRENT_DATE),
             count(*) FILTER (WHERE category NOT IN ('done', 'declined')
                 AND $3::text::date IS NOT NULL
@@ -666,4 +660,23 @@ pub async fn get_controls(
         pending_handover_id,
         budget,
     })
+}
+
+pub(super) async fn deliverables(
+    conn: &mut sqlx::PgConnection,
+    org_id: Uuid,
+    project_id: Uuid,
+) -> Result<(i64, i64)> {
+    sqlx::query_as(
+        "SELECT count(*), count(*) FILTER (WHERE w.category='done')
+        FROM tasks w WHERE w.org_id=$1 AND w.project_id=$2 AND NOT w.is_archived
+        AND w.type_key <> 'epic' AND w.category <> 'declined'
+        AND (w.parent_id IS NULL OR EXISTS (SELECT 1 FROM tasks parent
+          WHERE parent.org_id=w.org_id AND parent.id=w.parent_id AND parent.type_key='epic'))",
+    )
+    .bind(org_id)
+    .bind(project_id)
+    .fetch_one(conn)
+    .await
+    .map_err(db)
 }

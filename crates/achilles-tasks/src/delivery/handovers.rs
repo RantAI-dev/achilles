@@ -120,18 +120,8 @@ async fn verify_handover_ready(
     project_id: Uuid,
     risk_acceptance_note: Option<&str>,
 ) -> Result<()> {
-    let (total, open): (i64, i64) = sqlx::query_as(
-        "SELECT
-            count(*) FILTER (WHERE category <> 'declined'),
-            count(*) FILTER (WHERE category NOT IN ('done', 'declined'))
-         FROM tasks WHERE org_id = $1 AND project_id = $2",
-    )
-    .bind(org_id)
-    .bind(project_id)
-    .fetch_one(&mut *conn)
-    .await
-    .map_err(db)?;
-    if total == 0 || open > 0 {
+    let (total, done) = super::controls::deliverables(conn, org_id, project_id).await?;
+    if total == 0 || total != done {
         return Err(conflict());
     }
 

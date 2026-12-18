@@ -169,6 +169,9 @@ async fn check_context_access(
         }
         ContextKind::Feature => {
             let fa = load_feature_access(conn, caller, context_id, write).await?;
+            if write {
+                crate::catalog::features::require_feature_edit(caller, &fa)?;
+            }
             (fa.version, fa.product_archived)
         }
     };

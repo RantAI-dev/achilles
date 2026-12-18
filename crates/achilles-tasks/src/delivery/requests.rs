@@ -376,7 +376,9 @@ pub(crate) async fn can_fulfill_request(
     {
         return Ok(());
     }
-    if leads_any_team(conn, caller.org_id, caller.user_id).await? {
+    if row.destination_team_id.is_none()
+        && leads_any_team(conn, caller.org_id, caller.user_id).await?
+    {
         return Ok(());
     }
     Err(denied())
@@ -656,7 +658,7 @@ async fn create_service_request_with_route(
         if !can_read_request(&mut tx, caller, &row, &steps).await? {
             return Err(missing());
         }
-        return hydrate(&mut tx, caller, row, steps).await;
+        return Ok(saved.redact_against(hydrate(&mut tx, caller, row, steps).await?));
     }
 
     let (fulfillment_mode, default_step) = service_spec(&input.service_id)?;
@@ -813,4 +815,19 @@ async fn create_service_request_with_route(
     receipt.save(&mut tx, &result).await?;
     tx.commit().await.map_err(db)?;
     Ok(result)
+}
+
+// Retain the first decision and revision without restoring access to a private destination.
+impl WorkRequest {
+    pub(super) fn redact_against(mut self, live: Self) -> Self {
+        if self.project_id != live.project_id {
+            self.project_id = None;
+        }
+        if self.result_item_id != live.result_item_id || !live.has_result_access {
+            self.result_item_id = None;
+            self.result_item_key = None;
+            self.has_result_access = false;
+        }
+        self
+    }
 }

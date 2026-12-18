@@ -306,6 +306,56 @@ pub async fn replace_links(
         }
     }
 
+    // Symmetric edges affect both editors. Only bump peers whose effective set changed.
+    let previous: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT CASE WHEN source_id=$2 THEN target_id ELSE source_id END
+         FROM work_relations WHERE org_id=$1 AND kind='related' AND (source_id=$2 OR target_id=$2)",
+    )
+    .bind(caller.org_id)
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db)?;
+    let mut changed = previous
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    for peer in &related_ids {
+        if !changed.remove(peer) {
+            changed.insert(*peer);
+        }
+    }
+    for peer in changed {
+        let version = sqlx::query_scalar(
+            "UPDATE tasks SET version=version+1, updated_at=now()
+            WHERE org_id=$1 AND id=$2 RETURNING version",
+        )
+        .bind(caller.org_id)
+        .bind(peer)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
+        record_history(
+            &mut tx,
+            caller.org_id,
+            peer,
+            caller.user_id,
+            "links_updated",
+            version,
+            None,
+            None,
+            serde_json::json!({}),
+        )
+        .await?;
+        caller
+            .audit(
+                &mut tx,
+                "work.item_links_changed",
+                "work_item",
+                peer,
+                serde_json::json!({}),
+            )
+            .await?;
+    }
     // Replace work_relations managed from this item.
     sqlx::query(
         "DELETE FROM work_relations

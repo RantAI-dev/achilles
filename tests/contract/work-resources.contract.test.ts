@@ -395,7 +395,7 @@ describeContract('tasks', (target) => {
   });
 
   test('context Docs link, replay, pin, viaFeature and unlink keep the original asset', async () => {
-    const { orgId, owner } = await orgWithRoles(target());
+    const { orgId, owner, member } = await orgWithRoles(target());
     await syncOrgTuples(target(), orgId);
     const ownerApi = workApi(target(), owner);
     const asset = await createAsset(owner, 'Pricing spec');
@@ -480,6 +480,11 @@ describeContract('tasks', (target) => {
       }),
       201,
     );
+    const readerDoc = await createAsset(member, 'Reader proposal');
+    await expectErrorEnvelope(await workApi(target(), member)(
+      'POST', `/work-contexts/feature/${feature.id}/documents`,
+      { assetId: readerDoc.id, expectedVersion: feature.version },
+    ), 'permission_denied');
     const featureLink = await json<ContextDoc>(
       await ownerApi(
         'POST',

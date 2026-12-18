@@ -150,6 +150,14 @@ export async function handleReplaceWorkItemLinks(ctx: RequestContext): Promise<R
     if (other.blockingIds.includes(row.id)) {
       other.blockingIds = other.blockingIds.filter((id) => id !== row.id);
     }
+    if (other.relatedIds.includes(row.id) !== related.value.includes(other.id)) {
+      other.version++;
+      other.updatedAt = now;
+      appendHistory(work.extras, other.id, {
+        actorId: work.caller.userId, event: 'links_updated', version: other.version, reason: null, commentId: null,
+      }, now);
+      ctx.store.audit(work.caller.orgId, 'work.item_links_changed', 'work_item', other.id);
+    }
     if (other.relatedIds.includes(row.id)) {
       other.relatedIds = other.relatedIds.filter((id) => id !== row.id);
     }

@@ -29,6 +29,7 @@ import {
 import {
   findRequest,
   hydrateRequest,
+  replayRequest,
   requireFulfillRequest,
   requireReadRequest,
   validateAssigneeForTarget,
@@ -81,7 +82,7 @@ export function handleResubmitRequest(ctx: RequestContext): Promise<Response> {
     const replay = lookupReceipt(d, 'POST', route, keyResult.key, input);
     if (replay.kind === 'conflict') return conflict(ctx);
     if (replay.kind === 'replay') {
-      return jsonResponse(hydrateRequest(d, found.raw), 200, ctx.requestId);
+      return jsonResponse(replayRequest(d, replay.receipt.response as WorkRequestRow, found.raw), 200, ctx.requestId);
     }
     const row = found.raw;
     if (
@@ -153,7 +154,7 @@ export function handleFulfillRequest(ctx: RequestContext): Promise<Response> {
     const replay = lookupReceipt(d, 'POST', route, keyResult.key, input);
     if (replay.kind === 'conflict') return conflict(ctx);
     if (replay.kind === 'replay') {
-      return jsonResponse(hydrateRequest(d, found.raw), 200, ctx.requestId);
+      return jsonResponse(replayRequest(d, replay.receipt.response as WorkRequestRow, found.raw), 200, ctx.requestId);
     }
     const row = found.raw;
     if (row.decisionStatus !== 'approved' || row.fulfillmentMode !== 'work_item') {
@@ -253,7 +254,7 @@ export function handleResolveRequest(ctx: RequestContext): Promise<Response> {
     const replay = lookupReceipt(d, 'POST', route, keyResult.key, input);
     if (replay.kind === 'conflict') return conflict(ctx);
     if (replay.kind === 'replay') {
-      return jsonResponse(hydrateRequest(d, found.raw), 200, ctx.requestId);
+      return jsonResponse(replayRequest(d, replay.receipt.response as WorkRequestRow, found.raw), 200, ctx.requestId);
     }
     const row = found.raw;
     if (

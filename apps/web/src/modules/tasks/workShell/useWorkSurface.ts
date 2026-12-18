@@ -53,7 +53,7 @@ export function visibleWorkItems(
         task.reporterId === actor.id ||
         admin ||
         (!!task.teamId && teamLeadIds.has(task.teamId)) ||
-        (task.status === 'triage' && generalTriage);
+        (!task.teamId && task.status === 'triage' && generalTriage);
     }
     if (!visible) continue;
     seen.add(task.id);

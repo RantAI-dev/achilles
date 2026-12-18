@@ -139,6 +139,9 @@ function contextAccess(
     if (!product || !work.acl.product(product.id)) {
       return { ok: false, response: missing(work.ctx.requestId) };
     }
+    if (write && feature.ownerId !== work.caller.userId && !work.acl.product(product.id, true)) {
+      return { ok: false, response: denied(work.ctx.requestId) };
+    }
     version = feature.version;
     archived = product.isArchived;
   }

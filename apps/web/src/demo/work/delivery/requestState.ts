@@ -205,7 +205,7 @@ export function canFulfillRequest(
   ) {
     return true;
   }
-  return leadsAnyTeam(d, d.caller.userId);
+  return row.destinationTeamId === null && leadsAnyTeam(d, d.caller.userId);
 }
 
 export function requireReadRequest(
@@ -279,7 +279,7 @@ export function requireFulfillRequest(
   ) {
     return null;
   }
-  return leadsAnyTeam(d, d.caller.userId) ? null : denied(d.ctx);
+  return row.destinationTeamId === null && leadsAnyTeam(d, d.caller.userId) ? null : denied(d.ctx);
 }
 
 export function validateAssigneeForTarget(
@@ -377,4 +377,16 @@ export function shapeApprovalList(
     });
   });
   return result;
+}
+
+export function replayRequest(d: DeliveryContext, saved: WorkRequestRow, raw: WorkRequestRow): WorkRequestRow {
+  const live = hydrateRequest(d, raw);
+  const visible = live.hasResultAccess && live.resultItemId === saved.resultItemId;
+  return {
+    ...saved,
+    projectId: saved.projectId === live.projectId ? saved.projectId : null,
+    resultItemId: visible ? saved.resultItemId : null,
+    resultItemKey: visible ? saved.resultItemKey : null,
+    hasResultAccess: visible && saved.hasResultAccess,
+  };
 }

@@ -1,3 +1,4 @@
+import { deliverables } from './deliverables';
 import { activeBlockers } from '../items/graph';
 import { jsonResponse, readJsonObject, type FieldError } from '../../http';
 import {
@@ -182,12 +183,7 @@ export function handleGetControls(ctx: RequestContext): Promise<Response> {
     const items = [...d.state.items.values()]
       .filter((item) => item.projectId === projectId && !item.isArchived && item.typeKey !== 'epic')
       .map((item) => ({ ...item, categoryValue: item.category ?? 'todo' }));
-    const deliverableTotal = items.filter(
-      (item) => item.categoryValue !== 'declined'
-    ).length;
-    const deliverableDone = items.filter(
-      (item) => item.categoryValue === 'done'
-    ).length;
+    const { deliverableTotal, deliverableDone } = deliverables(d, projectId);
     const overdueTasks = items.filter(
       (item) =>
         isActiveCategory(item.categoryValue) &&

@@ -79,6 +79,7 @@ async fn evaluate_readiness(
     .map_err(db)?;
 
     let mut blockers = Vec::new();
+    let mut restricted = false;
     let mut items = Vec::with_capacity(item_rows.len());
     let mut feature_map: BTreeMap<Uuid, EvaluatedFeature> = BTreeMap::new();
 
@@ -116,7 +117,11 @@ async fn evaluate_readiness(
 
         let readable = can_read_item(&mut *conn, caller, item_id).await?;
         if !readable {
-            // Never reveal hidden item ID or metadata in blockers.
+            // One generic blocker must not reveal the number of hidden rows.
+            if restricted {
+                continue;
+            }
+            restricted = true;
             blockers.push(ReleaseBlocker {
                 kind: "restricted_access".to_owned(),
                 item_id: None,

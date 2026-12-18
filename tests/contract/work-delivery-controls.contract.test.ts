@@ -2,7 +2,7 @@ import { expect, setDefaultTimeout, test } from 'bun:test';
 import { workFixtures } from './work-fixtures.ts';
 import { describeContract, expectCamelCaseKeys, expectErrorEnvelope } from './harness.ts';
 import { json, orgWithRoles, person } from './org-fixtures.ts';
-import { newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
+import { newItem, newProject, workApi, type WorkRow } from './work-v7-fixtures.ts';
 
 setDefaultTimeout(30000);
 
@@ -483,6 +483,11 @@ describeContract('tasks', (target) => {
       'permission_denied',
     );
 
+    await json(await ownerApi('POST', '/work-items', {
+      ...newItem(owner.userId), projectId: project.id, typeKey: 'epic', title: 'Empty grouping',
+    }), 201);
+    expect(await json(await ownerApi('GET', `/projects/${project.id}/controls`), 200))
+      .toMatchObject({ deliverableTotal: 1, deliverableDone: 1 });
     // Submit valid handover, verify submitter cannot decide, recipient returns it.
     const ho1 = await json<ProjectHandover>(
       await ownerApi('POST', `/projects/${project.id}/handovers`, {

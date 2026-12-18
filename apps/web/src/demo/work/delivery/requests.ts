@@ -44,6 +44,7 @@ import {
   canTriageRequest,
   findRequest,
   hydrateRequest,
+  replayRequest,
   requireReadRequest,
   serviceSpec,
   shapeApprovalList,
@@ -177,7 +178,7 @@ async function createServiceRequest(
     if (!raw) return notFound(ctx);
     const steps = raw.steps ?? [];
     if (!canReadRequest(d, raw, steps)) return notFound(ctx);
-    return jsonResponse(hydrateRequest(d, raw), 201, ctx.requestId);
+    return jsonResponse(replayRequest(d, saved, raw), 201, ctx.requestId);
   }
 
   const spec = serviceSpec(input.serviceId);

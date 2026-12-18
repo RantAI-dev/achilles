@@ -231,7 +231,7 @@ function createTeamRecord(
       const project = state.projects.get(item.projectId);
       if (project && project.state !== 'active') return rollback(fail('conflict'));
     }
-    if (item.version !== expected.value) return rollback(fail('conflict'));
+    if (item.isArchived || item.version !== expected.value) return rollback(fail('conflict'));
     const updated: WorkItem = {
       ...item,
       teamId,

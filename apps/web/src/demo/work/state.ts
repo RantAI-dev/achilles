@@ -89,7 +89,7 @@ export function workAccess(ctx: RequestContext, caller: CallerContext, state: Wo
     if (!row) return false;
     if (row.projectId) return project(row.projectId);
     return row.assigneeId === userId || row.reporterId === userId || admin || (!guest &&
-      (leads(row.teamId) || (row.category === 'triage' && [...ctx.store.teams.values()].some(t => leads(t.id)))));
+      (leads(row.teamId) || (!row.teamId && row.category === 'triage' && [...ctx.store.teams.values()].some(t => leads(t.id)))));
   };
   return { admin, guest, leads, project, product, item };
 }

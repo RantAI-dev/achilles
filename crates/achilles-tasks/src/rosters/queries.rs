@@ -829,7 +829,7 @@ pub async fn attach_after_team_create(
         let updated = sqlx::query(
             "UPDATE tasks
              SET team_id = $1, version = version + 1, updated_at = now()
-             WHERE org_id = $2 AND id = $3 AND version = $4",
+             WHERE org_id = $2 AND id = $3 AND version = $4 AND NOT is_archived",
         )
         .bind(team_id)
         .bind(caller.org_id)

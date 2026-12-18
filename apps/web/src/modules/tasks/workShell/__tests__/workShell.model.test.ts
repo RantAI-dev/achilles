@@ -161,7 +161,8 @@ describe('WorkSurface ACL boundary', () => {
     task('team-lead', { teamId: 'eng', assigneeId: 'other' }),
     task('design-work', { teamId: 'design', assigneeId: 'other' }),
     task('general-triage', { status: 'triage', assigneeId: '' }),
-    task('team-triage', { status: 'triage', teamId: 'design', assigneeId: '' }),
+    task('other-team-triage', { status: 'triage', teamId: 'design', assigneeId: '' }),
+    task('team-triage', { status: 'triage', teamId: 'eng', assigneeId: '' }),
   ];
 
   test('member sees visible projects including archives, own personal work and responsible-team items only', () => {

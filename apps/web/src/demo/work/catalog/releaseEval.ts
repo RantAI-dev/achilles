@@ -83,6 +83,7 @@ export function evaluateReadiness(
     );
     const readable = wc.acl.item(item.id);
     if (!readable) {
+      if (blockers.some(row => row.kind === 'restricted_access')) continue;
       blockers.push(
         blocker('restricted_access', null, 'One or more release items are no longer accessible.'),
       );
