@@ -780,6 +780,9 @@ impl WireUpdate {
             if blocks.is_empty() && u64::from(start_clock) > I32_MAX {
                 return Err(WireError::ClockOverflow);
             }
+            // A one-block client would otherwise retain a four-block allocation.
+            blocks.shrink_to_fit();
+            skipped.shrink_to_fit();
             block_index.insert(client, clients.len());
             clients.push(WireClient {
                 client,
@@ -788,6 +791,8 @@ impl WireUpdate {
                 skipped,
             });
         }
+        clients.shrink_to_fit();
+        block_index.shrink_to_fit();
         let delete_set = read_delete_set(&mut cursor)?;
         if cursor.pos != cursor.buf.len() {
             return Err(WireError::TrailingBytes);
@@ -796,6 +801,7 @@ impl WireUpdate {
         for (index, entry) in delete_set.iter().enumerate() {
             delete_index.insert(entry.client, index);
         }
+        delete_index.shrink_to_fit();
         Ok(Self {
             clients,
             delete_set,
