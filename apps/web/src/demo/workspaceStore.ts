@@ -123,8 +123,8 @@ export class WorkspaceStore {
   grants: AssetGrantRecord[] = [];
   shareLinks: ShareLinkRecord[] = [];
   shareLinkUses: ShareLinkUseRecord[] = [];
-  /** Guest viewer-plus-editor Space tuples the server writes as `guest` permission rows. */
-  guestSpaceAccess = new Set<string>();
+  /** Guest Space tuples the server writes as `guest` permission rows, keyed by guestSpaceKey. */
+  guestSpaceAccess = new Map<string, { viewer: boolean; editor: boolean }>();
   stars = new Set<string>();
   policies = new Map<string, SpaceCreationPolicy>();
 

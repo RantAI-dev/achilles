@@ -16,6 +16,7 @@ import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
   computeSha256Hex,
+  contentDisposition,
   createBlobFieldErrors,
   createBlobShapeErrors,
   MAX_SIZE_BYTES,
@@ -160,7 +161,7 @@ export async function handleCreateWorkspaceUpload(ctx: RequestContext): Promise<
       message: 'The file exceeds the maximum allowed size in bytes.',
     });
   }
-  if (!ctx.store.workspaceFiles.fits(ctx.store, caller.orgId, fields.sizeBytes)) {
+  if (!ctx.store.workspaceFiles.fitsAfterPrune(ctx.store, caller.orgId, fields.sizeBytes)) {
     return storageLimit(ctx.requestId);
   }
 
@@ -245,7 +246,7 @@ export async function handleAttachWorkspaceFile(ctx: RequestContext): Promise<Re
   const reservation = ctx.store.workspaceFiles.reservations.get(blobId);
   if (reservation && reservation.orgId === caller.orgId) {
     ctx.store.workspaceFiles.reservations.delete(blobId);
-  } else if (!ctx.store.workspaceFiles.fits(ctx.store, caller.orgId, blob.sizeBytes)) {
+  } else if (!ctx.store.workspaceFiles.fitsAfterPrune(ctx.store, caller.orgId, blob.sizeBytes)) {
     return storageLimit(ctx.requestId);
   }
 
@@ -315,7 +316,7 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
       fieldError('/body', 'invalid', 'Thumbnail must be a WebP or JPEG image no larger than 400 by 400 pixels.'),
     ]);
   }
-  if (!ctx.store.workspaceFiles.fits(ctx.store, caller.orgId, bytes.byteLength)) {
+  if (!ctx.store.workspaceFiles.fitsAfterPrune(ctx.store, caller.orgId, bytes.byteLength)) {
     return storageLimit(ctx.requestId);
   }
 
@@ -343,9 +344,15 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
   const replacedThumbnailId = version.thumbnailBlobId;
   version.thumbnailBlobId = thumbnailId;
   if (replacedThumbnailId !== null) {
-    // The server drops the replaced thumbnail's refs row and schedules its reclaim.
-    ctx.store.chat.blobs.delete(replacedThumbnailId);
-    ctx.store.workspaceFiles.recordReclaim(caller.orgId, replacedThumbnailId);
+    // The server drops the replaced thumbnail's refs row and schedules its reclaim only when no
+    // version still references the blob (a duplicate copies the version onto the same blob).
+    const stillReferenced = [...ctx.store.workspaceFiles.versionsByAsset.values()].some(
+      (other) => other.blobId === replacedThumbnailId || other.thumbnailBlobId === replacedThumbnailId
+    );
+    if (!stillReferenced) {
+      ctx.store.chat.blobs.delete(replacedThumbnailId);
+      ctx.store.workspaceFiles.recordReclaim(caller.orgId, replacedThumbnailId);
+    }
   }
   ctx.store.audit(caller.orgId, 'workspace.thumbnail_set', 'asset', asset.id);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
@@ -465,7 +472,7 @@ function issueFileDownload(
   const signedQuery = new URLSearchParams({
     token,
     'X-Amz-Expires': '300',
-    'response-content-disposition': disposition,
+    'response-content-disposition': contentDisposition(blob.filename, disposition),
     'response-content-type': signedType,
     'response-cache-control': 'private, no-store',
   });

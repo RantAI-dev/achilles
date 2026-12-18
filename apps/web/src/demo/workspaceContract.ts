@@ -83,7 +83,7 @@ export function createWorkspaceContractHook(store: DemoStore) {
     thumbnailBlobCount(orgId: string): number {
       let count = 0;
       for (const blob of store.chat.blobs.values()) {
-        if (blob.orgId === orgId && blob.status === 'ready' && blob.filename.startsWith('thumbnail.')) count += 1;
+        if (blob.orgId === orgId && blob.filename.startsWith('thumbnail.')) count += 1;
       }
       return count;
     },
@@ -100,7 +100,9 @@ export function createWorkspaceContractHook(store: DemoStore) {
         else liveRefCount += 1;
       }
       if (liveRefCount === 0 && trashedRefCount === 0) return null;
-      return { sizeBytes: store.chat.blobs.get(blobId)?.sizeBytes ?? 0, liveRefCount, trashedRefCount };
+      const blob = store.chat.blobs.get(blobId);
+      if (!blob) throw new Error(`no blob ${blobId} to count references for`);
+      return { sizeBytes: blob.sizeBytes, liveRefCount, trashedRefCount };
     },
     /** Every file version of one asset, in insertion order. */
     fileVersionsOf(orgId: string, assetId: string) {
@@ -126,7 +128,14 @@ export function createWorkspaceContractHook(store: DemoStore) {
     },
     /** Gives a guest viewer and editor tuples on one Space, as a space membership grant would. */
     grantGuestSpaceAccess(orgId: string, spaceId: string, guestUserId: string): void {
-      ws.guestSpaceAccess.add(guestSpaceKey(orgId, spaceId, guestUserId));
+      ws.guestSpaceAccess.set(guestSpaceKey(orgId, spaceId, guestUserId), { viewer: true, editor: true });
+    },
+    /** Gives a guest one viewer or editor tuple on one Space. */
+    grantGuestSpaceRelation(orgId: string, spaceId: string, guestUserId: string, relation: 'viewer' | 'editor'): void {
+      ws.guestSpaceAccess.set(guestSpaceKey(orgId, spaceId, guestUserId), {
+        viewer: true,
+        editor: relation === 'editor',
+      });
     },
     /** The metadata of every workspace.file_version_created audit row in the org, oldest first. */
     fileVersionCreatedAudit(orgId: string): { blobId: string | null; versionNumber: string | null; sizeBytes: string | null }[] {

@@ -63,18 +63,25 @@ export class WorkspaceFilesStore {
   }
 
   /**
-   * Drops the org's expired reservations, as the server's quota check prunes them before judging:
-   * each one schedules a blob.reclaim and gives its planted bytes back to the reserved counter.
+   * Drops the org's expired reservations, as the server's prune does after a quota refusal
+   * (storage/retry.rs): each one schedules a blob.reclaim and gives its planted bytes back to the
+   * reserved counter. Returns the bytes the prune freed from that counter.
    */
-  pruneExpiredReservations(orgId: string): void {
+  pruneExpiredReservations(orgId: string): number {
     const now = Date.now();
+    let freed = 0;
     for (const [blobId, reservation] of this.reservations) {
       if (reservation.orgId !== orgId || reservation.expiresAtMs > now) continue;
       this.reservations.delete(blobId);
       this.recordReclaim(orgId, blobId);
       const adjustment = this.ledgerAdjustments.get(orgId);
-      if (adjustment) adjustment.reservedBytes = Math.max(0, adjustment.reservedBytes - reservation.sizeBytes);
+      if (adjustment) {
+        const before = adjustment.reservedBytes;
+        adjustment.reservedBytes = Math.max(0, before - reservation.sizeBytes);
+        freed += before - adjustment.reservedBytes;
+      }
     }
+    return freed;
   }
 
   quotaFor(orgId: string): number {
@@ -142,7 +149,15 @@ export class WorkspaceFilesStore {
 
   /** Whether `sizeBytes` more fits inside the org quota beside what already counts. */
   fits(store: DemoStore, orgId: string, sizeBytes: number): boolean {
-    this.pruneExpiredReservations(orgId);
     return this.usedBytes(store, orgId) + sizeBytes <= this.quotaFor(orgId);
+  }
+
+  /**
+   * The server's quota order (storage/retry.rs `retry_after_prune`): judge first, and only a
+   * refusal prunes the org's expired reservations and judges once more when the prune freed bytes.
+   */
+  fitsAfterPrune(store: DemoStore, orgId: string, sizeBytes: number): boolean {
+    if (this.fits(store, orgId, sizeBytes)) return true;
+    return this.pruneExpiredReservations(orgId) > 0 && this.fits(store, orgId, sizeBytes);
   }
 }
