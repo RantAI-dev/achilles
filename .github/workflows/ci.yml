@@ -87,10 +87,9 @@ jobs:
               fail=1
             fi
           done <<<"$commits"
-          # A here-string, not a pipe: grep -q stops reading at the first match, and under pipefail
-          # the writer's SIGPIPE would turn that match into a pass.
-          if grep -Eiq '^([[:space:]]*(co-authored-by:|generated with[[:space:]])|.*🤖)' <<<"$PR_BODY"; then
-            echo "pr-body: pull request body contains a disallowed attribution line or robot emoji; remove it from the pull request description."
+          # The shared guard holds the regex once; ci-required re-runs it on the live body, so an
+          # edit made while a full run is in flight still fails there (see scripts/pr-body-guard.sh).
+          if ! bash scripts/pr-body-guard.sh <<<"$PR_BODY"; then
             fail=1
           fi
           exit "$fail"
