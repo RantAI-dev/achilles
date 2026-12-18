@@ -357,7 +357,8 @@ export function OpportunityDetailDialog({
                     <li key={row.id} className="rounded-md border border-border p-2.5">
                       <p className="whitespace-pre-wrap text-[13px] text-foreground">{row.summary}</p>
                       <p className="mt-1 text-[11px] text-fg-3">
-                        {row.sourceKind}{row.senderLabel ? ` · ${row.senderLabel}` : ''} · {formatTimestamp(row.recordedAt)}
+                        {row.sourceKind}{row.sourceId ? ` / ${row.sourceId}` : ''}
+                        {row.senderLabel ? ` · ${row.senderLabel}` : ''} · {formatTimestamp(row.recordedAt)}
                       </p>
                     </li>
                   ))}

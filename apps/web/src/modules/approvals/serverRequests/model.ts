@@ -121,6 +121,13 @@ export const PRIORITY_OPTIONS = [
 
 export function decisionLabel(request: Pick<WorkRequest, 'serviceId' | 'decisionStatus' | 'steps' | 'revision'>): string {
   const status = request.decisionStatus;
+  if (request.serviceId === 'product_feedback') {
+    switch (status) {
+      case 'pending': return 'Sending to Discovery';
+      case 'approved': return 'Sent to Discovery';
+      default: return humanize(status);
+    }
+  }
   if (isWorkRequest(request)) {
     switch (status) {
       case 'pending': return 'Waiting for triage';

@@ -3,6 +3,7 @@ pub mod budget;
 pub mod controls;
 pub mod finance;
 pub mod handovers;
+pub mod product_feedback;
 pub mod request_decisions;
 pub mod requests;
 pub mod risks;

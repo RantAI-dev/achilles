@@ -39,6 +39,10 @@ import {
 } from './shared';
 import type { RequestContext } from '../../handlers/auth';
 import {
+  recordFeedbackDiscovery,
+  resolveFeedbackProduct,
+} from './productFeedback';
+import {
   canDecideStep,
   canReadRequest,
   canTriageRequest,
@@ -170,6 +174,12 @@ async function createServiceRequest(
 ): Promise<Response> {
   if (d.acl.guest) return denied(ctx);
 
+  const feedback =
+    input.serviceId === 'product_feedback'
+      ? resolveFeedbackProduct(d, ctx, input)
+      : null;
+  if (feedback && !feedback.ok) return feedback.response;
+
   const replay = lookupReceipt(d, 'POST', route, key, input);
   if (replay.kind === 'conflict') return conflict(ctx);
   if (replay.kind === 'replay') {
@@ -215,6 +225,13 @@ async function createServiceRequest(
   }
   if ((input.sourceKind !== null) !== (sourceId !== null)) {
     return invalidField(ctx, '/sourceId');
+  }
+  if (input.serviceId === 'product_feedback') {
+    if (input.projectId !== null) return invalidField(ctx, '/projectId');
+    if (input.destinationTeamId !== null) return invalidField(ctx, '/destinationTeamId');
+    if (input.approvers !== null && input.approvers.length > 0) {
+      return invalidField(ctx, '/approvers');
+    }
   }
 
   const projectParsed = parseOptionalInputId(ctx, input.projectId, '/projectId');
@@ -305,6 +322,7 @@ async function createServiceRequest(
     decidedAt: null,
     reason: null,
   }));
+  const isFeedback = input.serviceId === 'product_feedback';
   const row: WorkRequestRow = {
     id,
     requestNumber,
@@ -319,25 +337,42 @@ async function createServiceRequest(
     answers,
     sourceKind: input.sourceKind,
     sourceId,
-    decisionStatus: 'pending',
+    decisionStatus: isFeedback ? 'approved' : 'pending',
     decisionReason: null,
     reviewerId: null,
     fulfillmentMode: spec.mode,
-    fulfillmentStatus: 'not_started',
+    fulfillmentStatus: isFeedback ? 'resolved' : 'not_started',
     fulfillmentStepId: null,
     resultItemId: null,
     resultItemKey: null,
     hasResultAccess: false,
     revision: 1,
     version: 1,
-    steps,
+    steps: isFeedback ? [] : steps,
     createdAt: now,
     updatedAt: now,
   };
+  let opportunityId: string | null = null;
+  if (isFeedback && feedback?.ok) {
+    const discovery = recordFeedbackDiscovery(d, ctx, {
+      requestId: id,
+      requestNumber,
+      title,
+      description,
+      priority,
+      sourceKind: input.sourceKind,
+      sourceId,
+      productId: feedback.value.productId,
+      opportunityId: feedback.value.opportunityId,
+    });
+    if (!discovery.ok) return discovery.response;
+    opportunityId = discovery.opportunityId;
+  }
   d.state.requests.set(id, row);
   const result = hydrateRequest(d, row);
   audit(d, 'work.request_created', 'work_request', id, {
     serviceId: input.serviceId,
+    ...(opportunityId !== null ? { opportunityId } : {}),
   });
   saveReceipt(d, 'POST', route, key, input, 201, result);
   return jsonResponse(result, 201, ctx.requestId);

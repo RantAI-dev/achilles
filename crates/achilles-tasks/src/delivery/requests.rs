@@ -418,6 +418,11 @@ pub(crate) async fn hydrate(
     .fetch_optional(&mut *conn)
     .await
     .map_err(db)?;
+    let answers = if row.service_id == "product_feedback" {
+        super::product_feedback::redact_answers(conn, caller, row.answers).await?
+    } else {
+        row.answers
+    };
 
     Ok(WorkRequest {
         id: row.id.to_string(),
@@ -430,7 +435,7 @@ pub(crate) async fn hydrate(
         project_id: visible_project_id,
         destination_team_id: row.destination_team_id.map(|v| v.to_string()),
         priority: row.priority,
-        answers: row.answers,
+        answers,
         source_kind: row.source_kind,
         source_id: row.source_id,
         decision_status: row.decision_status,
@@ -647,6 +652,10 @@ async fn create_service_request_with_route(
     key: &str,
     input: NewServiceRequest,
 ) -> Result<WorkRequest> {
+    if input.service_id == "product_feedback" {
+        return super::product_feedback::create_product_feedback(pool, caller, route, key, input)
+            .await;
+    }
     let mut tx = begin(pool, caller, true).await?;
     if caller.is_guest() {
         return Err(denied());

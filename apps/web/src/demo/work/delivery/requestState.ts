@@ -13,6 +13,7 @@ import {
   type WorkRequestRow,
 } from './shared';
 import { isTeamLead, isTeamMemberOrLead, userCanReadProject } from './shared';
+import { redactFeedbackAnswers } from './productFeedback';
 
 type RequestStep = RequestStepRow;
 
@@ -88,7 +89,10 @@ export function hydrateRequest(d: DeliveryContext, raw: WorkRequestRow): WorkReq
     projectId: visibleProjectId,
     destinationTeamId: raw.destinationTeamId,
     priority: raw.priority,
-    answers: raw.answers,
+    answers:
+      raw.serviceId === 'product_feedback'
+        ? redactFeedbackAnswers(d, raw.answers)
+        : raw.answers,
     sourceKind: raw.sourceKind,
     sourceId: raw.sourceId,
     decisionStatus: raw.decisionStatus,

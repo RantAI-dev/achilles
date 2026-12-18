@@ -343,7 +343,9 @@ export const ServerRequests: React.FC<ServerRequestsProps> = ({ open, teamId }) 
     );
   } else if (tab === 'inbox') {
     const triage = list.requests.filter((row) => row.serviceId === 'work_request');
-    const approvals = list.requests.filter((row) => row.serviceId !== 'work_request');
+    const approvals = list.requests.filter(
+      (row) => row.serviceId !== 'work_request' && row.serviceId !== 'product_feedback',
+    );
     content = renderSplit(
       [
         { id: 'needs-review', title: 'Needs review', items: triage },
@@ -384,8 +386,9 @@ export const ServerRequests: React.FC<ServerRequestsProps> = ({ open, teamId }) 
       </div>
     );
   } else if (tab === 'approvals') {
+    const approvals = list.requests.filter((row) => row.serviceId !== 'product_feedback');
     content = renderSplit(
-      [{ id: 'approvals', title: 'Approvals', items: list.requests }],
+      [{ id: 'approvals', title: 'Approvals', items: approvals }],
       'No approval requests waiting for you.',
       'Approvals',
     );

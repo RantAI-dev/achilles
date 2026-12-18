@@ -498,6 +498,20 @@ pub async fn create_opportunity(
     if let Some(saved) = receipt.replay::<Opportunity>(&mut tx).await? {
         return Ok(saved);
     }
+    let result = create_opportunity_in_tx(&mut tx, caller, product_id, input).await?;
+    receipt.save(&mut tx, &result).await?;
+    tx.commit().await.map_err(db)?;
+    Ok(result)
+}
+
+/// Creates a Discovery opportunity inside an existing org write transaction.
+pub(crate) async fn create_opportunity_in_tx(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    product_id: Uuid,
+    input: NewOpportunity,
+) -> Result<Opportunity> {
+    require_product_contribute(&mut *conn, caller, product_id).await?;
     let problem = non_empty_trimmed(&input.problem, 2000, "/problem")?;
     check_len(&input.evidence_context, 4000, "/evidenceContext")?;
     check_len(&input.source_summary, 500, "/sourceSummary")?;
@@ -513,7 +527,7 @@ pub async fn create_opportunity(
     let owner_id = match input.owner_id.as_deref() {
         Some(raw) => {
             let uid = parse_id(raw, "/ownerId")?;
-            require_active_internal(&mut tx, caller.org_id, uid, "/ownerId").await?;
+            require_active_internal(&mut *conn, caller.org_id, uid, "/ownerId").await?;
             uid
         }
         None => caller.user_id,
@@ -530,7 +544,7 @@ pub async fn create_opportunity(
         .bind(caller.org_id)
         .bind(product_id)
         .bind(srid)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *conn)
         .await
         .map_err(db)?;
         if !exists {
@@ -564,13 +578,13 @@ pub async fn create_opportunity(
     .bind(initial_stage)
     .bind(input.rank)
     .bind(source_release_id)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await
     .map_err(db)?;
-    validate_and_link_features(&mut tx, caller.org_id, product_id, id, &feature_ids).await?;
-    validate_and_link_projects(&mut tx, caller, id, &project_ids).await?;
+    validate_and_link_features(&mut *conn, caller.org_id, product_id, id, &feature_ids).await?;
+    validate_and_link_projects(&mut *conn, caller, id, &project_ids).await?;
     validate_and_link_required_items(
-        &mut tx,
+        &mut *conn,
         caller,
         product_id,
         id,
@@ -582,21 +596,19 @@ pub async fn create_opportunity(
     let row: OpportunityRow = sqlx::query_as(AssertSqlSafe(row_sql.as_str()))
         .bind(caller.org_id)
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *conn)
         .await
         .map_err(db)?;
-    let result = hydrate_opportunity(&mut tx, caller, row).await?;
+    let result = hydrate_opportunity(&mut *conn, caller, row).await?;
     caller
         .audit(
-            &mut tx,
+            &mut *conn,
             "work.opportunity_created",
             "opportunity",
             id,
             serde_json::json!({ "productId": product_id.to_string() }),
         )
         .await?;
-    receipt.save(&mut tx, &result).await?;
-    tx.commit().await.map_err(db)?;
     Ok(result)
 }
 

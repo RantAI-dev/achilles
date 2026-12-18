@@ -170,8 +170,9 @@ function ResultSection({
       )}
       {feedback && (
         <InfoNotice>
-          {answerText(answerObject(request.answers), 'productName') || 'Product'} Discovery records the evidence.
-          No work item or delivery promise is created.
+          {answerText(answerObject(request.answers), 'productName') || 'Product'} Discovery
+          {request.decisionStatus === 'approved' ? ' recorded the evidence.' : ' records the evidence.'}
+          {' '}No work item or delivery promise is created.
         </InfoNotice>
       )}
       {resultVisible && resultId && (

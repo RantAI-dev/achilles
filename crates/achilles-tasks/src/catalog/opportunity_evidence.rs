@@ -5,7 +5,7 @@ use crate::{
     receipt::Receipt,
 };
 use serde::{Deserialize, Serialize};
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, PgConnection, PgPool};
 use uuid::Uuid;
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
@@ -103,6 +103,20 @@ pub async fn add_evidence(
     if let Some(saved) = receipt.replay::<OpportunityEvidence>(&mut tx).await? {
         return Ok(saved);
     }
+    let result = add_evidence_in_tx(&mut tx, caller, product_id, opportunity_id, input).await?;
+    receipt.save(&mut tx, &result).await?;
+    tx.commit().await.map_err(db)?;
+    Ok(result)
+}
+
+/// Records one opportunity evidence signal inside an existing org write transaction.
+pub(crate) async fn add_evidence_in_tx(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    product_id: Uuid,
+    opportunity_id: Uuid,
+    input: NewOpportunityEvidence,
+) -> Result<OpportunityEvidence> {
     if !matches!(
         input.source_kind.as_str(),
         "manual" | "chat" | "mail" | "meeting" | "doc" | "wiki" | "base" | "support"
@@ -155,7 +169,7 @@ pub async fn add_evidence(
     .bind(input.sender_label.trim())
     .bind(summary)
     .bind(caller.user_id)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await
     .map_err(db)?;
     let sql =
@@ -163,19 +177,17 @@ pub async fn add_evidence(
     let result: OpportunityEvidence = sqlx::query_as(AssertSqlSafe(sql.as_str()))
         .bind(caller.org_id)
         .bind(id)
-        .fetch_one(&mut *tx)
+        .fetch_one(&mut *conn)
         .await
         .map_err(db)?;
     caller
         .audit(
-            &mut tx,
+            &mut *conn,
             "work.opportunity_evidence_added",
             "opportunity_evidence",
             id,
             serde_json::json!({ "opportunityId": opportunity_id.to_string() }),
         )
         .await?;
-    receipt.save(&mut tx, &result).await?;
-    tx.commit().await.map_err(db)?;
     Ok(result)
 }
