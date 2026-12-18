@@ -90,9 +90,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// How long a room shutdown may wait for checkpoints when the whole shutdown has
 /// `shutdown_timeout`: the timeout minus 2 s, and never less than half of it, so a
-/// short timeout still leaves room for a checkpoint to land. The 2 s margin is the
-/// gateway's share: `shutdown_budget` gives it the whole margin, so the compaction
-/// worker stop after the rooms has no share of its own and runs on what is left. The
+/// short timeout still leaves room for a checkpoint to land. The gateway's share is
+/// the rest of the timeout: at 4 s or more it is the whole 2 s margin, and below
+/// 4 s it is half the timeout, because the checkpoint share is then the other half.
+/// Either way the compaction worker stop after the rooms has no share of its own and
+/// runs on what is left. The
 /// outer shutdown bound may cut that stop short, which loses nothing: acknowledged
 /// updates are already committed, and an interrupted compaction transaction rolls back.
 fn checkpoint_wait(shutdown_timeout: Duration) -> Duration {
@@ -251,11 +253,9 @@ mod tests {
         let pool = db.pool().clone();
         let perm: Arc<dyn achilles_perm::PermissionService> =
             Arc::new(achilles_perm::PgPermissionService::new(pool.clone()));
-        let workspace = WorkspaceService::new(
-            pool.clone(),
-            perm,
-            achilles_workspace::WorkspaceHooks::default(),
-        );
+        let contributors = crate::storage_boot::quota_contributors();
+        let hooks = crate::storage_boot::workspace_hooks(1_000_000, &contributors).unwrap();
+        let workspace = WorkspaceService::new(pool.clone(), perm, hooks.clone());
         let tickets = Arc::new(TicketStore::new(
             Arc::new(achilles_realtime::clock::SystemClock),
             achilles_realtime::ticket::TicketSettings::default(),
@@ -286,8 +286,6 @@ mod tests {
             false,
             Duration::from_secs(3600),
         );
-        let contributors = crate::storage_boot::quota_contributors();
-        let hooks = crate::storage_boot::workspace_hooks(1_000_000, &contributors).unwrap();
         build(
             pool,
             workspace,
@@ -637,7 +635,7 @@ mod tests {
                 gateway.admit(localhost),
                 Err(achilles_realtime::gateway::AdmitError::ShuttingDown)
             ),
-            "the gateway drained before the workers were joined"
+            "the gateway shut down as part of the drain"
         );
         assert!(
             *probe.borrow(),
