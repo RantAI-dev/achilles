@@ -61,7 +61,11 @@ function detectedTypeOf(blob: BlobRecord): string | null {
     bytes.length >= 6 &&
     bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
     (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61;
-  return gif ? 'image/gif' : null;
+  if (gif) return 'image/gif';
+  // crates/achilles-blobs/src/sniff.rs:73-75 detect_file names a PDF the five-type sniff misses.
+  const pdf =
+    bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
+  return pdf ? 'application/pdf' : null;
 }
 
 function parseTargetId(
@@ -311,6 +315,50 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }
 
+// crates/achilles-blobs/src/mime_policy.rs:17-31 STORAGE_ALLOWLIST (the thirteen types stored
+// under their declared name; anything else is stored as application/octet-stream).
+const STORAGE_ALLOWLIST = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'video/mp4', 'video/webm',
+  'audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'text/plain',
+]);
+// crates/achilles-blobs/src/mime_policy.rs:34-47 PREVIEW_ALLOWLIST (the twelve types a download
+// may claim: the storage list minus text/plain).
+const PREVIEW_ALLOWLIST = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'video/mp4', 'video/webm',
+  'audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav',
+]);
+// crates/achilles-blobs/src/mime_policy.rs:50-62 INLINE_SAFE_ALLOWLIST (the eleven types allowed
+// to render inline: the preview list minus application/pdf).
+const INLINE_SAFE_ALLOWLIST = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'video/mp4', 'video/webm',
+  'audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav',
+]);
+const OCTET_STREAM = 'application/octet-stream';
+
+/** crates/achilles-blobs/src/mime_policy.rs:66-72 storage_content_type. */
+function storageContentType(declared: string): string {
+  return STORAGE_ALLOWLIST.has(declared) ? declared : OCTET_STREAM;
+}
+
+/**
+ * crates/achilles-blobs/src/mime_policy.rs:80-96 response_content_type with use_detected true, as
+ * crates/achilles-server/src/workspace/downloads.rs:125 signs Drive downloads: a sniffed preview
+ * type signs, everything else is application/octet-stream.
+ */
+function responseContentType(detected: string | null): string {
+  return detected !== null && PREVIEW_ALLOWLIST.has(detected) ? detected : OCTET_STREAM;
+}
+
+/** crates/achilles-blobs/src/mime_policy.rs:100-110 clamp_disposition. */
+function clampDisposition(
+  requested: 'inline' | 'attachment',
+  detected: string | null
+): 'inline' | 'attachment' {
+  return requested === 'inline' && detected !== null && INLINE_SAFE_ALLOWLIST.has(detected)
+    ? 'inline'
+    : 'attachment';
+}
+
 // crates/achilles-server/src/workspace/downloads.rs download_asset_file (variant and disposition
 // parsed before the viewer check), and crates/achilles-workspace/src/files/download.rs
 // resolve_viewer_download (404 unseen, 409 asset_trashed, 409 conflict not a live file with
@@ -350,11 +398,13 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
   const nowMs = Date.now();
   const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
   const token = generateToken();
+  const detected = detectedTypeOf(blob);
   ctx.store.chat.downloadTokens.set(token, {
     token,
     blobId: blob.id,
     expiresAtMs,
-    disposition: dispositionRaw === 'inline' ? 'inline' : 'attachment',
+    disposition: clampDisposition(dispositionRaw === 'inline' ? 'inline' : 'attachment', detected),
+    responseContentType: responseContentType(detected),
   });
   ctx.store.audit(caller.orgId, 'blob.download_issued', 'blob', blob.id);
   return jsonResponse(
@@ -362,7 +412,8 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
       url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
       filename: blob.filename,
-      contentType: blob.detectedType ?? blob.contentType,
+      // The JSON answers the stored type (downloads.rs FileDownloadResponse), never the sniff.
+      contentType: storageContentType(blob.contentType),
       sizeBytes: blob.sizeBytes,
     },
     200,

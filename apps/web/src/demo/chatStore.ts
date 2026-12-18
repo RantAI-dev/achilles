@@ -128,6 +128,8 @@ export interface DownloadTokenRecord {
   expiresAtMs: number;
   /** Defaults to `attachment` when omitted, so existing callers stay unchanged. */
   disposition?: 'inline' | 'attachment';
+  /** The clamped type the presigned URL signs; served instead of the declared type when set. */
+  responseContentType?: string;
 }
 
 export interface WsTicketRecord {
