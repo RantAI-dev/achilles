@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { API_ONLY, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import { API_ONLY, ME, scriptedRuntime, tick, type MeResponse, type Route } from '../../../auth/__tests__/fakeServer';
+import { SessionContext } from '../../../auth/SessionContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { AccessProvider } from '../../AccessProvider';
 import { RuntimeProvider } from '../../RuntimeProvider';
@@ -19,7 +20,7 @@ import { workspaceKeys } from '../workspaceKeys';
 const ASSET = 'asset-1';
 const STORAGE = { usedBytes: 12, activeBytes: 10, trashBytes: 2, limitBytes: 100 };
 
-function harness(routes: Record<string, Route>) {
+function harness(routes: Record<string, Route>, session?: { me: MeResponse | null }) {
   const { runtime, calls } = scriptedRuntime(routes, { migrated: ['workspace'] });
   runtime.setCapabilities(['workspace']);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 10 } } });
@@ -28,7 +29,9 @@ function harness(routes: Record<string, Route>) {
       <QueryClientProvider client={queryClient}>
         <RuntimeProvider runtime={runtime}>
           <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
-            {children}
+            <SessionContext.Provider value={{ me: session?.me ?? null, signOut: async () => {} }}>
+              {children}
+            </SessionContext.Provider>
           </AccessProvider>
         </RuntimeProvider>
       </QueryClientProvider>
@@ -68,6 +71,21 @@ describe('useWorkspaceTrash', () => {
     const { result } = renderHook(() => useWorkspaceStorage(), { wrapper });
     await waitFor(() => expect(result.current.data).toEqual(STORAGE));
     expect(calls.map((c) => c.key)).toEqual(['GET /v1/workspace/storage']);
+  });
+
+  it('a guest session makes no storage request, though workspace access allows it', async () => {
+    const me: MeResponse = { ...ME, organization: { ...ME.organization, role: 'guest' } };
+    const { calls, wrapper } = harness(
+      {
+        'GET /v1/workspace/storage': () => Response.json(STORAGE),
+      },
+      { me }
+    );
+
+    const { result } = renderHook(() => useWorkspaceStorage(), { wrapper });
+    await tick(20);
+    expect(result.current.fetchStatus).toBe('idle');
+    expect(calls).toEqual([]);
   });
 
   it('trashing and restoring refresh the asset reads and the storage figures', async () => {

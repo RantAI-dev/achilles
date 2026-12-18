@@ -1,4 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
+import { useSession } from '../../auth/SessionContext';
 import { useAccess } from '../AccessProvider';
 import {
   emptyTrash,
@@ -18,12 +19,14 @@ import {
 } from './workspaceKeys';
 
 /**
- * The org's storage figures behind the quota bar. Guests get 403 from both doors, so a guest
- * caller passes `enabled: false` (with `canAccess('workspace')`, as the rooms reads do).
+ * The org's storage figures behind the quota bar. Guests get 403 from both doors, and
+ * `canAccess('workspace')` is true for a guest, so the hook decides from the session role
+ * itself: a guest session never calls `/storage`.
  */
 export function useWorkspaceStorage(options?: { enabled?: boolean }) {
   const transport = useFeatureTransport('workspace');
   const { canAccess } = useAccess();
+  const { me } = useSession();
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
 
@@ -31,7 +34,7 @@ export function useWorkspaceStorage(options?: { enabled?: boolean }) {
     {
       queryKey: workspaceKeys.storage(epoch),
       queryFn: ({ signal }) => getWorkspaceStorage(transport, signal),
-      enabled: (options?.enabled ?? true) && canAccess('workspace'),
+      enabled: (options?.enabled ?? true) && canAccess('workspace') && me?.organization.role !== 'guest',
       retry: workspaceReadRetry(queryClient),
     },
     queryClient
