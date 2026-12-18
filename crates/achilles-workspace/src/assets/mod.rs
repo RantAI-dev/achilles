@@ -9,6 +9,7 @@ pub mod rename;
 pub mod row;
 pub mod sharing;
 pub mod stars;
+pub mod trash;
 pub mod view;
 
 use achilles_core::asset_kind::AssetKind;

@@ -6,6 +6,7 @@ pub mod query;
 pub mod shared_with_me;
 pub mod space;
 pub mod starred;
+pub mod trash;
 
 use crate::WorkspaceService;
 use crate::assets::AssetView;
@@ -39,6 +40,7 @@ impl WorkspaceService {
             View::SharedWithMe => shared_with_me::list(&mut tx, &ctx, query, cursor).await?,
             View::Starred => starred::list(&mut tx, &ctx, query, cursor).await?,
             View::Space => space::list(&mut tx, &ctx, query, cursor).await?,
+            View::Trash => trash::list(&mut tx, &ctx, query, cursor).await?,
         };
         tx.commit().await?;
         Ok(page)
