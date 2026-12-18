@@ -526,10 +526,12 @@ impl<'a> Ctx<'a> {
             if entry.start_clock > known {
                 return Err(HandlerViolation::Structural);
             }
-            // A skipped range steps over clocks this entry does not carry. The index
-            // must already hold the whole gap, as it must hold the start clock: an
-            // update may restate known clocks, never jump over unseen ones. This is
-            // the room's predecessors gate, applied here where the index lives.
+            // A skipped range must lie wholly within the known clocks. The room's gate is
+            // looser: yrs does not integrate a Skip, so the room passes a Skip past the known
+            // clock, including a trailing one, and a Skip-only entry. The index refuses both:
+            // it is stricter than the room here because it stores only clocks it holds, and a
+            // gap it stored as a hole would hide behind known_clock. A refused update is never
+            // half-applied, so the cost is a rejected update, not a partial write.
             if entry.skipped.iter().any(|range| range.end > known) {
                 return Err(HandlerViolation::Structural);
             }
