@@ -414,7 +414,6 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
         Duration::from_secs(10),
     )
     .unwrap();
-    boot.spawn_worker();
     let app = build_router_with(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
         crdt_router().with_state(boot.state.clone()),
