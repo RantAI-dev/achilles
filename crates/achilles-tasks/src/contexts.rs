@@ -1,7 +1,17 @@
 //! Products outlive delivery projects. Only explicit links connect the two.
+mod edits;
+mod links;
+
+pub use edits::{
+    PatchProduct, PatchProject, ProductChanges, ProjectChanges, patch_product, patch_project,
+};
+pub use links::{
+    ProjectProductLink, ProjectProductLinkView, ReplaceProjectLinks, list_links, replace_links,
+};
+
 use crate::{
-    Caller, Page, PageQuery, Result, access, begin, conflict, db, denied, invalid, missing,
-    parse_id, receipt::Receipt,
+    Caller, Page, PageQuery, Result, access, begin, db, denied, invalid, missing, parse_id,
+    receipt::Receipt,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::{AssertSqlSafe, PgConnection, PgPool};
@@ -48,6 +58,7 @@ pub struct WorkProject {
     pub version: i64,
     pub target_on: Option<String>,
     pub baseline_target_on: Option<String>,
+    pub budget_access: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, utoipa::ToSchema, sqlx::FromRow)]
@@ -64,12 +75,23 @@ pub struct WorkProduct {
     pub is_archived: bool,
 }
 
-const PROJECT_FIELDS:&str="p.id::text,p.name,p.key,p.description,p.color,p.visibility,p.lead_id::text,
+const PROJECT_COLUMNS: &str = "p.id::text,p.name,p.key,p.description,p.color,p.visibility,p.lead_id::text,
   p.owner_team_id::text, p.state,p.version,to_char(p.target_on,'YYYY-MM-DD') AS target_on,
   to_char(p.baseline_target_on,'YYYY-MM-DD') AS baseline_target_on,
   ARRAY(SELECT user_id::text FROM task_project_members m WHERE m.org_id=p.org_id AND m.project_id=p.id ORDER BY user_id) AS member_ids";
+const BUDGET_ACCESS_EXPR: &str = "CASE
+    WHEN $4 THEN NULL
+    WHEN p.lead_id=$2 OR $3 THEN 'manage'
+    ELSE (SELECT CASE WHEN b.can_manage THEN 'manage' ELSE 'read' END
+          FROM project_budget_access b
+          WHERE b.org_id=$1 AND b.project_id=p.id AND b.user_id=$2)
+  END";
 const PRODUCT_FIELDS:&str="p.id::text,p.name,p.visibility,p.owner_id::text,p.vision,p.audience,p.version,p.is_archived,
   ARRAY(SELECT user_id::text FROM product_members m WHERE m.org_id=p.org_id AND m.product_id=p.id ORDER BY user_id) AS member_ids";
+
+fn project_fields() -> String {
+    format!("{PROJECT_COLUMNS}, {BUDGET_ACCESS_EXPR} AS budget_access")
+}
 
 async fn load<T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin>(
     conn: &mut PgConnection,
@@ -78,14 +100,16 @@ async fn load<T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin
     one: Option<Uuid>,
     page: PageQuery,
 ) -> Result<Vec<T>> {
-    let (table, fields, access) = if project {
-        ("task_projects", PROJECT_FIELDS, access::PROJECT_READ)
+    let (table, fields, condition) = if project {
+        ("task_projects", project_fields(), access::PROJECT_READ)
     } else {
-        ("products", PRODUCT_FIELDS, access::PRODUCT_READ)
+        ("products", PRODUCT_FIELDS.to_owned(), access::PRODUCT_READ)
     };
     let (cursor, limit) = page.bounds()?;
-    let sql=format!("SELECT {fields} FROM {table} p WHERE p.org_id=$1 AND {access}
-        AND ($3::boolean IS NOT NULL) AND ($5::uuid IS NULL OR p.id=$5) AND p.id>$6 ORDER BY p.id LIMIT $7");
+    let sql = format!(
+        "SELECT {fields} FROM {table} p WHERE p.org_id=$1 AND {condition}
+        AND ($3::boolean IS NOT NULL) AND ($5::uuid IS NULL OR p.id=$5) AND p.id>$6 ORDER BY p.id LIMIT $7"
+    );
     sqlx::query_as(AssertSqlSafe(sql.as_str()))
         .bind(c.org_id)
         .bind(c.user_id)
@@ -124,6 +148,117 @@ pub async fn product(conn: &mut PgConnection, c: &Caller, id: Uuid) -> Result<Wo
         .await?
         .pop()
         .ok_or_else(missing)
+}
+
+/// Loads the updated project after an authorized write; budget access is computed for the actor.
+pub(crate) async fn project_after_write(
+    conn: &mut PgConnection,
+    c: &Caller,
+    id: Uuid,
+) -> Result<WorkProject> {
+    let sql = format!(
+        "SELECT {} FROM task_projects p WHERE p.org_id=$1 AND p.id=$5",
+        project_fields()
+    );
+    sqlx::query_as::<_, WorkProject>(AssertSqlSafe(sql.as_str()))
+        .bind(c.org_id)
+        .bind(c.user_id)
+        .bind(c.is_org_admin())
+        .bind(c.is_guest())
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+        .map_err(db)?
+        .ok_or_else(missing)
+}
+
+/// Loads the updated product after an authorized write.
+pub(crate) async fn product_after_write(
+    conn: &mut PgConnection,
+    c: &Caller,
+    id: Uuid,
+) -> Result<WorkProduct> {
+    let sql = format!("SELECT {PRODUCT_FIELDS} FROM products p WHERE p.org_id=$1 AND p.id=$2");
+    sqlx::query_as::<_, WorkProduct>(AssertSqlSafe(sql.as_str()))
+        .bind(c.org_id)
+        .bind(id)
+        .fetch_optional(conn)
+        .await
+        .map_err(db)?
+        .ok_or_else(missing)
+}
+
+/// Recomputes budget access so receipt replay never returns a stale grant.
+pub(crate) async fn current_budget_access(
+    conn: &mut PgConnection,
+    c: &Caller,
+    id: Uuid,
+) -> Result<Option<String>> {
+    let sql =
+        format!("SELECT {BUDGET_ACCESS_EXPR} FROM task_projects p WHERE p.org_id=$1 AND p.id=$5");
+    sqlx::query_scalar::<_, Option<String>>(AssertSqlSafe(sql.as_str()))
+        .bind(c.org_id)
+        .bind(c.user_id)
+        .bind(c.is_org_admin())
+        .bind(c.is_guest())
+        .bind(id)
+        .fetch_one(conn)
+        .await
+        .map_err(db)
+}
+
+pub(crate) async fn parse_member_ids(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    raw_ids: &[String],
+    field: &str,
+) -> Result<Vec<Uuid>> {
+    if raw_ids.len() > 500 {
+        return Err(invalid(field));
+    }
+    let mut ids = Vec::with_capacity(raw_ids.len());
+    for raw in raw_ids {
+        let id = parse_id(raw, field)?;
+        if ids.contains(&id) || !access::active(conn, org_id, id).await? {
+            return Err(invalid(field));
+        }
+        ids.push(id);
+    }
+    Ok(ids)
+}
+
+pub(crate) async fn parse_owner(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    raw: &str,
+    field: &str,
+) -> Result<Uuid> {
+    let id = parse_id(raw, field)?;
+    if !achilles_contacts::find_membership(&mut *conn, org_id, id)
+        .await?
+        .is_some_and(|m| m.can_manage_people())
+    {
+        return Err(invalid(field));
+    }
+    Ok(id)
+}
+
+pub(crate) async fn validate_team_for_owner(
+    conn: &mut PgConnection,
+    c: &Caller,
+    team_id: Uuid,
+) -> Result<()> {
+    let leader: Uuid = sqlx::query_scalar("SELECT lead_id FROM teams WHERE org_id=$1 AND id=$2")
+        .bind(c.org_id)
+        .bind(team_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?
+        .ok_or_else(missing)?;
+    if leader != c.user_id && !c.is_org_admin() {
+        return Err(denied());
+    }
+    Ok(())
 }
 
 async fn check_members(
@@ -187,6 +322,27 @@ async fn members(
     Ok(())
 }
 
+pub(crate) async fn replace_members(
+    conn: &mut PgConnection,
+    org: Uuid,
+    id: Uuid,
+    users: Vec<Uuid>,
+    project: bool,
+) -> Result<()> {
+    let delete = if project {
+        "DELETE FROM task_project_members WHERE org_id=$1 AND project_id=$2"
+    } else {
+        "DELETE FROM product_members WHERE org_id=$1 AND product_id=$2"
+    };
+    sqlx::query(delete)
+        .bind(org)
+        .bind(id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db)?;
+    members(conn, org, id, users, project).await
+}
+
 pub async fn create_project(
     pool: &PgPool,
     c: &Caller,
@@ -195,8 +351,10 @@ pub async fn create_project(
 ) -> Result<WorkProject> {
     let mut tx = begin(pool, c, true).await?;
     let receipt = Receipt::new(c, "/projects", key, &input)?;
-    if let Some(saved) = receipt.replay::<WorkProject>(&mut tx).await? {
-        access::project(&mut tx, c, parse_id(&saved.id, "id")?, false).await?;
+    if let Some(mut saved) = receipt.replay::<WorkProject>(&mut tx).await? {
+        let id = parse_id(&saved.id, "id")?;
+        access::project(&mut tx, c, id, false).await?;
+        saved.budget_access = current_budget_access(&mut tx, c, id).await?;
         return Ok(saved);
     }
     let (lead, ids) = check_members(&mut tx, c, &input.lead_id, &input.member_ids).await?;
@@ -209,17 +367,7 @@ pub async fn create_project(
         .map(|id| parse_id(id, "/ownerTeamId"))
         .transpose()?;
     if let Some(team) = owner {
-        let leader: Uuid =
-            sqlx::query_scalar("SELECT lead_id FROM teams WHERE org_id=$1 AND id=$2")
-                .bind(c.org_id)
-                .bind(team)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(db)?
-                .ok_or_else(missing)?;
-        if leader != c.user_id && !c.is_org_admin() {
-            return Err(denied());
-        }
+        validate_team_for_owner(&mut tx, c, team).await?;
     }
     if input.target_on.as_ref().is_some_and(|s| {
         s.len() != 10 || s.as_bytes().get(4) != Some(&b'-') || s.as_bytes().get(7) != Some(&b'-')
@@ -277,76 +425,6 @@ pub async fn create_product(
     )
     .await?;
     receipt.save(&mut tx, &result).await?;
-    tx.commit().await.map_err(db)?;
-    Ok(result)
-}
-
-#[derive(Debug, Deserialize, Serialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ProjectProductLink {
-    pub product_id: String,
-    pub mode: String,
-    pub item_ids: Vec<String>,
-}
-#[derive(Debug, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReplaceProjectLinks {
-    pub expected_version: i64,
-    pub links: Vec<ProjectProductLink>,
-}
-
-pub async fn replace_links(
-    pool: &PgPool,
-    c: &Caller,
-    id: Uuid,
-    body: ReplaceProjectLinks,
-) -> Result<WorkProject> {
-    let mut tx = begin(pool, c, true).await?;
-    access::project(&mut tx, c, id, true).await?;
-    let previous: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT product_id FROM project_products WHERE org_id=$1 AND project_id=$2",
-    )
-    .bind(c.org_id)
-    .bind(id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
-    for product_id in previous {
-        access::product(&mut tx, c, product_id, true).await?;
-    }
-    if sqlx::query("UPDATE task_projects SET version=version+1,updated_at=now() WHERE org_id=$1 AND id=$2 AND version=$3")
-   .bind(c.org_id).bind(id).bind(body.expected_version).execute(&mut *tx).await.map_err(db)?.rows_affected()!=1{return Err(conflict());}
-    sqlx::query("DELETE FROM project_products WHERE org_id=$1 AND project_id=$2")
-        .bind(c.org_id)
-        .bind(id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db)?;
-    for link in body.links {
-        let product_id = parse_id(&link.product_id, "/links/productId")?;
-        access::product(&mut tx, c, product_id, true).await?;
-        if !matches!(link.mode.as_str(), "all" | "selected")
-            || (link.mode == "all" && !link.item_ids.is_empty())
-        {
-            return Err(invalid("/links/mode"));
-        }
-        sqlx::query("INSERT INTO project_products(id,org_id,project_id,product_id,mode) VALUES($1,$2,$3,$4,$5)")
-      .bind(Uuid::now_v7()).bind(c.org_id).bind(id).bind(product_id).bind(link.mode).execute(&mut *tx).await.map_err(db)?;
-        for item in link.item_ids {
-            sqlx::query("INSERT INTO project_product_items(id,org_id,project_id,product_id,item_id) VALUES($1,$2,$3,$4,$5)")
-        .bind(Uuid::now_v7()).bind(c.org_id).bind(id).bind(product_id).bind(parse_id(&item,"/links/itemIds")?)
-        .execute(&mut *tx).await.map_err(db)?;
-        }
-    }
-    let result = project(&mut tx, c, id).await?;
-    c.audit(
-        &mut tx,
-        "work.project_products_changed",
-        "project",
-        id,
-        serde_json::json!({}),
-    )
-    .await?;
     tx.commit().await.map_err(db)?;
     Ok(result)
 }

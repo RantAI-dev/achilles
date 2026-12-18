@@ -2,28 +2,63 @@
 use super::{OrgCaller, OrgState, request_key};
 use achilles_tasks::{
     Page, PageQuery, Result, begin,
-    contexts::{self, NewProduct, NewProject, ReplaceProjectLinks, WorkProduct, WorkProject},
+    contexts::{
+        self, NewProduct, NewProject, PatchProduct, PatchProject, ProjectProductLink,
+        ProjectProductLinkView, ReplaceProjectLinks, WorkProduct, WorkProject,
+    },
     parse_id,
 };
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::{HeaderMap, StatusCode, Uri},
-    routing::{get, put},
+    routing::get,
 };
 
 #[derive(utoipa::OpenApi)]
-#[openapi(paths(list_projects, get_project, create_project, list_products, get_product, create_product, replace_links),
- components(schemas(NewProduct,NewProject,WorkProject,WorkProduct,ReplaceProjectLinks,contexts::ProjectProductLink,Page<WorkProduct>,Page<WorkProject>)))]
+#[openapi(paths(
+    list_projects,
+    get_project,
+    create_project,
+    patch_project,
+    list_products,
+    get_product,
+    create_product,
+    patch_product,
+    list_product_links,
+    replace_links
+), components(schemas(
+    NewProduct,
+    NewProject,
+    PatchProduct,
+    PatchProject,
+    WorkProject,
+    WorkProduct,
+    ReplaceProjectLinks,
+    ProjectProductLink,
+    ProjectProductLinkView,
+    Page<WorkProduct>,
+    Page<WorkProject>,
+    Page<ProjectProductLinkView>
+)))]
 pub(super) struct ContextDoc;
 
 pub(super) fn router() -> Router<OrgState> {
     Router::new()
         .route("/v1/projects", get(list_projects).post(create_project))
-        .route("/v1/projects/{projectId}", get(get_project))
-        .route("/v1/projects/{projectId}/product-links", put(replace_links))
+        .route(
+            "/v1/projects/{projectId}",
+            get(get_project).patch(patch_project),
+        )
+        .route(
+            "/v1/projects/{projectId}/product-links",
+            get(list_product_links).put(replace_links),
+        )
         .route("/v1/products", get(list_products).post(create_product))
-        .route("/v1/products/{productId}", get(get_product))
+        .route(
+            "/v1/products/{productId}",
+            get(get_product).patch(patch_product),
+        )
 }
 
 #[utoipa::path(get,path="/v1/projects",params(PageQuery),responses((status=200,body=Page<WorkProject>)))]
@@ -95,6 +130,48 @@ async fn create_product(
     Ok((
         StatusCode::CREATED,
         Json(contexts::create_product(&s.pool, &c, request_key(&headers)?, input).await?),
+    ))
+}
+
+#[utoipa::path(patch,path="/v1/projects/{projectId}",params(("projectId"=String,Path)),request_body=PatchProject,responses((status=200,body=WorkProject)))]
+async fn patch_project(
+    State(s): State<OrgState>,
+    OrgCaller(c): OrgCaller,
+    Path(id): Path<String>,
+    Json(body): Json<PatchProject>,
+) -> Result<Json<WorkProject>> {
+    Ok(Json(
+        contexts::patch_project(&s.pool, &c, parse_id(&id, "projectId")?, body).await?,
+    ))
+}
+
+#[utoipa::path(patch,path="/v1/products/{productId}",params(("productId"=String,Path)),request_body=PatchProduct,responses((status=200,body=WorkProduct)))]
+async fn patch_product(
+    State(s): State<OrgState>,
+    OrgCaller(c): OrgCaller,
+    Path(id): Path<String>,
+    Json(body): Json<PatchProduct>,
+) -> Result<Json<WorkProduct>> {
+    Ok(Json(
+        contexts::patch_product(&s.pool, &c, parse_id(&id, "productId")?, body).await?,
+    ))
+}
+
+#[utoipa::path(get,path="/v1/projects/{projectId}/product-links",params(("projectId"=String,Path),PageQuery),responses((status=200,body=Page<ProjectProductLinkView>)))]
+async fn list_product_links(
+    State(s): State<OrgState>,
+    OrgCaller(c): OrgCaller,
+    Path(id): Path<String>,
+    uri: Uri,
+) -> Result<Json<Page<ProjectProductLinkView>>> {
+    Ok(Json(
+        contexts::list_links(
+            &s.pool,
+            &c,
+            parse_id(&id, "projectId")?,
+            super::pagination(&uri)?,
+        )
+        .await?,
     ))
 }
 
