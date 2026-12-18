@@ -249,7 +249,7 @@ describe('the queue is tied to the session', () => {
 });
 
 /** Uploads+attaches one PDF on the demo door itself, as the default persona. */
-async function seedUploadedFile(title: string): Promise<string> {
+async function seedUploadedFile(title: string, contentType = 'application/pdf'): Promise<string> {
   const fetch = demoRuntime!.fetch;
   fetch.setActingUser(ALEX_ID);
   const bytes = new TextEncoder().encode('%PDF-1.7 seeded file\n');
@@ -260,7 +260,7 @@ async function seedUploadedFile(title: string): Promise<string> {
   const created = await fetch('/v1/workspace/uploads', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ filename: title, contentType: 'application/pdf', sizeBytes: bytes.byteLength, sha256 }),
+    body: JSON.stringify({ filename: title, contentType, sizeBytes: bytes.byteLength, sha256 }),
   });
   expect(created.status).toBe(201);
   const body = (await created.json()) as {
@@ -353,10 +353,11 @@ describe('Download', () => {
   });
 
   it('the open file view downloads a file no editor here opens', async () => {
-    const assetId = await seedUploadedFile('card.pdf');
+    // A PDF now opens in the preview; an archive is a type no viewer here opens.
+    const assetId = await seedUploadedFile('card-scans.zip', 'application/zip');
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
-    await userEvent.click(await screen.findByText('card.pdf'));
+    await userEvent.click(await screen.findByText('card-scans.zip'));
     expect(await screen.findByText('There is no preview for this type of file here. Download it to open it.')).toBeTruthy();
     await userEvent.click(screen.getAllByRole('button', { name: 'Download' })[0]!);
     await waitForRequest(
