@@ -145,8 +145,8 @@ impl Room {
     }
 
     /// The round in flight ended without putting answers on the channel (its task panicked):
-    /// applying no answers counts every member as unavailable, which keeps its access; the
-    /// waiters fire and the next round can start.
+    /// no member is closed; the waiters learn that the round did not finish, and the next
+    /// round can start.
     pub(crate) async fn on_round_lost(&mut self) {
         self.finish_round(false);
     }
