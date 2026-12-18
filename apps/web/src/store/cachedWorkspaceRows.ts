@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { AssetResponse, SpaceResponse } from '../api/clients/workspace';
 import { workspaceKeys } from '../api/queries/workspaceKeys';
-import { canViewAgent } from '../lib/permissions';
+import { canViewAgent, isAiExcludedByFolder, isInAgentKnowledgeScope } from '../lib/permissions';
 import type {
   AgentDefinition,
   AiExcludedFolder,
@@ -129,13 +129,6 @@ export function readCachedWorkspaceRows(queryClient: QueryClient, epoch: number)
   return { assets, spaces };
 }
 
-function matchesSegment(haystack: string, needle: string): boolean {
-  if (!haystack || !needle) return false;
-  if (haystack === needle) return true;
-  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack);
-}
-
 /**
  * Whether a cached server row may be retrieved for this person: the row was listed for them,
  * its Space (when the row names one) is listed too, and no AI-governance folder excludes it.
@@ -152,23 +145,9 @@ export function serverRetrievalCheck(
   if (asset.aiExcluded) {
     return { allowed: false, reason: 'confidential_excluded' };
   }
-  const folderLower = asset.folder.trim().toLowerCase();
-  const wikiLower = asset.wikiSpace?.trim().toLowerCase() ?? '';
-  const spaceLower = space?.name.trim().toLowerCase() ?? '';
-  const excluded = aiExcludedFolders.some((f) => {
-    if (!f.excluded) return false;
-    const fname = f.name.trim().toLowerCase();
-    const fdept = f.department.trim().toLowerCase();
-    if (fname && folderLower === fname) return true;
-    if (fdept && folderLower === fdept) return true;
-    if (wikiLower && fname && fname === wikiLower) return true;
-    if (spaceLower) {
-      if (fname && fname === spaceLower) return true;
-      if (fdept && matchesSegment(spaceLower, fdept)) return true;
-    }
-    return false;
-  });
-  if (excluded) return { allowed: false, reason: 'folder_excluded' };
+  if (isAiExcludedByFolder(asset, space?.name, aiExcludedFolders)) {
+    return { allowed: false, reason: 'folder_excluded' };
+  }
   return { allowed: true };
 }
 
@@ -197,21 +176,7 @@ export function canAgentRetrieveServerAsset(
             : 'No access to source file',
     };
   }
-  const inBoundSpaces = Boolean(asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId));
-  const inBoundProjects = Boolean(
-    asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
-  );
-  const inBoundAssets = agent.knowledgeAssetIds.includes(asset.id);
-  const hasExplicitBindings =
-    agent.knowledgeSpaceIds.length > 0 ||
-    agent.knowledgeProjectIds.length > 0 ||
-    agent.knowledgeAssetIds.length > 0;
-  const inPersonalDefault =
-    agent.visibility === 'personal' &&
-    !hasExplicitBindings &&
-    asset.ownerId === agent.ownerId &&
-    asset.driveSection === 'my-drive';
-  if (!inBoundSpaces && !inBoundProjects && !inBoundAssets && !inPersonalDefault) {
+  if (!isInAgentKnowledgeScope(agent, asset)) {
     return { allowed: false, reason: 'Outside agent knowledge scope' };
   }
   return { allowed: true };
