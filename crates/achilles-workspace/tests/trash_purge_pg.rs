@@ -37,7 +37,8 @@ use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
 use achilles_workspace::storage::{
-    PgUploadReservationReleaser, run_purge_trash_once, run_storage_reconcile_once,
+    PURGE_TRASH_PAGE_SQL, PgUploadReservationReleaser, run_purge_trash_once,
+    run_storage_reconcile_once,
 };
 use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
@@ -1348,6 +1349,86 @@ async fn empty_trash_does_not_starve_purgeable_assets_behind_held_ones() {
                 .unwrap();
         assert_eq!(still, Some(true));
     }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn purge_trash_page_query_keeps_its_index_under_a_generic_plan() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+
+    // A table shaped like a large org's: mostly live assets, a slice of Trash
+    // due and not yet due, so a scan would dwarf the index walk.
+    for (count, trashed, purge) in [
+        (20_000, "NULL", "NULL"),
+        (
+            2_000,
+            "now() - interval '40 days'",
+            "now() - interval '10 days'",
+        ),
+        (2_000, "now()", "now() + interval '30 days'"),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO workspace_assets \
+             (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+             SELECT gen_random_uuid(), '{org_id}'::uuid, 'doc', 'Plan', '{owner}'::uuid, \
+                    {trashed}, {purge} \
+             FROM generate_series(1, {count})"
+        )))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query("ANALYZE workspace_assets")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // The hourly job's own page query as a prepared statement, explained under a
+    // forced generic plan: the plan the planner settles on after repeated
+    // executions, where the cursor parameters are unknown. The keyset bound
+    // must stay an index condition there; wrapped in `IS NULL OR`, it degrades
+    // to a filter the index scan walks past on every page.
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PREPARE purge_page_probe(text, uuid, bigint) AS {PURGE_TRASH_PAGE_SQL}"
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("SET plan_cache_mode = force_generic_plan")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(
+        "EXPLAIN EXECUTE purge_page_probe('-infinity', \
+         '00000000-0000-0000-0000-000000000000', 100)",
+    ))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let plan = rows.join("\n");
+    assert!(
+        plan.contains("Index Scan using idx_workspace_assets_purge_at"),
+        "generic plan scans instead of using the purge index:\n{plan}"
+    );
+    let index_cond = plan
+        .lines()
+        .find(|line| line.contains("Index Cond:"))
+        .unwrap_or_default();
+    assert!(
+        index_cond.contains("ROW(purge_at, id) >"),
+        "the keyset bound is not an index condition under the generic plan:\n{plan}"
+    );
+    assert!(
+        !plan.contains("Seq Scan"),
+        "generic plan seq-scans:\n{plan}"
+    );
+    drop(conn);
 
     pool.close().await;
     db.finish().await;
