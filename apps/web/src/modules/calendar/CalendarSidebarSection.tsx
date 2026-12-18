@@ -13,7 +13,7 @@ import {
   addDays,
   formatHour,
   formatMonthYear,
-  formatShortDate,
+  formatDayHeader,
   formatWorkingDaysLabel,
   getTimezoneIana,
   getWeekDates,
@@ -30,6 +30,12 @@ const HEADING = 'px-2 pt-4 pb-1 text-xs font-medium text-muted-foreground flex i
 const ROW = 'h-8 flex items-center gap-2.5 rounded-md px-2 text-sm text-foreground hover:bg-sidebar-accent transition-colors duration-150 cursor-pointer';
 
 /** The Calendar's sidebar: the mini month, the calendars to show, and the company schedule. */
+/** "Fri 18": the heading above the list already names the month. */
+const formatHolidayDay = (iso: string) => {
+  const { weekdayShort, dayNumber } = formatDayHeader(iso);
+  return `${weekdayShort} ${dayNumber}`;
+};
+
 export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) => {
   const { currentUser, teams, setAdminTab, setActiveModule } = useAchilles();
   const { canAccess } = useAccess();
@@ -150,7 +156,7 @@ export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) =>
             <Checkbox
               checked={layers[layer.id]}
               onCheckedChange={() => toggleLayer(layer.id)}
-              className={`${toneClass(layer.tone)} border-[1.5px] border-[var(--ce-bar)] data-[checked]:border-[var(--ce-bar)] data-[checked]:bg-[var(--ce-bar)] text-white`}
+              className={`${toneClass(layer.tone)} border-[1.5px] border-[var(--ce-mark)] data-[checked]:border-[var(--ce-mark)] data-[checked]:bg-[var(--ce-mark)] text-[var(--ce-on-mark)]`}
             />
             <span className="truncate">{layer.label}</span>
           </label>
@@ -199,8 +205,10 @@ export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) =>
                     h.kind === 'public' ? 'red' : 'yellow'
                   )}`}
                 />
-                <span className="flex-1 truncate text-foreground">{h.name}</span>
-                <span className="shrink-0 tabular-nums text-xs text-muted-foreground">{formatShortDate(h.date)}</span>
+                <span className="flex-1 truncate text-foreground" title={h.name}>
+                  {h.name}
+                </span>
+                <span className="shrink-0 tabular-nums text-xs text-muted-foreground">{formatHolidayDay(h.date)}</span>
               </li>
             ))}
           </ul>
