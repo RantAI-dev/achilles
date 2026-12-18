@@ -1159,6 +1159,112 @@
         }
       }
     },
+    "/v1/base/sources/work/items": {
+      "get": {
+        "tags": [],
+        "summary": "Returns authorized live Work items or grouped counts for one Base query.",
+        "operationId": "list_work_items_source",
+        "parameters": [
+          {
+            "name": "focusKind",
+            "in": "query",
+            "description": "Optional product or project focus",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "focusId",
+            "in": "query",
+            "description": "Focus entity id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "Comma-separated allowed fields",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "groupBy",
+            "in": "query",
+            "description": "status, team, project, assignee, type, or priority",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "query",
+            "in": "query",
+            "description": "Search text",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized read-only projection",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BaseProjectionPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query, field, or grouping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Focus entity not found or unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/blobs": {
       "post": {
         "tags": [
@@ -15745,6 +15851,557 @@
         }
       }
     },
+    "/v1/work-calendar-markers": {
+      "get": {
+        "tags": [],
+        "summary": "Lists deadline and publication markers for authorized items in an inclusive date range.",
+        "operationId": "list_calendar_markers",
+        "parameters": [
+          {
+            "name": "fromOn",
+            "in": "query",
+            "description": "Inclusive start date YYYY-MM-DD",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "toOn",
+            "in": "query",
+            "description": "Inclusive end date YYYY-MM-DD",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "focusKind",
+            "in": "query",
+            "description": "Optional product or project focus",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "focusId",
+            "in": "query",
+            "description": "Focus entity id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Calendar markers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CalendarMarkerPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Focus entity not found or unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-captures": {
+      "post": {
+        "tags": [],
+        "operationId": "create_capture",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Command idempotency key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaptureInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Action already captured; existing target returned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResult"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Work item captured",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CaptureResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid capture payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Destination or assignment not permitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Source, project, or related object not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or conflicting destination state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-contexts/{kind}/{id}/documents": {
+      "get": {
+        "tags": [],
+        "summary": "Lists direct context documents and product feature specifications with live asset titles.",
+        "operationId": "list_documents",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "product, project, or feature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Context id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Context documents",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ContextDocumentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid context or query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Context not found or unreadable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Links a visible Workspace asset to a product, project, or feature context.",
+        "operationId": "link_document",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "product, project, or feature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Context id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional command key",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewContextDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Document already linked at this version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextDocumentResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Document linked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextDocumentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid link payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Context is read-only for this caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Context or asset not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale context version or archived context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-contexts/{kind}/{id}/documents/{linkId}": {
+      "delete": {
+        "tags": [],
+        "summary": "Removes a direct context document link without deleting or moving the asset.",
+        "operationId": "delete_document",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "product, project, or feature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Context id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linkId",
+            "in": "path",
+            "description": "Context document link id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Document link removed"
+          },
+          "400": {
+            "description": "Invalid path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Context is read-only for this caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Context, link, or asset not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Archived context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [],
+        "summary": "Pins or unpins a direct context document link for one context.",
+        "operationId": "patch_document",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "description": "product, project, or feature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Context id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linkId",
+            "in": "path",
+            "description": "Context document link id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchContextDocument"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Document link updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ContextDocumentResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Context is read-only for this caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Context, link, or asset not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Archived context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/work-items": {
       "get": {
         "tags": [
@@ -17332,6 +17989,258 @@
         }
       }
     },
+    "/v1/work-items/{itemId}/resource-links": {
+      "get": {
+        "tags": [],
+        "summary": "Lists authorized resource links on a work item; hidden origins become restricted markers.",
+        "operationId": "list_item_resource_links",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized resource links",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_ItemResourceLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Work item not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [],
+        "summary": "Attaches a reference link to an authorized work item with optimistic locking.",
+        "operationId": "attach_item_resource_link",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional command key",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachResourceLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Active link already existed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemResourceLinkResponse"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Link created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemResourceLinkResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid link payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot edit the item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item or source not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale item version or archived item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-items/{itemId}/resource-links/{linkId}": {
+      "delete": {
+        "tags": [],
+        "summary": "Soft-unlinks a reference after rechecking item edit access and source readability.",
+        "operationId": "unlink_item_resource_link",
+        "parameters": [
+          {
+            "name": "itemId",
+            "in": "path",
+            "description": "Work item id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "linkId",
+            "in": "path",
+            "description": "Resource link id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "expectedVersion",
+            "in": "query",
+            "description": "Expected work item version",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Reference link removed"
+          },
+          "400": {
+            "description": "Invalid parameter",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot edit the item",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Item, link, or source not found/readable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Origin link cannot be removed, or stale version",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/work-items/{itemId}/transition": {
       "post": {
         "tags": [
@@ -17747,6 +18656,102 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/WorkRequest"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/work-resource-links": {
+      "get": {
+        "tags": [],
+        "summary": "Reverse lookup from one authorized source resource to readable work items.",
+        "operationId": "reverse_resource_links",
+        "parameters": [
+          {
+            "name": "sourceModule",
+            "in": "query",
+            "description": "Source module",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resourceType",
+            "in": "query",
+            "description": "Source resource type",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resourceId",
+            "in": "query",
+            "description": "Source resource id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "partType",
+            "in": "query",
+            "description": "Optional source part type",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "partId",
+            "in": "query",
+            "description": "Optional source part id",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized backlinks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Page_BacklinkRow"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -21663,6 +22668,23 @@
         },
         "additionalProperties": false
       },
+      "AttachResourceLink": {
+        "type": "object",
+        "required": [
+          "expectedVersion",
+          "source"
+        ],
+        "properties": {
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ResourceRef"
+          }
+        },
+        "additionalProperties": false
+      },
       "AttachmentResponse": {
         "type": "object",
         "description": "Attachment metadata on a message.",
@@ -21705,6 +22727,69 @@
               "minimum": 0
             },
             "description": "One integer from 0 to 255 per waveform bar. Absent unless the sender set it."
+          }
+        }
+      },
+      "BacklinkRow": {
+        "type": "object",
+        "required": [
+          "linkId",
+          "itemId",
+          "itemKey",
+          "title",
+          "category",
+          "relation",
+          "hasOpenAccess",
+          "hasDetachAccess",
+          "createdAt"
+        ],
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "hasDetachAccess": {
+            "type": "boolean"
+          },
+          "hasOpenAccess": {
+            "type": "boolean"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "itemKey": {
+            "type": "string"
+          },
+          "linkId": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "BaseProjectionPage": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -21977,6 +23062,57 @@
           }
         }
       },
+      "CalendarMarker": {
+        "type": "object",
+        "required": [
+          "markerKind",
+          "itemId",
+          "itemKey",
+          "title",
+          "dateOn",
+          "hasOpenAccess"
+        ],
+        "properties": {
+          "dateOn": {
+            "type": "string"
+          },
+          "hasOpenAccess": {
+            "type": "boolean"
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "itemKey": {
+            "type": "string"
+          },
+          "markerKind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CalendarMarkerPage": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CalendarMarker"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "CalendarSettingsResponse": {
         "type": "object",
         "description": "Organization calendar settings.",
@@ -22186,6 +23322,146 @@
           "active",
           "ended"
         ]
+      },
+      "CaptureDraft": {
+        "type": "object",
+        "required": [
+          "title",
+          "typeKey"
+        ],
+        "properties": {
+          "acceptance": {
+            "type": "string"
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "dueOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "featureIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fieldValues": {
+            "type": "object"
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priority": {
+            "type": "string"
+          },
+          "productIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publishOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startOn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "teamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "typeKey": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CaptureInput": {
+        "type": "object",
+        "required": [
+          "captureId",
+          "source",
+          "targetKind",
+          "draft"
+        ],
+        "properties": {
+          "captureId": {
+            "type": "string"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/CaptureDraft"
+          },
+          "source": {
+            "$ref": "#/components/schemas/ResourceRef"
+          },
+          "targetKind": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "CaptureResult": {
+        "type": "object",
+        "required": [
+          "targetKind",
+          "targetId",
+          "key",
+          "title",
+          "version"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetKind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "CardAction": {
         "type": "object",
@@ -22415,6 +23691,135 @@
           }
         },
         "additionalProperties": false
+      },
+      "ContextDocumentRecord": {
+        "type": "object",
+        "required": [
+          "id",
+          "contextKind",
+          "contextId",
+          "assetId",
+          "pinned",
+          "source",
+          "viaFeature",
+          "isDirect",
+          "createdAt"
+        ],
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "contextId": {
+            "type": "string"
+          },
+          "contextKind": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "featureId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "isDirect": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "revisionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "viaFeature": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ContextDocumentResponse": {
+        "type": "object",
+        "required": [
+          "id",
+          "contextKind",
+          "contextId",
+          "assetId",
+          "pinned",
+          "source",
+          "viaFeature",
+          "isDirect",
+          "title",
+          "canPin",
+          "canUnlink",
+          "createdAt"
+        ],
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "canPin": {
+            "type": "boolean"
+          },
+          "canUnlink": {
+            "type": "boolean"
+          },
+          "contextId": {
+            "type": "string"
+          },
+          "contextKind": {
+            "type": "string"
+          },
+          "contextVersion": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "featureId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "isDirect": {
+            "type": "boolean"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "revisionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "viaFeature": {
+            "type": "boolean"
+          }
+        }
       },
       "ContributorRow": {
         "type": "object",
@@ -24874,6 +26279,74 @@
         },
         "additionalProperties": false
       },
+      "ItemResourceLinkResponse": {
+        "type": "object",
+        "required": [
+          "itemId",
+          "relation",
+          "restricted",
+          "hasOpenAccess",
+          "hasDetachAccess",
+          "capabilities",
+          "itemVersion",
+          "createdAt"
+        ],
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/ResourceLinkCapabilities"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "hasDetachAccess": {
+            "type": "boolean"
+          },
+          "hasOpenAccess": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemId": {
+            "type": "string"
+          },
+          "itemVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "linkId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "relation": {
+            "type": "string"
+          },
+          "restricted": {
+            "type": "boolean"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResourceRef"
+              }
+            ]
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "JoinMeetingRequest": {
         "type": "object",
         "description": "Request body for `POST /v1/meetings/{id}/join`.",
@@ -26192,6 +27665,29 @@
           },
           "text": {
             "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NewContextDocument": {
+        "type": "object",
+        "required": [
+          "assetId",
+          "expectedVersion"
+        ],
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "revisionId": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
@@ -27649,6 +29145,157 @@
           "guest"
         ]
       },
+      "Page_BacklinkRow": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "linkId",
+                "itemId",
+                "itemKey",
+                "title",
+                "category",
+                "relation",
+                "hasOpenAccess",
+                "hasDetachAccess",
+                "createdAt"
+              ],
+              "properties": {
+                "category": {
+                  "type": "string"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "hasDetachAccess": {
+                  "type": "boolean"
+                },
+                "hasOpenAccess": {
+                  "type": "boolean"
+                },
+                "itemId": {
+                  "type": "string"
+                },
+                "itemKey": {
+                  "type": "string"
+                },
+                "linkId": {
+                  "type": "string"
+                },
+                "relation": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Page_ContextDocumentResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "contextKind",
+                "contextId",
+                "assetId",
+                "pinned",
+                "source",
+                "viaFeature",
+                "isDirect",
+                "title",
+                "canPin",
+                "canUnlink",
+                "createdAt"
+              ],
+              "properties": {
+                "assetId": {
+                  "type": "string"
+                },
+                "canPin": {
+                  "type": "boolean"
+                },
+                "canUnlink": {
+                  "type": "boolean"
+                },
+                "contextId": {
+                  "type": "string"
+                },
+                "contextKind": {
+                  "type": "string"
+                },
+                "contextVersion": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "int64"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "featureId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "isDirect": {
+                  "type": "boolean"
+                },
+                "pinned": {
+                  "type": "boolean"
+                },
+                "revisionId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "viaFeature": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "Page_ContributorRow": {
         "type": "object",
         "required": [
@@ -28054,6 +29701,91 @@
                 "version": {
                   "type": "integer",
                   "format": "int64"
+                }
+              }
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Page_ItemResourceLinkResponse": {
+        "type": "object",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "itemId",
+                "relation",
+                "restricted",
+                "hasOpenAccess",
+                "hasDetachAccess",
+                "capabilities",
+                "itemVersion",
+                "createdAt"
+              ],
+              "properties": {
+                "capabilities": {
+                  "$ref": "#/components/schemas/ResourceLinkCapabilities"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "hasDetachAccess": {
+                  "type": "boolean"
+                },
+                "hasOpenAccess": {
+                  "type": "boolean"
+                },
+                "id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "itemId": {
+                  "type": "string"
+                },
+                "itemVersion": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "linkId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "relation": {
+                  "type": "string"
+                },
+                "restricted": {
+                  "type": "boolean"
+                },
+                "source": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ResourceRef"
+                    }
+                  ]
+                },
+                "title": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               }
             }
@@ -30194,6 +31926,18 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "PatchContextDocument": {
+        "type": "object",
+        "required": [
+          "pinned"
+        ],
+        "properties": {
+          "pinned": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -32346,6 +34090,60 @@
               "string",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResourceLinkCapabilities": {
+        "type": "object",
+        "required": [
+          "hasOpenAccess",
+          "hasDetachAccess"
+        ],
+        "properties": {
+          "hasDetachAccess": {
+            "type": "boolean"
+          },
+          "hasOpenAccess": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ResourceRef": {
+        "type": "object",
+        "description": "A fixed-enum, directed reference to a resource owned by another module (C06 ResourceRef).",
+        "required": [
+          "sourceModule",
+          "resourceType",
+          "resourceId"
+        ],
+        "properties": {
+          "partId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "partType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resourceId": {
+            "type": "string"
+          },
+          "resourceType": {
+            "type": "string"
+          },
+          "revisionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceModule": {
+            "type": "string"
           }
         },
         "additionalProperties": false

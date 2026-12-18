@@ -319,6 +319,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/base/sources/work/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns authorized live Work items or grouped counts for one Base query. */
+        get: operations["list_work_items_source"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/blobs": {
         parameters: {
             query?: never;
@@ -2930,6 +2947,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/work-calendar-markers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists deadline and publication markers for authorized items in an inclusive date range. */
+        get: operations["list_calendar_markers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-captures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_capture"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-contexts/{kind}/{id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists direct context documents and product feature specifications with live asset titles. */
+        get: operations["list_documents"];
+        put?: never;
+        /** Links a visible Workspace asset to a product, project, or feature context. */
+        post: operations["link_document"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-contexts/{kind}/{id}/documents/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Removes a direct context document link without deleting or moving the asset. */
+        delete: operations["delete_document"];
+        options?: never;
+        head?: never;
+        /** Pins or unpins a direct context document link for one context. */
+        patch: operations["patch_document"];
+        trace?: never;
+    };
     "/v1/work-items": {
         parameters: {
             query?: never;
@@ -3121,6 +3207,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/work-items/{itemId}/resource-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists authorized resource links on a work item; hidden origins become restricted markers. */
+        get: operations["list_item_resource_links"];
+        put?: never;
+        /** Attaches a reference link to an authorized work item with optimistic locking. */
+        post: operations["attach_item_resource_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/resource-links/{linkId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Soft-unlinks a reference after rechecking item edit access and source readability. */
+        delete: operations["unlink_item_resource_link"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/work-items/{itemId}/transition": {
         parameters: {
             query?: never;
@@ -3213,6 +3334,23 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["decide_work_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-resource-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reverse lookup from one authorized source resource to readable work items. */
+        get: operations["reverse_resource_links"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3878,6 +4016,11 @@ export interface components {
              */
             thumbnailBlobId?: string | null;
         };
+        AttachResourceLink: {
+            /** Format: int64 */
+            expectedVersion: number;
+            source: components["schemas"]["ResourceRef"];
+        };
         /** @description Attachment metadata on a message. */
         AttachmentResponse: {
             blobId: string;
@@ -3892,6 +4035,21 @@ export interface components {
             sizeBytes: number;
             /** @description One integer from 0 to 255 per waveform bar. Absent unless the sender set it. */
             waveform?: number[] | null;
+        };
+        BacklinkRow: {
+            category: string;
+            createdAt: string;
+            hasDetachAccess: boolean;
+            hasOpenAccess: boolean;
+            itemId: string;
+            itemKey: string;
+            linkId: string;
+            relation: string;
+            title: string;
+        };
+        BaseProjectionPage: {
+            data: Record<string, never>[];
+            nextCursor?: string | null;
         };
         /** @description Wire representation of a blob record. */
         BlobResource: {
@@ -3968,6 +4126,18 @@ export interface components {
             recipients: components["schemas"]["BuzzRecipientResponse"][];
             senderId: string;
         };
+        CalendarMarker: {
+            dateOn: string;
+            hasOpenAccess: boolean;
+            itemId: string;
+            itemKey: string;
+            markerKind: string;
+            title: string;
+        };
+        CalendarMarkerPage: {
+            data: components["schemas"]["CalendarMarker"][];
+            nextCursor?: string | null;
+        };
         /** @description Organization calendar settings. */
         CalendarSettingsResponse: {
             defaultTimeZone: string;
@@ -4028,6 +4198,38 @@ export interface components {
          * @enum {string}
          */
         CallStateSchema: "ringing" | "active" | "ended";
+        CaptureDraft: {
+            acceptance?: string;
+            assigneeId?: string | null;
+            description?: string;
+            dueOn?: string | null;
+            featureIds?: string[];
+            fieldValues?: Record<string, never>;
+            labels?: string[];
+            parentId?: string | null;
+            priority?: string;
+            productIds?: string[];
+            projectId?: string | null;
+            publishOn?: string | null;
+            startOn?: string | null;
+            teamId?: string | null;
+            title: string;
+            typeKey: string;
+        };
+        CaptureInput: {
+            captureId: string;
+            draft: components["schemas"]["CaptureDraft"];
+            source: components["schemas"]["ResourceRef"];
+            targetKind: string;
+        };
+        CaptureResult: {
+            key: string;
+            targetId: string;
+            targetKind: string;
+            title: string;
+            /** Format: int64 */
+            version: number;
+        };
         /** @description One action button on a card. */
         CardAction: {
             /** @description `null` means anyone may try. A list is a UI hint; the card's handler decides. */
@@ -4090,6 +4292,37 @@ export interface components {
             /** Format: int64 */
             expectedVersion: number;
             reviewToken: string;
+        };
+        ContextDocumentRecord: {
+            assetId: string;
+            contextId: string;
+            contextKind: string;
+            createdAt: string;
+            featureId?: string | null;
+            id: string;
+            isDirect: boolean;
+            pinned: boolean;
+            revisionId?: string | null;
+            source: string;
+            viaFeature: boolean;
+        };
+        ContextDocumentResponse: {
+            assetId: string;
+            canPin: boolean;
+            canUnlink: boolean;
+            contextId: string;
+            contextKind: string;
+            /** Format: int64 */
+            contextVersion?: number | null;
+            createdAt: string;
+            featureId?: string | null;
+            id: string;
+            isDirect: boolean;
+            pinned: boolean;
+            revisionId?: string | null;
+            source: string;
+            title: string;
+            viaFeature: boolean;
         };
         /** @description One active direct contributor on a project or product. */
         ContributorRow: {
@@ -4725,6 +4958,21 @@ export interface components {
             email: string;
             role: components["schemas"]["InviteRole"];
         };
+        ItemResourceLinkResponse: {
+            capabilities: components["schemas"]["ResourceLinkCapabilities"];
+            createdAt: string;
+            hasDetachAccess: boolean;
+            hasOpenAccess: boolean;
+            id?: string | null;
+            itemId: string;
+            /** Format: int64 */
+            itemVersion: number;
+            linkId?: string | null;
+            relation: string;
+            restricted: boolean;
+            source?: null | components["schemas"]["ResourceRef"];
+            title?: string | null;
+        };
         /** @description Request body for `POST /v1/meetings/{id}/join`. */
         JoinMeetingRequest: Record<string, never>;
         /** @description Response returned by `POST /v1/meetings/{id}/join`. */
@@ -5075,6 +5323,12 @@ export interface components {
             expectedVersion: number;
             text: string;
         };
+        NewContextDocument: {
+            assetId: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            revisionId?: string | null;
+        };
         NewFeature: {
             areaId?: string | null;
             dependencyIds?: string[];
@@ -5411,6 +5665,41 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member" | "guest";
+        Page_BacklinkRow: {
+            data: {
+                category: string;
+                createdAt: string;
+                hasDetachAccess: boolean;
+                hasOpenAccess: boolean;
+                itemId: string;
+                itemKey: string;
+                linkId: string;
+                relation: string;
+                title: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ContextDocumentResponse: {
+            data: {
+                assetId: string;
+                canPin: boolean;
+                canUnlink: boolean;
+                contextId: string;
+                contextKind: string;
+                /** Format: int64 */
+                contextVersion?: number | null;
+                createdAt: string;
+                featureId?: string | null;
+                id: string;
+                isDirect: boolean;
+                pinned: boolean;
+                revisionId?: string | null;
+                source: string;
+                title: string;
+                viaFeature: boolean;
+            }[];
+            nextCursor?: string | null;
+        };
         Page_ContributorRow: {
             data: {
                 canManageParticipation: boolean;
@@ -5503,6 +5792,24 @@ export interface components {
                 updatedAt: string;
                 /** Format: int64 */
                 version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ItemResourceLinkResponse: {
+            data: {
+                capabilities: components["schemas"]["ResourceLinkCapabilities"];
+                createdAt: string;
+                hasDetachAccess: boolean;
+                hasOpenAccess: boolean;
+                id?: string | null;
+                itemId: string;
+                /** Format: int64 */
+                itemVersion: number;
+                linkId?: string | null;
+                relation: string;
+                restricted: boolean;
+                source?: null | components["schemas"]["ResourceRef"];
+                title?: string | null;
             }[];
             nextCursor?: string | null;
         };
@@ -5998,6 +6305,9 @@ export interface components {
             expectedVersion: number;
             isDone?: boolean | null;
             text?: string | null;
+        };
+        PatchContextDocument: {
+            pinned: boolean;
         };
         /**
          * @description Request body to update a department. An absent key leaves the field unchanged; `null` makes the
@@ -6553,6 +6863,19 @@ export interface components {
             /** Format: int64 */
             expectedVersion: number;
             note?: string | null;
+        };
+        ResourceLinkCapabilities: {
+            hasDetachAccess: boolean;
+            hasOpenAccess: boolean;
+        };
+        /** @description A fixed-enum, directed reference to a resource owned by another module (C06 ResourceRef). */
+        ResourceRef: {
+            partId?: string | null;
+            partType?: string | null;
+            resourceId: string;
+            resourceType: string;
+            revisionId?: string | null;
+            sourceModule: string;
         };
         ResubmitRequest: {
             answers?: unknown;
@@ -8350,6 +8673,59 @@ export interface operations {
             };
             /** @description Too many failed confirmations from one address */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_work_items_source: {
+        parameters: {
+            query?: {
+                /** @description Optional product or project focus */
+                focusKind?: string;
+                /** @description Focus entity id */
+                focusId?: string;
+                /** @description Comma-separated allowed fields */
+                fields?: string;
+                /** @description status, team, project, assignee, type, or priority */
+                groupBy?: string;
+                /** @description Search text */
+                query?: string;
+                /** @description Page size */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized read-only projection */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BaseProjectionPage"];
+                };
+            };
+            /** @description Invalid query, field, or grouping */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Focus entity not found or unreadable */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19076,6 +19452,382 @@ export interface operations {
             };
         };
     };
+    list_calendar_markers: {
+        parameters: {
+            query: {
+                /** @description Inclusive start date YYYY-MM-DD */
+                fromOn: string;
+                /** @description Inclusive end date YYYY-MM-DD */
+                toOn: string;
+                /** @description Optional product or project focus */
+                focusKind?: string;
+                /** @description Focus entity id */
+                focusId?: string;
+                /** @description Page size */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Calendar markers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarMarkerPage"];
+                };
+            };
+            /** @description Invalid query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Focus entity not found or unreadable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_capture: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Command idempotency key */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureInput"];
+            };
+        };
+        responses: {
+            /** @description Action already captured; existing target returned */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureResult"];
+                };
+            };
+            /** @description Work item captured */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureResult"];
+                };
+            };
+            /** @description Invalid capture payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Destination or assignment not permitted */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Source, project, or related object not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale or conflicting destination state */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_documents: {
+        parameters: {
+            query?: {
+                /** @description Page size */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description product, project, or feature */
+                kind: string;
+                /** @description Context id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Context documents */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ContextDocumentResponse"];
+                };
+            };
+            /** @description Invalid context or query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context not found or unreadable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    link_document: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description product, project, or feature */
+                kind: string;
+                /** @description Context id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewContextDocument"];
+            };
+        };
+        responses: {
+            /** @description Document already linked at this version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextDocumentResponse"];
+                };
+            };
+            /** @description Document linked */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextDocumentResponse"];
+                };
+            };
+            /** @description Invalid link payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context is read-only for this caller */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context or asset not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale context version or archived context */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_document: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description product, project, or feature */
+                kind: string;
+                /** @description Context id */
+                id: string;
+                /** @description Context document link id */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Document link removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid path */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context is read-only for this caller */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context, link, or asset not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Archived context */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_document: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description product, project, or feature */
+                kind: string;
+                /** @description Context id */
+                id: string;
+                /** @description Context document link id */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchContextDocument"];
+            };
+        };
+        responses: {
+            /** @description Document link updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextDocumentResponse"];
+                };
+            };
+            /** @description Invalid payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context is read-only for this caller */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Context, link, or asset not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Archived context */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_work_items: {
         parameters: {
             query?: {
@@ -20145,6 +20897,189 @@ export interface operations {
             };
         };
     };
+    list_item_resource_links: {
+        parameters: {
+            query?: {
+                /** @description Page size */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized resource links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ItemResourceLinkResponse"];
+                };
+            };
+            /** @description Invalid query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    attach_item_resource_link: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachResourceLink"];
+            };
+        };
+        responses: {
+            /** @description Active link already existed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResourceLinkResponse"];
+                };
+            };
+            /** @description Link created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemResourceLinkResponse"];
+                };
+            };
+            /** @description Invalid link payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit the item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item or source not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale item version or archived item */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    unlink_item_resource_link: {
+        parameters: {
+            query: {
+                /** @description Expected work item version */
+                expectedVersion: number;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+                /** @description Resource link id */
+                linkId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reference link removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit the item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item, link, or source not found/readable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Origin link cannot be removed, or stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     transition_work_item: {
         parameters: {
             query?: never;
@@ -20411,6 +21346,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    reverse_resource_links: {
+        parameters: {
+            query: {
+                /** @description Source module */
+                sourceModule: string;
+                /** @description Source resource type */
+                resourceType: string;
+                /** @description Source resource id */
+                resourceId: string;
+                /** @description Optional source part type */
+                partType?: string;
+                /** @description Optional source part id */
+                partId?: string;
+                /** @description Page size */
+                limit?: number;
+                /** @description Opaque cursor */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized backlinks */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_BacklinkRow"];
+                };
+            };
+            /** @description Invalid query */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
         };
