@@ -22,6 +22,15 @@ use crate::recordings_support::{
     create_recording_in_status, insert_ready_blob, recording_status_and_reason, setup_live_meeting,
 };
 
+/// Waits for a hash worker to finish. A worker that never returns fails the test instead of
+/// hanging the run, with the same 10 s limit as the gated waits above.
+async fn finish_hash_worker(worker: tokio::task::JoinHandle<HashOutcome>) -> HashOutcome {
+    tokio::time::timeout(Duration::from_secs(10), worker)
+        .await
+        .expect("timed out waiting for the hash worker to finish")
+        .unwrap()
+}
+
 async fn run_two_workers_one_file_at_a_time_race(pool: &PgPool) {
     let fix = setup_live_meeting(pool, false).await;
     let r1 = create_recording_in_status(
@@ -105,7 +114,7 @@ async fn run_two_workers_one_file_at_a_time_race(pool: &PgPool) {
     );
 
     gate.release.notify_one();
-    assert_eq!(w1.await.unwrap(), HashOutcome::Ready);
+    assert_eq!(finish_hash_worker(w1).await, HashOutcome::Ready);
 
     // Now worker 2 claims and processes r2.
     assert_eq!(hash_once(&deps2).await.unwrap(), HashOutcome::Ready);
@@ -245,7 +254,10 @@ async fn run_lease_lost_race(
         async move { hash_once(&deps2).await.unwrap() },
     ));
     if finish_second_worker_first {
-        assert_eq!(w2.take().unwrap().await.unwrap(), HashOutcome::Ready);
+        assert_eq!(
+            finish_hash_worker(w2.take().unwrap()).await,
+            HashOutcome::Ready
+        );
     } else {
         tokio::time::timeout(Duration::from_secs(10), gate2.entered.notified())
             .await
@@ -255,7 +267,7 @@ async fn run_lease_lost_race(
     // Worker 1 wakes up late after losing its lease: must change nothing and delete nothing.
     let inserts_before = store.insert_calls().len();
     gate1.release.notify_one();
-    assert_eq!(w1.await.unwrap(), HashOutcome::LeaseLost);
+    assert_eq!(finish_hash_worker(w1).await, HashOutcome::LeaseLost);
     assert_eq!(store.insert_calls().len(), inserts_before);
     assert!(store.delete_calls().is_empty());
 
@@ -278,7 +290,10 @@ async fn run_lease_lost_race(
             RecordingStatus::Processing
         );
         gate2.release.notify_one();
-        assert_eq!(w2.take().unwrap().await.unwrap(), HashOutcome::Ready);
+        assert_eq!(
+            finish_hash_worker(w2.take().unwrap()).await,
+            HashOutcome::Ready
+        );
     }
 
     sqlx::query("DELETE FROM organizations WHERE id = $1")
@@ -386,7 +401,7 @@ async fn run_shutdown_during_read_race(pool: &PgPool, lose_lease_first: bool) {
         assert_eq!(attempts, 2);
 
         gate2.release.notify_one();
-        assert_eq!(w2.await.unwrap(), HashOutcome::Ready);
+        assert_eq!(finish_hash_worker(w2).await, HashOutcome::Ready);
     } else {
         tx_shut.send(true).unwrap();
         tokio::time::timeout(Duration::from_secs(2), worker)
@@ -595,7 +610,7 @@ async fn run_lease_expired_b_gives_back_then_a_returns(pool: &PgPool, action: La
     // Now A returns (or shuts down) while `processing_attempts` is back to 1 and lease is NULL.
     if let Some(handle_a) = w_a {
         gate_a.release.notify_one();
-        assert_eq!(handle_a.await.unwrap(), HashOutcome::LeaseLost);
+        assert_eq!(finish_hash_worker(handle_a).await, HashOutcome::LeaseLost);
     } else if let Some(handle_a) = shut_worker_a {
         tx_shut_a.send(true).unwrap();
         tokio::time::timeout(Duration::from_secs(2), handle_a)
