@@ -72,29 +72,41 @@ export const RoomDock: React.FC<RoomDockProps> = ({ open, contentKey, focusField
     let done = false;
     let tries = 0;
     let raf = 0;
+    let observer: MutationObserver | null = null;
+    const stop = () => {
+      done = true;
+      cancelAnimationFrame(raf);
+      observer?.disconnect();
+    };
+    // Focus may still be taken only while it rests on the column frame (or nowhere). The first time it
+    // lands anywhere else, the user has chosen a place, so this stops for good.
     const toField = () => {
+      if (done) return;
       const field = frame.querySelector<HTMLTextAreaElement>('textarea:not([disabled])');
       const active = document.activeElement;
-      if (!field || active === field || (active !== frame && frame.contains(active))) return;
+      if (active !== frame && active !== document.body && active !== null) return stop();
+      if (!field) return;
       field.focus({ preventScroll: true });
-      done = true;
+      stop();
     };
+    const onFocusIn = (e: FocusEvent) => {
+      if (e.target !== frame) stop();
+    };
+    document.addEventListener('focusin', onFocusIn);
     toField();
     const settle = () => {
       toField();
-      if (++tries < 20) raf = requestAnimationFrame(settle);
+      if (!done && ++tries < 20) raf = requestAnimationFrame(settle);
     };
-    raf = requestAnimationFrame(settle);
-    const observer = new MutationObserver(() => {
-      if (done) return;
-      toField();
-      if (done) observer.disconnect();
-    });
-    observer.observe(frame, { childList: true, subtree: true });
-    const giveUp = window.setTimeout(() => observer.disconnect(), 10_000);
+    if (!done) raf = requestAnimationFrame(settle);
+    if (!done) {
+      observer = new MutationObserver(toField);
+      observer.observe(frame, { childList: true, subtree: true });
+    }
+    const giveUp = window.setTimeout(stop, 10_000);
     return () => {
-      cancelAnimationFrame(raf);
-      observer.disconnect();
+      document.removeEventListener('focusin', onFocusIn);
+      stop();
       window.clearTimeout(giveUp);
     };
   }, [open, contentKey, focusField]);
