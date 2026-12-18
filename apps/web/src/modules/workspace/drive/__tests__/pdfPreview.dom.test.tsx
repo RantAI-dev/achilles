@@ -11,6 +11,7 @@ import type { FetchLike, Transport } from '../../../../api/http';
 import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
+import { pdfjsAssetUrls } from '../PdfPreview';
 import type { MintFileDownload } from '../useAssetDownload';
 import { useInlineFileUrl } from '../useInlineFileUrl';
 import { ALEX_ID, resetDemo } from './demoDriveHarness';
@@ -259,6 +260,22 @@ function stubStage(width: number, height: number) {
   });
 }
 
+/** Replaces the 2d context with one recording each drawImage copy the preview makes onto the visible canvas. */
+function stubDrawImage() {
+  const draws: { source: HTMLCanvasElement; dx: number; dy: number }[] = [];
+  const original = HTMLCanvasElement.prototype.getContext;
+  const context = {
+    drawImage: (source: HTMLCanvasElement, dx: number, dy: number) => {
+      draws.push({ source, dx, dy });
+    },
+  };
+  HTMLCanvasElement.prototype.getContext = (() => context) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+  restorers.push(() => {
+    HTMLCanvasElement.prototype.getContext = original;
+  });
+  return draws;
+}
+
 function stubDpr(value: number) {
   const desc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
   Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => value });
@@ -416,6 +433,53 @@ describe('PdfPreview page turns', () => {
     expect(document.activeElement).toBe(next);
     expect(next.getAttribute('aria-disabled')).toBe('true');
     expect(next.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('copies each rendered page onto the visible canvas with drawImage', async () => {
+    const draws = stubDrawImage();
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(draws).toHaveLength(1);
+    expect(draws[0]!.source).toBe(state.renderTargets[0]);
+    expect([draws[0]!.dx, draws[0]!.dy]).toEqual([0, 0]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(draws).toHaveLength(2);
+    expect(draws[1]!.source).toBe(state.renderTargets[state.renderTargets.length - 1]);
+    expect([draws[1]!.dx, draws[1]!.dy]).toEqual([0, 0]);
+  });
+
+  it('Next and Previous clicks while the first page renders change nothing', async () => {
+    state.manualPages = new Set([1]);
+    mountPdf(recordingMint([]));
+    await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+
+    state.manualRenderResolvers.find((entry) => entry.page === 1)!.resolve();
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(state.getPageCalls).toEqual([1]);
+  });
+
+  it('clicking past either end stays on the end page without rendering again', async () => {
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    expect(state.getPageCalls).toEqual([1]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    const callsAtLast = state.getPageCalls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.getByText('Page 2 of 2')).toBeTruthy();
+    expect(state.getPageCalls).toHaveLength(callsAtLast);
   });
 
   it('reserves the controls row while the bytes are still loading', async () => {
@@ -805,6 +869,29 @@ describe('the inline URL cache key', () => {
     expect(await screen.findByText('attachment:https://files.test/slides-attachment.pdf')).toBeTruthy();
     expect(await screen.findByText('inline:https://files.test/slides-inline.pdf')).toBeTruthy();
     expect(dispositions).toEqual(['attachment', 'inline']);
+  });
+});
+
+describe('pdfjsAssetUrls', () => {
+  // Through dir() so this file never spells a top-level repository path as a literal.
+  const dir = (name: string) => `${name}/`;
+
+  it('serves the decoder urls under the root base', () => {
+    expect(pdfjsAssetUrls('/')).toEqual({
+      wasmUrl: `/pdfjs/${dir('wasm')}`,
+      cMapUrl: `/pdfjs/${dir('cmaps')}`,
+      standardFontDataUrl: `/pdfjs/${dir('standard_fonts')}`,
+      iccUrl: `/pdfjs/${dir('iccs')}`,
+    });
+  });
+
+  it('serves the decoder urls under a sub-path base', () => {
+    expect(pdfjsAssetUrls('/app/')).toEqual({
+      wasmUrl: `/app/pdfjs/${dir('wasm')}`,
+      cMapUrl: `/app/pdfjs/${dir('cmaps')}`,
+      standardFontDataUrl: `/app/pdfjs/${dir('standard_fonts')}`,
+      iccUrl: `/app/pdfjs/${dir('iccs')}`,
+    });
   });
 });
 

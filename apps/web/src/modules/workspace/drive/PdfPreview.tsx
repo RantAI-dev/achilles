@@ -22,6 +22,17 @@ type PdfPhase = 'loading' | 'ready' | 'failed';
 /** Canvas pixel ceiling for one page: 16M px (~64 MiB of RGBA) bounds memory on tall pages. */
 const PDF_MAX_CANVAS_PIXELS = 16_000_000;
 
+/** The same-origin decoder URLs under a vite base (`/` or `/app/`): pdf.js fetches `<base>pdfjs/…`. */
+export function pdfjsAssetUrls(base: string) {
+  const assetBase = `${base || '/'}pdfjs/`;
+  return {
+    wasmUrl: `${assetBase}wasm/`,
+    cMapUrl: `${assetBase}cmaps/`,
+    standardFontDataUrl: `${assetBase}standard_fonts/`,
+    iccUrl: `${assetBase}iccs/`,
+  };
+}
+
 /** The same height the image and video stages reserve, so the page does not shift as a PDF loads. */
 const PDF_STAGE =
   'flex h-[min(60vh,32rem)] min-h-56 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30';
@@ -136,19 +147,15 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         // `<name>_nowasm_fallback.js` under wasmUrl, which is same-origin and not emitted,
         // so it 404s in the worker instead of loading code from elsewhere; useWasm:false
         // would go straight to that JS fallback.
-        const assetBase = `${import.meta.env.BASE_URL || '/'}pdfjs/`;
         const params = {
           data: new Uint8Array(bytes),
           isEvalSupported: false,
           enableXfa: false,
           maxImageSize: PDF_MAX_CANVAS_PIXELS,
           canvasMaxAreaInBytes: 64 * 1024 * 1024,
-          wasmUrl: `${assetBase}wasm/`,
           useWasm: true,
-          cMapUrl: `${assetBase}cmaps/`,
           cMapPacked: true,
-          standardFontDataUrl: `${assetBase}standard_fonts/`,
-          iccUrl: `${assetBase}iccs/`,
+          ...pdfjsAssetUrls(import.meta.env.BASE_URL || '/'),
         };
         const loadingTask = pdfjs.getDocument(params);
         loadingTaskRef.current = loadingTask;
