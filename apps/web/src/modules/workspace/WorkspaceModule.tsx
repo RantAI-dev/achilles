@@ -37,7 +37,9 @@ import {
   type DriveTypeFilter,
   type LinkAssetTarget,
 } from './drive/driveTypes';
+import { DriveUploadsFeedback } from './drive/DriveUploadsPanel';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
+import { useDriveUploads } from './uploads/useDriveUploads';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useEditorAsset } from './drive/useEditorAsset';
 import { useAssetProjectLinks } from './drive/projectLinks';
@@ -131,6 +133,12 @@ export const WorkspaceModule: React.FC = () => {
     : activeSpace
       ? activeSpace.access.canCreateAssets
       : !selectedSpaceId;
+
+  // Upload follows creating, except a guest into My Drive (the server answers 403 there);
+  // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
+  const canUpload =
+    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
+  const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
   const q = debouncedQ === '' ? undefined : debouncedQ;
@@ -279,6 +287,11 @@ export const WorkspaceModule: React.FC = () => {
     void createFile(type, { fromWorkspace: true });
   };
 
+  // Uploads land in the selected Space, else My Drive: the same place New creates from here.
+  const handleUploadFiles = (files: FileList) => {
+    driveUploads.enqueue(Array.from(files), selectedSpaceId);
+  };
+
   const clearFilters = () => {
     setSearchQuery('');
     setTypeFilter('all');
@@ -423,6 +436,8 @@ export const WorkspaceModule: React.FC = () => {
           canEditActiveSpace={canEditActiveSpace}
           onCreateAsset={handleCreateAsset}
           onOpenBaseTemplate={openBaseTemplateModal}
+          canUpload={canUpload}
+          onUploadFiles={handleUploadFiles}
           showSort={!isRecent}
           inSpace={Boolean(selectedSpaceId)}
           sortKey={sort.key}
@@ -432,6 +447,7 @@ export const WorkspaceModule: React.FC = () => {
 
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
+        <DriveUploadsFeedback driveUploads={driveUploads} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">
             <p className="text-sm text-muted-foreground">This Space is not available</p>

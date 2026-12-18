@@ -35,6 +35,9 @@ interface DriveToolbarProps {
   canEditActiveSpace: boolean;
   onCreateAsset: (type: WorkspaceAssetType) => void;
   onOpenBaseTemplate: () => void;
+  /** Whether the New menu offers Upload here (creating allowed, never a guest into My Drive). */
+  canUpload: boolean;
+  onUploadFiles: (files: FileList) => void;
   /** Whether the Sort by select shows. Recent is always newest first, so it never does. */
   showSort: boolean;
   /** Inside a Space every row shares it, so sorting by Space is left out. */
@@ -54,6 +57,8 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
   canEditActiveSpace,
   onCreateAsset,
   onOpenBaseTemplate,
+  canUpload,
+  onUploadFiles,
   showSort,
   inSpace,
   sortKey,
@@ -96,6 +101,12 @@ export const DriveToolbar: React.FC<DriveToolbarProps> = ({
       ]}
     />
 
-    <DriveNewMenu canEdit={canEditActiveSpace} onCreateAsset={onCreateAsset} onOpenBaseTemplate={onOpenBaseTemplate} />
+    <DriveNewMenu
+      canEdit={canEditActiveSpace}
+      onCreateAsset={onCreateAsset}
+      onOpenBaseTemplate={onOpenBaseTemplate}
+      canUpload={canUpload}
+      onUploadFiles={onUploadFiles}
+    />
   </div>
 );

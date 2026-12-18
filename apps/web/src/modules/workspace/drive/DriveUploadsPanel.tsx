@@ -1,0 +1,168 @@
+import React from 'react';
+import { X } from 'lucide-react';
+import { ERROR_CODES } from '../../../api/error-codes.gen';
+import { formatMutationError, isApiError } from '../../../api/errors';
+import { Button } from '../../../components/ui/button';
+import type { DriveUploadsHandle, UploadItem } from '../uploads/useDriveUploads';
+
+/** The one banner a storage-limit refusal raises above the file list, worded by the registry. */
+export const DriveStorageLimitBanner: React.FC<{ visible: boolean; onDismiss: () => void }> = ({
+  visible,
+  onDismiss,
+}) => {
+  if (!visible) return null;
+  return (
+    <div
+      role="alert"
+      className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3"
+    >
+      <p className="text-sm text-foreground">{ERROR_CODES.workspace_storage_limit_reached.message}</p>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        aria-label="Dismiss storage limit message"
+        onClick={onDismiss}
+        className="shrink-0"
+      >
+        <X className="h-4 w-4" />
+      </Button>
+    </div>
+  );
+};
+
+const STEP_LABELS: Record<string, string> = {
+  hashing: 'Preparing upload…',
+  starting: 'Starting upload…',
+  finishing: 'Finishing upload…',
+  attaching: 'Adding to Drive…',
+};
+
+function errorLine(upload: UploadItem): string {
+  if (isApiError(upload.error, 'payload_too_large')) return 'This file is too large to upload.';
+  if (isApiError(upload.error) && upload.error.status === 503) {
+    return 'Uploads are unavailable right now. Try again later.';
+  }
+  return formatMutationError(upload.error);
+}
+
+interface UploadRowProps {
+  upload: UploadItem;
+  onCancel: (id: string) => void;
+  onRetry: (id: string) => void;
+  onDismiss: (id: string) => void;
+}
+
+const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onDismiss }) => {
+  const settled = u.status === 'done' || u.status === 'failed' || u.status === 'cancelled';
+  const percent = Math.round(u.progress * 100);
+  return (
+    <li className="rounded-lg border border-border bg-card px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
+        <p className="min-w-0 truncate text-sm font-medium text-foreground">{u.name}</p>
+        <div className="flex shrink-0 items-center gap-2">
+          {!settled && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Cancel upload of ${u.name}`}
+              onClick={() => onCancel(u.id)}
+            >
+              Cancel
+            </Button>
+          )}
+          {u.status === 'failed' && u.retryable && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Retry upload of ${u.name}`}
+              onClick={() => onRetry(u.id)}
+            >
+              Retry
+            </Button>
+          )}
+          {settled && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              aria-label={`Dismiss upload of ${u.name}`}
+              onClick={() => onDismiss(u.id)}
+            >
+              Dismiss
+            </Button>
+          )}
+        </div>
+      </div>
+      {u.status === 'uploading' && (
+        <div
+          role="progressbar"
+          aria-label={`Uploading ${u.name}`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="mt-2 h-2 overflow-hidden rounded-full bg-muted"
+        >
+          <div
+            className="h-full rounded-full bg-primary transition-[width] duration-150"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      )}
+      {u.status === 'failed' ? (
+        <p className="mt-1 text-sm text-destructive">{errorLine(u)}</p>
+      ) : u.status === 'done' ? (
+        <p className="mt-1 text-sm text-muted-foreground">Added to Drive</p>
+      ) : u.status === 'cancelled' ? (
+        <p className="mt-1 text-sm text-muted-foreground">Upload cancelled</p>
+      ) : (
+        <p className="mt-1 text-sm text-muted-foreground">{STEP_LABELS[u.status] ?? 'Uploading…'}</p>
+      )}
+    </li>
+  );
+};
+
+interface DriveUploadsPanelProps {
+  uploads: UploadItem[];
+  onCancel: (id: string) => void;
+  onRetry: (id: string) => void;
+  onDismiss: (id: string) => void;
+}
+
+/** One row per queued file: name, progress, and the cancel / retry / dismiss its state allows. */
+export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
+  uploads,
+  onCancel,
+  onRetry,
+  onDismiss,
+}) => {
+  if (uploads.length === 0) return null;
+  return (
+    <ul aria-label="Uploads" className="mb-3 space-y-2">
+      {uploads.map((upload) => (
+        <UploadRow
+          key={upload.id}
+          upload={upload}
+          onCancel={onCancel}
+          onRetry={onRetry}
+          onDismiss={onDismiss}
+        />
+      ))}
+    </ul>
+  );
+};
+
+/** The banner and the uploads panel sit above the file list while any upload is in flight or failed. */
+export const DriveUploadsFeedback: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driveUploads }) => (
+  <>
+    <DriveStorageLimitBanner visible={driveUploads.quotaReached} onDismiss={driveUploads.dismissQuotaBanner} />
+    <DriveUploadsPanel
+      uploads={driveUploads.uploads}
+      onCancel={driveUploads.cancel}
+      onRetry={driveUploads.retry}
+      onDismiss={driveUploads.dismiss}
+    />
+  </>
+);
