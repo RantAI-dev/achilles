@@ -89,8 +89,8 @@ describe('a file opened through a share link', () => {
     mountShareLink(JORDAN_ID, token, recorded);
 
     expect(await screen.findByRole('heading', { level: 1, name: 'linked-note.txt' })).toBeTruthy();
-    expect(screen.getByText(new RegExp(`${sizeBytes} B`))).toBeTruthy();
-    expect(screen.getByText(/text\/plain/)).toBeTruthy();
+    // The whole meta line: the sidebar's storage bar shows the same byte count.
+    expect(screen.getByText(`${sizeBytes} B · text/plain`)).toBeTruthy();
     const pre = await screen.findByText((_, el) => el?.tagName === 'PRE' && el.textContent === payload);
     expect(pre).toBeTruthy();
 
