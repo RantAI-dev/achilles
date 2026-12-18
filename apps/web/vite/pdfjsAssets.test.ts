@@ -97,6 +97,20 @@ describe('pdfjsAssets dev middleware', () => {
     expect(res.body()).toBeNull();
   });
 
+  it('passes paths outside the allowlist to next and serves nothing', () => {
+    const middleware = devMiddleware();
+    for (const url of ['/pdfjs/wasm/quickjs-eval.js', '/pdfjs/wasm/openjpeg_nowasm_fallback.js', '/pdfjs/%2e%2e/package.json']) {
+      const res = fakeRes();
+      let nextCalls = 0;
+      middleware({ url }, res, () => {
+        nextCalls += 1;
+      });
+      expect(nextCalls).toBe(1);
+      expect(res.body()).toBeNull();
+      expect(res.headers.size).toBe(0);
+    }
+  });
+
   it('still serves an allowed asset', () => {
     const middleware = devMiddleware();
     const res = fakeRes();
