@@ -141,11 +141,26 @@ describe('Empty Trash cap and storage limit', () => {
 
     const first = await call(fetch, alex, 'POST', '/v1/workspace/trash/empty', {});
     expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ purgedCount: 500, skippedHeldCount: 0, failedCount: 0, hasMore: true });
+    const firstBody = (await first.json()) as { nextCursor: string | null };
+    expect(firstBody).toEqual({
+      purgedCount: 500,
+      skippedHeldCount: 0,
+      skippedRefusedCount: 0,
+      failedCount: 0,
+      hasMore: true,
+      nextCursor: expect.any(String),
+    });
 
-    const second = await call(fetch, alex, 'POST', '/v1/workspace/trash/empty', {});
+    const second = await call(fetch, alex, 'POST', `/v1/workspace/trash/empty?cursor=${encodeURIComponent(firstBody.nextCursor ?? '')}`, {});
     expect(second.status).toBe(200);
-    expect(await second.json()).toEqual({ purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+    expect(await second.json()).toEqual({
+      purgedCount: 1,
+      skippedHeldCount: 0,
+      skippedRefusedCount: 0,
+      failedCount: 0,
+      hasMore: false,
+      nextCursor: null,
+    });
   });
 
   test('the storage limit clamps to the largest exact JSON integer', async () => {

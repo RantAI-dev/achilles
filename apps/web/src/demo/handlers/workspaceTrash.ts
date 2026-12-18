@@ -1,5 +1,6 @@
-import { errorResponse, fieldError, jsonResponse, noContentResponse, parseUuid } from '../http';
+import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
 import { assetRelation, spaceOf, toAssetResponse, viewedAsset } from '../workspaceAccess';
+import { decodeWorkspaceCursor, encodeWorkspaceCursor } from '../workspaceLists';
 import type { AssetRecord } from '../workspaceStore';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 
@@ -8,6 +9,7 @@ const MAX_EXACT_JSON_INTEGER = 9_007_199_254_740_991;
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 /** Empty Trash purges at most this many assets in one call, as the server does. */
 const EMPTY_TRASH_LIMIT = 500;
+const EMPTY_TRASH_SCOPE = 'empty_trash';
 
 /**
  * Whether `caller` may trash, restore or purge `asset`: its owner, or a manager of its Space
@@ -137,17 +139,24 @@ export function handleEmptyTrash(ctx: RequestContext): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
   const caller = auth.caller;
-  const candidates = trashCandidates(ctx, caller);
+  const query = parseRawQuery(ctx.rawQuery);
+  let after = null;
+  if (query.values.has('cursor')) {
+    after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', EMPTY_TRASH_SCOPE);
+    if (after === null) return errorResponse('invalid_request', ctx.requestId, { errors: [fieldError('/cursor', 'invalid', 'Cursor is invalid.')] });
+  }
+  // The walk resumes after the last row the previous call examined, newest trashedAt first.
+  const candidates = trashCandidates(ctx, caller).filter(
+    (a) => after === null || (a.trashedAt as string) < after.k[0] || (a.trashedAt === after.k[0] && a.id < after.id)
+  );
   const batch = candidates.slice(0, EMPTY_TRASH_LIMIT);
   for (const asset of batch) purgeOne(ctx, caller, asset, 'empty_trash');
-  const outcome = {
-    purgedCount: batch.length,
-    skippedHeldCount: 0,
-    failedCount: 0,
-    hasMore: candidates.length > batch.length,
-  };
+  const hasMore = candidates.length > batch.length;
+  const last = batch[batch.length - 1];
+  const outcome = { purgedCount: batch.length, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore };
   ctx.store.audit(caller.orgId, 'workspace.trash_emptied', 'workspace_trash', caller.orgId, outcome);
-  return jsonResponse(outcome, 200, ctx.requestId);
+  const nextCursor = hasMore && last ? encodeWorkspaceCursor(EMPTY_TRASH_SCOPE, { k: [last.trashedAt as string], id: last.id }) : null;
+  return jsonResponse({ ...outcome, nextCursor }, 200, ctx.requestId);
 }
 
 // crates/achilles-workspace/src/storage/read.rs get_storage: guests are refused; the limit is the
