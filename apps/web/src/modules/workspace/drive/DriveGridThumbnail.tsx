@@ -70,19 +70,15 @@ export const DriveGridThumbnail: React.FC<DriveGridThumbnailProps> = ({ assetId,
     }
     retriedRef.current = true;
     const shown = mint.data?.url;
-    // A re-mint within the same second signs the same URL, so the element reloads nothing and
-    // fires no second error: the icon has to come from here, as the file preview does.
+    // A re-mint within the same second signs the same URL, and a refused re-mint leaves the
+    // shown URL in place: either way the element reloads nothing and fires no second error,
+    // so the icon has to come from here, as the file preview does.
     void mint.refetch().then((res) => {
-      if (res.data?.url === shown) setFailed(true);
+      if (res.isError || res.data?.url === shown) setFailed(true);
     });
   };
 
   const src = useMediaSrc(mint.data?.url ?? null, mint.data?.contentType ?? contentType, handleLoadFailure);
-
-  const mintFailed = mint.isError && !mint.isFetching;
-  useEffect(() => {
-    if (mintFailed) setFailed(true);
-  }, [mintFailed]);
 
   return (
     <div ref={ref} data-drive-thumbnail={assetId} className="absolute inset-0">
