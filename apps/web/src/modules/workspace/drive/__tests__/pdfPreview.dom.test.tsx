@@ -413,6 +413,18 @@ describe('PdfPreview page sizing', () => {
     expect(canvas.width).toBe(1);
     expect(canvas.height).toBeGreaterThanOrEqual(1);
   });
+
+  it('keeps an extreme page at least one pixel tall when the stage fit floors to zero', async () => {
+    state.pageWidth = 4000;
+    state.pageHeight = 5;
+    stubStage(8, 600);
+    stubDpr(2);
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const canvas = container.querySelector('canvas')!;
+    expect(canvas.height).toBe(1);
+    expect(canvas.width).toBeGreaterThanOrEqual(1);
+  });
 });
 
 describe('PdfPreview page turns', () => {
