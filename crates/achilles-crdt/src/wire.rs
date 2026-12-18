@@ -84,8 +84,6 @@ pub enum WireError {
     InfoBit4,
     #[error("gc or skip block carries flag bits")]
     BadGcSkipFlags,
-    #[error("skip block")]
-    SkipBlock,
     #[error("parent info is neither 0 nor 1")]
     BadParentInfo,
     #[error("unsupported content kind")]
@@ -712,7 +710,13 @@ impl WireUpdate {
                         if info != BLOCK_SKIP {
                             return Err(WireError::BadGcSkipFlags);
                         }
-                        return Err(WireError::SkipBlock);
+                        // Honest Yjs writers emit Skip for clock ranges the update
+                        // does not carry (mergeUpdates gaps, pendingStructs in
+                        // encodeStateAsUpdate). Step over it and report no block:
+                        // those clocks are absent here, and the room gate refuses
+                        // an update whose gaps the server does not hold.
+                        let len = check_block_len(clock, cursor.read_var_u32()?)?;
+                        clock += u64::from(len);
                     }
                     BLOCK_DELETED | BLOCK_STRING | BLOCK_FORMAT | BLOCK_TYPE | BLOCK_ANY => {
                         let has_origin = info & HAS_ORIGIN != 0;
