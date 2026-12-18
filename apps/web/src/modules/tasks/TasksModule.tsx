@@ -1,3 +1,4 @@
+import { ServerWork } from './serverWork/ServerWork';
 import React from 'react';
 import { Lock } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
@@ -18,7 +19,8 @@ const WorkDisabled: React.FC = () => (
 /** Module `tasks` keeps its id and `/tasks` route; the visible surface is Work v7 in the demo door. */
 export const TasksModule: React.FC<WorkShellProps> = (props) => {
   const access = useAccess();
-  if (!access.canAccess('tasks') || access.route('tasks') !== 'demo') return <WorkDisabled />;
+  if (access.route('tasks') === 'api') return <ServerWork />;
+  if (!access.canAccess('tasks')) return <WorkDisabled />;
   return <WorkShell {...props} />;
 };
 

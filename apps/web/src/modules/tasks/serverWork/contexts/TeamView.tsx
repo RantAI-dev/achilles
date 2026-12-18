@@ -1,3 +1,5 @@
+import { useAccess } from '../../../../api/AccessProvider';
+import { useServerNavigation } from '../navigation';
 import React, { useMemo, useState } from 'react';
 import {
   ArrowUpRight,
@@ -21,14 +23,16 @@ import {
   LoadingState,
 } from './shared';
 
-type TeamTab = 'work' | 'members' | 'contexts' | 'intake';
+type TeamTab = 'work' | 'members' | 'contexts' | 'intake' | 'calendar';
 
 function normalizeTab(tab?: string): TeamTab {
-  if (tab === 'contexts' || tab === 'work' || tab === 'intake') return tab;
+  if (tab === 'contexts' || tab === 'work' || tab === 'intake' || tab === 'calendar') return tab;
   return 'members';
 }
 
-export const TeamView: React.FC<ServerContextsProps> = ({ teamId, tab, open }) => {
+export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = ({ teamId, tab, open, children }) => {
+  const { setFocus } = useServerNavigation();
+  const intake = useAccess().route('approvals') === 'api';
   const { currentUser, users, teams: directoryTeams } = useDirectoryIdentity();
   const teamsQuery = useWorkTeamsQuery('');
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -145,6 +149,8 @@ export const TeamView: React.FC<ServerContextsProps> = ({ teamId, tab, open }) =
         <div role="tablist" aria-label="Team views" className="flex flex-wrap items-center gap-4 overflow-x-auto">
           {([
             ['work', 'Work'],
+            ['calendar', 'Calendar'],
+            ...(intake ? [['intake', 'Intake'] as const] : []),
             ['members', 'Members'],
             ['contexts', 'Contexts'],
           ] as const).map(([key, label]) => (
@@ -168,6 +174,7 @@ export const TeamView: React.FC<ServerContextsProps> = ({ teamId, tab, open }) =
         </div>
       </div>
 
+      {activeTab !== 'members' && activeTab !== 'contexts' ? children :
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-16 md:px-6">
         <div className="mx-auto w-full max-w-[880px]">
           {activeTab === 'members' && (
@@ -296,7 +303,10 @@ export const TeamView: React.FC<ServerContextsProps> = ({ teamId, tab, open }) =
                           )}
                           <button
                             type="button"
-                            onClick={() => open({ kind: 'team', id: team.id, tab: 'work' })}
+                            onClick={() => {
+                              setFocus(`${isProduct ? 'product' : 'project'}:${row.contextId}`);
+                              open({ kind: 'team', id: team.id, tab: 'work' });
+                            }}
                             aria-label={`Open work for ${team.name} in ${row.name}`}
                             className="inline-flex min-h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-2 transition-colors hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
                           >
@@ -312,13 +322,8 @@ export const TeamView: React.FC<ServerContextsProps> = ({ teamId, tab, open }) =
             </section>
           )}
 
-          {activeTab !== 'members' && activeTab !== 'contexts' && (
-            <p role="status" className="py-10 text-center text-sm text-fg-3">
-              Team work and intake are managed in their dedicated tabs.
-            </p>
-          )}
         </div>
-      </div>
+      </div>}
 
       {settingsOpen && team.canManageWorkflow && (
         <TeamSettingsDialog

@@ -310,10 +310,10 @@ describe('Work slots and disabled boundary', () => {
     expect(screen.getByText('Work', { selector: 'span[aria-current="page"]' })).toBeTruthy();
   }, 20000);
 
-  it('shows a disabled Work boundary instead of demo data outside the demo door', () => {
+  it('shows a disabled Work boundary when the server denies Work', () => {
     window.history.replaceState(null, '', '/tasks');
     render(
-      <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={['tasks']} migrated={['tasks']}>
+      <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={[]} migrated={['tasks']}>
         <TasksModule />
       </AccessProvider>,
     );

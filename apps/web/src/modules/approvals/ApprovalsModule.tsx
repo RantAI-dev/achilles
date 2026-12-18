@@ -1,3 +1,6 @@
+import { useAccess } from '../../api/AccessProvider';
+import { ServerRequests } from './serverRequests';
+import { useServerNavigation } from '../tasks/serverWork/navigation';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Inbox, Plus } from 'lucide-react';
 import { useAchilles } from '../../store/AchillesContext';
@@ -34,6 +37,14 @@ const APPROVAL_FILTERS: Array<{ value: ApprovalsFilter; label: string }> = [
 ];
 
 export const ApprovalsModule: React.FC = () => {
+  const access = useAccess();
+  const { open } = useServerNavigation();
+  if (access.route("approvals") === "api") return <ServerRequests open={open} />;
+  if (!access.canAccess("approvals")) return null;
+  return <LocalRequests />;
+};
+
+const LocalRequests: React.FC = () => {
   const req = useRequests();
   const {
     selectedApprovalId,
