@@ -120,11 +120,16 @@ pub struct WireUpdate {
     delete_index: HashMap<u64, usize>,
 }
 
+/// One client's entry in an update. Its clocks cover `[start_clock, end_clock)` minus
+/// `skipped`: the carried blocks plus the gaps `Skip` blocks stepped over.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireClient {
     pub client: u64,
     pub start_clock: u32,
     pub blocks: Vec<WireBlock>,
+    /// The half-open ranges `[start, end)` each `Skip` block stepped over, in clock
+    /// order, in the same range type the delete set uses.
+    pub skipped: Vec<Range<u32>>,
 }
 
 impl WireClient {
@@ -687,6 +692,7 @@ impl WireUpdate {
             let start_clock = cursor.read_var_u32()?;
             let mut clock = u64::from(start_clock);
             let mut blocks = Vec::new();
+            let mut skipped: Vec<Range<u32>> = Vec::new();
             for _ in 0..num_blocks {
                 let info = cursor.read_u8()?;
                 if info & INFO_BIT_4 != 0 {
@@ -712,10 +718,12 @@ impl WireUpdate {
                         }
                         // Honest Yjs writers emit Skip for clock ranges the update
                         // does not carry (mergeUpdates gaps, pendingStructs in
-                        // encodeStateAsUpdate). Step over it and report no block:
-                        // those clocks are absent here, and the room gate refuses
-                        // an update whose gaps the server does not hold.
+                        // encodeStateAsUpdate). Step over it, report no block, and
+                        // record the range in `skipped`: those clocks are absent
+                        // here, and the room gate refuses an update whose gaps the
+                        // server does not hold.
                         let len = check_block_len(clock, cursor.read_var_u32()?)?;
+                        skipped.push(clock as u32..(clock + u64::from(len)) as u32);
                         clock += u64::from(len);
                     }
                     BLOCK_DELETED | BLOCK_STRING | BLOCK_FORMAT | BLOCK_TYPE | BLOCK_ANY => {
@@ -775,6 +783,7 @@ impl WireUpdate {
                 client,
                 start_clock,
                 blocks,
+                skipped,
             });
         }
         let delete_set = read_delete_set(&mut cursor)?;
