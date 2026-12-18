@@ -212,6 +212,9 @@ describeContract("workspace-downloads", (target) => {
       expect(body.contentType).toBe("text/plain");
       expect(body.sizeBytes).toBe(bytes.length);
       expect((signedParams(body.url).get("response-content-disposition") ?? "").startsWith("attachment")).toBe(true);
+      expect(signedParams(body.url).get("response-content-disposition")).toBe(
+        "attachment; filename=\"paper.txt\"; filename*=UTF-8''paper.txt",
+      );
       expect(signedParams(body.url).get("response-content-type")).toBe("application/octet-stream");
       expect(signedParams(body.url).get("response-cache-control")).toBe("private, no-store");
       expect(await fetchedBytes(target(), body.url)).toEqual(bytes);
