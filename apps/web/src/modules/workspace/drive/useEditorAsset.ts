@@ -6,6 +6,7 @@ import { useWorkspaceAsset } from '../../../api/queries/useWorkspaceAssets';
 import { useAchilles } from '../../../store/AchillesContext';
 import { useOpenedShareLink } from '../shareLinkOpened';
 import { effectiveRights, toEditorAsset, type EditorAsset } from './editorAsset';
+import { useAssetRecheckOnReconnect } from './useAssetRecheckOnReconnect';
 
 /**
  * An open file. `canStar` follows the star route, which asks for a normal viewer: a link alone
@@ -23,6 +24,7 @@ export function useEditorAsset(assetId: string | null | undefined) {
   const epoch = useSessionEpoch();
   const linkRecord = useOpenedShareLink(epoch, currentUser.id);
   const query = useWorkspaceAsset(assetId, { enabled: Boolean(assetId) });
+  useAssetRecheckOnReconnect(assetId);
   const data = query.data;
   // A refused refetch keeps the old `data`, so the refusal is checked first.
   const refused = isRefused(query.error);
