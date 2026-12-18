@@ -8,6 +8,7 @@ export type AssetResponse = components['schemas']['AssetResponse'];
 export type CreateBlobResponse = components['schemas']['CreateBlobResponse'];
 export type DownloadVariant = 'file' | 'thumbnail';
 export type DownloadDisposition = 'attachment' | 'inline';
+export type ShareLinkDownloadRequest = components['schemas']['ShareLinkDownloadRequest'];
 
 /** Starts a Workspace upload: reserves quota and answers with the presigned PUT target. */
 export function initWorkspaceUpload(
@@ -56,6 +57,23 @@ export function getAssetDownload(
   return t.request<FileDownloadResponse>({
     method: 'GET',
     path: `/v1/workspace/assets/${encodeURIComponent(assetId)}/download${query ? `?${query}` : ''}`,
+    signal,
+  });
+}
+
+/**
+ * Asks for a Drive file's presigned URL through a share link: exactly one of `token` (first
+ * open) or `linkId` (after an earlier open), plus the variant and disposition.
+ */
+export function getShareLinkDownload(
+  t: Transport,
+  body: ShareLinkDownloadRequest,
+  signal?: AbortSignal
+): Promise<FileDownloadResponse> {
+  return t.request<FileDownloadResponse>({
+    method: 'POST',
+    path: '/v1/workspace/share-links/download',
+    body,
     signal,
   });
 }

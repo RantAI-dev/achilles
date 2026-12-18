@@ -68,7 +68,7 @@ function expiryError(): FieldError {
 }
 
 /** The shape errors of a body field that must be a string when present and not null. */
-function stringTypeErrors(obj: Record<string, unknown>, fields: string[]): FieldError[] {
+export function stringTypeErrors(obj: Record<string, unknown>, fields: string[]): FieldError[] {
   const errors: FieldError[] = [];
   for (const field of fields) {
     if (field in obj && obj[field] !== null && obj[field] !== undefined && typeof obj[field] !== 'string') {
@@ -78,7 +78,7 @@ function stringTypeErrors(obj: Record<string, unknown>, fields: string[]): Field
   return errors;
 }
 
-function stringField(obj: Record<string, unknown>, field: string): string | undefined {
+export function stringField(obj: Record<string, unknown>, field: string): string | undefined {
   const value = obj[field];
   return typeof value === 'string' ? value : undefined;
 }
