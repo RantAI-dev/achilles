@@ -42,17 +42,17 @@ reset_case() {
   case_dir="$work/case"; rm -rf "$case_dir"; mkdir -p "$case_dir/runs"
   export STUB_DIR="$case_dir"
   export PATH="$stubbin:$PATH"
-  export REPO="owner/repo" HEAD_SHA="abc123head" RUN_ID="999" PLAN=success
+  export REPO="owner/repo" HEAD_SHA="abc123head" HEAD_BRANCH="feat/shiny" RUN_ID="999" PLAN=success
   export CI_REUSE_POLL_SECONDS=0 CI_REUSE_TIMEOUT_SECONDS=10
   unset CI_REUSE_EDIT_TITLE
   run_seq=0
 }
 
-# run_obj <id> <head sha> <event> <status> <conclusion or ""> <title> <created at>
+# run_obj <id> <head sha> <event> <status> <conclusion or ""> <title> <created at> [head branch]
 run_obj() {
   jq -n -c --argjson id "$1" --arg sha "$2" --arg event "$3" --arg status "$4" \
-    --arg conclusion "$5" --arg title "$6" --arg created "$7" \
-    '{id: $id, head_sha: $sha, event: $event, status: $status,
+    --arg conclusion "$5" --arg title "$6" --arg created "$7" --arg branch "${8:-feat/shiny}" \
+    '{id: $id, head_sha: $sha, head_branch: $branch, event: $event, status: $status,
       conclusion: (if $conclusion == "" then null else $conclusion end),
       display_title: $title, created_at: $created}'
 }
@@ -184,6 +184,11 @@ reset_case
   self_run; } | add_runs
 set_jobs_for 100 failure; set_jobs_for 101 success; set_jobs success
 expect "a forged-title green full run is still the newest full run" 0
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z" "feat/other-branch"; } | add_runs
+set_jobs success
+expect "a green run from another branch on the same SHA is not reused" 1
 
 echo "ci_reuse_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
