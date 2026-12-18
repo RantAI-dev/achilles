@@ -11,6 +11,8 @@ interface TrashedAssetViewProps {
   asset: AssetResponse;
   currentUserId: string;
   spacesById: ReadonlyMap<string, SpaceResponse>;
+  /** While the Spaces read is pending, a Space file's restore rights are not known yet. */
+  spacesPending?: boolean;
   /** Back to the Trash view; offered only where the Trash list holds this file (see below). */
   onBack: () => void;
   /** Back to the Drive section the person was in, closing the file; for a viewer who may not restore. */
@@ -26,6 +28,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
   asset,
   currentUserId,
   spacesById,
+  spacesPending,
   onBack,
   onBackToDrive,
 }) => {
@@ -35,6 +38,10 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
   // Anyone who can read the file sees this screen, but the server refuses restore to a
   // non-owner, non-manager (a Space editor included): offer it only where it would succeed.
   const canRestore = mayRestoreAsset(asset, spacesById);
+  // Until the Spaces list answers, mayRestoreAsset cannot tell a Space manager from anyone
+  // else: show neither the back/restore actions nor the only-owner line for a Space file
+  // (an unspaced file's rights need no Spaces answer).
+  const actionsPending = Boolean(spacesPending && asset.space);
 
   const handleRestore = async () => {
     if (restore.isPending) return;
@@ -70,6 +77,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
           </p>
         )}
       </div>
+      {!actionsPending && (
       <div className="flex items-center gap-2">
         {/* The Trash list holds exactly the files this person may restore, so only they are
             offered the way back to it; anyone else returns to the Drive section they were in. */}
@@ -88,7 +96,8 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
           </Button>
         )}
       </div>
-      {!canRestore && (
+      )}
+      {!actionsPending && !canRestore && (
         <p className="text-sm text-muted-foreground">Only the owner or a Space manager can restore this file.</p>
       )}
     </div>
