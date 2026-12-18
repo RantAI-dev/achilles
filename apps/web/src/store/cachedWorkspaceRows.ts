@@ -73,57 +73,103 @@ function isAssetRow(value: unknown): value is AssetResponse {
   return typeof row.id === 'string' && typeof row.kind === 'string' && typeof row.title === 'string';
 }
 
-function collectAssetRows(data: unknown, out: Map<string, AssetResponse>): void {
+function collectAssetRows(
+  data: unknown,
+  out: Map<string, AssetResponse>,
+  suppliedAt: Map<string, number>,
+  at: number
+): void {
   if (isAssetRow(data)) {
-    if (!data.trashedAt) out.set(data.id, data);
+    if (!data.trashedAt) {
+      out.set(data.id, data);
+      suppliedAt.set(data.id, Math.max(suppliedAt.get(data.id) ?? 0, at));
+    }
     return;
   }
   if (!data || typeof data !== 'object') return;
   const record = data as Record<string, unknown>;
   if (Array.isArray(record.pages)) {
-    for (const page of record.pages) collectAssetRows(page, out);
+    for (const page of record.pages) collectAssetRows(page, out, suppliedAt, at);
     return;
   }
   if (Array.isArray(record.data)) {
-    for (const item of record.data) collectAssetRows(item, out);
+    for (const item of record.data) collectAssetRows(item, out, suppliedAt, at);
   }
 }
 
 /**
  * Every server Space and asset currently cached for this session epoch, de-duplicated by id.
  * A query whose last fetch failed keeps its old data in the cache, but that data no longer
- * proves the person may still see the row, so errored queries are skipped entirely.
+ * proves the person may still see the row, so errored queries never supply rows. A detail
+ * read refused after a list supplied the row drops that row too, unless a query supplied it
+ * again after the refusal (access came back).
  */
 export function readCachedWorkspaceRows(queryClient: QueryClient, epoch: number): CachedWorkspaceRows {
   const cache = queryClient.getQueryCache();
+
   const spaceRows = new Map<string, SpaceResponse>();
-  for (const query of cache.findAll({ queryKey: workspaceKeys.spaces(epoch) })) {
-    if (query.state.status === 'error') continue;
-    const data = query.state.data;
+  const spaceSuppliedAt = new Map<string, number>();
+  const erroredSpaceDetailAt = new Map<string, number>();
+  const collectSpaces = (data: unknown, at: number) => {
     const rows = Array.isArray(data) ? data : [data];
     for (const row of rows) {
       if (row && typeof row === 'object' && typeof (row as SpaceResponse).id === 'string') {
         const space = row as SpaceResponse;
         if (!spaceRows.has(space.id)) spaceRows.set(space.id, space);
+        spaceSuppliedAt.set(space.id, Math.max(spaceSuppliedAt.get(space.id) ?? 0, at));
       }
     }
+  };
+  for (const query of cache.findAll({ queryKey: workspaceKeys.spaces(epoch) })) {
+    // Space detail keys sit under the list prefix: ['workspace', epoch, 'spaces', 'detail', id].
+    const key = query.queryKey;
+    const detailId = key[3] === 'detail' && key.length === 5 ? String(key[4]) : null;
+    if (query.state.status === 'error') {
+      if (detailId) {
+        erroredSpaceDetailAt.set(
+          detailId,
+          Math.max(erroredSpaceDetailAt.get(detailId) ?? 0, query.state.errorUpdatedAt)
+        );
+      }
+      continue;
+    }
+    collectSpaces(query.state.data, query.state.dataUpdatedAt);
   }
 
   const assetRows = new Map<string, AssetResponse>();
+  const assetSuppliedAt = new Map<string, number>();
+  const erroredAssetDetailAt = new Map<string, number>();
   for (const query of cache.findAll({ queryKey: workspaceKeys.assets(epoch) })) {
-    if (query.state.status === 'error') continue;
-    collectAssetRows(query.state.data, assetRows);
+    // Asset detail keys are ['workspace', epoch, 'assets', 'detail', id].
+    const key = query.queryKey;
+    const detailId = key[3] === 'detail' && key.length === 5 ? String(key[4]) : null;
+    if (query.state.status === 'error') {
+      if (detailId) {
+        erroredAssetDetailAt.set(
+          detailId,
+          Math.max(erroredAssetDetailAt.get(detailId) ?? 0, query.state.errorUpdatedAt)
+        );
+      }
+      continue;
+    }
+    collectAssetRows(query.state.data, assetRows, assetSuppliedAt, query.state.dataUpdatedAt);
   }
 
-  const spaces = [...spaceRows.values()].map(mapSpace);
+  const droppedAfterRefusal = (id: string, erroredAt: Map<string, number>, suppliedAt: Map<string, number>) => {
+    const refusedAt = erroredAt.get(id);
+    return refusedAt !== undefined && refusedAt > (suppliedAt.get(id) ?? -1);
+  };
+  const liveSpaceRows = [...spaceRows.values()].filter(
+    (s) => !droppedAfterRefusal(s.id, erroredSpaceDetailAt, spaceSuppliedAt)
+  );
+  const spaces = liveSpaceRows.map(mapSpace);
   // A Space the server lists with no viewer standing gives no right to its files, whatever
   // title the Space carries: visibility and access, never the name, decide.
   const deniedSpaceIds = new Set(
-    [...spaceRows.values()]
-      .filter((s) => s.access.role === 'none')
-      .map((s) => s.id)
+    liveSpaceRows.filter((s) => s.access.role === 'none').map((s) => s.id)
   );
   const assets = [...assetRows.values()]
+    .filter((row) => !droppedAfterRefusal(row.id, erroredAssetDetailAt, assetSuppliedAt))
     .filter((row) => !row.space || !deniedSpaceIds.has(row.space.id))
     .map(mapAsset);
   return { assets, spaces };
