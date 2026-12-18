@@ -101,8 +101,11 @@ const BACKOFF_BASE: Duration = Duration::from_millis(50);
 /// The largest backoff cap, so a later retry never waits longer than this before jitter.
 const BACKOFF_MAX: Duration = Duration::from_millis(500);
 
-/// The total time, attempts included, after which no further retry starts: the error that
-/// crosses the limit is returned instead of sleeping past it.
+/// The total time after the first failure — later attempts and their backoffs included —
+/// after which no further retry starts: the error that crosses the limit is returned instead
+/// of sleeping past it. The limit runs from the first failure, not the first attempt, so a
+/// first attempt that waited out the 5 s `lock_timeout` and failed with `55P03` still earns
+/// its retry instead of spending the whole budget inside the attempt that failed.
 const RETRY_TOTAL_LIMIT: Duration = Duration::from_secs(5);
 
 /// One source of jitter entropy: a counter mixed with the wall clock and the process id, so
@@ -140,23 +143,26 @@ fn backoff_delay(attempt: u32, elapsed: Duration, random: u64) -> Option<Duratio
 
 /// Runs `op`, retrying a retryable error at most three times, each time on the fresh
 /// transaction `op` opens for itself. Between attempts the caller sleeps a jittered
-/// exponential backoff (see [`backoff_delay`]), and no retry starts past the total time
-/// limit. The purge callers run one asset per transaction, so a deadlock, a serialization
-/// failure or a lock timeout (`40P01`, `40001`, `55P03`) clears here.
+/// exponential backoff (see [`backoff_delay`]), and no retry starts past
+/// [`RETRY_TOTAL_LIMIT`], measured from the end of the first failed attempt: a lock timeout
+/// during that attempt (`55P03`, after the 5 s `lock_timeout`) cannot consume the budget
+/// before the first retry. The purge callers run one asset per transaction, so a deadlock, a
+/// serialization failure or a lock timeout (`40P01`, `40001`, `55P03`) clears here.
 pub async fn retry_retryable<T, E, F, Fut>(mut op: F) -> Result<T, E>
 where
     E: IsRetryable,
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<T, E>>,
 {
-    let started = tokio::time::Instant::now();
+    let mut first_failure: Option<tokio::time::Instant> = None;
     let mut retries = 0_u32;
     loop {
         match op().await {
             Ok(value) => return Ok(value),
             Err(err) if retries < 3 && err.is_retryable() => {
+                let origin = *first_failure.get_or_insert_with(tokio::time::Instant::now);
                 retries += 1;
-                let Some(delay) = backoff_delay(retries, started.elapsed(), random_u64()) else {
+                let Some(delay) = backoff_delay(retries, origin.elapsed(), random_u64()) else {
                     return Err(err);
                 };
                 tokio::time::sleep(delay).await;
@@ -305,6 +311,62 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert_eq!(*calls.lock().unwrap(), 1);
+    }
+
+    /// A first attempt that itself takes as long as the total limit — a lock timeout waits out
+    /// the 5 s `lock_timeout`, then fails retryable (55P03) — is still retried: the limit runs
+    /// from the first failure, so the attempt's own wait cannot spend the retry budget.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_first_failure_is_still_retried() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let result: Result<u32, Flaky> = retry_retryable(|| {
+            let seen = Arc::clone(&seen);
+            async move {
+                let attempt = {
+                    let mut count = seen.lock().unwrap();
+                    *count += 1;
+                    *count
+                };
+                if attempt == 1 {
+                    tokio::time::sleep(RETRY_TOTAL_LIMIT).await;
+                    Err(Flaky(true))
+                } else {
+                    Ok(7)
+                }
+            }
+        })
+        .await;
+        assert_eq!(
+            result.unwrap(),
+            7,
+            "the retry after a first attempt that took the whole limit runs"
+        );
+        assert_eq!(*calls.lock().unwrap(), 2);
+    }
+
+    /// The limit still stops retries once it runs out from the first failure: attempts of 3 s
+    /// each fail at 3 s (origin), about 6 s and past the limit, so the third retry never
+    /// starts even though three retries were allowed.
+    #[tokio::test(start_paused = true)]
+    async fn retries_stop_once_the_limit_runs_from_the_first_failure() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let result: Result<(), Flaky> = retry_retryable(|| {
+            let seen = Arc::clone(&seen);
+            async move {
+                *seen.lock().unwrap() += 1;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                Err(Flaky(true))
+            }
+        })
+        .await;
+        assert!(result.is_err(), "an always-retryable error is returned");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            3,
+            "one attempt and two retries fit inside the limit from the first failure"
+        );
     }
 
     /// An error that clears on the second retry succeeds after two backoffs.
