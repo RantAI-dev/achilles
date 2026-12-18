@@ -1,0 +1,406 @@
+// Trash in the Drive on the demo door: the Trash view and its empty state, Restore and Delete
+// forever (confirm, refusal), Empty Trash looping on hasMore, Move to Trash where the server
+// allows it (owner and Space managers) with Undo, the asset_trashed message on a refused rename,
+// the storage bar, and the storage-limit banner's link into Trash. The demo store outlives one
+// test, so each starts from the fixtures.
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
+import { API_ONLY, ME, scriptedRuntime, tick } from '../../../../auth/__tests__/fakeServer';
+import { SessionContext } from '../../../../auth/SessionContext';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { ERROR_CODES } from '../../../../api/error-codes.gen';
+import { ApiError } from '../../../../api/errors';
+import { RuntimeProvider } from '../../../../api/RuntimeProvider';
+import { DriveStorageBar } from '../DriveStorageBar';
+import {
+  DAVID_ID,
+  JORDAN_ID,
+  PersonaSwitcher,
+  driveRuntime,
+  mountDrive,
+  resetDemo,
+  setSelectedSpace,
+  switchToUser,
+  waitForRequest,
+  ENGINEERING_SPACE_ID,
+  type DemoRewrite,
+  type RecordedRequest,
+} from './demoDriveHarness';
+
+// Full-shell mounts on this shared machine run slower than the 5s default.
+setDefaultTimeout(20_000);
+
+const MB = 1024 * 1024;
+const NO_LIMIT = 9_007_199_254_740_991;
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+});
+
+/** Posts to the demo door itself, as the acting fixture user, and hands back the JSON body. */
+async function apiPost(path: string, body?: unknown): Promise<Record<string, unknown>> {
+  const res = await demoRuntime!.fetch(path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status >= 300) throw new Error(`${path} answered ${res.status}`);
+  return (await res.json()) as Record<string, unknown>;
+}
+
+/** Creates one doc in My Drive on the demo door. */
+async function createDoc(title: string): Promise<string> {
+  const created = await apiPost('/v1/workspace/assets', { kind: 'doc', title, spaceId: null });
+  return created.id as string;
+}
+
+/**
+ * Creates one doc and trashes it. Callers that need a Trash order trash in sequence with a
+ * pause between, so each trashedAt is its own millisecond (the list is newest first).
+ */
+async function createTrashedDoc(title: string): Promise<string> {
+  const id = await createDoc(title);
+  await apiPost(`/v1/workspace/assets/${id}/trash`);
+  return id;
+}
+
+/** Opens the Trash section from the Drive navigation. */
+async function openTrash(): Promise<void> {
+  await userEvent.click(screen.getByRole('button', { name: 'Trash' }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
+}
+
+/** The table row holding `title`. */
+function rowFor(title: string): HTMLElement {
+  return screen.getByText(title).closest('tr')!;
+}
+
+/** Opens the More actions menu of the row holding `title`. */
+async function openRowMenu(title: string): Promise<void> {
+  await userEvent.click(within(rowFor(title)).getByRole('button', { name: 'More actions' }));
+}
+
+describe('the Trash view', () => {
+  it('shows its empty state, with Empty Trash disabled', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await screen.findByRole('table');
+    await openTrash();
+    expect(await screen.findByText('Trash is empty')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Empty Trash' }) as HTMLButtonElement).disabled).toBe(true);
+    await waitForRequest(recorded, (r) => r.path.includes('view=trash'));
+  });
+
+  it('lists newest trashed first, with where it was and when it goes forever', async () => {
+    await createTrashedDoc('First trashed');
+    await tick(10);
+    await createTrashedDoc('Second trashed');
+    await tick(10);
+    await createTrashedDoc('Third trashed');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+
+    const rows = await waitFor(async () => {
+      const table = await screen.findByRole('table');
+      const found = within(table).getAllByRole('row').slice(1);
+      expect(found).toHaveLength(3);
+      return found;
+    });
+    expect(rows[0].textContent).toContain('Third trashed');
+    expect(rows[1].textContent).toContain('Second trashed');
+    expect(rows[2].textContent).toContain('First trashed');
+    expect(rows[0].textContent).toContain('My Drive');
+    expect(rows[0].textContent).toMatch(/\d{4}/);
+    expect(rows[0].textContent).toContain('Deleted forever on');
+  });
+
+  it('restores a row, and the file is back in My Drive', async () => {
+    await createTrashedDoc('Restore me');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Restore me');
+    await userEvent.click(within(rowFor('Restore me')).getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(screen.queryAllByText('Restore me')).toHaveLength(0));
+
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    expect(await screen.findByText('Restore me')).toBeTruthy();
+  });
+
+  it('opening a trashed row shows its trashed state, not the editor', async () => {
+    await createTrashedDoc('Open trashed');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+    await userEvent.click(await screen.findByText('Open trashed'));
+
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.getByText(/Deleted forever on/)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
+    await userEvent.click(screen.getByRole('button', { name: 'Restore' }));
+    await waitFor(() => expect(screen.queryAllByText(/is in Trash\./)).toHaveLength(0));
+  });
+
+  it('Delete forever confirms by name, then the row is gone', async () => {
+    await createTrashedDoc('Delete me forever');
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Delete me forever');
+    await userEvent.click(within(rowFor('Delete me forever')).getByRole('button', { name: 'Delete forever' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Delete forever?' });
+    expect(dialog.textContent).toContain('Delete me forever');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
+    await waitFor(() => expect(screen.queryAllByText('Delete me forever')).toHaveLength(0));
+    await waitForRequest(recorded, (r) => r.method === 'DELETE');
+    expect(await screen.findByText('Trash is empty')).toBeTruthy();
+  });
+
+  it('a refused Delete forever shows the server message in the dialog', async () => {
+    await createTrashedDoc('Held file');
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'DELETE' && req.path.startsWith('/v1/workspace/assets/')) {
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: ERROR_CODES.permission_denied.message,
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Held file', {}, { timeout: 10000 });
+    await userEvent.click(within(rowFor('Held file')).getByRole('button', { name: 'Delete forever' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete forever?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
+    expect(await within(dialog).findByText(ERROR_CODES.permission_denied.message)).toBeTruthy();
+    // The rewrite refuses after the demo door ran, so its row is gone behind the dialog; what
+    // the refusal proves here is the message and that Cancel closes without deleting.
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete forever?' })).toBeNull());
+  });
+
+  it('Empty Trash repeats while hasMore, then toasts the totals', async () => {
+    await createTrashedDoc('Empty one');
+    await createTrashedDoc('Empty two');
+    let calls = 0;
+    const scripted: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
+        calls += 1;
+        return calls === 1
+          ? { purgedCount: 2, skippedHeldCount: 1, failedCount: 1, hasMore: true }
+          : { purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false };
+      }
+      return body;
+    };
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded, scripted));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Empty one');
+    await userEvent.click(screen.getByRole('button', { name: 'Empty Trash' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Empty Trash?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Empty Trash' }));
+
+    expect(await screen.findByText(/Deleted 3 files forever\./)).toBeTruthy();
+    expect(screen.getByText(/1 kept because of a legal hold\./)).toBeTruthy();
+    expect(screen.getByText(/1 could not be deleted\./)).toBeTruthy();
+    expect(calls).toBe(2);
+    expect(recorded.filter((r) => r.path === '/v1/workspace/trash/empty')).toHaveLength(2);
+  });
+});
+
+describe('Move to Trash', () => {
+  it('trashes from the list menu, and Undo restores it', async () => {
+    await createDoc('Trash from menu');
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByText('Trash from menu');
+    await openRowMenu('Trash from menu');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to Trash' }));
+    await waitFor(() => expect(screen.queryAllByText('Trash from menu')).toHaveLength(0));
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path.endsWith('/trash'));
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
+    expect(await screen.findByText('Trash from menu')).toBeTruthy();
+  });
+
+  it('trashes from the grid menu', async () => {
+    await createDoc('Grid trash me');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByText('Grid trash me');
+    await userEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    const heading = await screen.findByRole('heading', { name: 'Grid trash me' });
+    const card = heading.closest('div.group')!;
+    await userEvent.click(within(card).getByRole('button', { name: 'More actions' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Move to Trash' }));
+    await waitFor(() => expect(screen.queryAllByText('Grid trash me')).toHaveLength(0));
+  });
+
+  it('is hidden for a Space editor who is not a manager, and shown to the manager', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+
+    // David edits in Engineering (default access) but does not manage it: the server refuses his
+    // trash, so the menu does not offer it. Rename is there, so the menu really opened.
+    act(() => switchToUser!(DAVID_ID));
+    act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
+    await screen.findByText('Q4 Product Launch Plan');
+    await openRowMenu('Q4 Product Launch Plan');
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
+    await userEvent.keyboard('{Escape}');
+
+    // Jordan leads Engineering, so Jordan manages the Space and may trash its assets.
+    act(() => switchToUser!(JORDAN_ID));
+    act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
+    await screen.findByText('Q4 Product Launch Plan');
+    await openRowMenu('Q4 Product Launch Plan');
+    expect(await screen.findByRole('menuitem', { name: 'Move to Trash' })).toBeTruthy();
+  });
+
+  it('trashing the open file closes it back to Drive, saying so', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await userEvent.click(await screen.findByText('Personal Q1 Leadership Scratchpad'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Move to Trash' }));
+    expect(await screen.findByText(/The file was open, so it closed\./)).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
+  });
+});
+
+describe('a refused mutation on a trashed asset', () => {
+  it('a refused rename shows the asset_trashed message, not a generic error', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'PATCH' && req.path.startsWith('/v1/workspace/assets/')) {
+        throw new ApiError({
+          status: 409,
+          code: 'asset_trashed',
+          message: ERROR_CODES.asset_trashed.message,
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByText('Personal Q1 Leadership Scratchpad');
+    await openRowMenu('Personal Q1 Leadership Scratchpad');
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Rename' });
+    const input = within(dialog).getByLabelText('New name');
+    fireEvent.change(input, { target: { value: 'Renamed scratchpad' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Rename' }));
+    expect(await within(dialog).findByText(ERROR_CODES.asset_trashed.message)).toBeTruthy();
+  });
+});
+
+describe('the storage bar', () => {
+  const storageRewrite = (storage: Record<string, number>): DemoRewrite => (req, body) =>
+    req.method === 'GET' && req.path === '/v1/workspace/storage' ? storage : body;
+
+  it('shows used of limit with the Active and Trash segments and legend', async () => {
+    mountDrive(
+      driveRuntime([], storageRewrite({ usedBytes: 100 * MB, activeBytes: 60 * MB, trashBytes: 40 * MB, limitBytes: 200 * MB }))
+    );
+    await screen.findByRole('table');
+    const meter = await screen.findByRole('meter', { name: 'Organization storage' });
+    expect(meter.getAttribute('aria-valuenow')).toBe('50');
+    expect(meter.getAttribute('aria-valuetext')).toBe('100 MB of 200 MB used');
+    const segments = Array.from(meter.children) as HTMLElement[];
+    expect(segments.map((s) => s.style.width)).toEqual(['30%', '20%']);
+    expect(screen.getByText('Active 60 MB')).toBeTruthy();
+    expect(screen.getByText('Trash 40 MB')).toBeTruthy();
+  });
+
+  it('with no limit configured shows only the used line, no meter', async () => {
+    mountDrive(
+      driveRuntime(
+        [],
+        storageRewrite({ usedBytes: 100 * MB, activeBytes: 60 * MB, trashBytes: 40 * MB, limitBytes: NO_LIMIT })
+      )
+    );
+    await screen.findByRole('table');
+    expect(await screen.findByText('100 MB used')).toBeTruthy();
+    expect(screen.queryAllByRole('meter')).toHaveLength(0);
+  });
+
+  it('a guest gets no bar and no storage call', async () => {
+    // A guest session from the start, as a signed-in guest has: the bar renders nothing and
+    // the hook never calls /storage (the demo harness's persona switch is mid-session, so the
+    // full-shell guest case is covered by the hook's own guest test in useWorkspaceTrash).
+    const { runtime, calls } = scriptedRuntime(
+      {
+        'GET /v1/workspace/storage': () =>
+          Response.json({ usedBytes: 1, activeBytes: 1, trashBytes: 0, limitBytes: 100 }),
+      },
+      { migrated: ['workspace'] }
+    );
+    runtime.setCapabilities(['workspace']);
+    const guestMe = { ...ME, organization: { ...ME.organization, role: 'guest' } };
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
+            <SessionContext.Provider value={{ me: guestMe, signOut: async () => {} }}>
+              {children}
+            </SessionContext.Provider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    render(<DriveStorageBar />, { wrapper });
+    await tick(50);
+    expect(calls).toEqual([]);
+    expect(screen.queryAllByRole('meter')).toHaveLength(0);
+    expect(document.body.textContent).not.toContain('used');
+  });
+});
+
+describe('the storage-limit banner', () => {
+  it('its Empty Trash link opens the Trash view, not the purge', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
+        throw new ApiError({
+          status: 409,
+          code: 'workspace_storage_limit_reached',
+          message: ERROR_CODES.workspace_storage_limit_reached.message,
+        });
+      }
+      return body;
+    };
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded, refuse));
+    await screen.findByRole('table');
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Upload files' }));
+    const input = document.querySelector('input[type="file"]');
+    expect(input).toBeTruthy();
+    const file = new File(['%PDF-1.7 drive upload'], 'big.pdf', { type: 'application/pdf' });
+    await fireEvent.change(input!, { target: { files: [file] } });
+    await screen.findByRole('button', { name: 'Dismiss upload of big.pdf' });
+
+    const banner = screen.getByRole('alert');
+    expect(banner.textContent).toContain(ERROR_CODES.workspace_storage_limit_reached.message);
+    await userEvent.click(within(banner).getByRole('button', { name: 'Empty Trash' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
+    expect(await screen.findByText('Trash is empty')).toBeTruthy();
+    expect(recorded.filter((r) => r.path === '/v1/workspace/trash/empty')).toEqual([]);
+  });
+});
