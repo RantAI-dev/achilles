@@ -47,7 +47,7 @@ const DesktopWorkList: React.FC<AllWorkListProps> = ({
   onOpen,
   caption = 'Work items',
 }) => (
-  <div className="min-w-0 overflow-x-auto rounded-lg border border-border bg-card">
+  <div className="@container min-w-0 overflow-x-auto rounded-lg border border-border bg-card">
     <table aria-label={caption} className="w-full min-w-[940px] border-collapse text-left">
       <thead className="border-b border-border bg-muted/30">
         <tr>
@@ -57,11 +57,11 @@ const DesktopWorkList: React.FC<AllWorkListProps> = ({
           <HeadCell>Key</HeadCell>
           <HeadCell>Title</HeadCell>
           <HeadCell>Type</HeadCell>
-          <HeadCell>Parent</HeadCell>
+          <HeadCell className="hidden @[1230px]:table-cell">Parent</HeadCell>
           <HeadCell>Project</HeadCell>
-          <HeadCell>Team</HeadCell>
+          <HeadCell className="hidden @[1230px]:table-cell">Team</HeadCell>
           <HeadCell>Status</HeadCell>
-          <HeadCell>Readiness</HeadCell>
+          <HeadCell className="hidden @[1230px]:table-cell">Readiness</HeadCell>
           <HeadCell>Assignee</HeadCell>
           <HeadCell>Due</HeadCell>
           {columns.start && <HeadCell>Start</HeadCell>}
@@ -93,10 +93,14 @@ const DesktopWorkList: React.FC<AllWorkListProps> = ({
                   aria-label={`Select ${task.key ?? task.title}`}
                 />
               </td>
-              <Cell className="whitespace-nowrap tabular-nums text-fg-3">{task.key ?? '—'}</Cell>
+              <Cell className="whitespace-nowrap tabular-nums text-fg-3">
+                {task.key ?? '—'}
+                {parent && <span className="block max-w-24 truncate text-xs @[1230px]:hidden">↳ {parent.key ?? parent.title}</span>}
+              </Cell>
               <Cell className="max-w-[260px]">
                 <button
                   type="button"
+                  title={task.title}
                   onClick={(event) => {
                     event.stopPropagation();
                     onOpen(task.id);
@@ -115,7 +119,7 @@ const DesktopWorkList: React.FC<AllWorkListProps> = ({
                   <span className="truncate text-fg-2">{kindOf(task)}</span>
                 </span>
               </Cell>
-              <Cell className="max-w-[150px] whitespace-nowrap text-fg-3">
+              <Cell className="hidden max-w-[150px] whitespace-nowrap text-fg-3 @[1230px]:table-cell">
                 {parent ? <span className="truncate">{parent.key ?? parent.title}</span> : '—'}
               </Cell>
               <Cell className="max-w-[150px]">
@@ -127,12 +131,16 @@ const DesktopWorkList: React.FC<AllWorkListProps> = ({
                 ) : (
                   <span className="text-fg-3">No project</span>
                 )}
+                {task.teamId && <span className="block truncate text-xs text-fg-3 @[1230px]:hidden">{teamNameOf(task.teamId, teams)}</span>}
               </Cell>
-              <Cell className="max-w-[140px] truncate text-fg-2">{teamNameOf(task.teamId, teams)}</Cell>
+              <Cell className="hidden max-w-[140px] truncate text-fg-2 @[1230px]:table-cell">{teamNameOf(task.teamId, teams)}</Cell>
               <Cell>
                 <WorkStatusBadge item={task} customTypes={customTypes} />
+                {blocked !== 'Ready' && (
+                  <span className="mt-1 block text-xs text-fg-2 @[1230px]:hidden">{blocked}</span>
+                )}
               </Cell>
-              <Cell className="whitespace-nowrap">
+              <Cell className="hidden whitespace-nowrap @[1230px]:table-cell">
                 <span className={cn('text-xs', blocked.startsWith('Blocked') ? 'cal-tone-red font-medium text-[var(--ce-text)]' : 'text-fg-3')}>
                   {blocked}
                 </span>
