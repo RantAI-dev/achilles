@@ -107,8 +107,8 @@ mod tests {
         assert_eq!(response.limit_bytes, 9_007_199_254_740_991);
         let json = serde_json::to_value(&response).unwrap();
         assert_eq!(
-            json["limitBytes"],
-            serde_json::json!(9_007_199_254_740_991_u64)
+            json.get("limitBytes"),
+            Some(&serde_json::json!(9_007_199_254_740_991_u64))
         );
     }
 }
