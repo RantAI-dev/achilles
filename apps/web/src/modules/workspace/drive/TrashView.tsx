@@ -16,6 +16,9 @@ interface TrashViewProps {
   currentUserId: string;
   spacesById: ReadonlyMap<string, SpaceResponse>;
   onOpen: (assetId: string) => void;
+  /** Whether a search text or a type filter is set, so an empty page can say why. */
+  hasFilters?: boolean;
+  onClearFilters?: () => void;
   hasMore: boolean;
   isFetchingNextPage: boolean;
   onShowMore: () => void;
@@ -39,6 +42,8 @@ export const TrashView: React.FC<TrashViewProps> = ({
   currentUserId,
   spacesById,
   onOpen,
+  hasFilters = false,
+  onClearFilters,
   hasMore,
   isFetchingNextPage,
   onShowMore,
@@ -62,7 +67,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
     <div>
       <div className="mb-3 flex items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          {assets.length === 0
+          {assets.length === 0 && !hasFilters
             ? 'Nothing here is waiting to be deleted forever.'
             : 'Files here are deleted forever after 30 days, or sooner with Delete forever.'}
         </p>
@@ -71,7 +76,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
           variant="outline"
           size="sm"
           className="shrink-0"
-          disabled={assets.length === 0}
+          disabled={assets.length === 0 && !hasFilters}
           onClick={() => setEmptyTrashOpen(true)}
         >
           <Trash2 className="h-3.5 w-3.5" />
@@ -80,10 +85,24 @@ export const TrashView: React.FC<TrashViewProps> = ({
       </div>
 
       {assets.length === 0 ? (
-        <div className="py-16 text-center space-y-2">
-          <p className="text-sm font-medium text-foreground">Trash is empty</p>
-          <p className="text-sm text-muted-foreground">Files you move to Trash will appear here.</p>
-        </div>
+        hasFilters ? (
+          <div className="py-16 text-center space-y-3">
+            <p className="text-sm font-medium text-foreground">No files in Trash match</p>
+            <p className="text-sm text-muted-foreground">Try a different search or filter.</p>
+            {onClearFilters && (
+              <div className="flex items-center justify-center gap-2">
+                <Button type="button" variant="outline" size="sm" onClick={onClearFilters}>
+                  Clear filters
+                </Button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="py-16 text-center space-y-2">
+            <p className="text-sm font-medium text-foreground">Trash is empty</p>
+            <p className="text-sm text-muted-foreground">Files you move to Trash will appear here.</p>
+          </div>
+        )
       ) : (
         <div className="w-full rounded-lg border border-border bg-card overflow-hidden">
           <table className="w-full text-left border-collapse">

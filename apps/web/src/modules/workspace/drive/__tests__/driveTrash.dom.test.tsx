@@ -98,6 +98,24 @@ describe('the Trash view', () => {
     await waitForRequest(recorded, (r) => r.path.includes('view=trash'));
   });
 
+  it('a filter matching nothing says so, keeps Empty Trash enabled, and Clear filters restores the row', async () => {
+    await createTrashedDoc('Filterable file');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Filterable file');
+
+    fireEvent.change(screen.getByPlaceholderText('Search files...'), {
+      target: { value: 'no such file' },
+    });
+    expect(await screen.findByText('No files in Trash match')).toBeTruthy();
+    expect(screen.queryAllByText('Trash is empty')).toHaveLength(0);
+    expect((screen.getByRole('button', { name: 'Empty Trash' }) as HTMLButtonElement).disabled).toBe(false);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(await screen.findByText('Filterable file')).toBeTruthy();
+  });
+
   it('lists newest trashed first, with where it was and when it goes forever', async () => {
     await createTrashedDoc('First trashed');
     await tick(10);
