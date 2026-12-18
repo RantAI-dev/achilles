@@ -1475,6 +1475,150 @@ export interface paths {
         patch: operations["update_department"];
         trace?: never;
     };
+    "/v1/features/{featureId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_feature"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_feature"];
+        trace?: never;
+    };
+    "/v1/features/{featureId}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_decisions"];
+        put?: never;
+        post: operations["add_decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/features/{featureId}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_documents"];
+        put?: never;
+        post: operations["add_document"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_goals"];
+        put?: never;
+        post: operations["create_goal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/goals/{goalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_goal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_goal"];
+        trace?: never;
+    };
+    "/v1/handovers/{handoverId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_handover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/initiatives": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_initiatives"];
+        put?: never;
+        post: operations["create_initiative"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/initiatives/{initiativeId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_initiative"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/work-team-pins/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["pin_team"];
+        post?: never;
+        delete: operations["unpin_team"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/meetings": {
         parameters: {
             query?: never;
@@ -1737,6 +1881,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_metrics"];
+        put?: never;
+        post: operations["create_metric"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/metrics/{metricId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_metric"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/metrics/{metricId}/observations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_observations"];
+        put?: never;
+        post: operations["record_observation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/notification-settings": {
         parameters: {
             query?: never;
@@ -1817,6 +2009,774 @@ export interface paths {
         put?: never;
         /** Marks one notification read (idempotent). */
         post: operations["mark_one_read"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/observations/{observationId}/follow-ups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["create_followup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/opportunities/{opportunityId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_opportunity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_opportunity"];
+        trace?: never;
+    };
+    "/v1/opportunities/{opportunityId}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_evidence"];
+        put?: never;
+        post: operations["add_evidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/product-areas/{areaId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["delete_area"];
+        options?: never;
+        head?: never;
+        patch: operations["update_area"];
+        trace?: never;
+    };
+    "/v1/product-areas/{areaId}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["merge_area"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_products"];
+        put?: never;
+        post: operations["create_product"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_product"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/areas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_areas"];
+        put?: never;
+        post: operations["create_area"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_product_contributors"];
+        put?: never;
+        post: operations["add_product_contributor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/contributors/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_product_contributor"];
+        options?: never;
+        head?: never;
+        patch: operations["update_product_contributor"];
+        trace?: never;
+    };
+    "/v1/products/{productId}/features": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_features"];
+        put?: never;
+        post: operations["create_feature"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/opportunities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_opportunities"];
+        put?: never;
+        post: operations["create_opportunity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_releases"];
+        put?: never;
+        post: operations["create_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_product_teams"];
+        put?: never;
+        post: operations["link_product_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/products/{productId}/teams/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["unlink_product_team"];
+        options?: never;
+        head?: never;
+        patch: operations["update_product_team"];
+        trace?: never;
+    };
+    "/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_projects"];
+        put?: never;
+        post: operations["create_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_project"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["archive_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_budget"];
+        put: operations["upsert_budget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/budget/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["record_budget_payment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/contributors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_project_contributors"];
+        put?: never;
+        post: operations["add_project_contributor"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/contributors/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["remove_project_contributor"];
+        options?: never;
+        head?: never;
+        patch: operations["update_project_contributor"];
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/controls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_controls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/handovers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_handovers"];
+        put?: never;
+        post: operations["submit_handover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/milestones": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_milestones"];
+        put?: never;
+        post: operations["create_milestone"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/milestones/{milestoneId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_milestone"];
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/product-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["replace_links"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["reopen_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["restore_project"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/risks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_risks"];
+        put?: never;
+        post: operations["create_risk"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/risks/{riskId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_risk"];
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/sprints": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_sprints"];
+        put?: never;
+        post: operations["create_sprint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/target-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_target_changes"];
+        put?: never;
+        post: operations["record_target_change"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_project_teams"];
+        put?: never;
+        post: operations["link_project_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{projectId}/teams/{teamId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations["unlink_project_team"];
+        options?: never;
+        head?: never;
+        patch: operations["update_project_team"];
+        trace?: never;
+    };
+    "/v1/releases/{releaseId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_release"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_release"];
+        trace?: never;
+    };
+    "/v1/releases/{releaseId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["confirm_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/releases/{releaseId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["review_release"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_requests"];
+        put?: never;
+        post: operations["create_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/requests/{requestId}/decisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/requests/{requestId}/fulfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["fulfill_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/requests/{requestId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resolve_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/requests/{requestId}/resubmit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["resubmit_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sprints/{sprintId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_sprint"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sprints/{sprintId}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["finish_sprint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sprints/{sprintId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["replace_sprint_items"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sprints/{sprintId}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["start_sprint"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1968,6 +2928,380 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists authorized work items with filters, focus, sorting, and opaque cursor pagination. */
+        get: operations["list_work_items"];
+        put?: never;
+        /** Creates a new work item with an immutable key and idempotency replay protection. */
+        post: operations["create_work_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/bulk-edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Atomically applies a shared patch across multiple targets; any stale version aborts all writes. */
+        post: operations["bulk_edit_work_items"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns full detail for one authorized work item. */
+        get: operations["get_work_item"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Updates allowed fields on a work item using optimistic locking (`expectedVersion`). */
+        patch: operations["patch_work_item"];
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/checklist": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Appends a checklist entry to a work item. */
+        post: operations["add_work_item_checklist_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/checklist/{entryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Deletes an unpromoted checklist entry. */
+        delete: operations["delete_work_item_checklist_entry"];
+        options?: never;
+        head?: never;
+        /** Updates an unpromoted checklist entry. */
+        patch: operations["patch_work_item_checklist_entry"];
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/checklist/{entryId}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Atomically promotes an incomplete checklist entry to a child Task; retries return the same child. */
+        post: operations["promote_work_item_checklist_entry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists paginated comments on an authorized work item. */
+        get: operations["list_work_item_comments"];
+        put?: never;
+        /** Posts a threaded comment on an authorized work item. */
+        post: operations["create_work_item_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists paginated append-only history entries for an authorized work item. */
+        get: operations["list_work_item_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Atomically replaces direct product, feature, blocker, related, and duplicate links. */
+        put: operations["replace_work_item_links"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves a standalone work item to another project/team while preserving its immutable key. */
+        post: operations["move_work_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/reparent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reparents a work item within the same project scope, checking max depth and unified wait-graph cycles. */
+        post: operations["reparent_work_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/transition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Transitions a work item's workflow category, enforcing active blocker guards. */
+        post: operations["transition_work_item"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-items/{itemId}/watchers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Replaces the watcher set on an authorized work item. */
+        put: operations["replace_work_item_watchers"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-people/{userId}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_person_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_work_requests"];
+        put?: never;
+        post: operations["create_work_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-requests/{requestId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_work_request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-requests/{requestId}/decide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["decide_work_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-teams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_work_teams"];
+        put?: never;
+        post: operations["create_work_team"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-teams/{teamId}/contexts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_team_contexts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-teams/{teamId}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_team_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["update_team_settings"];
+        trace?: never;
+    };
+    "/v1/work-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists saved work views owned by the caller. */
+        get: operations["list_work_views"];
+        put?: never;
+        /** Creates a saved work view for the caller. */
+        post: operations["create_work_view"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/work-views/{viewId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns one saved work view owned by the caller. */
+        get: operations["get_work_view"];
+        put?: never;
+        post?: never;
+        /** Deletes a saved work view owned by the caller. */
+        delete: operations["delete_work_view"];
+        options?: never;
+        head?: never;
+        /** Updates a saved work view owned by the caller. */
+        patch: operations["patch_work_view"];
         trace?: never;
     };
     "/v1/workspace/assets": {
@@ -2581,6 +3915,21 @@ export interface components {
          * @enum {string}
          */
         BlobStatus: "pending" | "ready";
+        /** @description Result of an atomic bulk edit. */
+        BulkEditResult: {
+            items: components["schemas"]["WorkItemSummary"][];
+        };
+        /** @description One target item and its expected version inside a bulk edit request. */
+        BulkEditTarget: {
+            /** Format: int64 */
+            expectedVersion: number;
+            id: string;
+        };
+        /** @description Atomic batch update across multiple work items. */
+        BulkEditWorkItems: {
+            changes: components["schemas"]["WorkItemChanges"];
+            targets: components["schemas"]["BulkEditTarget"][];
+        };
         BusyRowResponse: {
             endAt: string;
             ownerDisplayName: string;
@@ -2720,10 +4069,37 @@ export interface components {
             /** @description `admin` or `member`. Ownership moves only through transfer-ownership or leave. */
             role: string;
         };
+        /** @description One checklist entry inside a work item. */
+        ChecklistEntry: {
+            createdAt: string;
+            id: string;
+            isDone: boolean;
+            itemId: string;
+            /** Format: int32 */
+            position: number;
+            promotedItemId?: string | null;
+            text: string;
+            updatedAt: string;
+        };
         /** @description The password-reset confirmation body. */
         ConfirmPasswordResetRequest: {
             password: string;
             token: string;
+        };
+        ConfirmReleaseRequest: {
+            /** Format: int64 */
+            expectedVersion: number;
+            reviewToken: string;
+        };
+        /** @description One active direct contributor on a project or product. */
+        ContributorRow: {
+            canManageParticipation: boolean;
+            displayName: string;
+            id: string;
+            roleLabel: string;
+            userId: string;
+            /** Format: int64 */
+            version: number;
         };
         /**
          * @description Conversation kind on the wire.
@@ -2801,6 +4177,11 @@ export interface components {
         CreateCardRequest: {
             cardType?: string | null;
             input?: Record<string, never> | null;
+        };
+        /** @description Request body to add a direct individual contributor to a project or product. */
+        CreateContributor: {
+            roleLabel: string;
+            userId: string;
         };
         /** @description Request body for `POST /v1/conversations`. */
         CreateConversationRequest: {
@@ -2911,6 +4292,13 @@ export interface components {
             teamId?: string | null;
             visibility?: string | null;
         };
+        /** @description Request body to link an existing People team to a project or product. */
+        CreateTeamLink: {
+            contactId: string;
+            participants: components["schemas"]["TeamParticipantInput"][];
+            responsibility: string;
+            teamId: string;
+        };
         /** @description Request body to create a team. */
         CreateTeamRequest: {
             autoSpace?: boolean | null;
@@ -2927,6 +4315,13 @@ export interface components {
             memberIds?: string[] | null;
             name: string;
         };
+        /** @description Composite atomic create command from Work (`POST /v1/work-teams`). */
+        CreateWorkTeamRequest: {
+            assignment?: null | components["schemas"]["WorkTeamInitialAssignment"];
+            context?: null | components["schemas"]["WorkTeamInitialContext"];
+            settings: components["schemas"]["WorkTeamSettingsInput"];
+            team: components["schemas"]["WorkTeamSpec"];
+        };
         /** @description The create response: the link, and the token and the path a client opens, shown once. */
         CreatedShareLinkResponse: {
             audience: string;
@@ -2937,6 +4332,13 @@ export interface components {
             role: string;
             token: string;
             url: string;
+        };
+        /** @description Result of `POST /v1/work-teams`. */
+        CreatedWorkTeam: {
+            itemId?: string | null;
+            linkId?: string | null;
+            settings: components["schemas"]["TeamSettings"];
+            teamId: string;
         };
         /**
          * @description The current file version of a Drive file, carried on attach, thumbnail and duplicate
@@ -2951,6 +4353,30 @@ export interface components {
             sizeBytes: number;
             /** Format: int32 */
             versionNumber: number;
+        };
+        DecideHandover: {
+            decision: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            reason?: string | null;
+        };
+        DecideServiceRequest: {
+            decision: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            reason?: string | null;
+            stepId: string;
+        };
+        DecideWorkRequest: {
+            assigneeId?: string | null;
+            decision: string;
+            destinationTeamId?: string | null;
+            duplicateOfId?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            priority?: string | null;
+            projectId?: string | null;
+            reason?: string | null;
         };
         /** @description A page of departments. */
         DepartmentPage: {
@@ -3118,6 +4544,65 @@ export interface components {
          * @enum {string}
          */
         ExternalContactStatus: "pending" | "accepted" | "blocked";
+        FeatureDecision: {
+            actorId: string;
+            createdAt: string;
+            featureId: string;
+            id: string;
+            isSuperseded: boolean;
+            reason: string;
+            supersedesId?: string | null;
+            title: string;
+        };
+        FeatureDetail: {
+            areaId: string;
+            createdAt: string;
+            decisions: components["schemas"]["FeatureDecision"][];
+            dependencyIds: string[];
+            description: string;
+            documents: components["schemas"]["FeatureDocument"][];
+            effectiveOn?: string | null;
+            id: string;
+            linkedWorkItemIds: string[];
+            migrationMessage: string;
+            name: string;
+            ownerId: string;
+            parentId?: string | null;
+            productId: string;
+            stage: string;
+            stageReason: string;
+            subfeatureIds: string[];
+            updatedAt: string;
+            usedByIds: string[];
+            /** Format: int64 */
+            version: number;
+        };
+        FeatureDocument: {
+            createdAt: string;
+            createdBy: string;
+            featureId: string;
+            id: string;
+            revision: string;
+            sourceId: string;
+            title: string;
+        };
+        FeatureSummary: {
+            areaId: string;
+            createdAt: string;
+            description: string;
+            effectiveOn?: string | null;
+            id: string;
+            migrationMessage: string;
+            name: string;
+            ownerId: string;
+            parentId?: string | null;
+            productId: string;
+            stage: string;
+            stageReason: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
         /** @description Validation error for a single request field or parameter. */
         FieldError: {
             code: string;
@@ -3133,6 +4618,11 @@ export interface components {
             sizeBytes: number;
             url: string;
         };
+        FinishSprint: {
+            /** Format: int64 */
+            expectedVersion: number;
+            nextSprintId?: string | null;
+        };
         FreeBusyRequestBody: {
             fromAt: string;
             toAt: string;
@@ -3146,6 +4636,31 @@ export interface components {
             busy: components["schemas"]["BusyRowResponse"][];
             userId: string;
             visibility: string;
+        };
+        FulfillRequest: {
+            assigneeId: string;
+            fulfillmentStepId: string;
+            priority?: string | null;
+            projectId?: string | null;
+            teamId?: string | null;
+        };
+        GoalDetail: {
+            createdAt: string;
+            description: string;
+            endsOn: string;
+            id: string;
+            keyResults: components["schemas"]["KeyResultDetail"][];
+            outcomeStatus: string;
+            ownerId: string;
+            periodLabel: string;
+            productIds: string[];
+            projectIds: string[];
+            startsOn: string;
+            status: string;
+            title: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
         };
         /** @description The subject of one grant, as the API shows it. `email` is null for a group. */
         GrantSubjectResponse: {
@@ -3189,6 +4704,20 @@ export interface components {
             occursOn: string;
             updatedAt: string;
         };
+        InitiativeDetail: {
+            createdAt: string;
+            description: string;
+            goalIds: string[];
+            id: string;
+            ownerId: string;
+            productIds: string[];
+            projectIds: string[];
+            status: string;
+            title: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
         /** @enum {string} */
         InviteRole: "owner" | "admin" | "member" | "guest";
         InviteUserRequest: {
@@ -3206,6 +4735,15 @@ export interface components {
             roomName: string;
             serverUrl: string;
             token: string;
+        };
+        KeyResultDetail: {
+            goalId: string;
+            id: string;
+            outcomeStatus: string;
+            ownerId: string;
+            title: string;
+            /** Format: int64 */
+            version: number;
         };
         /** @description Optional request body for `POST /v1/conversations/{id}/leave`. An owner names the successor here. */
         LeaveConversationRequest: {
@@ -3394,6 +4932,11 @@ export interface components {
          * @enum {string}
          */
         MemberRole: "owner" | "admin" | "member";
+        MergeProductArea: {
+            /** Format: int64 */
+            expectedVersion: number;
+            targetAreaId: string;
+        };
         /**
          * @description Message kind on the wire.
          * @enum {string}
@@ -3458,9 +5001,307 @@ export interface components {
             system: null | components["schemas"]["SystemInfo"];
             threadRootId: string | null;
         };
+        MetricDetail: {
+            /** Format: double */
+            absoluteDelta?: number | null;
+            /** Format: double */
+            baseline: number;
+            /** Format: double */
+            clampedProgressPercent?: number | null;
+            createdAt: string;
+            direction: string;
+            featureId?: string | null;
+            id: string;
+            keyResultId?: string | null;
+            latestObservedOn?: string | null;
+            /** Format: double */
+            latestValue?: number | null;
+            name: string;
+            ownerId: string;
+            projectId?: string | null;
+            /** Format: double */
+            relativeProgressPercent?: number | null;
+            releaseId?: string | null;
+            reviewOn?: string | null;
+            sourceKind: string;
+            sourceRef?: string | null;
+            status: string;
+            /** Format: double */
+            target: number;
+            unit: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+            windowLabel: string;
+        };
+        MetricObservation: {
+            id: string;
+            learning: string;
+            metricId: string;
+            observedOn: string;
+            recordedAt: string;
+            recordedBy: string;
+            sourceKind: string;
+            sourceRef?: string | null;
+            supersedesId?: string | null;
+            /** Format: double */
+            value: number;
+        };
+        /** @description Monetary value in integer minor units plus ISO 4217 currency code (never float). */
+        Money: {
+            /** Format: int64 */
+            amount: number;
+            currency: string;
+        };
         /** @description Request body to move an asset: a Space id, or explicit `null` for My Drive. */
         MoveAssetRequest: {
             spaceId: string | null;
+        };
+        /** @description Request body to move an item across project/team context while preserving its immutable key. */
+        MoveWorkItem: {
+            /** Format: int64 */
+            expectedVersion: number;
+            projectId?: string | null;
+            teamId?: string | null;
+        };
+        NewApprovalStep: {
+            approverId?: string | null;
+            name: string;
+            teamId?: string | null;
+        };
+        /** @description Request body to add a checklist entry to a work item. */
+        NewChecklistEntry: {
+            /** Format: int64 */
+            expectedVersion: number;
+            text: string;
+        };
+        NewFeature: {
+            areaId?: string | null;
+            dependencyIds?: string[];
+            description?: string;
+            name: string;
+            ownerId?: string | null;
+            parentId?: string | null;
+            stage?: string;
+        };
+        NewFeatureDecision: {
+            reason: string;
+            supersedesId?: string | null;
+            title: string;
+        };
+        NewFeatureDocument: {
+            revision?: string;
+            sourceId: string;
+            title?: string;
+        };
+        NewGoal: {
+            description?: string;
+            endsOn: string;
+            keyResults?: components["schemas"]["NewKeyResultInput"][];
+            ownerId?: string | null;
+            periodLabel: string;
+            productIds?: string[];
+            projectIds?: string[];
+            startsOn: string;
+            status?: string;
+            title: string;
+        };
+        NewHandover: {
+            proof: string;
+            recipientId: string;
+            reviewOn?: string | null;
+            riskAcceptanceNote?: string | null;
+            summary: string;
+        };
+        NewInitiative: {
+            description?: string;
+            goalIds?: string[];
+            ownerId?: string | null;
+            productIds?: string[];
+            projectIds?: string[];
+            status?: string;
+            title: string;
+        };
+        NewKeyResultInput: {
+            ownerId?: string | null;
+            title: string;
+        };
+        NewMetric: {
+            /** Format: double */
+            baseline: number;
+            direction: string;
+            featureId?: string | null;
+            keyResultId?: string | null;
+            name: string;
+            ownerId?: string | null;
+            projectId?: string | null;
+            releaseId?: string | null;
+            reviewOn?: string | null;
+            sourceKind?: string;
+            sourceRef?: string | null;
+            /** Format: double */
+            target: number;
+            unit: string;
+            windowLabel?: string;
+        };
+        NewMilestone: {
+            isRequired?: boolean | null;
+            notes?: string;
+            ownerId: string;
+            targetOn: string;
+            title: string;
+        };
+        NewObservation: {
+            learning?: string;
+            observedOn: string;
+            sourceKind?: string;
+            sourceRef?: string | null;
+            supersedesId?: string | null;
+            /** Format: double */
+            value: number;
+        };
+        NewObservationFollowup: {
+            ownerId?: string | null;
+            productId?: string | null;
+            title: string;
+        };
+        NewOpportunity: {
+            ensureDirectProductLinks?: boolean;
+            evidenceContext?: string;
+            featureIds?: string[];
+            horizon?: string;
+            ownerId?: string | null;
+            priority?: string;
+            problem: string;
+            projectIds?: string[];
+            /** Format: int32 */
+            rank?: number;
+            requiredItemIds?: string[];
+            sourceReleaseId?: string | null;
+            sourceSummary?: string;
+        };
+        NewOpportunityEvidence: {
+            partId?: string | null;
+            partType?: string | null;
+            resourceId?: string | null;
+            resourceType?: string | null;
+            revisionId?: string | null;
+            senderLabel?: string;
+            sourceId?: string | null;
+            sourceKind: string;
+            sourceModule?: string | null;
+            summary: string;
+        };
+        NewProduct: {
+            audience: string;
+            memberIds: string[];
+            name: string;
+            ownerId: string;
+            visibility: string;
+            vision: string;
+        };
+        NewProductArea: {
+            description?: string;
+            isDefault?: boolean;
+            name: string;
+        };
+        NewProject: {
+            color: string;
+            description: string;
+            key: string;
+            leadId: string;
+            memberIds: string[];
+            name: string;
+            ownerTeamId?: string | null;
+            targetOn?: string | null;
+            visibility: string;
+        };
+        NewRelease: {
+            correctsReleaseId?: string | null;
+            featureId?: string | null;
+            itemIds: string[];
+            name: string;
+            notes?: string;
+            ownerId: string;
+            plannedOn?: string | null;
+        };
+        NewRisk: {
+            mitigation?: string;
+            ownerId: string;
+            severity: string;
+            targetOn?: string | null;
+            title: string;
+        };
+        NewServiceRequest: {
+            answers?: unknown;
+            approvers?: components["schemas"]["NewApprovalStep"][] | null;
+            description?: string | null;
+            destinationTeamId?: string | null;
+            /** Format: int32 */
+            formVersion?: number | null;
+            priority?: string | null;
+            projectId?: string | null;
+            serviceId: string;
+            sourceId?: string | null;
+            sourceKind?: string | null;
+            title: string;
+        };
+        NewSprint: {
+            endsOn: string;
+            goal?: string;
+            itemIds?: string[];
+            name: string;
+            startsOn: string;
+        };
+        NewTargetChange: {
+            /** Format: int64 */
+            expectedVersion: number;
+            newTargetOn: string;
+            reason: string;
+        };
+        /** @description Request body to post a comment on a work item. */
+        NewWorkComment: {
+            attachmentIds?: string[];
+            body: string;
+            replyToId?: string | null;
+        };
+        /** @description Request body to create a new work item. `projectId: null` explicitly creates an unscoped item. */
+        NewWorkItem: {
+            acceptance?: string;
+            assigneeId: string;
+            checklist?: string[];
+            description?: string;
+            dueOn?: string | null;
+            featureIds?: string[];
+            fieldValues?: Record<string, never>;
+            labels?: string[];
+            parentId?: string | null;
+            priority?: string;
+            productIds?: string[];
+            projectId?: string | null;
+            publishOn?: string | null;
+            startOn?: string | null;
+            teamId?: string | null;
+            title: string;
+            typeKey: string;
+        };
+        NewWorkRequest: {
+            description?: string;
+            destinationTeamId?: string | null;
+            priority?: string | null;
+            projectId?: string | null;
+            sourceId?: string | null;
+            sourceKind?: string | null;
+            title: string;
+        };
+        /** @description Request body to create a saved work view. */
+        NewWorkView: {
+            columns?: string[];
+            filters?: Record<string, never>;
+            groupBy?: string | null;
+            layout?: string;
+            name: string;
+            sort?: string;
         };
         /** @description Keyset page of notifications. */
         NotificationPageResponse: {
@@ -3497,6 +5338,16 @@ export interface components {
             parentId: string | null;
             type: string;
         };
+        ObservationFollowup: {
+            createdAt: string;
+            createdBy: string;
+            id: string;
+            observationId: string;
+            opportunityId?: string | null;
+            productId?: string | null;
+            targetKind: string;
+            workItemId?: string | null;
+        };
         /** @description Request body to open a link by its token. */
         OpenShareLinkRequest: {
             token?: string | null;
@@ -3512,11 +5363,610 @@ export interface components {
             asset: components["schemas"]["AssetResponse"];
             link: components["schemas"]["OpenedLinkResponse"];
         };
+        Opportunity: {
+            contributingReleaseIds: string[];
+            createdAt: string;
+            evidenceContext: string;
+            /** Format: int64 */
+            evidenceCount: number;
+            featureIds: string[];
+            horizon: string;
+            id: string;
+            ownerId: string;
+            priority: string;
+            problem: string;
+            productId: string;
+            projectIds: string[];
+            /** Format: int32 */
+            rank: number;
+            requiredItemIds: string[];
+            resolvedReleaseId?: string | null;
+            sourceReleaseId?: string | null;
+            sourceSummary: string;
+            stage: string;
+            stageReason: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        OpportunityEvidence: {
+            actorId: string;
+            id: string;
+            opportunityId: string;
+            partId?: string | null;
+            partType?: string | null;
+            productId: string;
+            recordedAt: string;
+            resourceId?: string | null;
+            resourceType?: string | null;
+            revisionId?: string | null;
+            senderLabel: string;
+            sourceId: string;
+            sourceKind: string;
+            sourceModule?: string | null;
+            summary: string;
+        };
         /**
          * @description A person's role in one organization, spelled as stored in `org_members.role`.
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member" | "guest";
+        Page_ContributorRow: {
+            data: {
+                canManageParticipation: boolean;
+                displayName: string;
+                id: string;
+                roleLabel: string;
+                userId: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_FeatureDecision: {
+            data: {
+                actorId: string;
+                createdAt: string;
+                featureId: string;
+                id: string;
+                isSuperseded: boolean;
+                reason: string;
+                supersedesId?: string | null;
+                title: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_FeatureDocument: {
+            data: {
+                createdAt: string;
+                createdBy: string;
+                featureId: string;
+                id: string;
+                revision: string;
+                sourceId: string;
+                title: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_FeatureSummary: {
+            data: {
+                areaId: string;
+                createdAt: string;
+                description: string;
+                effectiveOn?: string | null;
+                id: string;
+                migrationMessage: string;
+                name: string;
+                ownerId: string;
+                parentId?: string | null;
+                productId: string;
+                stage: string;
+                stageReason: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_GoalDetail: {
+            data: {
+                createdAt: string;
+                description: string;
+                endsOn: string;
+                id: string;
+                keyResults: components["schemas"]["KeyResultDetail"][];
+                outcomeStatus: string;
+                ownerId: string;
+                periodLabel: string;
+                productIds: string[];
+                projectIds: string[];
+                startsOn: string;
+                status: string;
+                title: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_InitiativeDetail: {
+            data: {
+                createdAt: string;
+                description: string;
+                goalIds: string[];
+                id: string;
+                ownerId: string;
+                productIds: string[];
+                projectIds: string[];
+                status: string;
+                title: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_MetricDetail: {
+            data: {
+                /** Format: double */
+                absoluteDelta?: number | null;
+                /** Format: double */
+                baseline: number;
+                /** Format: double */
+                clampedProgressPercent?: number | null;
+                createdAt: string;
+                direction: string;
+                featureId?: string | null;
+                id: string;
+                keyResultId?: string | null;
+                latestObservedOn?: string | null;
+                /** Format: double */
+                latestValue?: number | null;
+                name: string;
+                ownerId: string;
+                projectId?: string | null;
+                /** Format: double */
+                relativeProgressPercent?: number | null;
+                releaseId?: string | null;
+                reviewOn?: string | null;
+                sourceKind: string;
+                sourceRef?: string | null;
+                status: string;
+                /** Format: double */
+                target: number;
+                unit: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+                windowLabel: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_MetricObservation: {
+            data: {
+                id: string;
+                learning: string;
+                metricId: string;
+                observedOn: string;
+                recordedAt: string;
+                recordedBy: string;
+                sourceKind: string;
+                sourceRef?: string | null;
+                supersedesId?: string | null;
+                /** Format: double */
+                value: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_Opportunity: {
+            data: {
+                contributingReleaseIds: string[];
+                createdAt: string;
+                evidenceContext: string;
+                /** Format: int64 */
+                evidenceCount: number;
+                featureIds: string[];
+                horizon: string;
+                id: string;
+                ownerId: string;
+                priority: string;
+                problem: string;
+                productId: string;
+                projectIds: string[];
+                /** Format: int32 */
+                rank: number;
+                requiredItemIds: string[];
+                resolvedReleaseId?: string | null;
+                sourceReleaseId?: string | null;
+                sourceSummary: string;
+                stage: string;
+                stageReason: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_OpportunityEvidence: {
+            data: {
+                actorId: string;
+                id: string;
+                opportunityId: string;
+                partId?: string | null;
+                partType?: string | null;
+                productId: string;
+                recordedAt: string;
+                resourceId?: string | null;
+                resourceType?: string | null;
+                revisionId?: string | null;
+                senderLabel: string;
+                sourceId: string;
+                sourceKind: string;
+                sourceModule?: string | null;
+                summary: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_PersonRoleRow: {
+            data: {
+                contextId: string;
+                contextType: string;
+                id: string;
+                isIndividual: boolean;
+                name: string;
+                responsibility?: string | null;
+                roleLabel: string;
+                teamId?: string | null;
+                teamName?: string | null;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ProductArea: {
+            data: {
+                createdAt: string;
+                description: string;
+                id: string;
+                isArchived: boolean;
+                isDefault: boolean;
+                name: string;
+                productId: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ProjectHandover: {
+            data: {
+                createdAt: string;
+                decidedAt?: string | null;
+                decidedBy?: string | null;
+                decisionNote?: string | null;
+                id: string;
+                projectId: string;
+                proof: string;
+                recipientId: string;
+                reviewOn?: string | null;
+                riskAcceptanceNote?: string | null;
+                status: string;
+                submittedBy: string;
+                summary: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ProjectMilestone: {
+            data: {
+                baselineTargetOn: string;
+                completedAt?: string | null;
+                createdAt: string;
+                id: string;
+                isRequired: boolean;
+                notes: string;
+                ownerId: string;
+                projectId: string;
+                status: string;
+                targetOn: string;
+                title: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ProjectRisk: {
+            data: {
+                createdAt: string;
+                id: string;
+                mitigation: string;
+                ownerId: string;
+                projectId: string;
+                resolutionNote: string;
+                resolvedAt?: string | null;
+                resolvedBy?: string | null;
+                severity: string;
+                status: string;
+                targetOn?: string | null;
+                title: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ProjectTargetChange: {
+            data: {
+                actorId: string;
+                baselineTargetOn: string;
+                createdAt: string;
+                id: string;
+                /** Format: int32 */
+                impactedMilestoneCount: number;
+                /** Format: int32 */
+                impactedTaskCount: number;
+                newTargetOn: string;
+                previousTargetOn?: string | null;
+                projectId: string;
+                /** Format: int64 */
+                projectVersion: number;
+                reason: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_ReleaseDetail: {
+            data: {
+                correctsReleaseId?: string | null;
+                createdAt: string;
+                featureIds: string[];
+                id: string;
+                itemIds: string[];
+                name: string;
+                notes: string;
+                ownerId: string;
+                plannedOn?: string | null;
+                productId: string;
+                releasedAt?: string | null;
+                snapshot?: null | components["schemas"]["ReleaseSnapshot"];
+                status: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_SavedWorkView: {
+            data: {
+                columns: string[];
+                createdAt: string;
+                filters: Record<string, never>;
+                groupBy?: string | null;
+                id: string;
+                layout: string;
+                name: string;
+                ownerId: string;
+                /** Format: int32 */
+                schemaVersion: number;
+                sort: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_TeamContextRow: {
+            data: {
+                canManageParticipation: boolean;
+                contactId?: string | null;
+                contextId: string;
+                contextType: string;
+                hasMissingContact: boolean;
+                id: string;
+                isArchived: boolean;
+                key?: string | null;
+                myRoleLabel?: string | null;
+                name: string;
+                /** Format: int64 */
+                openCount: number;
+                /** Format: int64 */
+                participantCount: number;
+                responsibility: string;
+                teamId: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_TeamRosterRow: {
+            data: {
+                canManageMembers: boolean;
+                canManageParticipation: boolean;
+                contactId?: string | null;
+                hasMissingContact: boolean;
+                id?: string | null;
+                isLinked: boolean;
+                myRoleLabel?: string | null;
+                /** Format: int64 */
+                openCount: number;
+                participants: components["schemas"]["TeamParticipant"][];
+                responsibility: string;
+                teamHandle: string;
+                teamId: string;
+                teamName: string;
+                /** Format: int64 */
+                version?: number | null;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkComment: {
+            data: {
+                actorId: string;
+                attachmentIds: string[];
+                body: string;
+                createdAt: string;
+                id: string;
+                itemId: string;
+                replyToId?: string | null;
+                updatedAt: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkHistoryEntry: {
+            data: {
+                actorId: string;
+                commentId?: string | null;
+                createdAt: string;
+                event: string;
+                id: string;
+                itemId: string;
+                reason?: string | null;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkItemSummary: {
+            data: {
+                assigneeId: string;
+                category: string;
+                /** Format: int64 */
+                childDoneCount: number;
+                /** Format: int64 */
+                childTotalCount: number;
+                createdAt: string;
+                dueOn?: string | null;
+                hasRestrictedBlockers: boolean;
+                id: string;
+                isArchived: boolean;
+                isBlocked: boolean;
+                key: string;
+                labels: string[];
+                parentId?: string | null;
+                priority: string;
+                projectId?: string | null;
+                publishOn?: string | null;
+                publishedAt?: string | null;
+                reporterId: string;
+                startOn?: string | null;
+                teamId?: string | null;
+                title: string;
+                typeKey: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkProduct: {
+            data: {
+                audience: string;
+                id: string;
+                isArchived: boolean;
+                memberIds: string[];
+                name: string;
+                ownerId: string;
+                /** Format: int64 */
+                version: number;
+                visibility: string;
+                vision: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkProject: {
+            data: {
+                baselineTargetOn?: string | null;
+                color: string;
+                description: string;
+                id: string;
+                key: string;
+                leadId: string;
+                memberIds: string[];
+                name: string;
+                ownerTeamId?: string | null;
+                state: string;
+                targetOn?: string | null;
+                /** Format: int64 */
+                version: number;
+                visibility: string;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkRequest: {
+            data: {
+                answers: unknown;
+                createdAt: string;
+                decisionReason?: string | null;
+                decisionStatus: string;
+                description: string;
+                destinationTeamId?: string | null;
+                /** Format: int32 */
+                formVersion: number;
+                fulfillmentMode: string;
+                fulfillmentStatus: string;
+                fulfillmentStepId?: string | null;
+                hasResultAccess: boolean;
+                id: string;
+                priority: string;
+                projectId?: string | null;
+                reporterId: string;
+                requestNumber: string;
+                resultItemId?: string | null;
+                resultItemKey?: string | null;
+                reviewerId?: string | null;
+                /** Format: int32 */
+                revision: number;
+                serviceId: string;
+                sourceId?: string | null;
+                sourceKind?: string | null;
+                steps: components["schemas"]["RequestStep"][];
+                title: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkSprint: {
+            data: {
+                createdAt: string;
+                endsOn: string;
+                finishedAt?: string | null;
+                goal: string;
+                id: string;
+                itemIds: string[];
+                name: string;
+                projectId: string;
+                startedAt?: string | null;
+                startsOn: string;
+                status: string;
+                updatedAt: string;
+                /** Format: int64 */
+                version: number;
+            }[];
+            nextCursor?: string | null;
+        };
+        Page_WorkTeamSummary: {
+            data: {
+                canManageMembers: boolean;
+                canManageWorkflow: boolean;
+                /** Format: int64 */
+                contextCount: number;
+                description: string;
+                handle: string;
+                id: string;
+                isMember: boolean;
+                isPinned: boolean;
+                leadId: string;
+                /** Format: int64 */
+                memberCount: number;
+                name: string;
+                /** Format: int64 */
+                openCount: number;
+                settings: components["schemas"]["TeamSettings"];
+            }[];
+            nextCursor?: string | null;
+        };
         /**
          * @description Role of a participant in a meeting.
          * @enum {string}
@@ -3531,6 +5981,13 @@ export interface components {
             defaultTimeZone?: string | null;
             weekStartsOn?: string | null;
             workingHours?: null | components["schemas"]["WorkingHours"];
+        };
+        /** @description Request body to edit an unpromoted checklist entry. */
+        PatchChecklistEntry: {
+            /** Format: int64 */
+            expectedVersion: number;
+            isDone?: boolean | null;
+            text?: string | null;
         };
         /**
          * @description Request body to update a department. An absent key leaves the field unchanged; `null` makes the
@@ -3606,6 +6063,27 @@ export interface components {
             timeZone?: string | null;
             workingHours?: null | components["schemas"]["WorkingHours"];
         };
+        PatchMilestone: {
+            /** Format: int64 */
+            expectedVersion: number;
+            isRequired?: boolean | null;
+            notes?: string | null;
+            ownerId?: string | null;
+            status?: string | null;
+            targetOn?: string | null;
+            title?: string | null;
+        };
+        PatchRisk: {
+            /** Format: int64 */
+            expectedVersion: number;
+            mitigation?: string | null;
+            ownerId?: string | null;
+            resolutionNote?: string | null;
+            severity?: string | null;
+            status?: string | null;
+            targetOn?: string | null;
+            title?: string | null;
+        };
         /** @description Partial update to a meeting room. */
         PatchRoomRequest: {
             /** Format: int64 */
@@ -3651,6 +6129,23 @@ export interface components {
             handle?: string;
             name?: string;
         };
+        /** @description Request body to patch an existing work item with optimistic locking. */
+        PatchWorkItem: {
+            changes: components["schemas"]["WorkItemChanges"];
+            /** Format: int64 */
+            expectedVersion: number;
+        };
+        /** @description Request body to update a saved work view. */
+        PatchWorkView: {
+            columns?: string[] | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            filters?: Record<string, never> | null;
+            groupBy?: string | null;
+            layout?: string | null;
+            name?: string | null;
+            sort?: string | null;
+        };
         /** @description The new creation policy. An unknown value is a field error on `/spaceCreationPolicy`. */
         PatchWorkspaceSettingsRequest: {
             spaceCreationPolicy?: string | null;
@@ -3673,6 +6168,145 @@ export interface components {
             messageId: string;
             preview: string | null;
             senderId: string;
+        };
+        /** @description One visible role (via team or individual contributor) on a person's Work profile. */
+        PersonRoleRow: {
+            contextId: string;
+            contextType: string;
+            id: string;
+            isIndividual: boolean;
+            name: string;
+            responsibility?: string | null;
+            roleLabel: string;
+            teamId?: string | null;
+            teamName?: string | null;
+        };
+        ProductArea: {
+            createdAt: string;
+            description: string;
+            id: string;
+            isArchived: boolean;
+            isDefault: boolean;
+            name: string;
+            productId: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description Visible reasons why an item contributes to a product (`direct`, `feature`, `project`). */
+        ProductContribution: {
+            productId: string;
+            reasons: string[];
+        };
+        ProjectBudget: {
+            budget: components["schemas"]["Money"];
+            committed: components["schemas"]["Money"];
+            isOverrun: boolean;
+            projectId: string;
+            remaining: components["schemas"]["Money"];
+            spent: components["schemas"]["Money"];
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ProjectControls: {
+            baselineTargetOn?: string | null;
+            budget?: null | components["schemas"]["ProjectBudget"];
+            /** Format: int64 */
+            deliverableDone: number;
+            /** Format: int64 */
+            deliverableTotal: number;
+            health: string;
+            healthReasons: string[];
+            /** Format: int64 */
+            openHighRiskCount: number;
+            pendingHandoverId?: string | null;
+            projectId: string;
+            state: string;
+            targetOn?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
+        ProjectHandover: {
+            createdAt: string;
+            decidedAt?: string | null;
+            decidedBy?: string | null;
+            decisionNote?: string | null;
+            id: string;
+            projectId: string;
+            proof: string;
+            recipientId: string;
+            reviewOn?: string | null;
+            riskAcceptanceNote?: string | null;
+            status: string;
+            submittedBy: string;
+            summary: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ProjectMilestone: {
+            baselineTargetOn: string;
+            completedAt?: string | null;
+            createdAt: string;
+            id: string;
+            isRequired: boolean;
+            notes: string;
+            ownerId: string;
+            projectId: string;
+            status: string;
+            targetOn: string;
+            title: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ProjectProductLink: {
+            itemIds: string[];
+            mode: string;
+            productId: string;
+        };
+        ProjectRisk: {
+            createdAt: string;
+            id: string;
+            mitigation: string;
+            ownerId: string;
+            projectId: string;
+            resolutionNote: string;
+            resolvedAt?: string | null;
+            resolvedBy?: string | null;
+            severity: string;
+            status: string;
+            targetOn?: string | null;
+            title: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ProjectTargetChange: {
+            actorId: string;
+            baselineTargetOn: string;
+            createdAt: string;
+            id: string;
+            /** Format: int32 */
+            impactedMilestoneCount: number;
+            /** Format: int32 */
+            impactedTaskCount: number;
+            newTargetOn: string;
+            previousTargetOn?: string | null;
+            projectId: string;
+            /** Format: int64 */
+            projectVersion: number;
+            reason: string;
+        };
+        ProjectVersionAction: {
+            /** Format: int64 */
+            expectedVersion: number;
+        };
+        /** @description Optional request body when promoting a checklist entry to a child Task. */
+        PromoteChecklistRequest: {
+            /** Format: int64 */
+            expectedVersion?: number | null;
         };
         /** @description Request body for `POST /v1/calendar/events/{eventId}/propose-time`. */
         ProposeTimeRequest: {
@@ -3730,6 +6364,14 @@ export interface components {
         ReadyChecks: {
             postgres: string;
         };
+        RecordBudgetPayment: {
+            /** Format: int64 */
+            expectedVersion: number;
+            note?: string | null;
+            payment: components["schemas"]["Money"];
+            /** Format: int64 */
+            reduceCommittedAmount?: number | null;
+        };
         /**
          * @description Reason a meeting recording stopped or failed.
          * @enum {string}
@@ -3740,9 +6382,143 @@ export interface components {
          * @enum {string}
          */
         RecordingStatus: "starting" | "recording" | "stopping" | "processing" | "ready" | "failed";
+        ReleaseBlocker: {
+            itemId?: string | null;
+            kind: string;
+            message: string;
+        };
+        ReleaseDetail: {
+            correctsReleaseId?: string | null;
+            createdAt: string;
+            featureIds: string[];
+            id: string;
+            itemIds: string[];
+            name: string;
+            notes: string;
+            ownerId: string;
+            plannedOn?: string | null;
+            productId: string;
+            releasedAt?: string | null;
+            snapshot?: null | components["schemas"]["ReleaseSnapshot"];
+            status: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        ReleaseReview: {
+            blockers: components["schemas"]["ReleaseBlocker"][];
+            isReady: boolean;
+            releaseId: string;
+            reviewToken?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
+        ReleaseSnapshot: {
+            confirmedBy: string;
+            decisions: components["schemas"]["ReleaseSnapshotDecision"][];
+            features: components["schemas"]["ReleaseSnapshotFeature"][];
+            items: components["schemas"]["ReleaseSnapshotItem"][];
+            leadId: string;
+            notes: string;
+            opportunities: components["schemas"]["ReleaseSnapshotOpportunity"][];
+            plannedOn?: string | null;
+            productName: string;
+            releaseName: string;
+            /** Format: int64 */
+            releaseVersion: number;
+            releasedAt: string;
+        };
+        ReleaseSnapshotDecision: {
+            actorId: string;
+            decisionId: string;
+            featureId: string;
+            reason: string;
+            title: string;
+        };
+        ReleaseSnapshotFeature: {
+            featureId: string;
+            featureName: string;
+            featureStage: string;
+        };
+        ReleaseSnapshotItem: {
+            itemId: string;
+            itemKey: string;
+            itemTitle: string;
+            /** Format: int64 */
+            itemVersion: number;
+            projectId?: string | null;
+            projectName?: string | null;
+        };
+        ReleaseSnapshotOpportunity: {
+            opportunityId: string;
+            problem: string;
+            wasResolved: boolean;
+        };
+        ReopenProject: {
+            /** Format: int64 */
+            expectedVersion: number;
+            reason: string;
+        };
         /** @description Request body to reorder a room's media: every current id, in the new order. */
         ReorderMediaRequest: {
             mediaIds: string[];
+        };
+        /** @description Request body to attach, change, or clear an item's parent within the same project scope. */
+        ReparentWorkItem: {
+            /** Format: int64 */
+            expectedVersion: number;
+            parentId?: string | null;
+        };
+        ReplaceProjectLinks: {
+            /** Format: int64 */
+            expectedVersion: number;
+            links: components["schemas"]["ProjectProductLink"][];
+        };
+        ReplaceSprintItems: {
+            /** Format: int64 */
+            expectedVersion: number;
+            itemIds: string[];
+        };
+        /** @description Request body to replace the watcher set on a work item. */
+        ReplaceWatchers: {
+            userIds: string[];
+        };
+        /** @description Request body to replace direct product, feature, dependency, related, and duplicate links. */
+        ReplaceWorkLinks: {
+            blockedByIds: string[];
+            duplicateOfId?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            featureIds: string[];
+            productIds: string[];
+            relatedIds: string[];
+        };
+        RequestStep: {
+            approverId?: string | null;
+            decidedAt?: string | null;
+            decidedBy?: string | null;
+            id: string;
+            name: string;
+            reason?: string | null;
+            /** Format: int32 */
+            revision: number;
+            status: string;
+            teamId?: string | null;
+        };
+        ResolveRequest: {
+            /** Format: int64 */
+            expectedVersion: number;
+            note?: string | null;
+        };
+        ResubmitRequest: {
+            answers?: unknown;
+            /** Format: int64 */
+            expectedVersion: number;
+            revisionNote: string;
+        };
+        ReviewReleaseRequest: {
+            /** Format: int64 */
+            expectedVersion: number;
         };
         RoomAvailabilityRequestBody: {
             /** Format: int64 */
@@ -3848,6 +6624,23 @@ export interface components {
             proposedStartAt: string | null;
             rsvp: string;
             userId: string;
+        };
+        /** @description A saved work view owned by a member. */
+        SavedWorkView: {
+            columns: string[];
+            createdAt: string;
+            filters: Record<string, never>;
+            groupBy?: string | null;
+            id: string;
+            layout: string;
+            name: string;
+            ownerId: string;
+            /** Format: int32 */
+            schemaVersion: number;
+            sort: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
         };
         /**
          * @description One attachment of a send (W4-24). `durationMs` and `waveform` are for a voice message, and the
@@ -3956,11 +6749,22 @@ export interface components {
             updatedAt: string;
             visibility: string;
         };
+        SprintSnapshot: {
+            carriedToSprintId?: string | null;
+            completedAt?: string | null;
+            itemCategory: string;
+            itemId: string;
+            itemKey: string;
+        };
         /** @description Request body for `POST /v1/calls`. */
         StartCallRequest: {
             clientId: string;
             conversationId: string;
             mediaKind: components["schemas"]["CallMediaKindSchema"];
+        };
+        StartSprint: {
+            /** Format: int64 */
+            expectedVersion: number;
         };
         /** @description Payload of a `system` message. */
         SystemInfo: {
@@ -3976,6 +6780,45 @@ export interface components {
          * @enum {string}
          */
         SystemMessageType: "members_added" | "member_removed" | "member_left" | "call_ended" | "call_missed" | "call_declined";
+        /** @description One visible context (project or product) linked to a team. */
+        TeamContextRow: {
+            canManageParticipation: boolean;
+            contactId?: string | null;
+            contextId: string;
+            contextType: string;
+            hasMissingContact: boolean;
+            id: string;
+            isArchived: boolean;
+            key?: string | null;
+            myRoleLabel?: string | null;
+            name: string;
+            /** Format: int64 */
+            openCount: number;
+            /** Format: int64 */
+            participantCount: number;
+            responsibility: string;
+            teamId: string;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description One active team link returned by create and update operations. */
+        TeamLink: {
+            canManageMembers: boolean;
+            canManageParticipation: boolean;
+            contactId?: string | null;
+            hasMissingContact: boolean;
+            id: string;
+            myRoleLabel?: string | null;
+            /** Format: int64 */
+            openCount: number;
+            participants: components["schemas"]["TeamParticipant"][];
+            responsibility: string;
+            teamHandle: string;
+            teamId: string;
+            teamName: string;
+            /** Format: int64 */
+            version: number;
+        };
         /** @description A page of team members. */
         TeamMemberPageResponse: {
             data: components["schemas"]["TeamMemberResponse"][];
@@ -3994,6 +6837,16 @@ export interface components {
             data: components["schemas"]["TeamResponse"][];
             nextCursor?: string | null;
         };
+        /** @description One active local participant returned on a team link. */
+        TeamParticipant: {
+            roleLabel: string;
+            userId: string;
+        };
+        /** @description One local participant input when linking or updating a team in a project or product. */
+        TeamParticipantInput: {
+            roleLabel: string;
+            userId: string;
+        };
         /** @description A team in the caller's organization. */
         TeamResponse: {
             autoSpace: boolean;
@@ -4008,6 +6861,42 @@ export interface components {
             name: string;
             updatedAt: string;
         };
+        /** @description One row returned by `GET /v1/{projects|products}/{id}/teams` (either linked or `source=workOnly`). */
+        TeamRosterRow: {
+            canManageMembers: boolean;
+            canManageParticipation: boolean;
+            contactId?: string | null;
+            hasMissingContact: boolean;
+            id?: string | null;
+            isLinked: boolean;
+            myRoleLabel?: string | null;
+            /** Format: int64 */
+            openCount: number;
+            participants: components["schemas"]["TeamParticipant"][];
+            responsibility: string;
+            teamHandle: string;
+            teamId: string;
+            teamName: string;
+            /** Format: int64 */
+            version?: number | null;
+        };
+        /** @description Work workflow settings for a canonical People team. */
+        TeamSettings: {
+            defaultTypeId: string;
+            defaultView: string;
+            stages: components["schemas"]["TeamStageLabels"];
+            teamId: string;
+            template: string;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description Four workflow stage labels for a team's default Task workflow. */
+        TeamStageLabels: {
+            done: string;
+            inProgress: string;
+            inReview: string;
+            todo: string;
+        };
         /**
          * Format: binary
          * @description The raw thumbnail image bytes of `PUT /v1/workspace/assets/{assetId}/thumbnail`, sent
@@ -4020,15 +6909,101 @@ export interface components {
             /** @description The member who becomes the owner. The caller becomes an admin. */
             userId: string;
         };
+        /** @description Request body to transition an item's workflow category. */
+        TransitionWorkItem: {
+            category: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            reason?: string | null;
+        };
         /** @description Unread count response for `GET /v1/notifications/unread-count` and `POST /v1/notifications/read-all`. */
         UnreadCountResponse: {
             /** Format: int64 */
             unreadCount: number;
         };
+        /** @description Request body to update a direct contributor's local role label. */
+        UpdateContributor: {
+            /** Format: int64 */
+            expectedVersion: number;
+            roleLabel: string;
+        };
+        UpdateFeature: {
+            areaId?: string | null;
+            dependencyIds?: string[] | null;
+            description?: string | null;
+            effectiveOn?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            migrationMessage?: string | null;
+            name?: string | null;
+            ownerId?: string | null;
+            parentId?: string | null;
+            stage?: string | null;
+            stageReason?: string | null;
+        };
+        UpdateGoal: {
+            addKeyResults?: components["schemas"]["NewKeyResultInput"][] | null;
+            description?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            status?: string | null;
+            title?: string | null;
+        };
         /** @description Request body for `PUT /v1/notification-settings`. */
         UpdateNotificationSettingsRequest: {
             dndEndsAt: string | null;
             isDndEnabled: boolean;
+        };
+        UpdateOpportunity: {
+            ensureDirectProductLinks?: boolean;
+            evidenceContext?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            featureIds?: string[] | null;
+            horizon?: string | null;
+            ownerId?: string | null;
+            priority?: string | null;
+            problem?: string | null;
+            projectIds?: string[] | null;
+            /** Format: int32 */
+            rank?: number | null;
+            requiredItemIds?: string[] | null;
+            sourceSummary?: string | null;
+            stage?: string | null;
+            stageReason?: string | null;
+        };
+        UpdateProductArea: {
+            description?: string | null;
+            /** Format: int64 */
+            expectedVersion: number;
+            name?: string | null;
+        };
+        UpdateRelease: {
+            /** Format: int64 */
+            expectedVersion: number;
+            itemIds?: string[] | null;
+            name?: string | null;
+            notes?: string | null;
+            ownerId?: string | null;
+            plannedOn?: string | null;
+        };
+        /** @description Request body to replace local participation fields on an active team link. */
+        UpdateTeamLink: {
+            contactId: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            participants: components["schemas"]["TeamParticipantInput"][];
+            responsibility: string;
+            teamId?: string | null;
+        };
+        /** @description Request body to update a team's Work workflow settings. */
+        UpdateTeamSettings: {
+            defaultTypeId?: string | null;
+            defaultView: string;
+            /** Format: int64 */
+            expectedVersion: number;
+            stages?: null | components["schemas"]["TeamStageLabels"];
+            template: string;
         };
         /** @description Header name/value pair the client must include on the presigned upload PUT. */
         UploadHeader: {
@@ -4041,6 +7016,14 @@ export interface components {
             headers: components["schemas"]["UploadHeader"][];
             method: string;
             url: string;
+        };
+        UpsertBudget: {
+            budget: components["schemas"]["Money"];
+            committed: components["schemas"]["Money"];
+            /** Format: int64 */
+            expectedVersion?: number | null;
+            note?: string | null;
+            spent: components["schemas"]["Money"];
         };
         UserAvailabilityResponse: {
             status: string;
@@ -4065,6 +7048,265 @@ export interface components {
             memberCount: number;
             name: string;
             updatedAt: string;
+        };
+        /** @description One threaded comment on a work item. */
+        WorkComment: {
+            actorId: string;
+            attachmentIds: string[];
+            body: string;
+            createdAt: string;
+            id: string;
+            itemId: string;
+            replyToId?: string | null;
+            updatedAt: string;
+        };
+        /** @description One append-only history event on a work item. */
+        WorkHistoryEntry: {
+            actorId: string;
+            commentId?: string | null;
+            createdAt: string;
+            event: string;
+            id: string;
+            itemId: string;
+            reason?: string | null;
+            /** Format: int64 */
+            version: number;
+        };
+        /** @description Effective caller capabilities on a work item. */
+        WorkItemCapabilities: {
+            canComment: boolean;
+            canEdit: boolean;
+            canManageLinks: boolean;
+            canMove: boolean;
+            canPromoteChecklist: boolean;
+            canReparent: boolean;
+            canTransition: boolean;
+        };
+        /** @description Allowed field updates in `PATCH /v1/work-items/{itemId}` and `POST /v1/work-items/bulk-edit`. */
+        WorkItemChanges: {
+            acceptance?: string | null;
+            assigneeId?: string | null;
+            description?: string | null;
+            dueOn?: string | null;
+            fieldValues?: Record<string, never> | null;
+            isArchived?: boolean | null;
+            labels?: string[] | null;
+            priority?: string | null;
+            publishOn?: string | null;
+            publishedAt?: string | null;
+            startOn?: string | null;
+            teamId?: string | null;
+            title?: string | null;
+        };
+        /** @description Full work item detail returned on `GET /v1/work-items/{itemId}` and item mutations. */
+        WorkItemDetail: {
+            acceptance: string;
+            assigneeId: string;
+            blockedByIds: string[];
+            blockingIds: string[];
+            capabilities: components["schemas"]["WorkItemCapabilities"];
+            category: string;
+            checklist: components["schemas"]["ChecklistEntry"][];
+            /** Format: int64 */
+            childDoneCount: number;
+            childIds: string[];
+            /** Format: int64 */
+            childTotalCount: number;
+            createdAt: string;
+            description: string;
+            dueOn?: string | null;
+            duplicateOfId?: string | null;
+            featureIds: string[];
+            fieldValues: Record<string, never>;
+            hasRestrictedBlockers: boolean;
+            id: string;
+            isArchived: boolean;
+            isBlocked: boolean;
+            key: string;
+            labels: string[];
+            parentId?: string | null;
+            priority: string;
+            productContributions: components["schemas"]["ProductContribution"][];
+            productIds: string[];
+            projectId?: string | null;
+            publishOn?: string | null;
+            publishedAt?: string | null;
+            relatedIds: string[];
+            reporterId: string;
+            startOn?: string | null;
+            teamId?: string | null;
+            title: string;
+            typeKey: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+            watcherIds: string[];
+        };
+        /** @description Summary row returned in `GET /v1/work-items` and bulk edit responses. */
+        WorkItemSummary: {
+            assigneeId: string;
+            category: string;
+            /** Format: int64 */
+            childDoneCount: number;
+            /** Format: int64 */
+            childTotalCount: number;
+            createdAt: string;
+            dueOn?: string | null;
+            hasRestrictedBlockers: boolean;
+            id: string;
+            isArchived: boolean;
+            isBlocked: boolean;
+            key: string;
+            labels: string[];
+            parentId?: string | null;
+            priority: string;
+            projectId?: string | null;
+            publishOn?: string | null;
+            publishedAt?: string | null;
+            reporterId: string;
+            startOn?: string | null;
+            teamId?: string | null;
+            title: string;
+            typeKey: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        WorkProduct: {
+            audience: string;
+            id: string;
+            isArchived: boolean;
+            memberIds: string[];
+            name: string;
+            ownerId: string;
+            /** Format: int64 */
+            version: number;
+            visibility: string;
+            vision: string;
+        };
+        WorkProject: {
+            baselineTargetOn?: string | null;
+            color: string;
+            description: string;
+            id: string;
+            key: string;
+            leadId: string;
+            memberIds: string[];
+            name: string;
+            ownerTeamId?: string | null;
+            state: string;
+            targetOn?: string | null;
+            /** Format: int64 */
+            version: number;
+            visibility: string;
+        };
+        WorkRequest: {
+            answers: unknown;
+            createdAt: string;
+            decisionReason?: string | null;
+            decisionStatus: string;
+            description: string;
+            destinationTeamId?: string | null;
+            /** Format: int32 */
+            formVersion: number;
+            fulfillmentMode: string;
+            fulfillmentStatus: string;
+            fulfillmentStepId?: string | null;
+            hasResultAccess: boolean;
+            id: string;
+            priority: string;
+            projectId?: string | null;
+            reporterId: string;
+            requestNumber: string;
+            resultItemId?: string | null;
+            resultItemKey?: string | null;
+            reviewerId?: string | null;
+            /** Format: int32 */
+            revision: number;
+            serviceId: string;
+            sourceId?: string | null;
+            sourceKind?: string | null;
+            steps: components["schemas"]["RequestStep"][];
+            title: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        WorkSprint: {
+            createdAt: string;
+            endsOn: string;
+            finishedAt?: string | null;
+            goal: string;
+            id: string;
+            itemIds: string[];
+            name: string;
+            projectId: string;
+            startedAt?: string | null;
+            startsOn: string;
+            status: string;
+            updatedAt: string;
+            /** Format: int64 */
+            version: number;
+        };
+        WorkSprintDetail: {
+            carriedItemIds: string[];
+            completedItemIds: string[];
+            finishSnapshots: components["schemas"]["SprintSnapshot"][];
+            sprint: components["schemas"]["WorkSprint"];
+            startSnapshots: components["schemas"]["SprintSnapshot"][];
+        };
+        /** @description Optional initial work item assignment inside `POST /v1/work-teams`. */
+        WorkTeamInitialAssignment: {
+            /** Format: int64 */
+            expectedVersion: number;
+            itemId: string;
+        };
+        /** @description Optional initial project or product context link inside `POST /v1/work-teams`. */
+        WorkTeamInitialContext: {
+            id: string;
+            kind: string;
+            leadRoleLabel?: string | null;
+            responsibility?: string | null;
+        };
+        /** @description Initial Work workflow settings inside `POST /v1/work-teams`. */
+        WorkTeamSettingsInput: {
+            defaultTypeId?: string | null;
+            defaultView: string;
+            stages?: null | components["schemas"]["TeamStageLabels"];
+            template: string;
+        };
+        /** @description Canonical People team payload inside `POST /v1/work-teams`. */
+        WorkTeamSpec: {
+            autoSpace: boolean;
+            description?: string | null;
+            handle: string;
+            leadId: string;
+            memberIds: string[];
+            name: string;
+        };
+        /** @description One People team enriched with caller-visible Work counts, pin status, settings, and capabilities. */
+        WorkTeamSummary: {
+            canManageMembers: boolean;
+            canManageWorkflow: boolean;
+            /** Format: int64 */
+            contextCount: number;
+            description: string;
+            handle: string;
+            id: string;
+            isMember: boolean;
+            isPinned: boolean;
+            leadId: string;
+            /** Format: int64 */
+            memberCount: number;
+            name: string;
+            /** Format: int64 */
+            openCount: number;
+            settings: components["schemas"]["TeamSettings"];
+        };
+        /** @description Current watcher set on a work item. */
+        WorkWatchers: {
+            itemId: string;
+            userIds: string[];
         };
         /** @description The days and local hours a member works, in their own time zone. */
         WorkingHours: {
@@ -10581,6 +13823,380 @@ export interface operations {
             };
         };
     };
+    get_feature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                featureId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureDetail"];
+                };
+            };
+        };
+    };
+    update_feature: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                featureId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateFeature"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureDetail"];
+                };
+            };
+        };
+    };
+    list_decisions: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                featureId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FeatureDecision"];
+                };
+            };
+        };
+    };
+    add_decision: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                featureId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewFeatureDecision"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureDecision"];
+                };
+            };
+        };
+    };
+    list_documents: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                featureId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FeatureDocument"];
+                };
+            };
+        };
+    };
+    add_document: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                featureId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewFeatureDocument"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureDocument"];
+                };
+            };
+        };
+    };
+    list_goals: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_GoalDetail"];
+                };
+            };
+        };
+    };
+    create_goal: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewGoal"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalDetail"];
+                };
+            };
+        };
+    };
+    get_goal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalDetail"];
+                };
+            };
+        };
+    };
+    update_goal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateGoal"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalDetail"];
+                };
+            };
+        };
+    };
+    decide_handover: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                handoverId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideHandover"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectHandover"];
+                };
+            };
+        };
+    };
+    list_initiatives: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_InitiativeDetail"];
+                };
+            };
+        };
+    };
+    create_initiative: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewInitiative"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeDetail"];
+                };
+            };
+        };
+    };
+    get_initiative: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                initiativeId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InitiativeDetail"];
+                };
+            };
+        };
+    };
+    pin_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unpin_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_meetings: {
         parameters: {
             query?: {
@@ -12126,6 +15742,128 @@ export interface operations {
             };
         };
     };
+    list_metrics: {
+        parameters: {
+            query?: {
+                featureId?: string;
+                projectId?: string;
+                keyResultId?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_MetricDetail"];
+                };
+            };
+        };
+    };
+    create_metric: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMetric"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricDetail"];
+                };
+            };
+        };
+    };
+    get_metric: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                metricId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricDetail"];
+                };
+            };
+        };
+    };
+    list_observations: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                metricId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_MetricObservation"];
+                };
+            };
+        };
+    };
+    record_observation: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                metricId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewObservation"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricObservation"];
+                };
+            };
+        };
+    };
     get_settings: {
         parameters: {
             query?: never;
@@ -12384,6 +16122,1838 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_followup: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                observationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewObservationFollowup"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ObservationFollowup"];
+                };
+            };
+        };
+    };
+    get_opportunity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                opportunityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Opportunity"];
+                };
+            };
+        };
+    };
+    update_opportunity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                opportunityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateOpportunity"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Opportunity"];
+                };
+            };
+        };
+    };
+    list_evidence: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                opportunityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_OpportunityEvidence"];
+                };
+            };
+        };
+    };
+    add_evidence: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                opportunityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOpportunityEvidence"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpportunityEvidence"];
+                };
+            };
+        };
+    };
+    delete_area: {
+        parameters: {
+            query: {
+                expectedVersion: number;
+            };
+            header?: never;
+            path: {
+                areaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_area: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                areaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProductArea"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductArea"];
+                };
+            };
+        };
+    };
+    merge_area: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                areaId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeProductArea"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductArea"];
+                };
+            };
+        };
+    };
+    list_products: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkProduct"];
+                };
+            };
+        };
+    };
+    create_product: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProduct"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProduct"];
+                };
+            };
+        };
+    };
+    get_product: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProduct"];
+                };
+            };
+        };
+    };
+    list_areas: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                includeArchived?: boolean;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProductArea"];
+                };
+            };
+        };
+    };
+    create_area: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProductArea"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductArea"];
+                };
+            };
+        };
+    };
+    list_product_contributors: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ContributorRow"];
+                };
+            };
+        };
+    };
+    add_product_contributor: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContributor"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributorRow"];
+                };
+            };
+        };
+    };
+    remove_product_contributor: {
+        parameters: {
+            query?: {
+                expectedVersion?: number;
+            };
+            header?: never;
+            path: {
+                productId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_product_contributor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContributor"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributorRow"];
+                };
+            };
+        };
+    };
+    list_features: {
+        parameters: {
+            query?: {
+                q?: string;
+                areaId?: string;
+                stage?: string;
+                includeRetired?: boolean;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_FeatureSummary"];
+                };
+            };
+        };
+    };
+    create_feature: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewFeature"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeatureDetail"];
+                };
+            };
+        };
+    };
+    list_opportunities: {
+        parameters: {
+            query?: {
+                stage?: string;
+                horizon?: string;
+                featureId?: string;
+                includeArchived?: boolean;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_Opportunity"];
+                };
+            };
+        };
+    };
+    create_opportunity: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOpportunity"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Opportunity"];
+                };
+            };
+        };
+    };
+    list_releases: {
+        parameters: {
+            query?: {
+                status?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ReleaseDetail"];
+                };
+            };
+        };
+    };
+    create_release: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRelease"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseDetail"];
+                };
+            };
+        };
+    };
+    list_product_teams: {
+        parameters: {
+            query?: {
+                source?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TeamRosterRow"];
+                };
+            };
+        };
+    };
+    link_product_team: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                productId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamLink"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamLink"];
+                };
+            };
+        };
+    };
+    unlink_product_team: {
+        parameters: {
+            query?: {
+                expectedVersion?: number;
+            };
+            header?: never;
+            path: {
+                productId: string;
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_product_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: string;
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeamLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamLink"];
+                };
+            };
+        };
+    };
+    list_projects: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkProject"];
+                };
+            };
+        };
+    };
+    create_project: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewProject"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
+    get_project: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
+    archive_project: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectVersionAction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
+    get_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBudget"];
+                };
+            };
+        };
+    };
+    upsert_budget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertBudget"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBudget"];
+                };
+            };
+        };
+    };
+    record_budget_payment: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordBudgetPayment"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectBudget"];
+                };
+            };
+        };
+    };
+    list_project_contributors: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ContributorRow"];
+                };
+            };
+        };
+    };
+    add_project_contributor: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContributor"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributorRow"];
+                };
+            };
+        };
+    };
+    remove_project_contributor: {
+        parameters: {
+            query?: {
+                expectedVersion?: number;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_project_contributor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContributor"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContributorRow"];
+                };
+            };
+        };
+    };
+    get_controls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectControls"];
+                };
+            };
+        };
+    };
+    list_handovers: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProjectHandover"];
+                };
+            };
+        };
+    };
+    submit_handover: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewHandover"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectHandover"];
+                };
+            };
+        };
+    };
+    list_milestones: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProjectMilestone"];
+                };
+            };
+        };
+    };
+    create_milestone: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMilestone"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMilestone"];
+                };
+            };
+        };
+    };
+    update_milestone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                milestoneId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchMilestone"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectMilestone"];
+                };
+            };
+        };
+    };
+    replace_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceProjectLinks"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
+    reopen_project: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReopenProject"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
+    restore_project: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectVersionAction"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkProject"];
+                };
+            };
+        };
+    };
+    list_risks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProjectRisk"];
+                };
+            };
+        };
+    };
+    create_risk: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRisk"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRisk"];
+                };
+            };
+        };
+    };
+    update_risk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                riskId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchRisk"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRisk"];
+                };
+            };
+        };
+    };
+    list_sprints: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkSprint"];
+                };
+            };
+        };
+    };
+    create_sprint: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewSprint"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSprint"];
+                };
+            };
+        };
+    };
+    list_target_changes: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_ProjectTargetChange"];
+                };
+            };
+        };
+    };
+    record_target_change: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewTargetChange"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectTargetChange"];
+                };
+            };
+        };
+    };
+    list_project_teams: {
+        parameters: {
+            query?: {
+                source?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TeamRosterRow"];
+                };
+            };
+        };
+    };
+    link_project_team: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                projectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTeamLink"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamLink"];
+                };
+            };
+        };
+    };
+    unlink_project_team: {
+        parameters: {
+            query?: {
+                expectedVersion?: number;
+            };
+            header?: never;
+            path: {
+                projectId: string;
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    update_project_team: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: string;
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeamLink"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamLink"];
+                };
+            };
+        };
+    };
+    get_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                releaseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseDetail"];
+                };
+            };
+        };
+    };
+    update_release: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                releaseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRelease"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseDetail"];
+                };
+            };
+        };
+    };
+    confirm_release: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                releaseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmReleaseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseDetail"];
+                };
+            };
+        };
+    };
+    review_release: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                releaseId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewReleaseRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReleaseReview"];
+                };
+            };
+        };
+    };
+    list_requests: {
+        parameters: {
+            query?: {
+                queue?: string;
+                serviceId?: string;
+                projectId?: string;
+                teamId?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkRequest"];
+                };
+            };
+        };
+    };
+    create_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewServiceRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    get_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    decide_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideServiceRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    fulfill_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FulfillRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    resolve_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    resubmit_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResubmitRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    get_sprint: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sprintId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSprintDetail"];
+                };
+            };
+        };
+    };
+    finish_sprint: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                sprintId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FinishSprint"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSprintDetail"];
+                };
+            };
+        };
+    };
+    replace_sprint_items: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sprintId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceSprintItems"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSprintDetail"];
+                };
+            };
+        };
+    };
+    start_sprint: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                sprintId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartSprint"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkSprintDetail"];
                 };
             };
         };
@@ -13378,6 +18948,1761 @@ export interface operations {
             };
             /** @description User group not found, or the user is not a member */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_work_items: {
+        parameters: {
+            query?: {
+                /** @description Search query across key and title */
+                q?: string;
+                /** @description Global focus kind: product or project */
+                focusKind?: string;
+                /** @description Global focus entity id */
+                focusId?: string;
+                /** @description Filter by project id (repeatable OR) */
+                projectId?: string;
+                /** @description Filter by attributed product id (repeatable OR) */
+                productId?: string;
+                /** @description Filter by linked feature id (repeatable OR) */
+                featureId?: string;
+                /** @description Filter by team id (repeatable OR) */
+                teamId?: string;
+                /** @description Filter by assignee id (repeatable OR) */
+                assigneeId?: string;
+                /** @description Filter by work item type key (repeatable OR) */
+                typeId?: string;
+                /** @description Filter by workflow category (repeatable OR) */
+                category?: string;
+                /** @description Filter by priority (repeatable OR) */
+                priority?: string;
+                /** @description Filter by sprint id (repeatable OR) */
+                sprintId?: string;
+                /** @description Filter by capture source (repeatable OR) */
+                source?: string;
+                /** @description Filter by label (repeatable OR) */
+                label?: string;
+                /** @description Inclusive start of dueOn date range (YYYY-MM-DD) */
+                dueFromOn?: string;
+                /** @description Inclusive end of dueOn date range (YYYY-MM-DD) */
+                dueToOn?: string;
+                /** @description Filter by active blocker state */
+                isBlocked?: boolean;
+                /** @description Filter items with or without a project */
+                isUnassignedToProject?: boolean;
+                /** @description Filter items with or without a team */
+                isUnassignedToTeam?: boolean;
+                /** @description Archive filter: exclude (default), include, or only */
+                archive?: string;
+                /** @description Sort field with optional leading '-' for descending (default dueOn) */
+                sort?: string;
+                /** @description Page size (1..=100, default 50) */
+                limit?: number;
+                /** @description Opaque cursor bound to query and user */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized work items page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkItemSummary"];
+                };
+            };
+            /** @description Invalid query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Focus entity not found or unreadable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_work_item: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Unique command key for safe retry */
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Work item created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid work item fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot create work items */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Referenced project, parent, product, feature, or team not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Depth, state, scope, or idempotency body conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    bulk_edit_work_items: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkEditWorkItems"];
+            };
+        };
+        responses: {
+            /** @description Updated work items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkEditResult"];
+                };
+            };
+            /** @description Invalid batch payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot bulk edit work items */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description One or more targets not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description One or more targets had stale version or conflict; no writes applied */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_work_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Work item detail */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid item id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found or unreadable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_work_item: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Updated work item */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid patch fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit this item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or referenced entity not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version, archived item, or inactive project */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_work_item_checklist_entry: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewChecklistEntry"];
+            };
+        };
+        responses: {
+            /** @description Checklist entry added */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistEntry"];
+                };
+            };
+            /** @description Invalid checklist text or version */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version, archived item, or limit reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_work_item_checklist_entry: {
+        parameters: {
+            query: {
+                /** @description Expected parent item version */
+                expectedVersion: number;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+                /** @description Checklist entry id */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Checklist entry deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or checklist entry not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version or entry already promoted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_work_item_checklist_entry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+                /** @description Checklist entry id */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchChecklistEntry"];
+            };
+        };
+        responses: {
+            /** @description Checklist entry updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChecklistEntry"];
+                };
+            };
+            /** @description Invalid patch payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot edit item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or checklist entry not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version or entry already promoted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    promote_work_item_checklist_entry: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+                /** @description Checklist entry id */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["PromoteChecklistRequest"];
+            };
+        };
+        responses: {
+            /** @description Already promoted; returns the existing child Task */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Checklist entry promoted to new child Task */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid payload or id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot promote checklist entries */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or checklist entry not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Entry already done, depth limit exceeded, parent closed, or stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_work_item_comments: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comments page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkComment"];
+                };
+            };
+            /** @description Invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_work_item_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkComment"];
+            };
+        };
+        responses: {
+            /** @description Comment created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkComment"];
+                };
+            };
+            /** @description Invalid comment payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot comment on this item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item, reply target, or attachment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item archived, project inactive, or idempotency conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_work_item_history: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description History page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkHistoryEntry"];
+                };
+            };
+            /** @description Invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replace_work_item_links: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceWorkLinks"];
+            };
+        };
+        responses: {
+            /** @description Updated work item with replaced links */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid link payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot manage links */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or link target not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Cycle, hidden link protection, duplicate chain, Epic blocker, or stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    move_work_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Moved work item */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid move payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot move work items */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or destination context not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item has parent/children, stale version, or destination conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reparent_work_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReparentWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Reparented work item */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid reparent payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot reparent work items */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item or parent not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Depth exceeded, cycle detected, scope mismatch, or stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    transition_work_item: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransitionWorkItem"];
+            };
+        };
+        responses: {
+            /** @description Transitioned work item */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkItemDetail"];
+                };
+            };
+            /** @description Invalid category or reason */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot transition this item */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Active blocker, Epic derived status, archived item, or stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    replace_work_item_watchers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Work item id */
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceWatchers"];
+            };
+        };
+        responses: {
+            /** @description Updated watchers */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkWatchers"];
+                };
+            };
+            /** @description Invalid watcher user id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller cannot manage watchers */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Work item not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Item archived, project inactive, or private project watcher conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_person_roles: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_PersonRoleRow"];
+                };
+            };
+        };
+    };
+    list_work_requests: {
+        parameters: {
+            query?: {
+                queue?: string;
+                serviceId?: string;
+                projectId?: string;
+                teamId?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkRequest"];
+                };
+            };
+        };
+    };
+    create_work_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    get_work_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    decide_work_request: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                requestId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideWorkRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkRequest"];
+                };
+            };
+        };
+    };
+    list_work_teams: {
+        parameters: {
+            query?: {
+                mine?: boolean;
+                projectId?: string;
+                productId?: string;
+                q?: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_WorkTeamSummary"];
+                };
+            };
+        };
+    };
+    create_work_team: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateWorkTeamRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedWorkTeam"];
+                };
+            };
+        };
+    };
+    list_team_contexts: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_TeamContextRow"];
+                };
+            };
+        };
+    };
+    get_team_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamSettings"];
+                };
+            };
+        };
+    };
+    update_team_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTeamSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamSettings"];
+                };
+            };
+        };
+    };
+    list_work_views: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved work views page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Page_SavedWorkView"];
+                };
+            };
+            /** @description Invalid pagination parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_work_view: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional command key for safe retry */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWorkView"];
+            };
+        };
+        responses: {
+            /** @description Saved work view created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedWorkView"];
+                };
+            };
+            /** @description Invalid view fields or filters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot save work views */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Idempotency body conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_work_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Saved work view id */
+                viewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved work view */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedWorkView"];
+                };
+            };
+            /** @description Invalid view id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Saved work view not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_work_view: {
+        parameters: {
+            query?: {
+                /** @description Optional expected version guard */
+                expectedVersion?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Saved work view id */
+                viewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Saved work view deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot delete work views */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Saved work view not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_work_view: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Saved work view id */
+                viewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchWorkView"];
+            };
+        };
+        responses: {
+            /** @description Updated saved work view */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedWorkView"];
+                };
+            };
+            /** @description Invalid patch payload */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests cannot edit work views */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Saved work view not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Stale version */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
