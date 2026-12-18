@@ -258,7 +258,7 @@ export const ProjectScopeMenu: React.FC = () => {
           ) : (
             <Layers className="h-4 w-4 shrink-0" aria-hidden="true" />
           )}
-          <span className="truncate max-w-[120px] md:max-w-[180px]">{focusLabel}</span>
+          <span className="truncate max-w-[min(47vw,180px)] md:max-w-[180px]">{focusLabel}</span>
           {focusRow?.private && <Lock className="h-3 w-3 shrink-0 opacity-70" aria-hidden="true" />}
           <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />
         </Popover.Trigger>

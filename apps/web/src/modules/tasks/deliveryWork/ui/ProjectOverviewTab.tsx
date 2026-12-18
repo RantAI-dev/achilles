@@ -166,7 +166,7 @@ export const ProjectOverviewTab: React.FC<ProjectTabProps> = (tab) => {
             <div className="divide-y divide-border border-y border-border">
               {teamRows.map((row) => (
                 <div key={row.key} className="flex flex-wrap items-center gap-3 py-2.5">
-                  <span className="inline-flex min-w-0 flex-1 items-center gap-2 text-sm text-foreground">
+                  <span className="inline-flex min-w-28 flex-1 items-center gap-2 text-sm text-foreground">
                     <Users className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
                     <span className="truncate font-medium">{row.label}</span>
                   </span>
@@ -176,7 +176,7 @@ export const ProjectOverviewTab: React.FC<ProjectTabProps> = (tab) => {
                     pct={row.pct}
                     label={`${row.label}: ${row.done} of ${row.total} items done`}
                   />
-                  <span className="min-w-0 max-w-[220px] truncate text-xs text-fg-3">
+                  <span className="min-w-0 basis-full truncate text-xs text-fg-3 md:max-w-[220px] md:basis-auto">
                     {row.items.find((item) => !isItemDone(item, delivery))?.title ?? 'Complete'}
                   </span>
                 </div>
