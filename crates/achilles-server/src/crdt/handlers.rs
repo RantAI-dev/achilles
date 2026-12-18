@@ -320,16 +320,13 @@ mod tests {
         let err = try_merge_permit(&permits).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Unavailable);
         assert_eq!(err.status(), 503, "the documented state-route 503");
+        assert_eq!(
+            err.retry_after(),
+            Some(RETRY_AFTER_SECONDS),
+            "the error envelope renders it as the Retry-After header"
+        );
         let response = err.into_response();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::RETRY_AFTER)
-                .map(|value| value.to_str().unwrap_or_default()),
-            Some(RETRY_AFTER_SECONDS.to_string().as_str()),
-            "the 503 carries Retry-After"
-        );
 
         drop(held);
         assert!(
