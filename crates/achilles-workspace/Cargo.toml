@@ -69,6 +69,12 @@ name = "storage_read_pg"
 path = "tests/storage_read_pg.rs"
 required-features = ["pg-tests"]
 
+# Trash and Restore against PostgreSQL.
+[[test]]
+name = "trash_pg"
+path = "tests/trash_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"

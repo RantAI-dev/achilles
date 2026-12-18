@@ -128,6 +128,11 @@ required-features = ["pg-tests"]
 name = "workspace_storage_pg"
 required-features = ["pg-tests"]
 
+# Trash and Restore through the booted server.
+[[test]]
+name = "workspace_trash_pg"
+required-features = ["pg-tests"]
+
 # W4-2c slice A: the prune of a pending blob past its own expiry.
 [[test]]
 name = "workspace_storage_prune_pg"
