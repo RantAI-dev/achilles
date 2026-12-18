@@ -449,6 +449,52 @@ fn a_clock_range_past_i32_max_is_refused() {
 }
 
 #[test]
+fn clock_ranges_ending_at_i32_max_are_accepted() {
+    let max = i32::MAX as u32;
+    // A block ending exactly at i32::MAX is inside yrs's i32 clock arithmetic.
+    let at_limit = UpdateSpec::one_client(
+        42,
+        max - 1,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::Text("x".into()),
+            "default",
+        ))],
+    );
+    let decoded = WireUpdate::decode(&at_limit.encode()).unwrap();
+    assert_eq!(decoded.clients[0].end_clock(), max);
+    // One clock past the limit is refused.
+    let past_limit = UpdateSpec::one_client(
+        42,
+        max - 1,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::Text("xx".into()),
+            "default",
+        ))],
+    );
+    assert_eq!(
+        WireUpdate::decode(&past_limit.encode()),
+        Err(WireError::ClockOverflow)
+    );
+    // A delete range ending exactly at i32::MAX is accepted, one past refused.
+    let delete_at_limit = UpdateSpec::one_client(42, 0, paragraph_blocks())
+        .with_deletes(vec![(42, vec![(max - 1, 1)])]);
+    let decoded = WireUpdate::decode(&delete_at_limit.encode()).unwrap();
+    assert_eq!(decoded.delete_set[0].ranges, vec![max - 1..max]);
+    let delete_past_limit = UpdateSpec::one_client(42, 0, paragraph_blocks())
+        .with_deletes(vec![(42, vec![(max - 1, 2)])]);
+    assert_eq!(
+        WireUpdate::decode(&delete_past_limit.encode()),
+        Err(WireError::ClockOverflow)
+    );
+    let delete_starting_at_limit =
+        UpdateSpec::one_client(42, 0, paragraph_blocks()).with_deletes(vec![(42, vec![(max, 1)])]);
+    assert_eq!(
+        WireUpdate::decode(&delete_starting_at_limit.encode()),
+        Err(WireError::ClockOverflow)
+    );
+}
+
+#[test]
 fn info_bit_4_and_flagged_gc_or_skip_are_refused() {
     let bit4 = UpdateSpec::one_client(
         42,
