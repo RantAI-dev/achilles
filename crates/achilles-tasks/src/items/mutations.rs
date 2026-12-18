@@ -1,0 +1,687 @@
+//! Work item write commands: create, patch, and atomic bulk edit.
+use std::collections::HashSet;
+
+pub use crate::items::actions::{move_item, reparent_item, transition_item};
+use crate::{
+    Caller, Result, access, begin, conflict, db, denied, invalid,
+    items::{
+        assignee_checked, feature_checked, item_depth, next_key, product_checked,
+        project_key_checked, query, recompute_epic_category, record_history, team_exists,
+        types::{
+            BulkEditResult, BulkEditWorkItems, NewWorkItem, PatchWorkItem, WorkItemChanges,
+            WorkItemDetail,
+        },
+        validate_date, validate_date_range, validate_labels, validate_priority, validate_timestamp,
+        validate_title, validate_type_key,
+    },
+    parse_id,
+    receipt::Receipt,
+};
+use serde_json::{Map, Value};
+use sqlx::{PgConnection, PgPool, types::Json};
+use uuid::Uuid;
+
+fn dedup_uuids(values: &[String], field: &str) -> Result<Vec<Uuid>> {
+    let mut out = Vec::with_capacity(values.len());
+    for raw in values {
+        let id = parse_id(raw, field)?;
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    Ok(out)
+}
+
+/// Creates a new work item with an immutable key (`WRK-N` or `<PROJECT_KEY>-N`).
+pub async fn create_item(
+    pool: &PgPool,
+    caller: &Caller,
+    idempotency_key: &str,
+    input: NewWorkItem,
+) -> Result<WorkItemDetail> {
+    let receipt = Receipt::new(caller, "/work-items", idempotency_key, &input)?;
+    let mut tx = begin(pool, caller, true).await?;
+    if let Some(saved) = receipt.replay::<WorkItemDetail>(&mut tx).await? {
+        access::item(&mut tx, caller, parse_id(&saved.id, "id")?, false).await?;
+        return Ok(saved);
+    }
+    if caller.is_guest() {
+        return Err(denied());
+    }
+
+    let title = validate_title(&input.title, "/title")?;
+    let type_key = validate_type_key(&input.type_key, "/typeKey")?;
+    validate_priority(&input.priority, "/priority")?;
+    if input.description.chars().count() > 20_000 {
+        return Err(invalid("/description"));
+    }
+    if input.acceptance.chars().count() > 10_000 {
+        return Err(invalid("/acceptance"));
+    }
+    if let Some(ref s) = input.start_on {
+        validate_date(s, "/startOn")?;
+    }
+    if let Some(ref d) = input.due_on {
+        validate_date(d, "/dueOn")?;
+    }
+    if let Some(ref p) = input.publish_on {
+        validate_date(p, "/publishOn")?;
+    }
+    validate_date_range(input.start_on.as_deref(), input.due_on.as_deref(), "/dueOn")?;
+    let labels = validate_labels(&input.labels, "/labels")?;
+    if input.checklist.len() > 100 {
+        return Err(invalid("/checklist"));
+    }
+    let mut checklist_texts = Vec::with_capacity(input.checklist.len());
+    for entry in &input.checklist {
+        let trimmed = entry.trim();
+        let len = trimmed.chars().count();
+        if !(1..=160).contains(&len) {
+            return Err(invalid("/checklist"));
+        }
+        checklist_texts.push(trimmed.to_owned());
+    }
+
+    let project_id = input
+        .project_id
+        .as_deref()
+        .map(|s| parse_id(s, "/projectId"))
+        .transpose()?;
+    let team_id = input
+        .team_id
+        .as_deref()
+        .map(|s| parse_id(s, "/teamId"))
+        .transpose()?;
+    let parent_id = input
+        .parent_id
+        .as_deref()
+        .map(|s| parse_id(s, "/parentId"))
+        .transpose()?;
+    let assignee_id = parse_id(&input.assignee_id, "/assigneeId")?;
+    let product_ids = dedup_uuids(&input.product_ids, "/productIds")?;
+    let feature_ids = dedup_uuids(&input.feature_ids, "/featureIds")?;
+
+    let prefix = match project_id {
+        Some(pid) => project_key_checked(&mut tx, caller, pid, true).await?,
+        None => "WRK".to_owned(),
+    };
+    if let Some(tid) = team_id {
+        team_exists(&mut tx, caller.org_id, tid).await?;
+    }
+    assignee_checked(
+        &mut tx,
+        caller.org_id,
+        assignee_id,
+        project_id,
+        "/assigneeId",
+    )
+    .await?;
+
+    if let Some(pid) = parent_id {
+        if type_key == "epic" {
+            return Err(conflict());
+        }
+        access::item(&mut tx, caller, pid, true).await?;
+        let (p_project, p_type, p_cat, p_archived): (Option<Uuid>, String, String, bool) =
+            sqlx::query_as(
+                "SELECT project_id, type_key, category, is_archived FROM tasks WHERE org_id = $1 AND id = $2",
+            )
+            .bind(caller.org_id)
+            .bind(pid)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db)?;
+        if p_archived || p_type == "approval" || p_project != project_id {
+            return Err(conflict());
+        }
+        if matches!(p_cat.as_str(), "done" | "declined") && p_type != "epic" {
+            return Err(conflict());
+        }
+        if item_depth(&mut tx, caller.org_id, pid).await? > 1 {
+            return Err(conflict());
+        }
+    }
+
+    for &pid in &product_ids {
+        product_checked(&mut tx, caller, pid, false).await?;
+    }
+    for &fid in &feature_ids {
+        feature_checked(&mut tx, caller, fid, false).await?;
+    }
+
+    let id = Uuid::now_v7();
+    let key = next_key(&mut tx, caller.org_id, &prefix).await?;
+    sqlx::query(
+        "INSERT INTO tasks (
+            id, org_id, key, title, description, acceptance, type_key, category, priority,
+            parent_id, project_id, team_id, assignee_id, reporter_id,
+            start_on, due_on, publish_on, field_values, labels
+         ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, 'todo', $8,
+            $9, $10, $11, $12, $13,
+            $14::text::date, $15::text::date, $16::text::date, $17, $18
+         )",
+    )
+    .bind(id)
+    .bind(caller.org_id)
+    .bind(&key)
+    .bind(&title)
+    .bind(&input.description)
+    .bind(&input.acceptance)
+    .bind(&type_key)
+    .bind(&input.priority)
+    .bind(parent_id)
+    .bind(project_id)
+    .bind(team_id)
+    .bind(assignee_id)
+    .bind(caller.user_id)
+    .bind(&input.start_on)
+    .bind(&input.due_on)
+    .bind(&input.publish_on)
+    .bind(Json(Value::Object(input.field_values)))
+    .bind(&labels)
+    .execute(&mut *tx)
+    .await
+    .map_err(db)?;
+
+    for pid in product_ids {
+        sqlx::query(
+            "INSERT INTO work_products (id, org_id, item_id, product_id) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(caller.org_id)
+        .bind(id)
+        .bind(pid)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+
+    for fid in feature_ids {
+        sqlx::query(
+            "INSERT INTO work_features (id, org_id, item_id, feature_id) VALUES ($1, $2, $3, $4)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(caller.org_id)
+        .bind(id)
+        .bind(fid)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+
+    for (pos, text) in checklist_texts.into_iter().enumerate() {
+        let pos_i32 = i32::try_from(pos).map_err(|_| invalid("/checklist"))?;
+        sqlx::query(
+            "INSERT INTO checklist_entries (id, org_id, item_id, position, text)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(caller.org_id)
+        .bind(id)
+        .bind(pos_i32)
+        .bind(text)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
+    }
+
+    if let Some(pid) = parent_id {
+        recompute_epic_category(&mut tx, caller.org_id, pid).await?;
+    }
+
+    record_history(
+        &mut tx,
+        caller.org_id,
+        id,
+        caller.user_id,
+        "created",
+        1,
+        None,
+        None,
+        serde_json::json!({ "key": key }),
+    )
+    .await?;
+
+    caller
+        .audit(
+            &mut tx,
+            "work.item_created",
+            "work_item",
+            id,
+            serde_json::json!({ "key": key }),
+        )
+        .await?;
+
+    let detail = query::load_detail(&mut tx, caller, id).await?;
+    receipt.save(&mut tx, &detail).await?;
+    tx.commit().await.map_err(db)?;
+    Ok(detail)
+}
+
+struct ValidatedChanges {
+    title: Option<String>,
+    description: Option<String>,
+    acceptance: Option<String>,
+    priority: Option<String>,
+    assignee_id: Option<Uuid>,
+    team_id: Option<Option<Uuid>>,
+    start_on: Option<Option<String>>,
+    due_on: Option<Option<String>>,
+    publish_on: Option<Option<String>>,
+    published_at: Option<Option<String>>,
+    labels: Option<Vec<String>>,
+    field_values: Option<Map<String, Value>>,
+    is_archived: Option<bool>,
+}
+
+async fn validate_changes(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    changes: WorkItemChanges,
+    prefix: &str,
+) -> Result<ValidatedChanges> {
+    if changes.is_empty() {
+        return Err(invalid(prefix));
+    }
+    if caller.is_guest()
+        && (changes.assignee_id.is_some()
+            || changes.team_id.is_some()
+            || changes.is_archived.is_some())
+    {
+        return Err(denied());
+    }
+    let title = changes
+        .title
+        .as_deref()
+        .map(|t| validate_title(t, &format!("{prefix}/title")))
+        .transpose()?;
+    if let Some(ref d) = changes.description
+        && d.chars().count() > 20_000
+    {
+        return Err(invalid(&format!("{prefix}/description")));
+    }
+    if let Some(ref a) = changes.acceptance
+        && a.chars().count() > 10_000
+    {
+        return Err(invalid(&format!("{prefix}/acceptance")));
+    }
+    if let Some(ref p) = changes.priority {
+        validate_priority(p, &format!("{prefix}/priority"))?;
+    }
+    let assignee_id = changes
+        .assignee_id
+        .as_deref()
+        .map(|s| parse_id(s, &format!("{prefix}/assigneeId")))
+        .transpose()?;
+    let team_id = match changes.team_id {
+        Some(Some(ref raw)) => {
+            let tid = parse_id(raw, &format!("{prefix}/teamId"))?;
+            team_exists(conn, caller.org_id, tid).await?;
+            Some(Some(tid))
+        }
+        Some(None) => Some(None),
+        None => None,
+    };
+    if let Some(Some(ref s)) = changes.start_on {
+        validate_date(s, &format!("{prefix}/startOn"))?;
+    }
+    if let Some(Some(ref d)) = changes.due_on {
+        validate_date(d, &format!("{prefix}/dueOn"))?;
+    }
+    if let Some(Some(ref p)) = changes.publish_on {
+        validate_date(p, &format!("{prefix}/publishOn"))?;
+    }
+    if let Some(Some(ref ts)) = changes.published_at {
+        validate_timestamp(ts, &format!("{prefix}/publishedAt"))?;
+    }
+    let labels = changes
+        .labels
+        .as_deref()
+        .map(|l| validate_labels(l, &format!("{prefix}/labels")))
+        .transpose()?;
+
+    Ok(ValidatedChanges {
+        title,
+        description: changes.description,
+        acceptance: changes.acceptance,
+        priority: changes.priority,
+        assignee_id,
+        team_id,
+        start_on: changes.start_on,
+        due_on: changes.due_on,
+        publish_on: changes.publish_on,
+        published_at: changes.published_at,
+        labels,
+        field_values: changes.field_values,
+        is_archived: changes.is_archived,
+    })
+}
+
+#[derive(sqlx::FromRow)]
+struct LockedItemRow {
+    id: Uuid,
+    version: i64,
+    project_id: Option<Uuid>,
+    parent_id: Option<Uuid>,
+    is_archived: bool,
+    start_on: Option<String>,
+    due_on: Option<String>,
+    title: String,
+    description: String,
+    acceptance: String,
+    priority: String,
+    assignee_id: Uuid,
+    team_id: Option<Uuid>,
+    publish_on: Option<String>,
+    published_at: Option<String>,
+    labels: Vec<String>,
+    field_values: Json<Value>,
+}
+
+async fn load_locked_item(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<LockedItemRow> {
+    sqlx::query_as(
+        "SELECT id, version, project_id, parent_id, is_archived,
+            to_char(start_on, 'YYYY-MM-DD') AS start_on,
+            to_char(due_on, 'YYYY-MM-DD') AS due_on,
+            title, description, acceptance, priority, assignee_id, team_id,
+            to_char(publish_on, 'YYYY-MM-DD') AS publish_on,
+            to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS published_at,
+            labels, field_values
+         FROM tasks
+         WHERE org_id = $1 AND id = $2
+         FOR UPDATE",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
+    .map_err(db)
+}
+
+async fn apply_validated_changes(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    item: &LockedItemRow,
+    changes: &ValidatedChanges,
+    expected_version: i64,
+    prefix: &str,
+) -> Result<i64> {
+    if item.version != expected_version {
+        return Err(conflict());
+    }
+    if item.is_archived && changes.is_archived != Some(false) {
+        return Err(conflict());
+    }
+    if let Some(assignee) = changes.assignee_id {
+        assignee_checked(
+            conn,
+            caller.org_id,
+            assignee,
+            item.project_id,
+            &format!("{prefix}/assigneeId"),
+        )
+        .await?;
+    }
+    let next_start = match &changes.start_on {
+        Some(v) => v.clone(),
+        None => item.start_on.clone(),
+    };
+    let next_due = match &changes.due_on {
+        Some(v) => v.clone(),
+        None => item.due_on.clone(),
+    };
+    validate_date_range(
+        next_start.as_deref(),
+        next_due.as_deref(),
+        &format!("{prefix}/dueOn"),
+    )?;
+
+    let next_title = changes.title.as_deref().unwrap_or(&item.title);
+    let next_desc = changes.description.as_deref().unwrap_or(&item.description);
+    let next_acc = changes.acceptance.as_deref().unwrap_or(&item.acceptance);
+    let next_prio = changes.priority.as_deref().unwrap_or(&item.priority);
+    let next_assignee = changes.assignee_id.unwrap_or(item.assignee_id);
+    let next_team = match changes.team_id {
+        Some(v) => v,
+        None => item.team_id,
+    };
+    let next_publish_on = match &changes.publish_on {
+        Some(v) => v.clone(),
+        None => item.publish_on.clone(),
+    };
+    let next_published_at = match &changes.published_at {
+        Some(v) => v.clone(),
+        None => item.published_at.clone(),
+    };
+    let next_labels = changes.labels.as_ref().unwrap_or(&item.labels);
+    let next_field_values = match &changes.field_values {
+        Some(m) => Value::Object(m.clone()),
+        None => item.field_values.0.clone(),
+    };
+    let next_archived = changes.is_archived.unwrap_or(item.is_archived);
+
+    let updated = sqlx::query(
+        "UPDATE tasks
+         SET title = $3,
+             description = $4,
+             acceptance = $5,
+             priority = $6,
+             assignee_id = $7,
+             team_id = $8,
+             start_on = $9::text::date,
+             due_on = $10::text::date,
+             publish_on = $11::text::date,
+             published_at = $12::text::timestamptz,
+             labels = $13,
+             field_values = $14,
+             is_archived = $15,
+             version = version + 1,
+             updated_at = now()
+         WHERE org_id = $1 AND id = $2 AND version = $16",
+    )
+    .bind(caller.org_id)
+    .bind(item.id)
+    .bind(next_title)
+    .bind(next_desc)
+    .bind(next_acc)
+    .bind(next_prio)
+    .bind(next_assignee)
+    .bind(next_team)
+    .bind(&next_start)
+    .bind(&next_due)
+    .bind(&next_publish_on)
+    .bind(&next_published_at)
+    .bind(next_labels)
+    .bind(Json(next_field_values))
+    .bind(next_archived)
+    .bind(expected_version)
+    .execute(&mut *conn)
+    .await
+    .map_err(db)?;
+    if updated.rows_affected() != 1 {
+        return Err(conflict());
+    }
+    let new_version = expected_version + 1;
+
+    if next_archived != item.is_archived
+        && let Some(pid) = item.parent_id
+    {
+        recompute_epic_category(conn, caller.org_id, pid).await?;
+    }
+
+    let event = match (item.is_archived, next_archived) {
+        (false, true) => "archived",
+        (true, false) => "restored",
+        _ => "updated",
+    };
+    record_history(
+        conn,
+        caller.org_id,
+        item.id,
+        caller.user_id,
+        event,
+        new_version,
+        None,
+        None,
+        serde_json::json!({}),
+    )
+    .await?;
+
+    Ok(new_version)
+}
+
+/// Patches allowed fields of a work item with optimistic locking (`expectedVersion`).
+pub async fn patch_item(
+    pool: &PgPool,
+    caller: &Caller,
+    id: Uuid,
+    input: PatchWorkItem,
+) -> Result<WorkItemDetail> {
+    if input.expected_version <= 0 {
+        return Err(invalid("/expectedVersion"));
+    }
+    let mut tx = begin(pool, caller, true).await?;
+    access::item(&mut tx, caller, id, true).await?;
+    let changes = validate_changes(&mut tx, caller, input.changes, "/changes").await?;
+    let locked = load_locked_item(&mut tx, caller.org_id, id).await?;
+    let _ = apply_validated_changes(
+        &mut tx,
+        caller,
+        &locked,
+        &changes,
+        input.expected_version,
+        "/changes",
+    )
+    .await?;
+
+    caller
+        .audit(
+            &mut tx,
+            "work.item_updated",
+            "work_item",
+            id,
+            serde_json::json!({}),
+        )
+        .await?;
+
+    let detail = query::load_detail(&mut tx, caller, id).await?;
+    tx.commit().await.map_err(db)?;
+    Ok(detail)
+}
+
+/// Atomically applies one change set across multiple targets. Any stale version or ACL failure
+/// aborts the entire transaction with zero writes.
+pub async fn bulk_edit_items(
+    pool: &PgPool,
+    caller: &Caller,
+    idempotency_key: Option<&str>,
+    input: BulkEditWorkItems,
+) -> Result<BulkEditResult> {
+    if input.targets.is_empty() || input.targets.len() > 100 {
+        return Err(invalid("/targets"));
+    }
+    let receipt = idempotency_key
+        .map(|k| Receipt::new(caller, "/work-items/bulk-edit", k, &input))
+        .transpose()?;
+
+    let mut tx = begin(pool, caller, true).await?;
+    if let Some(ref r) = receipt
+        && let Some(saved) = r.replay::<BulkEditResult>(&mut tx).await?
+    {
+        for item in &saved.items {
+            access::item(&mut tx, caller, parse_id(&item.id, "id")?, false).await?;
+        }
+        return Ok(saved);
+    }
+    if caller.is_guest() {
+        return Err(denied());
+    }
+
+    let mut seen = HashSet::with_capacity(input.targets.len());
+    let mut pairs = Vec::with_capacity(input.targets.len());
+    for (idx, target) in input.targets.iter().enumerate() {
+        let id = parse_id(&target.id, &format!("/targets/{idx}/id"))?;
+        if target.expected_version <= 0 {
+            return Err(invalid(&format!("/targets/{idx}/expectedVersion")));
+        }
+        if !seen.insert(id) {
+            return Err(invalid("/targets"));
+        }
+        pairs.push((id, target.expected_version));
+    }
+    // Sort by ID for deterministic lock ordering (C03).
+    pairs.sort_by_key(|(id, _)| *id);
+
+    let changes = validate_changes(&mut tx, caller, input.changes, "/changes").await?;
+
+    // Phase 1: validate ACL, lock, version, archive, assignee, and date range for EVERY target.
+    let mut locked_rows = Vec::with_capacity(pairs.len());
+    for &(id, expected_version) in &pairs {
+        access::item(&mut tx, caller, id, true).await?;
+        let locked = load_locked_item(&mut tx, caller.org_id, id).await?;
+        if locked.version != expected_version {
+            return Err(conflict());
+        }
+        if locked.is_archived && changes.is_archived != Some(false) {
+            return Err(conflict());
+        }
+        if let Some(assignee) = changes.assignee_id {
+            assignee_checked(
+                &mut tx,
+                caller.org_id,
+                assignee,
+                locked.project_id,
+                "/changes/assigneeId",
+            )
+            .await?;
+        }
+        let next_start = match &changes.start_on {
+            Some(v) => v.as_deref(),
+            None => locked.start_on.as_deref(),
+        };
+        let next_due = match &changes.due_on {
+            Some(v) => v.as_deref(),
+            None => locked.due_on.as_deref(),
+        };
+        validate_date_range(next_start, next_due, "/changes/dueOn")?;
+        locked_rows.push((locked, expected_version));
+    }
+
+    // Phase 2: apply updates atomically within the same transaction.
+    let mut ids = Vec::with_capacity(locked_rows.len());
+    for (locked, expected_version) in &locked_rows {
+        let _ = apply_validated_changes(
+            &mut tx,
+            caller,
+            locked,
+            &changes,
+            *expected_version,
+            "/changes",
+        )
+        .await?;
+        ids.push(locked.id);
+    }
+
+    caller
+        .audit(
+            &mut tx,
+            "work.items_bulk_edited",
+            "work_item",
+            ids.first().copied().unwrap_or_else(Uuid::now_v7),
+            serde_json::json!({ "count": ids.len() }),
+        )
+        .await?;
+
+    let items = query::load_summaries_by_ids(&mut tx, caller, &ids).await?;
+    let result = BulkEditResult { items };
+    if let Some(ref r) = receipt {
+        r.save(&mut tx, &result).await?;
+    }
+    tx.commit().await.map_err(db)?;
+    Ok(result)
+}

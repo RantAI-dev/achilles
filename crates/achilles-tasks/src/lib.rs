@@ -3,6 +3,7 @@ pub mod access;
 pub mod catalog;
 pub mod contexts;
 pub mod delivery;
+pub mod items;
 pub mod receipt;
 pub mod rosters;
 
