@@ -353,8 +353,24 @@ describe('work delivery controls on the demo handlers', () => {
   test('handover preconditions, recipient decision, lock, archive, restore and reopen', async () => {
     const h = createHarness();
     const owner = actorFor(h.store, 'alex@rantai.test');
+    const admin = actorFor(h.store, 'chris@rantai.test');
     const member = actorFor(h.store, 'jordan@rantai.test');
     const project = seedProject(h, { key: 'HND', leadId: owner.userId, visibility: 'company' });
+
+    // Active projects cannot be archived before a handover is accepted, even by an org admin.
+    expect(
+      (await errorOf(
+        await h.call(admin, 'POST', `/v1/projects/${project.id}/archive`, { expectedVersion: 1 }),
+        409
+      )).code
+    ).toBe('conflict');
+    expect(
+      (await errorOf(
+        await h.call(owner, 'POST', `/v1/projects/${project.id}/archive`, { expectedVersion: 1 }),
+        409
+      )).code
+    ).toBe('conflict');
+    expect(h.state().projects.get(project.id)).toMatchObject({ state: 'active', version: 1 });
 
     const emptyBody = {
       recipientId: member.userId,
@@ -499,13 +515,30 @@ describe('work delivery controls on the demo handlers', () => {
       )).code
     ).toBe('conflict');
 
+    const archiveKey = crypto.randomUUID();
     const archived = await json<{ state: string; version: number }>(
-      await h.call(owner, 'POST', `/v1/projects/${project.id}/archive`, {
-        expectedVersion: 2,
-      }),
+      await h.call(
+        owner,
+        'POST',
+        `/v1/projects/${project.id}/archive`,
+        { expectedVersion: 2 },
+        { key: archiveKey }
+      ),
       200
     );
     expect(archived).toMatchObject({ state: 'archived', version: 3 });
+    expect(
+      await json<{ state: string; version: number }>(
+        await h.call(
+          owner,
+          'POST',
+          `/v1/projects/${project.id}/archive`,
+          { expectedVersion: 2 },
+          { key: archiveKey }
+        ),
+        200
+      )
+    ).toMatchObject({ state: 'archived', version: 3 });
     const restored = await json<{ state: string; version: number }>(
       await h.call(owner, 'POST', `/v1/projects/${project.id}/restore`, {
         expectedVersion: 3,

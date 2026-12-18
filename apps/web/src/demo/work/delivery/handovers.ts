@@ -394,10 +394,7 @@ export function handleArchiveProject(ctx: RequestContext): Promise<Response> {
     }
     const project = lookup.value.project;
     const state = project.state;
-    if (
-      !['active', 'closed'].includes(state) ||
-      (project.version ?? 1) !== shape.value
-    ) {
+    if (state !== 'closed' || (project.version ?? 1) !== shape.value) {
       return conflict(ctx);
     }
     const extras = deliveryExtras(d.state);
@@ -455,18 +452,8 @@ export function handleRestoreProject(ctx: RequestContext): Promise<Response> {
     ) {
       return conflict(ctx);
     }
-    const extras = deliveryExtras(d.state);
-    const storedFrom = extras.lifecycle.get(projectId)?.archivedFromState ?? null;
-    let targetState: string;
-    if (storedFrom === 'active' || storedFrom === 'closed') {
-      targetState = storedFrom;
-    } else {
-      const hasAccepted = [...extras.handovers.values()].some(
-        (handover) =>
-          handover.projectId === projectId && handover.status === 'accepted'
-      );
-      targetState = hasAccepted ? 'closed' : 'active';
-    }
+    // Restoring always returns to Accepted; reopening is a separate action.
+    const targetState = 'closed';
     const updated: WorkProjectRow = {
       ...project,
       state: targetState,

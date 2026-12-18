@@ -323,8 +323,8 @@ pub async fn decide_handover(
                 .as_deref()
                 .map(|r| validate_text(r, "/reason", 1, 500))
                 .transpose()?;
-            // Accepting a handover locks delivery by moving the project to `closed`.
-            sqlx::query(
+            // Accepting a handover locks delivery by moving the project to `closed` (Accepted).
+            let updated = sqlx::query(
                 "UPDATE task_projects
                  SET state = 'closed', version = version + 1, updated_at = now()
                  WHERE org_id = $1 AND id = $2 AND state = 'active'",
@@ -334,6 +334,9 @@ pub async fn decide_handover(
             .execute(&mut *tx)
             .await
             .map_err(db)?;
+            if updated.rows_affected() != 1 {
+                return Err(conflict());
+            }
             ("accepted", note)
         }
         "return" => {
@@ -400,8 +403,8 @@ pub async fn archive_project(
         return contexts::project(&mut tx, caller, project_id).await;
     }
 
-    if !matches!(proj.state.as_str(), "active" | "closed") || proj.version != input.expected_version
-    {
+    // Only an Accepted project can be archived; active projects must complete handover first.
+    if proj.state != "closed" || proj.version != input.expected_version {
         return Err(conflict());
     }
 
@@ -474,46 +477,14 @@ pub async fn restore_project(
         return Err(conflict());
     }
 
-    let stored_from: Option<Option<String>> = sqlx::query_scalar(
-        "SELECT archived_from_state FROM project_lifecycle_states
-         WHERE org_id = $1 AND project_id = $2",
-    )
-    .bind(caller.org_id)
-    .bind(project_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db)?;
-
-    let target_state = match stored_from.flatten() {
-        Some(s) if matches!(s.as_str(), "active" | "closed") => s,
-        _ => {
-            let has_accepted: bool = sqlx::query_scalar(
-                "SELECT EXISTS(
-                    SELECT 1 FROM project_handovers
-                    WHERE org_id = $1 AND project_id = $2 AND status = 'accepted'
-                 )",
-            )
-            .bind(caller.org_id)
-            .bind(project_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(db)?;
-            if has_accepted {
-                "closed".to_owned()
-            } else {
-                "active".to_owned()
-            }
-        }
-    };
-
+    // Restoring an archived project always returns it to Accepted; reopening is a separate action.
     let updated = sqlx::query(
-        "UPDATE task_projects SET state = $4, version = version + 1, updated_at = now()
+        "UPDATE task_projects SET state = 'closed', version = version + 1, updated_at = now()
          WHERE org_id = $1 AND id = $2 AND version = $3",
     )
     .bind(caller.org_id)
     .bind(project_id)
     .bind(input.expected_version)
-    .bind(&target_state)
     .execute(&mut *tx)
     .await
     .map_err(db)?;
@@ -528,7 +499,7 @@ pub async fn restore_project(
             "work.project_restored",
             "project",
             project_id,
-            serde_json::json!({ "toState": target_state }),
+            serde_json::json!({ "toState": "closed" }),
         )
         .await?;
     receipt.save(&mut tx, &result).await?;

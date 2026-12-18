@@ -150,7 +150,7 @@ describeContract('tasks', (target) => {
       201,
     );
     expectCamelCaseKeys(project);
-    expect(project.budgetAccess).toBe('manage');
+    expect(project.budgetAccess).toBeNull();
     const memberProject = await json<WorkProject>(await memberApi('GET', `/projects/${project.id}`), 200);
     expect(memberProject.budgetAccess).toBeNull();
     await expectErrorEnvelope(await adminApi('GET', `/projects/${project.id}`), 'not_found');
@@ -195,7 +195,7 @@ describeContract('tasks', (target) => {
       leadId: owner.userId,
       targetOn: null,
       baselineTargetOn: null,
-      budgetAccess: 'manage',
+      budgetAccess: null,
     });
 
     await expectErrorEnvelope(
@@ -256,7 +256,7 @@ describeContract('tasks', (target) => {
       await workApi(target(), member)('POST', '/projects', replayInput, replayKey),
       201,
     );
-    expect(created.budgetAccess).toBe('manage');
+    expect(created.budgetAccess).toBeNull();
     const transferred = await json<WorkProject>(
       await workApi(target(), member)('PATCH', `/projects/${created.id}`, {
         expectedVersion: 1,
@@ -270,6 +270,10 @@ describeContract('tasks', (target) => {
       201,
     );
     expect(replayed).toEqual(expect.objectContaining({ id: created.id, budgetAccess: null }));
+    const ownerCompanyView = await json<WorkProject>(await ownerApi('GET', `/projects/${created.id}`), 200);
+    expect(ownerCompanyView.budgetAccess).toBeNull();
+    const adminCompanyView = await json<WorkProject>(await adminApi('GET', `/projects/${created.id}`), 200);
+    expect(adminCompanyView.budgetAccess).toBeNull();
   });
 
   test('product links validate modes, filter ACLs before paging, and archive atomically', async () => {
@@ -390,7 +394,7 @@ describeContract('tasks', (target) => {
       }),
       200,
     );
-    expect(replaced).toMatchObject({ id: project.id, version: 2, budgetAccess: 'manage' });
+    expect(replaced).toMatchObject({ id: project.id, version: 2, budgetAccess: null });
 
     const links = await json<{ data: ProductLinkView[]; nextCursor: string | null }>(
       await ownerApi('GET', linkPath),
@@ -461,7 +465,7 @@ describeContract('tasks', (target) => {
         ...newProject(member.userId),
         key: 'HID',
         name: 'Hidden Link Project',
-        visibility: 'private',
+        visibility: 'company',
         leadId: member.userId,
       }),
       201,
@@ -527,30 +531,131 @@ describeContract('tasks', (target) => {
       200,
     );
 
-    const archivedProject = await json<WorkProject>(
+    // Active projects cannot be archived before acceptance, even by an org admin.
+    await expectErrorEnvelope(
+      await adminApi('POST', `/projects/${hiddenProject.id}/archive`, { expectedVersion: 4 }),
+      'conflict',
+    );
+    await expectErrorEnvelope(
       await ownerApi('POST', `/projects/${hiddenProject.id}/archive`, { expectedVersion: 4 }),
+      'conflict',
+    );
+    expect(await json<WorkProject>(await ownerApi('GET', `/projects/${hiddenProject.id}`), 200)).toMatchObject({
+      state: 'active',
+      version: 4,
+    });
+
+    // Complete a deliverable and accept a real handover to a distinct recipient before archiving.
+    await seedTask(orgId, member.userId, {
+      projectId: hiddenProject.id,
+      key: 'HID-1',
+      title: 'Deliver hidden project package',
+      category: 'done',
+    });
+    const handover = await json<{ id: string; status: string; version: number }>(
+      await memberApi('POST', `/projects/${hiddenProject.id}/handovers`, {
+        recipientId: owner.userId,
+        summary: 'Hidden project package complete',
+        proof: 'https://docs.internal/hidden-project-proof',
+        riskAcceptanceNote: null,
+        reviewOn: null,
+      }),
+      201,
+    );
+    expect(handover).toMatchObject({ status: 'pending', version: 1 });
+    const acceptedHandover = await json<{ id: string; status: string; version: number }>(
+      await ownerApi('POST', `/handovers/${handover.id}/decide`, {
+        expectedVersion: 1,
+        decision: 'accept',
+        reason: 'Verified',
+      }),
       200,
     );
-    expect(archivedProject).toMatchObject({ state: 'archived', version: 5 });
+    expect(acceptedHandover).toMatchObject({ status: 'accepted', version: 2 });
+    expect(await json<WorkProject>(await ownerApi('GET', `/projects/${hiddenProject.id}`), 200)).toMatchObject({
+      state: 'closed',
+      version: 5,
+    });
+
+    const archiveKey = Bun.randomUUIDv7();
+    const archivedProject = await json<WorkProject>(
+      await ownerApi('POST', `/projects/${hiddenProject.id}/archive`, { expectedVersion: 5 }, archiveKey),
+      200,
+    );
+    expect(archivedProject).toMatchObject({ state: 'archived', version: 6 });
+    expect(
+      await json<WorkProject>(
+        await ownerApi('POST', `/projects/${hiddenProject.id}/archive`, { expectedVersion: 5 }, archiveKey),
+        200,
+      ),
+    ).toMatchObject({ id: hiddenProject.id, state: 'archived', version: 6 });
+
+    // Archived projects remain read-only.
     await expectErrorEnvelope(
       await ownerApi('PATCH', `/projects/${hiddenProject.id}`, {
-        expectedVersion: 5,
+        expectedVersion: 6,
         changes: { name: 'Archived edit' },
       }),
       'conflict',
     );
+
+    // Restore returns to Accepted (closed), not active; it stays read-only until reopened.
+    const restoreKey = Bun.randomUUIDv7();
     const restoredProject = await json<WorkProject>(
-      await ownerApi('POST', `/projects/${hiddenProject.id}/restore`, { expectedVersion: 5 }),
+      await ownerApi('POST', `/projects/${hiddenProject.id}/restore`, { expectedVersion: 6 }, restoreKey),
       200,
     );
-    expect(restoredProject).toMatchObject({ state: 'active', version: 6 });
+    expect(restoredProject).toMatchObject({ state: 'closed', version: 7 });
+    expect(
+      await json<WorkProject>(
+        await ownerApi('POST', `/projects/${hiddenProject.id}/restore`, { expectedVersion: 6 }, restoreKey),
+        200,
+      ),
+    ).toMatchObject({ id: hiddenProject.id, state: 'closed', version: 7 });
+    await expectErrorEnvelope(
+      await ownerApi('PATCH', `/projects/${hiddenProject.id}`, {
+        expectedVersion: 7,
+        changes: { name: 'Restored read-only edit' },
+      }),
+      'conflict',
+    );
+
+    // Reopening requires a reason and is separate from restore.
+    await expectErrorEnvelope(
+      await ownerApi('POST', `/projects/${hiddenProject.id}/reopen`, { expectedVersion: 7, reason: '   ' }),
+      'invalid_request',
+    );
+    const reopenKey = Bun.randomUUIDv7();
+    const reopenedProject = await json<WorkProject>(
+      await ownerApi('POST', `/projects/${hiddenProject.id}/reopen`, {
+        expectedVersion: 7,
+        reason: 'Post-acceptance defect found',
+      }, reopenKey),
+      200,
+    );
+    expect(reopenedProject).toMatchObject({ state: 'active', version: 8 });
+    expect(
+      await json<WorkProject>(
+        await ownerApi('POST', `/projects/${hiddenProject.id}/reopen`, {
+          expectedVersion: 7,
+          reason: 'Post-acceptance defect found',
+        }, reopenKey),
+        200,
+      ),
+    ).toMatchObject({ id: hiddenProject.id, state: 'active', version: 8 });
+    const handovers = await json<{ data: Array<{ status: string }> }>(
+      await ownerApi('GET', `/projects/${hiddenProject.id}/handovers`),
+      200,
+    );
+    expect(handovers.data.map((row) => row.status)).toEqual(['accepted']);
+
     const renamedProject = await json<WorkProject>(
       await ownerApi('PATCH', `/projects/${hiddenProject.id}`, {
-        expectedVersion: 6,
+        expectedVersion: 8,
         changes: { name: 'Restored Project' },
       }),
       200,
     );
-    expect(renamedProject).toMatchObject({ name: 'Restored Project', version: 7 });
+    expect(renamedProject).toMatchObject({ name: 'Restored Project', state: 'active', version: 9 });
   });
 });

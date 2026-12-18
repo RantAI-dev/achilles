@@ -58,6 +58,7 @@ describe('ServerDelivery handover', () => {
 
     expect(await screen.findByText('✓ All deliverables are complete.')).toBeTruthy();
     expect(screen.getByText('✓ Required milestones are complete.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Archive project' })).toBeNull();
     const form = screen.getByRole('form', { name: 'Submit handover' });
     await waitFor(() => expect((within(form).getByLabelText('Recipient') as HTMLSelectElement).value).toBe(RECIPIENT));
     fireEvent.change(within(form).getByLabelText('Package summary'), { target: { value: 'Launch delivered' } });
@@ -146,9 +147,11 @@ describe('ServerDelivery handover', () => {
     expect(await screen.findByRole('form', { name: 'Submit handover' })).toBeTruthy();
   });
 
-  it('archives and restores through allowed lifecycle actions with expected versions', async () => {
-    const handovers: Record<string, unknown>[] = [];
-    const base = makeProject({ version: 5 });
+  it('archives an accepted project and restores it to Accepted with expected versions', async () => {
+    const handovers: Record<string, unknown>[] = [
+      pendingHandover({ status: 'accepted', decidedBy: CURRENT_USER, decidedAt: '2026-12-13T00:00:00.000Z', version: 2 }),
+    ];
+    const base = makeProject({ state: 'closed', version: 5 });
     const { runtime, calls } = scriptedRuntime({
       ...readyRoutes(handovers),
       'POST /v1/projects/p/archive': body => {
@@ -157,16 +160,21 @@ describe('ServerDelivery handover', () => {
       },
       'POST /v1/projects/p/restore': body => {
         expect((body as Record<string, unknown>).expectedVersion).toBe(6);
-        return Response.json({ ...base, state: 'active', version: 7 });
+        return Response.json({ ...base, state: 'closed', version: 7 });
       },
     }, { migrated: ['tasks', 'contacts'] });
     mountDelivery(base, 'handover', runtime);
 
+    expect(await screen.findByText('Project accepted')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'Archive project' }));
     expect((await screen.findAllByText('Archived')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Restoring returns the project to Accepted/).length).toBeGreaterThan(0);
     expect(screen.queryByRole('form', { name: 'Submit handover' })).toBeNull();
     fireEvent.click(await screen.findByRole('button', { name: 'Restore project' }));
-    expect(await screen.findByRole('form', { name: 'Submit handover' })).toBeTruthy();
+    expect(await screen.findByText('Project accepted')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Archive project' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Reopen project' })).toBeTruthy();
+    expect(screen.queryByRole('form', { name: 'Submit handover' })).toBeNull();
     expect(calls.find(call => call.key === 'POST /v1/projects/p/archive')?.body).toEqual({ expectedVersion: 5 });
     expect(calls.find(call => call.key === 'POST /v1/projects/p/restore')?.body).toEqual({ expectedVersion: 6 });
     expect(calls.some(call => call.key === 'GET /v1/projects/p/controls')).toBe(true);

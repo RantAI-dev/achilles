@@ -418,7 +418,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
                 <span className="font-medium text-foreground">Project accepted</span>
               </div>
               <p className="text-fg-2">
-                Delivery is locked and read-only. The project may be archived or reopened by the lead.
+                Delivery is locked and read-only. The project may be archived, or reopened with a reason, by the lead.
               </p>
             </div>
           </Section>
@@ -428,7 +428,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
             <div className="space-y-2 rounded-lg border border-border px-3 py-3 text-sm">
               <p className="font-medium text-foreground">Archived</p>
               <p className="text-fg-2">
-                Delivery is read-only and hidden from active lists. Restoring returns the project to its prior accepted or active state.
+                Delivery is read-only and hidden from active lists. Restoring returns the project to Accepted; reopening is a separate step with a reason.
               </p>
             </div>
           </Section>
@@ -457,7 +457,7 @@ export function HandoverTab({ project }: Pick<ServerDeliveryProps, 'project' | '
                 ? formatMutationError(restoreMutation.mutation.error)
                 : ''}
           </FormError>
-          {(isActive || isAccepted) && actor.isManager && (
+          {isAccepted && actor.isManager && (
             <Button size="sm" variant="outline" disabled={archiveMutation.mutation.isPending}
               onClick={() => {
                 if (archiveMutation.mutation.isPending) return;

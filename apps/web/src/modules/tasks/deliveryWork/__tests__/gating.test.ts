@@ -272,6 +272,7 @@ describe('approval and handover gating', () => {
     if (!submitted.ok) return;
     expect(submitted.value.handover.status).toBe('submitted');
     expect(submitted.value.status).toBe('active');
+    expect(archiveDelivery(submitted.value, 'lead').ok).toBe(false);
 
     const wrongReceiverAccept = acceptHandover(submitted.value, 'lead');
     expect(wrongReceiverAccept.ok).toBe(false);
@@ -290,10 +291,12 @@ describe('approval and handover gating', () => {
     expect(accepted.value.status).toBe('accepted');
     expect(accepted.value.handover.status).toBe('accepted');
 
+    expect(restoreDelivery(accepted.value, 'lead').ok).toBe(false);
     const archived = archiveDelivery(accepted.value, 'lead');
     expect(archived.ok).toBe(true);
     if (!archived.ok) return;
     expect(archived.value.status).toBe('archived');
+    expect(reopenDelivery(archived.value, 'Try reopening archived', 'lead').ok).toBe(false);
     const restored = restoreDelivery(archived.value, 'lead');
     expect(restored.ok).toBe(true);
     if (!restored.ok) return;
@@ -306,6 +309,10 @@ describe('approval and handover gating', () => {
     if (!reopened.ok) return;
     expect(reopened.value.status).toBe('active');
     expect(reopened.value.milestones).toEqual(base.milestones);
+    expect(reopened.value.handover.history.at(-1)).toMatchObject({
+      action: 'reopened',
+      note: 'Customer found a defect',
+    });
 
     // Outcomes can still be recorded after acceptance.
     const acceptedWithOutcome = makeDelivery({
