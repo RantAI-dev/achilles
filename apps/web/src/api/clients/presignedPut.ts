@@ -1,6 +1,6 @@
 import { ApiError } from '../errors';
 import type { FetchLike } from '../http';
-import type { UploadTarget } from './blobs';
+import { createAbortError, putUploadedBytes, type UploadTarget } from './blobs';
 import { isDemoBlobUrl } from './fileDownload';
 
 export interface PutBytesOptions {
@@ -9,18 +9,7 @@ export interface PutBytesOptions {
   onProgress?: (fraction: number) => void;
 }
 
-function createAbortError(): Error {
-  if (typeof DOMException !== 'undefined') {
-    return new DOMException('Aborted', 'AbortError');
-  }
-  const err = new Error('Aborted');
-  err.name = 'AbortError';
-  return err;
-}
 
-function isAbort(err: unknown, signal?: AbortSignal): boolean {
-  return signal?.aborted === true || (err instanceof Error && err.name === 'AbortError');
-}
 
 /**
  * PUTs bytes to a presigned upload URL with exactly the signed headers, reporting progress.
@@ -42,18 +31,7 @@ export async function putBytesWithProgress(
 
   if (isDemoBlobUrl(upload.url)) {
     onProgress?.(0);
-    let res: Response;
-    try {
-      res = await external(upload.url, { method, headers, body: bytes, signal });
-    } catch (err) {
-      if (isAbort(err, signal)) throw err;
-      if (err instanceof ApiError) throw err;
-      throw new ApiError({ status: 502, code: 'upstream_failed', message: 'The upload did not reach storage.' });
-    }
-    if (signal?.aborted) throw createAbortError();
-    if (!res.ok) {
-      throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the upload.' });
-    }
+    await putUploadedBytes(external, upload, bytes, signal);
     onProgress?.(1);
     return;
   }
