@@ -1,5 +1,4 @@
-import { isGifBytes } from '../api/clients/gifMagic';
-import { detectMediaType } from './mediaSniff';
+import { detectMediaType, isGifBytes } from './mediaSniff';
 import {
   createThumbnailCanvas,
   encodeThumbnailCanvas,
