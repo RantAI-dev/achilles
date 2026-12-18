@@ -1,0 +1,131 @@
+import { describe, expect, it } from 'bun:test';
+import { QueryClient } from '@tanstack/react-query';
+import type { AssetResponse, SpaceResponse } from '../../api/clients/workspace';
+import { workspaceKeys } from '../../api/queries/workspaceKeys';
+import type { AiExcludedFolder, WorkspaceSpace } from '../../types/achilles';
+import {
+  mapAsset,
+  readCachedWorkspaceRows,
+  serverRetrievalCheck,
+} from '../cachedWorkspaceRows';
+
+const EPOCH = 3;
+
+function spaceRow(patch: Partial<SpaceResponse>): SpaceResponse {
+  return {
+    id: 'space-1',
+    name: 'Company handbook',
+    description: '',
+    visibility: 'company',
+    defaultAccess: 'view',
+    teamId: null,
+    icon: 'book',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    access: { role: 'viewer', canManage: false, canCreateAssets: false },
+    ...patch,
+  };
+}
+
+function assetRow(patch: Partial<AssetResponse>): AssetResponse {
+  return {
+    id: 'asset-1',
+    kind: 'doc',
+    title: 'Employee handbook',
+    owner: { id: 'u-owner', displayName: 'Owner' },
+    space: { id: 'space-1', name: 'Company handbook' },
+    isStarred: false,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: true },
+    ...patch,
+  };
+}
+
+const space = (patch: Partial<WorkspaceSpace>): WorkspaceSpace => ({
+  id: 'space-1',
+  name: 'Company handbook',
+  description: '',
+  visibility: 'company',
+  defaultAccess: 'view',
+  managerIds: [],
+  icon: 'book',
+  ...patch,
+});
+
+const excluded: AiExcludedFolder[] = [
+  { id: 'f-1', name: 'Legal & Contracts', department: 'Legal', itemCount: 1, excluded: true },
+];
+
+describe('readCachedWorkspaceRows', () => {
+  it('reads listed Spaces and assets from the query cache, de-duplicated', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(workspaceKeys.spaces(EPOCH), [spaceRow({})]);
+    client.setQueryData(
+      workspaceKeys.assetList(EPOCH, { view: 'my_drive' }),
+      { pages: [{ data: [assetRow({})], nextCursor: null }], pageParams: [null] }
+    );
+    client.setQueryData(workspaceKeys.asset(EPOCH, 'asset-1'), assetRow({}));
+    client.setQueryData(
+      workspaceKeys.recentPart(EPOCH, { view: 'space', spaceId: 'space-1' }),
+      { data: [assetRow({}), assetRow({ id: 'asset-2', title: 'Second' })], nextCursor: null }
+    );
+
+    const rows = readCachedWorkspaceRows(client, EPOCH);
+    expect(rows.spaces.map((s) => s.id)).toEqual(['space-1']);
+    expect(rows.assets.map((a) => a.id)).toEqual(['asset-1', 'asset-2']);
+    expect(rows.assets[0].spaceId).toBe('space-1');
+    expect(rows.assets[0].ownerId).toBe('u-owner');
+  });
+
+  it('drops assets whose Space the server lists with no viewer standing', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(workspaceKeys.spaces(EPOCH), [
+      spaceRow({ access: { role: 'none', canManage: false, canCreateAssets: false } }),
+    ]);
+    client.setQueryData(workspaceKeys.asset(EPOCH, 'asset-1'), assetRow({}));
+
+    expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
+  });
+});
+
+describe('mapAsset least-revealing defaults', () => {
+  it('defaults fields with no server counterpart to the least revealing value', () => {
+    const mapped = mapAsset(assetRow({}));
+    expect(mapped.aiExcluded).toBe(true);
+    expect(mapped.linkAccess).toBe('private');
+    expect(mapped.templateKind).toBeUndefined();
+    expect(mapped.guests).toEqual([]);
+  });
+});
+
+describe('serverRetrievalCheck', () => {
+  it('allows a listed file in a listed Space', () => {
+    const asset = mapAsset(assetRow({}));
+    expect(serverRetrievalCheck(asset, [space({})], [])).toEqual({ allowed: true });
+  });
+
+  it('denies a file whose Space is not listed for this person', () => {
+    const asset = mapAsset(assetRow({}));
+    expect(serverRetrievalCheck(asset, [], [])).toEqual({
+      allowed: false,
+      reason: 'no_space_access',
+    });
+  });
+
+  it('does not treat a company-visible Space as secret because of its name', () => {
+    const asset = mapAsset(
+      assetRow({ space: { id: 'space-1', name: 'Leadership Strategy' } })
+    );
+    expect(
+      serverRetrievalCheck(asset, [space({ name: 'Leadership Strategy', visibility: 'company' })], [])
+    ).toEqual({ allowed: true });
+  });
+
+  it('denies a file in an AI-excluded folder', () => {
+    const asset = mapAsset(assetRow({ space: { id: 'space-1', name: 'Legal & Contracts' } }));
+    expect(
+      serverRetrievalCheck(asset, [space({ name: 'Legal & Contracts' })], excluded)
+    ).toEqual({ allowed: false, reason: 'folder_excluded' });
+  });
+});
