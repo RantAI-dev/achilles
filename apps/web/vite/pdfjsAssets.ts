@@ -19,9 +19,12 @@ const CONTENT_TYPES: Record<string, string> = {
   '.icc': 'application/octet-stream',
 };
 
-/** The files under `pdfjs/` relative to the pdfjs-dist root: the three decoders and every asset dir file. */
+/** The files under `pdfjs/` relative to the pdfjs-dist root: the three decoders, their `LICENSE_*` files and every asset dir file. */
 export function pdfjsAssetFiles(pdfjsRoot: string): string[] {
   const files = WASM_FILES.map((name) => `wasm/${name}`);
+  for (const name of fs.readdirSync(path.join(pdfjsRoot, 'wasm')).sort()) {
+    if (name.startsWith('LICENSE_') && fs.statSync(path.join(pdfjsRoot, 'wasm', name)).isFile()) files.push(`wasm/${name}`);
+  }
   for (const dir of ASSET_DIRS) {
     const names = fs.readdirSync(path.join(pdfjsRoot, dir)).sort();
     for (const name of names) {
