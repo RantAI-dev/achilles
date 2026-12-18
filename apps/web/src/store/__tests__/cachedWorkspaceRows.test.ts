@@ -229,6 +229,13 @@ describe('mapAsset least-revealing defaults', () => {
     expect(mapped.guests).toEqual([]);
   });
 
+  it('carries templateKind from the content layer', () => {
+    const budget = mapAsset(
+      assetRow({ id: '461c34b1-cc61-5594-941f-bcff5bc1d770', kind: 'sheet', title: 'Q4 Marketing Budget' })
+    );
+    expect(budget.templateKind).toBe('budget');
+  });
+
   it('refuses a per-file AI-excluded file even with folder rules off', () => {
     const hr = mapAsset(
       assetRow({
