@@ -219,7 +219,11 @@ describe('the Trash view', () => {
     expect(rows[2].textContent).toContain('First trashed');
     expect(rows[0].textContent).toContain('My Drive');
     expect(rows[0].textContent).toMatch(/\d{4}/);
-    expect(rows[0].textContent).toContain('Deleted forever on');
+    // The header carries the words; the cell under it shows just its date.
+    expect(screen.getByRole('columnheader', { name: 'Deleted forever on' })).toBeTruthy();
+    const purgeCell = within(rows[0]).getAllByRole('cell')[2];
+    expect(purgeCell.textContent).toMatch(/\d{4}/);
+    expect(purgeCell.textContent).not.toContain('Deleted forever on');
   });
 
   it('restores a row, and the file is back in My Drive', async () => {

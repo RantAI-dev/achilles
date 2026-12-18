@@ -138,7 +138,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
                     {a.trashedAt ? fullDateLabel(a.trashedAt) : '—'}
                   </td>
                   <td className="py-3 px-4 text-xs text-muted-foreground tabular-nums hidden lg:table-cell">
-                    {a.purgeAt ? `Deleted forever on ${fullDateLabel(a.purgeAt)}` : '—'}
+                    {a.purgeAt ? fullDateLabel(a.purgeAt) : '—'}
                   </td>
                   <td className="py-3 pl-4 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                     {mayRestoreAsset(a, spacesById) && (
