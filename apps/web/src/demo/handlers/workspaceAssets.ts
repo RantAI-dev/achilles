@@ -31,7 +31,7 @@ import { orgSpace, viewedSpace } from './workspaceSpaces';
 
 type AssetResponse = components['schemas']['AssetResponse'];
 
-const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space'];
+const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space', 'trash'];
 const KINDS = ['file', 'doc', 'sheet', 'slide', 'form', 'base'];
 const CREATE_KINDS = ['doc', 'sheet', 'slide', 'form', 'base'];
 // The kinds the server's two duplicate hooks copy; a form or a base has no copy hook yet.
@@ -99,7 +99,7 @@ export function handleListAssets(ctx: RequestContext): Response {
   const errors: FieldError[] = [];
 
   const view = get('view');
-  if (view === undefined || !VIEWS.includes(view)) errors.push(fieldError('/view', 'invalid', 'Use my_drive, shared_with_me, starred or space.'));
+  if (view === undefined || !VIEWS.includes(view)) errors.push(fieldError('/view', 'invalid', 'Use my_drive, shared_with_me, starred, space or trash.'));
   const spaceId = get('spaceId');
   if (spaceId !== undefined && parseUuid(spaceId) === null) errors.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID.'));
   const q = get('q');
@@ -118,8 +118,10 @@ export function handleListAssets(ctx: RequestContext): Response {
   if (!limit.ok) errors.push(limit.error);
 
   // The cursor binds the kinds sorted and without repeats, as the server's canonical filter does.
+  // Trash always reads newest trashedAt first, whatever sort was asked for, so its cursor binds that sort.
   const kindScope = kinds === null ? null : [...new Set(kinds)].sort().join(',');
-  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kindScope, ownerId: ownerId ?? null, sort });
+  const effectiveSort = view === 'trash' ? '-trashedAt' : sort;
+  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kindScope, ownerId: ownerId ?? null, sort: effectiveSort });
   let after = null;
   if (query.values.has('cursor')) {
     after = decodeWorkspaceCursor(get('cursor') ?? '', scope);
@@ -134,21 +136,33 @@ export function handleListAssets(ctx: RequestContext): Response {
 
   const rows: KeyedRow<AssetResponse>[] = [];
   for (const asset of ctx.store.workspace.assets.values()) {
-    if (asset.orgId !== caller.orgId || asset.trashedAt !== null) continue;
-    if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
-    if (view === 'space' && asset.spaceId !== spaceId) continue;
-    // Shared with me is a direct grant on someone else's asset (the server's GRANT_EXISTS);
-    // the viewable gate below then admits starred grants as well.
-    if (view === 'shared_with_me' && !(asset.ownerId !== caller.userId && directGrantRole(ctx.store, caller.orgId, asset.id, caller) !== undefined)) continue;
-    if (view === 'starred' && !ctx.store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id))) continue;
-    if (view !== 'my_drive' && !canViewAsset(ctx.store, asset, caller)) continue;
+    if (asset.orgId !== caller.orgId) continue;
+    if (view === 'trash') {
+      // Only what the caller may restore: their own assets, plus any in a Space they manage.
+      if (asset.trashedAt === null) continue;
+      const rel = assetRelation(ctx.store, asset, caller);
+      if (!rel.owner && rel.spaceRel?.manager !== true) continue;
+    } else {
+      if (asset.trashedAt !== null) continue;
+      if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
+      if (view === 'space' && asset.spaceId !== spaceId) continue;
+      // Shared with me is a direct grant on someone else's asset (the server's GRANT_EXISTS);
+      // the viewable gate below then admits starred grants as well.
+      if (view === 'shared_with_me' && !(asset.ownerId !== caller.userId && directGrantRole(ctx.store, caller.orgId, asset.id, caller) !== undefined)) continue;
+      if (view === 'starred' && !ctx.store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id))) continue;
+      if (view !== 'my_drive' && !canViewAsset(ctx.store, asset, caller)) continue;
+    }
     if (spaceId !== undefined && asset.spaceId !== spaceId) continue;
     if (q !== undefined && !asset.title.toLowerCase().includes(q.toLowerCase())) continue;
     if (kinds !== null && !kinds.includes(asset.kind)) continue;
     if (ownerId !== undefined && asset.ownerId !== ownerId) continue;
-    rows.push({ id: asset.id, k: sortKeys(ctx, sort, asset, caller), item: toAssetResponse(ctx.store, asset, caller) });
+    rows.push({
+      id: asset.id,
+      k: view === 'trash' ? [asset.trashedAt ?? ''] : sortKeys(ctx, sort, asset, caller),
+      item: toAssetResponse(ctx.store, asset, caller),
+    });
   }
-  const page = keysetPage(rows, sort.startsWith('-'), after, limit.limit);
+  const page = keysetPage(rows, view === 'trash' ? true : sort.startsWith('-'), after, limit.limit);
   const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
   return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
 }
