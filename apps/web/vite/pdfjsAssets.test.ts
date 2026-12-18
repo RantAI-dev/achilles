@@ -2,6 +2,8 @@
 // decoders, every CMap, standard font and ICC profile — and never the scripting sandbox
 // or the JS wasm fallbacks.
 import { describe, expect, it } from 'bun:test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pdfjsAssetFiles } from './pdfjsAssets';
 
@@ -23,6 +25,18 @@ describe('pdfjsAssetFiles', () => {
     expect(inDir('standard_fonts')).toContain('standard_fonts/FoxitSerif.pfb');
     expect(inDir('standard_fonts')).toContain('standard_fonts/LiberationSans-Regular.ttf');
     expect(inDir('iccs')).toContain('iccs/CGATS001Compat-v2-micro.icc');
+  });
+
+  it('includes every wasm LICENSE_* file', () => {
+    const wasmPrefix = `${'wasm'}/`;
+    const expected = fs
+      .readdirSync(path.join(pdfjsRoot, 'wasm'))
+      .filter((name) => name.startsWith('LICENSE_'))
+      .sort();
+    expect(expected.length).toBeGreaterThan(0);
+    for (const name of expected) {
+      expect(files).toContain(`${wasmPrefix}${name}`);
+    }
   });
 
   it('never includes the scripting sandbox or the nowasm JS fallbacks', () => {
