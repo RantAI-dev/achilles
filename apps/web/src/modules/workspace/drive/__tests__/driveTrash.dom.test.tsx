@@ -325,14 +325,14 @@ describe('the Trash view', () => {
     };
     mountShareLink(JORDAN_ID, token, [], rewrite);
     expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Back to Trash' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'Back to Trash' })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
 
     // Jordan's own Trash holds nothing of Alex's: back goes to the section the link landed in.
     await userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
-    expect(screen.queryByText(/is in Trash\./)).toBeNull();
-    expect(screen.queryByRole('heading', { level: 1, name: 'Trash' })).toBeNull();
+    expect(screen.queryAllByText(/is in Trash\./)).toHaveLength(0);
+    expect(screen.queryAllByRole('heading', { level: 1, name: 'Trash' })).toHaveLength(0);
   });
 
   it('a Space editor who is not a manager sees no Restore on a trashed Space doc; the manager does', async () => {
