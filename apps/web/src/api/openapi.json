@@ -11954,6 +11954,77 @@
           }
         }
       },
+      "delete": {
+        "tags": [],
+        "summary": "Permanently deletes one trashed asset the caller may purge.",
+        "operationId": "purge_asset",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Asset permanently deleted"
+          },
+          "400": {
+            "description": "Invalid asset id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not purge this asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asset is not in Trash, or is under a legal hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [],
         "summary": "Renames one live asset the caller can edit.",
@@ -14367,6 +14438,35 @@
           },
           "403": {
             "description": "Guests do not read org storage figures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/trash/empty": {
+      "post": {
+        "tags": [],
+        "summary": "Permanently deletes the caller's trashed assets, at most 500 per call.",
+        "operationId": "empty_trash",
+        "responses": {
+          "200": {
+            "description": "Trash emptied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyTrashResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
             "content": {
               "application/json": {
                 "schema": {
@@ -16966,6 +17066,30 @@
         "type": "object",
         "description": "Optional empty JSON body for `decline`, `cancel`, and `leave`.",
         "additionalProperties": false
+      },
+      "EmptyTrashResponse": {
+        "type": "object",
+        "description": "What one Empty Trash call purged.",
+        "required": [
+          "purgedCount",
+          "skippedHeldCount",
+          "hasMore"
+        ],
+        "properties": {
+          "hasMore": {
+            "type": "boolean"
+          },
+          "purgedCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skippedHeldCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
       },
       "EndReasonResponse": {
         "type": "string",
