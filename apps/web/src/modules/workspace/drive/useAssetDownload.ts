@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import { isApiError } from '../../../api/errors';
+import { isApiError, isRefused } from '../../../api/errors';
+import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
 import { triggerFileDownload } from '../../../api/clients/fileDownload';
 import {
   getAssetDownload,
@@ -7,7 +8,7 @@ import {
   type DownloadDisposition,
   type FileDownloadResponse,
 } from '../../../api/clients/workspaceFiles';
-import { useFeatureTransport, useRuntime } from '../../../api/RuntimeProvider';
+import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 
 /**
  * Downloads one Drive file: reads the presigned JSON answer, then triggers the URL ourselves.
@@ -16,6 +17,8 @@ import { useFeatureTransport, useRuntime } from '../../../api/RuntimeProvider';
 export function useAssetDownload(onError: (err: unknown) => void): (asset: { id: string }) => void {
   const transport = useFeatureTransport('workspace');
   const external = useRuntime().router.external('workspace');
+  const epoch = useSessionEpoch();
+  const queryClient = useWorkspaceQueryClient();
   return (asset) => {
     void (async () => {
       try {
@@ -25,6 +28,11 @@ export function useAssetDownload(onError: (err: unknown) => void): (asset: { id:
         });
         await triggerFileDownload(external, target.url, target.filename);
       } catch (err) {
+        // A refused mint may mean access was lost: the file's read decides (a refused re-read
+        // closes it when it is the open file); the failure itself still reaches `onError`.
+        if (isRefused(err)) {
+          void queryClient.invalidateQueries({ queryKey: workspaceKeys.asset(epoch, asset.id) });
+        }
         onError(err);
       }
     })();
