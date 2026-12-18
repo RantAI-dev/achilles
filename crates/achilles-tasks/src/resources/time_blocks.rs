@@ -131,7 +131,7 @@ impl TimeBlockRow {
 }
 
 pub enum TimeBlockStart {
-    Replay(TimeBlockView),
+    Replay(Box<TimeBlockView>),
     Proceed { event_id: Uuid, status: String },
 }
 
@@ -227,7 +227,7 @@ pub async fn begin_time_block(
     let mut tx = begin(pool, caller, true).await?;
     if let Some(view) = receipt.replay::<TimeBlockView>(&mut tx).await? {
         access::item(&mut tx, caller, item_id, false).await?;
-        return Ok(TimeBlockStart::Replay(view));
+        return Ok(TimeBlockStart::Replay(Box::new(view)));
     }
     if caller.is_guest() {
         return Err(denied());

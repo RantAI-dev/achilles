@@ -229,7 +229,7 @@ pub(super) async fn create_time_block(
     )
     .await?;
     match start {
-        TimeBlockStart::Replay(view) => Ok((StatusCode::CREATED, Json(view))),
+        TimeBlockStart::Replay(view) => Ok((StatusCode::CREATED, Json(*view))),
         TimeBlockStart::Proceed { event_id, status } => {
             let event =
                 match ensure_calendar_event(&service, &caller, event_id, &create, &status).await {
