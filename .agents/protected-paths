@@ -164,6 +164,9 @@
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
 ^crates/achilles-blobs/tests/mime_policy\.rs$
+# W4-3 acceptance tests: the place of every item and the handler contract.
+^crates/achilles-crdt/tests/(handler|places)\.rs$
+
 # W4-2a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/acceptance/
 
@@ -172,7 +175,7 @@
 ^crates/achilles-crdt/tests/policy\.rs$
 
 # W4-3 acceptance tests: what a document update may hold.
-^crates/achilles-crdt/tests/(handler|places|wire)\.rs$
+^crates/achilles-crdt/tests/wire\.rs$
 ^crates/achilles-crdt/tests/support/encoder\.rs$
 ^crates/achilles-crdt/tests/fixtures/(skip_gen\.ts|skip-[^/]*\.bin)$
 
