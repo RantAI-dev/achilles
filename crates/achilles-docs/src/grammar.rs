@@ -40,10 +40,14 @@ enum Slot {
 /// What a collected item nominally sits under, as far as the grammar can still tell.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum GoneParent {
-    /// No nominal parent, or one that is no longer known to the index or the update.
+    /// No single nominal parent (its neighbour claims disagree, so the place is only
+    /// `Collected`), or one no longer known to the index or the update. Accepting an
+    /// XmlText here is safe: yrs integrates an unknown parent as GC, and an item under a
+    /// deleted parent is deleted at commit; conversion reads neither.
     Unknown,
     Element(Arc<str>),
-    /// An XmlText or another non-element type: it never holds an XmlText child.
+    /// An XmlText or another non-element type: it never holds an XmlText child. Only the
+    /// XmlText half is reachable: every other type is refused before it can be a parent.
     NotElement,
 }
 
