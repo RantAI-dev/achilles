@@ -91,7 +91,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
     return (
       <Section title="Budget">
         <ReadOnlyNote>
-          Budget details are restricted to the project lead and Finance. Amounts, currency and commitments are hidden.
+          Budget details are restricted to people with explicit Finance access. Amounts, currency and commitments are hidden.
         </ReadOnlyNote>
       </Section>
     );
@@ -268,9 +268,7 @@ export function ControlsBudget({ project }: { project: WorkProject }) {
             ? 'Archived projects keep budget figures read-only.'
             : project.state === 'closed'
               ? 'Accepted projects keep budget figures read-only until reopened.'
-              : project.budgetAccess === 'read'
-                ? 'You can view the budget, but only the project lead or an appointed finance manager can edit it.'
-                : 'Only the project lead or an appointed finance manager can edit the budget.'}
+              : 'You can view the budget, but only someone with manage Finance access can edit it.'}
         </ReadOnlyNote>
       )}
     </Section>

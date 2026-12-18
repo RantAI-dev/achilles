@@ -1,5 +1,6 @@
 //! HTTP wiring and OpenAPI definitions for Work v7 Requests, controls, handovers, and sprints.
 mod controls;
+mod finance;
 mod handovers;
 mod requests;
 mod sprints;
@@ -12,6 +13,7 @@ pub(super) fn router() -> Router<OrgState> {
     Router::new()
         .merge(requests::router())
         .merge(controls::router())
+        .merge(finance::router())
         .merge(handovers::router())
         .merge(sprints::router())
 }
@@ -19,6 +21,7 @@ pub(super) fn router() -> Router<OrgState> {
 pub(super) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = requests::RequestsDoc::openapi();
     doc.merge(controls::ControlsDoc::openapi());
+    doc.merge(finance::FinanceDoc::openapi());
     doc.merge(handovers::HandoversDoc::openapi());
     doc.merge(sprints::SprintsDoc::openapi());
     doc

@@ -1,18 +1,17 @@
 import type { CallerContext } from '../../handlers/auth';
 import type { WorkState } from '../state';
-import { isAdmin, isGuest } from './access';
+import { isGuest } from './access';
 import type { SchemaOf } from './common';
 
 export type BudgetAccess = 'read' | 'manage' | null;
 
-/** Matches the server's `BUDGET_ACCESS_EXPR` for the current actor, never a stored projection. */
+/** Matches the server's explicit-only budget access projection for the current actor. */
 export function budgetAccessFor(
   state: WorkState,
   caller: CallerContext,
   row: SchemaOf<'WorkProject'>
 ): BudgetAccess {
   if (isGuest(caller)) return null;
-  if (row.leadId === caller.userId || isAdmin(caller)) return 'manage';
   return state.budgetGrants.get(row.id)?.get(caller.userId) ?? null;
 }
 

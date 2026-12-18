@@ -410,7 +410,7 @@ test('PATCH projects enforces strict bodies, owner teams, revocation and current
     }),
     201
   );
-  expect(project.budgetAccess).toBe('manage');
+  expect(project.budgetAccess).toBeNull();
 
   const memberProject = await json<typeof project>(
     await call(store, member, 'GET', `/v1/projects/${project.id}`),
@@ -489,6 +489,7 @@ test('PATCH projects enforces strict bodies, owner teams, revocation and current
       .budgetAccess
   ).toBe('read');
   grants.get(project.id)!.set(member.userId, 'manage');
+  grants.get(project.id)!.set(owner.userId, 'manage');
   expect(
     (await json<typeof project>(await call(store, member, 'GET', `/v1/projects/${project.id}`), 200))
       .budgetAccess
@@ -522,7 +523,7 @@ test('PATCH projects enforces strict bodies, owner teams, revocation and current
     version: 2,
     budgetAccess: 'manage',
   });
-  // Member is now lead, so implicit budget access is manage even without a grant.
+  // Explicit member grant remains after becoming lead.
   const asLead = await json<typeof project>(
     await call(store, member, 'GET', `/v1/projects/${project.id}`),
     200
@@ -601,7 +602,7 @@ test('PATCH projects enforces strict bodies, owner teams, revocation and current
     }),
     201
   );
-  expect(created.budgetAccess).toBe('manage');
+  expect(created.budgetAccess).toBeNull();
   const transferred = await json<typeof project>(
     await call(store, member, 'PATCH', `/v1/projects/${created.id}`, {
       body: {
@@ -612,6 +613,21 @@ test('PATCH projects enforces strict bodies, owner teams, revocation and current
     200
   );
   expect(transferred).toMatchObject({ name: 'Renamed Name', version: 2, budgetAccess: null });
+  workState(store, orgId).budgetGrants.set(created.id, new Map([[member.userId, 'manage']]));
+  const replayedGranted = await json<typeof project>(
+    await call(store, member, 'POST', '/v1/projects', {
+      body: createBody,
+      headers: headers(receiptKey),
+    }),
+    201
+  );
+  expect(replayedGranted).toMatchObject({
+    id: created.id,
+    name: 'Original Name',
+    version: 1,
+    budgetAccess: 'manage',
+  });
+  workState(store, orgId).budgetGrants.get(created.id)!.delete(member.userId);
   const replayed = await json<typeof project>(
     await call(store, member, 'POST', '/v1/projects', {
       body: createBody,

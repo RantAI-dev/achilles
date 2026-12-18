@@ -3,6 +3,10 @@ pub use super::budget::{
     ProjectBudget, RecordBudgetPayment, UpsertBudget, get_budget, record_budget_payment,
     upsert_budget,
 };
+pub use super::finance::{
+    ProjectFinanceAccess, UpsertFinanceAccess, list_finance_access, revoke_finance_access,
+    upsert_finance_access,
+};
 pub use super::risks::{NewRisk, PatchRisk, ProjectRisk, create_risk, list_risks, update_risk};
 
 use super::{
@@ -599,8 +603,7 @@ pub async fn get_controls(
     .await
     .map_err(db)?;
 
-    let can_see_budget =
-        has_budget_access(&mut tx, caller, project_id, proj.is_lead, false).await?;
+    let can_see_budget = has_budget_access(&mut tx, caller, project_id, false).await?;
     let budget = if can_see_budget {
         load_budget_row(&mut tx, caller.org_id, project_id).await?
     } else {

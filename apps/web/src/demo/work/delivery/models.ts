@@ -131,18 +131,3 @@ export function deliveryExtras(state: WorkState): DeliveryExtras {
   }
   return value;
 }
-
-export function setProjectBudgetAccess(
-  state: WorkState,
-  projectId: string,
-  userId: string,
-  canManage: boolean
-): void {
-  const access = state.budgetGrants;
-  let project = access.get(projectId);
-  if (!project) {
-    project = new Map();
-    access.set(projectId, project);
-  }
-  project.set(userId, canManage ? 'manage' : 'read');
-}

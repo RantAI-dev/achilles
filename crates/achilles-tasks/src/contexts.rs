@@ -79,18 +79,19 @@ const PROJECT_COLUMNS: &str = "p.id::text,p.name,p.key,p.description,p.color,p.v
   p.owner_team_id::text, p.state,p.version,to_char(p.target_on,'YYYY-MM-DD') AS target_on,
   to_char(p.baseline_target_on,'YYYY-MM-DD') AS baseline_target_on,
   ARRAY(SELECT user_id::text FROM task_project_members m WHERE m.org_id=p.org_id AND m.project_id=p.id ORDER BY user_id) AS member_ids";
-const BUDGET_ACCESS_EXPR: &str = "CASE
-    WHEN $4 THEN NULL
-    WHEN p.lead_id=$2 OR $3 THEN 'manage'
-    ELSE (SELECT CASE WHEN b.can_manage THEN 'manage' ELSE 'read' END
-          FROM project_budget_access b
-          WHERE b.org_id=$1 AND b.project_id=p.id AND b.user_id=$2)
-  END";
 const PRODUCT_FIELDS:&str="p.id::text,p.name,p.visibility,p.owner_id::text,p.vision,p.audience,p.version,p.is_archived,
   ARRAY(SELECT user_id::text FROM product_members m WHERE m.org_id=p.org_id AND m.product_id=p.id ORDER BY user_id) AS member_ids";
 
-fn project_fields() -> String {
-    format!("{PROJECT_COLUMNS}, {BUDGET_ACCESS_EXPR} AS budget_access")
+/// Builds project columns with explicit-only budget access; `guest_param` is the guest bind.
+fn project_fields(guest_param: &str) -> String {
+    let budget_access = format!(
+        "CASE WHEN {guest_param} THEN NULL
+           ELSE (SELECT CASE WHEN b.can_manage THEN 'manage' ELSE 'read' END
+                 FROM project_budget_access b
+                 WHERE b.org_id=$1 AND b.project_id=p.id AND b.user_id=$2)
+         END"
+    );
+    format!("{PROJECT_COLUMNS}, {budget_access} AS budget_access")
 }
 
 async fn load<T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin>(
@@ -101,7 +102,7 @@ async fn load<T: for<'r> sqlx::FromRow<'r, sqlx::postgres::PgRow> + Send + Unpin
     page: PageQuery,
 ) -> Result<Vec<T>> {
     let (table, fields, condition) = if project {
-        ("task_projects", project_fields(), access::PROJECT_READ)
+        ("task_projects", project_fields("$4"), access::PROJECT_READ)
     } else {
         ("products", PRODUCT_FIELDS.to_owned(), access::PRODUCT_READ)
     };
@@ -157,13 +158,12 @@ pub(crate) async fn project_after_write(
     id: Uuid,
 ) -> Result<WorkProject> {
     let sql = format!(
-        "SELECT {} FROM task_projects p WHERE p.org_id=$1 AND p.id=$5",
-        project_fields()
+        "SELECT {} FROM task_projects p WHERE p.org_id=$1 AND p.id=$4",
+        project_fields("$3")
     );
     sqlx::query_as::<_, WorkProject>(AssertSqlSafe(sql.as_str()))
         .bind(c.org_id)
         .bind(c.user_id)
-        .bind(c.is_org_admin())
         .bind(c.is_guest())
         .bind(id)
         .fetch_optional(conn)
@@ -194,12 +194,17 @@ pub(crate) async fn current_budget_access(
     c: &Caller,
     id: Uuid,
 ) -> Result<Option<String>> {
-    let sql =
-        format!("SELECT {BUDGET_ACCESS_EXPR} FROM task_projects p WHERE p.org_id=$1 AND p.id=$5");
+    let sql = format!(
+        "SELECT CASE WHEN $3 THEN NULL
+           ELSE (SELECT CASE WHEN b.can_manage THEN 'manage' ELSE 'read' END
+                 FROM project_budget_access b
+                 WHERE b.org_id=$1 AND b.project_id=$4 AND b.user_id=$2)
+         END
+         FROM task_projects p WHERE p.org_id=$1 AND p.id=$4"
+    );
     sqlx::query_scalar::<_, Option<String>>(AssertSqlSafe(sql.as_str()))
         .bind(c.org_id)
         .bind(c.user_id)
-        .bind(c.is_org_admin())
         .bind(c.is_guest())
         .bind(id)
         .fetch_one(conn)

@@ -194,11 +194,9 @@ export function itemAccess(
 export function hasBudgetAccess(
   d: DeliveryContext,
   projectId: string,
-  isLead: boolean,
   manage: boolean
 ): boolean {
   if (d.acl.guest) return false;
-  if (isLead || d.acl.admin) return true;
   const explicit = d.state.budgetGrants.get(projectId)?.get(d.caller.userId);
   if (explicit === undefined) return false;
   return !manage || explicit === 'manage';
@@ -211,7 +209,7 @@ export function requireBudgetAccess(
 ): { ok: true; value: ProjectLookup } | { ok: false; response: Response } {
   const result = lookupProject(d, projectId, false);
   if (!result.ok) return result;
-  if (!hasBudgetAccess(d, projectId, result.value.isLead, manage)) {
+  if (!hasBudgetAccess(d, projectId, manage)) {
     return { ok: false, response: denied(d.ctx) };
   }
   if (manage && (result.value.project.state ?? 'active') !== 'active') {

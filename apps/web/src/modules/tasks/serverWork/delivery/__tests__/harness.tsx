@@ -55,13 +55,14 @@ export function mountDelivery(
   project: WorkProject,
   tab: string,
   runtime: ReturnType<typeof scriptedRuntime>['runtime'],
+  capabilities: string[] = ['tasks', 'contacts'],
 ) {
-  runtime.setCapabilities(['tasks', 'contacts']);
+  runtime.setCapabilities(capabilities);
   const destinations: ServerDestination[] = [];
   const open: ServerDeliveryProps['open'] = destination => { destinations.push(destination); };
   const ui: ReactNode = (
     <RuntimeProvider runtime={runtime}>
-      <AccessProvider config={API_ONLY} capabilities={['tasks', 'contacts']} migrated={['tasks', 'contacts']}>
+      <AccessProvider config={API_ONLY} capabilities={capabilities} migrated={['tasks', 'contacts']}>
         <AchillesProvider dataSource={seedWorkspaceDataSource}>
           <ServerDelivery project={project} tab={tab} open={open} />
         </AchillesProvider>

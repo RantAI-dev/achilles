@@ -1,6 +1,7 @@
 //! Work v7 delivery domain: Requests/decisions/fulfillment, project controls, handovers, and sprints.
 pub mod budget;
 pub mod controls;
+pub mod finance;
 pub mod handovers;
 pub mod request_decisions;
 pub mod requests;
@@ -250,19 +251,16 @@ pub(crate) async fn user_can_read_project(
         .map_err(db)
 }
 
-/// Checks whether a caller who ALREADY passed `PROJECT_READ` may read (or manage) project budgets.
+/// Checks whether a caller who ALREADY passed `PROJECT_READ` has an explicit Finance grant.
+/// Leads, admins and owners receive no implicit budget access; guests are always denied.
 pub(crate) async fn has_budget_access(
     conn: &mut PgConnection,
     caller: &Caller,
     project_id: Uuid,
-    is_lead: bool,
     manage: bool,
 ) -> Result<bool> {
     if caller.is_guest() {
         return Ok(false);
-    }
-    if is_lead || caller.is_org_admin() {
-        return Ok(true);
     }
     let explicit: Option<bool> = sqlx::query_scalar(
         "SELECT can_manage FROM project_budget_access
@@ -288,7 +286,7 @@ pub(crate) async fn require_budget_access(
     manage: bool,
 ) -> Result<ProjectAccess> {
     let proj = project_access(conn, caller, project_id).await?;
-    if !has_budget_access(conn, caller, project_id, proj.is_lead, manage).await? {
+    if !has_budget_access(conn, caller, project_id, manage).await? {
         return Err(denied());
     }
     if manage && proj.state != "active" {

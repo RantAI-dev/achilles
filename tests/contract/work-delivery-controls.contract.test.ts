@@ -187,6 +187,24 @@ describeContract('tasks', (target) => {
     );
     expect(milestonesPage.data[0].targetOn).toBe('2026-12-15');
 
+    // Explicit Finance grants are required even for the project lead and organization admins.
+    await expectErrorEnvelope(await ownerApi('GET', `/projects/${companyProject.id}/budget`), 'permission_denied');
+    await expectErrorEnvelope(await adminApi('GET', `/projects/${companyProject.id}/budget`), 'permission_denied');
+    await expectErrorEnvelope(
+      await adminApi('PUT', `/projects/${companyProject.id}/finance-access/${admin.userId}`, { access: 'manage' }),
+      'permission_denied',
+    );
+    await expectErrorEnvelope(
+      await memberApi('PUT', `/projects/${companyProject.id}/finance-access/${owner.userId}`, { access: 'read' }),
+      'permission_denied',
+    );
+    const ownerGrant = await json<{ projectId: string; userId: string; access: string }>(
+      await adminApi('PUT', `/projects/${companyProject.id}/finance-access/${owner.userId}`, { access: 'manage' }),
+      200,
+    );
+    expectCamelCaseKeys(ownerGrant);
+    expect(ownerGrant).toEqual({ projectId: companyProject.id, userId: owner.userId, access: 'manage' });
+
     // Budget in integer minor units (PRJ-03): remaining = budget - spent - committed.
     const budget1 = await json<ProjectBudget>(
       await ownerApi('PUT', `/projects/${companyProject.id}/budget`, {
@@ -288,6 +306,13 @@ describeContract('tasks', (target) => {
     expect(memberControls.budget).toBeNull();
     expect(memberControls.healthReasons).not.toContain('budget_overrun');
 
+    const adminControls = await json<ProjectControls>(
+      await adminApi('GET', `/projects/${companyProject.id}/controls`),
+      200,
+    );
+    expect(adminControls.budget).toBeNull();
+    expect(adminControls.healthReasons).not.toContain('budget_overrun');
+
     const ownerControls = await json<ProjectControls>(
       await ownerApi('GET', `/projects/${companyProject.id}/controls`),
       200,
@@ -295,6 +320,16 @@ describeContract('tasks', (target) => {
     expect(ownerControls.budget?.isOverrun).toBe(true);
     expect(ownerControls.health).toBe('at_risk');
     expect(ownerControls.healthReasons).toContain('budget_overrun');
+
+    // Revocation removes both monetary reads and health-reason visibility for the lead.
+    expect((await adminApi('DELETE', `/projects/${companyProject.id}/finance-access/${owner.userId}`)).status).toBe(204);
+    await expectErrorEnvelope(await ownerApi('GET', `/projects/${companyProject.id}/budget`), 'permission_denied');
+    const revokedControls = await json<ProjectControls>(
+      await ownerApi('GET', `/projects/${companyProject.id}/controls`),
+      200,
+    );
+    expect(revokedControls.budget).toBeNull();
+    expect(revokedControls.healthReasons).not.toContain('budget_overrun');
 
     // Risk creation and resolution by owner.
     const risk = await json<ProjectRisk>(
@@ -349,8 +384,9 @@ describeContract('tasks', (target) => {
   });
 
   test('handover preconditions, return/accept locking, archive/restore and reopen lifecycle', async () => {
-    const { orgId, owner, member } = await orgWithRoles(target());
+    const { orgId, owner, admin, member } = await orgWithRoles(target());
     const ownerApi = workApi(target(), owner);
+    const adminApi = workApi(target(), admin);
     const memberApi = workApi(target(), member);
 
     const project = await json<WorkRow>(
@@ -360,6 +396,10 @@ describeContract('tasks', (target) => {
         visibility: 'company',
       }),
       201,
+    );
+    await json(
+      await adminApi('PUT', `/projects/${project.id}/finance-access/${owner.userId}`, { access: 'manage' }),
+      200,
     );
 
     // Empty project cannot submit handover.

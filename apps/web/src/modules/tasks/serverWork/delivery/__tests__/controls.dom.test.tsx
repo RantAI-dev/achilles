@@ -60,6 +60,7 @@ describe('ServerDelivery overview', () => {
       'GET /v1/projects/p/milestones': () => page([]),
       'GET /v1/projects/p/target-changes': () => page([]),
       'GET /v1/projects/p/risks': () => page([]),
+      'GET /v1/projects/p/finance-access': () => page([]),
       'GET /v1/projects/p/controls': () => Response.json({
         projectId: 'p', state: 'active', version: 1, health: 'at_risk',
         healthReasons: ['budget_overrun'], baselineTargetOn: null, targetOn: null,
@@ -68,7 +69,7 @@ describe('ServerDelivery overview', () => {
       }),
     }, { migrated: ['tasks', 'contacts'] });
     const { unmount } = mountDelivery(makeProject({ budgetAccess: null }), 'controls', runtime);
-    expect(await screen.findByText(/Budget details are restricted to the project lead and Finance/)).toBeTruthy();
+    expect(await screen.findByText(/Budget details are restricted to people with explicit Finance access/)).toBeTruthy();
     expect(screen.queryByText(/Approved budget/)).toBeNull();
     expect(screen.queryByText(/\$/)).toBeNull();
     expect(calls.some(call => call.key.includes('/budget'))).toBe(false);
@@ -101,6 +102,7 @@ describe('ServerDelivery controls', () => {
     let targetAttempts = 0;
     const { runtime, calls } = scriptedRuntime({
       'GET /v1/contacts/directory?limit=200': directoryPage(),
+      'GET /v1/projects/p/finance-access': () => page([]),
       'GET /v1/projects/p/milestones': () => page(milestones),
       'POST /v1/projects/p/milestones': body => {
         const input = body as Record<string, unknown>;
@@ -218,6 +220,7 @@ describe('ServerDelivery controls', () => {
       'GET /v1/projects/p/milestones': () => page([]),
       'GET /v1/projects/p/target-changes': () => page([]),
       'GET /v1/projects/p/risks': () => page([]),
+      'GET /v1/projects/p/finance-access': () => page([]),
       'GET /v1/projects/p/budget': () => budget ? Response.json(budget) : envelope(404, 'not_found'),
       'PUT /v1/projects/p/budget': body => {
         const input = body as {
@@ -294,6 +297,7 @@ describe('ServerDelivery controls', () => {
     let releasePending: (() => void) | null = null;
     const { runtime } = scriptedRuntime({
       'GET /v1/contacts/directory?limit=200': directoryPage(),
+      'GET /v1/projects/p/finance-access': () => page([]),
       'GET /v1/projects/p/milestones': () => page([]),
       'GET /v1/projects/p/target-changes': () => page([]),
       'GET /v1/projects/p/risks': () => page(risks),
@@ -347,5 +351,62 @@ describe('ServerDelivery controls', () => {
     await waitFor(() => expect(releasePending).toBeTruthy());
     releasePending?.();
     expect(await screen.findByText('Scope creep')).toBeTruthy();
+  });
+
+  it('manages explicit Finance access from Controls with the live People picker and cache invalidation', async () => {
+    let grants: Array<{ projectId: string; userId: string; access: 'read' | 'manage' }> = [];
+    const { runtime, calls } = scriptedRuntime({
+      'GET /v1/contacts/directory?limit=200': directoryPage(),
+      'GET /v1/projects/p/milestones': () => page([]),
+      'GET /v1/projects/p/target-changes': () => page([]),
+      'GET /v1/projects/p/risks': () => page([]),
+      'GET /v1/projects/p/finance-access': () => page(grants),
+      [`PUT /v1/projects/p/finance-access/${RECIPIENT}`]: body => {
+        const input = body as { access: 'read' | 'manage' };
+        grants = [{ projectId: 'p', userId: RECIPIENT, access: input.access }];
+        return Response.json(grants[0]);
+      },
+      [`DELETE /v1/projects/p/finance-access/${RECIPIENT}`]: () => {
+        grants = [];
+        return new Response(null, { status: 204 });
+      },
+    }, { migrated: ['tasks', 'contacts'] });
+    mountDelivery(makeProject({ budgetAccess: null }), 'controls', runtime);
+
+    expect(await screen.findByRole('heading', { name: 'Finance access' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /Alex Morgan/ })).toBeNull();
+    fireEvent.click(await screen.findByRole('option', { name: /Sam Lee/ }));
+    const form = screen.getByRole('form', { name: 'Grant finance access' });
+    fireEvent.change(within(form).getByLabelText('Access'), { target: { value: 'manage' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Grant access' }));
+
+    await waitFor(() => expect(
+      calls.find(call => call.key === `PUT /v1/projects/p/finance-access/${RECIPIENT}`)?.body,
+    ).toEqual({ access: 'manage' }));
+    expect(await screen.findByRole('button', { name: 'Revoke finance access for Sam Lee' })).toBeTruthy();
+    expect(calls.filter(call => call.key === 'GET /v1/projects/p/finance-access').length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke finance access for Sam Lee' }));
+    await waitFor(() => expect(
+      calls.some(call => call.key === `DELETE /v1/projects/p/finance-access/${RECIPIENT}`),
+    ).toBe(true));
+    expect(await screen.findByText('Finance access revoked.')).toBeTruthy();
+    expect(await screen.findByText('No one has explicit Finance access yet.')).toBeTruthy();
+  });
+
+  it('does not fall back to project members when live People is unavailable', async () => {
+    const { runtime, calls } = scriptedRuntime({
+      'GET /v1/projects/p/milestones': () => page([]),
+      'GET /v1/projects/p/target-changes': () => page([]),
+      'GET /v1/projects/p/risks': () => page([]),
+      'GET /v1/projects/p/finance-access': () => page([]),
+    }, { migrated: ['tasks', 'contacts'] });
+    mountDelivery(makeProject({ budgetAccess: null }), 'controls', runtime, ['tasks']);
+
+    expect(await screen.findByRole('heading', { name: 'Finance access' })).toBeTruthy();
+    expect(await screen.findByText(/live People directory is unavailable/)).toBeTruthy();
+    expect(screen.queryByRole('option')).toBeNull();
+    expect(screen.queryByText('Sam Lee')).toBeNull();
+    expect(calls.some(call => call.key.includes('/v1/contacts'))).toBe(false);
   });
 });

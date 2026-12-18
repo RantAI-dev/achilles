@@ -25,6 +25,19 @@ export type NewTargetChange = Schema['NewTargetChange'];
 export type ProjectBudget = Schema['ProjectBudget'];
 export type UpsertBudget = Schema['UpsertBudget'];
 export type RecordBudgetPayment = Schema['RecordBudgetPayment'];
+export type FinanceAccessLevel = 'read' | 'manage';
+export interface ProjectFinanceAccess {
+  projectId: string;
+  userId: string;
+  access: FinanceAccessLevel;
+}
+export interface ProjectFinanceAccessPage {
+  data: ProjectFinanceAccess[];
+  nextCursor: string | null;
+}
+export interface UpsertFinanceAccess {
+  access: FinanceAccessLevel;
+}
 export type ProjectRisk = Schema['ProjectRisk'];
 export type NewRisk = Schema['NewRisk'];
 export type PatchRisk = Schema['PatchRisk'];
@@ -368,6 +381,44 @@ export function createWorkDeliveryClient(t: Transport) {
         headers: { 'Idempotency-Key': toKey(options) },
         signal: toSignal(options),
         body,
+      });
+    },
+
+    listFinanceAccess(
+      projectId: string,
+      query?: PageQuery,
+      options?: SignalArg
+    ): Promise<ProjectFinanceAccessPage> {
+      return t.request<ProjectFinanceAccessPage>({
+        method: 'GET',
+        path: `/v1/projects/${enc(projectId)}/finance-access${pageQuery(query)}`,
+        signal: toSignal(options),
+      });
+    },
+
+    upsertFinanceAccess(
+      projectId: string,
+      userId: string,
+      body: UpsertFinanceAccess,
+      options?: SignalArg
+    ): Promise<ProjectFinanceAccess> {
+      return t.request<ProjectFinanceAccess>({
+        method: 'PUT',
+        path: `/v1/projects/${enc(projectId)}/finance-access/${enc(userId)}`,
+        body,
+        signal: toSignal(options),
+      });
+    },
+
+    revokeFinanceAccess(
+      projectId: string,
+      userId: string,
+      options?: SignalArg
+    ): Promise<void> {
+      return t.request<void>({
+        method: 'DELETE',
+        path: `/v1/projects/${enc(projectId)}/finance-access/${enc(userId)}`,
+        signal: toSignal(options),
       });
     },
 

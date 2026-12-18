@@ -258,7 +258,7 @@ test('PUT product-links keeps validation atomic and never erases hidden links', 
     }),
     200
   );
-  expect(cleared).toMatchObject({ version: 3, budgetAccess: 'manage' });
+  expect(cleared).toMatchObject({ version: 3, budgetAccess: null });
 
   const archivedProduct = await json<{ id: string }>(
     await call(store, owner, 'POST', '/v1/products', {

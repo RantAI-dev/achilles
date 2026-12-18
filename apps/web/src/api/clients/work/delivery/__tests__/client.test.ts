@@ -41,6 +41,9 @@ describe('work delivery client', () => {
     await client.getBudget('proj/1', signal);
     await client.upsertBudget('proj/1', { expectedVersion: 0 } as never, signal);
     await client.recordBudgetPayment('proj/1', { expectedVersion: 1 } as never, 'k10');
+    await client.listFinanceAccess('proj/1', { limit: 4, cursor: 'u1' }, signal);
+    await client.upsertFinanceAccess('proj/1', 'u/2', { access: 'manage' }, signal);
+    await client.revokeFinanceAccess('proj/1', 'u/2', signal);
     await client.listRisks('proj/1', { cursor: 'r1' }, signal);
     await client.createRisk('proj/1', { title: 'R' } as never, 'k11');
     await client.updateRisk('proj/1', 'risk/1', { expectedVersion: 1 } as never, signal);
@@ -62,7 +65,7 @@ describe('work delivery client', () => {
       signal,
     });
 
-    expect(calls).toHaveLength(35);
+    expect(calls).toHaveLength(38);
     expect(calls.map((call) => `${call.method} ${call.path}`)).toEqual([
       'GET /v1/work-requests?queue=inbox&projectId=p+1&limit=10&cursor=c+2',
       'POST /v1/work-requests',
@@ -84,6 +87,9 @@ describe('work delivery client', () => {
       'GET /v1/projects/proj%2F1/budget',
       'PUT /v1/projects/proj%2F1/budget',
       'POST /v1/projects/proj%2F1/budget/payments',
+      'GET /v1/projects/proj%2F1/finance-access?limit=4&cursor=u1',
+      'PUT /v1/projects/proj%2F1/finance-access/u%2F2',
+      'DELETE /v1/projects/proj%2F1/finance-access/u%2F2',
       'GET /v1/projects/proj%2F1/risks?cursor=r1',
       'POST /v1/projects/proj%2F1/risks',
       'PATCH /v1/projects/proj%2F1/risks/risk%2F1',
@@ -105,12 +111,19 @@ describe('work delivery client', () => {
     expect(keyed).toHaveLength(19);
     expect(calls[1]?.headers).toEqual({ 'Idempotency-Key': 'k1' });
     expect(calls[3]?.headers).toEqual({ 'Idempotency-Key': 'k2' });
-    expect(calls[34]?.headers).toEqual({ 'Idempotency-Key': 'k19' });
+    expect(calls[37]?.headers).toEqual({ 'Idempotency-Key': 'k19' });
     expect(calls[0]?.signal).toBe(signal);
     expect(calls[2]?.signal).toBe(signal);
-    expect(calls[34]?.signal).toBe(signal);
+    expect(calls[37]?.signal).toBe(signal);
     expect(calls[18]?.headers).toBeUndefined();
     expect(calls[18]?.signal).toBe(signal);
-    expect(calls[33]?.body).toEqual({ expectedVersion: 1 });
+    expect(calls[21]?.method).toBe('PUT');
+    expect(calls[21]?.path).toBe('/v1/projects/proj%2F1/finance-access/u%2F2');
+    expect(calls[21]?.body).toEqual({ access: 'manage' });
+    expect(calls[22]?.method).toBe('DELETE');
+    expect(calls[22]?.path).toBe('/v1/projects/proj%2F1/finance-access/u%2F2');
+    expect(calls[22]?.body).toBeUndefined();
+    expect(calls[36]?.body).toEqual({ expectedVersion: 1 });
+    expect(calls[37]?.body).toEqual({ expectedVersion: 2 });
   });
 });

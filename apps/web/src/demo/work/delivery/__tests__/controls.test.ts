@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { setProjectBudgetAccess } from '../index';
 import {
   actorFor,
   createHarness,
@@ -64,9 +63,35 @@ describe('work delivery controls on the demo handlers', () => {
       visibility: 'private',
       memberIds: [],
     });
+    const leadProject = seedProject(h, {
+      key: 'LEAD',
+      leadId: member.userId,
+      visibility: 'company',
+    });
 
     expect((await h.call(admin, 'GET', `/v1/projects/${priv.id}/controls`)).status).toBe(404);
     expect((await h.call(admin, 'GET', `/v1/projects/${priv.id}/budget`)).status).toBe(404);
+
+    // Leads, owners and admins have no implicit budget access or grant management.
+    expect((await errorOf(await h.call(member, 'GET', `/v1/projects/${leadProject.id}/finance-access`), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(member, 'PUT', `/v1/projects/${leadProject.id}/finance-access/${owner.userId}`, { access: 'read' }), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(member, 'GET', `/v1/projects/${leadProject.id}/budget`), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(owner, 'GET', `/v1/projects/${company.id}/budget`), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(owner, 'PUT', `/v1/projects/${company.id}/budget`, {
+      expectedVersion: 0,
+      budget: { amount: 100, currency: 'USD' },
+      spent: { amount: 0, currency: 'USD' },
+      committed: { amount: 0, currency: 'USD' },
+      note: null,
+    }), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(admin, 'GET', `/v1/projects/${company.id}/budget`), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(admin, 'PUT', `/v1/projects/${company.id}/finance-access/${admin.userId}`, { access: 'manage' }), 403)).code).toBe('permission_denied');
+    expect((await errorOf(await h.call(admin, 'PUT', `/v1/projects/${company.id}/finance-access/${owner.userId}`, { access: 'owner' }), 400)).errors?.[0]?.field).toBe('/access');
+    const ownerGrant = await json<{ projectId: string; userId: string; access: string }>(
+      await h.call(admin, 'PUT', `/v1/projects/${company.id}/finance-access/${owner.userId}`, { access: 'manage' }),
+      200
+    );
+    expect(ownerGrant).toEqual({ projectId: company.id, userId: owner.userId, access: 'manage' });
 
     const task = await createWorkItem(h, member, owner, company.id, 'Launch assets');
     h.state().items.get(task.id)!.dueOn = '2026-12-14';
@@ -232,7 +257,17 @@ describe('work delivery controls on the demo handlers', () => {
     );
     expect(redactedControls.budget).toBeNull();
     expect(redactedControls.healthReasons).not.toContain('budget_overrun');
-    setProjectBudgetAccess(h.state(), company.id, member.userId, false);
+    const adminControls = await json<{ budget: unknown; healthReasons: string[] }>(
+      await h.call(admin, 'GET', `/v1/projects/${company.id}/controls`),
+      200
+    );
+    expect(adminControls.budget).toBeNull();
+    expect(adminControls.healthReasons).not.toContain('budget_overrun');
+    const readGrant = await json<{ access: string }>(
+      await h.call(admin, 'PUT', `/v1/projects/${company.id}/finance-access/${member.userId}`, { access: 'read' }),
+      200
+    );
+    expect(readGrant.access).toBe('read');
     expect((await h.call(member, 'GET', `/v1/projects/${company.id}/budget`)).status).toBe(200);
     expect(
       (await errorOf(
@@ -246,7 +281,17 @@ describe('work delivery controls on the demo handlers', () => {
         403
       )).code
     ).toBe('permission_denied');
-    setProjectBudgetAccess(h.state(), company.id, member.userId, true);
+    const readControls = await json<{ budget: unknown; healthReasons: string[] }>(
+      await h.call(member, 'GET', `/v1/projects/${company.id}/controls`),
+      200
+    );
+    expect(readControls.budget).not.toBeNull();
+    expect(readControls.healthReasons).toContain('budget_overrun');
+    const manageGrant = await json<{ access: string }>(
+      await h.call(admin, 'PUT', `/v1/projects/${company.id}/finance-access/${member.userId}`, { access: 'manage' }),
+      200
+    );
+    expect(manageGrant.access).toBe('manage');
     const memberBudget = await json<{ version: number }>(
       await h.call(member, 'PUT', `/v1/projects/${company.id}/budget`, {
         expectedVersion: 3,
@@ -272,7 +317,9 @@ describe('work delivery controls on the demo handlers', () => {
       200
     );
     expect(memberPayment).toMatchObject({ version: 5, spent: { amount: 100 } });
-    setProjectBudgetAccess(h.state(), company.id, member.userId, false);
+    expect(
+      (await h.call(admin, 'DELETE', `/v1/projects/${company.id}/finance-access/${member.userId}`)).status
+    ).toBe(204);
     expect(
       (
         await errorOf(
@@ -283,15 +330,16 @@ describe('work delivery controls on the demo handlers', () => {
         )
       ).code
     ).toBe('permission_denied');
+    expect((await errorOf(await h.call(member, 'GET', `/v1/projects/${company.id}/budget`), 403)).code).toBe('permission_denied');
     expect(h.state().projects.has(company.id)).toBe(true);
-    expect((await h.call(member, 'GET', `/v1/projects/${company.id}/budget`)).status).toBe(200);
 
     const memberControls = await json<{
       budget: unknown;
       health: string;
       healthReasons: string[];
     }>(await h.call(member, 'GET', `/v1/projects/${company.id}/controls`), 200);
-    expect(memberControls.budget).not.toBeNull();
+    expect(memberControls.budget).toBeNull();
+    expect(memberControls.healthReasons).not.toContain('budget_overrun');
     const ownerControls = await json<{
       budget: { isOverrun: boolean } | null;
       health: string;

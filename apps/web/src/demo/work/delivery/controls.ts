@@ -231,12 +231,7 @@ export function handleGetControls(ctx: RequestContext): Promise<Response> {
       )
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))[0];
     const pendingHandoverId = pendingHandover?.id ?? null;
-    const budget = hasBudgetAccess(
-      d,
-      projectId,
-      lookup.value.isLead,
-      false
-    )
+    const budget = hasBudgetAccess(d, projectId, false)
       ? loadBudget(d, projectId)
       : null;
     const healthReasons: string[] = [];

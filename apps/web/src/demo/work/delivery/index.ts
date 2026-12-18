@@ -31,6 +31,11 @@ import {
   handleUpsertBudget,
 } from './budget';
 import {
+  handleListFinanceAccess,
+  handleRevokeFinanceAccess,
+  handleUpsertFinanceAccess,
+} from './financeAccess';
+import {
   handleCreateRisk,
   handleListRisks,
   handleUpdateRisk,
@@ -51,8 +56,6 @@ import {
   handleReplaceSprintItems,
   handleStartSprint,
 } from './sprints';
-
-export { setProjectBudgetAccess } from './shared';
 
 export const DELIVERY_ROUTES: WorkRoutes = [
   ['/v1/work-requests', true, { GET: handleListWorkRequests, POST: [handleCreateWorkRequest, 'json'] }],
@@ -87,6 +90,15 @@ export const DELIVERY_ROUTES: WorkRoutes = [
   ],
   ['/v1/projects/:projectId/budget', true, { GET: handleGetBudget, PUT: [handleUpsertBudget, 'json'] }],
   ['/v1/projects/:projectId/budget/payments', true, { POST: [handleRecordBudgetPayment, 'json'] }],
+  ['/v1/projects/:projectId/finance-access', true, { GET: handleListFinanceAccess }],
+  [
+    '/v1/projects/:projectId/finance-access/:userId',
+    true,
+    {
+      PUT: [handleUpsertFinanceAccess, 'json'],
+      DELETE: handleRevokeFinanceAccess,
+    },
+  ],
   ['/v1/projects/:projectId/risks', true, { GET: handleListRisks, POST: [handleCreateRisk, 'json'] }],
   ['/v1/projects/:projectId/risks/:riskId', true, { PATCH: [handleUpdateRisk, 'json'] }],
   [
