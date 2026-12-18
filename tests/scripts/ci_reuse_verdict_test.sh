@@ -190,5 +190,27 @@ reset_case
 set_jobs success
 expect "a green run from another branch on the same SHA is not reused" 1
 
+reset_case
+{ self_run; run_obj 100 abc123head pull_request "in_between" "" "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a full run with an unknown status fails it" 1
+
+# This run's own entry with a non-edit title and a green verdict: only the id filter excludes it.
+reset_case
+{ run_obj 999 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-02T00:00:00Z"; } | add_runs
+set_jobs_for 999 success; set_jobs success
+expect "this run's own id is excluded even without the edit title" 1
+
+# The edit title is written in both ci.yml (run-name) and the script default; drift between them
+# would silently stop excluding edit runs, so the two literals must stay equal.
+title_from_script="$(sed -n 's/.*CI_REUSE_EDIT_TITLE:-\(.*\)}.*/\1/p' "$root/scripts/ci-reuse-verdict.sh" | head -n 1)"
+run_name_line="$(grep '^run-name:' "$root/.github/workflows/ci.yml" || true)"
+if [ -n "$title_from_script" ] && [[ "$run_name_line" == *"'$title_from_script'"* ]]; then
+  passed=$((passed + 1))
+else
+  failures=$((failures + 1))
+  echo "FAIL [edit title in ci.yml matches the script] script='$title_from_script' run-name='$run_name_line'"
+fi
+
 echo "ci_reuse_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
