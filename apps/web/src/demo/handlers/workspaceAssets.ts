@@ -60,7 +60,7 @@ function titleError(raw: string): FieldError | null {
 }
 
 /** A fresh live asset record owned by the caller: what create stores, and what a duplicate copies into. */
-function newAsset(ctx: RequestContext, caller: CallerContext, kind: string, title: string, spaceId: string | null): AssetRecord {
+export function newAsset(ctx: RequestContext, caller: CallerContext, kind: string, title: string, spaceId: string | null): AssetRecord {
   const now = ctx.store.nowIso();
   return {
     id: randomUuid(),
@@ -187,7 +187,7 @@ export function handleGetAsset(ctx: RequestContext): Response {
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
   const asset = viewedAsset(ctx.store, auth.caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
-  return jsonResponse(toAssetResponse(ctx.store, asset, auth.caller), 200, ctx.requestId);
+  return jsonResponse(toAssetResponse(ctx.store, asset, auth.caller, { detail: true }), 200, ctx.requestId);
 }
 
 /** The JSON object of a write whose fields are all optional strings: a null field is a 400 that names it. */
@@ -262,9 +262,20 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   const spaceId = seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
   ctx.store.workspace.assets.set(copy.id, copy);
+  // A duplicated file copy shares the source version's blobs (and its thumbnail).
+  const sourceVersion = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
+  if (sourceVersion) {
+    ctx.store.workspaceFiles.versionsByAsset.set(copy.id, {
+      ...sourceVersion,
+      id: randomUuid(),
+      assetId: copy.id,
+      createdBy: caller.userId,
+      createdAt: ctx.store.nowIso(),
+    });
+  }
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
-  return jsonResponse(toAssetResponse(ctx.store, copy, caller), 201, ctx.requestId);
+  return jsonResponse(toAssetResponse(ctx.store, copy, caller, { detail: true }), 201, ctx.requestId);
 }
 
 export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {

@@ -13,6 +13,7 @@ import { NotificationsStore } from './notificationsStore';
 import { runScheduledJobs } from './scheduledJobs';
 import { seedTeams } from './teamSeed';
 import { WorkspaceStore } from './workspaceStore';
+import { WorkspaceFilesStore } from './workspaceFiles';
 import { randomUuid } from '../lib/randomUuid';
 
 export type OrgRole = components['schemas']['OrgRole'];
@@ -177,6 +178,7 @@ export class DemoStore {
   readonly meetings = new MeetingsStore();
   readonly calls = new CallsStore();
   readonly workspace = new WorkspaceStore();
+  readonly workspaceFiles = new WorkspaceFilesStore();
   readonly eventBus = new DemoEventBus();
 
   private seq = 0;
@@ -252,6 +254,7 @@ export class DemoStore {
 
     seedTeams(this, now);
     this.workspace.reset(this);
+    this.workspaceFiles.reset();
 
     for (const extOrg of externalFixture.organizations) {
       this.orgs.set(extOrg.id, { id: extOrg.id, name: extOrg.name });
