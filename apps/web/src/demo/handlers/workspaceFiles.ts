@@ -25,6 +25,15 @@ import {
 } from './blobs';
 import { newAsset, validTitle } from './workspaceAssets';
 import { viewedSpace } from './workspaceSpaces';
+import {
+  creatorStanding,
+  hashShareLinkToken,
+  isShareLinkExpired,
+  recordShareLinkUse,
+  shareLinkByTokenHash,
+  standingQualifies,
+} from '../workspaceShareLinkAccess';
+import { stringField, stringTypeErrors } from './workspaceShareLinks';
 import { withinThumbnailCap } from './workspaceImageDims';
 
 const WORKSPACE_CREATE_KEYS = new Set(['filename', 'contentType', 'sizeBytes', 'sha256', 'spaceId', 'assetId']);
@@ -369,42 +378,62 @@ function clampDisposition(
     : 'attachment';
 }
 
-// crates/achilles-server/src/workspace/downloads.rs download_asset_file (variant and disposition
-// parsed before the viewer check), and crates/achilles-workspace/src/files/download.rs
-// resolve_viewer_download (404 unseen, 409 asset_trashed, 409 conflict not a live file with
-// content, 404 a thumbnail variant without one).
-export function handleDownloadAssetFile(ctx: RequestContext): Response {
-  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
-  if (!auth.ok) return auth.response;
-  const caller = auth.caller;
-  const assetId = parseUuid(ctx.params.assetId ?? '');
-  if (!assetId) {
-    return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
-  }
-  const query = parseRawQuery(ctx.rawQuery);
-  const variantRaw = query.values.get('variant');
-  if (variantRaw !== undefined && variantRaw !== 'file' && variantRaw !== 'thumbnail') {
-    return invalid(ctx.requestId, [fieldError('/variant', 'invalid', 'Variant must be file or thumbnail.')]);
-  }
-  const dispositionRaw = query.values.get('disposition');
-  if (dispositionRaw !== undefined && dispositionRaw !== 'attachment' && dispositionRaw !== 'inline') {
-    return invalid(ctx.requestId, [
-      fieldError('/disposition', 'invalid', 'Disposition must be attachment or inline.'),
-    ]);
-  }
+type ParsedDownloadField =
+  | { ok: true; raw: string | undefined }
+  | { ok: false; response: Response };
 
-  const asset = viewedAsset(ctx.store, caller, assetId);
-  if (!asset) return errorResponse('not_found', ctx.requestId);
-  if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
-  if (asset.kind !== 'file') return errorResponse('conflict', ctx.requestId);
+/** downloads.rs parse_variant: `file` by default, or `thumbnail`. */
+function parseDownloadVariant(raw: string | undefined, requestId: string): ParsedDownloadField {
+  if (raw !== undefined && raw !== 'file' && raw !== 'thumbnail') {
+    return {
+      ok: false,
+      response: invalid(requestId, [fieldError('/variant', 'invalid', 'Variant must be file or thumbnail.')]),
+    };
+  }
+  return { ok: true, raw };
+}
+
+/** downloads.rs parse_disposition: `attachment` by default, or `inline` (clamped when signed). */
+function parseDownloadDisposition(raw: string | undefined, requestId: string): ParsedDownloadField {
+  if (raw !== undefined && raw !== 'attachment' && raw !== 'inline') {
+    return {
+      ok: false,
+      response: invalid(requestId, [
+        fieldError('/disposition', 'invalid', 'Disposition must be attachment or inline.'),
+      ]),
+    };
+  }
+  return { ok: true, raw };
+}
+
+type ResolvedFileBlob = { ok: true; blob: BlobRecord } | { ok: false; response: Response };
+
+/**
+ * files/download.rs resolve_blob beside the caller's own trashed check: not a live file with
+ * content is 409 conflict, a thumbnail variant without one is 404 not_found. Shared by the
+ * viewer and the share-link downloads, so neither copies the other's rules.
+ */
+function resolveFileBlob(ctx: RequestContext, assetId: string, variantRaw: string | undefined): ResolvedFileBlob {
+  const asset = ctx.store.workspace.assets.get(assetId);
+  if (!asset || asset.kind !== 'file') return { ok: false, response: errorResponse('conflict', ctx.requestId) };
   const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
-  if (!version) return errorResponse('conflict', ctx.requestId);
+  if (!version) return { ok: false, response: errorResponse('conflict', ctx.requestId) };
   const targetBlobId = variantRaw === 'thumbnail' ? version.thumbnailBlobId : version.blobId;
-  if (targetBlobId === null) return errorResponse('not_found', ctx.requestId);
+  if (targetBlobId === null) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   const blob = ctx.store.chat.blobs.get(targetBlobId);
-  if (!blob) return errorResponse('not_found', ctx.requestId);
-  if (blob.status !== 'ready') return errorResponse('conflict', ctx.requestId);
+  if (!blob) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
+  if (blob.status !== 'ready') return { ok: false, response: errorResponse('conflict', ctx.requestId) };
+  return { ok: true, blob };
+}
 
+/** downloads.rs issue_download: mint the presigned answer and audit it, with the link when one opened it. */
+function issueFileDownload(
+  ctx: RequestContext,
+  caller: CallerContext,
+  blob: BlobRecord,
+  dispositionRaw: string | undefined,
+  shareLinkId: string | null,
+): Response {
   const nowMs = Date.now();
   const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
   const token = generateToken();
@@ -416,7 +445,13 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
     disposition: clampDisposition(dispositionRaw === 'inline' ? 'inline' : 'attachment', detected),
     responseContentType: responseContentType(detected),
   });
-  ctx.store.audit(caller.orgId, 'blob.download_issued', 'blob', blob.id);
+  ctx.store.audit(
+    caller.orgId,
+    'blob.download_issued',
+    'blob',
+    blob.id,
+    shareLinkId === null ? undefined : { shareLinkId },
+  );
   return jsonResponse(
     {
       url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}`,
@@ -431,4 +466,110 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
     ctx.requestId,
     { 'Cache-Control': 'no-store' }
   );
+}
+
+// crates/achilles-server/src/workspace/downloads.rs download_asset_file (variant and disposition
+// parsed before the viewer check), and crates/achilles-workspace/src/files/download.rs
+// resolve_viewer_download (404 unseen, 409 asset_trashed, 409 conflict not a live file with
+// content, 404 a thumbnail variant without one).
+export function handleDownloadAssetFile(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) {
+    return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  }
+  const query = parseRawQuery(ctx.rawQuery);
+  const variant = parseDownloadVariant(query.values.get('variant'), ctx.requestId);
+  if (!variant.ok) return variant.response;
+  const disposition = parseDownloadDisposition(query.values.get('disposition'), ctx.requestId);
+  if (!disposition.ok) return disposition.response;
+
+  const asset = viewedAsset(ctx.store, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
+  const resolved = resolveFileBlob(ctx, asset.id, variant.raw);
+  if (!resolved.ok) return resolved.response;
+  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, null);
+}
+
+const SHARE_LINK_DOWNLOAD_KEYS = new Set(['token', 'linkId', 'variant', 'disposition']);
+
+// crates/achilles-server/src/workspace/downloads.rs download_share_link_file (exactly one of
+// token or linkId, then variant and disposition, before the link opens), and
+// crates/achilles-workspace/src/files/download.rs resolve_link_download with share_links/access.rs
+// admit (guest on a members link is not_found; revoked and expired answer so; a trashed or gone
+// asset is not_found; a creator who no longer qualifies answers as revoked; a linkId needs an
+// earlier open's use row). The use row and the download audit are written only when the blob
+// resolves, as the server's rolled-back transaction leaves neither on a refusal.
+export async function handleDownloadShareLinkFile(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller: CallerContext = auth.caller;
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
+  const shape = [
+    ...collectUnknownFields(obj, SHARE_LINK_DOWNLOAD_KEYS),
+    ...stringTypeErrors(obj, ['token', 'linkId', 'variant', 'disposition']),
+  ];
+  if (shape.length > 0) return invalid(ctx.requestId, shape);
+
+  const token = stringField(obj, 'token');
+  const rawLinkId = stringField(obj, 'linkId');
+  if (token !== undefined && rawLinkId !== undefined) {
+    return invalid(ctx.requestId, [
+      fieldError('/linkId', 'invalid', 'Give exactly one of token or linkId, not both.'),
+    ]);
+  }
+  if (token !== undefined && token === '') {
+    return invalid(ctx.requestId, [fieldError('/token', 'invalid', 'Give the share link token.')]);
+  }
+  if (token === undefined && rawLinkId === undefined) {
+    return invalid(ctx.requestId, [fieldError('/token', 'invalid', 'Give exactly one of token or linkId.')]);
+  }
+  let linkId: string | null = null;
+  if (rawLinkId !== undefined) {
+    linkId = parseUuid(rawLinkId);
+    if (!linkId) {
+      return invalid(ctx.requestId, [fieldError('/linkId', 'invalid', 'Use a valid UUID.')]);
+    }
+  }
+  const variant = parseDownloadVariant(stringField(obj, 'variant'), ctx.requestId);
+  if (!variant.ok) return variant.response;
+  const disposition = parseDownloadDisposition(stringField(obj, 'disposition'), ctx.requestId);
+  if (!disposition.ok) return disposition.response;
+
+  const link =
+    token !== undefined
+      ? shareLinkByTokenHash(ctx.store, caller.orgId, hashShareLinkToken(token))
+      : ctx.store.workspace.shareLinks.find((candidate) => candidate.orgId === caller.orgId && candidate.id === linkId);
+  if (!link) return errorResponse('not_found', ctx.requestId);
+  if (
+    linkId !== null &&
+    !ctx.store.workspace.shareLinkUses.some(
+      (use) => use.orgId === caller.orgId && use.linkId === link.id && use.userId === caller.userId,
+    )
+  ) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (caller.role === 'guest' && link.audience === 'members') {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (link.revokedAt !== null) return errorResponse('share_link_revoked', ctx.requestId);
+  const nowMs = Date.now();
+  if (isShareLinkExpired(link, nowMs)) return errorResponse('share_link_expired', ctx.requestId);
+  const asset = ctx.store.workspace.assets.get(link.assetId);
+  if (!asset || asset.orgId !== caller.orgId || asset.trashedAt !== null) {
+    return errorResponse('not_found', ctx.requestId);
+  }
+  if (!standingQualifies(creatorStanding(ctx.store, asset, link.createdBy), link.role)) {
+    return errorResponse('share_link_revoked', ctx.requestId);
+  }
+
+  const resolved = resolveFileBlob(ctx, asset.id, variant.raw);
+  if (!resolved.ok) return resolved.response;
+  recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
+  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, link.id);
 }
