@@ -800,10 +800,17 @@ describe('PdfPreview failures', () => {
     expect(dispositions).toEqual(['attachment']);
   });
 
-  it('a Content-Length over the cap is refused before the body is read', async () => {
+  it('a Content-Length over the cap is refused before the body is read, and the body is cancelled', async () => {
     let read = false;
+    let cancelled = false;
     const external: FetchLike = () => {
-      const res = new Response(new Uint8Array(PDF_BYTES), {
+      const body = new ReadableStream<Uint8Array>({
+        start() {},
+        cancel() {
+          cancelled = true;
+        },
+      });
+      const res = new Response(body, {
         status: 200,
         headers: { 'Content-Length': String(25 * 1024 * 1024 + 1) },
       });
@@ -817,6 +824,7 @@ describe('PdfPreview failures', () => {
     mountPdf(recordingMint([]), external, null, null);
     expect(await screen.findByText('This PDF is too large to preview here. Download it to read it.')).toBeTruthy();
     expect(read).toBe(false);
+    expect(cancelled).toBe(true);
     expect(state.getDocumentCalls).toHaveLength(0);
   });
 
