@@ -1,3 +1,4 @@
+import { WorkState } from './work/state';
 import type { components } from '../api/schema.gen';
 import { CalendarStore } from './calendarStore';
 import { CallsStore } from './callsStore';
@@ -135,6 +136,7 @@ export function computeMembershipStatus(user: UserRecord, membership: Membership
 }
 
 export class DemoStore {
+  readonly work = new Map<string, WorkState>();
   orgs = new Map<string, OrgRecord>();
   users = new Map<string, UserRecord>();
   userIdsByEmail = new Map<string, string>();
@@ -184,6 +186,7 @@ export class DemoStore {
   }
 
   reset(): void {
+    this.work.clear();
     this.orgs.clear();
     this.users.clear();
     this.userIdsByEmail.clear();
