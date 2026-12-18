@@ -14,9 +14,12 @@ run-name: "${{ github.event_name == 'pull_request' && github.event.action == 'ed
 # re-run every part or cancel the full run in progress, so it gets its own concurrency group and
 # run-name (above), the part jobs are skipped, and ci-required reuses the newest full run's verdict
 # on the same head (scripts/ci-reuse-verdict.sh). The reuse is what makes skipping safe: ci-required
-# is a required check, a skipped required check counts as passed, and the newest check run of that
-# name on the head wins, so skipping alone would let an edit after a red run turn it green. A base
-# change is also an edited event, and it keeps the full run.
+# is a required check, a skipped required check counts as passed, and branch protection decides a
+# required check from the latest check suite for this workflow on the head, so the edit run's suite is
+# the one evaluated and skipping alone would let an edit after a red run turn it green. ci-required
+# also re-checks the live PR body on every pull_request run, so an edit made while a full run is in
+# flight fails there even if that full run ends green. A base change is also an edited event, and it
+# keeps the full run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]

@@ -194,6 +194,12 @@
 ^scripts/ci-verdict\.sh$
 # The tests of that verdict: a loosened case lets a loosened verdict through.
 ^tests/scripts/ci_verdict_test\.sh$
+# The description-edit reuse verdict and its tests: a loosened reuse turns a red gate green on an edit.
+^scripts/ci-reuse-verdict\.sh$
+^tests/scripts/ci_reuse_verdict_test\.sh$
+# The shared PR body guard and its tests: a loosened regex lets an attribution line through on any run.
+^scripts/pr-body-guard\.sh$
+^tests/scripts/pr_body_guard_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
 # The merge lane's cases: a loosened case lets a loosened lane through. The lane's own scripts are
