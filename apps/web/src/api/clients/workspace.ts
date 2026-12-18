@@ -172,8 +172,10 @@ export function purgeAsset(t: Transport, assetId: string): Promise<void> {
 }
 
 /** Permanently deletes the caller's trashed assets, at most 500 per call. */
-export function emptyTrash(t: Transport): Promise<EmptyTrashResponse> {
-  return t.request<EmptyTrashResponse>({ method: 'POST', path: '/v1/workspace/trash/empty' });
+/** One Empty Trash call; pass the previous `nextCursor` to continue after the rows it examined. */
+export function emptyTrash(t: Transport, cursor?: string | null): Promise<EmptyTrashResponse> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return t.request<EmptyTrashResponse>({ method: 'POST', path: `/v1/workspace/trash/empty${query}` });
 }
 
 /** The org's storage figures behind the quota bar. Guests are refused by the server. */

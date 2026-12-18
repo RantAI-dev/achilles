@@ -100,7 +100,7 @@ export function usePurgeAsset() {
   );
 }
 
-/** Empty Trash purges at most 500 at a time; `hasMore` says whether another call is needed. */
+/** Empty Trash purges at most 500 at a time; `hasMore` says whether another call is needed, from `nextCursor` (null: from the top). */
 export function useEmptyTrash() {
   const transport = useFeatureTransport('workspace');
   const queryClient = useWorkspaceQueryClient();
@@ -108,7 +108,7 @@ export function useEmptyTrash() {
 
   return useMutation(
     {
-      mutationFn: () => emptyTrash(transport),
+      mutationFn: (cursor?: string | null) => emptyTrash(transport, cursor),
       onSuccess: () => invalidateEmptyTrashReads(queryClient, epoch),
     },
     queryClient
