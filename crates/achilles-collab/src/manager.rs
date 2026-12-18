@@ -57,6 +57,17 @@ pub(crate) struct Shared {
     /// The test pause between a socket taking a frame and writing it, if a test installed one.
     #[cfg(feature = "test-support")]
     pub(crate) serve_pause: Mutex<Option<Arc<crate::test_support::PauseGate>>>,
+    /// The test pause before a join's blocking SYNC encode, if a test installed one.
+    #[cfg(feature = "test-support")]
+    pub(crate) join_pause: Mutex<Option<Arc<crate::test_support::PauseGate>>>,
+}
+
+#[cfg(feature = "test-support")]
+impl Shared {
+    /// The installed join pause, if any.
+    pub(crate) fn join_pause(&self) -> Option<Arc<crate::test_support::PauseGate>> {
+        lock(&self.join_pause).clone()
+    }
 }
 
 /// Locks a `std` mutex the rooms share. The lock is never held across an await.
@@ -99,6 +110,8 @@ impl RoomManager {
             access_epoch: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             serve_pause: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            join_pause: Mutex::new(None),
             caps,
             config,
             store,
@@ -193,6 +206,12 @@ impl RoomManager {
     #[cfg(feature = "test-support")]
     pub(crate) fn serve_pause(&self) -> Option<Arc<crate::test_support::PauseGate>> {
         lock(&self.shared.serve_pause).clone()
+    }
+
+    /// Installs the pause a join hits before its blocking SYNC encode.
+    #[cfg(feature = "test-support")]
+    pub fn install_join_pause(&self, gate: Arc<crate::test_support::PauseGate>) {
+        *lock(&self.shared.join_pause) = Some(gate);
     }
 
     /// The permission check, bounded by the store timeout. `Unavailable` is not a refusal.
