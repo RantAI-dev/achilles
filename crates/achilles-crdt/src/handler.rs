@@ -88,9 +88,18 @@ pub struct Changes {
     /// roots, so a declared root is never new.
     pub new_roots: Vec<String>,
     /// The nested branches the apply changed, sorted. yrs lists every ancestor of a changed
-    /// branch here, up to its root, so a touched top-level block appears by its item id.
+    /// branch here, up to its root, so a touched top-level block appears by its item id. yrs
+    /// never lists a branch the same apply created, because `add_changed_type` checks
+    /// `has_added`: one update that adds a paragraph with text inside an existing blockquote
+    /// B lists B and its ancestors, not the new paragraph or its text. A handler must
+    /// re-validate the subtrees of the listed branches, or use `added_roots`, to see new
+    /// content.
     pub changed: Vec<BranchID>,
-    /// The ranges the apply deleted.
+    /// The ranges the apply deleted. This can also hold deletes the update never carried:
+    /// `new_document()` leaves yrs's format cleanup on, so a remote apply makes the server
+    /// delete redundant format items itself. That is harmless because a handler
+    /// re-validates the changed content instead of trusting `deleted` to be exactly the
+    /// update's delete set.
     pub deleted: IdSet,
 }
 
