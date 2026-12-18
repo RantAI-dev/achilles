@@ -23,15 +23,23 @@ export const HourLabels: React.FC<{
   const end = Math.ceil(workEndHour);
   const canFoldEarly = !scale.early && workEndHour > workStartHour && start > 0;
   const canFoldLate = !scale.late && workEndHour > workStartHour && end < 24;
+  const column = React.useRef<HTMLDivElement>(null);
+  // Show and Fold swap places, so focus follows to the other one instead of dropping to <body>.
+  const toggle = (edge: FoldEdge) => {
+    onToggleFold(edge);
+    requestAnimationFrame(() => column.current?.querySelector<HTMLElement>(`[data-fold-toggle="${edge}"]`)?.focus());
+  };
   return (
-    <div className="group/hours relative border-r border-border bg-background">
+    <div ref={column} className="group/hours relative border-r border-border bg-background">
       {scale.rows.map((row) =>
         row.kind === 'fold' && row.fold ? (
           <Tooltip key={`fold-${row.fold.edge}`} content={`Show ${foldLabel(row.fold)}`} side="right">
             <button
               type="button"
               aria-label={`Show ${foldLabel(row.fold)}`}
-              onClick={() => onToggleFold(row.fold!.edge)}
+              aria-expanded={false}
+              data-fold-toggle={row.fold.edge}
+              onClick={() => toggle(row.fold!.edge)}
               style={{ height: `${FOLD_HEIGHT}px` }}
               className="flex w-full items-center justify-end gap-0.5 whitespace-nowrap px-1.5 text-[11px] font-medium text-muted-foreground tabular-nums transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             >
@@ -51,23 +59,29 @@ export const HourLabels: React.FC<{
         )
       )}
       {canFoldEarly && (
-        <FoldButton label={`Fold ${foldLabel({ edge: 'early', from: 0, to: start })}`} top={scale.y(start) - 22} onClick={() => onToggleFold('early')} />
+        <FoldButton label={`Fold ${foldLabel({ edge: 'early', from: 0, to: start })}`} edge="early" top={scale.y(start) - 22} onClick={() => toggle('early')} />
       )}
       {canFoldLate && (
-        <FoldButton label={`Fold ${foldLabel({ edge: 'late', from: end, to: 24 })}`} top={scale.y(end) + 22} onClick={() => onToggleFold('late')} />
+        <FoldButton label={`Fold ${foldLabel({ edge: 'late', from: end, to: 24 })}`} edge="late" top={scale.y(end) + 22} onClick={() => toggle('late')} />
       )}
     </div>
   );
 };
 
-/** Shows only while the hour column is hovered or the button has focus, so the open grid stays quiet. */
-const FoldButton: React.FC<{ label: string; top: number; onClick: () => void }> = ({ label, top, onClick }) => (
+/**
+ * Shows only while the hour column is hovered or the button has focus, so the open grid stays
+ * quiet. On focus it scrolls clear of the sticky day header, so its focus ring can be seen.
+ */
+const FoldButton: React.FC<{ label: string; edge: FoldEdge; top: number; onClick: () => void }> = ({ label, edge, top, onClick }) => (
   <Tooltip content={label} side="right">
     <button
       type="button"
       aria-label={label}
+      aria-expanded={true}
+      data-fold-toggle={edge}
       onClick={onClick}
-      style={{ top: `${top}px` }}
+      onFocus={(e) => e.currentTarget.scrollIntoView?.({ block: 'nearest' })}
+      style={{ top: `${top}px`, scrollMarginTop: 'calc(var(--cal-sticky-header-height, 64px) + 8px)', scrollMarginBottom: '8px' }}
       className="absolute left-1.5 grid h-5 w-5 place-items-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] duration-150 group-hover/hours:opacity-100 hover:bg-hover hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
     >
       <ChevronsDownUp className="h-3 w-3" />

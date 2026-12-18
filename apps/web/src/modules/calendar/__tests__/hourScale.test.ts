@@ -36,7 +36,12 @@ describe('buildHourScale', () => {
     const s = buildHourScale(9, 18, { early: true, late: true });
     expect(s.isFolded(seg(7, 8))).toBe('early');
     expect(s.isFolded(seg(19, 20))).toBe('late');
-    expect(s.isFolded(seg(8, 10))).toBeNull();
+    // A segment that ends exactly at work start, or starts exactly at work end, is still folded.
+    expect(s.isFolded(seg(8, 9))).toBe('early');
+    expect(s.isFolded(seg(18, 19))).toBe('late');
+    expect(s.isFolded(seg(8.5, 9.25)) === null).toBe(true);
+    expect(s.isFolded(seg(17.75, 19)) === null).toBe(true);
+    expect(s.isFolded(seg(8, 10)) === null).toBe(true);
     expect(scaledBox(seg(8, 10), s)).toEqual({ topPx: FOLD_HEIGHT + 2, heightPx: HOUR_HEIGHT - 4 });
   });
 
