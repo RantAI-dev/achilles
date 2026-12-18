@@ -64,9 +64,15 @@ function isAbortError(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError';
 }
 
-/** The storage limit and an over-limit file are final: retrying them cannot succeed. */
-function isFinalError(err: unknown): boolean {
-  return isApiError(err) && (err.code === 'workspace_storage_limit_reached' || err.status === 413);
+/**
+ * The storage limit and an over-limit file are final: retrying them cannot succeed. An init
+ * refused 403 or 404 is final too: the same init would be refused again.
+ */
+function isFinalError(err: unknown, step: UploadStep | null): boolean {
+  if (isApiError(err) && (err.code === 'workspace_storage_limit_reached' || err.status === 413)) {
+    return true;
+  }
+  return step === 'starting' && isApiError(err) && (err.status === 403 || err.status === 404);
 }
 
 /**
@@ -240,7 +246,7 @@ export class DriveUploadQueue {
         this.releasePayload(item);
       } else {
         item.view.error = err;
-        item.view.retryable = !isFinalError(err);
+        item.view.retryable = !isFinalError(err, item.view.step);
         this.setStatus(item, 'failed');
       }
     } finally {
@@ -255,6 +261,7 @@ export class DriveUploadQueue {
     const { transport, external } = this.deps;
     const signal = () => item.controller.signal;
     let step: UploadStep = item.resumeStep;
+    let finishingRecoveries = 0;
     for (;;) {
       if (signal().aborted) throw new DOMException('Aborted', 'AbortError');
       this.setStatus(item, step);
@@ -294,7 +301,40 @@ export class DriveUploadQueue {
         item.resumeStep = 'finishing';
         step = 'finishing';
       } else if (step === 'finishing') {
-        await completeBlob(transport, item.blobId!, signal());
+        try {
+          await completeBlob(transport, item.blobId!, signal());
+        } catch (err) {
+          // A 409 conflict means the PUT is missing or wrong: re-PUT while the target is
+          // ahead, else cancel and start again, instead of retrying complete forever. One
+          // automatic recovery per run; a second conflict fails at the step retry resumes from.
+          if (!isApiError(err, 'conflict')) throw err;
+          const uploadAhead =
+            item.upload !== null && Date.parse(item.upload.expiresAt) > Date.now();
+          if (finishingRecoveries >= 1) {
+            item.resumeStep = uploadAhead ? 'uploading' : 'starting';
+            item.view.step = item.resumeStep;
+            if (!uploadAhead && item.blobId !== null) {
+              void cancelBlob(transport, item.blobId).catch(() => undefined);
+              item.blobId = null;
+              item.upload = null;
+            }
+            throw err;
+          }
+          finishingRecoveries += 1;
+          if (uploadAhead) {
+            item.resumeStep = 'uploading';
+            step = 'uploading';
+          } else {
+            if (item.blobId !== null) {
+              void cancelBlob(transport, item.blobId).catch(() => undefined);
+            }
+            item.blobId = null;
+            item.upload = null;
+            item.resumeStep = 'starting';
+            step = 'starting';
+          }
+          continue;
+        }
         item.resumeStep = 'attaching';
         step = 'attaching';
       } else {

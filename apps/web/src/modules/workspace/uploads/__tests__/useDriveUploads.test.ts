@@ -29,6 +29,7 @@ class FakeTransport implements Transport {
   deletes: string[] = [];
   failInitWith: ApiError | null = null;
   attachFailures = 0;
+  completeFailures = 0;
   failThumbnail = false;
   firstUploadExpired = false;
   attachGate: Promise<void> | null = null;
@@ -56,6 +57,10 @@ class FakeTransport implements Transport {
       } as T;
     }
     if (req.method === 'POST' && req.path.endsWith('/complete')) {
+      if (this.completeFailures > 0) {
+        this.completeFailures -= 1;
+        throw new ApiError({ status: 409, code: 'conflict', message: 'PUT missing' });
+      }
       return { blob: { id: req.path.split('/')[3], status: 'ready' } } as T;
     }
     if (req.method === 'POST' && req.path === '/v1/workspace/files') {
@@ -310,6 +315,45 @@ describe('DriveUploadQueue', () => {
     await waitFor(failHarness.queue, failId, 'failed');
     expect(internalOf(failHarness.queue, failId).bytes).not.toBeNull();
     expect(internalOf(failHarness.queue, failId).source).not.toBeNull();
+  });
+
+  test('a complete conflict re-PUTs while the target is ahead, with one init', async () => {
+    const { transport, external, queue } = harness();
+    transport.completeFailures = 1;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(transport.inits).toBe(1);
+    expect(external.puts).toHaveLength(2);
+    expect(transport.attachAttempts).toEqual(['blob-1']);
+  });
+
+  test('a complete conflict against an expired target cancels and starts again', async () => {
+    const { transport, external, queue } = harness();
+    transport.firstUploadExpired = true;
+    transport.completeFailures = 1;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(transport.inits).toBe(2);
+    expect(external.puts).toHaveLength(2);
+    expect(external.puts[1]).toContain('blob-2');
+    expect(transport.attachAttempts).toEqual(['blob-2']);
+  });
+
+  test('an init refused 403 or 404 ends failed with no retry', async () => {
+    for (const failure of [
+      new ApiError({ status: 403, code: 'permission_denied', message: 'view only' }),
+      new ApiError({ status: 404, code: 'not_found', message: 'hidden' }),
+    ]) {
+      const { transport, queue } = harness();
+      transport.failInitWith = failure;
+      const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+      const failed = await waitFor(queue, id, 'failed');
+      expect(failed.step).toBe('starting');
+      expect(failed.retryable).toBe(false);
+    }
   });
 
   test('at most three uploads run at once', async () => {
