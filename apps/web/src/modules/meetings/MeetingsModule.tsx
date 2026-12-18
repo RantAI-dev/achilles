@@ -34,6 +34,7 @@ import { MeetingStage } from './MeetingStage';
 import { RecordingConsentDialog } from './RecordingConsentDialog';
 import { NewMeetingDialog } from './NewMeetingDialog';
 import { useMeetingAgendaDocId, useVisibleMeetingEvent } from './state/meetingAgenda';
+import { useMeetingActionFocus } from './state/meetingActionFocus';
 import { useMeetingNotes } from './state/meetingNotes';
 import { isListedMeeting } from './state/listedMeetings';
 import { setCreateDialogOpen, useMeetingsNav } from './state/meetingsNav';
@@ -143,6 +144,11 @@ export const MeetingsModule: React.FC = () => {
   // wider, none below. A choice the user makes stays until the meeting changes the default.
   const wide = useMediaQuery('(min-width: 1024px)');
   const [panelChoice, setPanelChoice] = useState<MeetingPanel | null | undefined>(undefined);
+  const actionFocus = useMeetingActionFocus();
+  useEffect(() => {
+    if (!actionFocus || !meeting || !notes || actionFocus.meetingId !== meeting.id) return;
+    setPanelChoice('notes');
+  }, [actionFocus, meeting, notes]);
   // Whether the open chat list sits at the bottom, as reported by the list itself.
   const [chatAtBottom, setChatAtBottom] = useState(true);
   const [addPeopleOpen, setAddPeopleOpen] = useState(false);

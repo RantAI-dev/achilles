@@ -10,6 +10,7 @@ import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
 import { ArchivedComposerNotice, ArchivedRoomBanner, RoomArchivedProvider } from './ArchivedRoom';
 import { ChatNotice } from './ChatNotice';
+import { ChatWorkProvider } from './ChatWorkBridge';
 import { Composer } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
@@ -26,6 +27,7 @@ import type { Conversation, QuotedMessage } from '../../api/clients/chat';
 import { useMentionCandidates } from './state/useBuzz';
 import { StartDmDialog } from './StartDmDialog';
 import { chatNav, useChatNav } from './state/chatNav';
+import { clearChatMessageFocus, useChatMessageFocus } from './state/chatMessageNav';
 import { closeChatRoom } from './state/chatRouteHistory';
 import { stageFiles } from './state/composerDrafts';
 import { clearReplyAfterSend } from './state/clearReplyAfterSend';
@@ -58,13 +60,11 @@ function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
   }
   return false;
 }
-
 export const ChatModule: React.FC = () => {
   const { currentUser, users, setActiveModule, setAppMode } = useAchilles();
   const { canAccess } = useAccess();
   const isGuest = currentUser.orgRole === 'guest';
   const canAccessContacts = canAccess('contacts');
-
   const { activeConversationId, dialog, openThreadRootId, pinsOpen, groupInfoOpen } = useChatNav();
   // Below 1024 px the dock covers the room, so the room behind it must not take focus or taps.
   const dockBeside = useMediaQuery('(min-width: 1024px)');
@@ -72,7 +72,6 @@ export const ChatModule: React.FC = () => {
   const conversationsQuery = useConversations();
   const conversations = conversationsQuery.data ?? [];
   const chatActions = useChatActions();
-
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [conversations, activeConversationId]
@@ -91,6 +90,8 @@ export const ChatModule: React.FC = () => {
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<QuoteReplyTarget | null>(null);
+  const messageFocus = useChatMessageFocus();
+  const handledMessageFocusRef = useRef<number | null>(null);
   const messageActions = useMessageActions(activeId ?? '');
   const jumpTo = useJumpToMessage(activeId ?? '');
   const jumpToQuoted = useJumpToQuoted(activeId ?? '');
@@ -230,6 +231,16 @@ export const ChatModule: React.FC = () => {
     setHighlightedMessageId(message.id);
   };
 
+  // A Work source link asks to open one exact message after its conversation becomes active.
+  useEffect(() => {
+    if (!messageFocus || !activeId || messageFocus.conversationId !== activeId) return;
+    if (handledMessageFocusRef.current === messageFocus.nonce) return;
+    handledMessageFocusRef.current = messageFocus.nonce;
+    void handleJumpToMessage(messageFocus.messageId).finally(() => {
+      clearChatMessageFocus(messageFocus.nonce);
+    });
+  }, [messageFocus, activeId]);
+
   // A quote click in the main timeline: highlight the quoted message for 2s, centred (W2-17).
   const handleJumpToQuoted = async (quoted: QuotedMessage) => {
     const message = await jumpToQuoted(quoted);
@@ -334,6 +345,7 @@ export const ChatModule: React.FC = () => {
         )
       ) : (
         <RoomArchivedProvider archived={isArchived}>
+          <ChatWorkProvider conversation={activeConversation}>
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
             <div inert={roomCovered} data-composer-scope className="group/room flex flex-1 min-w-0 flex-col">
               <ConversationHeader
@@ -424,6 +436,7 @@ export const ChatModule: React.FC = () => {
             />
             {roomBuzz.dialog}
           </div>
+          </ChatWorkProvider>
 
           <AddMembersDialog
             open={dialog?.kind === 'members' && !isArchived}

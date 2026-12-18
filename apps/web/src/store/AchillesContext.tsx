@@ -1,3 +1,4 @@
+import { nextWorkKey, normalizeParent, promoteStep, repeatAfterCompletion, rollUpEpics, workChangeError } from '../lib/workHierarchy';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { useAccess } from '../api/AccessProvider';
@@ -1053,39 +1054,10 @@ export const AchillesProvider: React.FC<{
     [currentUserId, showToast]
   );
 
-  const generateNextTaskKey = useCallback((prefix: string, list: TaskItem[]) => {
-    const maxNum = list.reduce((max, t) => {
-      if (t.key && t.key.startsWith(prefix)) {
-        const parsed = Number.parseInt(t.key.slice(prefix.length), 10);
-        if (!Number.isNaN(parsed) && parsed > max) return parsed;
-      }
-      return max;
-    }, 100);
-    return `${prefix}${maxNum + 1}`;
-  }, []);
+  const generateNextTaskKey = useCallback((prefix: string, rows: TaskItem[]) => nextWorkKey(rows, prefix), []);
 
-  const addTask = useCallback(
-    (input: {
-      title: string;
-      issueType?: TaskIssueType;
-      dueDate?: string;
-      startDate?: string;
-      priority?: TaskPriority;
-      status?: TaskStatus;
-      storyPoints?: number;
-      labels?: string[];
-      sprintId?: string;
-      epicId?: string;
-      blockedByKey?: string;
-      reporterId?: string;
-      projectId?: string;
-      assigneeId?: string;
-      notes?: string;
-      sourceType?: TaskSourceType;
-      sourceLabel?: string;
-      sourceModule?: ModuleId;
-      sourceEntityId?: string;
-    }) => {
+  const addTask = useCallback<AchillesContextValue['addTask']>(
+    (input) => {
       const resolvedProjectId =
         'projectId' in input ? input.projectId : (activeProjectScope ?? undefined);
       const id = createUniqueId('tsk');
@@ -1098,13 +1070,17 @@ export const AchillesProvider: React.FC<{
       const targetProj = resolvedProjectId
         ? projects.find((p) => p.id === resolvedProjectId)
         : undefined;
-      const generatedKey = targetProj
-        ? generateNextTaskKey(`${targetProj.key}-`, tasks)
-        : undefined;
-
+      const prefix = targetProj ? targetProj.key + '-' : undefined;
       const item: TaskItem = {
         id,
-        key: generatedKey,
+        teamId: input.teamId,
+        environment: input.environment,
+        stepsToReproduce: input.stepsToReproduce,
+        workType: input.workType,
+        publishDate: input.publishDate,
+        acceptance: input.acceptance,
+        customFields: input.customFields,
+        repeat: input.repeat,
         issueType: input.issueType ?? 'task',
         title: input.title,
         completed,
@@ -1116,7 +1092,7 @@ export const AchillesProvider: React.FC<{
         storyPoints: input.storyPoints,
         labels: input.labels,
         sprintId: input.sprintId,
-        epicId: input.epicId,
+        ...normalizeParent(tasks, { parentId: input.parentId ?? input.epicId }),
         blockedByKey: input.blockedByKey,
         reporterId: input.reporterId ?? currentUserId,
         sourceType: input.sourceType ?? 'personal',
@@ -1127,10 +1103,16 @@ export const AchillesProvider: React.FC<{
         projectId: resolvedProjectId,
         notes: input.notes,
       };
-      setTasks((prev) => [item, ...prev]);
+      const error = workChangeError(tasks, item, { parentId: item.parentId, title: item.title });
+      if (input.teamId && !teams.some((team) => team.id === input.teamId)) return '';
+      if (error || (resolvedProjectId && (!targetProj || targetProj.status === 'archived' || !canViewProject(currentUser, targetProj, teams)))) {
+        showToast('Cannot create work', error ?? 'Choose an active project you can access.', 'info');
+        return '';
+      }
+      setTasks((prev) => rollUpEpics([{ ...item, key: nextWorkKey(prev, prefix) }, ...prev]));
       return id;
     },
-    [projects, tasks, generateNextTaskKey, currentUserId, activeProjectScope]
+    [projects, tasks, currentUserId, activeProjectScope, currentUser, teams, showToast]
   );
 
   const canMutateTask = useCallback(
@@ -1145,10 +1127,9 @@ export const AchillesProvider: React.FC<{
         }
         return true;
       }
-      if (task.status === 'triage') {
-        return currentUser.orgRole !== 'guest';
-      }
       return (
+        (task.status === 'triage' && currentUser.orgRole !== 'guest' && canTriageProject(currentUser, undefined, teams)) ||
+        (currentUser.orgRole !== 'guest' && teams.some(t => t.id === task.teamId && isTeamLead(currentUser.id, t))) ||
         task.assigneeId === currentUser.id ||
         task.reporterId === currentUser.id ||
         isOrgAdmin(currentUser)
@@ -1156,6 +1137,19 @@ export const AchillesProvider: React.FC<{
     },
     [projects, currentUser, teams]
   );
+
+  const promoteChecklist = useCallback((taskId: string, stepId: string) => {
+    const target = tasks.find(t => t.id === taskId);
+    if (!target || !canMutateTask(target) || currentUser.orgRole === 'guest') return null;
+    const existing = target.subtasks?.find(step => step.id === stepId)?.promotedId;
+    if (existing) return existing;
+    const project = projects.find(p => p.id === target.projectId);
+    const id = createUniqueId('tsk');
+    const promote = (rows: TaskItem[]) => promoteStep(rows, taskId, stepId, id, project ? project.key + '-' : undefined);
+    if (promote(tasks) === tasks) return null;
+    setTasks(promote);
+    return id;
+  }, [tasks, projects, currentUser.orgRole, canMutateTask]);
 
   const updateTask = useCallback(
     (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>): boolean => {
@@ -1172,6 +1166,12 @@ export const AchillesProvider: React.FC<{
         showToast('Access restricted', 'You do not have permission to edit this task.', 'info');
         return false;
       }
+      const error = workChangeError(tasks, target, patch);
+      if (error) {
+        showToast('Cannot update work', error, 'info');
+        return false;
+      }
+      if ('projectId' in patch && patch.projectId !== target.projectId && currentUser.orgRole === 'guest') return false;
       if (patch.projectId && patch.projectId !== target.projectId) {
         const nextProj = projects.find((p) => p.id === patch.projectId);
         if (
@@ -1184,10 +1184,14 @@ export const AchillesProvider: React.FC<{
           return false;
         }
       }
-      setTasks((prev) =>
-        prev.map((t) => {
+      const successorId = createUniqueId('tsk');
+      setTasks((prev) => {
+        const original = prev.find(t => t.id === taskId);
+        if (!original || workChangeError(prev, original, patch)) return prev;
+        const changed = prev.map((t) => {
           if (t.id !== taskId) return t;
-          const next: TaskItem = { ...t, ...patch };
+          const next: TaskItem = { ...t, ...normalizeParent(prev, patch) };
+          if (next.projectId !== t.projectId) next.sprintId = undefined;
           if (patch.startDate !== undefined) {
             next.startDate = normalizeTaskDate(patch.startDate);
           }
@@ -1210,8 +1214,11 @@ export const AchillesProvider: React.FC<{
             next.activityLog = [...(t.activityLog ?? []), entry];
           }
           return next;
-        })
-      );
+        });
+        const project = projects.find(p => p.id === changed.find(t => t.id === taskId)?.projectId);
+        const rolled = rollUpEpics(changed);
+        return original.completed ? rolled : repeatAfterCompletion(rolled, taskId, successorId, project ? project.key + '-' : undefined);
+      });
       return true;
     },
     [tasks, canMutateTask, projects, currentUser, teams, currentUserId, appendAudit, showToast]
@@ -2678,34 +2685,9 @@ export const AchillesProvider: React.FC<{
         showToast('Access restricted', 'You do not have permission to update this task.', 'info');
         return;
       }
-      setTasks((prev) =>
-        prev.map((t) => {
-          if (t.id !== taskId) return t;
-          const nextCompleted = !t.completed;
-          const nextStatus: TaskStatus = nextCompleted ? 'done' : 'todo';
-          const nextActivity =
-            nextCompleted && t.status !== 'done' && t.reporterId
-              ? [
-                  ...(t.activityLog ?? []),
-                  {
-                    id: createUniqueId('act'),
-                    actorId: currentUserId,
-                    text: `Marked Done by ${currentUser.name}`,
-                    timestamp: 'Just now',
-                  },
-                ]
-              : t.activityLog;
-          return {
-            ...t,
-            completed: nextCompleted,
-            status: nextStatus,
-            bucket: getTaskDateBucket(t.dueDate, nextCompleted, nextStatus),
-            activityLog: nextActivity,
-          };
-        })
-      );
+      updateTask(taskId, { status: target.completed ? 'todo' : 'done' });
     },
-    [tasks, canMutateTask, currentUser.name, currentUserId, appendAudit, showToast]
+    [tasks, canMutateTask, currentUser.name, appendAudit, showToast, updateTask]
   );
 
   const decideApproval = useCallback(
@@ -5860,6 +5842,7 @@ export const AchillesProvider: React.FC<{
     setTasksSourceFilter,
     toggleTask,
     updateTask,
+    promoteChecklist,
     createProject,
     updateProject,
     addTask,

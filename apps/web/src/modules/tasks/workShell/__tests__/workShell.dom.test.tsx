@@ -1,0 +1,354 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import React, { act } from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import { CURRENT_USER_ID, SEED_PROJECTS, SEED_TASKS, SEED_USERS } from '../../../../data/seedData';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { PHONE_QUERY } from '../../../../lib/phone';
+import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+import { AchillesShell } from '../../../../components/layout/AchillesShell';
+import { ProjectScopeMenu } from '../../../../components/layout/ProjectScopeMenu';
+import { TooltipProvider } from '../../../../components/ui/tooltip';
+import { Providers } from '../../connectedWork/__tests__/harness';
+import { TasksModule } from '../../TasksModule';
+import { TasksSidebarSection } from '../../TasksSidebarSection';
+import { WorkShell } from '../WorkShell';
+import type { WorkTeamPageProps } from '../WorkTeamSlot';
+import { visibleWorkItems } from '../useWorkSurface';
+
+type App = ReturnType<typeof useAchilles>;
+let app: App;
+
+function Probe() {
+  app = useAchilles();
+  return null;
+}
+
+function mount(path = '/tasks') {
+  window.history.replaceState(null, '', path);
+  const view = render(
+    <Providers>
+      <Probe />
+      <div className="h-dvh flex">
+        <TasksSidebarSection />
+        <WorkShell />
+        <ProjectScopeMenu />
+      </div>
+    </Providers>,
+  );
+  return view;
+}
+
+const ready = async () => {
+  await waitFor(() => expect(app.tasks.length).toBeGreaterThan(0), { timeout: 4000 });
+};
+
+const sidebar = () => screen.getByRole('navigation', { name: 'Work' });
+
+async function openPicker(name = 'All products & projects') {
+  fireEvent.click(screen.getByRole('button', { name }));
+  return screen.findByLabelText('Find a product or project');
+}
+
+afterEach(() => {
+  // Restore phone media in case a phone test changed it.
+  window.matchMedia = realMatchMedia;
+});
+
+const realMatchMedia = window.matchMedia;
+
+const Q4L = SEED_PROJECTS.find((project) => project.key === 'Q4L')!;
+const visibleTaskId = SEED_TASKS.find(
+  (task) =>
+    task.assigneeId === CURRENT_USER_ID &&
+    task.status !== 'triage' &&
+    task.status !== 'declined' &&
+    task.issueType !== 'epic',
+)!.id;
+
+describe('Work shell navigation, focus and views', () => {
+  it('defaults to personal Today, filters All Work by the top focus and restores on clear', async () => {
+    mount('/tasks');
+    await ready();
+    expect(await screen.findByRole('heading', { name: 'Today' })).toBeTruthy();
+    const allButton = within(sidebar()).getByRole('button', { name: /^All Work/ });
+    fireEvent.click(allButton);
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toMatch(/\d+ items?/));
+    const before = Number(document.querySelector('[data-work-count]')!.textContent!.match(/\d+/)![0]);
+    expect(before).toBeGreaterThan(1);
+
+    const user = userEvent.setup();
+    const input = await openPicker();
+    await user.type(input, 'Q4 Launch');
+    await user.keyboard('{Enter}');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Q4 Launch/ })).toBeTruthy(),
+    );
+    const expected = new Set(
+      SEED_TASKS.filter((task) => task.projectId === Q4L.id).map((task) => task.id),
+    ).size;
+    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${expected} items`));
+
+    // Clear focus from the top control; the list returns without moving location.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear focus' })[0]!);
+    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${before} items`));
+    expect(screen.getByRole('heading', { name: 'All Work' })).toBeTruthy();
+  }, 20000);
+
+  it('creates a standalone product, keeps catalog when a project focus is chosen and browses projects', async () => {
+    mount('/tasks?view=all');
+    await ready();
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+    const user = userEvent.setup();
+    await openPicker();
+    fireEvent.click(screen.getByRole('button', { name: 'New product' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Product name'), { target: { value: 'Achilles' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create product' }));
+    await waitFor(() => expect(app.teams.length).toBeGreaterThan(0));
+    expect(await screen.findByRole('heading', { name: 'Achilles' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /Feature catalog/ })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Scoped product tabs open the real context hubs, never a global calendar.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Calendar' })[0]!);
+    expect(await screen.findByRole('heading', { name: 'Calendar' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Show in My calendar/ })).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Overview' })[0]!);
+    expect(await screen.findByRole('heading', { name: 'Achilles' })).toBeTruthy();
+
+    // Picking a project from a product page narrows focus but keeps the product catalog open.
+    const input = await openPicker('Achilles');
+    await user.type(input, 'Q4 Launch');
+    fireEvent.click(screen.getByRole('button', { name: 'Focus on Q4 Launch' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /Q4 Launch/ })).toBeTruthy());
+    expect(screen.getByRole('heading', { name: 'Achilles' })).toBeTruthy();
+    expect(screen.getByText('Product strategy')).toBeTruthy();
+    expect(screen.getByText(/Full detail/)).toBeTruthy();
+
+    // The focus shortcut opens the catalog for the focused product; Portfolio keeps all projects.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear focus' })[0]!);
+    fireEvent.click(within(sidebar()).getByRole('button', { name: /^Portfolio/ }));
+    expect(await screen.findByRole('heading', { name: 'Portfolio' })).toBeTruthy();
+    expect(await screen.findByText('Q4 Launch')).toBeTruthy();
+  }, 30000);
+
+  it('creates a standalone project from the picker and opens its standalone overview', async () => {
+    mount('/tasks?view=all');
+    await ready();
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'New project' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Project name'), { target: { value: 'Standalone Launch' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create project' }));
+    await waitFor(() => expect(app.projects.some((project) => project.name === 'Standalone Launch')).toBe(true));
+    const created = app.projects.find((project) => project.name === 'Standalone Launch')!;
+    expect(app.teams.some((team) => team.name === 'Standalone Launch')).toBe(false);
+    expect(await screen.findByRole('heading', { name: 'Standalone Launch' })).toBeTruthy();
+    await waitFor(() => expect(window.location.search).toContain(`project=${created.id}`));
+    expect(screen.getByText('Independent')).toBeTruthy();
+  }, 30000);
+
+  it('opens a project from the picker arrow, switches to classic board/backlog and back', async () => {
+    mount('/tasks?view=all');
+    await ready();
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
+    const arrow = await screen.findByRole('button', { name: 'Focus and open Q4 Launch' });
+    fireEvent.click(arrow);
+    expect(await screen.findByRole('heading', { name: 'Q4 Launch' })).toBeTruthy();
+    await waitFor(() => expect(window.location.search).toContain(`project=${Q4L.id}`));
+    expect(app.activeProjectScope).toBe(Q4L.id);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Work' }));
+    const classic = await screen.findByRole('button', { name: /Board, sprints & backlog/ });
+    fireEvent.click(classic);
+    expect(await screen.findByRole('button', { name: 'Board' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Backlog' })).toBeTruthy();
+    expect(screen.getByText('Sprint 8')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Backlog' }));
+    expect((await screen.findAllByRole('button', { name: /Sprint 9/ })).length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: /Overview/ }));
+    expect(await screen.findByRole('tab', { name: 'Overview' })).toBeTruthy();
+  }, 30000);
+});
+
+describe('Work item inspector, routes and phone', () => {
+  it('opens /tasks?item= from the URL with WorkInspector links, dismisses and handles back/forward', async () => {
+    mount(`/tasks?item=${visibleTaskId}`);
+    await ready();
+    const task = SEED_TASKS.find((row) => row.id === visibleTaskId)!;
+    const aside = await screen.findByRole('complementary', { name: `${task.key} details` });
+    expect(within(aside).getByRole('region', { name: 'Linked resources' })).toBeTruthy();
+    expect(within(aside).getAllByText('Product context').length).toBeGreaterThan(0);
+    expect(within(aside).getByLabelText('Title')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: `${task.key} details` })).toBeNull());
+    await waitFor(() => expect(window.location.search).toContain('view=all'));
+
+    // Open from All Work, then simulate browser back and forward.
+    const row = await screen.findByRole('button', { name: task.title });
+    fireEvent.click(row);
+    await waitFor(() => expect(window.location.search).toBe(`?item=${visibleTaskId}`));
+    expect(screen.getByRole('complementary', { name: `${task.key} details` })).toBeTruthy();
+    const itemUrl = `/tasks?item=${visibleTaskId}`;
+    act(() => {
+      window.history.replaceState(null, '', '/tasks?view=all');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(screen.queryByRole('complementary', { name: `${task.key} details` })).toBeNull());
+    act(() => {
+      window.history.replaceState(null, '', itemUrl);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await screen.findByRole('complementary', { name: `${task.key} details` })).toBeTruthy();
+  }, 30000);
+
+  it('shows a safe unavailable panel for an inaccessible or unknown item link', async () => {
+    mount('/tasks?item=missing-item');
+    await ready();
+    expect(await screen.findByRole('heading', { name: 'Work item unavailable' })).toBeTruthy();
+    expect(screen.getByText(/No details are shown/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Work' }));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Work item unavailable' })).toBeNull());
+    expect(window.location.search).toContain('view=all');
+  }, 20000);
+
+  it('opens the team Intake tab with the shared queue and returns to Work', async () => {
+    mount('/tasks?view=all');
+    await ready();
+    const teamSection = await screen.findByRole('region', { name: 'My teams' });
+    const teamButton = within(teamSection)
+      .getAllByRole('button')
+      .find((button) => button.textContent !== 'Browse all teams')!;
+    fireEvent.click(teamButton);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Intake' }));
+    expect(await screen.findByRole('heading', { name: /Team inbox/ })).toBeTruthy();
+    expect(document.querySelectorAll('section[aria-label$="team inbox"]').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Work' }));
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+  }, 20000);
+
+  it('opens a work item full screen on a phone and returns with browser back', async () => {
+    window.matchMedia = ((query: string) =>
+      ({
+        matches: query === PHONE_QUERY,
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+    mount('/tasks?view=all');
+    await ready();
+    const task = SEED_TASKS.find((row) => row.id === visibleTaskId)!;
+    const row = await screen.findByRole('button', { name: task.title });
+    expect(row.closest('ul[aria-label="Work items"]')).toBeTruthy();
+    expect(document.querySelector('table[aria-label="Work items"]')).toBeNull();
+    fireEvent.click(row);
+    const page = await waitFor(() => {
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label$="details"]');
+      expect(dialog).toBeTruthy();
+      return dialog!;
+    });
+    expect(within(page).getByLabelText('Title')).toBeTruthy();
+    expect(within(page).getAllByText('Product context').length).toBeGreaterThan(0);
+    fireEvent.click(within(page).getByRole('button', { name: 'Back to Work' }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
+    expect(document.querySelector('[role="dialog"][aria-label$="details"]')).toBeNull();
+  }, 25000);
+});
+
+describe('Work slots and disabled boundary', () => {
+  it('lets the lead mount a dedicated Teams UI through the exported teams.page slot', async () => {
+    const renderTeamPage = ({ page, onClose }: WorkTeamPageProps) => (
+      <div className="flex h-full flex-1 flex-col items-center justify-center gap-2 bg-background">
+        <h1>Dedicated Teams UI · {page.kind}</h1>
+        <button type="button" onClick={onClose}>
+          Leave team page
+        </button>
+      </div>
+    );
+    window.history.replaceState(null, '', '/tasks?view=all');
+    render(
+      <Providers>
+        <Probe />
+        <TasksSidebarSection />
+        <WorkShell renderTeamPage={renderTeamPage} />
+      </Providers>,
+    );
+    await ready();
+    const teamSection = await screen.findByRole('region', { name: 'My teams' });
+    const teamButton = within(teamSection)
+      .getAllByRole('button')
+      .find((button) => button.textContent !== 'Browse all teams')!;
+    fireEvent.click(teamButton);
+    expect(await screen.findByRole('heading', { name: 'Dedicated Teams UI · team' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave team page' }));
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+  }, 20000);
+
+  it('mounts inside the real shell with the Work sidebar, focus picker and personal Today', async () => {
+    window.history.replaceState(null, '', '/tasks');
+    render(
+      <Providers>
+        <Probe />
+        <AchillesShell />
+      </Providers>,
+    );
+    await waitFor(() => expect(app.tasks.length).toBeGreaterThan(0), { timeout: 4000 });
+    expect(await screen.findByRole('heading', { name: 'Today' }, { timeout: 8000 })).toBeTruthy();
+    expect(within(screen.getByRole('navigation', { name: 'Work' })).getByRole('button', { name: /^All Work/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'All products & projects' })).toBeTruthy();
+    expect(screen.getByText('Work', { selector: 'span[aria-current="page"]' })).toBeTruthy();
+  }, 20000);
+
+  it('shows a disabled Work boundary when the server denies Work', () => {
+    window.history.replaceState(null, '', '/tasks');
+    render(
+      <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={[]} migrated={['tasks']}>
+        <TasksModule />
+      </AccessProvider>,
+    );
+    expect(screen.getByRole('heading', { name: 'Work' })).toBeTruthy();
+    expect(screen.getByText(/Nothing was loaded from the server/)).toBeTruthy();
+    expect(screen.queryByText(/\d+ items?/)).toBeNull();
+  });
+});
+
+describe('Work permissions and focus filtering', () => {
+  it('never exposes private project items or counts to a guest', async () => {
+    const guest = SEED_USERS.find((user) => user.orgRole === 'guest')!;
+    const guestSource = {
+      id: `work-as-${guest.id}`,
+      mode: 'api' as const,
+      loadInitialSnapshot: () => ({
+        ...seedWorkspaceDataSource.loadInitialSnapshot(),
+        defaultUserId: guest.id,
+      }),
+    };
+    window.history.replaceState(null, '', '/tasks?view=all');
+    render(
+      <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
+        <AchillesProvider dataSource={guestSource}>
+          <TooltipProvider>
+            <Probe />
+            <TasksSidebarSection />
+            <WorkShell />
+          </TooltipProvider>
+        </AchillesProvider>
+      </AccessProvider>,
+    );
+    await waitFor(() => expect(app.currentUser.id).toBe(guest.id));
+    expect(await screen.findByRole('heading', { name: 'All Work' })).toBeTruthy();
+    const expected = visibleWorkItems(guest, app.tasks, app.projects, app.teams).length;
+    await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${expected} items`));
+  }, 20000);
+});

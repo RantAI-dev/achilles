@@ -207,11 +207,11 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     mountShell({ path: '/docs/architecture', config: API_ONLY, features: ['tasks'] });
     expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
     expect(screen.queryByText('Requirements & Architecture')).toBeNull();
-    expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Work', level: 2 })).toBeTruthy();
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   // The docs viewer has no module menu, so the rail shows the logo. With Home hidden, the logo
-  // leaves the docs and opens the first visible module (Tasks), not the module the docs were opened from.
+  // leaves the docs and opens the first visible module (Work), not the module the docs were opened from.
   it('the logo opens the first visible module when Home is hidden', async () => {
     function OpenDocsFromContacts() {
       const { setActiveModule, openDocsSection } = useAchilles();
@@ -227,10 +227,10 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     // The rail lives in the shell, which re-renders while the lazy module loads, so wait for it.
     const rail = await screen.findByRole('navigation', { name: 'Primary navigation' }, { timeout: 8000 });
     await waitFor(
-      () => expect(within(rail).getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBe('page'),
+      () => expect(within(rail).getByRole('button', { name: 'Work' }).getAttribute('aria-current')).toBe('page'),
       { timeout: 8000 }
     );
-  }, 30000); // Lazy-loads the Tasks module and the docs viewer; both can take 15 s or more at load 30 to 40.
+  }, 30000); // Lazy-loads the Work module and the docs viewer; both can take 15 s or more at load 30 to 40.
 
   it('turns the mark into the module-menu toggle inside a module', async () => {
     mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts'] });
@@ -260,7 +260,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(await screen.findByRole('heading', { name: /AI Governance/ }, { timeout: 8000 })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Policy & Onboarding Helper' }));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole('heading', { name: 'Tasks' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Work' })).toBeNull();
     expect(screen.getByRole('heading', { name: /AI Governance/ })).toBeTruthy();
   }, 15000); // Same Admin mount as the test above.
 

@@ -1,0 +1,258 @@
+import { describe, expect, it } from 'bun:test';
+import React, { useState } from 'react';
+import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+import type { WorkDestination, WorkSurface } from '../../workSurface';
+import { useWorkTeams } from '../../workTeams/useWorkTeams';
+import { AllWork, WorkInspector } from '../index';
+
+type App = ReturnType<typeof useAchilles>;
+
+function WorkHarness({ openCalls, inspector = true }: { openCalls: WorkDestination[]; inspector?: boolean }) {
+  const app = useAchilles();
+  const teams = useWorkTeams();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const surface: WorkSurface = {
+    teams,
+    items: app.tasks,
+    projects: app.projects,
+    open: (destination) => {
+      openCalls.push(destination);
+      if (destination.kind === 'item') setSelectedId(destination.id);
+    },
+    inContext: (task, key) => {
+      if (key.startsWith('project:')) return task.projectId === key.slice(8);
+      if (key.startsWith('product:')) {
+        return !!task.projectId && teams.productProjects(key).includes(task.projectId);
+      }
+      return false;
+    },
+  };
+  const selected = selectedId ? app.tasks.find((task) => task.id === selectedId) : undefined;
+  return (
+    <div>
+      <AllWork {...surface} />
+      {inspector && selected && (
+        <WorkInspector {...surface} item={selected} onClose={() => setSelectedId(null)}>
+          <button type="button">Open linked doc</button>
+        </WorkInspector>
+      )}
+    </div>
+  );
+}
+
+function mount(inspector = true) {
+  const openCalls: WorkDestination[] = [];
+  let app!: App;
+  function Probe() {
+    app = useAchilles();
+    return null;
+  }
+  render(
+    <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <Probe />
+        <WorkHarness openCalls={openCalls} inspector={inspector} />
+      </AchillesProvider>
+    </AccessProvider>,
+  );
+  return { openCalls, app: () => app };
+}
+
+const ready = async (app: () => App) => {
+  await waitFor(() => expect(app().tasks.length).toBeGreaterThan(0), { timeout: 4000 });
+};
+
+const dataTransfer = () => {
+  const store = new Map<string, string>();
+  return {
+    setData: (type: string, value: string) => void store.set(type, value),
+    getData: (type: string) => store.get(type) ?? '',
+    get types() {
+      return [...store.keys()];
+    },
+    dropEffect: 'none',
+    effectAllowed: 'all',
+  };
+};
+
+const drag = (card: HTMLElement, column: HTMLElement) => {
+  const dt = dataTransfer();
+  for (const [el, type] of [
+    [card, 'dragStart'],
+    [column, 'dragOver'],
+    [column, 'drop'],
+  ] as const) {
+    const event = createEvent[type](el);
+    Object.defineProperty(event, 'dataTransfer', { value: dt });
+    fireEvent(el, event);
+  }
+};
+
+describe('All Work registry', () => {
+  it('lists every visible item once with search and archive controls', async () => {
+    const { app } = mount(false);
+    await ready(app);
+    const unique = new Set(app().tasks.map((task) => task.id)).size;
+    expect(screen.getByText(`${unique} items`)).toBeTruthy();
+    const search = screen.getByLabelText('Search work list');
+    const target = app().tasks[0]!;
+    fireEvent.change(search, { target: { value: target.title } });
+    expect(screen.getByText(target.key ?? target.title)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.getByText(`${unique} items`)).toBeTruthy();
+
+    const archivedProject = app().projects.find((project) => project.status !== 'archived')!;
+    act(() => app().updateProject(archivedProject.id, { status: 'archived' }));
+    const archivedKeys = app().tasks.filter((task) => task.projectId === archivedProject.id).map((task) => task.key);
+    expect(archivedKeys.length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryAllByText(archivedKeys[0]!).length).toBe(0));
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Archived projects'), { target: { value: 'only' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }));
+    await waitFor(() => expect(screen.getAllByText(archivedKeys[0]!).length).toBeGreaterThan(0));
+  }, 20000);
+
+  it('creates work from the dialog including bug fields and No project', async () => {
+    const { app, openCalls } = mount();
+    await ready(app);
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    let dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Check bug form' } });
+    fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'Bug' } });
+    fireEvent.change(within(dialog).getByLabelText('Project'), { target: { value: '__none__' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    expect(within(dialog).getByRole('alert').textContent).toContain('environment');
+    const team = app().teams[0]!;
+    fireEvent.change(within(dialog).getByLabelText('Environment'), { target: { value: 'Web · staging' } });
+    fireEvent.change(within(dialog).getByLabelText('Severity'), { target: { value: 'Major' } });
+    fireEvent.change(within(dialog).getByLabelText('Team'), { target: { value: team.id } });
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-12-01' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(app().tasks.some((task) => task.title === 'Check bug form')).toBe(true));
+    const created = app().tasks.find((task) => task.title === 'Check bug form')!;
+    expect(created.issueType).toBe('bug');
+    expect(created.projectId).toBeUndefined();
+    expect(created.environment).toBe('Web · staging');
+    expect(created.customFields?.severity).toBe('Major');
+    await waitFor(() => expect(app().tasks.find((task) => task.id === created.id)?.teamId).toBe(team.id));
+    expect(created.key?.startsWith('WRK-')).toBe(true);
+    expect(openCalls.some((call) => call.kind === 'item' && call.id === created.id)).toBe(true);
+    const aside = await screen.findByRole('complementary');
+    expect(within(aside).getByRole('button', { name: 'Open linked doc' })).toBeTruthy();
+  }, 20000);
+
+  it('creates a custom type and applies its field, then bulk updates priority', async () => {
+    const { app } = mount();
+    await ready(app);
+    fireEvent.click(screen.getByRole('button', { name: 'New work type' }));
+    let dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Type name'), { target: { value: 'Partnership' } });
+    fireEvent.change(within(dialog).getByLabelText('Required field'), { target: { value: 'Seats' } });
+    fireEvent.change(within(dialog).getByLabelText('Field type'), { target: { value: 'number' } });
+    fireEvent.change(within(dialog).getByLabelText('In review'), { target: { value: 'Negotiating' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add work type' }));
+    await waitFor(() => expect(document.querySelectorAll('[role="dialog"]').length).toBe(0));
+
+    fireEvent.click(screen.getByRole('button', { name: 'New work' }));
+    dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Partner deal' } });
+    fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'Partnership' } });
+    fireEvent.change(within(dialog).getByLabelText('Seats'), { target: { value: '24' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(app().tasks.some((task) => task.title === 'Partner deal')).toBe(true));
+    const created = app().tasks.find((task) => task.title === 'Partner deal')!;
+    expect(created.workType).toBe('Partnership');
+    expect(created.customFields?.Seats).toBe('24');
+    expect(created.issueType).toBe('task');
+
+    const inspector = await screen.findByRole('complementary', { name: /Partner deal|WRK-/ });
+    expect(inspector).toBeTruthy();
+    const seatField = screen.getByLabelText('Seats');
+    fireEvent.change(seatField, { target: { value: '30' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === created.id)?.customFields?.Seats).toBe('30'));
+    const workflow = screen.getByRole('button', { name: 'Set status to Negotiating' });
+    expect(workflow).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: `Select ${created.key}` }));
+    fireEvent.click(screen.getByRole('button', { name: 'Bulk edit' }));
+    dialog = screen.getByRole('dialog', { name: /Bulk edit/ });
+    fireEvent.change(within(dialog).getByLabelText('Priority'), { target: { value: 'urgent' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply changes' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === created.id)?.priority).toBe('urgent'));
+    expect((screen.getByLabelText('Priority') as HTMLSelectElement).value).toBe('urgent');
+  }, 20000);
+
+  it('groups by team, saves a board view and restores it while timeline stays consistent', async () => {
+    const { app } = mount(false);
+    await ready(app);
+    act(() => {
+      app().addTask({ title: 'No project alpha', projectId: undefined, assigneeId: app().currentUser.id });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.title === 'No project alpha')).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }));
+    let dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Project'), { target: { value: '__none__' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }));
+    fireEvent.change(screen.getByLabelText('Search work list'), { target: { value: 'No project alpha' } });
+    await waitFor(() => expect(screen.getByText('1 item')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
+    dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Group by'), { target: { value: 'Team' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply display' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+    expect(screen.getByRole('region', { name: 'No team' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save view' }));
+    dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('View name'), { target: { value: 'No project board' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'No project board' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    expect(screen.getByRole('table', { name: 'Timeline table' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
+    expect(screen.queryByText('1 item')).toBeNull();
+    const savedSelect = screen.getByLabelText('Saved views') as HTMLSelectElement;
+    const savedId = [...savedSelect.options].find((option) => option.text === 'No project board')!.value;
+    fireEvent.change(savedSelect, { target: { value: savedId } });
+    await waitFor(() => expect(screen.getByText('1 item')).toBeTruthy());
+    expect(screen.getByRole('region', { name: 'No team' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove saved view' }));
+    expect([...(screen.getByLabelText('Saved views') as HTMLSelectElement).options].every((option) => option.text !== 'No project board')).toBe(true);
+  }, 20000);
+
+  it('refuses blocked board moves and applies ready moves with no hidden state', async () => {
+    const { app } = mount(false);
+    await ready(app);
+    const project = app().projects.find((row) => row.status !== 'archived')!;
+    let readyId = '';
+    let blockedId = '';
+    let prerequisiteId = '';
+    act(() => {
+      readyId = app().addTask({ title: 'Ready to finish', projectId: project.id, dueDate: '', startDate: '' });
+      blockedId = app().addTask({ title: 'Blocked by prereq', projectId: project.id, dueDate: '', startDate: '' });
+      prerequisiteId = app().addTask({ title: 'Prerequisite work', projectId: project.id, dueDate: '', startDate: '' });
+    });
+    const prereq = app().tasks.find((task) => task.id === prerequisiteId)!;
+    act(() => {
+      app().updateTask(blockedId, { blockedByKey: prereq.key });
+    });
+    expect(app().tasks.find((task) => task.id === blockedId)?.blockedByKey).toBe(prereq.key);
+    fireEvent.click(screen.getByRole('button', { name: 'Board' }));
+    const todo = screen.getByRole('region', { name: 'To do' });
+    const blockedCard = within(todo).getByRole('button', { name: /Blocked by prereq/ });
+    const readyCard = within(todo).getByRole('button', { name: /Ready to finish/ });
+    const inProgress = screen.getByRole('region', { name: 'In progress' });
+    drag(blockedCard, inProgress);
+    expect(screen.getByRole('alert').textContent).toMatch(/Resolve the prerequisite|prerequisite/i);
+    expect(app().tasks.find((task) => task.id === blockedId)?.status).toBe('todo');
+    expect(within(screen.getByRole('region', { name: 'To do' })).getByRole('button', { name: /Blocked by prereq/ })).toBeTruthy();
+    const done = screen.getByRole('region', { name: 'Done' });
+    drag(readyCard, done);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === readyId)?.status).toBe('done'));
+    await waitFor(() => expect(within(screen.getByRole('region', { name: 'Done' })).getByRole('button', { name: /Ready to finish/ })).toBeTruthy());
+  }, 20000);
+});

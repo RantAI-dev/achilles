@@ -9,6 +9,7 @@ import { cn } from '../../lib/cn';
 import { useIsPhone } from '../../lib/phone';
 import { formatWorkingHours, localTimeIn, workingState } from '../../lib/workingHours';
 import { useAchilles } from '../../store/AchillesContext';
+import { ProfileRolesSection } from '../tasks/workTeams/ui/ProfileRolesSection';
 import type { ContactPerson } from './contactPeople';
 import { StatusText } from './PeopleList';
 import { useContactsStore } from './contactsStore';
@@ -49,7 +50,7 @@ const TeamLink: React.FC<{ id: string; name: string; lead: boolean }> = ({ id, n
       type="button"
       onClick={() => {
         // On a phone the profile covers the list, so the team's list is shown by leaving the profile.
-        useContactsStore.setState({ selectedTeamId: id, chartOpen: false, ...(isPhone ? { profileId: null } : {}) });
+        useContactsStore.setState({ selectedTeamId: id, teamsDirectory: false, chartOpen: false, ...(isPhone ? { profileId: null } : {}) });
         setContactsTab('teams');
       }}
       className="-mx-2 flex h-9 w-[calc(100%+1rem)] items-center gap-2.5 rounded-lg px-2 text-left text-sm text-foreground transition-colors duration-150 hover:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -263,6 +264,8 @@ export const ContactProfilePanel: React.FC<ContactProfilePanelProps> = ({ person
             ))}
           </Section>
         )}
+
+        <ProfileRolesSection userId={person.id} />
       </div>
     </aside>
   );

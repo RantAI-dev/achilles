@@ -1,5 +1,9 @@
+import { MessageSquarePlus } from 'lucide-react';
+import { cn } from '../../lib/cn';
+import { AddExternalContact } from './AddExternalContact';
+import { ServerContexts } from '../tasks/serverWork/contexts';
+import { useServerNavigation } from '../tasks/serverWork/navigation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { MessageSquarePlus, Network } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
 import { useExternalContacts } from '../../api/queries/useContacts';
@@ -7,16 +11,13 @@ import { useDepartments } from '../../api/queries/useDepartments';
 import { chatNav } from '../chat/state/chatNav';
 import { useAchilles } from '../../store/AchillesContext';
 import { ManageTeamDialog } from '../../components/overlays/ManageTeamDialog';
+import { ContactsHeaderActions, contactsSearchLabel } from './ContactsHeaderActions';
 import { PageHeader } from '../../components/layout/PageHeader';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
-import { Button } from '../../components/ui/button';
 import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
 import { SearchInput } from '../../components/ui/SearchInput';
-import { Tooltip } from '../../components/ui/tooltip';
-import { cn } from '../../lib/cn';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { canViewAgent } from '../../lib/permissions';
-import { AddExternalContact } from './AddExternalContact';
 import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
 import { setContactsPageOpen } from './contactsPageState';
 import { ContactsFab } from './ContactsFab';
@@ -31,7 +32,8 @@ import { useContactsStore } from './contactsStore';
 import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsTab';
 import { OrgChartView } from './OrgChartView';
 import { ListEmpty, PeopleList } from './PeopleList';
-import { TeamMenu } from './TeamMenu';
+import { useWorkTeams } from '../tasks/workTeams/useWorkTeams';
+import { PeopleTeamsDirectory, teamMatchesQuery } from '../tasks/workTeams/ui/PeopleTeamsDirectory';
 
 /** Tailwind's `max-lg`: the width below which the profile panel overlays the list instead of sitting beside it. */
 const PROFILE_OVERLAY_QUERY = '(width < 64rem)';
@@ -42,13 +44,24 @@ const PROFILE_OVERLAY_QUERY = '(width < 64rem)';
  */
 export const ContactsModule: React.FC = () => {
   const { currentUser, contactsTab, users, teams, projects, agents, setAppMode, setActiveModule } = useAchilles();
-  const { canAccess } = useAccess();
+  const { canAccess, route } = useAccess();
   const isGuest = currentUser.orgRole === 'guest';
   const tab = effectiveContactsTab(contactsTab, isGuest, canAccess);
   const showDepartments = !isGuest && canAccess('contacts.departments');
   const showAgents = canAccess('agents');
-  const { profileId, setProfileId, chartOpen, setChartOpen } = useContactsStore();
+  const { profileId, setProfileId, chartOpen, setChartOpen, teamsDirectory: teamsDirectoryOpen } = useContactsStore();
+  const workTeams = useWorkTeams();
+  const { open } = useServerNavigation();
+  const liveTeams = !isGuest && route('tasks') === 'api';
+  const openContexts = (teamId: string) => liveTeams
+    ? open({ kind: 'team', id: teamId, tab: 'contexts' })
+    : workTeams.navigate({ kind: 'team', teamId, tab: 'contexts' });
+  const teamsDirectory = tab === 'teams' && teamsDirectoryOpen && workTeams.enabled;
   const [search, setSearch] = useState('');
+  const visibleTeams = useMemo(
+    () => (teamsDirectory ? teams.filter((t) => teamMatchesQuery(t, search)) : []),
+    [teamsDirectory, teams, search]
+  );
   const isPhone = useIsPhone();
   const searchOpen = useContactsSearchOpen();
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
@@ -126,8 +139,9 @@ export const ContactsModule: React.FC = () => {
   useEffect(() => {
     if (isPhone && searchOpen && showChart) setChartOpen(false);
   }, [isPhone, searchOpen, showChart, setChartOpen]);
-  const title =
-    tab === 'agents'
+  const title = teamsDirectory
+    ? 'Teams'
+    : tab === 'agents'
       ? 'AI agents'
       : tab === 'external'
         ? 'External'
@@ -140,8 +154,9 @@ export const ContactsModule: React.FC = () => {
               : isGuest
               ? 'Collaborators'
               : 'Everyone';
-  const count =
-    tab === 'agents'
+  const count = teamsDirectory
+    ? visibleTeams.length
+    : tab === 'agents'
       ? filteredAgents.length
       : tab === 'external'
         ? filterExternalContacts(external, search).length
@@ -156,16 +171,22 @@ export const ContactsModule: React.FC = () => {
     chatNav.openGroupDialog(preselect);
   };
 
-  const searchLabel = tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people';
+  const searchLabel = contactsSearchLabel(teamsDirectory, tab);
   const canGroupChat = peopleTab && !isGuest && canAccess('chat');
 
   const fab = !isPhone || phoneSearching || phoneProfile ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
 
-  const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
+  const team = tab === 'teams' && !teamsDirectory && scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
 
+  if (tab === 'teams' && teamsDirectoryOpen && liveTeams) {
+    return <ServerContexts view="directory" open={open} />;
+  }
+
   let body: React.ReactNode;
-  if (tab === 'external') {
+  if (teamsDirectory) {
+    body = <PeopleTeamsDirectory search={search} />;
+  } else if (tab === 'external') {
     body = <ExternalContactsTab search={search} />;
   } else if (tab === 'agents') {
     body = <ContactsAgentsTab agents={filteredAgents} search={search} isGuest={isGuest} />;
@@ -236,54 +257,49 @@ export const ContactsModule: React.FC = () => {
             </div>
           ) : (
             <ContactsPhoneHeader title={title} count={count}>
-              {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
-                <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
-                  <button
-                    type="button"
-                    aria-label="Org chart"
-                    aria-pressed={chartOpen}
-                    onClick={() => setChartOpen(!chartOpen)}
-                    className={cn(
-                      'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                      chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
-                    )}
-                  >
-                    <Network className="h-4 w-4" />
-                  </button>
-                </Tooltip>
-              )}
-              {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
+              <ContactsHeaderActions
+                isPhone
+                tab={tab}
+                chartOpen={chartOpen}
+                showDepartments={showDepartments}
+                departmentsCount={departments.length}
+                setChartOpen={setChartOpen}
+                team={team}
+                onManageTeam={setManagingTeamId}
+                workTeamsEnabled={liveTeams || workTeams.enabled}
+                onOpenTeamContexts={openContexts}
+                peopleTab={peopleTab}
+                isGuest={isGuest}
+                canChat={canAccess('chat')}
+                startGroupChat={startGroupChat}
+              />
             </ContactsPhoneHeader>
           )
         ) : (
           <PageHeader title={title} count={count} className="border-b border-border">
             {!showChart && (
-              <ExpandingSearch value={search} onChange={setSearch} label={searchLabel} />
+              <ExpandingSearch
+                value={search}
+                onChange={setSearch}
+                label={contactsSearchLabel(teamsDirectory, tab)}
+              />
             )}
-            {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
-              <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
-                <button
-                  type="button"
-                  aria-label="Org chart"
-                  aria-pressed={chartOpen}
-                  onClick={() => setChartOpen(!chartOpen)}
-                  className={cn(
-                    'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                    chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
-                  )}
-                >
-                  <Network className="h-4 w-4" />
-                </button>
-              </Tooltip>
-            )}
-            {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
-            {canGroupChat && (
-              <Button variant="default" size="md" onClick={startGroupChat}>
-                <MessageSquarePlus className="h-4 w-4" />
-                New group chat
-              </Button>
-            )}
-            {tab === 'external' && <AddExternalContact />}
+            <ContactsHeaderActions
+              isPhone={false}
+              tab={tab}
+              chartOpen={chartOpen}
+              showDepartments={showDepartments}
+              departmentsCount={departments.length}
+              setChartOpen={setChartOpen}
+              team={team}
+              onManageTeam={setManagingTeamId}
+              workTeamsEnabled={liveTeams || workTeams.enabled}
+              onOpenTeamContexts={openContexts}
+              peopleTab={peopleTab}
+              isGuest={isGuest}
+              canChat={canAccess('chat')}
+              startGroupChat={startGroupChat}
+            />
           </PageHeader>
         )}
         {isGuest && tab === 'org' && (

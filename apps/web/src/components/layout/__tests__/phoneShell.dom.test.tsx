@@ -117,7 +117,7 @@ describe('phone shell', () => {
     mountShell('/home');
     await userEvent.click(screen.getByLabelText('More apps'));
     const sheet = await screen.findByRole('dialog');
-    expect(within(sheet).getByRole('button', { name: /^Tasks/ })).toBeTruthy();
+    expect(within(sheet).getByRole('button', { name: /^Work\b/ })).toBeTruthy();
     for (const name of ['Home', 'Calendar', 'Chat', 'Mail']) {
       expect(within(sheet).queryByRole('button', { name: new RegExp(`^${name}`) })).toBeNull();
     }
@@ -133,7 +133,7 @@ describe('phone shell', () => {
     expect(screen.queryByRole('button', { name: 'Open menu, a hidden app has unread messages' }) !== null).toBe(true);
     await userEvent.click(screen.getByLabelText(/^More apps/));
     const sheet = within(await screen.findByRole('dialog'));
-    expect(sheet.queryByRole('button', { name: /^Tasks/ }) !== null).toBe(true);
+    expect(sheet.queryByRole('button', { name: /^Work\b/ }) !== null).toBe(true);
     expect(sheet.queryByRole('button', { name: /^Mail/ }) !== null).toBe(false);
   });
 
@@ -192,7 +192,7 @@ describe('phone shell', () => {
     expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('opens the team filter inside the Tasks drawer, where it can be tapped', async () => {
+  it('opens the team filter inside the Work drawer, where it can be tapped', async () => {
     setPhone(true);
     mountShell('/tasks');
     fireEvent.click(screen.getByRole('button', { name: /^Open menu/ }));

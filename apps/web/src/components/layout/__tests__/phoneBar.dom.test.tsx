@@ -91,7 +91,7 @@ describe('the Bottom bar page', () => {
     const bar = () =>
       [...document.querySelectorAll('nav[aria-label="Primary navigation"] button')].map((b) => b.getAttribute('aria-label'));
     expect(bar()).toEqual(['Home', expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/), 'More apps']);
-    for (const name of ['Calendar', 'Tasks']) {
+    for (const name of ['Calendar', 'Work']) {
       fireEvent.click(within(page).getByRole('switch', { name: `Show ${name} on the bar` }));
     }
     expect(bar()).toEqual(['Home', expect.stringMatching(/^Chat/), expect.stringMatching(/^Mail/)]);
@@ -152,7 +152,7 @@ describe('the Bottom bar page', () => {
     try {
       mountShell('/tasks');
       const page = await openPage();
-      fireEvent.click(page.getAllByRole('button', { name: /^Tasks/ }).at(-1)!);
+      fireEvent.click(page.getAllByRole('button', { name: /^Work\b/ }).at(-1)!);
       await waitFor(() => expect(go.mock.calls).toEqual([[-2]]));
     } finally {
       go.mockRestore();

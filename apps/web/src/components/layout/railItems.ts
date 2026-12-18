@@ -29,8 +29,8 @@ export const RAIL_ITEMS: Record<ModuleId, RailItem> = {
   calendar: { id: 'calendar', label: 'Calendar', Icon: Calendar },
   meetings: { id: 'meetings', label: 'Meetings', Icon: Video },
   workspace: { id: 'workspace', label: 'Workspace', Icon: Folder },
-  tasks: { id: 'tasks', label: 'Tasks', Icon: CheckSquare },
-  approvals: { id: 'approvals', label: 'Approvals', Icon: CheckCircle2 },
+  tasks: { id: 'tasks', label: 'Work', Icon: CheckSquare },
+  approvals: { id: 'approvals', label: 'Requests', Icon: CheckCircle2 },
   contacts: { id: 'contacts', label: 'Contacts', Icon: Users },
   admin: { id: 'admin', label: 'Admin', Icon: Shield },
 };

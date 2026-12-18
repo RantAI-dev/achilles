@@ -13,7 +13,7 @@ import { AchillesShell } from '../AchillesShell';
 
 const API_ONLY: Pick<ApiConfig, 'mode' | 'hybrid'> = { mode: 'api', hybrid: false };
 const DEMO: Pick<ApiConfig, 'mode' | 'hybrid'> = { mode: 'demo', hybrid: false };
-const MODULE_LABELS = ['Home', 'Agents', 'Chat', 'Mail', 'Calendar', 'Meetings', 'Workspace', 'Tasks', 'Approvals', 'Contacts', 'Admin'];
+const MODULE_LABELS = ['Home', 'Agents', 'Chat', 'Mail', 'Calendar', 'Meetings', 'Workspace', 'Work', 'Requests', 'Contacts', 'Admin'];
 const MEMBER = usersFixture.find((u) => u.orgRole === 'member')!;
 const OTHER_PERSONA = usersFixture[1].name;
 
@@ -116,7 +116,7 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
 
   it('shows an owner only Tasks and Admin, and Admin opens on Teams with no other tab', async () => {
     mount({ path: '/admin', config: API_ONLY, features: FEATURES });
-    expect(railModules()).toEqual(['Tasks', 'Admin']);
+    expect(railModules()).toEqual(['Work', 'Admin']);
     // AdminModule is lazy; a loaded full suite can take over a second to resolve it.
     expect(await screen.findByRole('heading', { name: 'Teams & Spaces' }, { timeout: 4000 })).toBeTruthy();
     for (const hidden of ['Security & DLP', 'SSO & Directory Sync', 'AI Governance', 'Audit Logs']) {
@@ -132,7 +132,7 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
 
   it('shows a member who is not an org admin only Tasks', () => {
     mount({ path: '/admin', config: API_ONLY, features: FEATURES, dataSource: asUser(MEMBER.id) });
-    expect(railModules()).toEqual(['Tasks']);
+    expect(railModules()).toEqual(['Work']);
     expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
   });
 });

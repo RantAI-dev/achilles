@@ -17,6 +17,9 @@ import type {
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/cn';
+import { WorkCommandList } from '../../modules/tasks/workCommands/WorkCommandList';
+import { ServerWorkCommandList } from '../../modules/tasks/serverWork/copilot/ServerWorkCommandList';
+import type { CopilotWorkCommands } from '../../modules/tasks/workCommands/useCopilotWorkCommands';
 
 interface CopilotMessageListProps {
   messages: CopilotMessage[];
@@ -26,6 +29,7 @@ interface CopilotMessageListProps {
   variant?: 'inline' | 'drawer';
   scrollEndRef?: React.RefObject<HTMLDivElement | null>;
   agents?: AgentDefinition[];
+  workCommands?: CopilotWorkCommands;
 }
 
 const CitationGroup: React.FC<{
@@ -83,6 +87,7 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
   variant = 'inline',
   scrollEndRef,
   agents,
+  workCommands,
 }) => {
   const isInline = variant === 'inline';
 
@@ -232,6 +237,15 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
           </div>
         );
       })}
+      {workCommands?.kind === 'api' ? (
+        <ServerWorkCommandList controller={workCommands} variant={variant} />
+      ) : (
+        <WorkCommandList
+          surface={variant === 'inline' ? 'inline' : 'drawer'}
+          variant={variant}
+          onNavigate={onNavigate}
+        />
+      )}
       {scrollEndRef && <div ref={scrollEndRef} />}
     </div>
   );

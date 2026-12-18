@@ -45,7 +45,8 @@ const Heading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
  */
 export const ContactsSidebarSection: React.FC = () => {
   const { currentUser, agents, teams, projects, users, contactsTab, setContactsTab } = useAchilles();
-  const { canAccess } = useAccess();
+  const { canAccess, route } = useAccess();
+  const hasWorkDirectory = currentUser.orgRole !== 'guest' && route('tasks') === 'api';
   const isGuest = currentUser.orgRole === 'guest';
   // Guests are refused departments (403), so they never ask. The directory is gated the same way.
   const showDepartments = !isGuest && canAccess('contacts.departments');
@@ -69,6 +70,7 @@ export const ContactsSidebarSection: React.FC = () => {
     : directory.length;
   const incoming = external.filter((c) => c.direction === 'incoming' && c.status === 'pending').length;
   const activeTeamId = store.selectedTeamId ?? teams[0]?.id ?? null;
+  const teamsDirectory = tab === 'teams' && store.teamsDirectory;
   const activeGroupId = store.selectedGroupId ?? groups[0]?.id ?? null;
 
   const go = (next: typeof contactsTab, patch: Partial<Parameters<typeof useContactsStore.setState>[0]> = {}) => () => {
@@ -151,18 +153,25 @@ export const ContactsSidebarSection: React.FC = () => {
           </div>
         )}
 
-        {isContactsTabVisible('teams', isGuest, canAccess) && teams.length > 0 && (
+        {isContactsTabVisible('teams', isGuest, canAccess) && (teams.length > 0 || hasWorkDirectory) && (
           <div className="mb-5">
             <Heading>Teams</Heading>
             <div className="space-y-0.5">
+              {hasWorkDirectory && (
+                <button type="button" aria-current={teamsDirectory ? 'page' : undefined}
+                  className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-hover aria-[current=page]:bg-muted"
+                  onClick={go('teams', { selectedTeamId: null, teamsDirectory: true })}>
+                  Browse all teams
+                </button>
+              )}
               {teams.map((team) => {
-                const active = tab === 'teams' && activeTeamId === team.id;
+                const active = tab === 'teams' && !teamsDirectory && activeTeamId === team.id;
                 return (
                   <button
                     key={team.id}
                     type="button"
                     aria-current={active ? 'page' : undefined}
-                    onClick={go('teams', { selectedTeamId: team.id })}
+                    onClick={go('teams', { selectedTeamId: team.id, teamsDirectory: false })}
                     className={itemClass(active)}
                   >
                     <span className="truncate">{team.name}</span>
