@@ -75,7 +75,7 @@ describe('opening a share link: the review fixes', () => {
     expect(screen.queryAllByText(/Link space/)).toHaveLength(0);
   });
 
-  it('2: a trashed file takes nothing from the link, and Share and Move stay the normal read’s', async () => {
+  it('2: a trashed file opened through a link shows its trashed state, taking nothing from the link', async () => {
     const { assetId, token } = await createLinkedDoc('editor');
     await grantJordan(assetId, 'viewer');
     const rewrite: DemoRewrite = (req, body) => {
@@ -88,10 +88,12 @@ describe('opening a share link: the review fixes', () => {
       };
     };
     mountShareLink(JORDAN_ID, token, [], rewrite);
-    expect((await findDocHeadings()).length).toBeGreaterThan(0);
-    await findDisabledEditor();
+    // A trashed file never opens its editor; the rights rule itself is pinned in editorAsset.test.ts.
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.getByText('Only the owner or a Space manager can restore this file.')).toBeTruthy();
+    expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: 'Share' })).toHaveLength(0);
-    expect(screen.getByRole('button', { name: 'Move to Space' })).toBeTruthy();
   });
 
   it('3: an open answering after a persona switch does nothing for the next person', async () => {
