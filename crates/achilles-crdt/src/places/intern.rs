@@ -1,10 +1,11 @@
-//! Counted name interning for places, kept in this private module so no code
-//! outside it can compare interned names without the counter. The stored
-//! name field is private: callers get or give an `Arc<str>`, never compare
-//! the names inside a table.
+//! Counted name interning for places. Every name comparison inside an intern
+//! table runs in `find_entry`, which counts it, and the tables' names are
+//! private to this module, so no code outside it can look a name up by
+//! scanning a table. A returned `Arc<str>` can still be compared elsewhere
+//! (`NominalPlace::eq` compares two claims), outside the counter by design.
 
 use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hash};
+use std::hash::BuildHasher;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -40,28 +41,13 @@ struct InternKey {
     name: Arc<str>,
 }
 
-impl PartialEq for InternKey {
-    fn eq(&self, other: &Self) -> bool {
-        count_intern_comparison();
-        super::arc_eq(&self.name, &other.name)
-    }
-}
-
-impl Eq for InternKey {}
-
-impl Hash for InternKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.name.hash(state);
-    }
-}
-
 /// One table of interned names: an index list plus a hash index into it.
 /// Lookups hash the probe name and compare names only where the full hash
 /// already matches, counting each such comparison, so a hit costs at least
 /// one counted comparison and a miss costs none in the usual case. A scan
-/// over the list in place of the hash index would count every element it
-/// reads (see `InternKey::eq`) or, bypassing that equality, read zero on
-/// the hit passes the cost tests assert on.
+/// in place of the hash index either compares through `find_entry` and
+/// counts every element it reads, or bypasses it and counts nothing on the
+/// repeated-name passes the cost tests assert on: both fail them.
 #[derive(Debug, Clone)]
 pub(super) struct InternTable {
     list: Vec<InternKey>,
@@ -217,5 +203,33 @@ impl InternTable {
             }
         }
         self.buckets = buckets;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{InternKey, InternTable};
+    use std::sync::Arc;
+
+    #[test]
+    fn two_names_with_one_full_hash_intern_as_two() {
+        // `RandomState` cannot be made to collide, so the shared-hash path is driven directly.
+        let mut table = InternTable::new();
+        let a = table.insert(
+            7,
+            InternKey {
+                name: Arc::from("a"),
+            },
+        );
+        let b = table.insert(
+            7,
+            InternKey {
+                name: Arc::from("b"),
+            },
+        );
+        assert_ne!(a, b);
+        assert_eq!(table.find_entry(7, |name| name.as_ref() == "a"), Some(a));
+        assert_eq!(table.find_entry(7, |name| name.as_ref() == "b"), Some(b));
+        assert_eq!(table.find_entry(7, |name| name.as_ref() == "c"), None);
     }
 }
