@@ -1,17 +1,19 @@
 import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { formatMutationError } from '../../../api/errors';
-import type { AssetResponse } from '../../../api/clients/workspace';
+import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import { useRestoreAsset } from '../../../api/queries/useWorkspaceTrash';
 import { Button } from '../../../components/ui/button';
 import { useAchilles } from '../../../store/AchillesContext';
 import { AssetKindIcon, fullDateLabel, placeLabel } from './driveCells';
+import { mayRestoreAsset } from './driveTypes';
 import { EmptyTrashDialog } from './EmptyTrashDialog';
 import { PurgeAssetDialog } from './PurgeAssetDialog';
 
 interface TrashViewProps {
   assets: AssetResponse[];
   currentUserId: string;
+  spacesById: ReadonlyMap<string, SpaceResponse>;
   onOpen: (assetId: string) => void;
   hasMore: boolean;
   isFetchingNextPage: boolean;
@@ -31,6 +33,7 @@ function trashedPlace(asset: AssetResponse, currentUserId: string): string {
 export const TrashView: React.FC<TrashViewProps> = ({
   assets,
   currentUserId,
+  spacesById,
   onOpen,
   hasMore,
   isFetchingNextPage,
@@ -115,26 +118,28 @@ export const TrashView: React.FC<TrashViewProps> = ({
                     {a.purgeAt ? `Deleted forever on ${fullDateLabel(a.purgeAt)}` : '—'}
                   </td>
                   <td className="py-3 pl-4 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
-                    <div className="inline-flex items-center justify-end gap-1.5">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={restore.isPending && restoringId === a.id}
-                        onClick={() => handleRestore(a)}
-                      >
-                        Restore
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="text-destructive hover:text-destructive"
-                        onClick={() => setPurging(a)}
-                      >
-                        Delete forever
-                      </Button>
-                    </div>
+                    {mayRestoreAsset(a, spacesById) && (
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={restore.isPending && restoringId === a.id}
+                          onClick={() => handleRestore(a)}
+                        >
+                          Restore
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive hover:text-destructive"
+                          onClick={() => setPurging(a)}
+                        >
+                          Delete forever
+                        </Button>
+                      </div>
+                    )}
                   </td>
                 </tr>
               ))}

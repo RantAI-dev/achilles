@@ -21,7 +21,7 @@ import { BaseView } from './views/BaseView';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
 import { AssetHeader } from './drive/AssetHeader';
 import { DriveDialogs, MoveAndLinkDialogs } from './drive/DriveDialogs';
-import { DriveEmptyState } from './drive/DriveEmptyState';
+import { DriveEmptyState, DriveLoadingRows } from './drive/DriveEmptyState';
 import { DriveFileGrid } from './drive/DriveFileGrid';
 import { DriveFileList } from './drive/DriveFileList';
 import { DriveTitleBar } from './drive/DriveTitleBar';
@@ -49,9 +49,6 @@ import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { useAssetDownload } from './drive/useAssetDownload';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
-
-/** The rows of skeleton shown while the first page loads. */
-const SKELETON_ROWS = [0, 1, 2, 3, 4];
 
 export const WorkspaceModule: React.FC = () => {
   const {
@@ -294,6 +291,7 @@ export const WorkspaceModule: React.FC = () => {
           <TrashedAssetView
             asset={openedQuery.data}
             currentUserId={currentUser.id}
+            spacesById={spacesById}
             onBack={() => setActiveAssetId(null)}
           />
         </div>
@@ -479,14 +477,7 @@ export const WorkspaceModule: React.FC = () => {
             </div>
           </div>
         ) : showLoading ? (
-          <div className="space-y-2" role="status" aria-label="Loading files">
-            {SKELETON_ROWS.map((row) => (
-              <div
-                key={row}
-                className="h-12 rounded-lg bg-muted/40 animate-pulse motion-reduce:animate-none"
-              />
-            ))}
-          </div>
+          <DriveLoadingRows />
         ) : loadError && rows.length === 0 ? (
           <div className="py-16 text-center space-y-3">
             <p className="text-sm text-muted-foreground">
@@ -516,6 +507,7 @@ export const WorkspaceModule: React.FC = () => {
               <TrashView
                 assets={rows}
                 currentUserId={currentUser.id}
+                spacesById={spacesById}
                 onOpen={setActiveAssetId}
                 hasMore={hasNextPage}
                 isFetchingNextPage={listQuery.isFetchingNextPage}

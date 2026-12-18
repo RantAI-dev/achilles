@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import { formatMutationError } from '../../../api/errors';
-import type { AssetResponse } from '../../../api/clients/workspace';
+import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import { useRestoreAsset } from '../../../api/queries/useWorkspaceTrash';
 import { Button } from '../../../components/ui/button';
 import { AssetKindIcon, fullDateLabel, placeLabel } from './driveCells';
+import { mayRestoreAsset } from './driveTypes';
 
 interface TrashedAssetViewProps {
   asset: AssetResponse;
   currentUserId: string;
+  spacesById: ReadonlyMap<string, SpaceResponse>;
   onBack: () => void;
 }
 
@@ -17,10 +19,18 @@ interface TrashedAssetViewProps {
  * when it goes forever, with Restore. A refusal keeps this screen and shows the server's message;
  * a restore refreshes the read, so the module then opens the editor itself.
  */
-export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({ asset, currentUserId, onBack }) => {
+export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
+  asset,
+  currentUserId,
+  spacesById,
+  onBack,
+}) => {
   const restore = useRestoreAsset();
   const [error, setError] = useState<string | null>(null);
   const place = asset.space?.name ?? placeLabel(asset.owner.id, currentUserId);
+  // Anyone who can read the file sees this screen, but the server refuses restore to a
+  // non-owner, non-manager (a Space editor included): offer it only where it would succeed.
+  const canRestore = mayRestoreAsset(asset, spacesById);
 
   const handleRestore = async () => {
     if (restore.isPending) return;
@@ -60,10 +70,15 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({ asset, curre
         <Button type="button" variant="outline" size="md" onClick={onBack}>
           Back to Drive
         </Button>
-        <Button type="button" variant="default" size="md" disabled={restore.isPending} onClick={handleRestore}>
-          Restore
-        </Button>
+        {canRestore && (
+          <Button type="button" variant="default" size="md" disabled={restore.isPending} onClick={handleRestore}>
+            Restore
+          </Button>
+        )}
       </div>
+      {!canRestore && (
+        <p className="text-sm text-muted-foreground">Only the owner or a Space manager can restore this file.</p>
+      )}
     </div>
   );
 };
