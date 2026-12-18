@@ -1176,7 +1176,9 @@ async fn a_huge_key_on_a_deleted_paragraph_before_chained_items_is_refused() {
 #[tokio::test]
 async fn thirty_thousand_distinct_link_formats_build_the_allowed_map_once() {
     // Distinct valid link values each run the codec once, but the schema's
-    // allowed-child map is built once for the whole check, not once per format.
+    // allowed-child map is the codec's per-process cache: after a warm-up check
+    // builds it, a second check builds it zero times. Building it per check
+    // would read 1 here, so this fails if the grammar goes back to that.
     let mut blocks = vec![root_element("paragraph"), xml_text(42, 0), text(42, 1, "x")];
     for i in 0..30_000_u32 {
         blocks.push(format(
@@ -1188,9 +1190,16 @@ async fn thirty_thousand_distinct_link_formats_build_the_allowed_map_once() {
     }
     let update = UpdateSpec::one_client(42, 0, blocks);
     let mut room = Room::new();
+    // Warm-up: the first check builds the codec's per-process map.
+    assert_eq!(room.check_spec(&update), Ok(()));
     reset_allowed_map_builds();
     assert_eq!(room.check_spec(&update), Ok(()));
-    assert_eq!(allowed_map_builds(), 1);
+    assert_eq!(
+        allowed_map_builds(),
+        0,
+        "builds after warm-up: {}",
+        allowed_map_builds()
+    );
 }
 
 #[tokio::test]
