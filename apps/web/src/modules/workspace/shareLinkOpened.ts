@@ -1,9 +1,9 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { AssetResponse } from '../../api/clients/workspace';
 import { useRuntime } from '../../api/RuntimeProvider';
-import type { WsTransport } from '../../api/ws';
 import { asRecord } from '../../lib/frameRecord';
 import { registerStoreReset } from '../../store/resetRegistry';
+import { useConnectionRestored } from './connectionRestored';
 
 /**
  * The file one share link opened, kept in memory for this session only: never storage, never a
@@ -46,10 +46,6 @@ export const SHARE_LINK_CONNECTION_LOST_MESSAGE =
 
 // A timeout longer than this wraps to firing at once, so a far-off end is waited out in steps.
 const MAX_TIMER_MS = 2_147_483_647;
-// The page's first `ready` can land just after a link opened a moment before it; only a later
-// `ready` means the socket came back and frames in between may have been lost.
-let readySeen = false;
-let readySocket: WsTransport | null = null;
 let generation = 0;
 let leaves = 0;
 
@@ -118,7 +114,6 @@ export function shareLinkGeneration(): number {
 
 export function resetShareLinkSession(): void {
   generation += 1;
-  readySeen = false;
   if (state === NOTHING) return;
   state = NOTHING;
   emit();
@@ -183,16 +178,6 @@ function endShareLink(frame: unknown): void {
   );
 }
 
-/** A `ready` after the page's first means a reconnect: frames sent meanwhile could be lost. */
-function onReadyFrame(frame: unknown): void {
-  if (asRecord(frame)?.type !== 'ready') return;
-  if (!readySeen) {
-    readySeen = true;
-    return;
-  }
-  endOpenedShareLink(SHARE_LINK_CONNECTION_LOST_MESSAGE);
-}
-
 /**
  * Follows the link's end for as long as the shell is there, whichever module is on screen: its
  * frames, missed frames after a drop or a resync, and its end by time. Why it ended is forgotten once
@@ -209,21 +194,12 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
 
   useEffect(() => {
     if (!ws) return;
-    if (readySocket !== ws) {
-      readySocket = ws;
-      readySeen = false;
-    }
-    const offFrame = ws.onFrame((frame) => {
-      endShareLink(frame);
-      onReadyFrame(frame);
-    });
-    // Frames may be lost from here: what the link gave ends, and normal access alone keeps the file.
-    const offResync = ws.onResync(() => endOpenedShareLink(SHARE_LINK_CONNECTION_LOST_MESSAGE));
-    return () => {
-      offFrame();
-      offResync();
-    };
+    const offFrame = ws.onFrame(endShareLink);
+    return offFrame;
   }, [ws]);
+
+  // Frames may be lost from here: what the link gave ends, and normal access alone keeps the file.
+  useConnectionRestored(() => endOpenedShareLink(SHARE_LINK_CONNECTION_LOST_MESSAGE));
 
   useEffect(() => {
     if (!opened?.expiresAt) return;
