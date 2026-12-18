@@ -6,24 +6,16 @@ use achilles_core::workspace_hooks::StorageHookError;
 /// The hook name every storage error carries in its log line.
 pub(crate) const HOOK: &str = "workspace_storage";
 
-/// Maps a database error to the hook error the caller sees. A deadlock, a serialization failure or
-/// a lock timeout is retryable, so the caller may run its transaction again.
+/// Maps a database or connection error to the hook error the caller sees. A failure that a fresh
+/// transaction can clear is retryable, so the caller may run its transaction again; see
+/// [`is_retryable_error`].
 pub(crate) fn hook_failure(err: sqlx::Error) -> StorageHookError {
-    let is_retryable = err
-        .as_database_error()
-        .and_then(|db| db.code())
-        .is_some_and(|code| is_retryable_sqlstate(&code));
+    let is_retryable = is_retryable_error(&err);
     StorageHookError {
         hook: HOOK,
         message: err.to_string(),
         is_retryable,
     }
-}
-
-/// Whether a retry of the transaction can clear an error with this SQLSTATE: a deadlock, a
-/// serialization failure or a lock timeout.
-pub(crate) fn is_retryable_sqlstate(code: &str) -> bool {
-    matches!(code, "40P01" | "40001" | "55P03")
 }
 
 /// Whether a retry of the same work can clear `err`. A refusal of the data stays the same on every
