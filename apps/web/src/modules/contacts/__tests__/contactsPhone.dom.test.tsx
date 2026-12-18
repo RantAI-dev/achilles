@@ -218,6 +218,7 @@ describe('Contacts on a phone', () => {
     await screen.findByRole('heading', { level: 1, name: 'AI agents' });
     expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
     expect(screen.queryByRole('button', { name: 'Add contact' }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Org chart' }) === null).toBe(true);
   }, 15000);
 
   it('names the list in the title bar', async () => {

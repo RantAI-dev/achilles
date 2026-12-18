@@ -104,7 +104,8 @@ describe('phone shell', () => {
     await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
     const drawer = await screen.findByRole('dialog');
     fireEvent.click(within(drawer).getByRole('button', { name: /^External/ }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 });
+    // The opener's state, not the dialog's node: vaul keeps the closing sheet mounted while it slides away.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Open menu/ }).getAttribute('aria-expanded')).toBe('false'), { timeout: 5000 });
     expect(await screen.findByRole('heading', { level: 1, name: 'External' }, { timeout: 5000 })).toBeTruthy();
   }, 20000); // Mounts the shell and the directory; the 5 s default is too short under load.
 

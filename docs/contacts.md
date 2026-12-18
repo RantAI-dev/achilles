@@ -48,7 +48,10 @@ the same list on the right, with the same row: avatar, name and title, departmen
   menu (picking one closes the drawer). The title bar names the current list: "Contacts" for Everyone
   (and for guests), otherwise External, AI agents, a department, team or group, or Org chart.
 - The page's extra actions are round buttons in the title bar, left of Search: the Org chart toggle
-  (Everyone only, when departments exist) and a team's ⋯ menu. They hide while the search is open.
+  (on Everyone and on a department's list, when departments exist) and a team's ⋯ menu. They hide
+  while the search is open.
+- The title bar shows no member count, unlike the desktop header: the bar keeps to the list's name, as
+  Mail keeps to its folder's.
 - Search is the round Search button at the top right ("Search contacts"), as in Mail and Chat. It puts a
   search field with Cancel under the title bar; Back closes it.
 - The page's primary action is a floating button at the bottom right, like Mail's Compose: **Add
