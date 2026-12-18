@@ -129,6 +129,8 @@ export class DriveUploadQueue {
   cancel(id: string): void {
     const item = this.items.get(id);
     if (!item || item.view.status === 'done' || item.view.status === 'cancelled') return;
+    // Once the file is attached it is in the Drive: cancelling cannot take it back.
+    if (item.view.assetId !== null) return;
     item.cancelled = true;
     item.controller.abort();
     if (item.blobId !== null) {
@@ -208,9 +210,16 @@ export class DriveUploadQueue {
     this.activeCount += 1;
     try {
       await this.execute(item);
-      if (!item.cancelled && this.items.has(item.view.id)) this.setStatus(item, 'done');
+      // An attach that answered after a cancel still landed in the Drive: settle done, never stuck.
+      if (item.view.assetId !== null || (!item.cancelled && this.items.has(item.view.id))) {
+        this.setStatus(item, 'done');
+      } else if (item.cancelled && this.items.has(item.view.id)) {
+        this.setStatus(item, 'cancelled');
+      }
     } catch (err) {
-      if (item.cancelled || isAbortError(err)) {
+      if (item.view.assetId !== null) {
+        this.setStatus(item, 'done');
+      } else if (item.cancelled || isAbortError(err)) {
         this.setStatus(item, 'cancelled');
       } else {
         item.view.error = err;
@@ -281,6 +290,7 @@ export class DriveUploadQueue {
           signal()
         );
         item.view.assetId = asset.id;
+        this.emit();
         this.deps.onAttached?.();
         await this.tryThumbnail(item, asset.id);
         return;
