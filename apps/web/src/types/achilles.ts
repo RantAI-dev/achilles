@@ -248,6 +248,7 @@ export type TaskIssueType = 'epic' | 'story' | 'task' | 'bug';
 export type TaskPriority = 'urgent' | 'high' | 'medium' | 'low';
 
 export interface TaskSubtask {
+  promotedId?: string;
   id: string;
   title: string;
   done: boolean;
@@ -320,6 +321,14 @@ export interface UpdateProjectInput {
 }
 
 export interface TaskItem {
+  parentId?: string;
+  workType?: string;
+  acceptance?: string;
+  watcherIds?: string[];
+  publishDate?: string;
+  customFields?: Record<string, string>;
+  repeat?: "weekly" | "monthly";
+  previousOccurrenceId?: string;
   id: string;
   key?: string;
   issueType?: TaskIssueType;
