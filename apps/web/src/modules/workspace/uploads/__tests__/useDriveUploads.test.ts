@@ -31,6 +31,7 @@ class FakeTransport implements Transport {
   attachFailures = 0;
   failThumbnail = false;
   firstUploadExpired = false;
+  attachGate: Promise<void> | null = null;
 
   async request<T>(req: TransportRequest): Promise<T> {
     this.calls.push({
@@ -64,6 +65,7 @@ class FakeTransport implements Transport {
         this.attachFailures -= 1;
         throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
       }
+      if (this.attachGate) await this.attachGate;
       return { id: 'asset-1', kind: 'file', currentVersion: { versionNumber: 1 } } as T;
     }
     if (req.method === 'DELETE' && req.path.startsWith('/v1/blobs/')) {
@@ -215,6 +217,50 @@ describe('DriveUploadQueue', () => {
     expect(transport.inits).toBe(2);
     expect(external.puts[1]).toContain('blob-2');
     expect(transport.attachAttempts).toEqual(['blob-2']);
+  });
+
+  test('an attach that answers after the abort settles done, not stuck attaching', async () => {
+    const { transport, queue } = harness();
+    let releaseAttach: () => void = () => {};
+    transport.attachGate = new Promise<void>((resolve) => {
+      releaseAttach = resolve;
+    });
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    for (let i = 0; i < 200 && transport.attachAttempts.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(transport.attachAttempts).toEqual(['blob-1']);
+
+    queue.cancel(id);
+    releaseAttach();
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+  });
+
+  test('cancel after the attach is a no-op and the row settles done', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let releaseThumbnail: () => void = () => {};
+    const thumbnailGate = new Promise<Blob | null>((resolve) => {
+      releaseThumbnail = () => resolve(new Blob(['thumb'], { type: 'image/webp' }));
+    });
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      makeThumbnail: () => thumbnailGate,
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    for (let i = 0; i < 200; i += 1) {
+      if (queue.getSnapshot().find((u) => u.id === id)?.assetId === 'asset-1') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(queue.getSnapshot().find((u) => u.id === id)?.assetId).toBe('asset-1');
+
+    queue.cancel(id);
+    expect(transport.deletes).toEqual([]);
+    releaseThumbnail();
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
   });
 
   test('at most three uploads run at once', async () => {
