@@ -178,10 +178,12 @@ impl PlaceIndex {
     }
 
     /// The stored place of one clock, before liveness is read. `None` when the clock is
-    /// unseen or a stored key does not resolve. Callers that require a place refuse on
-    /// `None` (`exact_place_of_id` and the resent-tail check in `compute_block`), so a
-    /// corrupt key cannot seat an item under no key there; `stored_shortcut` instead
-    /// reads `None` as "not held", as its doc spells out.
+    /// unseen, when a stored root-name index does not resolve (see `roots.shared_at` in the
+    /// `Root` arm), or when a stored key index does not resolve (in either the `Root` or the
+    /// `Child` arm, via `stored_key`). Callers that require a place refuse on `None`
+    /// (`exact_place_of_id` and the resent-tail check in `compute_block`), so a corrupt
+    /// root name or key cannot seat an item there; `stored_shortcut` instead reads `None`
+    /// as "not held", as its doc spells out.
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
@@ -409,7 +411,8 @@ impl<'a> Ctx<'a> {
     }
 
     /// The document already holds this id and the index says where it sits. `None` from
-    /// `stored_nominal` (unseen clock or unresolvable stored key) makes this false, which
+    /// `stored_nominal` (unseen clock, unresolvable stored root name, or unresolvable
+    /// stored key) makes this false, which
     /// alone refuses nothing: `id_present`, `parent_state` and `place_of_id` fall through
     /// to the update's own block for the id and refuse only when it carries none either,
     /// `deps_of` keeps the wire dependency instead of skipping it, and the depth count in
