@@ -278,18 +278,23 @@ afterEach(() => {
 
 describe('PdfPreview routing and load', () => {
   it('unmounting while the lazy import is pending fetches nothing and loads nothing', async () => {
+    const mint = recordingMint([]);
+    const first = mountPdf(mint);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    first.unmount();
+    // The URL is cached now, so the next mount starts the load at once; a synchronous
+    // unmount leaves the lazy-import continuation queued behind this tick.
     const fetchUrls: string[] = [];
     const external: FetchLike = (url) => {
       fetchUrls.push(String(url));
       return Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
     };
-    const { unmount } = mountPdf(recordingMint([]), external);
-    // First mount in this file, so the lazy import is cold; synchronous unmount leaves
-    // its continuation queued behind this tick.
-    unmount();
+    const loadsBefore = state.getDocumentCalls.length;
+    const second = mountPdf(mint, external);
+    second.unmount();
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(fetchUrls).toEqual([]);
-    expect(state.getDocumentCalls).toHaveLength(0);
+    expect(state.getDocumentCalls).toHaveLength(loadsBefore);
   });
 
   it('a PDF routes to the canvas, minted once as attachment, with no-eval getDocument params', async () => {
