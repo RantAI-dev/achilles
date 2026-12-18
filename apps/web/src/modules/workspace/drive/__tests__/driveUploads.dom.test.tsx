@@ -328,13 +328,13 @@ describe('Download', () => {
     expect(screen.queryAllByRole('menuitem', { name: 'Download' }).length).toBe(0);
   });
 
-  it('the open-file card downloads a file no editor here opens', async () => {
+  it('the open file view downloads a file no editor here opens', async () => {
     const assetId = await seedUploadedFile('card.pdf');
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
     await userEvent.click(await screen.findByText('card.pdf'));
-    expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
-    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(await screen.findByText('There is no preview for this type of file here. Download it to open it.')).toBeTruthy();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Download' })[0]!);
     await waitForRequest(
       recorded,
       (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
