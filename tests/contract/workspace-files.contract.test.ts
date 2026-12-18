@@ -261,6 +261,32 @@ describeContract("workspace-files", (target) => {
     expect(after.reservedBytes).toBe(50);
   });
 
+  test("15: an upload-init that fits leaves an expired reservation in place and schedules no reclaim", async () => {
+    const org = await freshOrg(target());
+    const stale = await readyPlainBlob(target(), org.member, {
+      filename: "stale.bin",
+      contentType: "application/octet-stream",
+      bytes: new Uint8Array(100).fill(65),
+    });
+    await insertExpiredReservation(target(), org.orgId, stale.blobId, 100);
+
+    const created = await expectCreatedUpload(
+      target(),
+      await initUpload(target(), org.member, {
+        filename: "fresh.bin",
+        contentType: "application/octet-stream",
+        bytes: new Uint8Array(50).fill(66),
+      }),
+      org.orgId,
+    );
+    expect(await reservationSize(target(), org.orgId, stale.blobId)).toBe(100);
+    expect(await reclaimJobCount(target(), org.orgId, stale.blobId)).toBe(0);
+    expect(await reservationSize(target(), org.orgId, created.blob.id)).toBe(50);
+    const after = await orgStorage(target(), org.orgId);
+    expect(after.activeBlobBytes).toBe(0);
+    expect(after.reservedBytes).toBe(50);
+  });
+
   test("16: attach creates the file asset with version 1, refs, audit, and leaves reserved plus active unchanged", async () => {
     const org = await freshOrg(target());
     const bytes = bytesOf("attach me please");
@@ -531,6 +557,39 @@ describeContract("workspace-files", (target) => {
     });
   });
 
+  test("18: replacing a thumbnail keeps the old blob while a duplicate still references it", async () => {
+    const org = await freshOrg(target());
+    const asset = await imageAsset(org.owner, "jpeg");
+    const first = webpBytes(80, 80);
+    await json(await putThumbnail(target(), org.owner, asset.id, first, "image/webp"), 200);
+    const [source] = await fileVersionsOf(target(), org.orgId, asset.id);
+    const oldThumbnailId = source?.thumbnailBlobId as string;
+
+    const copy = await json<FileAsset>(
+      await api(target(), "POST", `${ASSETS_PATH}/${asset.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
+      201,
+    );
+    const second = jpegBytes(120, 90);
+    await json(await putThumbnail(target(), org.owner, asset.id, second, "image/jpeg"), 200);
+
+    // The copy still serves the first thumbnail, which counts once in active bytes and is never reclaimed.
+    const issued = await json<{ url: string }>(
+      await api(target(), "GET", `${ASSETS_PATH}/${copy.id}/download?variant=thumbnail`, { cookie: org.owner.cookie }),
+      200,
+    );
+    const served = await target().external(issued.url);
+    expect(served.status).toBe(200);
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(first);
+    expect(await refsRow(target(), org.orgId, oldThumbnailId)).toEqual({
+      sizeBytes: first.length,
+      liveRefCount: 1,
+      trashedRefCount: 0,
+    });
+    expect(await reclaimJobCount(target(), org.orgId, oldThumbnailId)).toBe(0);
+    const after = await orgStorage(target(), org.orgId);
+    expect(after.activeBlobBytes).toBe(jpegBytes(800, 600).length + first.length + second.length);
+  });
+
   test("18: a thumbnail over the byte limit is 413 payload_too_large; exactly the limit is accepted", async () => {
     const org = await freshOrg(target());
     const asset = await imageAsset(org.owner, "jpeg");
@@ -649,6 +708,11 @@ describeContract("workspace-files", (target) => {
       liveRefCount: 2,
       trashedRefCount: 0,
     });
+    const audits = await fileVersionCreatedAudit(target(), org.orgId);
+    expect(audits).toHaveLength(2);
+    expect(audits[1]?.blobId).toBe(source?.blobId);
+    expect(audits[1]?.versionNumber).toBe("1");
+    expect(audits[1]?.sizeBytes).toBe(String(jpegBytes(800, 600).length));
 
     const after = await orgStorage(target(), org.orgId);
     expect(after.activeBlobBytes).toBe(before.activeBlobBytes);
@@ -979,5 +1043,24 @@ describeContract("workspace-files", (target) => {
 
     await expectAttached(await attachRaw(target(), org.member, { blobId: blob.blobId }));
     expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(0);
+  });
+
+  test("16: attach consumes the blob's own expired reservation without a quota check", async () => {
+    const org = await freshOrg(target());
+    const ready = await readyPlainBlob(target(), org.member, {
+      filename: "own.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("own expired reservation"),
+    });
+    await insertExpiredReservation(target(), org.orgId, ready.blobId, ready.bytes.length);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+
+    await expectAttached(await attachRaw(target(), org.member, { blobId: ready.blobId }));
+    expect(await reservationSize(target(), org.orgId, ready.blobId)).toBeNull();
+    expect(await refsRow(target(), org.orgId, ready.blobId)).toEqual({
+      sizeBytes: ready.bytes.length,
+      liveRefCount: 1,
+      trashedRefCount: 0,
+    });
   });
 });
