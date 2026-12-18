@@ -38,11 +38,13 @@ impl std::fmt::Debug for ShareLinkRef {
     }
 }
 
-/// The blob a download hands out, and the link it was authorised by when one was.
+/// The blob a download hands out, and the asset and link it belongs to or was authorised
+/// by when one was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolvedDownload {
     pub blob_id: Uuid,
     pub share_link_id: Option<Uuid>,
+    pub asset_id: Uuid,
 }
 
 /// What a trashed asset answers: `409 asset_trashed` for a direct download, and
@@ -78,6 +80,7 @@ impl WorkspaceService {
         Ok(ResolvedDownload {
             blob_id,
             share_link_id: None,
+            asset_id,
         })
     }
 
@@ -109,6 +112,7 @@ impl WorkspaceService {
         Ok(ResolvedDownload {
             blob_id,
             share_link_id: Some(opened.link_id),
+            asset_id: opened.asset_id,
         })
     }
 }
