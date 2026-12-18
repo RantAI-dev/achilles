@@ -162,10 +162,10 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
     const stale = () => renderTokenRef.current !== token;
     void (async () => {
       try {
-        const canvas = canvasRef.current;
-        if (canvas === null) throw new Error('no canvas');
         const pageProxy = await doc.getPage(page);
         if (stale()) return;
+        const canvas = canvasRef.current;
+        if (canvas === null) throw new Error('no canvas');
         const base = pageProxy.getViewport({ scale: 1 });
         const stageWidth = stageRef.current?.clientWidth || canvas.clientWidth || base.width;
         const stageHeight = stageRef.current?.clientHeight || canvas.clientHeight || base.height;
