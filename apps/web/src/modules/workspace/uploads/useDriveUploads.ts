@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   cancelBlob,
   completeBlob,
+  createAbortError,
   hashUploadFile,
   type UploadSource,
   type UploadTarget,
@@ -272,7 +273,7 @@ export class DriveUploadQueue {
     let step: UploadStep = item.resumeStep;
     let finishingRecoveries = 0;
     for (;;) {
-      if (signal().aborted) throw new DOMException('Aborted', 'AbortError');
+      if (signal().aborted) throw createAbortError();
       this.setStatus(item, step);
       this.emit();
       if (step === 'hashing') {
