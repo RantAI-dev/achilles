@@ -17,7 +17,12 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
   const queryClient = useWorkspaceQueryClient();
   const recheck = useCallback(() => {
     if (assetId) {
-      void queryClient.invalidateQueries({ queryKey: workspaceKeys.asset(epoch, assetId) });
+      // One return fires `visibilitychange`, `focus` and the client's own focus refetch, and
+      // each invalidate would otherwise cancel and restart the read the others just started.
+      void queryClient.invalidateQueries(
+        { queryKey: workspaceKeys.asset(epoch, assetId) },
+        { cancelRefetch: false }
+      );
     }
   }, [assetId, epoch, queryClient]);
 

@@ -350,6 +350,33 @@ describe('opened file on the demo door', () => {
     expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
     expect(downloads).toBe(downloadsAfterOpen);
   });
+
+  it('one tab return sends one asset read, not one per return signal', async () => {
+    let assetReads = 0;
+    const runtime = servedWith(
+      PRODUCT_LAUNCH_PLAN,
+      (record) => record,
+      (path) => {
+        if (path === `/v1/workspace/assets/${PRODUCT_LAUNCH_PLAN}`) assetReads += 1;
+      }
+    );
+    mountDrive(runtime, new QueryClient());
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    const readsAfterOpen = assetReads;
+
+    // A tab return in a real browser: visibilitychange at the document (heard at the window
+    // by the query client too), then window focus.
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(assetReads).toBeGreaterThan(readsAfterOpen));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(assetReads).toBe(readsAfterOpen + 1);
+    expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+  });
 });
 
 function formAsset(backingBaseId: string | undefined): WorkspaceAsset {
