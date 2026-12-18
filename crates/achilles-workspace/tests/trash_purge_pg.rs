@@ -1477,7 +1477,7 @@ async fn empty_trash_page_query_keeps_its_index_under_a_generic_plan() {
     // forced generic plan: the keyset bound must stay an index condition there.
     let mut conn = pool.acquire().await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "PREPARE trash_page_probe(uuid, uuid, uuid[], timestamptz, uuid, bigint) \
+        "PREPARE trash_page_probe(uuid, uuid, uuid[], text, uuid, bigint) \
          AS {EMPTY_TRASH_PAGE_SQL}"
     )))
     .execute(&mut *conn)
