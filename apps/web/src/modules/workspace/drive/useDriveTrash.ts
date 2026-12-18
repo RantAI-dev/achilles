@@ -3,6 +3,7 @@ import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspac
 import { formatMutationError } from '../../../api/errors';
 import { useRestoreAsset, useTrashAsset } from '../../../api/queries/useWorkspaceTrash';
 import { useAchilles } from '../../../store/AchillesContext';
+import { leaveShareLinkOpener } from '../shareLinkOpened';
 import { mayTrashAsset } from './driveTypes';
 
 /**
@@ -11,7 +12,7 @@ import { mayTrashAsset } from './driveTypes';
  * says so, because its editor would otherwise keep editing a trashed asset.
  */
 export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
-  const { activeAssetId, setActiveAssetId, showToast } = useAchilles();
+  const { activeAssetId, setActiveAssetId, setDriveSection, setSelectedSpaceId, showToast } = useAchilles();
   const trashAsset = useTrashAsset();
   const restoreAsset = useRestoreAsset();
 
@@ -42,5 +43,13 @@ export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
     })();
   };
 
-  return { trash, canTrash };
+  /** Opens the Trash view, as the storage-limit banner's Empty Trash link does. */
+  const openTrash = () => {
+    leaveShareLinkOpener();
+    setDriveSection('trash');
+    setSelectedSpaceId(null);
+    setActiveAssetId(null);
+  };
+
+  return { trash, canTrash, openTrash };
 }

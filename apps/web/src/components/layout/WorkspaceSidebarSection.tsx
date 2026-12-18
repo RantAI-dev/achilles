@@ -4,6 +4,7 @@ import {
   useWorkspaceSettings,
   useWorkspaceSpaces,
 } from '../../api/queries/useWorkspaceSpaces';
+import { DriveStorageBar } from '../../modules/workspace/drive/DriveStorageBar';
 import { leaveShareLinkOpener } from '../../modules/workspace/shareLinkOpened';
 import { useAchilles } from '../../store/AchillesContext';
 import type { DriveSection, WorkspaceSpace } from '../../types/achilles';
@@ -124,6 +125,7 @@ export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({
           )}
         </div>
       </div>
+      <DriveStorageBar />
       {!onNewSpace && <SidebarCreateSpaceDialog open={createOpen} onOpenChange={setCreateOpen} />}
     </div>
   );
