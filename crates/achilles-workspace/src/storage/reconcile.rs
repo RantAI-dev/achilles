@@ -449,9 +449,9 @@ async fn run_storage_reconcile_once_with_page_size(
 
     let result = reconcile_all_orgs(pool, page_size).await;
 
-    // Bound the release, unlock and close together: when the limit ends the future is dropped,
-    // and dropping `lock_conn` at the end of this function closes its TCP session, so PostgreSQL
-    // releases the advisory lock instead of the loop waiting on a hung session.
+    // Bound the release, unlock and close together. When the limit ends, the future is dropped,
+    // which drops `lock_conn` and closes its TCP session, so PostgreSQL releases the advisory
+    // lock instead of the loop waiting on a hung session.
     match tokio::time::timeout(STORAGE_RECONCILE_UNLOCK_TIMEOUT, async {
         sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
             .bind(STORAGE_RECONCILE_LOCK_NAME)
