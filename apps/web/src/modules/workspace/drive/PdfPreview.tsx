@@ -133,6 +133,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         const declaredLength = Number(res.headers.get('content-length'));
         if (Number.isFinite(declaredLength) && declaredLength > PDF_PREVIEW_MAX_BYTES) {
           setBytesTooLarge(true);
+          void res.body?.cancel();
           return;
         }
         const bytes = await res.arrayBuffer();
