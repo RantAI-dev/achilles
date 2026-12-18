@@ -197,7 +197,7 @@ function ServerItemsApi(props: ServerItemsProps) {
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 text-foreground">
-      <main
+      <section
         className={cn(
           'flex min-h-0 min-w-0 flex-1 flex-col gap-3',
           itemId && 'max-md:hidden',
@@ -225,7 +225,7 @@ function ServerItemsApi(props: ServerItemsProps) {
           observedTypeKeys={observedTypeKeys}
         />
 
-        <p role="status" aria-live="polite" className="sr-only">
+        <p aria-live="polite" className="sr-only">
           {liveMessage}
         </p>
         {boardError && (
@@ -391,7 +391,7 @@ function ServerItemsApi(props: ServerItemsProps) {
             </>
           )}
         </div>
-      </main>
+      </section>
 
       {itemId && (
         <WorkDetailPanel

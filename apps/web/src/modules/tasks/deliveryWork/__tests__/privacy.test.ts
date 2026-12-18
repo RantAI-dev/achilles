@@ -27,7 +27,14 @@ describe('portfolio and project privacy', () => {
 
   it('separates budget read and edit rights across lead, Finance and ordinary members', () => {
     const project = makeProject({ leadId: 'lead' });
-    const leadAccess = getProjectAccess(users[0], project, teams);
+    for (const actor of [users[0], users[4]]) {
+      expect(getProjectAccess(actor, project, teams)).toMatchObject({
+        canManage: true, canReadBudget: false, canManageBudget: false,
+      });
+    }
+    const leadAccess = getProjectAccess(users[0], project, teams, {
+      key: 'project:p1', name: project.name, canManage: true, archived: false, budgetAccess: 'manage',
+    });
     expect(leadAccess.canManage).toBe(true);
     expect(leadAccess.canReadBudget).toBe(true);
     expect(leadAccess.canManageBudget).toBe(true);

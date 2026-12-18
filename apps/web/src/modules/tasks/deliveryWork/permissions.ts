@@ -1,5 +1,5 @@
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
-import { isOrgAdmin, canManageProject, canViewProject } from '../../../lib/permissions';
+import { canManageProject, canViewProject } from '../../../lib/permissions';
 import type { WorkContext, WorkTeams } from '../workTeams/contract';
 
 export interface ProjectAccess {
@@ -29,7 +29,7 @@ export function getProjectAccess(
     canView &&
     (canManageProject(user, project, orgTeams) || Boolean(scope?.canManage));
   const budgetManager = internal && canView &&
-    (project.leadId === user.id || isOrgAdmin(user) || scope?.budgetAccess === 'manage');
+    scope?.budgetAccess === 'manage';
   const canReadBudget = budgetManager || (internal && canView && scope?.budgetAccess === 'read');
   const archived = project.status === 'archived';
   const canEditDelivery = canManage && !archived;

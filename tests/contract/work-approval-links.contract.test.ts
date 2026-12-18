@@ -323,7 +323,7 @@ describeContract('tasks', (target) => {
       version: 2,
     });
     const firstTasks = await taskRowsForOrg(orgId);
-    expect(firstTasks).toHaveLength(1);
+    expect(firstTasks.map(row => row.id).sort()).toEqual([item.id, guestItem.id].sort());
 
     // No fulfillment task can be created for an approval request.
     await expectErrorEnvelope(
@@ -336,7 +336,7 @@ describeContract('tasks', (target) => {
       }),
       'conflict',
     );
-    expect(await taskRowsForOrg(orgId)).toHaveLength(1);
+    expect(await taskRowsForOrg(orgId)).toEqual(firstTasks);
 
     const unblocked = await json<DetailRow>(await memberApi('GET', `/work-items/${item.id}`), 200);
     expect(unblocked).toMatchObject({ version: 5, isBlocked: false });

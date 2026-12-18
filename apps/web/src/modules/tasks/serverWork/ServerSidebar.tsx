@@ -1,3 +1,4 @@
+import { ServerWorkCopilot } from './copilot';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Inbox, Layers, LayoutDashboard, Users } from 'lucide-react';
@@ -21,6 +22,7 @@ export function ServerSidebar() {
   const button = 'flex min-h-9 w-full items-center gap-2 rounded-lg px-2 text-[13px] hover:bg-sidebar-accent aria-[current=page]:bg-brand-soft aria-[current=page]:text-brand-text';
   return <nav aria-label="Work" className="flex-1 overflow-y-auto px-2 py-3">
     <h2 className="sr-only">Work</h2>
+    <ServerWorkCopilot />
     {([
       ['my', 'My work', Inbox], ['all', 'All Work', Layers], ['portfolio', 'Portfolio', LayoutDashboard],
     ] as const).map(([kind, title, Icon]) => (

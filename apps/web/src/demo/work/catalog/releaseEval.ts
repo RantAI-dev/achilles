@@ -1,3 +1,4 @@
+import { deliveryExtras } from '../delivery/models';
 import type { WorkState } from '../state';
 import { itemContributesToProduct, type WorkCtx } from './access';
 import { getExtras, type Schema } from './model';
@@ -123,6 +124,15 @@ export function evaluateReadiness(
           'Finish or decline all child items before confirming the release.',
         ),
       );
+    }
+    const gates = [...deliveryExtras(state).approvalLinks.values()]
+      .filter(link => link.itemId === item.id || children.some(child => child.id === link.itemId))
+      .sort((a, b) => compareIds(a.id, b.id));
+    for (const link of gates) {
+      parts.push('approval', link.itemId, link.id, link.requestId, link.requestStepId, link.revision, link.status, link.version);
+    }
+    if (gates.some(link => link.status !== 'approved')) {
+      blockers.push(blocker('blocked_approval', item.id, 'Resolve approval gates before confirming the release.'));
     }
     const blockerIds = blockerIdsOf(state, item.id, item.blockedByIds);
     let hasBlockedDependency = false;

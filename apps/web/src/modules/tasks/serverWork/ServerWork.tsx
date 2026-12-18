@@ -1,3 +1,4 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { CalendarSource } from './CalendarSource';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -14,17 +15,8 @@ import { ServerItems } from './items';
 import { serverLocation, useServerNavigation, useWorkQueryClient } from './navigation';
 import { collectWorkPages } from './pages';
 import { ServerContextPage } from './ServerContextPage';
-import type { ServerCatalogProps } from './contract';
-
-function ProductOverview({ product, open }: ServerCatalogProps) {
-  return <section className="space-y-4 p-4 text-sm">
-    <h2 className="font-medium">Vision</h2><p>{product.vision || 'No vision recorded.'}</p>
-    <h2 className="font-medium">Audience</h2><p>{product.audience || 'No audience recorded.'}</p>
-    <button className="text-link" onClick={() => open({ kind: 'product', id: product.id, tab: 'work' })}>
-      View product work
-    </button>
-  </section>;
-}
+import { ServerCatalog } from './catalog';
+import { ServerScheduleTime } from './scheduling';
 
 function TeamSchedule({ teamId }: { teamId: string }) {
   const { scope, productId, projectId, open } = useServerNavigation();
@@ -58,6 +50,11 @@ function TeamSchedule({ teamId }: { teamId: string }) {
 }
 
 export function ServerWork() {
+  const client = useWorkQueryClient();
+  return <QueryClientProvider client={client}><WorkRoutes /></QueryClientProvider>;
+}
+
+function WorkRoutes() {
   const { state, scope, open, navigate, projectId, productId } = useServerNavigation();
   const { view, teamPage, itemId } = state;
   const access = useAccess();
@@ -75,6 +72,7 @@ export function ServerWork() {
   const items = <ServerItems renderResources={item => <>
     <CalendarSource kind="item" id={item.id} />
     <ServerItemResources item={item} />
+    {access.route('calendar') === 'api' && <ServerScheduleTime item={item} />}
   </>} itemId={itemId ?? undefined}
     projectId={view.kind === 'project' ? view.id : projectId}
     productId={view.kind === 'product' ? view.id : view.kind === 'project' ? undefined : productId}
@@ -97,7 +95,7 @@ export function ServerWork() {
     id: teamPage.context.slice(8), tab: 'teams',
   } : view;
   if (context.kind === 'product' || context.kind === 'project') {
-    return <ServerContextPage {...context} Contexts={ServerContexts} Delivery={ServerDelivery} Catalog={ProductOverview}>
+    return <ServerContextPage {...context} Contexts={ServerContexts} Delivery={ServerDelivery} Catalog={ServerCatalog}>
       {items}
     </ServerContextPage>;
   }
