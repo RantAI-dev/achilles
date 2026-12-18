@@ -23,11 +23,15 @@ interface FilePreviewProps {
 const DownloadOnlyCard: React.FC<{ message: string; onDownload: () => void }> = ({ message, onDownload }) => (
   <div className="flex min-h-40 flex-col items-center justify-center gap-4 rounded-lg border border-border bg-muted/30 px-6 py-10 text-center">
     <p className="max-w-md text-sm text-muted-foreground">{message}</p>
-    <Button type="button" variant="default" size="md" onClick={onDownload}>
-      Download
+    <Button type="button" variant="default" size="md" onClick={onDownload} aria-label="Download file">
+      Download file
     </Button>
   </div>
 );
+
+/** The reserved stage of an image or video, the same height while it loads and once it shows (no layout shift). */
+const MEDIA_STAGE =
+  'flex h-[min(60vh,32rem)] min-h-56 w-full items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30';
 
 interface MediaPreviewProps {
   mint: MintFileDownload;
@@ -120,9 +124,9 @@ const ImagePreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, mediaType, f
     return <DownloadOnlyCard message="This image could not be loaded here. Download it to see it." onDownload={onDownload} />;
   }
   return (
-    <div className="flex min-h-40 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
+    <div className={MEDIA_STAGE}>
       {url ? (
-        <img src={url} alt={filename} className="max-h-[60vh] w-auto max-w-full object-contain" onError={handleError} />
+        <img src={url} alt={filename} className="h-full w-full object-contain" onError={handleError} />
       ) : (
         <p role="status" className="px-6 py-10 text-sm text-muted-foreground">
           Loading preview…
@@ -138,9 +142,9 @@ const VideoPreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, mediaType, f
     return <DownloadOnlyCard message="This video could not be loaded here. Download it to watch it." onDownload={onDownload} />;
   }
   return (
-    <div className="flex min-h-40 items-center justify-center overflow-hidden rounded-lg border border-border bg-muted/30">
+    <div className={MEDIA_STAGE}>
       {url ? (
-        <video controls preload="metadata" src={url} aria-label={filename} className="max-h-[60vh] w-full" onError={handleError} />
+        <video controls preload="metadata" src={url} aria-label={filename} className="h-full w-full object-contain" onError={handleError} />
       ) : (
         <p role="status" className="px-6 py-10 text-sm text-muted-foreground">
           Loading preview…
