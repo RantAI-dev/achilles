@@ -49,8 +49,8 @@ pub use ledger::{
 };
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
 pub use purge_trash::{
-    PURGE_TRASH_FIRST_DELAY, PURGE_TRASH_INTERVAL, PurgeTrashReport, run_purge_trash_loop,
-    run_purge_trash_once,
+    PURGE_TRASH_FIRST_DELAY, PURGE_TRASH_INTERVAL, PURGE_TRASH_PAGE_SQL, PurgeTrashReport,
+    run_purge_trash_loop, run_purge_trash_once,
 };
 pub use read::WorkspaceStorage;
 pub use reconcile::{

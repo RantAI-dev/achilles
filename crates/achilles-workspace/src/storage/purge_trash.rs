@@ -30,6 +30,18 @@ const PURGE_TRASH_RETRY_DELAY: Duration = Duration::from_secs(900);
 /// Due assets read per keyset page.
 const PURGE_TRASH_PAGE_SIZE: usize = 100;
 
+/// One page of due Trash assets in `(purge_at, id)` keyset order. The cursor bound is a
+/// plain row comparison with no `IS NULL` alternative: wrapped in an `OR`, the planner
+/// keeps it out of the index condition under a generic plan and filters rows the index
+/// scan walks past on every page. The first page binds `-infinity` and the nil uuid, so
+/// the bound admits every due row and stays an index condition from the start.
+pub const PURGE_TRASH_PAGE_SQL: &str = "SELECT org_id, id, \
+     to_char(purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+     FROM workspace_assets \
+     WHERE trashed_at IS NOT NULL AND purge_at <= now() \
+       AND (purge_at, id) > ($1::timestamptz, $2::uuid) \
+     ORDER BY purge_at, id LIMIT $3";
+
 /// The session advisory lock one whole pass takes.
 const PURGE_TRASH_LOCK_NAME: &str = "achilles_purge_trash";
 
@@ -108,22 +120,15 @@ async fn purge_due_assets(
     let mut cursor: Option<(String, Uuid)> = None;
     loop {
         let (after_at, after_id) = match &cursor {
-            Some((at, id)) => (Some(at.clone()), Some(*id)),
-            None => (None, None),
+            Some((at, id)) => (at.clone(), *id),
+            None => ("-infinity".to_owned(), Uuid::nil()),
         };
-        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
-            "SELECT org_id, id, \
-             to_char(purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-             FROM workspace_assets \
-             WHERE trashed_at IS NOT NULL AND purge_at <= now() \
-               AND ($1::text IS NULL OR (purge_at, id) > ($1::timestamptz, $2::uuid)) \
-             ORDER BY purge_at, id LIMIT $3",
-        )
-        .bind(after_at)
-        .bind(after_id)
-        .bind(limit)
-        .fetch_all(pool)
-        .await?;
+        let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(PURGE_TRASH_PAGE_SQL)
+            .bind(after_at)
+            .bind(after_id)
+            .bind(limit)
+            .fetch_all(pool)
+            .await?;
         let Some(last) = rows.last() else {
             break;
         };
