@@ -86,10 +86,20 @@ describe('useWorkspaceTrash', () => {
     expect(queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, 'v-1', null))).toBeDefined();
     trash.unmount();
 
+    // Clear the trash step's invalidations and re-seed, so only the restore can set them again.
+    queryClient.removeQueries({ queryKey: workspaceKeys.all(0) });
+    seedReads(queryClient);
+    expect(invalidated(queryClient, workspaceKeys.assetList(0, { view: 'my_drive' }))).toBe(false);
+    expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(false);
+    expect(invalidated(queryClient, workspaceKeys.storage(0))).toBe(false);
+
     const restore = renderHook(() => useRestoreAsset(), { wrapper });
     await act(async () => {
       await restore.result.current.mutateAsync(ASSET);
     });
+    expect(invalidated(queryClient, workspaceKeys.assetList(0, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
+    expect(invalidated(queryClient, workspaceKeys.storage(0))).toBe(true);
     expect(calls.map((c) => c.key)).toEqual([
       `POST /v1/workspace/assets/${ASSET}/trash`,
       `POST /v1/workspace/assets/${ASSET}/restore`,
