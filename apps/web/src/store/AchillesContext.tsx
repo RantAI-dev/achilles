@@ -2849,11 +2849,15 @@ export const AchillesProvider: React.FC<{
       const trimmedSummary = input.summary.trim() || trimmedTitle;
       const trimmedAmount = input.amount?.trim() || undefined;
 
-      // The archive Base is a cached server row (the first Base listed for this person), or none.
+      // The archive Base is a cached server row: prefer a roadmap/ops/approval Base by title,
+      // else the first Base listed for this person, else none.
+      const cachedBases = readCachedWorkspaceRows(
+        workspaceQueryClient,
+        workspaceEpoch
+      ).assets.filter((a) => a.type === 'base');
       const archiveBaseId =
-        readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch).assets.find(
-          (a) => a.type === 'base'
-        )?.id ?? null;
+        (cachedBases.find((a) => /roadmap|ops|approval/i.test(a.title)) ?? cachedBases[0])?.id ??
+        null;
       const route = resolveApprovalRoute({
         requester: currentUser,
         category: input.category,
