@@ -661,7 +661,7 @@ describe('CalendarModule views and transport wiring', () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: /^View:/ }));
     expect(await screen.findByRole('menuitemradio', { name: /^Month/ })).toBeTruthy();
-    expect(screen.queryByRole('menuitemradio', { name: /^Rooms/ })).toBeNull();
+    expect(screen.queryByRole('menuitemradio', { name: /^Rooms/ }) === null).toBe(true);
     expect(calls.some((c) => c.path.includes('free-busy') || c.path.includes('rooms'))).toBe(false);
   });
 });

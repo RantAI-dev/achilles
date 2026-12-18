@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { calendarTitle, isoWeekNumber } from '../calendarTitle';
+import { calendarTitle, isoWeekNumber, shownWeekNumber } from '../calendarTitle';
 
 describe('isoWeekNumber', () => {
   test('counts ISO weeks, including the ones that cross a year', () => {
@@ -8,6 +8,17 @@ describe('isoWeekNumber', () => {
     expect(isoWeekNumber('2027-01-01')).toBe(53);
     expect(isoWeekNumber('2027-01-04')).toBe(1);
     expect(isoWeekNumber('2024-12-30')).toBe(1);
+  });
+});
+
+describe('shownWeekNumber', () => {
+  const sundayFirst = ['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19'];
+  test('reads the shown week from its Thursday, whichever day is selected', () => {
+    expect(shownWeekNumber(sundayFirst, '2026-12-13')).toBe(51);
+    expect(shownWeekNumber(sundayFirst, '2026-12-19')).toBe(51);
+  });
+  test('falls back to the selected day when the week has no Thursday', () => {
+    expect(shownWeekNumber([], '2026-12-13')).toBe(50);
   });
 });
 

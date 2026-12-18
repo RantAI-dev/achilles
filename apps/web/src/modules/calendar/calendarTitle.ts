@@ -35,3 +35,12 @@ export function calendarTitle(mode: CalendarViewMode, selectedDate: string, week
   if (mode === 'month') return formatMonthYear(selectedDate);
   return formatShortDate(selectedDate);
 }
+
+/**
+ * The ISO week of the week on screen, read from its Thursday, so a Sunday-first week reads the
+ * same number whichever of its days is selected.
+ */
+export function shownWeekNumber(weekDates: string[], selectedDate: string): number {
+  const thursday = weekDates.find((d) => parseIsoDate(d).getDay() === 4);
+  return isoWeekNumber(thursday ?? selectedDate);
+}
