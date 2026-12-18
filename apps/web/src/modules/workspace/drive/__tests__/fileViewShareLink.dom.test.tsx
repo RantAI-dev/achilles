@@ -2,18 +2,33 @@
 // its name, size and preview, and every read (preview and Download) goes through
 // POST /v1/workspace/share-links/download by link id, because the asset download route
 // refuses a viewer the link alone authorised.
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
+import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import { ALEX_ID, JORDAN_ID, resetDemo, type RecordedRequest } from './demoDriveHarness';
 import { mountShareLink } from './shareLinkOpenHarness';
+
+// A download is an anchor click. Here a click would navigate the test page to its blob: URL, and the
+// next test's share-link route would be lost, so the click is recorded instead of performed.
+const realAnchorClick = HTMLAnchorElement.prototype.click;
+let anchorClicks: { href: string; download: string }[] = [];
+
+beforeEach(() => {
+  anchorClicks = [];
+  HTMLAnchorElement.prototype.click = function recordAnchorClick(this: HTMLAnchorElement) {
+    anchorClicks.push({ href: this.href, download: this.download });
+  };
+});
 
 afterEach(() => {
   cleanup();
   resetDemo();
   resetShareLinkSession();
+  workspaceQueryClient.clear();
+  HTMLAnchorElement.prototype.click = realAnchorClick;
 });
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -89,6 +104,9 @@ describe('a file opened through a share link', () => {
     const before = linkDownloads().length;
     await userEvent.click(screen.getAllByRole('button', { name: 'Download' })[0]!);
     await waitFor(() => expect(linkDownloads().length).toBeGreaterThan(before));
+    await waitFor(() => expect(anchorClicks).toHaveLength(1));
+    expect(anchorClicks[0]!.download).toBe('linked-note.txt');
+    expect(anchorClicks[0]!.href.startsWith('blob:')).toBe(true);
     expect(recorded.some((r) => r.path.includes('/download') && r.path.includes('/assets/'))).toBe(false);
   });
 });
