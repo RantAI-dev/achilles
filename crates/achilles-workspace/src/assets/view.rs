@@ -145,6 +145,30 @@ impl AccessContext {
             principals,
         }
     }
+
+    /// Whether the caller may share `row`'s asset, ignoring Trash. A guest never shares, not
+    /// even their own asset: the directory shows a guest only themselves, so a guest's email
+    /// lookup would reveal who is a member. `asset_view` reads this with `!trashed &&` for the
+    /// flag it shows; the sharing gate reads it bare, so the share reads keep answering on a
+    /// trashed asset while mutations still answer `409 asset_trashed` through the live lock.
+    pub(crate) fn can_share(&self, row: &AssetRow) -> bool {
+        let owner = row.owner_id == self.caller_user_id;
+        let space_id = row.space_id;
+        let in_editor_space = space_id.is_some_and(|id| self.editor_space_ids.contains(&id));
+        let in_manager_space = space_id.is_some_and(|id| self.manager_space_ids.contains(&id));
+        let in_private_space = space_id.is_some_and(|id| self.private_space_ids.contains(&id));
+        if self.caller_is_guest {
+            false
+        } else if owner {
+            true
+        } else if space_id.is_none() {
+            false
+        } else if in_private_space {
+            in_manager_space
+        } else {
+            in_manager_space || in_editor_space
+        }
+    }
 }
 
 /// The caller's role on one asset, as the API shows it.
@@ -272,8 +296,6 @@ pub fn asset_view(
     let space_id = row.space_id;
     let in_viewer_space = space_id.is_some_and(|id| ctx.viewer_space_ids.contains(&id));
     let in_editor_space = space_id.is_some_and(|id| ctx.editor_space_ids.contains(&id));
-    let in_manager_space = space_id.is_some_and(|id| ctx.manager_space_ids.contains(&id));
-    let in_private_space = space_id.is_some_and(|id| ctx.private_space_ids.contains(&id));
 
     let space_role = if in_editor_space {
         Some(AssetAccessRole::Editor)
@@ -312,20 +334,7 @@ pub fn asset_view(
         } else {
             owner
         });
-    // A guest never shares, not even their own asset: the directory shows a guest only
-    // themselves, so a guest's email lookup would reveal who is a member.
-    let can_share = !trashed
-        && (if ctx.caller_is_guest {
-            false
-        } else if owner {
-            true
-        } else if space_id.is_none() {
-            false
-        } else if in_private_space {
-            in_manager_space
-        } else {
-            in_manager_space || in_editor_space
-        });
+    let can_share = !trashed && ctx.can_share(row);
     let can_duplicate = !trashed
         && !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
         && (owner || in_viewer_space || grant_role.is_some());
