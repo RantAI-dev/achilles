@@ -291,6 +291,44 @@ mod tests {
         allows(&origin, cookie, WEB, &cors_origins())
     }
 
+    #[tokio::test]
+    async fn cors_exposes_the_crdt_generation_header_to_an_allowed_origin() {
+        use tower::ServiceExt;
+
+        let cors = cors_layer(&WebConfig {
+            cors_allowed_origins: vec![CORS.to_owned()],
+            web_origin: WEB.to_owned(),
+            trusted_proxies: Vec::new(),
+        })
+        .expect("a configured CORS origin builds the layer");
+        let app = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .layer(cors);
+        let response = app
+            .oneshot(
+                axum::http::Request::builder()
+                    .uri("/")
+                    .header(header::ORIGIN, CORS)
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let exposed = response
+            .headers()
+            .get("access-control-expose-headers")
+            .expect("the CORS layer exposes headers to an allowed origin")
+            .to_str()
+            .unwrap();
+        assert!(
+            exposed
+                .to_ascii_lowercase()
+                .contains("achilles-crdt-generation"),
+            "a CORS client must read the generation header, got: {exposed}"
+        );
+    }
+
     #[test]
     fn a_cookie_request_needs_a_present_and_allowed_origin() {
         assert!(!decide(None, true), "missing Origin with a cookie");
