@@ -121,6 +121,14 @@ Close codes:
 | 1013 | A dependency is down, or the room did not open. | Reconnect later. |
 | 1001 | The server is shutting down. | Reconnect later. |
 
+When a permission is deleted, the server rechecks the affected document sockets within about
+a second: each server process tails the `permission.revoked` outbox rows the delete wrote and
+closes the members who lost view access, or dropped below editor, with `4403` after an `ERROR`
+frame. Members who keep their access stay connected. At boot the tailer rechecks every live
+room once, covering sockets accepted while it starts. If an access check cannot answer, that
+recheck stays owed and is retried on the next poll, about a second later, until it does. The
+periodic revalidation remains as a backstop.
+
 Viewers and commenters join and sync but their UPDATEs close with `4403`; nobody receives an
 uncommitted update. Presence is per document socket: awareness you send reaches the other
 members under your session's identity, and a member who leaves (or clears with an empty payload)

@@ -5,6 +5,7 @@
 pub mod access;
 pub mod boot;
 pub mod handlers;
+pub(crate) mod revocation;
 mod transport;
 
 use std::collections::HashSet;
