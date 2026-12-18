@@ -679,7 +679,7 @@ export const ContextSidebar: React.FC<{
         return (
           <div className="flex flex-col h-full overflow-hidden">
             {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
-            <h2 className="sr-only">Approvals</h2>
+            <h2 className="sr-only">Requests</h2>
 
             <div className="flex-1 px-2 pt-1 pb-2 overflow-y-auto scroll-fade-y">
               <p className="px-2 pt-2 mb-1.5 text-xs font-medium text-fg-3">
