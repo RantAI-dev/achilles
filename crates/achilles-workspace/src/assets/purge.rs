@@ -82,6 +82,20 @@ const EMPTY_TRASH_PAGE: usize = 100;
 /// all; at the bound the walk stops and `has_more` reports the rows left.
 const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 
+/// One page of Empty Trash candidates in `(trashed_at, id)` keyset order, newest first.
+/// The cursor bound is a plain row comparison with no `IS NULL` alternative: wrapped in
+/// an `OR`, the planner keeps it out of the index condition under a generic plan and
+/// filters rows the index scan walks past on every page. The first page binds
+/// `+infinity` and the nil uuid, so the bound admits every trashed row and stays an
+/// index condition from the start.
+pub const EMPTY_TRASH_PAGE_SQL: &str = "SELECT a.id, \
+     to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+     FROM workspace_assets a \
+     WHERE a.org_id = $1 AND a.trashed_at IS NOT NULL \
+       AND (a.owner_id = $2 OR a.space_id = ANY($3)) \
+       AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
+     ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6";
+
 /// The audit actor a hook actor records as: the user or guest, or the system for a job.
 fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
     Ok(match actor.user_id {
@@ -525,27 +539,19 @@ impl WorkspaceService {
         cursor: Option<&(String, Uuid)>,
     ) -> Result<Vec<(Uuid, String)>, WorkspaceError> {
         let (after_at, after_id) = match cursor {
-            Some((at, id)) => (Some(at.clone()), Some(*id)),
-            None => (None, None),
+            Some((at, id)) => (at.clone(), *id),
+            None => ("+infinity".to_owned(), Uuid::nil()),
         };
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(
-            "SELECT a.id, \
-             to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-             FROM workspace_assets a \
-             WHERE a.org_id = $1 AND a.trashed_at IS NOT NULL \
-               AND (a.owner_id = $2 OR a.space_id = ANY($3)) \
-               AND ($4::text IS NULL OR (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid)) \
-             ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6",
-        )
-        .bind(caller.org_id)
-        .bind(caller.user_id)
-        .bind(manageable)
-        .bind(after_at)
-        .bind(after_id)
-        .bind(i64::try_from(EMPTY_TRASH_PAGE).unwrap_or(i64::MAX))
-        .fetch_all(&mut *tx)
-        .await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(EMPTY_TRASH_PAGE_SQL)
+            .bind(caller.org_id)
+            .bind(caller.user_id)
+            .bind(manageable)
+            .bind(after_at)
+            .bind(after_id)
+            .bind(i64::try_from(EMPTY_TRASH_PAGE).unwrap_or(i64::MAX))
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         Ok(rows)
     }
