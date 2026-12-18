@@ -23,7 +23,9 @@ fn inbound(message: Message) -> Option<DocInbound> {
 fn outbound(frame: DocOutbound) -> Message {
     match frame {
         DocOutbound::Text(text) => Message::Text(text.into()),
-        DocOutbound::Binary(bytes) => Message::Binary(bytes::Bytes::copy_from_slice(&bytes)),
+        // The Arc is the shared frame every member's queue holds: taking it as the
+        // Bytes owner sends that same allocation, with no per-member copy.
+        DocOutbound::Binary(bytes) => Message::Binary(bytes::Bytes::from_owner(bytes)),
         DocOutbound::Ping => Message::Ping(bytes::Bytes::new()),
         DocOutbound::Close { code, reason } => Message::Close(Some(CloseFrame {
             code,
@@ -96,6 +98,19 @@ mod tests {
             }))),
             None
         );
+    }
+
+    #[test]
+    fn outbound_binary_keeps_the_shared_buffer_without_copying() {
+        let binary: Arc<[u8]> = Arc::from(vec![9_u8, 8, 7].as_slice());
+        let ptr = binary.as_ptr();
+        match outbound(DocOutbound::Binary(binary)) {
+            Message::Binary(bytes) => {
+                assert_eq!(bytes.as_ptr(), ptr, "the frame buffer is sent as-is");
+                assert_eq!(&bytes[..], &[9, 8, 7]);
+            }
+            other => panic!("expected binary, got {other:?}"),
+        }
     }
 
     #[test]
