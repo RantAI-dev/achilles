@@ -46,6 +46,7 @@ pub enum ErrorCode {
     ShareLinkExpired,
     ShareLinkRevoked,
     ShareSelfGrant,
+    AssetLegalHold,
 }
 
 #[rustfmt::skip]
@@ -93,6 +94,7 @@ impl ErrorCode {
         ErrorCode::ShareLinkExpired,
         ErrorCode::ShareLinkRevoked,
         ErrorCode::ShareSelfGrant,
+        ErrorCode::AssetLegalHold,
     ];
 
     /// The string sent to clients.
@@ -140,6 +142,7 @@ impl ErrorCode {
             Self::ShareLinkExpired => "share_link_expired",
             Self::ShareLinkRevoked => "share_link_revoked",
             Self::ShareSelfGrant => "share_self_grant",
+            Self::AssetLegalHold => "asset_legal_hold",
         }
     }
 
@@ -189,6 +192,7 @@ impl ErrorCode {
             Self::ShareLinkExpired => 404,
             Self::ShareLinkRevoked => 404,
             Self::ShareSelfGrant => 409,
+            Self::AssetLegalHold => 409,
         }
     }
 
@@ -238,6 +242,7 @@ impl ErrorCode {
             Self::ShareLinkExpired => "This share link has expired. Ask the person who sent it for a new link.",
             Self::ShareLinkRevoked => "This share link was revoked. Ask the person who sent it for a new link.",
             Self::ShareSelfGrant => "You already have access to this asset. Ask someone else who can share it to add you directly.",
+            Self::AssetLegalHold => "This file is under a legal hold and cannot be deleted.",
         }
     }
 }

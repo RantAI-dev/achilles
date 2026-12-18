@@ -23,7 +23,7 @@ use crate::storage::{lock_org_storage, shift_blob_to_live, shift_blob_to_trashed
 /// Every blob the asset's versions reference, as `(blob_id, size_bytes, count)` in blob id
 /// order: `blob_id` of every version plus each non-null `thumbnail_blob_id`, counted when a
 /// version shares a blob with another. Sizes come from `blobs`, the ledger's insert fallback.
-async fn asset_blob_refs(
+pub(crate) async fn asset_blob_refs(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
@@ -75,7 +75,7 @@ fn add_ref(by_blob: &mut HashMap<Uuid, (i64, i32)>, blob_id: Uuid, size: i64, co
 impl WorkspaceService {
     /// Whether `caller` may trash or restore `row`: its owner, or a manager of its Space.
     /// In My Drive only the owner ever qualifies; a direct editor grant does not.
-    async fn may_trash_on(
+    pub(crate) async fn may_trash_on(
         &self,
         conn: &mut PgConnection,
         caller: &WorkspaceCaller,

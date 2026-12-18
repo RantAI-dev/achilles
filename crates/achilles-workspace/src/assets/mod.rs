@@ -5,6 +5,7 @@ pub mod duplicate;
 pub mod grants;
 pub mod moving;
 pub mod principals;
+pub mod purge;
 pub mod rename;
 pub mod row;
 pub mod sharing;

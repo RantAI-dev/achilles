@@ -35,6 +35,7 @@ mod blob_guard;
 pub(crate) mod failure;
 mod ledger;
 mod prune;
+mod purge_trash;
 mod reconcile;
 mod retry;
 
@@ -46,13 +47,17 @@ pub use ledger::{
     take_reservation, used_bytes,
 };
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
+pub use purge_trash::{
+    PURGE_TRASH_FIRST_DELAY, PURGE_TRASH_INTERVAL, PurgeTrashReport, run_purge_trash_loop,
+    run_purge_trash_once,
+};
 pub use reconcile::{
     LedgerCorrection, ReconcileOutcome, STORAGE_RECONCILE_FIRST_DELAY, STORAGE_RECONCILE_INTERVAL,
     STORAGE_RECONCILE_RETRY_DELAY, STORAGE_RECONCILE_UNLOCK_TIMEOUT, reconcile_org,
     run_storage_reconcile_loop, run_storage_reconcile_loop_with_page_size,
     run_storage_reconcile_once,
 };
-pub use retry::{IsStorageLimit, retry_after_prune};
+pub use retry::{IsRetryable, IsStorageLimit, retry_after_prune, retry_retryable};
 
 /// The storage quota contributors registered at boot, shared by every guard and the reconciler.
 pub type Contributors = Arc<[Arc<dyn StorageQuotaContributor<PgConnection>>]>;

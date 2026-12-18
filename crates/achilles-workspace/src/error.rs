@@ -28,6 +28,9 @@ pub enum WorkspaceError {
     /// The asset is in Trash (`trashed_at` set); a client offers Restore instead of a retry.
     #[error("asset is trashed")]
     AssetTrashed,
+    /// A legal hold covers the asset; it cannot be purged from Trash.
+    #[error("asset under legal hold")]
+    AssetLegalHold,
     /// The email or group a share names matches no active person or group of the org. One answer
     /// for every reason, so the API does not show who is in the org.
     #[error("share recipient not found")]
@@ -82,6 +85,7 @@ impl From<WorkspaceError> for ApiError {
                 Self::new(ErrorCode::Conflict).with_message(message)
             }
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
+            WorkspaceError::AssetLegalHold => Self::new(ErrorCode::AssetLegalHold),
             WorkspaceError::ShareRecipientNotFound => Self::new(ErrorCode::ShareRecipientNotFound),
             WorkspaceError::ShareSelfGrant => Self::new(ErrorCode::ShareSelfGrant),
             WorkspaceError::ShareLinkExpired => Self::new(ErrorCode::ShareLinkExpired),
