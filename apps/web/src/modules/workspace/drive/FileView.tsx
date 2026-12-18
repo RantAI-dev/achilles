@@ -1,0 +1,107 @@
+import React, { useCallback, useState } from 'react';
+import type { AssetResponse } from '../../../api/clients/workspace';
+import { triggerFileDownload } from '../../../api/clients/fileDownload';
+import { formatMutationError } from '../../../api/errors';
+import { useRuntime } from '../../../api/RuntimeProvider';
+import { Button } from '../../../components/ui/button';
+import { formatBytes } from '../../meetings/MeetingRecordingsPanel';
+import { FilePreview } from './FilePreview';
+import { isShareLinkEndError, useMintFileDownload, type MintFileDownload } from './useAssetDownload';
+
+interface FileViewProps {
+  asset: AssetResponse;
+  /** The link that opened this file alone, or null when normal access is what opened it. */
+  shareLinkId: string | null;
+  /** Why the opening link ended (the session's link-end line), or null. */
+  linkEnd: string | null;
+  onBack: () => void;
+  /** Non-link download failures (a toast at the module level). */
+  onError?: (err: unknown) => void;
+  /** The minter to use instead of the transport one; tests inject theirs. */
+  mint?: MintFileDownload;
+}
+
+/**
+ * An opened Drive file: its name, size and type, a Download and Back to Drive, then the
+ * preview its type allows. Name and size come from the single read's currentVersion.
+ */
+export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd, onBack, onError, mint: mintOverride }) => {
+  const external = useRuntime().router.external('workspace');
+  const hookMint = useMintFileDownload(asset.id, shareLinkId);
+  const mint = mintOverride ?? hookMint;
+  const [localLinkEnd, setLocalLinkEnd] = useState<string | null>(null);
+  const endedLink = linkEnd ?? localLinkEnd;
+
+  const handleLinkEnd = useCallback((message: string) => setLocalLinkEnd(message), []);
+
+  const version = asset.currentVersion ?? null;
+  const filename = version?.filename ?? asset.title;
+  const contentType = version?.contentType ?? null;
+  const sizeBytes = version?.sizeBytes ?? null;
+  const sizeText = sizeBytes !== null ? formatBytes(sizeBytes) : '';
+
+  const download = useCallback(() => {
+    void (async () => {
+      try {
+        const target = await mint('attachment');
+        await triggerFileDownload(external, target.url, target.filename);
+      } catch (err) {
+        if (isShareLinkEndError(err)) {
+          setLocalLinkEnd(formatMutationError(err));
+        } else {
+          onError?.(err);
+        }
+      }
+    })();
+  }, [mint, external, onError]);
+
+  const meta = [sizeText, contentType].filter(Boolean).join(' · ');
+
+  return (
+    <div className="flex h-full flex-col bg-background">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-border px-4 py-3">
+        <Button type="button" variant="outline" size="md" onClick={onBack} aria-label="Back to Drive">
+          Back to Drive
+        </Button>
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-base font-semibold text-foreground">{filename}</h1>
+          {meta && <p className="truncate text-xs text-muted-foreground">{meta}</p>}
+        </div>
+        <Button
+          type="button"
+          variant="default"
+          size="md"
+          onClick={download}
+          disabled={version === null}
+          aria-label="Download"
+        >
+          Download
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        {endedLink ? (
+          <div className="flex min-h-40 items-center justify-center rounded-lg border border-border bg-muted/30 px-6 py-10 text-center">
+            <p role="alert" className="max-w-md text-sm font-medium text-foreground">
+              {endedLink}
+            </p>
+          </div>
+        ) : version === null ? (
+          <div className="flex min-h-40 items-center justify-center rounded-lg border border-border bg-muted/30 px-6 py-10 text-center">
+            <p className="max-w-md text-sm text-muted-foreground">
+              This file has no uploaded content yet.
+            </p>
+          </div>
+        ) : (
+          <FilePreview
+            contentType={contentType}
+            filename={filename}
+            sizeBytes={sizeBytes}
+            mint={mint}
+            onDownload={download}
+            onLinkEnd={handleLinkEnd}
+          />
+        )}
+      </div>
+    </div>
+  );
+};
