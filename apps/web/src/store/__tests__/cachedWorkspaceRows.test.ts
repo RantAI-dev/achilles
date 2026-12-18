@@ -270,6 +270,27 @@ describe('serverRetrievalCheck', () => {
     ).toEqual({ allowed: true });
   });
 
+  it('fails closed when a folder rule is active and the row Space is unknown', () => {
+    const leadershipRule: AiExcludedFolder[] = [
+      { id: 'f-2', name: 'Leadership', department: 'Leadership', itemCount: 1, excluded: true },
+    ];
+    // A seeded allowed file (content entry present) read through a direct grant: the server
+    // fills no Space for a non-viewer, so folder checks see no Space name to match.
+    const hidden = mapAsset(
+      assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', title: 'Team Onboarding Guide', space: null })
+    );
+    expect(hidden.spaceId).toBeUndefined();
+    expect(serverRetrievalCheck(hidden, [], leadershipRule)).toEqual({
+      allowed: false,
+      reason: 'folder_excluded',
+    });
+    // The same file with its Space visible is judged by that Space, not refused blindly.
+    const visible = mapAsset(
+      assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', title: 'Team Onboarding Guide' })
+    );
+    expect(serverRetrievalCheck(visible, [space({})], leadershipRule)).toEqual({ allowed: true });
+  });
+
   it('denies a file in an AI-excluded folder', () => {
     const asset = mapAsset(assetRow({ space: { id: 'space-1', name: 'Legal & Contracts' } }));
     expect(
