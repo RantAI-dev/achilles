@@ -757,10 +757,14 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     let mut index = PlaceIndex::empty();
     index.commit(resolution.take_staged());
     assert_eq!(index.known_clock(42), 20_001);
-    // A hash lookup compares a name only on a hash match; a scan would compare about
-    // 200 million times for these 20,001 distinct keys.
+    // A hash lookup compares a name only on a tag match (here the full hash
+    // must match before any name is compared, which is stricter); a scan
+    // would compare about 200 million times for these 20,001 distinct keys
+    // in each table. The bound sits far above the counted tag matches a
+    // hash lookup makes (0 over 20 measured runs, the hasher being
+    // randomly seeded each time) and far below any scan.
     assert!(
-        intern_comparisons() <= 2 * 20_001,
+        intern_comparisons() <= 1_000,
         "{} comparisons",
         intern_comparisons()
     );
@@ -774,6 +778,59 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
         )],
     );
     assert!(resolve_update(&doc, &index, &wire(&resent)).is_ok());
+    // Committing the same names a second time (under a new client, so the
+    // ranges stage again) is all hits: each hit costs at least one counted
+    // comparison, so a scan that bypasses the counter reads 0 here.
+    let mut second_blocks = vec![RawBlock::item(BlockSpec::root(
+        ContentSpec::TypeXmlElement("paragraph".into()),
+        "default",
+    ))];
+    for i in 0..20_000_u32 {
+        second_blocks.push(RawBlock::item(
+            BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(i64::from(i))]))
+                .with_parent_sub(&format!("key{i}")),
+        ));
+    }
+    let mut second = resolve_update(
+        &doc,
+        &index,
+        &wire(&UpdateSpec::one_client(43, 0, second_blocks)),
+    )
+    .unwrap();
+    reset_intern_comparisons();
+    index.commit(second.take_staged());
+    assert!(
+        intern_comparisons() >= 20_001,
+        "{} comparisons on the second commit",
+        intern_comparisons()
+    );
+    // Resolve counts too: 20,000 items under one repeated key in a single
+    // update are hits in the per-resolve shared-name table after the first,
+    // so a scan there that bypasses the counter reads near 0.
+    let mut repeated_blocks = vec![RawBlock::item(BlockSpec::root(
+        ContentSpec::TypeXmlElement("paragraph".into()),
+        "default",
+    ))];
+    for i in 0..20_000_i64 {
+        repeated_blocks.push(RawBlock::item(
+            BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(i)]))
+                .with_parent_sub("key0"),
+        ));
+    }
+    reset_intern_comparisons();
+    assert!(
+        resolve_update(
+            &doc,
+            &index,
+            &wire(&UpdateSpec::one_client(44, 0, repeated_blocks)),
+        )
+        .is_ok()
+    );
+    assert!(
+        intern_comparisons() >= 19_999,
+        "{} comparisons resolving repeated keys",
+        intern_comparisons()
+    );
 }
 
 #[test]
