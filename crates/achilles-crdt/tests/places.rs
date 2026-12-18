@@ -3,6 +3,7 @@
     clippy::expect_used,
     clippy::panic,
     clippy::indexing_slicing,
+    clippy::single_range_in_vec_init,
     reason = "tests"
 )]
 //! Place resolution (W4-3) against the generic index: neighbours must
@@ -1075,5 +1076,81 @@ fn a_type_chain_stacked_over_a_stored_parent_past_the_cap_is_refused() {
     assert_eq!(
         resolve_update(&doc, &index, &wire(&stacked(25))).err(),
         Some(HandlerViolation::TooDeep)
+    );
+}
+
+#[test]
+fn a_skipped_gap_the_index_does_not_hold_is_refused() {
+    // The index knows client 42 through clock 4. An entry starting at 4 that steps
+    // over 4..6 (or partly over 3..5) jumps over clocks nobody has seen. The decoder
+    // does not fill `skipped` yet, so the field is set on the decoded update here.
+    let (doc, index) = loaded(42, "hi");
+    for gap in [4..6, 3..5] {
+        let mut update = wire(&UpdateSpec::one_client(
+            42,
+            4,
+            vec![RawBlock::item(BlockSpec::child(
+                (42, 1),
+                ContentSpec::Text("x".into()),
+            ))],
+        ));
+        update.clients[0].skipped = vec![gap];
+        assert_eq!(
+            resolve_update(&doc, &index, &update).err(),
+            Some(HandlerViolation::Structural)
+        );
+    }
+}
+
+#[test]
+fn a_skipped_gap_the_index_holds_is_accepted() {
+    // A gap wholly within the known clocks restates ground the index already holds,
+    // and a delete reaching into it is covered by the known clock.
+    let (doc, index) = loaded(42, "hi");
+    let mut update = wire(&UpdateSpec::one_client(
+        42,
+        4,
+        vec![RawBlock::item(BlockSpec::child(
+            (42, 1),
+            ContentSpec::Text("x".into()),
+        ))],
+    ));
+    update.clients[0].skipped = [2..4].to_vec();
+    assert!(resolve_update(&doc, &index, &update).is_ok());
+    let mut deleting = wire(
+        &UpdateSpec::one_client(
+            42,
+            4,
+            vec![RawBlock::item(BlockSpec::child(
+                (42, 1),
+                ContentSpec::Text("x".into()),
+            ))],
+        )
+        .with_deletes(vec![(42, vec![(3, 1)])]),
+    );
+    deleting.clients[0].skipped = [2..4].to_vec();
+    assert!(resolve_update(&doc, &index, &deleting).is_ok());
+}
+
+#[test]
+fn a_delete_reaching_into_an_unheld_skipped_gap_is_refused() {
+    // The entry's end clock (6) spans the gap, but the gap carries no clocks: a
+    // delete range inside it is not covered by the limit.
+    let (doc, index) = loaded(42, "hi");
+    let mut update = wire(
+        &UpdateSpec::one_client(
+            42,
+            4,
+            vec![
+                RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("a".into()))),
+                RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("b".into()))),
+            ],
+        )
+        .with_deletes(vec![(42, vec![(4, 2)])]),
+    );
+    update.clients[0].skipped = [4..6].to_vec();
+    assert_eq!(
+        resolve_update(&doc, &index, &update).err(),
+        Some(HandlerViolation::Structural)
     );
 }
