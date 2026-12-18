@@ -19,7 +19,9 @@ use std::time::Duration;
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::config::{AppEnv, WebConfig};
-use achilles_core::workspace_hooks::{BoxFuture, HookActor, LegalHoldGuard, StorageHookError};
+use achilles_core::workspace_hooks::{
+    AssetPurgeHook, BoxFuture, HookActor, LegalHoldGuard, StorageHookError,
+};
 use achilles_crdt::CrdtPurgeHook;
 use achilles_notify::{
     NotificationEvent, NotificationPublisher, NotificationRegistry, NotificationSource,
@@ -857,5 +859,113 @@ async fn boot_purge_hook_removes_crdt_rows_and_schedules_reclaim_for_the_pinned_
     .await
     .unwrap();
     assert_eq!(jobs, 1);
+    db.finish().await;
+}
+
+/// Fails the purge of one asset, as a hook whose transaction must roll back.
+struct FailingHook(Uuid);
+
+impl AssetPurgeHook<PgConnection> for FailingHook {
+    fn name(&self) -> &'static str {
+        "failing"
+    }
+
+    fn purge_asset<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        asset_id: Uuid,
+        _kind: achilles_core::asset_kind::AssetKind,
+    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
+        Box::pin(async move {
+            if asset_id == self.0 {
+                Err(StorageHookError {
+                    hook: "failing",
+                    message: "refused".to_owned(),
+                    is_retryable: false,
+                })
+            } else {
+                Ok(())
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn empty_trash_route_continues_past_a_failing_asset() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let auth = auth_service_for(&pool);
+    let (org_id, owner, owner_cookie) = owner_session(&pool, &auth).await;
+    let svc = service(pool.clone(), plain_hooks());
+    let me = owner_caller(owner, org_id);
+
+    // Trashed oldest first, so Empty Trash meets newest, middle (failing), oldest.
+    let mut assets = Vec::new();
+    for title in ["Oldest", "Middle", "Newest"] {
+        let view = svc
+            .create_asset(
+                &me,
+                CreateAssetInput {
+                    kind: achilles_core::asset_kind::AssetKind::Doc,
+                    title: title.to_owned(),
+                    space_id: None,
+                },
+            )
+            .await
+            .unwrap();
+        svc.trash_asset(&me, view.id).await.unwrap();
+        assets.push(view.id);
+    }
+    let (oldest, middle, newest) = (assets[0], assets[1], assets[2]);
+
+    let hooks = WorkspaceHooks::builder()
+        .with_purge_hook(Arc::new(FailingHook(middle)))
+        .build()
+        .unwrap();
+    let app = build_router_for_test(pool.clone(), Arc::clone(&auth), hooks);
+    let (status, body) = request(
+        &app,
+        &owner_cookie,
+        "POST",
+        "/v1/workspace/trash/empty",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["purgedCount"], 2, "{body}");
+    assert_eq!(body["skippedHeldCount"], 0, "{body}");
+    assert_eq!(body["failedCount"], 1, "{body}");
+    assert_eq!(body["hasMore"], false, "{body}");
+
+    for gone in [oldest, newest] {
+        let (status, body) = request(
+            &app,
+            &owner_cookie,
+            "GET",
+            &format!("/v1/workspace/assets/{gone}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+    let (status, body) = request(
+        &app,
+        &owner_cookie,
+        "GET",
+        &format!("/v1/workspace/assets/{middle}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["trashedAt"].is_string(), "{body}");
+    let emptied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE org_id = $1 AND action = 'workspace.trash_emptied'",
+    )
+    .bind(org_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(emptied, 1);
     db.finish().await;
 }
