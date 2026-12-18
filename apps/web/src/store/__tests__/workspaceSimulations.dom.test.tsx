@@ -6,6 +6,7 @@ import type { AssetResponse, SpaceResponse } from '../../api/clients/workspace';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../api/queries/workspaceKeys';
 import { RuntimeProvider, useSessionEpoch } from '../../api/RuntimeProvider';
 import { API_ONLY, scriptedRuntime, tick } from '../../auth/__tests__/fakeServer';
+import { clearPersistedWorkspace } from '../../data/persistence';
 import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../AchillesContext';
 import { resetAllStores } from '../resetRegistry';
@@ -61,14 +62,14 @@ function Probe() {
   return null;
 }
 
-function mount() {
+function mount(dataSource: typeof seedWorkspaceDataSource = seedWorkspaceDataSource) {
   const { runtime } = scriptedRuntime({}, { migrated: ['workspace'] });
   runtime.setCapabilities(['workspace']);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <RuntimeProvider runtime={runtime}>
         <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
-          <AchillesProvider dataSource={seedWorkspaceDataSource}>
+          <AchillesProvider dataSource={dataSource}>
             <Probe />
           </AchillesProvider>
         </AccessProvider>
@@ -242,6 +243,73 @@ describe('agent knowledge scope over cached server rows', () => {
     const updated = ctx.agents.find((a) => a.id === created!.id);
     expect(updated?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
     expect(updated?.knowledgeAssetIds).toEqual([HANDBOOK]);
+  });
+});
+
+describe('agent refusal of a per-file AI-excluded file', () => {
+  const HR_FILE = '8c8ec940-719b-5212-a287-45babe110307';
+
+  it('refuses the HR file by its per-file exclusion, with folder rules off', () => {
+    clearPersistedWorkspace();
+    const noFolderRules = {
+      ...seedWorkspaceDataSource,
+      loadInitialSnapshot: () => ({
+        ...seedWorkspaceDataSource.loadInitialSnapshot(),
+        aiExcludedFolders: [],
+      }),
+    };
+    mount(noFolderRules);
+    act(() => {
+      client.setQueryData(workspaceKeys.spaces(epoch), [
+        spaceRow({
+          id: LEADERSHIP_SPACE,
+          name: 'Leadership',
+          visibility: 'private',
+          access: { role: 'manager', canManage: true, canCreateAssets: true },
+        }),
+      ]);
+      client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+        pages: [
+          {
+            data: [
+              assetRow({
+                id: HR_FILE,
+                title: 'HR Compensation Guidelines',
+                space: { id: LEADERSHIP_SPACE, name: 'Leadership' },
+              }),
+            ],
+            nextCursor: null,
+          },
+        ],
+        pageParams: [null],
+      });
+    });
+
+    let created: ReturnType<typeof ctx.createAgent>;
+    act(() => {
+      created = ctx.createAgent({
+        name: 'People Helper',
+        visibility: 'organization',
+        instructions: 'Answer from bound sources only.',
+        knowledgeSpaceIds: [LEADERSHIP_SPACE],
+        allowedTools: ['search_workspace'],
+      });
+    });
+    expect(created?.knowledgeSpaceIds).toEqual([LEADERSHIP_SPACE]);
+
+    act(() =>
+      ctx.invokeAgentPrompt({
+        agentId: created!.id,
+        prompt: 'What are the compensation bands?',
+        surface: 'agents-playground',
+      })
+    );
+    const messages = ctx.agentPlaygroundMessages[`${ctx.currentUser.id}:${created!.id}`] ?? [];
+    const reply = messages[messages.length - 1];
+    expect(reply.content).toContain('HR Compensation Guidelines');
+    expect(reply.content).toContain('Excluded: confidential file');
+    expect(reply.content).not.toContain('AI Governance');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HR_FILE);
   });
 });
 
