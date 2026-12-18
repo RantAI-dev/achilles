@@ -51,12 +51,15 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
   onLinkEndRef.current = onLinkEnd;
   const tooLarge =
     sizeBytes !== null && Number.isFinite(sizeBytes) && sizeBytes > PDF_PREVIEW_MAX_BYTES;
-  const { data, error, isError } = useInlineFileUrl(fileKey, mint, !tooLarge, 'attachment');
+  const { data, error, isError, refetch } = useInlineFileUrl(fileKey, mint, !tooLarge, 'attachment');
+  const refetchRef = useRef(refetch);
+  refetchRef.current = refetch;
   // Pin the first URL this mounted view gets: FileView is keyed by asset id, so one mount is
   // one file, and a background re-mint must not restart the load (a second download, page 1).
-  const pinnedUrlRef = useRef<string | null>(null);
-  if (pinnedUrlRef.current === null && data) pinnedUrlRef.current = data;
-  const url = pinnedUrlRef.current;
+  // The one exception is a refused fetch below, which re-pins to a fresh URL exactly once.
+  const [pinnedUrl, setPinnedUrl] = useState<string | null>(null);
+  if (pinnedUrl === null && data) setPinnedUrl(data);
+  const url = pinnedUrl;
   const [phase, setPhase] = useState<PdfPhase>('loading');
   const [bytesTooLarge, setBytesTooLarge] = useState(false);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
@@ -69,14 +72,15 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
   const annotationModeRef = useRef(0);
   const loadTokenRef = useRef(0);
   const renderTokenRef = useRef(0);
+  const retriedRef = useRef(false);
 
   useEffect(() => {
     if (!isError) return;
     // A background re-mint failing after a URL is held must not replace a shown page.
-    if (pinnedUrlRef.current !== null) return;
+    if (pinnedUrl !== null) return;
     if (isShareLinkEndError(error)) onLinkEndRef.current(formatMutationError(error));
     else setPhase('failed');
-  }, [isError, error]);
+  }, [isError, error, pinnedUrl]);
 
   // Load the document once per minted URL: lazy pdf.js, the passthrough fetch through the
   // router (so the demo door's bytes arrive the same way), then getDocument on the bytes.
@@ -99,7 +103,21 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         // ENABLE (never ENABLE_FORMS / ENABLE_STORAGE): static appearance streams only.
         annotationModeRef.current = pdfjs.AnnotationMode.ENABLE;
         const res = await externalRef.current(url, { signal: controller.signal });
-        if (!res.ok) throw new Error('download refused');
+        if (!res.ok) {
+          // A cached URL can outlive its 300 s signing life inside the query's stale window, so
+          // a refusal is not yet fatal: re-mint once, and restart the load only on a changed URL.
+          // An abort never reaches here (the fetch rejects instead), so this stays one retry.
+          if (!retriedRef.current && !stale()) {
+            retriedRef.current = true;
+            const fresh = (await refetchRef.current()).data;
+            if (stale()) return;
+            if (fresh && fresh !== url) {
+              setPinnedUrl(fresh);
+              return;
+            }
+          }
+          throw new Error('download refused');
+        }
         const bytes = await res.arrayBuffer();
         if (stale()) return;
         // The declared size can be null or wrong; the cap binds on the bytes actually fetched.
