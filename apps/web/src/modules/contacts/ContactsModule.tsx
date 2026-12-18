@@ -110,16 +110,22 @@ export const ContactsModule: React.FC = () => {
   // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
   const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
   const listCovered = (isPhone || overlaysList) && !!profile && peopleTab && !showChart;
-  // The Search button at the top opens the field; a profile page would hide it, so the list comes back first.
+  // The Search button at the top opens the field. A result opens its profile over the search, and Back
+  // returns to the results with the query kept, as in iOS Contacts and Slack.
   const phoneSearching = isPhone && searchOpen && !showChart;
   usePhoneBack(phoneSearching, () => setContactsSearchOpen(false));
   useEffect(() => () => setContactsSearchOpen(false), []);
   useEffect(() => {
     if (!isPhone) setContactsSearchOpen(false);
   }, [isPhone]);
+  // Whenever the phone field closes (Cancel, Back), the list is whole again: nothing on screen says it is filtered.
   useEffect(() => {
-    if (phoneSearching && profileId) closeProfile();
-  }, [phoneSearching, profileId, closeProfile]);
+    if (isPhone && !searchOpen) setSearch('');
+  }, [isPhone, searchOpen]);
+  // Search from the org chart goes back to the list and opens the field there, so it never stays open without one.
+  useEffect(() => {
+    if (isPhone && searchOpen && showChart) setChartOpen(false);
+  }, [isPhone, searchOpen, showChart, setChartOpen]);
   const title =
     tab === 'agents'
       ? 'AI agents'
