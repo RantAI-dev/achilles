@@ -29,6 +29,7 @@ const products: WorkContext[] = [
 function makeTeams(
   linkMap: Record<string, string[]>,
   setLinkMap: React.Dispatch<React.SetStateAction<Record<string, string[]>>>,
+  projects: Store["projects"],
   updateCalls?: Array<[string, string[]]>
 ): WorkTeams {
   return {
@@ -53,6 +54,7 @@ function makeTeams(
     createProduct: () => null,
     productProjects: (key) => linkMap[key] ?? [],
     updateProductProjects: (key, ids) => {
+      if (ids.some((id) => !projects.some((p) => p.id === id))) return "Project not yet visible";
       updateCalls?.push([key, [...ids]]);
       setLinkMap((previous) => ({ ...previous, [key]: [...new Set(ids)] }));
       return null;
@@ -69,7 +71,7 @@ const SurfaceHost: React.FC<{
 }> = ({ surface, projectId, open, productCalls }) => {
   const s = useAchilles();
   const [linkMap, setLinkMap] = useState<Record<string, string[]>>({});
-  const teams = useMemo(() => makeTeams(linkMap, setLinkMap, productCalls), [linkMap, productCalls]);
+  const teams = useMemo(() => makeTeams(linkMap, setLinkMap, s.projects, productCalls), [linkMap, s.projects, productCalls]);
   const props: DeliverySurfaceProps = {
     teams,
     items: s.tasks,
@@ -192,7 +194,7 @@ describe('delivery surfaces', () => {
     const Host: React.FC = () => {
       const s = useAchilles();
       const [linkMap, setLinkMap] = useState<Record<string, string[]>>({});
-      const teams = useMemo(() => makeTeams(linkMap, setLinkMap), [linkMap]);
+      const teams = useMemo(() => makeTeams(linkMap, setLinkMap, s.projects), [linkMap, s.projects]);
       const [projectId, setProjectId] = useState<string | null>(null);
       const create = () => {
         const project = s.createProject({ name: 'Campaign Test', key: 'CMP' });

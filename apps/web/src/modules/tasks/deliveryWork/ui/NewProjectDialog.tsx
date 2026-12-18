@@ -130,20 +130,33 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ open, onOpen
     return failures;
   };
 
+  const pendingLink = React.useRef<string | null>(null);
+  useEffect(() => {
+    // WorkTeams validates associations against the visible projects from this render.
+    if (!open || !createdProjectId || pendingLink.current !== createdProjectId) return;
+    pendingLink.current = null;
+    finishLinks(createdProjectId);
+  });
+
+  function finishLinks(id: string) {
+    const failures = syncProducts(id);
+    if (failures.length) {
+      setFormError(`The project exists, but product links could not be saved. ${failures.join(' ')}`);
+      return;
+    }
+    showToast('Project ready', 'Product links saved.', 'success');
+    onOpenChange(false);
+    setDraft(initialDraft(today, currentUser.id, focusProduct ? [focusProduct] : []));
+    surface.open({ kind: 'project', id, tab: 'overview' });
+  }
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     setFormError('');
     setErrors({});
     const nextErrors: Record<string, string> = {};
     if (createdProjectId) {
-      const failures = syncProducts(createdProjectId);
-      if (failures.length) {
-        setFormError(`The project exists, but product links could not be saved. ${failures.join(' ')}`);
-        return;
-      }
-      showToast('Project ready', 'Product links saved.', 'success');
-      onOpenChange(false);
-      surface.open({ kind: 'project', id: createdProjectId, tab: 'overview' });
+      finishLinks(createdProjectId);
       return;
     }
 
@@ -201,12 +214,9 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ open, onOpen
     const plan = buildTemplatePlan(draft.template, draft.targetDate, created.id);
     if (plan.specs.length) enqueueTemplate(personaKey, created.id, plan);
 
-    const failures = syncProducts(created.id);
-    if (failures.length) {
+    if (draft.products.length) {
+      pendingLink.current = created.id;
       setCreatedProjectId(created.id);
-      setFormError(
-        `The project exists, but product links could not be saved. ${failures.join(' ')} Select products again or retry.`
-      );
       return;
     }
     showToast('Project created', `"${created.name}" (${created.key}) is ready.`, 'success');
