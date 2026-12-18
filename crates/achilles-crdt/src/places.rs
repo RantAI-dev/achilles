@@ -43,7 +43,8 @@ pub const MAX_ROOT_NAME_BYTES: usize = 1_024;
 /// place carries its key the same way: yrs seats an inherited item under its left
 /// neighbour's key in the root map, and a place without the key would seat it under the
 /// root itself. Names and keys are shared `Arc`s, interned
-/// once per update, so equal names compare by pointer instead of copying 300 KB per item.
+/// once per update, so equal names compare by pointer instead of copying up to 1,024
+/// bytes per name.
 #[derive(Debug, Clone, Eq)]
 pub enum NominalPlace {
     Root {
@@ -177,8 +178,10 @@ impl PlaceIndex {
     }
 
     /// The stored place of one clock, before liveness is read. `None` when the clock is
-    /// unseen or a stored key does not resolve, so the caller refuses the update instead of
-    /// seating its item under no key.
+    /// unseen or a stored key does not resolve. Callers that require a place refuse on
+    /// `None` (`exact_place_of_id` and the resent-tail check in `compute_block`), so a
+    /// corrupt key cannot seat an item under no key there; `stored_shortcut` instead
+    /// reads `None` as "not held", as its doc spells out.
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
@@ -405,7 +408,13 @@ impl<'a> Ctx<'a> {
         self.index.and_then(|index| index.nominal_at(id))
     }
 
-    /// The document already holds this id and the index says where it sits.
+    /// The document already holds this id and the index says where it sits. `None` from
+    /// `stored_nominal` (unseen clock or unresolvable stored key) makes this false, which
+    /// alone refuses nothing: `id_present`, `parent_state` and `place_of_id` fall through
+    /// to the update's own block for the id and refuse only when it carries none either,
+    /// `deps_of` keeps the wire dependency instead of skipping it, and the depth count in
+    /// `compute_block` takes the in-update parent's depth instead of the stored one. It
+    /// reaches a stored lookup in `place_of_id` only once this has returned true.
     fn stored_shortcut(&self, id: Wid) -> bool {
         self.index.is_some()
             && id.clock < self.known_clock(id.client)
