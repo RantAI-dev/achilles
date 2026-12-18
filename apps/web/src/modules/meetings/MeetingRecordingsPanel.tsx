@@ -10,6 +10,7 @@ import { useDeleteRecording, useMeetingRecordings } from '../../api/queries/useM
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
+import { formatBytes } from '../../lib/formatBytes';
 import { cn } from '../../lib/cn';
 import { RecordingPlayerDialog } from './RecordingPlayerDialog';
 import { formatUnexpectedRecordingEnd } from './state/recordingState';
@@ -26,21 +27,6 @@ export function formatRecordingDuration(durationSeconds: number | null | undefin
   const ss = String(seconds).padStart(2, '0');
   if (hours > 0) return `${hours}:${String(minutes).padStart(2, '0')}:${ss}`;
   return `${minutes}:${ss}`;
-}
-
-/** `39 KB`, `380 MB`, `1.2 GB`. Empty when unknown. */
-export function formatBytes(sizeBytes: number | null | undefined): string {
-  if (sizeBytes == null || !Number.isFinite(sizeBytes) || sizeBytes < 0) return '';
-  if (sizeBytes < 1024) return `${Math.round(sizeBytes)} B`;
-  const units = ['KB', 'MB', 'GB', 'TB'];
-  let value = sizeBytes;
-  let unit = -1;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  const text = value >= 10 || Number.isInteger(value) ? String(Math.round(value)) : value.toFixed(1);
-  return `${text} ${units[unit]}`;
 }
 
 /** The recording date and time in the viewer's timezone. */
