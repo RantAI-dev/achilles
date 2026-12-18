@@ -229,21 +229,6 @@ pub async fn has_features_tables(conn: &mut PgConnection) -> Result<bool> {
     .map_err(db)
 }
 
-/// Checks whether `tasks.sprint_id` exists (for forward compatibility with a sibling sprint migration).
-pub async fn has_sprint_column(conn: &mut PgConnection) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM information_schema.columns
-            WHERE table_schema = current_schema()
-              AND table_name = 'tasks'
-              AND column_name = 'sprint_id'
-        )",
-    )
-    .fetch_one(conn)
-    .await
-    .map_err(db)
-}
-
 /// Verifies caller can read `project_id` and (when `require_active`) that it is active; returns its key.
 pub async fn project_key_checked(
     conn: &mut PgConnection,

@@ -3,7 +3,7 @@ pub use crate::items::detail::{get_item, load_detail};
 use crate::{
     Caller, Page, Result, access, begin, db, invalid,
     items::{
-        has_features_tables, has_sprint_column, product_checked, project_key_checked,
+        has_features_tables, product_checked, project_key_checked,
         types::{
             ArchiveFilter, FocusFilter, SortField, WorkItemSort, WorkItemSummary, WorkItemsFilter,
         },
@@ -294,15 +294,8 @@ pub async fn list_items(
     }
 
     let has_features = has_features_tables(&mut tx).await?;
-    let has_sprint = has_sprint_column(&mut tx).await?;
 
     if !filter.feature_ids.is_empty() && !has_features {
-        return Ok(Page {
-            data: Vec::new(),
-            next_cursor: None,
-        });
-    }
-    if !filter.sprint_ids.is_empty() && !has_sprint {
         return Ok(Page {
             data: Vec::new(),
             next_cursor: None,
@@ -448,9 +441,9 @@ pub async fn list_items(
         qb.push(&format!(" AND w.priority = ANY({p})"));
     }
 
-    if !filter.sprint_ids.is_empty() && has_sprint {
+    if !filter.sprint_ids.is_empty() {
         let p = qb.bind(filter.sprint_ids)?;
-        qb.push(&format!(" AND w.sprint_id = ANY({p})"));
+        qb.push(&format!(" AND EXISTS (SELECT 1 FROM work_sprint_items si WHERE si.org_id=w.org_id AND si.item_id=w.id AND si.sprint_id=ANY({p}))"));
     }
 
     if !filter.labels.is_empty() {

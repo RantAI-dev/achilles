@@ -94,7 +94,27 @@ pub async fn move_item(
     )
     .await?;
 
-    // Clear old project selected-item scope rows before updating tasks.project_id (composite FK).
+    let planned: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM release_items i JOIN product_releases r
+           ON r.org_id=i.org_id AND r.id=i.release_id
+           WHERE i.org_id=$1 AND i.item_id=$2 AND r.status='planned')",
+    )
+    .bind(caller.org_id)
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db)?;
+    if planned {
+        return Err(conflict());
+    }
+
+    // Both associations reference the old project through a composite foreign key.
+    sqlx::query("DELETE FROM work_sprint_items WHERE org_id = $1 AND item_id = $2")
+        .bind(caller.org_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
     sqlx::query("DELETE FROM project_product_items WHERE org_id = $1 AND item_id = $2")
         .bind(caller.org_id)
         .bind(id)
