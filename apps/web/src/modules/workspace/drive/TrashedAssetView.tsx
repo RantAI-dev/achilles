@@ -11,7 +11,10 @@ interface TrashedAssetViewProps {
   asset: AssetResponse;
   currentUserId: string;
   spacesById: ReadonlyMap<string, SpaceResponse>;
+  /** Back to the Trash view; offered only where the Trash list holds this file (see below). */
   onBack: () => void;
+  /** Back to the Drive section the person was in, closing the file; for a viewer who may not restore. */
+  onBackToDrive?: () => void;
 }
 
 /**
@@ -24,6 +27,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
   currentUserId,
   spacesById,
   onBack,
+  onBackToDrive,
 }) => {
   const restore = useRestoreAsset();
   const [error, setError] = useState<string | null>(null);
@@ -67,9 +71,17 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
         )}
       </div>
       <div className="flex items-center gap-2">
-        <Button type="button" variant="outline" size="md" onClick={onBack}>
-          Back to Trash
-        </Button>
+        {/* The Trash list holds exactly the files this person may restore, so only they are
+            offered the way back to it; anyone else returns to the Drive section they were in. */}
+        {canRestore || !onBackToDrive ? (
+          <Button type="button" variant="outline" size="md" onClick={onBack}>
+            Back to Trash
+          </Button>
+        ) : (
+          <Button type="button" variant="outline" size="md" onClick={onBackToDrive}>
+            Back to Drive
+          </Button>
+        )}
         {canRestore && (
           <Button type="button" variant="default" size="md" disabled={restore.isPending} onClick={handleRestore}>
             Restore
