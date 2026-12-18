@@ -7,32 +7,9 @@ import {
   workspaceReadRetry,
 } from '../../../api/queries/workspaceKeys';
 import { getAssetDownload, type FileDownloadResponse } from '../../../api/clients/workspaceFiles';
+import { useNearViewport } from '../../../lib/useNearViewport';
 import { useMediaSrc } from './FilePreview';
 import { INLINE_URL_GC_MS, INLINE_URL_STALE_MS } from './useInlineFileUrl';
-
-// Mints start slightly ahead of the viewport, as the voice waveform's download does, so a card
-// scrolling in usually shows its thumbnail at once; cards far below never mint at all.
-const NEAR_VIEWPORT_MARGIN = '240px';
-
-/** Whether the observed box has come near the viewport; true at once where no observer exists. */
-function useNearViewport() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined');
-  useEffect(() => {
-    if (near) return;
-    const node = ref.current;
-    if (!node) return;
-    const watch = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) setNear(true);
-      },
-      { rootMargin: NEAR_VIEWPORT_MARGIN },
-    );
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, [near]);
-  return { ref, near };
-}
 
 /**
  * One grid card's thumbnail URL, minted only once the card is near the viewport and cached under
@@ -74,7 +51,9 @@ interface DriveGridThumbnailProps {
  * (an expired signed URL) re-mints exactly once; a second failure shows the type icon.
  */
 export const DriveGridThumbnail: React.FC<DriveGridThumbnailProps> = ({ assetId, contentType, fallback }) => {
-  const { ref, near } = useNearViewport();
+  // Mints start slightly ahead of the viewport, as the voice waveform's download does, so a card
+  // scrolling in usually shows its thumbnail at once; cards far below never mint at all.
+  const { ref, near } = useNearViewport<HTMLDivElement>('240px');
   const mint = useThumbnailDownload(assetId, near);
   const [failed, setFailed] = useState(false);
   const retriedRef = useRef(false);
