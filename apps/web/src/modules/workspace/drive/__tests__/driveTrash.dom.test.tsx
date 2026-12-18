@@ -15,8 +15,11 @@ import { demoRuntime } from '../../../../api/demoRuntime';
 import { ERROR_CODES } from '../../../../api/error-codes.gen';
 import { ApiError } from '../../../../api/errors';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
-import type { AssetResponse } from '../../../../api/clients/workspace';
+import type { AssetResponse, SpaceResponse } from '../../../../api/clients/workspace';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { AchillesProvider } from '../../../../store/AchillesContext';
 import { DriveStorageBar } from '../DriveStorageBar';
+import { TrashView } from '../TrashView';
 import { TrashedAssetView } from '../TrashedAssetView';
 import { EmptyTrashDialog, MAX_EMPTY_TRASH_CALLS, drainEmptyTrash } from '../EmptyTrashDialog';
 import { PurgeAssetDialog } from '../PurgeAssetDialog';
@@ -368,6 +371,96 @@ describe('the Trash view', () => {
     ).toHaveLength(0);
   });
 
+  it('a Space manager who does not own the file sees Restore and Delete forever in Trash; a non-manager sees neither', async () => {
+    const created = await apiPost('/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Manager trashed doc',
+      spaceId: ENGINEERING_SPACE_ID,
+    });
+    await apiPost(`/v1/workspace/assets/${created.id as string}/trash`);
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+
+    // David edits in Engineering but does not manage it and does not own the doc: his Trash
+    // offers neither action.
+    act(() => switchToUser!(DAVID_ID));
+    await openTrash();
+    expect(await screen.findByText('Trash is empty')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Delete forever' })).toHaveLength(0);
+
+    // Jordan manages Engineering without owning the doc, so Jordan's Trash row for it
+    // carries both actions.
+    act(() => switchToUser!(JORDAN_ID));
+    expect(await screen.findByText('Manager trashed doc')).toBeTruthy();
+    const row = rowFor('Manager trashed doc');
+    expect(await within(row).findByRole('button', { name: 'Restore' })).toBeTruthy();
+    expect(within(row).getByRole('button', { name: 'Delete forever' })).toBeTruthy();
+  });
+
+  it('TrashView hides both actions on a row the caller may not restore, and shows both to a Space manager', async () => {
+    // The server's Trash list only returns rows the caller may restore, so a row shown to a
+    // non-manager can only be driven at this component: David's view of Alex's trashed
+    // Engineering doc, with and without Engineering's manager flag.
+    const asset = {
+      id: 'asset-1',
+      kind: 'doc',
+      title: 'Alex trashed doc',
+      owner: { id: ME.id, displayName: 'Alex Morgan' },
+      space: { id: ENGINEERING_SPACE_ID, name: 'Engineering' },
+      isStarred: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: '2026-01-02T00:00:00.000Z',
+      purgeAt: '2026-02-01T00:00:00.000Z',
+      access: { role: 'editor', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+      fileSummary: null,
+      currentVersion: null,
+    } as unknown as AssetResponse;
+    const mountTrashView = (canManage: boolean) => {
+      const { runtime } = scriptedRuntime({}, { migrated: ['workspace'] });
+      runtime.setCapabilities(['workspace']);
+      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const spaces = new Map<string, SpaceResponse>([
+        [ENGINEERING_SPACE_ID, { id: ENGINEERING_SPACE_ID, access: { canManage } } as unknown as SpaceResponse],
+      ]);
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          <RuntimeProvider runtime={runtime}>
+            <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
+              <SessionContext.Provider value={{ me: ME, signOut: async () => {} }}>
+                <AchillesProvider dataSource={seedWorkspaceDataSource}>{children}</AchillesProvider>
+              </SessionContext.Provider>
+            </AccessProvider>
+          </RuntimeProvider>
+        </QueryClientProvider>
+      );
+      return render(
+        <TrashView
+          assets={[asset]}
+          currentUserId={DAVID_ID}
+          spacesById={spaces}
+          onOpen={() => {}}
+          hasMore={false}
+          isFetchingNextPage={false}
+          onShowMore={() => {}}
+        />,
+        { wrapper }
+      );
+    };
+
+    mountTrashView(false);
+    const heldRow = rowFor('Alex trashed doc');
+    expect(within(heldRow).queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(within(heldRow).queryAllByRole('button', { name: 'Delete forever' })).toHaveLength(0);
+    cleanup();
+
+    mountTrashView(true);
+    const managerRow = rowFor('Alex trashed doc');
+    expect(within(managerRow).getByRole('button', { name: 'Restore' })).toBeTruthy();
+    expect(within(managerRow).getByRole('button', { name: 'Delete forever' })).toBeTruthy();
+  });
+
   it('Delete forever confirms by name, then the row is gone', async () => {
     await createTrashedDoc('Delete me forever');
     const recorded: RecordedRequest[] = [];
@@ -550,6 +643,27 @@ describe('the purge dialogs', () => {
     await tick(20);
   });
 
+  it('a first Empty Trash call that throws keeps the dialog open with the server message', async () => {
+    scriptedMount(<EmptyTrashDialog open onClose={() => {}} />, {
+      'POST /v1/workspace/trash/empty': () =>
+        Response.json(
+          {
+            error: {
+              code: 'permission_denied',
+              message: ERROR_CODES.permission_denied.message,
+              requestId: 'req-1',
+            },
+          },
+          { status: 403 }
+        ),
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Empty Trash?' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Empty Trash' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain(ERROR_CODES.permission_denied.message);
+    expect(screen.getByRole('dialog', { name: 'Empty Trash?' })).toBeTruthy();
+  });
+
   it('Delete forever shows progress while pending', async () => {
     const gate = deferred<Response>();
     let closed = false;
@@ -639,6 +753,21 @@ describe('Move to Trash', () => {
     await screen.findByText('Q4 Product Launch Plan');
     await openRowMenu('Q4 Product Launch Plan');
     expect(await screen.findByRole('menuitem', { name: 'Move to Trash' })).toBeTruthy();
+  });
+
+  it('is hidden on the grid for a Space editor who is not a manager', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(DAVID_ID));
+    act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
+    await screen.findByText('Q4 Product Launch Plan');
+    await userEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    const heading = await screen.findByRole('heading', { name: 'Q4 Product Launch Plan' });
+    const card = heading.closest('div.group')!;
+    await userEvent.click(within(card).getByRole('button', { name: 'More actions' }));
+    // Rename proves the card menu really opened; Move to Trash is the gate.
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
   });
 
   it('trashing the open file closes it back to Drive, saying so', async () => {
@@ -830,6 +959,37 @@ describe('the storage bar', () => {
     await tick(150);
     expect(recorded.filter((r) => r.path.includes('/v1/workspace/storage'))).toEqual([]);
     expect(screen.queryAllByRole('meter')).toHaveLength(0);
+    expect(screen.queryAllByText(/used/)).toHaveLength(0);
+  });
+
+  it('switching to a guest persona after figures load takes the loaded bar away', async () => {
+    mountDrive(
+      driveRuntime([], storageRewrite({ usedBytes: 100 * MB, activeBytes: 60 * MB, trashBytes: 40 * MB, limitBytes: 200 * MB })),
+      { extra: <PersonaSwitcher /> }
+    );
+    await screen.findByRole('table');
+    expect(await screen.findByRole('meter', { name: 'Organization storage' })).toBeTruthy();
+    expect(screen.getByText('100 MB of 200 MB used')).toBeTruthy();
+
+    act(() => switchToUser!(TAYLOR_ID));
+    await waitFor(() =>
+      expect(screen.queryAllByRole('meter', { name: 'Organization storage' })).toHaveLength(0)
+    );
+    expect(screen.queryAllByText(/used/)).toHaveLength(0);
+  });
+
+  it('disabling the bar with figures already loaded hides it, cached figures included', async () => {
+    // The full-shell switch above also rotates the session epoch, which clears the figures
+    // by itself; this rerender isolates the bar's own gate on cached data.
+    const view = scriptedMount(<DriveStorageBar enabled />, {
+      'GET /v1/workspace/storage': () =>
+        Response.json({ usedBytes: 100 * MB, activeBytes: 60 * MB, trashBytes: 40 * MB, limitBytes: 200 * MB }),
+    });
+    expect(await screen.findByRole('meter', { name: 'Organization storage' })).toBeTruthy();
+    view.rerender(<DriveStorageBar enabled={false} />);
+    await waitFor(() =>
+      expect(screen.queryAllByRole('meter', { name: 'Organization storage' })).toHaveLength(0)
+    );
     expect(screen.queryAllByText(/used/)).toHaveLength(0);
   });
 });
