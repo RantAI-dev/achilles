@@ -46,12 +46,12 @@ describe('Contacts on a phone', () => {
     // A plain click: vaul reads computed transforms on pointer release, which happy-dom lacks.
     fireEvent.click(within(sheet).getByRole('button', { name: /^Engineering/ }));
     expect(await screen.findByRole('button', { name: 'Show list: Engineering' })).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog') === null).toBe(true);
 
     await userEvent.click(await screen.findByRole('button', { name: /Jordan Lee/, pressed: false }));
     expect(await screen.findByRole('complementary', { name: 'Jordan Lee profile' })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Back to the list' }));
-    expect(screen.queryByRole('complementary', { name: /profile$/ })).toBeNull();
+    expect(screen.queryByRole('complementary', { name: /profile$/ }) === null).toBe(true);
   }, 15000); // Mounts the directory; the 5 s default budget is too short under load.
 
   it('makes the profile a page: browser back closes it, the list is inert, and focus moves in and back', async () => {
@@ -62,13 +62,13 @@ describe('Contacts on a phone', () => {
     const page = await screen.findByRole('complementary', { name: 'Jordan Lee profile' });
     await tick(20);
     expect(document.activeElement).toBe(page);
-    expect(row.closest('[inert]')).not.toBeNull();
+    expect(row.closest('[inert]') !== null).toBe(true);
     expect(window.history.length).toBe(entries + 1);
 
     window.history.back();
     await tick(50);
-    expect(screen.queryByRole('complementary', { name: /profile$/ })).toBeNull();
-    expect(row.closest('[inert]')).toBeNull();
+    expect(screen.queryByRole('complementary', { name: /profile$/ }) === null).toBe(true);
+    expect(row.closest('[inert]') === null).toBe(true);
     expect(document.activeElement).toBe(row);
   }, 15000);
 
@@ -99,11 +99,11 @@ describe('Contacts on a phone', () => {
   it('searches contacts from the Search button at the top, and Cancel closes the field', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
     await screen.findByRole('button', { name: 'Show list: Everyone' });
-    expect(screen.queryByRole('button', { name: 'Search people' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Search people' }) === null).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
     const field = await screen.findByRole('textbox', { name: 'Search people' });
-    expect(screen.queryByRole('button', { name: 'Show list: Everyone' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Show list: Everyone' }) === null).toBe(true);
     await userEvent.type(field, 'Jordan');
     expect(listedPeople().every((name) => name.includes('Jordan'))).toBe(true);
     expect(listedPeople().length).toBeGreaterThan(0);
@@ -119,9 +119,38 @@ describe('Contacts on a phone', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
     await screen.findByRole('textbox', { name: 'Search people' });
     await tick(20);
+    await userEvent.type(screen.getByRole('textbox', { name: 'Search people' }), 'Jordan');
+    expect(listedPeople().length).toBe(1);
     window.history.back();
     await tick(50);
-    expect(screen.queryByRole('textbox', { name: 'Search people' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Search people' }) === null).toBe(true);
+    // Nothing on screen says the list is filtered any more, so it is whole again.
+    expect(listedPeople().length).toBeGreaterThan(1);
+  }, 15000);
+
+  it('opens a search result as its profile, and Back returns to the results with the query kept', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
+    await screen.findByRole('button', { name: 'Show list: Everyone' });
+    fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
+    await userEvent.type(await screen.findByRole('textbox', { name: 'Search people' }), 'Jordan');
+    await userEvent.click(await screen.findByRole('button', { name: /Jordan Lee/, pressed: false }));
+    expect(await screen.findByRole('complementary', { name: 'Jordan Lee profile' })).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Back to the list' }));
+    expect(screen.queryByRole('complementary', { name: /profile$/ }) === null).toBe(true);
+    const field = screen.getByRole('textbox', { name: 'Search people' }) as HTMLInputElement;
+    expect(field.value).toBe('Jordan');
+    expect(listedPeople().every((name) => name.includes('Jordan'))).toBe(true);
+  }, 15000);
+
+  it('leaves the org chart for the list when Search opens there', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'org', chart: true, titleBar: true });
+    await screen.findByRole('button', { name: 'Search contacts' });
+    fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
+    const field = await screen.findByRole('textbox', { name: 'Search people' });
+    await userEvent.type(field, 'Jordan');
+    expect(listedPeople().length).toBeGreaterThan(0);
+    expect(listedPeople().every((name) => name.includes('Jordan'))).toBe(true);
   }, 15000);
 
   it('floats New group chat on lists of people, and keeps it out of the header row', async () => {
@@ -130,13 +159,21 @@ describe('Contacts on a phone', () => {
     expect(fab.className).toContain('rounded-full');
     expect(fab.className).toContain('bottom-[calc(var(--phone-tab-clear,18px)-2px)]');
     expect(fab.textContent).toBe('New group chat');
-    expect(fab.closest('header')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add contact' })).toBeNull();
+    expect(fab.closest('header') === null).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Add contact' }) === null).toBe(true);
+  }, 15000);
+
+  it('hides the floating button behind the profile page', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'] });
+    await screen.findByRole('button', { name: 'New group chat' });
+    await userEvent.click(await screen.findByRole('button', { name: /Jordan Lee/, pressed: false }));
+    await screen.findByRole('complementary', { name: 'Jordan Lee profile' });
+    expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
   }, 15000);
 
   it('floats Add contact on External and opens the form as a bottom sheet', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'external' });
-    expect(screen.queryByRole('button', { name: 'New group chat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
     const fab = await screen.findByRole('button', { name: 'Add contact' });
     expect(fab.className).toContain('rounded-full');
     fireEvent.click(fab);
@@ -147,7 +184,7 @@ describe('Contacts on a phone', () => {
 
     window.history.back();
     await tick(50);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('dialog') === null).toBe(true);
   }, 15000);
 
   it('has no floating button on AI agents', async () => {
@@ -179,7 +216,7 @@ describe('Contacts on a phone', () => {
       </QueryClientProvider>
     );
     await screen.findByRole('button', { name: 'Show list: AI agents' });
-    expect(screen.queryByRole('button', { name: 'New group chat' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add contact' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Add contact' }) === null).toBe(true);
   }, 15000);
 });
