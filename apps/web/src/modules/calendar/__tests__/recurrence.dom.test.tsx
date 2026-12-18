@@ -705,7 +705,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.type(title, 'Night deploy v2');
 
     expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('23:31');
-    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -742,7 +742,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.type(title, 'Workshop v2');
 
     expect(screen.getByRole('combobox', { name: 'Event duration' }).textContent).toContain('3 hours');
-    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
