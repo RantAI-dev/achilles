@@ -93,6 +93,8 @@ function useInlineUrl({ mint, fileKey, mediaType, onLinkEnd }: Pick<MediaPreview
   const [failed, setFailed] = useState(false);
   const retriedRef = useRef(false);
   const keyText = `${fileKey.assetId}|${fileKey.versionId}|${fileKey.shareLinkId}`;
+  const keyRef = useRef(keyText);
+  keyRef.current = keyText;
   const src = useMediaSrc(data ?? null, mediaType, () => setFailed(true));
 
   useEffect(() => {
@@ -112,7 +114,13 @@ function useInlineUrl({ mint, fileKey, mediaType, onLinkEnd }: Pick<MediaPreview
       return;
     }
     retriedRef.current = true;
-    void refetch();
+    const forKey = keyText;
+    const shown = data;
+    // A re-mint within the same second signs the same URL, so the element reloads nothing and fires
+    // no second error: the card has to come from here.
+    void refetch().then((res) => {
+      if (keyRef.current === forKey && res.data === shown) setFailed(true);
+    });
   };
 
   return { url: src, failed, handleError };
