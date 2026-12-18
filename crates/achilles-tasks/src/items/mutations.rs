@@ -42,8 +42,7 @@ pub async fn create_item(
     let receipt = Receipt::new(caller, "/work-items", idempotency_key, &input)?;
     let mut tx = begin(pool, caller, true).await?;
     if let Some(saved) = receipt.replay::<WorkItemDetail>(&mut tx).await? {
-        access::item(&mut tx, caller, parse_id(&saved.id, "id")?, false).await?;
-        return Ok(saved);
+        return super::detail::replay_detail(&mut tx, caller, saved).await;
     }
     if caller.is_guest() {
         return Err(denied());
@@ -593,8 +592,20 @@ pub async fn bulk_edit_items(
     if let Some(ref r) = receipt
         && let Some(saved) = r.replay::<BulkEditResult>(&mut tx).await?
     {
-        for item in &saved.items {
-            access::item(&mut tx, caller, parse_id(&item.id, "id")?, false).await?;
+        let ids = saved
+            .items
+            .iter()
+            .map(|item| parse_id(&item.id, "id"))
+            .collect::<Result<Vec<_>>>()?;
+        let visible = query::load_summaries_by_ids(&mut tx, caller, &ids).await?;
+        if !saved.items.iter().all(|item| {
+            visible.iter().any(|row| {
+                row.id == item.id
+                    && row.project_id == item.project_id
+                    && row.parent_id == item.parent_id
+            })
+        }) {
+            return Err(crate::missing());
         }
         return Ok(saved);
     }

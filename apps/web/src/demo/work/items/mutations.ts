@@ -1,3 +1,4 @@
+import { replayItem } from './replay';
 import { jsonResponse, parseUuid, type FieldError, fieldError } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
 import { randomUuid } from '../../../lib/randomUuid';
@@ -141,11 +142,7 @@ export async function handleCreateWorkItem(ctx: RequestContext): Promise<Respons
 
   const existing = lookupReceipt(work.extras, work.caller.userId, 'POST', route, receiptKey, parsed.value);
   if (existing.kind === 'conflict') return conflict(ctx.requestId);
-  if (existing.kind === 'replay') {
-    const saved = JSON.parse(existing.record.bodyJson) as { id: string };
-    if (!work.acl.item(saved.id)) return missing(ctx.requestId);
-    return replayResponse(existing.record, ctx.requestId);
-  }
+  if (existing.kind === 'replay') return replayItem(work, existing.record);
 
   if (work.caller.role === 'guest') return denied(ctx.requestId);
   const semantic = semanticNewItem(work, parsed.value);
@@ -287,9 +284,12 @@ export async function handleBulkEditWorkItems(ctx: RequestContext): Promise<Resp
     const existing = lookupReceipt(work.extras, work.caller.userId, 'POST', route, key.key, input);
     if (existing.kind === 'conflict') return conflict(ctx.requestId);
     if (existing.kind === 'replay') {
-      const saved = JSON.parse(existing.record.bodyJson) as { items: Array<{ id: string }> };
+      const saved = JSON.parse(existing.record.bodyJson) as { items: ReturnType<typeof toSummary>[] };
       for (const item of saved.items) {
-        if (!work.acl.item(item.id)) return missing(ctx.requestId);
+        const row = work.state.items.get(item.id);
+        if (!row || !work.acl.item(item.id) || row.projectId !== item.projectId || row.parentId !== item.parentId) {
+          return missing(ctx.requestId);
+        }
       }
       return replayResponse(existing.record, ctx.requestId);
     }

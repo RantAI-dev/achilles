@@ -33,8 +33,7 @@ pub async fn move_item(
     if let Some(ref r) = receipt
         && let Some(saved) = r.replay::<WorkItemDetail>(&mut tx).await?
     {
-        access::item(&mut tx, caller, parse_id(&saved.id, "id")?, false).await?;
-        return Ok(saved);
+        return super::detail::replay_detail(&mut tx, caller, saved).await;
     }
     if caller.is_guest() {
         return Err(denied());
@@ -189,8 +188,7 @@ pub async fn reparent_item(
     if let Some(ref r) = receipt
         && let Some(saved) = r.replay::<WorkItemDetail>(&mut tx).await?
     {
-        access::item(&mut tx, caller, parse_id(&saved.id, "id")?, false).await?;
-        return Ok(saved);
+        return super::detail::replay_detail(&mut tx, caller, saved).await;
     }
     if caller.is_guest() {
         return Err(denied());
@@ -339,8 +337,7 @@ pub async fn transition_item(
     if let Some(ref r) = receipt
         && let Some(saved) = r.replay::<WorkItemDetail>(&mut tx).await?
     {
-        access::item(&mut tx, caller, parse_id(&saved.id, "id")?, false).await?;
-        return Ok(saved);
+        return super::detail::replay_detail(&mut tx, caller, saved).await;
     }
     access::item(&mut tx, caller, id, true).await?;
 

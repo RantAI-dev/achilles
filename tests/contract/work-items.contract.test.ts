@@ -36,6 +36,28 @@ type ItemDetail = {
 type ItemPage = { data: Array<{ id: string; key: string; dueOn: string | null; isArchived: boolean; isBlocked: boolean }>; nextCursor: string | null };
 
 describeContract('tasks', (target) => {
+  test('a receipt for a visible item does not disclose a revoked private product', async () => {
+    const { owner, member } = await orgWithRoles(target());
+    const admin = workApi(target(), owner);
+    const api = workApi(target(), member);
+    const product = await json<{ id: string; version: number }>(await admin('POST', '/products', {
+      ...newProduct(owner.userId), visibility: 'private', memberIds: [member.userId],
+    }), 201);
+    const body = { ...newItem(member.userId), productIds: [product.id] };
+    const key = Bun.randomUUIDv7();
+    const item = await json<ItemDetail>(await api('POST', '/work-items', body, key), 201);
+    expect(item.productIds).toEqual([product.id]);
+    await json(await admin('PATCH', '/products/' + product.id, {
+      expectedVersion: product.version, changes: { memberIds: [] },
+    }), 200);
+    const current = await json<ItemDetail>(await api('GET', '/work-items/' + item.id), 200);
+    expect(current.productIds).toEqual([]);
+    const replay = await json<ItemDetail>(await api('POST', '/work-items', body, key), 201);
+    expect(replay.id).toBe(item.id);
+    expect(replay.productIds).toEqual([]);
+    expect(replay.productContributions).toEqual([]);
+  });
+
   test('an open child blocks the parent consistently in list, detail and transitions', async () => {
     const actor = await person(target(), 'owner');
     const api = workApi(target(), actor);

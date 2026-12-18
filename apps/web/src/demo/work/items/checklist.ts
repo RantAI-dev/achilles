@@ -1,3 +1,4 @@
+import { replayItem } from './replay';
 import {
   jsonResponse,
   noContentResponse,
@@ -220,11 +221,7 @@ export async function handlePromoteChecklistEntry(ctx: RequestContext): Promise<
   if (key.key !== null) {
     const existing = lookupReceipt(work.extras, work.caller.userId, 'POST', route, key.key, input);
     if (existing.kind === 'conflict') return conflict(ctx.requestId);
-    if (existing.kind === 'replay') {
-      const saved = JSON.parse(existing.record.bodyJson) as { id: string };
-      if (!work.acl.item(saved.id)) return missing(ctx.requestId);
-      return replayResponse(existing.record, ctx.requestId, 200);
-    }
+    if (existing.kind === 'replay') return replayItem(work, existing.record, 200);
   }
   if (work.caller.role === 'guest') return denied(ctx.requestId);
   const itemRes = requireItemEdit(work, itemId.id);

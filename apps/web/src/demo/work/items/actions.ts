@@ -1,3 +1,4 @@
+import { replayItem } from './replay';
 import { jsonResponse, parseUuid, trimWhitespace } from '../../http';
 import type { RequestContext } from '../../handlers/auth';
 import {
@@ -5,14 +6,12 @@ import {
   denied,
   invalidField,
   invalidFields,
-  missing,
   openWork,
   parsePathId,
   requireItemEdit,
   requireProjectRead,
   requireTeamExists,
   validateAssignee,
-  type WorkScope,
 } from './access';
 import {
   parseMoveWorkItem,
@@ -24,23 +23,12 @@ import {
   appendHistory,
   lookupReceipt,
   readIdempotencyKey,
-  replayResponse,
   storeReceipt,
-  type ReceiptRecord,
 } from './extras';
 import { activeBlockers, itemDepth, recomputeEpicCategory, subtreeHeight, waitGraphReaches } from './graph';
 import { toDetail } from './projection';
 import { validateCategoryValue, charCount } from './validation';
 
-function replayItem(
-  work: WorkScope,
-  record: ReceiptRecord,
-  statusOverride?: number,
-): Response {
-  const saved = JSON.parse(record.bodyJson) as { id: string };
-  if (!work.acl.item(saved.id)) return missing(work.ctx.requestId);
-  return replayResponse(record, work.ctx.requestId, statusOverride);
-}
 
 export async function handleMoveWorkItem(ctx: RequestContext): Promise<Response> {
   const opened = openWork(ctx);

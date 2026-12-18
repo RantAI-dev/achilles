@@ -452,3 +452,54 @@ pub async fn get_item(pool: &PgPool, caller: &Caller, id: Uuid) -> Result<WorkIt
     let mut tx = begin(pool, caller, false).await?;
     load_detail(&mut tx, caller, id).await
 }
+
+// Keep the original receipt values, but never replay access that has since been revoked.
+pub(super) async fn replay_detail(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    mut saved: WorkItemDetail,
+) -> Result<WorkItemDetail> {
+    let live = load_detail(conn, caller, crate::parse_id(&saved.id, "id")?).await?;
+    if saved.project_id != live.project_id {
+        return Err(missing());
+    }
+    saved.capabilities = live.capabilities;
+    saved.has_restricted_blockers = live.has_restricted_blockers;
+    saved.parent_id = saved
+        .parent_id
+        .filter(|id| live.parent_id.as_ref() == Some(id));
+    saved.duplicate_of_id = saved
+        .duplicate_of_id
+        .filter(|id| live.duplicate_of_id.as_ref() == Some(id));
+    saved.product_ids.retain(|id| live.product_ids.contains(id));
+    saved.feature_ids.retain(|id| live.feature_ids.contains(id));
+    saved.child_ids.retain(|id| live.child_ids.contains(id));
+    saved.related_ids.retain(|id| live.related_ids.contains(id));
+    saved
+        .blocking_ids
+        .retain(|id| live.blocking_ids.contains(id));
+    saved
+        .blocked_by_ids
+        .retain(|id| live.blocked_by_ids.contains(id));
+    saved.watcher_ids.retain(|id| live.watcher_ids.contains(id));
+    saved.product_contributions.retain_mut(|entry| {
+        let Some(current) = live
+            .product_contributions
+            .iter()
+            .find(|c| c.product_id == entry.product_id)
+        else {
+            return false;
+        };
+        entry
+            .reasons
+            .retain(|reason| current.reasons.contains(reason));
+        !entry.reasons.is_empty()
+    });
+    for entry in &mut saved.checklist {
+        entry.promoted_item_id = entry
+            .promoted_item_id
+            .take()
+            .filter(|id| live.child_ids.contains(id));
+    }
+    Ok(saved)
+}

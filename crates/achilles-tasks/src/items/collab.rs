@@ -696,8 +696,10 @@ pub async fn promote_checklist_entry(
     if let Some(ref r) = receipt
         && let Some(saved) = r.replay::<WorkItemDetail>(&mut tx).await?
     {
-        access::item(&mut tx, caller, parse_id(&saved.id, "id")?, false).await?;
-        return Ok((false, saved));
+        return Ok((
+            false,
+            super::detail::replay_detail(&mut tx, caller, saved).await?,
+        ));
     }
     if caller.is_guest() {
         return Err(denied());
