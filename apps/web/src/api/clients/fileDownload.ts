@@ -46,16 +46,13 @@ async function triggerDownload(
 /**
  * Triggers a browser file download for a real presigned URL or a demo `blobs.demo.invalid` URL.
  * The saved Blob is always typed `application/octet-stream`: a server-supplied type is never
- * trusted for a user file (the `contentType` argument is accepted for caller compatibility and
- * ignored). Recordings use `triggerTypedFileDownload` to keep their `video/mp4` type.
+ * trusted for a user file. Recordings use `triggerTypedFileDownload` to keep their `video/mp4` type.
  */
 export async function triggerFileDownload(
   externalFetch: FetchLike,
   url: string,
-  filename: string,
-  contentType?: string
+  filename: string
 ): Promise<void> {
-  void contentType;
   return triggerDownload(externalFetch, url, filename, 'application/octet-stream');
 }
 

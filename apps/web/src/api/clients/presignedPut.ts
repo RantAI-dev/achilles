@@ -9,8 +9,6 @@ export interface PutBytesOptions {
   onProgress?: (fraction: number) => void;
 }
 
-
-
 /** Whether `url` resolves on this origin, where an XHR would send the session cookies. */
 function isSameOriginUrl(url: string): boolean {
   const loc = (globalThis as { location?: { origin?: string; href?: string } }).location;
