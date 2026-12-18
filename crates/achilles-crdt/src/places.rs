@@ -854,25 +854,8 @@ mod tests {
 
     #[test]
     fn an_unresolvable_stored_key_fails_closed() {
-        let src = Doc::new();
-        let client = src.client_id().get();
+        let (client, mut index, src, doc) = built_root_index();
         let fragment = src.get_or_insert_xml_fragment("default");
-        let base = {
-            let mut txn = src.transact_mut();
-            fragment.push_back(&mut txn, XmlElementPrelim::empty("heading"));
-            txn.encode_update_v1()
-        };
-        let doc = Doc::new();
-        doc.transact_mut()
-            .apply_update(Update::decode_v1(&base).expect("base decodes"))
-            .expect("base applies");
-        let state = {
-            let txn = doc.transact();
-            txn.encode_state_as_update_v1(&StateVector::default())
-        };
-        let (mut index, _) =
-            resolve_build(&doc, &WireUpdate::decode(&state).expect("state decodes"))
-                .expect("state resolves");
         // Commit only grows the key table, so corrupt the stored run directly: its key
         // index now points at no entry the table holds.
         let run = index
@@ -898,7 +881,7 @@ mod tests {
         );
     }
 
-    fn built_root_index() -> (u64, PlaceIndex) {
+    fn built_root_index() -> (u64, PlaceIndex, Doc, Doc) {
         let src = Doc::new();
         let client = src.client_id().get();
         let fragment = src.get_or_insert_xml_fragment("default");
@@ -917,12 +900,12 @@ mod tests {
         };
         let (index, _) = resolve_build(&doc, &WireUpdate::decode(&state).expect("state decodes"))
             .expect("state resolves");
-        (client, index)
+        (client, index, src, doc)
     }
 
     #[test]
     fn an_unresolvable_stored_root_name_fails_closed() {
-        let (client, mut index) = built_root_index();
+        let (client, mut index, _src, _doc) = built_root_index();
         assert!(matches!(
             index.nominal_at(Wid::new(client, 0)),
             Some(NominalPlace::Root { .. })
@@ -944,7 +927,7 @@ mod tests {
 
     #[test]
     fn an_unresolvable_stored_child_key_fails_closed() {
-        let (client, mut index) = built_root_index();
+        let (client, mut index, _src, _doc) = built_root_index();
         assert!(matches!(
             index.nominal_at(Wid::new(client, 0)),
             Some(NominalPlace::Root { .. })
