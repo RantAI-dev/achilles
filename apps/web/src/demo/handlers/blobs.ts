@@ -512,6 +512,7 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
   // so editing `response-content-disposition` fails verification there. Never let the unverified
   // query parameter override what was issued — general blobs (no token disposition) are attachment.
   const disposition = contentDisposition(blob.filename, tokenRec.disposition ?? 'attachment');
+  const servedType = tokenRec.responseContentType ?? blob.contentType;
   const rangeHeader = new Headers(ctx.init.headers).get('range');
   const range = rangeHeader ? parseByteRange(rangeHeader, total) : null;
   if (range === 'unsatisfiable') {
@@ -529,7 +530,7 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
     return new Response(slice, {
       status: 206,
       headers: {
-        'Content-Type': blob.contentType,
+        'Content-Type': servedType,
         'Content-Disposition': disposition,
         'Content-Range': `bytes ${range.start}-${range.end}/${total}`,
         'Content-Length': String(slice.byteLength),
@@ -543,7 +544,7 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
   return new Response(body, {
     status: 200,
     headers: {
-      'Content-Type': blob.contentType,
+      'Content-Type': servedType,
       'Content-Disposition': disposition,
       'Content-Length': String(total),
       'Accept-Ranges': 'bytes',

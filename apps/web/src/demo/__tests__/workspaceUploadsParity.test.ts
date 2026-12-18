@@ -353,6 +353,63 @@ describe('GET download (copies workspace-downloads)', () => {
     expect(await codeOf(res)).toBe('conflict');
   });
 
+  test('an HTML file answers application/octet-stream in the JSON and at the URL, attachment even when inline is asked (copies workspace-downloads HTML cases)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = new TextEncoder().encode('<!doctype html><html><body>hi</body></html>');
+    const { asset } = await attachedFile(fetch, alex, { filename: 'page.html', contentType: 'text/html', bytes });
+
+    const plain = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download`);
+    expect(plain.status).toBe(200);
+    const plainBody = (await plain.json()) as { url: string; contentType: string };
+    expect(plainBody.contentType).toBe('application/octet-stream');
+    const plainServed = await fetch(plainBody.url);
+    expect(plainServed.status).toBe(200);
+    expect(plainServed.headers.get('content-type')).toBe('application/octet-stream');
+    expect(plainServed.headers.get('content-disposition') ?? '').toMatch(/^attachment/);
+
+    const inline = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download?disposition=inline`);
+    const inlineBody = (await inline.json()) as { url: string; contentType: string };
+    expect(inlineBody.contentType).toBe('application/octet-stream');
+    const inlineServed = await fetch(inlineBody.url);
+    expect(inlineServed.headers.get('content-type')).toBe('application/octet-stream');
+    expect(inlineServed.headers.get('content-disposition') ?? '').toMatch(/^attachment/);
+  });
+
+  test('a PNG asked for inline stays inline signed as image/png (copies workspace-downloads inline cases)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await attachedFile(fetch, alex, {
+      filename: 'shot.png',
+      contentType: 'image/png',
+      bytes: pngBytes(10, 10),
+    });
+    const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download?disposition=inline`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { url: string; contentType: string };
+    expect(body.contentType).toBe('image/png');
+    const served = await fetch(body.url);
+    expect(served.headers.get('content-type')).toBe('image/png');
+    expect(served.headers.get('content-disposition') ?? '').toMatch(/^inline/);
+  });
+
+  test('a PDF asked for inline is attachment with the PDF type signed (copies workspace-downloads PDF case)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await attachedFile(fetch, alex, {
+      filename: 'slides.pdf',
+      contentType: 'application/pdf',
+      bytes: pdfBytes(),
+    });
+    const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download?disposition=inline`);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { url: string; contentType: string };
+    expect(body.contentType).toBe('application/pdf');
+    const served = await fetch(body.url);
+    expect(served.headers.get('content-type')).toBe('application/pdf');
+    expect(served.headers.get('content-disposition') ?? '').toMatch(/^attachment/);
+  });
+
   test('an unknown variant is 400 invalid_request', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
