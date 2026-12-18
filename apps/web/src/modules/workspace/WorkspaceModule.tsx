@@ -95,7 +95,8 @@ export const WorkspaceModule: React.FC = () => {
   }
 
   const showProjects = canAccess('tasks');
-  const scopeActive = showProjects && activeProjectScope ? activeProjectScope : null;
+  // Trash lists what may be restored, whatever project the browser is scoped to.
+  const scopeActive = showProjects && activeProjectScope && !isTrash ? activeProjectScope : null;
   const projectIdsFor = useAssetProjectLinks();
   const { projectMap, scopedProject } = useDriveFilters({
     currentUser,
