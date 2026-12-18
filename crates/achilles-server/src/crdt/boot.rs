@@ -19,6 +19,7 @@ use achilles_docs::DocsHandler;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
 use achilles_workspace::WorkspaceService;
+use achilles_workspace::storage::PgUploadReservationReleaser;
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
@@ -141,7 +142,8 @@ pub fn build(
         CrdtStore::new(pool)
             .with_config(store_config)
             .with_extractor(extractor)
-            .with_outbox_wake(notify),
+            .with_outbox_wake(notify)
+            .with_reservation_releaser(Arc::new(PgUploadReservationReleaser)),
     );
     let room_store: Arc<dyn RoomStore> = store.clone();
     let access: Arc<dyn AccessCheck> = Arc::new(WorkspaceAccessCheck::new(workspace.clone()));
