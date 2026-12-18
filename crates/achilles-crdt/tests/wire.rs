@@ -661,8 +661,11 @@ fn delete_set_ranges_are_bounded() {
 
 #[test]
 fn fifty_thousand_clients_look_up_without_scanning() {
-    // One item per client, 50,000 clients: every lookup below names the last client, so a
-    // per-call scan of all entries would be quadratic and this test would not finish.
+    // One item per client, 50,000 clients, and every client deleted at clock 0. The loop
+    // looks up every client through all four index-backed lookups, so replacing either
+    // hash index with a scan of every client entry makes the loop quadratic (about
+    // n^2 / 2 entry comparisons per lookup kind) and the test does not finish, while
+    // the indexed version finishes in well under a second.
     let clients: Vec<ClientSpec> = (1..=50_000_u64)
         .map(|client| ClientSpec {
             client,
@@ -673,16 +676,36 @@ fn fifty_thousand_clients_look_up_without_scanning() {
             ))],
         })
         .collect();
-    let update = UpdateSpec {
-        clients,
-        deletes: vec![(50_000, vec![(0, 1)])],
-    };
+    let deletes: Vec<(u64, Vec<(u32, u32)>)> = (1..=50_000_u64)
+        .map(|client| (client, vec![(0, 1)]))
+        .collect();
+    let update = UpdateSpec { clients, deletes };
     let decoded = WireUpdate::decode(&update.encode()).unwrap();
     assert_eq!(decoded.clients.len(), 50_000);
-    assert_eq!(decoded.block_loc(Wid::new(50_000, 0)), Some((49_999, 0)));
-    assert_eq!(decoded.end_clock(50_000), Some(1));
-    assert!(decoded.delete_contains(50_000, 0));
-    assert!(decoded.range_wholly_deleted(50_000, 0, 1));
-    assert!(!decoded.delete_contains(49_999, 0));
-    assert!(!decoded.range_wholly_deleted(50_000, 0, 2));
+    assert_eq!(decoded.delete_set.len(), 50_000);
+    for client in 1..=50_000_u64 {
+        let index = (client - 1) as usize;
+        assert_eq!(
+            decoded.block_loc(Wid::new(client, 0)),
+            Some((index, 0)),
+            "block_loc {client}"
+        );
+        assert_eq!(decoded.end_clock(client), Some(1), "end_clock {client}");
+        assert!(
+            decoded.delete_contains(client, 0),
+            "delete_contains {client}"
+        );
+        assert!(
+            decoded.range_wholly_deleted(client, 0, 1),
+            "range_wholly_deleted {client}"
+        );
+        assert!(
+            !decoded.delete_contains(client, 1),
+            "delete past end {client}"
+        );
+        assert!(
+            !decoded.range_wholly_deleted(client, 0, 2),
+            "range past deleted end {client}"
+        );
+    }
 }
