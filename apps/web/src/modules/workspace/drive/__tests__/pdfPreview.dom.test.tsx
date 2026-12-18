@@ -599,6 +599,24 @@ describe('PdfPreview URL pinning', () => {
     expect(state.getDocumentCalls).toHaveLength(0);
   });
 
+  it('unmounting while the byte fetch is in flight mints no retry when it later answers 403', async () => {
+    const { mint, mintCount } = countingMintAndFetch();
+    const pending: { answer: ((res: Response) => void) | null } = { answer: null };
+    const external: FetchLike = () =>
+      new Promise<Response>((resolve) => {
+        pending.answer = resolve;
+      });
+    const view = mountPdf(mint, external);
+    await waitFor(() => expect(pending.answer !== null).toBe(true));
+
+    // The fetch ignores the abort and answers after the view is gone.
+    view.unmount();
+    pending.answer!(new Response('expired', { status: 403 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(mintCount()).toBe(1);
+  });
+
   it('re-opening inside the stale window fetches and loads exactly once per open', async () => {
     const { mint, external, fetchUrls, mintCount } = countingMintAndFetch();
     const first = mountPdf(mint, external);
