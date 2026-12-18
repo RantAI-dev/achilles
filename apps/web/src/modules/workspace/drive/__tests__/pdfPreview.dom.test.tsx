@@ -12,6 +12,7 @@ import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../..
 import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
 import type { MintFileDownload } from '../useAssetDownload';
+import { useInlineFileUrl } from '../useInlineFileUrl';
 import { ALEX_ID, resetDemo } from './demoDriveHarness';
 
 interface MockRenderTask {
@@ -34,6 +35,10 @@ const state = {
   pendingPages: new Set<number>(),
   manualPages: new Set<number>(),
   manualRenderResolvers: [] as { page: number; resolve: () => void }[],
+  deferLoadingCalls: new Set<number>(),
+  deferredLoadingResolvers: [] as { callIndex: number; resolve: () => void }[],
+  deferGetPagePages: new Set<number>(),
+  deferredGetPageResolvers: [] as { page: number; resolve: () => void }[],
   pageSizes: {} as Record<number, [number, number]>,
   renderTargets: [] as HTMLCanvasElement[],
   getDocumentCalls: [] as Record<string, unknown>[],
@@ -52,6 +57,10 @@ function resetMockState() {
   state.pendingPages = new Set();
   state.manualPages = new Set();
   state.manualRenderResolvers = [];
+  state.deferLoadingCalls = new Set();
+  state.deferredLoadingResolvers = [];
+  state.deferGetPagePages = new Set();
+  state.deferredGetPageResolvers = [];
   state.pageSizes = {};
   state.renderTargets = [];
   state.getDocumentCalls = [];
@@ -121,7 +130,7 @@ function mockDocument() {
     getPage: (pageNumber: number) => {
       state.getPageCalls.push(pageNumber);
       const [pageWidth, pageHeight] = state.pageSizes[pageNumber] ?? [state.pageWidth, state.pageHeight];
-      return Promise.resolve({
+      const proxy = {
         getViewport: ({ scale }: { scale: number }) => ({ width: pageWidth * scale, height: pageHeight * scale, scale }),
         render: (args: { canvas: HTMLCanvasElement; viewport: { width: number }; annotationMode: unknown }) => {
           state.renderCalls.push({
@@ -132,7 +141,14 @@ function mockDocument() {
           state.renderTargets.push(args.canvas);
           return mockRenderTask(pageNumber);
         },
-      });
+      };
+      if (state.deferGetPagePages.has(pageNumber)) {
+        state.deferGetPagePages.delete(pageNumber);
+        return new Promise<typeof proxy>((resolve) => {
+          state.deferredGetPageResolvers.push({ page: pageNumber, resolve: () => resolve(proxy) });
+        });
+      }
+      return Promise.resolve(proxy);
     },
   };
 }
@@ -141,10 +157,19 @@ mock.module('../pdfJs', () => ({
   AnnotationMode: { DISABLE: 0, ENABLE: 1, ENABLE_FORMS: 2, ENABLE_STORAGE: 3 },
   getDocument: (params: Record<string, unknown>) => {
     state.getDocumentCalls.push(params);
+    const callIndex = state.getDocumentCalls.length;
+    let promise: Promise<unknown>;
+    if (state.password) {
+      promise = Promise.reject(new Error('password secret required'));
+    } else if (state.deferLoadingCalls.has(callIndex)) {
+      promise = new Promise((resolve) => {
+        state.deferredLoadingResolvers.push({ callIndex, resolve: () => resolve(mockDocument()) });
+      });
+    } else {
+      promise = Promise.resolve(mockDocument());
+    }
     const task: MockLoadingTask = {
-      promise: state.password
-        ? Promise.reject(new Error('password secret required'))
-        : Promise.resolve(mockDocument()),
+      promise,
       destroyCalls: 0,
       destroy: () => {
         task.destroyCalls += 1;
@@ -160,9 +185,9 @@ mock.module('../pdfJs', () => ({
 const PDF_BYTES = new TextEncoder().encode('%PDF-1.7 fake bytes');
 const unusedTransport: Transport = { request: () => Promise.reject(new Error('unused')) };
 
-function pdfAsset(sizeBytes: number | null = PDF_BYTES.length): AssetResponse {
+function pdfAsset(sizeBytes: number | null = PDF_BYTES.length, id = 'asset-1'): AssetResponse {
   return {
-    id: 'asset-1',
+    id,
     kind: 'file',
     title: 'slides.pdf',
     createdAt: '2026-01-01T00:00:00.000Z',
@@ -205,12 +230,17 @@ function recordingMint(dispositions: string[]): MintFileDownload {
 
 const pdfFetch: FetchLike = () => Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
 
-function mountPdf(mint: MintFileDownload, external: FetchLike = pdfFetch, shareLinkId: string | null = null, sizeBytes?: number | null) {
-  return render(
+/** The mounted tree for one PDF asset; rerendering it with another size flips the size cap in place. */
+function pdfEl(mint: MintFileDownload, external: FetchLike, shareLinkId: string | null, sizeBytes?: number | null, assetId?: string) {
+  return (
     <RuntimeProvider runtime={runtimeWith(external)}>
-      <FileView asset={pdfAsset(sizeBytes)} shareLinkId={shareLinkId} linkEnd={null} onBack={() => {}} mint={mint} />
+      <FileView key={assetId ?? 'asset-1'} asset={pdfAsset(sizeBytes, assetId)} shareLinkId={shareLinkId} linkEnd={null} onBack={() => {}} mint={mint} />
     </RuntimeProvider>
   );
+}
+
+function mountPdf(mint: MintFileDownload, external: FetchLike = pdfFetch, shareLinkId: string | null = null, sizeBytes?: number | null) {
+  return render(pdfEl(mint, external, shareLinkId, sizeBytes));
 }
 
 /** Restorers for the layout/DPR stubs a sizing test installs; happy-dom has no layout. */
@@ -477,6 +507,8 @@ describe('PdfPreview unmount', () => {
     expect(seenSignal!.aborted).toBe(false);
     unmount();
     expect(seenSignal!.aborted).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(state.getDocumentCalls).toHaveLength(0);
   });
 
   it('destroys the loading task on unmount once the document is shown', async () => {
@@ -582,6 +614,147 @@ async function attachedPdfAsset(bytes: Uint8Array): Promise<AssetResponse> {
   expect(attached.status).toBe(201);
   return (await attached.json()) as AssetResponse;
 }
+
+describe('PdfPreview superseded loads', () => {
+  it('unmounting while the lazy import is pending fetches nothing and loads nothing', async () => {
+    const fetchUrls: string[] = [];
+    const external: FetchLike = (url) => {
+      fetchUrls.push(String(url));
+      return Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+    };
+    const { unmount } = mountPdf(recordingMint([]), external);
+    // Synchronous unmount: the import continuation is still queued behind this tick.
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fetchUrls).toEqual([]);
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+
+  it('a load superseded while its document is loading never renders', async () => {
+    state.deferLoadingCalls = new Set([1]);
+    const mint = recordingMint([]);
+    const view = mountPdf(mint);
+    await waitFor(() => expect(state.getDocumentCalls).toHaveLength(1));
+
+    // Flip over the size cap: the load effect cleans up (token bump, abort, destroy).
+    view.rerender(pdfEl(mint, pdfFetch, null, 26 * 1024 * 1024));
+    expect(state.loadingTasks[0]!.destroyCalls).toBe(1);
+
+    state.deferredLoadingResolvers[0]!.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(state.getPageCalls).toHaveLength(0);
+  });
+
+  it('a reload after the size cap flips back starts again at page 1', async () => {
+    const mint = recordingMint([]);
+    const view = mountPdf(mint);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+
+    view.rerender(pdfEl(mint, pdfFetch, null, 26 * 1024 * 1024));
+    view.rerender(pdfEl(mint, pdfFetch, null, PDF_BYTES.length));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+  });
+
+  it('changing the file aborts its fetch and destroys its loading task', async () => {
+    state.deferLoadingCalls = new Set([1]);
+    const signals: AbortSignal[] = [];
+    const external: FetchLike = (_url, init) => {
+      if (init?.signal) signals.push(init.signal);
+      return Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+    };
+    const mint = recordingMint([]);
+    const view = render(pdfEl(mint, external, null, PDF_BYTES.length, 'asset-1'));
+    await waitFor(() => expect(state.getDocumentCalls).toHaveLength(1));
+    expect(signals[0]!.aborted).toBe(false);
+
+    // FileView is keyed by asset id in the module, so a new file is a fresh mount.
+    view.rerender(pdfEl(mint, external, null, PDF_BYTES.length, 'asset-2'));
+
+    expect(signals[0]!.aborted).toBe(true);
+    expect(state.loadingTasks[0]!.destroyCalls).toBe(1);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+  });
+});
+
+describe('PdfPreview stale renders', () => {
+  it('a delayed getPage does not render the stale page', async () => {
+    state.deferGetPagePages = new Set([2]);
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(state.getPageCalls).toContain(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(1));
+    const renderCount = state.renderCalls.length;
+
+    state.deferredGetPageResolvers.find((entry) => entry.page === 2)!.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(state.renderCalls).toHaveLength(renderCount);
+  });
+
+  it('a render settling late does not overwrite the current page frame', async () => {
+    state.pageSizes = { 1: [120, 160], 2: [240, 160] };
+    state.manualPages = new Set([2]);
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const canvas = container.querySelector('canvas')!;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(1));
+    await waitFor(() => expect(canvas.width).toBe(120));
+
+    state.manualRenderResolvers.find((entry) => entry.page === 2)!.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(canvas.width).toBe(120);
+  });
+
+  it('marks Previous at the first page and Next at the last page aria-disabled', async () => {
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Previous page' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Next page' }).getAttribute('aria-disabled')).toBe('false');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Next page' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Previous page' }).getAttribute('aria-disabled')).toBe('false');
+  });
+});
+
+describe('the inline URL cache key', () => {
+  it('keeps the attachment and inline dispositions of one file apart', async () => {
+    const dispositions: string[] = [];
+    const mint: MintFileDownload = (disposition) => {
+      dispositions.push(disposition);
+      return Promise.resolve({
+        url: `https://files.test/slides-${disposition}.pdf`,
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        filename: 'slides.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: PDF_BYTES.length,
+      });
+    };
+    const fileKey = { assetId: 'asset-1', versionId: 'version-1', shareLinkId: null };
+    const Probe = ({ disposition }: { disposition: 'attachment' | 'inline' }) => {
+      const { data } = useInlineFileUrl(fileKey, mint, true, disposition);
+      return <p>{`${disposition}:${data ?? 'none'}`}</p>;
+    };
+    render(
+      <RuntimeProvider runtime={runtimeWith(pdfFetch)}>
+        <Probe disposition="attachment" />
+        <Probe disposition="inline" />
+      </RuntimeProvider>
+    );
+    expect(await screen.findByText('attachment:https://files.test/slides-attachment.pdf')).toBeTruthy();
+    expect(await screen.findByText('inline:https://files.test/slides-inline.pdf')).toBeTruthy();
+    expect(dispositions).toEqual(['attachment', 'inline']);
+  });
+});
 
 describe('PdfPreview on the demo door', () => {
   it('a PDF uploaded on door 1 reaches getDocument with its bytes', async () => {
