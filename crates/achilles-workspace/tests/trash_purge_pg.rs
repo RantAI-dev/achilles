@@ -32,7 +32,9 @@ use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::assets::grants::AssetRole;
-use achilles_workspace::assets::purge::{PurgeOutcome, PurgeReason, purge_committed};
+use achilles_workspace::assets::purge::{
+    EMPTY_TRASH_PAGE_SQL, PurgeOutcome, PurgeReason, purge_committed,
+};
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
@@ -1422,6 +1424,87 @@ async fn purge_trash_page_query_keeps_its_index_under_a_generic_plan() {
         .unwrap_or_default();
     assert!(
         index_cond.contains("ROW(purge_at, id) >"),
+        "the keyset bound is not an index condition under the generic plan:\n{plan}"
+    );
+    assert!(
+        !plan.contains("Seq Scan"),
+        "generic plan seq-scans:\n{plan}"
+    );
+    drop(conn);
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn empty_trash_page_query_keeps_its_index_under_a_generic_plan() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+
+    // A table shaped like a large org's Trash: 45,000 live assets and 5,000
+    // trashed ones owned by the caller, so a scan-and-sort per page would dwarf
+    // the index walk the keyset intends.
+    for sql in [
+        format!(
+            "INSERT INTO workspace_assets \
+             (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+             SELECT gen_random_uuid(), '{org_id}'::uuid, 'doc', 'Plan', '{owner}'::uuid, \
+                    NULL, NULL \
+             FROM generate_series(1, 45000)"
+        ),
+        format!(
+            "INSERT INTO workspace_assets \
+             (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+             SELECT gen_random_uuid(), '{org_id}'::uuid, 'doc', 'Plan', '{owner}'::uuid, \
+                    now() - (g * interval '1 minute'), \
+                    now() - (g * interval '1 minute') + interval '30 days' \
+             FROM generate_series(1, 5000) AS g"
+        ),
+    ] {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(sql))
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("ANALYZE workspace_assets")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // The Empty Trash page query as a prepared statement, explained under a
+    // forced generic plan: the keyset bound must stay an index condition there.
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PREPARE trash_page_probe(uuid, uuid, uuid[], timestamptz, uuid, bigint) \
+         AS {EMPTY_TRASH_PAGE_SQL}"
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("SET plan_cache_mode = force_generic_plan")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN EXECUTE trash_page_probe('{org_id}', '{owner}', ARRAY[]::uuid[], \
+         '+infinity', '00000000-0000-0000-0000-000000000000', 100)"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let plan = rows.join("\n");
+    assert!(
+        plan.contains("Index Scan using idx_workspace_assets_org_trashed_at"),
+        "generic plan scans instead of using the trash index:\n{plan}"
+    );
+    let index_cond = plan
+        .lines()
+        .find(|line| line.contains("Index Cond:"))
+        .unwrap_or_default();
+    assert!(
+        index_cond.contains("ROW(trashed_at, id) <") || index_cond.contains("(trashed_at, id) <"),
         "the keyset bound is not an index condition under the generic plan:\n{plan}"
     );
     assert!(
