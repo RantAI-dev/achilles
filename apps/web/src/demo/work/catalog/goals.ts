@@ -9,7 +9,7 @@ import {
   readProduct,
   type WorkCtx,
 } from './access';
-import { canReadGoal, hydrateGoal, hydrateInitiative } from './hydrate';
+import { canReadGoal, canReadInitiative, hydrateGoal, hydrateInitiative } from './hydrate';
 import { getExtras, newId, nowIso, type GoalRecord, type KeyResultRecord, type Schema } from './model';
 import { peekReceipt, replayReceipt, requireIdempotencyKey, saveReceipt } from './receipt';
 import { workContext, type WorkRoutes } from '../state';
@@ -301,9 +301,9 @@ async function handleListInitiatives(ctx: RequestContext): Promise<Response> {
   const page = parsePage(ctx, query.values);
   if (!page.ok) return page.response;
   if (wc.acl.guest) return jsonResponse({ data: [], nextCursor: null }, 200, ctx.requestId);
-  const rows = [...getExtras(wc.state).initiatives.values()].map((initiative) =>
-    hydrateInitiative(wc, initiative),
-  );
+  const rows = [...getExtras(wc.state).initiatives.values()]
+    .filter((initiative) => canReadInitiative(wc, initiative))
+    .map((initiative) => hydrateInitiative(wc, initiative));
   return jsonResponse(pageOf(rows, (row) => row.id, page.page), 200, ctx.requestId);
 }
 
@@ -375,7 +375,7 @@ async function handleGetInitiative(ctx: RequestContext): Promise<Response> {
   if (!path.ok) return path.response;
   if (wc.acl.guest) return notFoundResponse(ctx);
   const initiative = getExtras(wc.state).initiatives.get(path.value);
-  if (!initiative) return notFoundResponse(ctx);
+  if (!initiative || !canReadInitiative(wc, initiative)) return notFoundResponse(ctx);
   return jsonResponse(hydrateInitiative(wc, initiative), 200, ctx.requestId);
 }
 

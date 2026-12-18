@@ -241,6 +241,109 @@ pub(crate) async fn can_read_metric(
     Ok(false)
 }
 
+/// Recording is limited to active internal metric owners and the scope's lead or allowed manager.
+async fn require_observation_writer(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    metric: &MetricRow,
+) -> Result<()> {
+    if caller.is_guest() {
+        return Err(denied());
+    }
+    if metric.owner_id != caller.user_id.to_string() {
+        if let Some(project_id) = metric.project_id {
+            let sql = format!(
+                "SELECT (p.lead_id=$2 OR $3 OR (p.visibility <> 'private' AND EXISTS(
+                    SELECT 1 FROM teams WHERE org_id=$1 AND id=p.owner_team_id AND lead_id=$2
+                 ))) AS is_manager
+                 FROM task_projects p WHERE p.org_id=$1 AND p.id=$5 AND {}",
+                access::PROJECT_READ
+            );
+            let is_manager: bool = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
+                .bind(caller.org_id)
+                .bind(caller.user_id)
+                .bind(caller.is_org_admin())
+                .bind(caller.is_guest())
+                .bind(project_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(db)?
+                .ok_or_else(missing)?;
+            if !is_manager {
+                return Err(denied());
+            }
+        } else if let Some(feature_id) = metric.feature_id {
+            let sql = format!(
+                "SELECT (f.owner_id=$2 OR p.owner_id=$2 OR $3) AS is_manager
+                 FROM features f
+                 JOIN products p ON p.org_id=f.org_id AND p.id=f.product_id
+                 WHERE f.org_id=$1 AND f.id=$5 AND {}",
+                access::PRODUCT_READ
+            );
+            let is_manager: bool = sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
+                .bind(caller.org_id)
+                .bind(caller.user_id)
+                .bind(caller.is_org_admin())
+                .bind(caller.is_guest())
+                .bind(feature_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(db)?
+                .ok_or_else(missing)?;
+            if !is_manager {
+                return Err(denied());
+            }
+        } else if let Some(key_result_id) = metric.key_result_id {
+            let row: Option<(Uuid, Uuid)> = sqlx::query_as(
+                "SELECT kr.owner_id, g.owner_id FROM key_results kr
+                 JOIN goals g ON g.org_id=kr.org_id AND g.id=kr.goal_id
+                 WHERE kr.org_id=$1 AND kr.id=$2",
+            )
+            .bind(caller.org_id)
+            .bind(key_result_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db)?;
+            let (kr_owner, goal_owner) = row.ok_or_else(missing)?;
+            if kr_owner != caller.user_id && goal_owner != caller.user_id && !caller.is_org_admin()
+            {
+                return Err(denied());
+            }
+        } else {
+            return Err(denied());
+        }
+    }
+    if let Some(project_id) = metric.project_id {
+        let state: String =
+            sqlx::query_scalar("SELECT state FROM task_projects WHERE org_id=$1 AND id=$2")
+                .bind(caller.org_id)
+                .bind(project_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(db)?
+                .ok_or_else(missing)?;
+        if state == "archived" {
+            return Err(conflict());
+        }
+    } else if let Some(feature_id) = metric.feature_id {
+        let archived: bool = sqlx::query_scalar(
+            "SELECT p.is_archived FROM features f
+             JOIN products p ON p.org_id=f.org_id AND p.id=f.product_id
+             WHERE f.org_id=$1 AND f.id=$2",
+        )
+        .bind(caller.org_id)
+        .bind(feature_id)
+        .fetch_optional(&mut *conn)
+        .await
+        .map_err(db)?
+        .ok_or_else(missing)?;
+        if archived {
+            return Err(conflict());
+        }
+    }
+    Ok(())
+}
+
 async fn hydrate_metric(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -299,7 +402,7 @@ pub async fn list_metrics(
         limit: query.limit,
         cursor: query.cursor,
     };
-    let (cursor, limit) = page.bounds()?;
+    let (mut cursor, limit) = page.bounds()?;
     let feature_id = query
         .feature_id
         .as_deref()
@@ -325,24 +428,37 @@ pub async fn list_metrics(
            AND m.id>$5
          ORDER BY m.id LIMIT $6"
     );
-    let rows: Vec<MetricRow> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
-        .bind(caller.org_id)
-        .bind(feature_id)
-        .bind(project_id)
-        .bind(key_result_id)
-        .bind(cursor)
-        .bind((limit + 1) * 2)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(db)?;
+    let page_limit = usize::try_from(limit).unwrap_or_default();
+    let batch = (limit + 1) * 4;
     let mut out = Vec::new();
-    for row in rows {
-        if can_read_metric(&mut tx, caller, &row).await? {
-            out.push(hydrate_metric(&mut tx, caller.org_id, row).await?);
-            if out.len() > usize::try_from(limit).unwrap_or_default() {
-                break;
+    loop {
+        let rows: Vec<MetricRow> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
+            .bind(caller.org_id)
+            .bind(feature_id)
+            .bind(project_id)
+            .bind(key_result_id)
+            .bind(cursor)
+            .bind(batch)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
+        if rows.is_empty() {
+            break;
+        }
+        let fetched = rows.len();
+        let last_id = rows[fetched - 1].id;
+        for row in rows {
+            if can_read_metric(&mut tx, caller, &row).await? {
+                out.push(hydrate_metric(&mut tx, caller.org_id, row).await?);
+                if out.len() > page_limit {
+                    break;
+                }
             }
         }
+        if out.len() > page_limit || i64::try_from(fetched).unwrap_or(i64::MAX) < batch {
+            break;
+        }
+        cursor = last_id;
     }
     Ok(Page::new(out, limit, |m| m.id.clone()))
 }
@@ -631,36 +747,7 @@ pub async fn record_observation(
     if !can_read_metric(&mut tx, caller, &metric).await? {
         return Err(missing());
     }
-    if caller.is_guest() {
-        return Err(denied());
-    }
-    // Closed projects still accept observations (P04); archived projects/products do not.
-    if let Some(pid) = metric.project_id {
-        let state: String =
-            sqlx::query_scalar("SELECT state FROM task_projects WHERE org_id=$1 AND id=$2")
-                .bind(caller.org_id)
-                .bind(pid)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(db)?;
-        if state == "archived" {
-            return Err(conflict());
-        }
-    } else if let Some(fid) = metric.feature_id {
-        let archived: bool = sqlx::query_scalar(
-            "SELECT p.is_archived FROM features f
-             JOIN products p ON p.org_id=f.org_id AND p.id=f.product_id
-             WHERE f.org_id=$1 AND f.id=$2",
-        )
-        .bind(caller.org_id)
-        .bind(fid)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db)?;
-        if archived {
-            return Err(conflict());
-        }
-    }
+    require_observation_writer(&mut tx, caller, &metric).await?;
 
     let route = format!("/metrics/{metric_id}/observations");
     let receipt = Receipt::new(caller, &route, key, &input)?;

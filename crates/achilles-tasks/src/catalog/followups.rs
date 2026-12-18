@@ -4,7 +4,9 @@ use super::{
     non_empty_trimmed, require_active_internal, require_product_contribute,
 };
 use crate::{
-    Caller, Result, access, begin, conflict, db, denied, invalid, missing, parse_id,
+    Caller, Result, access, begin, conflict, db, denied, invalid,
+    items::{assignee_checked, project_key_checked},
+    missing, parse_id,
     receipt::Receipt,
 };
 use serde::{Deserialize, Serialize};
@@ -233,18 +235,9 @@ pub async fn create_followup(
         ("opportunity", Some(oid), None)
     } else {
         let (task_proj_id, key_prefix) = if let Some(proj_id) = metric.project_id {
-            let (state, pkey): (String, String) =
-                sqlx::query_as("SELECT state, key FROM task_projects WHERE org_id=$1 AND id=$2")
-                    .bind(caller.org_id)
-                    .bind(proj_id)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(db)?;
-            if state == "active" {
-                (Some(proj_id), pkey)
-            } else {
-                (None, "WRK".to_owned())
-            }
+            let prefix = project_key_checked(&mut tx, caller, proj_id, true).await?;
+            assignee_checked(&mut tx, caller.org_id, owner_id, Some(proj_id), "/ownerId").await?;
+            (Some(proj_id), prefix)
         } else {
             (None, "WRK".to_owned())
         };

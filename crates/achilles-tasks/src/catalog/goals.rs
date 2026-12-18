@@ -171,6 +171,72 @@ pub(crate) async fn can_read_goal(
     Ok(false)
 }
 
+pub(crate) async fn can_read_initiative(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    initiative_id: Uuid,
+) -> Result<bool> {
+    if caller.is_guest() {
+        return Ok(false);
+    }
+    let owner: Option<Uuid> =
+        sqlx::query_scalar("SELECT owner_id FROM initiatives WHERE org_id=$1 AND id=$2")
+            .bind(caller.org_id)
+            .bind(initiative_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db)?;
+    let Some(owner_id) = owner else {
+        return Ok(false);
+    };
+    if owner_id == caller.user_id {
+        return Ok(true);
+    }
+    let goal_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT goal_id FROM initiative_goals WHERE org_id=$1 AND initiative_id=$2",
+    )
+    .bind(caller.org_id)
+    .bind(initiative_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db)?;
+    let product_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT product_id FROM initiative_products WHERE org_id=$1 AND initiative_id=$2",
+    )
+    .bind(caller.org_id)
+    .bind(initiative_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db)?;
+    let project_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT project_id FROM initiative_projects WHERE org_id=$1 AND initiative_id=$2",
+    )
+    .bind(caller.org_id)
+    .bind(initiative_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(db)?;
+    if goal_ids.is_empty() && product_ids.is_empty() && project_ids.is_empty() {
+        return Ok(true);
+    }
+    for goal_id in goal_ids {
+        if can_read_goal(&mut *conn, caller, goal_id).await? {
+            return Ok(true);
+        }
+    }
+    for product_id in product_ids {
+        if can_read_product(&mut *conn, caller, product_id).await? {
+            return Ok(true);
+        }
+    }
+    for project_id in project_ids {
+        if can_read_project(&mut *conn, caller, project_id).await? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 async fn compute_kr_status(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -356,27 +422,41 @@ pub async fn list_goals(
     caller: &Caller,
     page: PageQuery,
 ) -> Result<Page<GoalDetail>> {
-    let (cursor, limit) = page.bounds()?;
+    let (mut cursor, limit) = page.bounds()?;
     let mut tx = begin(pool, caller, false).await?;
     if caller.is_guest() {
         return Ok(Page::new(Vec::new(), limit, |g| g.id.clone()));
     }
-    let ids: Vec<Uuid> =
-        sqlx::query_scalar("SELECT id FROM goals WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3")
-            .bind(caller.org_id)
-            .bind(cursor)
-            .bind((limit + 1) * 2)
-            .fetch_all(&mut *tx)
-            .await
-            .map_err(db)?;
+    let page_limit = usize::try_from(limit).unwrap_or_default();
+    let batch = (limit + 1) * 4;
     let mut out = Vec::new();
-    for gid in ids {
-        if can_read_goal(&mut tx, caller, gid).await? {
-            out.push(hydrate_goal(&mut tx, caller, gid).await?);
-            if out.len() > usize::try_from(limit).unwrap_or_default() {
-                break;
+    loop {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM goals WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3",
+        )
+        .bind(caller.org_id)
+        .bind(cursor)
+        .bind(batch)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        if ids.is_empty() {
+            break;
+        }
+        let fetched = ids.len();
+        let last_id = ids[fetched - 1];
+        for gid in ids {
+            if can_read_goal(&mut tx, caller, gid).await? {
+                out.push(hydrate_goal(&mut tx, caller, gid).await?);
+                if out.len() > page_limit {
+                    break;
+                }
             }
         }
+        if out.len() > page_limit || i64::try_from(fetched).unwrap_or(i64::MAX) < batch {
+            break;
+        }
+        cursor = last_id;
     }
     Ok(Page::new(out, limit, |g| g.id.clone()))
 }
@@ -706,23 +786,41 @@ pub async fn list_initiatives(
     caller: &Caller,
     page: PageQuery,
 ) -> Result<Page<InitiativeDetail>> {
-    let (cursor, limit) = page.bounds()?;
+    let (mut cursor, limit) = page.bounds()?;
     let mut tx = begin(pool, caller, false).await?;
     if caller.is_guest() {
         return Ok(Page::new(Vec::new(), limit, |i| i.id.clone()));
     }
-    let ids: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT id FROM initiatives WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3",
-    )
-    .bind(caller.org_id)
-    .bind(cursor)
-    .bind(limit + 1)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db)?;
-    let mut out = Vec::with_capacity(ids.len());
-    for id in ids {
-        out.push(hydrate_initiative(&mut tx, caller, id).await?);
+    let page_limit = usize::try_from(limit).unwrap_or_default();
+    let batch = (limit + 1) * 4;
+    let mut out = Vec::new();
+    loop {
+        let ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM initiatives WHERE org_id=$1 AND id>$2 ORDER BY id LIMIT $3",
+        )
+        .bind(caller.org_id)
+        .bind(cursor)
+        .bind(batch)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db)?;
+        if ids.is_empty() {
+            break;
+        }
+        let fetched = ids.len();
+        let last_id = ids[fetched - 1];
+        for id in ids {
+            if can_read_initiative(&mut tx, caller, id).await? {
+                out.push(hydrate_initiative(&mut tx, caller, id).await?);
+                if out.len() > page_limit {
+                    break;
+                }
+            }
+        }
+        if out.len() > page_limit || i64::try_from(fetched).unwrap_or(i64::MAX) < batch {
+            break;
+        }
+        cursor = last_id;
     }
     Ok(Page::new(out, limit, |i| i.id.clone()))
 }
@@ -733,7 +831,7 @@ pub async fn get_initiative(
     init_id: Uuid,
 ) -> Result<InitiativeDetail> {
     let mut tx = begin(pool, caller, false).await?;
-    if caller.is_guest() {
+    if caller.is_guest() || !can_read_initiative(&mut tx, caller, init_id).await? {
         return Err(missing());
     }
     hydrate_initiative(&mut tx, caller, init_id).await

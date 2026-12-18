@@ -222,6 +222,33 @@ export function canReadGoal(wc: WorkCtx, goal: GoalRecord): boolean {
   return goal.projectIds.some((id) => wc.acl.project(id, false));
 }
 
+export function canReadInitiative(wc: WorkCtx, initiative: InitiativeRecord): boolean {
+  if (wc.acl.guest) return false;
+  if (initiative.ownerId === wc.caller.userId) return true;
+  if (
+    initiative.goalIds.length === 0 &&
+    initiative.productIds.length === 0 &&
+    initiative.projectIds.length === 0
+  ) {
+    return true;
+  }
+  const extras = getExtras(wc.state);
+  for (const goalId of initiative.goalIds) {
+    const goal = extras.goals.get(goalId);
+    if (goal && canReadGoal(wc, goal)) return true;
+  }
+  if (
+    initiative.productIds.some(
+      (id) => wc.state.products.has(id) && wc.acl.product(id, false),
+    )
+  ) {
+    return true;
+  }
+  return initiative.projectIds.some(
+    (id) => wc.state.projects.has(id) && wc.acl.project(id, false),
+  );
+}
+
 function todayDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
@@ -355,6 +382,35 @@ export function findGoalForKeyResult(state: WorkState, keyResultId: string): Goa
     if (goal.keyResults.some((kr) => kr.id === keyResultId)) return goal;
   }
   return undefined;
+}
+
+export function canWriteMetricObservation(wc: WorkCtx, metric: MetricRecord): boolean {
+  if (wc.acl.guest) return false;
+  if (metric.ownerId === wc.caller.userId) return true;
+  if (metric.projectId !== null) {
+    return (
+      wc.state.projects.has(metric.projectId) && wc.acl.project(metric.projectId, true)
+    );
+  }
+  if (metric.featureId !== null) {
+    const feature = wc.state.features.get(metric.featureId);
+    if (!feature) return false;
+    return (
+      feature.ownerId === wc.caller.userId ||
+      (wc.state.products.has(feature.productId) && wc.acl.product(feature.productId, true))
+    );
+  }
+  if (metric.keyResultId !== null) {
+    const goal = findGoalForKeyResult(wc.state, metric.keyResultId);
+    if (!goal || !canReadGoal(wc, goal)) return false;
+    const keyResult = goal.keyResults.find((row) => row.id === metric.keyResultId);
+    return (
+      wc.acl.admin ||
+      goal.ownerId === wc.caller.userId ||
+      keyResult?.ownerId === wc.caller.userId
+    );
+  }
+  return false;
 }
 
 export function hydrateMetric(wc: WorkCtx, metric: MetricRecord): Schema['MetricDetail'] {

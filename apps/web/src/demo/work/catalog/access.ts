@@ -82,6 +82,48 @@ export function projectForMetric(
   return { ok: true, value: project };
 }
 
+/** Server `PROJECT_READ` for an active org member, used when validating an assignee. */
+export function userCanReadProject(
+  wc: WorkCtx,
+  ctx: RequestContext,
+  userId: string,
+  projectId: string,
+): boolean {
+  const project = wc.state.projects.get(projectId);
+  if (!project) return false;
+  const user = ctx.store.users.get(userId);
+  const membership = ctx.store.findMembership(wc.caller.orgId, userId);
+  if (
+    !user ||
+    user.status !== 'active' ||
+    !membership ||
+    membership.deactivatedAt !== null
+  ) {
+    return false;
+  }
+  const orgId = wc.caller.orgId;
+  const admin = membership.role === 'owner' || membership.role === 'admin';
+  const guest = membership.role === 'guest';
+  const directMember = project.memberIds.includes(userId) || project.leadId === userId;
+  if (project.visibility !== 'company' && directMember) return true;
+  if (project.visibility === 'company' && !guest) return true;
+  if (project.visibility === 'team') {
+    if (admin) return true;
+    const team = project.ownerTeamId ? ctx.store.teams.get(project.ownerTeamId) : undefined;
+    if (team && team.orgId === orgId) {
+      if (team.leadId === userId) return true;
+      if (
+        ctx.store.teamMembers.some(
+          (row) => row.orgId === orgId && row.teamId === team.id && row.userId === userId,
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function visibleItem(wc: WorkCtx, itemId: string): WorkItem | undefined {
   const item = wc.state.items.get(itemId);
   return item && wc.acl.item(itemId) ? item : undefined;

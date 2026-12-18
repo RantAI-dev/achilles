@@ -383,7 +383,7 @@ pub async fn list_opportunities(
         limit: query.limit,
         cursor: query.cursor,
     };
-    let (cursor, limit) = page.bounds()?;
+    let (mut cursor, limit) = page.bounds()?;
     if let Some(ref st) = query.stage
         && !matches!(
             st.as_str(),
@@ -419,35 +419,43 @@ pub async fn list_opportunities(
            AND o.id>$7
          ORDER BY o.id LIMIT $8"
     );
-    let fetch_limit = if matches!(query.stage.as_deref(), Some("in_delivery" | "needs_relink")) {
-        (limit + 1) * 4
-    } else {
-        limit + 1
-    };
-    let rows: Vec<OpportunityRow> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
-        .bind(caller.org_id)
-        .bind(product_id)
-        .bind(query.horizon)
-        .bind(include_archived)
-        .bind(feature_id)
-        .bind(query.stage.as_deref())
-        .bind(cursor)
-        .bind(fetch_limit)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(db)?;
-    let mut out = Vec::with_capacity(rows.len());
-    for row in rows {
-        let hydrated = hydrate_opportunity(&mut tx, caller, row).await?;
-        if let Some(ref want_stage) = query.stage
-            && &hydrated.stage != want_stage
-        {
-            continue;
-        }
-        out.push(hydrated);
-        if out.len() > usize::try_from(limit).unwrap_or_default() {
+    let page_limit = usize::try_from(limit).unwrap_or_default();
+    let batch = (limit + 1) * 4;
+    let mut out = Vec::new();
+    loop {
+        let rows: Vec<OpportunityRow> = sqlx::query_as(AssertSqlSafe(sql.as_str()))
+            .bind(caller.org_id)
+            .bind(product_id)
+            .bind(query.horizon)
+            .bind(include_archived)
+            .bind(feature_id)
+            .bind(query.stage.as_deref())
+            .bind(cursor)
+            .bind(batch)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(db)?;
+        if rows.is_empty() {
             break;
         }
+        let fetched = rows.len();
+        let last_id = rows[fetched - 1].id;
+        for row in rows {
+            let hydrated = hydrate_opportunity(&mut tx, caller, row).await?;
+            if let Some(ref want_stage) = query.stage
+                && &hydrated.stage != want_stage
+            {
+                continue;
+            }
+            out.push(hydrated);
+            if out.len() > page_limit {
+                break;
+            }
+        }
+        if out.len() > page_limit || i64::try_from(fetched).unwrap_or(i64::MAX) < batch {
+            break;
+        }
+        cursor = last_id;
     }
     Ok(Page::new(out, limit, |o| o.id.clone()))
 }

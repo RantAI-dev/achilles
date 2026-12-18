@@ -12,6 +12,7 @@ import {
 import {
   canReadGoal,
   canReadMetric,
+  canWriteMetricObservation,
   findGoalForKeyResult,
   hydrateMetric,
 } from './hydrate';
@@ -295,7 +296,7 @@ async function handleRecordObservation(ctx: RequestContext): Promise<Response> {
   const extras = getExtras(wc.state);
   const metric = extras.metrics.get(path.value);
   if (!metric || !canReadMetric(wc, metric)) return notFoundResponse(ctx);
-  if (wc.acl.guest) return deniedResponse(ctx);
+  if (!canWriteMetricObservation(wc, metric)) return deniedResponse(ctx);
   if (metric.projectId !== null) {
     const project = wc.state.projects.get(metric.projectId);
     if (project?.state === 'archived') return conflictResponse(ctx);

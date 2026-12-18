@@ -7,6 +7,7 @@ import {
   isActiveInternal,
   notFoundResponse,
   projectLinksProduct,
+  userCanReadProject,
   type WorkCtx,
 } from './access';
 import { canReadMetric } from './hydrate';
@@ -164,7 +165,12 @@ async function handleCreateFollowup(ctx: RequestContext): Promise<Response> {
   let taskProjectId: string | null = null;
   if (metric.projectId !== null) {
     const project = wc.state.projects.get(metric.projectId);
-    if (project?.state === 'active') taskProjectId = project.id;
+    if (!project || !wc.acl.project(project.id, false)) return notFoundResponse(ctx);
+    if (project.state !== 'active') return conflictResponse(ctx);
+    if (!userCanReadProject(wc, ctx, owner.value, project.id)) {
+      return conflictResponse(ctx);
+    }
+    taskProjectId = project.id;
   }
   const item = wc.state.createItem(title, owner.value, wc.caller.userId, taskProjectId, null, {
     description: observation.learning,
