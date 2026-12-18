@@ -384,9 +384,7 @@ async fn write_raced<T: DocTransport>(
     if *shutdown.borrow() {
         return WriteOutcome::Shutdown;
     }
-    // A close already queued: a normal frame is not started ahead of it. The close frame
-    // itself is written through (it is the last thing the socket sends either way).
-    if *room_closed.borrow() && !matches!(frame, DocOutbound::Close { .. }) {
+    if *room_closed.borrow() {
         return WriteOutcome::RoomClosed;
     }
     let send = transport.send(frame);
