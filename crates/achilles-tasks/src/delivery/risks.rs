@@ -206,7 +206,7 @@ pub async fn update_risk(
         return Err(conflict());
     }
 
-    let current: Option<(
+    type RiskSnapshot = (
         i64,
         String,
         Uuid,
@@ -215,7 +215,8 @@ pub async fn update_risk(
         Option<String>,
         String,
         String,
-    )> = sqlx::query_as(
+    );
+    let current: Option<RiskSnapshot> = sqlx::query_as(
         "SELECT version, title, owner_id, severity, mitigation,
                 to_char(target_on, 'YYYY-MM-DD'), status, resolution_note
          FROM project_risks WHERE org_id = $1 AND project_id = $2 AND id = $3",
