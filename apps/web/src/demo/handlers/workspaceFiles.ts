@@ -140,6 +140,7 @@ export async function handleCreateWorkspaceUpload(ctx: RequestContext): Promise<
     orgId: caller.orgId,
     blobId: blob.id,
     sizeBytes: fields.sizeBytes,
+    expiresAtMs: blob.expiresAtMs,
   });
   return jsonResponse(
     { blob: toBlobResource(blob), upload },

@@ -20,6 +20,8 @@ export interface UploadReservationRecord {
   orgId: string;
   blobId: string;
   sizeBytes: number;
+  /** When the reservation stops counting; complete extends it (see handlers/blobs.ts). */
+  expiresAtMs: number;
 }
 
 /**
@@ -69,8 +71,8 @@ export class WorkspaceFilesStore {
     const now = Date.now();
     for (const reservation of this.reservations.values()) {
       if (reservation.orgId !== orgId || counted.has(reservation.blobId)) continue;
-      const blob = store.chat.blobs.get(reservation.blobId);
-      if (!blob || blob.expiresAtMs <= now) continue;
+      // The reservation's own expiry counts, not the blob's upload TTL: complete extends it.
+      if (reservation.expiresAtMs <= now) continue;
       counted.add(reservation.blobId);
       used += reservation.sizeBytes;
     }

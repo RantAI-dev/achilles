@@ -24,6 +24,10 @@ const MAX_FILENAME_CHARS = 255;
 export const MAX_SIZE_BYTES = 26_214_400;
 const UPLOAD_TTL_MS = 900 * 1000;
 const DOWNLOAD_TTL_MS = 300 * 1000;
+// crates/achilles-workspace/src/storage/blob_guard.rs:109-127 extend: a completed blob's
+// reservation lasts at least one hour from the complete (called at
+// crates/achilles-blobs/src/service.rs:490), not just the 15-minute upload TTL.
+const RESERVATION_EXTEND_MS = 3600 * 1000;
 
 const CREATE_BLOB_KEYS = new Set(['filename', 'contentType', 'sizeBytes', 'sha256']);
 const MEDIA_PART_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
@@ -421,6 +425,10 @@ export async function handleCompleteBlob(ctx: RequestContext): Promise<Response>
   blob.stagedBytes = null;
   blob.status = 'ready';
   blob.uploadedAt = ctx.store.nowIso();
+  const reservation = ctx.store.workspaceFiles.reservations.get(id);
+  if (reservation) {
+    reservation.expiresAtMs = Math.max(reservation.expiresAtMs, Date.now() + RESERVATION_EXTEND_MS);
+  }
   ctx.store.audit(auth.caller.orgId, 'blob.uploaded', 'blob', id);
 
   return jsonResponse({ blob: toBlobResource(blob) }, 200, ctx.requestId);
