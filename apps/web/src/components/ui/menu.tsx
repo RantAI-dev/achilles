@@ -79,10 +79,12 @@ export interface MenuRadioItemProps {
   value: string;
   children: React.ReactNode;
   className?: string;
+  /** Close the menu once the item is picked, for a menu that only switches one setting. */
+  closeOnClick?: boolean;
 }
 
-export const MenuRadioItem: React.FC<MenuRadioItemProps> = ({ value, children, className }) => (
-  <BaseMenu.RadioItem value={value} className={cn(itemClass, 'pr-8 relative', className)}>
+export const MenuRadioItem: React.FC<MenuRadioItemProps> = ({ value, children, className, closeOnClick }) => (
+  <BaseMenu.RadioItem value={value} closeOnClick={closeOnClick} className={cn(itemClass, 'pr-8 relative', className)}>
     {children}
     <BaseMenu.RadioItemIndicator className="absolute right-2 inline-flex items-center">
       <Check className="h-4 w-4" />

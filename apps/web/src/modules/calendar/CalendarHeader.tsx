@@ -1,16 +1,11 @@
 import React from 'react';
 import { Popover } from '@base-ui/react/popover';
-import {
-  Calendar as CalendarIcon,
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  Plus,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Plus, Sparkles, X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
-import { SegmentedControl, type SegmentedControlOption } from '../../components/ui/SegmentedControl';
+import type { SegmentedControlOption } from '../../components/ui/SegmentedControl';
+import { PageHeader } from '../../components/layout/PageHeader';
+import { MenuContent, MenuRadioGroup, MenuRadioItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
+import { Tooltip } from '../../components/ui/tooltip';
 import { Select } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import {
@@ -25,6 +20,8 @@ import type { CalendarViewMode } from '../../types/achilles';
 
 interface CalendarHeaderProps {
   headerTitle: string;
+  /** ISO week number, shown after the title in Week view only. */
+  weekNumber?: number;
   todayIso: string;
   effectiveViewMode: CalendarViewMode;
   viewModeOptions: SegmentedControlOption<CalendarViewMode>[];
@@ -43,8 +40,35 @@ interface CalendarHeaderProps {
   onDismissFocusUnavailable: () => void;
 }
 
+const VIEW_KEYS: Record<CalendarViewMode, string> = { day: 'D', week: 'W', month: 'M', rooms: 'R' };
+
+/** D, W, M and R switch the view, T jumps to today; never while typing or with a modifier held. */
+function useViewShortcuts(options: SegmentedControlOption<CalendarViewMode>[], onView: (m: CalendarViewMode) => void, onToday: () => void) {
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return;
+      const key = e.key.toUpperCase();
+      if (key === 'T') {
+        onToday();
+        return;
+      }
+      const hit = options.find((o) => VIEW_KEYS[o.value] === key);
+      if (hit) onView(hit.value);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [options, onView, onToday]);
+}
+
+const ICON_BTN =
+  'grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
+
 export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
   headerTitle,
+  weekNumber,
   effectiveViewMode,
   viewModeOptions,
   smartScheduledLabel,
@@ -58,85 +82,78 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
   onClearViewedUser,
   focusUnavailable,
   onDismissFocusUnavailable,
-}) => (
+}) => {
+  useViewShortcuts(viewModeOptions, onViewModeChange, onToday);
+  const current = viewModeOptions.find((o) => o.value === effectiveViewMode);
+  return (
   <>
-  <header className="h-14 px-6 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 overflow-x-auto max-md:h-auto max-md:flex-wrap max-md:gap-2 max-md:px-3 max-md:py-2">
-    {/* Below md the toolbar takes two rows: the date and its buttons, then the view switch and the
-        actions. One row was wider than a phone, so the date or New Event sat off screen. Each row
-        still scrolls rather than sliding the page sideways inside main's overflow-hidden box. */}
-    <div className="flex items-center gap-3 min-w-0 max-md:w-full">
-      <div className="flex items-center gap-1 shrink-0">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onPrev}
-          aria-label="Previous period"
-          className="px-2"
-        >
-          <ChevronLeft className="h-4 w-4" />
-        </Button>
-        <Button variant="outline" size="sm" onClick={onToday}>
-          Today
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onNext}
-          aria-label="Next period"
-          className="px-2"
-        >
-          <ChevronRight className="h-4 w-4" />
-        </Button>
-      </div>
-
-      <div className="flex items-center gap-2 min-w-0">
-        <CalendarIcon className="h-4 w-4 text-primary shrink-0 hidden sm:block" />
-        <h1 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-foreground truncate tabular-nums">
-          {headerTitle}
-        </h1>
-      </div>
-
-    </div>
-
-    <div className="flex items-center gap-2 shrink-0 max-md:w-full max-md:justify-between max-md:overflow-x-auto max-sm:gap-1.5">
-      {/* Tighter segments below sm leave room for both actions beside the switch at 390 px. */}
-      <SegmentedControl<CalendarViewMode>
-        value={effectiveViewMode}
-        onValueChange={onViewModeChange}
-        options={viewModeOptions}
-        size="md"
-        ariaLabel="Calendar view mode"
-        className="max-sm:[&>button]:px-2"
-      />
-
-      <Button
-        variant={smartScheduledLabel ? 'outline' : 'copilot'}
-        size="md"
-        disabled={Boolean(smartScheduledLabel)}
-        onClick={onSmartSchedule}
-        className={`max-sm:px-2.5 ${
-          smartScheduledLabel
-            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 opacity-100'
-            : ''
-        }`}
-      >
-        {smartScheduledLabel ? (
-          <Check className="h-4 w-4 shrink-0" />
-        ) : (
-          <Sparkles className="h-4 w-4 shrink-0" />
+  <PageHeader
+    title={
+      <>
+        <span className="tabular-nums">{headerTitle}</span>
+        {weekNumber !== undefined && (
+          <span className="ml-2.5 text-[13px] font-normal tracking-normal text-fg-3 tabular-nums max-xl:hidden">Week {weekNumber}</span>
         )}
-        <span className="hidden lg:inline">
-          {smartScheduledLabel ? `Smart Slot (${smartScheduledLabel})` : 'Copilot Smart Schedule'}
-        </span>
-        <span className="lg:hidden max-sm:sr-only">{smartScheduledLabel ? 'Booked' : 'Smart'}</span>
+      </>
+    }
+    className="border-b border-border max-md:gap-1 max-md:px-3 max-md:[&_h1]:text-base"
+  >
+    <Tooltip content="Today · T" side="bottom">
+      <Button variant="ghost" size="sm" onClick={onToday} className="text-[13px] text-foreground">
+        Today
       </Button>
+    </Tooltip>
+    <Tooltip content="Previous" side="bottom">
+      <button type="button" onClick={onPrev} aria-label="Previous period" className={ICON_BTN}>
+        <ChevronLeft className="h-4 w-4" />
+      </button>
+    </Tooltip>
+    <Tooltip content="Next" side="bottom">
+      <button type="button" onClick={onNext} aria-label="Next period" className={ICON_BTN}>
+        <ChevronRight className="h-4 w-4" />
+      </button>
+    </Tooltip>
 
-      <Button variant="default" size="md" onClick={onNewEvent} className="shrink-0 max-sm:px-2.5">
-        <Plus className="h-4 w-4" />
-        <span className="max-sm:sr-only">New Event</span>
-      </Button>
-    </div>
-  </header>
+    <MenuRoot>
+      <MenuTrigger
+        aria-label={`View: ${current?.label ?? ''}`}
+        className="ml-1 inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-[13px] font-medium text-foreground transition-colors duration-150 hover:bg-hover data-[popup-open]:bg-hover cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      >
+        {current?.label}
+        <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+      </MenuTrigger>
+      <MenuContent side="bottom" align="end" sideOffset={6} className="min-w-40" aria-label="Calendar view">
+        <MenuRadioGroup value={effectiveViewMode} onValueChange={(v) => onViewModeChange(v as CalendarViewMode)}>
+          {viewModeOptions.map((o) => (
+            <MenuRadioItem key={o.value} value={o.value} closeOnClick>
+              <span className="flex-1">{o.label}</span>
+              <kbd className="font-sans text-xs text-fg-3">{VIEW_KEYS[o.value]}</kbd>
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuContent>
+    </MenuRoot>
+
+    <Button
+      variant="ghost"
+      size="sm"
+      disabled={Boolean(smartScheduledLabel)}
+      onClick={onSmartSchedule}
+      className="ml-1 text-[13px] text-foreground disabled:opacity-100 disabled:text-muted-foreground max-md:hidden"
+    >
+      {smartScheduledLabel ? (
+        <Check className="h-4 w-4 shrink-0 text-[var(--ce-bar)] cal-tone-green" />
+      ) : (
+        <Sparkles className="h-4 w-4 shrink-0 text-ai" />
+      )}
+      <span className="max-xl:sr-only">{smartScheduledLabel ? `Booked ${smartScheduledLabel}` : 'Smart schedule'}</span>
+    </Button>
+
+    <Button variant="default" size="sm" onClick={onNewEvent} className="text-[13px]">
+      <Plus className="h-4 w-4" />
+      <span className="max-sm:sr-only">New event</span>
+    </Button>
+  </PageHeader>
   {viewedUser && (
     <div className="px-6 py-1.5 border-b border-border bg-card flex items-center">
       <div className="flex items-center gap-1 rounded-full border border-primary/25 bg-primary/10 py-0.5 pl-3 pr-1 text-xs font-medium text-foreground min-w-0 max-w-full">
@@ -163,7 +180,8 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
     </div>
   )}
   </>
-);
+  );
+};
 
 interface TimezoneHeaderCellProps {
   primaryTimezone: TimezoneId;
