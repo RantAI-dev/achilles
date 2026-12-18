@@ -1,3 +1,4 @@
+import { activeBlockers } from '../items/graph';
 import { jsonResponse, readJsonObject, type FieldError } from '../../http';
 import {
   audit,
@@ -179,7 +180,7 @@ export function handleGetControls(ctx: RequestContext): Promise<Response> {
     const projectId = project.id;
     const today = todayIso();
     const items = [...d.state.items.values()]
-      .filter((item) => item.projectId === projectId)
+      .filter((item) => item.projectId === projectId && !item.isArchived && item.typeKey !== 'epic')
       .map((item) => ({ ...item, categoryValue: item.category ?? 'todo' }));
     const deliverableTotal = items.filter(
       (item) => item.categoryValue !== 'declined'
@@ -211,13 +212,7 @@ export function handleGetControls(ctx: RequestContext): Promise<Response> {
     ).length;
     const blockedTasks = items.filter((item) => {
       if (!isActiveCategory(item.categoryValue)) return false;
-      return (item.blockedByIds ?? []).some((blockerId) => {
-        const blocker = d.state.items.get(blockerId);
-        return (
-          blocker !== undefined &&
-          isActiveCategory(blocker.category ?? 'todo')
-        );
-      });
+      return activeBlockers(d.state, item).length > 0;
     }).length;
     const extras = deliveryExtras(d.state);
     const overdueMilestones = [...extras.milestones.values()].filter(

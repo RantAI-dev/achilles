@@ -103,6 +103,28 @@ function captureBody(
 }
 
 describeContract('tasks', (target) => {
+  test('project health and Base agree with work item readiness for open children', async () => {
+    const actor = await person(target(), 'owner');
+    const request = workApi(target(), actor);
+    const project = await json<{ id: string }>(await request('POST', '/projects', newProject(actor.userId)), 201);
+    const body = { ...newItem(actor.userId), projectId: project.id };
+    const parent = await json<WorkRow>(await request('POST', '/work-items', body), 201);
+    const child = await json<WorkRow>(await request('POST', '/work-items', { ...body, parentId: parent.id }), 201);
+    const check = async (blocked: boolean) => {
+      const controls = await json<{ healthReasons: string[] }>(await request('GET', `/projects/${project.id}/controls`), 200);
+      expect(controls.healthReasons.includes('blocked_task')).toBe(blocked);
+      const rows = await json<Page<{ id: string; isBlocked: boolean }>>(
+        await request('GET', '/base/sources/work/items?fields=id,isBlocked'), 200,
+      );
+      expect(rows.data.find(row => row.id === parent.id)?.isBlocked).toBe(blocked);
+    };
+    await check(true);
+    await json(await request('POST', `/work-items/${child.id}/transition`, {
+      expectedVersion: child.version, category: 'done',
+    }), 200);
+    await check(false);
+  });
+
   async function createAsset(caller: Person, title: string): Promise<Asset> {
     return json<Asset>(
       await api(target(), 'POST', '/v1/workspace/assets', {

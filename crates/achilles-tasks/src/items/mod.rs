@@ -550,7 +550,7 @@ pub async fn record_history(
 }
 
 // Readiness is independent of the viewer's permission to inspect each prerequisite.
-const ACTIVE_BLOCKER: &str = "(EXISTS (
+pub(crate) const ACTIVE_BLOCKER: &str = "(EXISTS (
     SELECT 1 FROM work_relations r
     JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
     WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'

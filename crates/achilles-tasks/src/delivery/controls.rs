@@ -552,7 +552,7 @@ pub async fn get_controls(
             count(*) FILTER (WHERE category NOT IN ('done', 'declined')
                 AND due_on IS NOT NULL AND publish_on IS NOT NULL AND due_on > publish_on)
          FROM tasks
-         WHERE org_id = $1 AND project_id = $2",
+         WHERE org_id = $1 AND project_id = $2 AND NOT is_archived AND type_key <> 'epic'",
     )
     .bind(caller.org_id)
     .bind(project_id)
@@ -561,20 +561,18 @@ pub async fn get_controls(
     .await
     .map_err(db)?;
 
-    let blocked_tasks: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT t.id)
-         FROM tasks t
-         JOIN work_relations r ON r.org_id = t.org_id AND r.source_id = t.id AND r.kind = 'requires'
-         JOIN tasks dep ON dep.org_id = r.org_id AND dep.id = r.target_id
-         WHERE t.org_id = $1 AND t.project_id = $2
-           AND t.category NOT IN ('done', 'declined')
-           AND dep.category NOT IN ('done', 'declined')",
-    )
-    .bind(caller.org_id)
-    .bind(project_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db)?;
+    let blocked_sql = format!(
+        "SELECT count(*) FROM tasks w
+         WHERE w.org_id = $1 AND w.project_id = $2 AND NOT w.is_archived
+           AND w.type_key <> 'epic' AND w.category NOT IN ('done', 'declined') AND {}",
+        crate::items::ACTIVE_BLOCKER
+    );
+    let blocked_tasks: i64 = sqlx::query_scalar(AssertSqlSafe(blocked_sql.as_str()))
+        .bind(caller.org_id)
+        .bind(project_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db)?;
 
     let overdue_milestones: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM project_milestones

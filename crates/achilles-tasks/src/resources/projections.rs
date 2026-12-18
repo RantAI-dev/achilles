@@ -365,6 +365,7 @@ pub async fn base_work_items(
     }
 
     let item_read = access::item_read();
+    let active_blocker = crate::items::ACTIVE_BLOCKER;
     let product_match = ITEM_CONTRIBUTES_TO_PRODUCT_SQL.replace("$2", "$6");
     let sql = format!(
         "SELECT w.id::text AS id, w.key, w.title, w.category, w.type_key, w.priority,
@@ -373,12 +374,7 @@ pub async fn base_work_items(
                 to_char(w.start_on, 'YYYY-MM-DD') AS start_on,
                 to_char(w.due_on, 'YYYY-MM-DD') AS due_on,
                 to_char(w.publish_on, 'YYYY-MM-DD') AS publish_on,
-                EXISTS (
-                  SELECT 1 FROM work_relations r
-                  JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
-                  WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'
-                    AND NOT t.is_archived AND t.category NOT IN ('done', 'declined')
-                ) AS is_blocked,
+                {active_blocker} AS is_blocked,
                 w.labels, t.name AS team_name, p.name AS project_name
          FROM tasks w
          LEFT JOIN task_projects p ON p.org_id = w.org_id AND p.id = w.project_id
