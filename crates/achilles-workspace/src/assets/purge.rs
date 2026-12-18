@@ -4,6 +4,8 @@
 //! row `FOR UPDATE`, the purge hooks, then the org storage row and the per-blob refs rows in
 //! blob id order.
 
+use std::collections::HashSet;
+
 use achilles_audit::{Actor, ActorType, AuditEvent, Outcome};
 use achilles_core::workspace_hooks::HookActor;
 use serde_json::json;
@@ -60,8 +62,12 @@ pub enum PurgeOutcome {
 pub struct EmptyTrashOutcome {
     pub purged_count: usize,
     pub skipped_held_count: usize,
+    pub failed_count: usize,
     pub has_more: bool,
 }
+
+/// Candidates whose legal holds one Empty Trash walk asks about at a time.
+const EMPTY_TRASH_GUARD_PAGE: usize = 100;
 
 /// The audit actor a hook actor records as: the user or guest, or the system for a job.
 fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
@@ -231,8 +237,11 @@ impl WorkspaceService {
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
         }
-        let outcome =
-            retry_retryable(|| async move { self.purge_once(caller, asset_id).await }).await?;
+        let outcome = retry_retryable(|| async move {
+            self.purge_once_for(caller, asset_id, PurgeReason::Manual)
+                .await
+        })
+        .await?;
         log_outcome(PurgeReason::Manual, &outcome);
         match outcome {
             PurgeOutcome::Purged { .. } => Ok(()),
@@ -244,12 +253,15 @@ impl WorkspaceService {
         }
     }
 
-    /// One purge attempt: the Trash permission judged on the locked row, then the purge in
-    /// the same transaction. The organization locks first, as in `purge_trashed_asset`.
-    async fn purge_once(
+    /// One user-initiated purge attempt: the Trash permission judged on the locked row, then
+    /// the purge in the same transaction, so a right lost since the caller listed the asset
+    /// still refuses here. The organization locks first, as in `purge_trashed_asset`; the
+    /// permission read takes no lock on `workspace_org_storage` or any later row.
+    async fn purge_once_for(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
+        reason: PurgeReason,
     ) -> Result<PurgeOutcome, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_organization_shared(&mut tx, caller.org_id).await?;
@@ -266,7 +278,7 @@ impl WorkspaceService {
             caller.org_id,
             asset_id,
             &actor,
-            PurgeReason::Manual,
+            reason,
         )
         .await?;
         tx.commit().await?;
@@ -275,9 +287,12 @@ impl WorkspaceService {
 
     /// Empties the caller's Trash: at most `limit` purge attempts over exactly the set and
     /// order the Trash view lists for the caller (their own assets, plus any in a Space they
-    /// manage, newest `trashed_at` first), one transaction per asset. Held assets count as
-    /// skipped; one restored or purged beside this call counts nowhere. `has_more` stays
-    /// true while purgeable trashed assets remain past the held ones.
+    /// manage, newest `trashed_at` first), one transaction per asset. Held assets are asked
+    /// about a page at a time and skipped without spending an attempt, so they never starve
+    /// the purgeable ones behind them; a failed asset spends its attempt, is logged, and the
+    /// walk continues. The caller's right is re-judged on each locked row, so an asset whose
+    /// right was lost since the listing is skipped counted nowhere. `has_more` stays true
+    /// while purgeable trashed assets remain unattempted.
     #[tracing::instrument(
         name = "workspace.trash_empty",
         skip(self, caller),
@@ -307,24 +322,64 @@ impl WorkspaceService {
             tx.commit().await?;
             ids
         };
-        let actor = caller.hook_actor();
         let mut outcome = EmptyTrashOutcome::default();
         let mut index = 0_usize;
-        for &asset_id in candidates.iter().take(limit) {
-            index += 1;
-            match purge_committed(
-                &self.pool,
-                &self.hooks,
-                caller.org_id,
-                asset_id,
-                &actor,
-                PurgeReason::EmptyTrash,
-            )
-            .await?
-            {
-                PurgeOutcome::Purged { .. } => outcome.purged_count += 1,
-                PurgeOutcome::Held => outcome.skipped_held_count += 1,
-                PurgeOutcome::NotTrashed | PurgeOutcome::Gone => {}
+        let mut attempted = 0_usize;
+        while index < candidates.len() && attempted < limit {
+            let end = (index + EMPTY_TRASH_GUARD_PAGE).min(candidates.len());
+            let page = candidates.get(index..end).unwrap_or(&[]);
+            let held_ids: HashSet<Uuid> = {
+                let mut tx = achilles_db::begin_request(&self.pool).await?;
+                let held = self
+                    .hooks
+                    .legal_hold_guard()
+                    .held(&mut tx, caller.org_id, "asset", page)
+                    .await?;
+                tx.commit().await?;
+                held.into_iter().collect()
+            };
+            for &asset_id in page {
+                if attempted >= limit {
+                    break;
+                }
+                if held_ids.contains(&asset_id) {
+                    outcome.skipped_held_count += 1;
+                    index += 1;
+                    continue;
+                }
+                index += 1;
+                let result = retry_retryable(|| async move {
+                    self.purge_once_for(caller, asset_id, PurgeReason::EmptyTrash)
+                        .await
+                })
+                .await;
+                match result {
+                    Ok(asset_outcome) => {
+                        log_outcome(PurgeReason::EmptyTrash, &asset_outcome);
+                        match asset_outcome {
+                            PurgeOutcome::Purged { .. } => {
+                                attempted += 1;
+                                outcome.purged_count += 1;
+                            }
+                            PurgeOutcome::Held => outcome.skipped_held_count += 1,
+                            PurgeOutcome::NotTrashed | PurgeOutcome::Gone => attempted += 1,
+                        }
+                    }
+                    Err(WorkspaceError::PermissionDenied) => {}
+                    Err(err) => {
+                        attempted += 1;
+                        outcome.failed_count += 1;
+                        tracing::warn!(
+                            metric = "workspace_trash_purge_failed",
+                            trigger = PurgeReason::EmptyTrash.as_str(),
+                            org_id = %caller.org_id,
+                            asset_id = %asset_id,
+                            count = 1,
+                            error = %err,
+                            "workspace trash purge failed for an asset"
+                        );
+                    }
+                }
             }
         }
         if index < candidates.len() {
@@ -348,6 +403,7 @@ impl WorkspaceService {
                 json!({
                     "purgedCount": outcome.purged_count,
                     "skippedHeldCount": outcome.skipped_held_count,
+                    "failedCount": outcome.failed_count,
                     "hasMore": outcome.has_more,
                 }),
             )
