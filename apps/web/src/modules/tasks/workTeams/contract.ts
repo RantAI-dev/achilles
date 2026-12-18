@@ -2,6 +2,7 @@ import type { TaskItem, Team, UserProfile } from '../../../types/achilles';
 
 export type ContextKey = `project:${string}` | `product:${string}`;
 export interface WorkContext {
+  budgetAccess?: 'read' | 'manage';
   key: ContextKey;
   name: string;
   canManage: boolean;

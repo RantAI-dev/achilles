@@ -37,7 +37,9 @@ describe('portfolio and project privacy', () => {
     expect(memberAccess.canReadBudget).toBe(false);
     expect(memberAccess.canManageBudget).toBe(false);
 
-    const financeAccess = getProjectAccess(users[3], project, teams);
+    const financeAccess = getProjectAccess(users[3], project, teams, {
+      key: 'project:p1', name: project.name, canManage: false, archived: false, budgetAccess: 'read',
+    });
     expect(financeAccess.canManage).toBe(false);
     expect(financeAccess.canReadBudget).toBe(true);
     expect(financeAccess.canManageBudget).toBe(false);
@@ -51,11 +53,26 @@ describe('portfolio and project privacy', () => {
     const project = makeProject({ leadId: 'lead' });
     const context = { key: 'project:p1' as const, name: 'Project', canManage: true, archived: false };
     expect(getProjectAccess(users[1], project, teams, context).canManage).toBe(true);
-    const guest = getProjectAccess(users[5], protectedProject(), teams, context);
+    const guest = getProjectAccess(users[5], { ...protectedProject(), memberIds: ['guest'] }, teams, context);
     expect(guest.canManage).toBe(false);
     expect(guest.canEditDelivery).toBe(false);
     expect(guest.canEditItem(makeItem({ assigneeId: 'lead' }))).toBe(false);
     expect(guest.canEditItem(makeItem({ assigneeId: 'guest' }))).toBe(true);
+  });
+
+  it('rejects team-name grants, unrelated contexts and stale project access', () => {
+    const project = makeProject();
+    const fake = makeTeam({ id: 'fake', leadId: 'member', name: 'Finance reviews', memberIds: ['member'] });
+    expect(getProjectAccess(users[1], project, [fake]).canReadBudget).toBe(false);
+    const grant = {
+      key: 'project:other' as const, name: 'Other', canManage: true, archived: false, budgetAccess: 'manage' as const,
+    };
+    expect(getProjectAccess(users[1], project, teams, grant).canManage).toBe(false);
+    const hidden = getProjectAccess(users[1], { ...project, visibility: 'private', memberIds: [] },
+      teams, { ...grant, key: 'project:p1' });
+    expect(hidden.canView).toBe(false);
+    expect(hidden.canReadBudget).toBe(false);
+    expect(hidden.canEditItem(makeItem())).toBe(false);
   });
 
   it('filters budget risk causes and never exposes amounts to users without cost access', () => {

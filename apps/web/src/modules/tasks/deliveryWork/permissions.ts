@@ -1,5 +1,5 @@
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
-import { isOrgAdmin, canManageProject, canViewProject, isTeamMember } from '../../../lib/permissions';
+import { isOrgAdmin, canManageProject, canViewProject } from '../../../lib/permissions';
 import type { WorkContext, WorkTeams } from '../workTeams/contract';
 
 export interface ProjectAccess {
@@ -9,13 +9,6 @@ export interface ProjectAccess {
   canReadBudget: boolean;
   canEditDelivery: boolean;
   canEditItem: (item: TaskItem) => boolean;
-}
-
-export function isFinanceMember(user: UserProfile, teams: Team[]): boolean {
-  return teams.some((team) => {
-    const finance = /finance/i.test(team.name) || /finance/i.test(team.handle);
-    return finance && isTeamMember(user.id, team);
-  });
 }
 
 export function projectContextKey(projectId: string): `project:${string}` {
@@ -28,24 +21,26 @@ export function getProjectAccess(
   orgTeams: Team[],
   context?: WorkContext
 ): ProjectAccess {
-  const canView = context ? true : canViewProject(user, project, orgTeams);
+  const canView = canViewProject(user, project, orgTeams);
+  const scope = context?.key === projectContextKey(project.id) ? context : undefined;
   const internal = user.orgRole !== 'guest';
   const canManage =
     internal &&
     canView &&
-    (canManageProject(user, project, orgTeams) || Boolean(context?.canManage));
-  const canReadBudget =
-    canManage || (internal && canView && (isOrgAdmin(user) || isFinanceMember(user, orgTeams)));
+    (canManageProject(user, project, orgTeams) || Boolean(scope?.canManage));
+  const budgetManager = internal && canView &&
+    (project.leadId === user.id || isOrgAdmin(user) || scope?.budgetAccess === 'manage');
+  const canReadBudget = budgetManager || (internal && canView && scope?.budgetAccess === 'read');
   const archived = project.status === 'archived';
   const canEditDelivery = canManage && !archived;
   return {
     canView,
     canManage,
-    canManageBudget: canManage && !archived,
+    canManageBudget: budgetManager && !archived,
     canReadBudget,
     canEditDelivery,
     canEditItem: (item: TaskItem) => {
-      if (archived) return false;
+      if (!canView || archived || item.projectId !== project.id) return false;
       if (internal) return true;
       return item.assigneeId === user.id;
     },
