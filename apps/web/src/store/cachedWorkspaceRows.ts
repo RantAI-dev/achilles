@@ -197,6 +197,25 @@ export function serverRetrievalCheck(
   return { allowed: true };
 }
 
+/** The archive Base for a new approval: a roadmap/ops/approval Base by title, else the first listed, else none. */
+export function pickArchiveBaseId(assets: WorkspaceAsset[]): string | null {
+  const bases = assets.filter((a) => a.type === 'base');
+  return (bases.find((a) => /roadmap|ops|approval/i.test(a.title)) ?? bases[0])?.id ?? null;
+}
+
+/**
+ * Bindings to keep on an agent update: ids already on the agent stay, and newly requested ids
+ * stay only when the server listed them, so a save while Spaces are loading or failed does
+ * not silently drop existing bindings.
+ */
+export function keepExistingOrListedIds(
+  existingIds: string[],
+  requestedIds: string[],
+  listedIds: ReadonlySet<string>
+): string[] {
+  return requestedIds.filter((id) => existingIds.includes(id) || listedIds.has(id));
+}
+
 /** The agent gate over cached server rows: viewable agent, retrievable listed file, inside the bound scope. */
 export function canAgentRetrieveServerAsset(
   agent: AgentDefinition,

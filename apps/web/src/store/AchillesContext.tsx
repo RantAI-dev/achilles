@@ -134,7 +134,13 @@ import {
   nowTimeStr,
   snapshotsEqual,
 } from './helpers';
-import { canAgentRetrieveServerAsset, readCachedWorkspaceRows, serverRetrievalCheck } from './cachedWorkspaceRows';
+import {
+  canAgentRetrieveServerAsset,
+  keepExistingOrListedIds,
+  pickArchiveBaseId,
+  readCachedWorkspaceRows,
+  serverRetrievalCheck,
+} from './cachedWorkspaceRows';
 import { mergeDirectoryTeams, mergeDirectoryUsers } from './directoryMerge';
 import { applyDirectoryProfile } from './directoryProfile';
 import type {
@@ -2849,15 +2855,9 @@ export const AchillesProvider: React.FC<{
       const trimmedSummary = input.summary.trim() || trimmedTitle;
       const trimmedAmount = input.amount?.trim() || undefined;
 
-      // The archive Base is a cached server row: prefer a roadmap/ops/approval Base by title,
-      // else the first Base listed for this person, else none.
-      const cachedBases = readCachedWorkspaceRows(
-        workspaceQueryClient,
-        workspaceEpoch
-      ).assets.filter((a) => a.type === 'base');
-      const archiveBaseId =
-        (cachedBases.find((a) => /roadmap|ops|approval/i.test(a.title)) ?? cachedBases[0])?.id ??
-        null;
+      const archiveBaseId = pickArchiveBaseId(
+        readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch).assets
+      );
       const route = resolveApprovalRoute({
         requester: currentUser,
         category: input.category,
@@ -4584,15 +4584,13 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      // Bindings already on the agent stay; only newly added ids are checked against the cache,
-      // so a save while Spaces are loading or failed does not silently drop them.
       const cachedForUpdate = readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch);
       const nextSpaceIds =
         patch.knowledgeSpaceIds !== undefined
-          ? patch.knowledgeSpaceIds.filter(
-              (sid) =>
-                existing.knowledgeSpaceIds.includes(sid) ||
-                cachedForUpdate.spaces.some((s) => s.id === sid)
+          ? keepExistingOrListedIds(
+              existing.knowledgeSpaceIds,
+              patch.knowledgeSpaceIds,
+              new Set(cachedForUpdate.spaces.map((s) => s.id))
             )
           : existing.knowledgeSpaceIds;
 
@@ -4608,10 +4606,10 @@ export const AchillesProvider: React.FC<{
 
       const nextAssetIds =
         patch.knowledgeAssetIds !== undefined
-          ? patch.knowledgeAssetIds.filter(
-              (aid) =>
-                existing.knowledgeAssetIds.includes(aid) ||
-                cachedForUpdate.assets.some((a) => a.id === aid)
+          ? keepExistingOrListedIds(
+              existing.knowledgeAssetIds,
+              patch.knowledgeAssetIds,
+              new Set(cachedForUpdate.assets.map((a) => a.id))
             )
           : existing.knowledgeAssetIds;
 
