@@ -68,6 +68,34 @@ function jpegBytes(width: number, height: number, total?: number): Uint8Array {
   return bytes;
 }
 
+/** A minimal MP3 header the sniff recognises as audio/mpeg (copies workspace-downloads mp3Bytes). */
+function mp3Bytes(): Uint8Array {
+  const bytes = new Uint8Array(32);
+  bytes.set([0x49, 0x44, 0x33], 0);
+  return bytes;
+}
+
+function oggBytes(): Uint8Array {
+  const bytes = new Uint8Array(32);
+  bytes.set(new TextEncoder().encode('OggS'), 0);
+  return bytes;
+}
+
+function wavBytes(): Uint8Array {
+  const bytes = new Uint8Array(44);
+  bytes.set(new TextEncoder().encode('RIFF'), 0);
+  bytes.set(new TextEncoder().encode('WAVE'), 8);
+  return bytes;
+}
+
+function m4aBytes(): Uint8Array {
+  const bytes = new Uint8Array(32);
+  bytes.set([0, 0, 0, 24], 0);
+  bytes.set(new TextEncoder().encode('ftyp'), 4);
+  bytes.set(new TextEncoder().encode('M4A '), 8);
+  return bytes;
+}
+
 function pngBytes(width: number, height: number): Uint8Array {
   return Uint8Array.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -430,6 +458,26 @@ describe('GET download (copies workspace-downloads)', () => {
     const served = await fetch(body.url);
     expect(served.headers.get('content-type')).toBe('image/png');
     expect(served.headers.get('content-disposition') ?? '').toMatch(/^inline/);
+  });
+
+  test('audio files asked for inline stay inline signed as their audio type (copies workspace-downloads MP3 case)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    for (const opts of [
+      { filename: 'song.mp3', contentType: 'audio/mpeg', bytes: mp3Bytes() },
+      { filename: 'sound.ogg', contentType: 'audio/ogg', bytes: oggBytes() },
+      { filename: 'note.wav', contentType: 'audio/wav', bytes: wavBytes() },
+      { filename: 'clip.m4a', contentType: 'audio/mp4', bytes: m4aBytes() },
+    ]) {
+      const { asset } = await attachedFile(fetch, alex, opts);
+      const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download?disposition=inline`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { url: string; contentType: string };
+      expect(body.contentType).toBe(opts.contentType);
+      const served = await fetch(body.url);
+      expect(served.headers.get('content-type')).toBe(opts.contentType);
+      expect(served.headers.get('content-disposition') ?? '').toMatch(/^inline/);
+    }
   });
 
   test('a PDF asked for inline is attachment with the PDF type signed (copies workspace-downloads PDF case)', async () => {
