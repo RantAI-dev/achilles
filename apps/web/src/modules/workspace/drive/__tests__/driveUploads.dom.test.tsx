@@ -1,7 +1,7 @@
 // Drive uploads on the demo door: the New menu's Upload item where creating is allowed (and
 // nowhere else), progress in the panel, the storage-limit banner, and Download through the
 // presigned JSON answer. The demo store outlives one test, so each starts from the fixtures.
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -171,6 +171,27 @@ async function seedUploadedFile(title: string): Promise<string> {
 }
 
 describe('Download', () => {
+  // A browser saves a `download` anchor's file; happy-dom would navigate its one shared window to
+  // the `blob:` href instead, and every later mount of the Drive then opens on Home.
+  const downloads: { href: string; download: string }[] = [];
+  const realCreateElement = document.createElement.bind(document);
+  beforeEach(() => {
+    downloads.length = 0;
+    document.createElement = ((tagName: string) => {
+      const el = realCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        const anchor = el as HTMLAnchorElement;
+        anchor.click = () => {
+          downloads.push({ href: anchor.href, download: anchor.download });
+        };
+      }
+      return el;
+    }) as typeof document.createElement;
+  });
+  afterEach(() => {
+    document.createElement = realCreateElement;
+  });
+
   it('the row menu downloads through the download route, never a redirect fetch', async () => {
     const assetId = await seedUploadedFile('report.pdf');
     const recorded: RecordedRequest[] = [];
@@ -186,6 +207,9 @@ describe('Download', () => {
     );
     expect(download.path).toContain('variant=file');
     expect(recorded.some((r) => r.path.includes('demo-downloads'))).toBe(false);
+    await waitFor(() => {
+      expect(downloads.map((d) => d.download)).toEqual(['report.pdf']);
+    });
   });
 
   it('a non-file row menu offers no Download', async () => {
