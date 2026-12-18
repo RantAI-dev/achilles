@@ -10,6 +10,7 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { ContactsModule } from '../ContactsModule';
+import { useContactsStore } from '../contactsStore';
 import { ENGINEERING_DEPARTMENT_ID, PRODUCT_DEPARTMENT_ID, chartNode, listedPeople, mountDirectory } from './directoryHarness';
 
 const CAPS = ['contacts', 'contacts.departments'];
@@ -90,6 +91,7 @@ function spaceResponse(id: string, name: string) {
 function TeamsProbe() {
   const { setContactsTab, activeModule, selectedSpaceId, driveSection } = useAchilles();
   useEffect(() => {
+    useContactsStore.setState({ selectedTeamId: TEAM.id });
     setContactsTab('teams');
   }, [setContactsTab]);
   return (
@@ -135,26 +137,27 @@ function mountTeams(spaces: () => Response | Promise<Response>) {
   );
 }
 
-describe('ContactsModule team Space button', () => {
+describe('ContactsModule team Space menu item', () => {
   afterEach(() => cleanup());
 
-  it('shows the button only when the Spaces list holds the team Space, and stays quiet when the list fails', async () => {
-    // With no Space in the list, the cards offer their people only: no button names any Space.
-    const prototypeNames = SNAP.spaces.map((space) => space.name);
-    const spaceButtons = () =>
-      screen.queryAllByRole('button').filter((b) => prototypeNames.includes(b.textContent?.trim() ?? ''));
+  const openTeamMenu = async () =>
+    userEvent.click(await screen.findByRole('button', { name: `${TEAM.name} actions` }));
+
+  it('offers the Space only when the Spaces list holds the team Space, and stays quiet when the list fails', async () => {
     for (const answer of [() => Response.json({ data: [], nextCursor: null }), () => envelope(500, 'internal')]) {
       let answered = false;
       const mounted = mountTeams(() => {
         answered = true;
         return answer();
       });
-      expect(await screen.findByRole('heading', { name: TEAM.name })).toBeTruthy();
       await waitFor(() => expect(answered).toBe(true));
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-      expect(spaceButtons()).toEqual([]);
+      await openTeamMenu();
+      expect(await screen.findByRole('menuitem', { name: /Manage team/ })).toBeTruthy();
+      // Neither the server's name nor any name from the sample data.
+      expect(screen.queryAllByRole('menuitem', { name: /^Open / })).toHaveLength(0);
       expect(screen.queryAllByRole('alert')).toHaveLength(0);
       mounted.unmount();
     }
@@ -162,14 +165,16 @@ describe('ContactsModule team Space button', () => {
     mountTeams(() =>
       Response.json({ data: [spaceResponse(SPACE_ID, 'Server Visible Space')], nextCursor: null })
     );
-    expect(await screen.findByRole('button', { name: /Server Visible Space/ })).toBeTruthy();
+    await openTeamMenu();
+    expect(await screen.findByRole('menuitem', { name: 'Open Server Visible Space' })).toBeTruthy();
   });
 
-  it('opens the team Space in Workspace from the button', async () => {
+  it('opens the team Space in Workspace from the menu', async () => {
     mountTeams(() =>
       Response.json({ data: [spaceResponse(SPACE_ID, 'Server Visible Space')], nextCursor: null })
     );
-    await userEvent.click(await screen.findByRole('button', { name: /Server Visible Space/ }));
+    await openTeamMenu();
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Open Server Visible Space' }));
     expect(screen.getByTestId('nav-module').textContent).toBe('workspace');
     expect(screen.getByTestId('nav-space').textContent).toBe(SPACE_ID);
     expect(screen.getByTestId('nav-section').textContent).toBe('wiki');
