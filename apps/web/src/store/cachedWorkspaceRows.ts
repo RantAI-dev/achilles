@@ -18,9 +18,9 @@ import { getAssetContent } from './assetContent';
  * The Workspace rows the query client already holds for this person, mapped to the prototype
  * shapes the Copilot and agent simulations read. The server listed these rows for this person,
  * so listing is the authorization: a file or Space the server did not list is simply absent.
- * Fields the server has no counterpart for default to the least revealing value (`aiExcluded`
- * true, `linkAccess` private, no `templateKind`); descriptive prototype content (description,
- * folder, project links) still comes from the demo content layer when present.
+ * Fields the server has no counterpart for default to the least revealing value (`linkAccess`
+ * private, no `templateKind`); prototype content (description, folder, project links and the
+ * per-file AI exclusion) still comes from the demo content layer when present.
  */
 export interface CachedWorkspaceRows {
   assets: WorkspaceAsset[];
@@ -54,7 +54,8 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     ownerId: row.owner.id,
     updatedAt: row.updatedAt,
     starred: row.isStarred,
-    aiExcluded: true,
+    // The server has no per-file AI flag, so the demo content layer is the only source; a row with no content entry is not excluded.
+    aiExcluded: content?.aiExcluded === true,
     linkAccess: 'private',
     disableDownload: true,
     guests: [],
@@ -143,10 +144,13 @@ export function serverRetrievalCheck(
   asset: WorkspaceAsset,
   spaces: WorkspaceSpace[],
   aiExcludedFolders: AiExcludedFolder[]
-): { allowed: boolean; reason?: 'no_space_access' | 'folder_excluded' } {
+): { allowed: boolean; reason?: 'no_space_access' | 'confidential_excluded' | 'folder_excluded' } {
   const space = asset.spaceId ? spaces.find((s) => s.id === asset.spaceId) : undefined;
   if (asset.spaceId && !space) {
     return { allowed: false, reason: 'no_space_access' };
+  }
+  if (asset.aiExcluded) {
+    return { allowed: false, reason: 'confidential_excluded' };
   }
   const folderLower = asset.folder.trim().toLowerCase();
   const wikiLower = asset.wikiSpace?.trim().toLowerCase() ?? '';
@@ -186,9 +190,11 @@ export function canAgentRetrieveServerAsset(
     return {
       allowed: false,
       reason:
-        gate.reason === 'folder_excluded'
-          ? 'Excluded by AI Governance folder policy'
-          : 'No access to source file',
+        gate.reason === 'confidential_excluded'
+          ? 'Excluded: confidential file'
+          : gate.reason === 'folder_excluded'
+            ? 'Excluded by AI Governance folder policy'
+            : 'No access to source file',
     };
   }
   const inBoundSpaces = Boolean(asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId));
