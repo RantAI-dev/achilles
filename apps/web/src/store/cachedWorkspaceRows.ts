@@ -88,10 +88,17 @@ function collectAssetRows(data: unknown, out: Map<string, AssetResponse>): void 
   }
 }
 
-/** Every server Space and asset currently cached for this session epoch, de-duplicated by id. */
+/**
+ * Every server Space and asset currently cached for this session epoch, de-duplicated by id.
+ * A query whose last fetch failed keeps its old data in the cache, but that data no longer
+ * proves the person may still see the row, so errored queries are skipped entirely.
+ */
 export function readCachedWorkspaceRows(queryClient: QueryClient, epoch: number): CachedWorkspaceRows {
+  const cache = queryClient.getQueryCache();
   const spaceRows = new Map<string, SpaceResponse>();
-  for (const [, data] of queryClient.getQueriesData<unknown>({ queryKey: workspaceKeys.spaces(epoch) })) {
+  for (const query of cache.findAll({ queryKey: workspaceKeys.spaces(epoch) })) {
+    if (query.state.status === 'error') continue;
+    const data = query.state.data;
     const rows = Array.isArray(data) ? data : [data];
     for (const row of rows) {
       if (row && typeof row === 'object' && typeof (row as SpaceResponse).id === 'string') {
@@ -102,8 +109,9 @@ export function readCachedWorkspaceRows(queryClient: QueryClient, epoch: number)
   }
 
   const assetRows = new Map<string, AssetResponse>();
-  for (const [, data] of queryClient.getQueriesData<unknown>({ queryKey: workspaceKeys.assets(epoch) })) {
-    collectAssetRows(data, assetRows);
+  for (const query of cache.findAll({ queryKey: workspaceKeys.assets(epoch) })) {
+    if (query.state.status === 'error') continue;
+    collectAssetRows(query.state.data, assetRows);
   }
 
   const spaces = [...spaceRows.values()].map(mapSpace);
