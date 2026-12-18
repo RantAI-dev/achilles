@@ -40,8 +40,8 @@ function bucketOf(value: string | null): TasksFilter | null {
   return BUCKETS.includes(value as TasksFilter) ? (value as TasksFilter) : null;
 }
 
-function teamTab(value: string | null): 'work' | 'members' | 'contexts' | 'intake' {
-  if (value === 'members' || value === 'contexts' || value === 'intake') return value;
+function teamTab(value: string | null): 'work' | 'members' | 'contexts' | 'intake' | 'calendar' {
+  if (value === 'members' || value === 'contexts' || value === 'intake' || value === 'calendar') return value;
   return 'work';
 }
 
@@ -81,7 +81,7 @@ export function parseWorkLocation(pathname: string, search: string): ParsedWorkL
     view = { kind: 'project', id: first, tab: second?.toLowerCase() || undefined };
   } else if (head === 'teams' && first) {
     view = { kind: 'teams' };
-    teamPage = { kind: 'team', teamId: first, tab: teamTab(second?.toLowerCase() ?? null) };
+    teamPage = { kind: 'team', teamId: first, tab: teamTab(second?.toLowerCase() ?? null) } as TeamPage;
   } else if (head === 'roster' && first) {
     const context = contextKey(first);
     if (context) {
@@ -117,7 +117,7 @@ export function parseWorkLocation(pathname: string, search: string): ParsedWorkL
       };
     } else if (teamId) {
       view = { kind: 'teams' };
-      teamPage = { kind: 'team', teamId, tab: teamTab((params.get('tab') ?? '').toLowerCase() || null) };
+      teamPage = { kind: 'team', teamId, tab: teamTab((params.get('tab') ?? '').toLowerCase() || null) } as TeamPage;
     } else if (roster) {
       view = { kind: 'teams' };
       teamPage = { kind: 'roster', context: roster };

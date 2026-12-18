@@ -56,8 +56,10 @@ export function openPeopleTeamsDirectory(
 ) {
   useContactsStore.setState({
     profileId: null,
+    selectedDepartmentId: null,
     selectedTeamId: null,
     teamsDirectory: true,
+    chartOpen: false,
   });
   setContactsTab('teams');
   setActiveModule('contacts');

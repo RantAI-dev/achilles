@@ -30,7 +30,7 @@ const DefaultWorkTeamPage: React.FC<WorkTeamPageProps> = ({ onClose, ...surface 
       <button type="button" className="self-start px-4 py-2 text-xs text-fg-2 hover:text-foreground" onClick={onClose}>
         Back to Work
       </button>
-      <WorkTeamsPage onCreateWork={setDefaults} />
+      <WorkTeamsPage onCreateWork={setDefaults} onOpenWork={(id) => surface.open({ kind: 'item', id })} />
       <CreateWorkDialog open={defaults !== null} onOpenChange={(value) => { if (!value) setDefaults(null); }}
         surface={surface} defaults={defaults ?? undefined} />
     </section>

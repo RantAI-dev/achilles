@@ -43,7 +43,7 @@ import {
 } from './workNavStore';
 
 export interface WorkShellProps {
-  /** Optional dedicated Teams UI renderer; when omitted a minimal Team inbox fallback mounts. */
+  /** Optional dedicated Teams UI renderer; when omitted the real WorkTeams page mounts. */
   renderTeamPage?: WorkTeamPageRenderer;
 }
 
@@ -242,6 +242,24 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
     writeState(next, { url: true, push: false });
     if (app.selectedTaskId) app.setSelectedTaskId(null);
   }, [writeState, app.selectedTaskId, app.setSelectedTaskId]);
+
+  const teamPageLocation = teams.page
+    ? teams.page.kind === 'team'
+      ? `team:${teams.page.teamId}:${teams.page.tab}:${teams.page.openOnly ? '1' : '0'}`
+      : `roster:${teams.page.context}`
+    : '';
+  // Keep deep links current when a team page changes tabs without resetting the Work view or history stack.
+  useEffect(() => {
+    if (!teams.page || state.itemId || state.view.kind !== 'teams') return;
+    if (typeof window === 'undefined') return;
+    const url = buildWorkUrl(state, teams.page);
+    if (`${window.location.pathname}${window.location.search}` === url) return;
+    try {
+      window.history.replaceState(null, '', url);
+    } catch {
+      // Non-browser tests can lack history; the in-memory page state remains authoritative.
+    }
+  }, [teamPageLocation, state.view, state.itemId]);
 
   const open = useCallback(
     (destination: WorkDestination) => {

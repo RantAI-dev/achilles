@@ -1,7 +1,7 @@
 import { TeamIntake } from '../../../approvals/TeamIntake';
 import { useAccess } from '../../../../api/AccessProvider';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Link2, Layers, Pencil, Pin, PinOff, Plus } from 'lucide-react';
+import { ArrowUpRight, CalendarDays, Link2, Layers, Pencil, Pin, PinOff, Plus } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { canManageTeam } from '../../../../lib/permissions';
 import { useIsPhone } from '../../../../lib/phone';
@@ -12,8 +12,9 @@ import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import { TaskListTable } from '../../TaskListTable';
 import { PhoneTaskList, usePhoneTaskGrouping } from '../../PhoneTaskList';
-import type { ContextKey, WorkTeams } from '../contract';
+import type { ContextKey, TeamPage as TeamPageRoute, WorkTeams } from '../contract';
 import { LinkTeamDialog } from './LinkTeamDialog';
+import { TeamCalendar } from './TeamCalendar';
 import {
   AvatarStack,
   ContextGlyph,
@@ -28,16 +29,24 @@ import {
 interface TeamPageProps {
   workTeams: WorkTeams;
   onCreateWork: (defaults: { teamId?: string; projectId?: string; context?: ContextKey }) => void;
+  onOpenWork?: (id: string) => void;
 }
 
-type TeamTab = 'work' | 'members' | 'contexts' | 'intake';
+type TeamTab = 'work' | 'members' | 'contexts' | 'intake' | 'calendar';
+
+type TeamRouteWithCalendar = Omit<Extract<NonNullable<TeamPageRoute>, { kind: 'team' }>, 'tab'> & { tab: TeamTab };
+
+/** The shared TeamPage contract has not added the calendar tab yet; keep the runtime route typed here. */
+function navigateTeamTab(workTeams: WorkTeams, teamId: string, tab: TeamTab, openOnly?: boolean) {
+  workTeams.navigate({ kind: 'team', teamId, tab, ...(openOnly ? { openOnly } : {}) } as unknown as TeamPageRoute);
+}
 
 const tabClass = (active: boolean) =>
   `relative inline-flex h-10 shrink-0 items-center gap-1.5 px-1 text-[13px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-sm ${
     active ? 'text-foreground after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-fg-2 hover:text-foreground'
   }`;
 
-export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) => {
+export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onOpenWork }) => {
   const {
     currentUser,
     users,
@@ -55,7 +64,8 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
   const isPhone = useIsPhone();
   const intakeEnabled = useAccess().canAccess('approvals');
   const [phoneGrouping] = usePhoneTaskGrouping();
-  const page = workTeams.page?.kind === 'team' ? workTeams.page : null;
+  const rawPage = workTeams.page;
+  const page = rawPage?.kind === 'team' ? (rawPage as TeamRouteWithCalendar) : null;
   const team = page ? directoryTeams.find((t) => t.id === page.teamId) : undefined;
   const [manageOpen, setManageOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
@@ -102,7 +112,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
   const lead = users.find((u) => u.id === team.leadId);
   const canManage = canManageTeam(currentUser, team);
   const projectDefault = focusContext?.key.startsWith('project:') ? focusContext.key.slice(8) : undefined;
-  const goTab = (next: TeamTab) => workTeams.navigate({ kind: 'team', teamId: team.id, tab: next });
+  const goTab = (next: TeamTab) => navigateTeamTab(workTeams, team.id, next);
 
   return (
     <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -137,26 +147,35 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
         <div role="tablist" aria-label="Team views" className="flex items-center gap-5 overflow-x-auto">
           <button type="button" role="tab" aria-selected={tab === 'work'} onClick={() => goTab('work')} className={tabClass(tab === 'work')}>
             Work
-            <span className="text-xs font-normal tabular-nums text-fg-3">{work.length}</span>
+            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{work.length}</span>
           </button>
           {intakeEnabled && (
             <button type="button" role="tab" aria-selected={tab === 'intake'} onClick={() => goTab('intake')} className={tabClass(tab === 'intake')}>
               Intake
             </button>
           )}
+          <button type="button" role="tab" aria-selected={tab === 'calendar'} onClick={() => goTab('calendar')} className={tabClass(tab === 'calendar')}>
+            <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
+            Calendar
+          </button>
           <button type="button" role="tab" aria-selected={tab === 'members'} onClick={() => goTab('members')} className={tabClass(tab === 'members')}>
             Members
-            <span className="text-xs font-normal tabular-nums text-fg-3">{members.length}</span>
+            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{members.length}</span>
           </button>
           <button type="button" role="tab" aria-selected={tab === 'contexts'} onClick={() => goTab('contexts')} className={tabClass(tab === 'contexts')}>
             Contexts
-            <span className="text-xs font-normal tabular-nums text-fg-3">{linked.length}</span>
+            <span aria-hidden="true" className="text-xs font-normal tabular-nums text-fg-3">{linked.length}</span>
           </button>
         </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">
         {tab === 'intake' && <TeamIntake key={team.id} teamId={team.id} />}
+        {tab === 'calendar' && (
+          <div className="mx-auto w-full max-w-[1180px] px-6 py-4 max-md:px-4">
+            <TeamCalendar workTeams={workTeams} team={team} onOpenWork={onOpenWork} />
+          </div>
+        )}
         {tab === 'work' && (
           <div className="mx-auto w-full max-w-[1180px] px-6 py-4 max-md:px-4">
             <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-fg-2">
