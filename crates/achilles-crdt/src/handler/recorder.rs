@@ -1,4 +1,4 @@
-//! The change recorder (W4-3 PR A, revised in A2). It creates the declared roots, applies one
+//! The change recorder. It creates the declared roots, applies one
 //! update in one committed transaction, and reports the roots that apply changed, the nested
 //! branches it touched, and its delete set. The lists are read after `commit()`: yrs fills
 //! the changed-branch list only there, and it lists every ancestor of a changed branch up to
