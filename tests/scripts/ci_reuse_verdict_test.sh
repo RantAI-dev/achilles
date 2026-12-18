@@ -232,5 +232,24 @@ reset_case
 set_jobs success
 expect "a full run whose own conclusion is failure is not reused even if ci-required is green" 1
 
+# The edit condition is written in run-name, the concurrency group, and the plan's REUSE env; the
+# three must stay identical or those spots disagree on which runs are description edits.
+edit_cond="github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base"
+group_line="$(grep '^  group:' "$root/.github/workflows/ci.yml" || true)"
+reuse_line="$(grep 'REUSE:' "$root/.github/workflows/ci.yml" || true)"
+cond_spots=0
+for line in "$run_name_line" "$group_line" "$reuse_line"; do
+  case "$line" in *"$edit_cond"*) cond_spots=$((cond_spots + 1)) ;; esac
+done
+if [ "$cond_spots" -eq 3 ]; then
+  passed=$((passed + 1))
+else
+  failures=$((failures + 1))
+  echo "FAIL [edit condition identical in run-name, group, REUSE] matched in $cond_spots of 3 spots:"
+  echo "    run-name: $run_name_line"
+  echo "    group:    $group_line"
+  echo "    REUSE:    $reuse_line"
+fi
+
 echo "ci_reuse_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
