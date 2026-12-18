@@ -593,6 +593,7 @@ describe('the Trash view', () => {
 
     expect(await screen.findByText(/Deleted 2 files forever\./)).toBeTruthy();
     expect(screen.getByText(new RegExp(ERROR_CODES.permission_denied.message))).toBeTruthy();
+    expect(screen.getByText(/Some files are still in Trash\./)).toBeTruthy();
     expect(calls).toBe(2);
   });
 
