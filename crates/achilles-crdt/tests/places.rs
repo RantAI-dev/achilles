@@ -1096,22 +1096,29 @@ fn a_type_chain_stacked_over_a_stored_parent_past_the_cap_is_refused() {
 
 #[test]
 fn a_skipped_gap_the_index_does_not_hold_is_refused() {
-    // The index knows client 42 through clock 4. An entry starting at 4 that steps
-    // over 4..6 (or partly over 3..5) jumps over clocks nobody has seen. The decoder
-    // does not fill `skipped` yet, so the field is set on the decoded update here.
+    // The index knows client 42 through clock 4. Real Skip bytes: starting at 4, a
+    // Skip of two clocks steps over 4..6 before the carried block at 6; starting at
+    // 3, the same Skip steps over 3..5, straddling the known clock. Neither gap is
+    // held, so both updates are refused.
     let (doc, index) = loaded(42, "hi");
-    for gap in [4..6, 3..5] {
-        let mut update = wire(&UpdateSpec::one_client(
+    assert_eq!(index.known_clock(42), 4);
+    for (start_clock, gap, carried) in [(4, 4..6, 6), (3, 3..5, 5)] {
+        let update = UpdateSpec::one_client(
             42,
-            4,
-            vec![RawBlock::item(BlockSpec::child(
-                (42, 1),
-                ContentSpec::Text("x".into()),
-            ))],
-        ));
-        update.clients[0].skipped = vec![gap];
+            start_clock,
+            vec![
+                RawBlock::Skip {
+                    len: 2,
+                    info_extra: 0,
+                },
+                RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("x".into()))),
+            ],
+        );
+        let decoded = wire(&update);
+        assert_eq!(decoded.clients[0].skipped, vec![gap]);
+        assert_eq!(decoded.clients[0].blocks[0].id.clock, carried);
         assert_eq!(
-            resolve_update(&doc, &index, &update).err(),
+            resolve_update(&doc, &index, &decoded).err(),
             Some(HandlerViolation::Structural)
         );
     }
@@ -1119,55 +1126,113 @@ fn a_skipped_gap_the_index_does_not_hold_is_refused() {
 
 #[test]
 fn a_skipped_gap_the_index_holds_is_accepted() {
-    // A gap wholly within the known clocks restates ground the index already holds,
-    // and a delete reaching into it is covered by the known clock.
+    // Starting at 2, a Skip of two clocks steps over 2..4, wholly inside the known
+    // clocks 0..4, before the carried block at 4. A delete reaching into the gap
+    // (3..4) is covered by the known clock too.
     let (doc, index) = loaded(42, "hi");
-    let mut update = wire(&UpdateSpec::one_client(
-        42,
-        4,
-        vec![RawBlock::item(BlockSpec::child(
-            (42, 1),
-            ContentSpec::Text("x".into()),
-        ))],
-    ));
-    update.clients[0].skipped = [2..4].to_vec();
-    assert!(resolve_update(&doc, &index, &update).is_ok());
-    let mut deleting = wire(
-        &UpdateSpec::one_client(
+    assert_eq!(index.known_clock(42), 4);
+    for deleting in [false, true] {
+        let deletes = if deleting {
+            vec![(42, vec![(3, 1)])]
+        } else {
+            Vec::new()
+        };
+        let update = UpdateSpec::one_client(
             42,
-            4,
-            vec![RawBlock::item(BlockSpec::child(
-                (42, 1),
-                ContentSpec::Text("x".into()),
-            ))],
+            2,
+            vec![
+                RawBlock::Skip {
+                    len: 2,
+                    info_extra: 0,
+                },
+                RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("x".into()))),
+            ],
         )
-        .with_deletes(vec![(42, vec![(3, 1)])]),
-    );
-    deleting.clients[0].skipped = [2..4].to_vec();
-    assert!(resolve_update(&doc, &index, &deleting).is_ok());
+        .with_deletes(deletes);
+        let decoded = wire(&update);
+        assert_eq!(decoded.clients[0].skipped, vec![2..4]);
+        assert_eq!(decoded.clients[0].blocks[0].id.clock, 4);
+        assert!(resolve_update(&doc, &index, &decoded).is_ok());
+    }
 }
 
 #[test]
 fn a_delete_reaching_into_an_unheld_skipped_gap_is_refused() {
-    // The refusal comes from the entry rule: the skipped gap 4..6 is past the known
-    // clock 4. The end clock (6) covers the delete range 4..6 on its own, so the delete
-    // limit would accept it. This pins the entry rule for a delete-carrying update, not
-    // a separate delete rule.
+    // The refusal comes from the entry rule: starting at 4, a Skip of two clocks
+    // steps over 4..6, past the known clock 4, before carried blocks at 6 and 7.
+    // The end clock (8) covers the delete range 4..6 on its own, so the delete
+    // limit would accept it. This pins the entry rule for a delete-carrying update,
+    // not a separate delete rule.
     let (doc, index) = loaded(42, "hi");
-    let mut update = wire(
-        &UpdateSpec::one_client(
-            42,
-            4,
-            vec![
-                RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("a".into()))),
-                RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("b".into()))),
-            ],
-        )
-        .with_deletes(vec![(42, vec![(4, 2)])]),
-    );
-    update.clients[0].skipped = [4..6].to_vec();
+    assert_eq!(index.known_clock(42), 4);
+    let update = UpdateSpec::one_client(
+        42,
+        4,
+        vec![
+            RawBlock::Skip {
+                len: 2,
+                info_extra: 0,
+            },
+            RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("a".into()))),
+            RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("b".into()))),
+        ],
+    )
+    .with_deletes(vec![(42, vec![(4, 2)])]);
+    let decoded = wire(&update);
+    assert_eq!(decoded.clients[0].skipped, vec![4..6]);
+    assert_eq!(decoded.end_clock(42), Some(8));
     assert_eq!(
-        resolve_update(&doc, &index, &update).err(),
+        resolve_update(&doc, &index, &decoded).err(),
+        Some(HandlerViolation::Structural)
+    );
+}
+
+#[test]
+fn a_trailing_skip_past_the_known_clock_is_refused() {
+    // A carried block at 4, then a trailing Skip of two clocks stepping over 5..7:
+    // no block follows the gap, and the decoder's end clock stops at 5, but the
+    // skipped range still ends past the known clock 4.
+    let (doc, index) = loaded(42, "hi");
+    assert_eq!(index.known_clock(42), 4);
+    let update = UpdateSpec::one_client(
+        42,
+        4,
+        vec![
+            RawBlock::item(BlockSpec::child((42, 1), ContentSpec::Text("x".into()))),
+            RawBlock::Skip {
+                len: 2,
+                info_extra: 0,
+            },
+        ],
+    );
+    let decoded = wire(&update);
+    assert_eq!(decoded.clients[0].skipped, vec![5..7]);
+    assert_eq!(decoded.end_clock(42), Some(5));
+    assert_eq!(
+        resolve_update(&doc, &index, &decoded).err(),
+        Some(HandlerViolation::Structural)
+    );
+}
+
+#[test]
+fn a_skip_only_entry_past_the_known_clock_is_refused() {
+    // Starting at 4, a lone Skip of two clocks steps over 4..6 and carries no
+    // block at all; the range still ends past the known clock 4.
+    let (doc, index) = loaded(42, "hi");
+    assert_eq!(index.known_clock(42), 4);
+    let update = UpdateSpec::one_client(
+        42,
+        4,
+        vec![RawBlock::Skip {
+            len: 2,
+            info_extra: 0,
+        }],
+    );
+    let decoded = wire(&update);
+    assert_eq!(decoded.clients[0].skipped, vec![4..6]);
+    assert!(decoded.clients[0].blocks.is_empty());
+    assert_eq!(
+        resolve_update(&doc, &index, &decoded).err(),
         Some(HandlerViolation::Structural)
     );
 }
