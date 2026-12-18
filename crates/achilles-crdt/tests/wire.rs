@@ -13,7 +13,7 @@
 mod encoder;
 
 use achilles_crdt::{
-    Wid, WireBlockKind, WireContent, WireError, WireParent, WireTypeRef, WireUpdate,
+    Wid, WireBlock, WireBlockKind, WireContent, WireError, WireParent, WireTypeRef, WireUpdate,
 };
 
 use encoder::{AnySpec, BlockSpec, ClientSpec, ContentSpec, RawBlock, UpdateSpec, deep_any_bytes};
@@ -1393,4 +1393,27 @@ fn yrs_verdicts_on_hand_written_updates_are_pinned() {
             assert_yrs_parity(&bytes);
         }
     }
+}
+
+#[test]
+fn wire_block_size_and_minimal_frame_peak_stay_pinned() {
+    // `WireBlock` measured 168 bytes; one is stored per block in the frame and the
+    // smallest block (a GC block) is two input bytes, so retained memory runs at
+    // about 84 bytes per input byte for a minimal-blocks frame. Pin the size (with
+    // one growth step of headroom) and the retained bytes of a maximal frame, so
+    // the factor cannot grow unnoticed. The per-update cap that bounds the peak in
+    // production is `CrdtConfig::max_update_bytes` (1 MiB by default).
+    let block_size = std::mem::size_of::<WireBlock>();
+    assert!(block_size <= 176, "WireBlock grew to {block_size} bytes");
+    let spec = UpdateSpec::one_client(42, 0, (0..524_284).map(|_| RawBlock::gc(1)).collect());
+    let bytes = spec.encode();
+    assert!(bytes.len() <= 1_048_576, "frame is {} bytes", bytes.len());
+    let decoded = WireUpdate::decode(&bytes).unwrap();
+    let entry = &decoded.clients[0];
+    assert_eq!(entry.blocks.len(), 524_284);
+    let retained = entry.blocks.capacity() * block_size;
+    assert!(
+        retained <= 96 * 1024 * 1024,
+        "minimal frame retains {retained} bytes"
+    );
 }
