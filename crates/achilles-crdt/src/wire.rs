@@ -666,6 +666,14 @@ fn check_block_len(clock: u64, len: u32) -> Result<u32, WireError> {
 
 impl WireUpdate {
     /// Decodes a v1 update, refusing every shape the check cannot safely reason about.
+    ///
+    /// Memory: one `WireBlock` (168 bytes, pinned by test) is stored per block in the
+    /// input, and the smallest block is a two-byte GC block, so retained memory for a
+    /// minimal-blocks frame runs at about 84 bytes per input byte — 84 MiB retained
+    /// for a 1 MiB frame, before the per-client hash indexes and transient vector
+    /// growth. This decoder imposes no byte cap of its own; the bound is the caller's
+    /// per-update cap (`CrdtConfig::max_update_bytes`, 1 MiB by default), which keeps
+    /// the peak at that scale. Callers must not pass more than their cap.
     pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
         let mut cursor = Cursor::new(bytes);
         let num_clients = cursor.read_var_u64()?;
