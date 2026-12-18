@@ -1,4 +1,4 @@
-//! The per-kind handler contract (W4-3). A handler checks each update of a live room before
+//! The per-kind handler contract. A handler checks each update of a live room before
 //! the room stores and broadcasts it, and bounds the document the room builds. achilles-docs
 //! implements it for Docs. The change recorder lives in `handler/recorder.rs`.
 
