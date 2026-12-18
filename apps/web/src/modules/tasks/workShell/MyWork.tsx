@@ -204,6 +204,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
         ) : (
           <>
             <TaskListTable
+              omitColumns={['assignee']}
               tasks={tasks}
               projects={surface.projects}
               getUser={getUserById}
