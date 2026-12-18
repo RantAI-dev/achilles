@@ -553,13 +553,13 @@ describeContract('tasks', (target) => {
       await ownerApi('POST', `/projects/${project.id}/archive`, { expectedVersion: 2 }),
       200,
     );
-    expect(archived).toMatchObject({ state: 'archived', version: 3 });
+    expect(archived).toMatchObject({ state: 'archived', version: 3, budgetAccess: 'manage' });
 
     const restored = await json<{ state: string; version: number }>(
       await ownerApi('POST', `/projects/${project.id}/restore`, { expectedVersion: 3 }),
       200,
     );
-    expect(restored).toMatchObject({ state: 'closed', version: 4 });
+    expect(restored).toMatchObject({ state: 'closed', version: 4, budgetAccess: 'manage' });
 
     // Reopen requires lead/admin and non-empty reason; preserves milestone and handover history.
     await expectErrorEnvelope(
@@ -577,7 +577,7 @@ describeContract('tasks', (target) => {
       }),
       200,
     );
-    expect(reopened).toMatchObject({ state: 'active', version: 5 });
+    expect(reopened).toMatchObject({ state: 'active', version: 5, budgetAccess: 'manage' });
 
     const handoversAfter = await json<{ data: ProjectHandover[] }>(
       await ownerApi('GET', `/projects/${project.id}/handovers`),

@@ -1,3 +1,4 @@
+import { projectView } from '../contexts/views';
 import { jsonResponse, readJsonObject, type FieldError } from '../../http';
 import {
   audit,
@@ -13,7 +14,6 @@ import {
   lookupProject,
   lookupReceipt,
   newId,
-  normalizeProject,
   notFound,
   nowIso,
   paginateRows,
@@ -159,15 +159,6 @@ function verifyHandoverReady(
   return true;
 }
 
-function projectView(project: WorkProjectRow): WorkProjectRow {
-  return {
-    ...project,
-    baselineTargetOn: project.baselineTargetOn ?? null,
-    targetOn: project.targetOn ?? null,
-    ownerTeamId: project.ownerTeamId ?? null,
-    memberIds: [...project.memberIds],
-  };
-}
 
 export function handleListHandovers(ctx: RequestContext): Promise<Response> {
   return withDeliveryContext(ctx, (d) => {
@@ -405,7 +396,7 @@ export function handleArchiveProject(ctx: RequestContext): Promise<Response> {
     if (replay.kind === 'replay') {
       const current = d.state.projects.get(projectId);
       if (!current) return notFound(ctx);
-      return jsonResponse(projectView(normalizeProject(current)), 200, ctx.requestId);
+      return jsonResponse(projectView(d.state, d.caller, current), 200, ctx.requestId);
     }
     const project = lookup.value.project;
     const state = project.state;
@@ -431,7 +422,7 @@ export function handleArchiveProject(ctx: RequestContext): Promise<Response> {
     audit(d, 'work.project_archived', 'project', projectId, {
       fromState: state,
     });
-    const result = projectView(updated);
+    const result = projectView(d.state, d.caller, updated);
     saveReceipt(d, 'POST', route, keyResult.key, shape.value, 200, result);
     return jsonResponse(result, 200, ctx.requestId);
   });
@@ -461,7 +452,7 @@ export function handleRestoreProject(ctx: RequestContext): Promise<Response> {
     if (replay.kind === 'replay') {
       const current = d.state.projects.get(projectId);
       if (!current) return notFound(ctx);
-      return jsonResponse(projectView(normalizeProject(current)), 200, ctx.requestId);
+      return jsonResponse(projectView(d.state, d.caller, current), 200, ctx.requestId);
     }
     const project = lookup.value.project;
     if (
@@ -491,7 +482,7 @@ export function handleRestoreProject(ctx: RequestContext): Promise<Response> {
     audit(d, 'work.project_restored', 'project', projectId, {
       toState: targetState,
     });
-    const result = projectView(updated);
+    const result = projectView(d.state, d.caller, updated);
     saveReceipt(d, 'POST', route, keyResult.key, shape.value, 200, result);
     return jsonResponse(result, 200, ctx.requestId);
   });
@@ -526,7 +517,7 @@ export function handleReopenProject(ctx: RequestContext): Promise<Response> {
     if (replay.kind === 'replay') {
       const current = d.state.projects.get(projectId);
       if (!current) return notFound(ctx);
-      return jsonResponse(projectView(normalizeProject(current)), 200, ctx.requestId);
+      return jsonResponse(projectView(d.state, d.caller, current), 200, ctx.requestId);
     }
     const project = lookup.value.project;
     if (
@@ -551,7 +542,7 @@ export function handleReopenProject(ctx: RequestContext): Promise<Response> {
     };
     d.state.projects.set(projectId, updated);
     audit(d, 'work.project_reopened', 'project', projectId);
-    const result = projectView(updated);
+    const result = projectView(d.state, d.caller, updated);
     saveReceipt(d, 'POST', route, keyResult.key, shape.value, 200, result);
     return jsonResponse(result, 200, ctx.requestId);
   });
