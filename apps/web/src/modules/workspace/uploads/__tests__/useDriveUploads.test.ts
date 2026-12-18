@@ -1,0 +1,228 @@
+import { describe, expect, test } from 'bun:test';
+import { ApiError } from '../../../../api/errors';
+import type { FetchLike, Transport, TransportRequest } from '../../../../api/http';
+import { DriveUploadQueue, type UploadItem, type UploadSource } from '../useDriveUploads';
+
+const JPEG_BYTES = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 1, 2, 3, 4]);
+const PDF_BYTES = new TextEncoder().encode('%PDF-1.7\nqueue bytes\n');
+
+function source(name: string, bytes: Uint8Array, type: string): UploadSource {
+  return {
+    name,
+    type,
+    size: bytes.byteLength,
+    arrayBuffer: () => Promise.resolve(bytes.buffer.slice(0) as ArrayBuffer),
+  };
+}
+
+interface RecordedCall {
+  method: string;
+  path: string;
+  body: unknown;
+  rawBody?: { contentType: string };
+}
+
+class FakeTransport implements Transport {
+  calls: RecordedCall[] = [];
+  inits = 0;
+  attachAttempts: string[] = [];
+  deletes: string[] = [];
+  failInitWith: ApiError | null = null;
+  attachFailures = 0;
+  failThumbnail = false;
+  firstUploadExpired = false;
+
+  async request<T>(req: TransportRequest): Promise<T> {
+    this.calls.push({
+      method: req.method,
+      path: req.path,
+      body: req.body,
+      ...(req.rawBody ? { rawBody: { contentType: req.rawBody.contentType } } : {}),
+    });
+    if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
+      if (this.failInitWith) throw this.failInitWith;
+      this.inits += 1;
+      const n = this.inits;
+      const expired = this.firstUploadExpired && n === 1;
+      return {
+        blob: { id: `blob-${n}`, status: 'pending' },
+        upload: {
+          method: 'PUT',
+          url: `https://blobs.demo.invalid/demo-uploads/blob-${n}?token=t${n}`,
+          headers: [{ name: 'Content-Type', value: 'application/octet-stream' }],
+          expiresAt: expired ? '2000-01-01T00:00:00.000Z' : '2999-01-01T00:00:00.000Z',
+        },
+      } as T;
+    }
+    if (req.method === 'POST' && req.path.endsWith('/complete')) {
+      return { blob: { id: req.path.split('/')[3], status: 'ready' } } as T;
+    }
+    if (req.method === 'POST' && req.path === '/v1/workspace/files') {
+      const body = req.body as { blobId: string };
+      this.attachAttempts.push(body.blobId);
+      if (this.attachFailures > 0) {
+        this.attachFailures -= 1;
+        throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
+      }
+      return { id: 'asset-1', kind: 'file', currentVersion: { versionNumber: 1 } } as T;
+    }
+    if (req.method === 'DELETE' && req.path.startsWith('/v1/blobs/')) {
+      this.deletes.push(req.path.split('/')[3]);
+      return undefined as T;
+    }
+    if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
+      if (this.failThumbnail) {
+        throw new ApiError({ status: 500, code: 'internal', message: 'no thumbnail' });
+      }
+      return { id: 'asset-1' } as T;
+    }
+    throw new Error(`unexpected request ${req.method} ${req.path}`);
+  }
+}
+
+class FakeExternal {
+  puts: string[] = [];
+  failFirstPut = false;
+  hangPuts = false;
+
+  fetch: FetchLike = (url, init) => {
+    this.puts.push(url);
+    if (this.hangPuts) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const err = new Error('Aborted');
+          err.name = 'AbortError';
+          reject(err);
+        });
+      });
+    }
+    if (this.failFirstPut && this.puts.length === 1) {
+      return Promise.resolve(new Response(null, { status: 403 }));
+    }
+    return Promise.resolve(new Response(null, { status: 200 }));
+  };
+}
+
+async function waitFor(queue: DriveUploadQueue, id: string, status: UploadItem['status']): Promise<UploadItem> {
+  for (let i = 0; i < 200; i += 1) {
+    const item = queue.getSnapshot().find((u) => u.id === id);
+    if (item?.status === status) return item;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`upload ${id} never reached ${status}; now ${JSON.stringify(queue.getSnapshot())}`);
+}
+
+function harness() {
+  const transport = new FakeTransport();
+  const external = new FakeExternal();
+  const queue = new DriveUploadQueue({ transport, external: external.fetch });
+  return { transport, external, queue };
+}
+
+describe('DriveUploadQueue', () => {
+  test('a failed PUT retries the PUT, not the init', async () => {
+    const { transport, external, queue } = harness();
+    external.failFirstPut = true;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    const failed = await waitFor(queue, id, 'failed');
+    expect(failed.step).toBe('uploading');
+    expect(failed.retryable).toBe(true);
+
+    queue.retry(id);
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+    expect(transport.inits).toBe(1);
+    expect(external.puts).toHaveLength(2);
+    expect(external.puts[0]).toBe(external.puts[1]);
+    expect(transport.attachAttempts).toEqual(['blob-1']);
+  });
+
+  test('a failed attach retries the attach with the same blobId (one init in total)', async () => {
+    const { transport, queue } = harness();
+    transport.attachFailures = 1;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    const failed = await waitFor(queue, id, 'failed');
+    expect(failed.step).toBe('attaching');
+
+    queue.retry(id);
+    await waitFor(queue, id, 'done');
+    expect(transport.inits).toBe(1);
+    expect(transport.attachAttempts).toEqual(['blob-1', 'blob-1']);
+  });
+
+  test('cancel during upload deletes the pending blob and attaches nothing', async () => {
+    const { transport, external, queue } = harness();
+    external.hangPuts = true;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    await waitFor(queue, id, 'uploading');
+    expect(external.puts).toHaveLength(1);
+
+    queue.cancel(id);
+    const cancelled = await waitFor(queue, id, 'cancelled');
+    expect(cancelled.assetId).toBeNull();
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(transport.attachAttempts).toEqual([]);
+  });
+
+  test('409 workspace_storage_limit_reached ends failed with no retry', async () => {
+    const { transport, queue } = harness();
+    transport.failInitWith = new ApiError({
+      status: 409,
+      code: 'workspace_storage_limit_reached',
+      message: 'full',
+    });
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    const failed = await waitFor(queue, id, 'failed');
+    expect(failed.step).toBe('starting');
+    expect(failed.retryable).toBe(false);
+  });
+
+  test('a thumbnail failure still ends done', async () => {
+    const transport = new FakeTransport();
+    transport.failThumbnail = true;
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    const thumbnailCall = transport.calls.find((c) => c.path.endsWith('/thumbnail'));
+    expect(thumbnailCall?.rawBody?.contentType).toBe('image/webp');
+  });
+
+  test('a failed PUT against an expired target cancels and starts again', async () => {
+    const { transport, external, queue } = harness();
+    transport.firstUploadExpired = true;
+    external.failFirstPut = true;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    await waitFor(queue, id, 'failed');
+
+    queue.retry(id);
+    await waitFor(queue, id, 'done');
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(transport.inits).toBe(2);
+    expect(external.puts[1]).toContain('blob-2');
+    expect(transport.attachAttempts).toEqual(['blob-2']);
+  });
+
+  test('at most three uploads run at once', async () => {
+    const { external, queue } = harness();
+    external.hangPuts = true;
+    const ids = queue.enqueue(
+      ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map((name) => source(name, PDF_BYTES, 'application/pdf')),
+      null
+    );
+    for (let i = 0; i < 100 && external.puts.length < 3; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(external.puts).toHaveLength(3);
+    queue.cancel(ids[0]);
+    await waitFor(queue, ids[0], 'cancelled');
+  });
+});
