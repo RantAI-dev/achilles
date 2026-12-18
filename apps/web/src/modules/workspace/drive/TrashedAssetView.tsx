@@ -38,13 +38,13 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({ asset, curre
         <Trash2 className="h-5 w-5 text-muted-foreground" />
       </span>
       <div className="space-y-1.5 max-w-md">
-        <p className="text-sm font-medium text-foreground">
+        <div className="text-sm font-medium text-foreground">
           <span className="inline-flex items-center gap-2 align-middle">
             <AssetKindIcon kind={asset.kind} />
             {asset.title}
           </span>{' '}
           is in Trash.
-        </p>
+        </div>
         <p className="text-sm text-muted-foreground">
           It was in {place}
           {asset.trashedAt ? ` and was deleted on ${fullDateLabel(asset.trashedAt)}` : ''}.
