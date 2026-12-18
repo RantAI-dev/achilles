@@ -167,10 +167,22 @@ async fn a_socket_close_drops_the_broadcasts_queued_in_front_of_it() {
         .inbound
         .send(DocInbound::Text("not a client frame".to_owned()))
         .expect("the socket is waiting");
+    // The rule is at most one Update, then Error, then Close(4400): whether the one
+    // broadcast whose send was under way finishes inside the budget depends on the machine,
+    // but a second queued Update going out breaks the rule on every machine.
+    let kinds = kinds_until_close(&mut ada_socket).await;
+    let expected: &[&str] = match kinds
+        .iter()
+        .filter(|kind| kind.as_str() == "Update")
+        .count()
+    {
+        0 => &["Error", "Close(4400)"],
+        1 => &["Update", "Error", "Close(4400)"],
+        updates => panic!("{updates} Updates went out before the close; kinds: {kinds:?}"),
+    };
     assert_eq!(
-        kinds_until_close(&mut ada_socket).await,
-        ["Update", "Error", "Close(4400)"],
-        "the queued broadcasts were dropped ahead of the socket's own close"
+        kinds, expected,
+        "at most one Update, then Error, then Close(4400)"
     );
 
     // A disconnect after that close writes no document frame after it.
