@@ -1,6 +1,7 @@
 //! Work uses the authenticated People directory, never a second set of teams.
 pub mod access;
 pub mod contexts;
+pub mod delivery;
 pub mod receipt;
 
 pub use achilles_contacts::Caller;
