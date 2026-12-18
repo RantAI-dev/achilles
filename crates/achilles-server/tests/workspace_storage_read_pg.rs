@@ -412,7 +412,7 @@ async fn storage_read_auth_shape_and_figures() {
         .collect();
     assert_eq!(
         keys,
-        ["usedBytes", "activeBytes", "trashBytes", "limitBytes"]
+        ["activeBytes", "limitBytes", "trashBytes", "usedBytes"]
     );
     assert_eq!(
         member.body,
