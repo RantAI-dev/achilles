@@ -316,10 +316,10 @@ fn a_resent_block_at_the_tail_of_a_large_index_resolves() {
 }
 
 #[test]
-fn a_huge_root_name_shared_by_fifty_thousand_origins_resolves() {
-    // One 500 KB root name, then 49,999 items chained by origin: each copies the place
-    // Arc, never the name, so this finishes instead of copying about 25 GB.
-    let huge = "r".repeat(500_000);
+fn a_root_name_at_the_cap_shared_by_fifty_thousand_origins_resolves() {
+    // One root name at the 1,024-byte cap, then 49,999 items chained by origin: each
+    // copies the place Arc, never the name.
+    let huge = "r".repeat(1_024);
     let mut blocks = Vec::with_capacity(50_000);
     blocks.push(RawBlock::item(BlockSpec::root(
         ContentSpec::TypeXmlElement("paragraph".into()),
@@ -341,7 +341,7 @@ fn a_huge_root_name_shared_by_fifty_thousand_origins_resolves() {
     assert_eq!(resolution.blocks().len(), 50_000);
     assert!(matches!(
         &resolution.blocks()[49_999].exact,
-        ExactPlace::Root { name, key: None } if name.len() == 500_000
+        ExactPlace::Root { name, key: None } if name.len() == 1_024
     ));
 }
 
@@ -632,11 +632,11 @@ fn a_right_origin_on_a_keyed_item_is_refused_and_plain_competing_writes_pass() {
 }
 
 #[test]
-fn equal_huge_root_names_are_interned_to_one_arc() {
-    // Two clients, one 300 KB root name each, then 49,998 items chained by origin across
-    // both clients with the other client's root item as right origin: every claim names
-    // the same root, and interning makes them all the same `Arc` allocation.
-    let name = "r".repeat(300_000);
+fn equal_root_names_at_the_cap_are_interned_to_one_arc() {
+    // Two clients, one root name at the cap each, then 49,998 items chained by origin
+    // across both clients with the other client's root item as right origin: every
+    // claim names the same root, and interning makes them all the same `Arc`.
+    let name = "r".repeat(1_024);
     let mut first_blocks = vec![RawBlock::item(BlockSpec::root(
         ContentSpec::Deleted(1),
         &name,
@@ -1008,4 +1008,30 @@ fn a_right_origin_on_a_keyed_root_item_is_refused() {
         Some(HandlerViolation::Structural)
     );
     assert!(resolve_update(&doc, &index, &wire(&right_only((5, 1)))).is_ok());
+}
+
+#[test]
+fn a_root_name_longer_than_the_cap_is_refused_and_one_at_the_cap_passes() {
+    let doc = Doc::new();
+    let at_cap = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::TypeXmlElement("paragraph".into()),
+            &"r".repeat(1_024),
+        ))],
+    );
+    assert!(resolve_update(&doc, &PlaceIndex::empty(), &wire(&at_cap)).is_ok());
+    let over_cap = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::TypeXmlElement("paragraph".into()),
+            &"r".repeat(1_025),
+        ))],
+    );
+    assert_eq!(
+        resolve_update(&doc, &PlaceIndex::empty(), &wire(&over_cap)).err(),
+        Some(HandlerViolation::Structural)
+    );
 }
