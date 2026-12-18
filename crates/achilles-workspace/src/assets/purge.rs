@@ -309,12 +309,9 @@ impl WorkspaceService {
         };
         let actor = caller.hook_actor();
         let mut outcome = EmptyTrashOutcome::default();
-        let mut attempted = 0_usize;
         let mut index = 0_usize;
-        while attempted < limit && index < candidates.len() {
-            let asset_id = candidates[index];
+        for &asset_id in candidates.iter().take(limit) {
             index += 1;
-            attempted += 1;
             match purge_committed(
                 &self.pool,
                 &self.hooks,
@@ -331,7 +328,7 @@ impl WorkspaceService {
             }
         }
         if index < candidates.len() {
-            let remaining = &candidates[index..];
+            let remaining = candidates.get(index..).unwrap_or(&[]);
             let mut tx = achilles_db::begin_request(&self.pool).await?;
             let held = self
                 .hooks
