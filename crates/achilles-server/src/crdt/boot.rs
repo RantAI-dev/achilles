@@ -94,9 +94,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// the rest of the timeout: at 4 s or more it is the whole 2 s margin, and below
 /// 4 s it is half the timeout, because the checkpoint share is then the other half.
 /// Either way the compaction worker stop after the rooms has no share of its own and
-/// runs on what is left. The
-/// outer shutdown bound may cut that stop short, which loses nothing: acknowledged
-/// updates are already committed, and an interrupted compaction transaction rolls back.
+/// runs on what is left. The outer shutdown bound may cut that stop short, which
+/// loses nothing: acknowledged updates are already committed, and an interrupted
+/// compaction transaction rolls back.
 fn checkpoint_wait(shutdown_timeout: Duration) -> Duration {
     let minus_two = shutdown_timeout
         .checked_sub(Duration::from_secs(2))
@@ -476,8 +476,8 @@ mod tests {
     }
 
     /// Polls the drain once, with a noop waker, and reports whether it completed.
-    /// The test drives every release and re-polls, and the final timeout await
-    /// registers a real waker before the drain can complete unobserved.
+    /// The noop waker is safe because every poll's result is asserted, and the
+    /// test drives every release and re-polls.
     fn drain_is_ready<F: std::future::Future<Output = ()>>(
         drain: &mut std::pin::Pin<Box<F>>,
     ) -> bool {
@@ -534,7 +534,9 @@ mod tests {
         let [h1, h2, h3, h4, h5, h6, h7]: [JoinHandle<()>; 7] = handles.try_into().unwrap();
 
         // Real recording workers over an unreachable pool: only the storage
-        // reconcile loop runs, sleeping until its shutdown signal.
+        // reconcile loop is spawned, sleeping until its shutdown signal. The
+        // other four `RecordingWorkers::join` members are not spawned here, so
+        // dropping any of them from the join goes undetected by this scenario.
         let rec_db = Db::connect_lazy(&DbConfig {
             url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
             max_connections: 1,
@@ -569,9 +571,21 @@ mod tests {
             LastBlocker::Handle(index) => Some(index),
             LastBlocker::Recording | LastBlocker::Compaction => None,
         };
+        let last_worker = match last {
+            LastBlocker::Handle(0) => "the dispatcher handle was released",
+            LastBlocker::Handle(1) => "the notify consumer handle was released",
+            LastBlocker::Handle(2) => "the sweeper handle was released",
+            LastBlocker::Handle(3) => "the recovery handle was released",
+            LastBlocker::Handle(4) => "the purge trash handle was released",
+            LastBlocker::Handle(5) => "the session repair handle was released",
+            LastBlocker::Handle(6) => "the leftover repair handle was released",
+            LastBlocker::Handle(_) => "a worker handle was released",
+            LastBlocker::Recording => "the recording workers stopped",
+            LastBlocker::Compaction => "the compaction worker was released",
+        };
 
         // The first poll starts the drain: the gateway refuses new admissions.
-        assert_drain_pending(&mut drain, "every worker was released");
+        assert_drain_pending(&mut drain, last_worker);
         assert!(
             matches!(
                 gateway.admit(localhost),
@@ -582,21 +596,21 @@ mod tests {
 
         if last != LastBlocker::Compaction {
             release_gate(&mut compaction_gate).await;
-            assert_drain_pending(&mut drain, "every worker was released");
+            assert_drain_pending(&mut drain, last_worker);
         }
         if last != LastBlocker::Recording {
             rec_shutdown_tx
                 .send(true)
                 .expect("signal the recording workers");
             wait_recording_finished(&rec_shutdown_tx).await;
-            assert_drain_pending(&mut drain, "every worker was released");
+            assert_drain_pending(&mut drain, last_worker);
         }
         for (index, gate) in gates.iter_mut().enumerate() {
             if Some(index) == last_handle {
                 continue;
             }
             release_gate(gate).await;
-            assert_drain_pending(&mut drain, "every worker was released");
+            assert_drain_pending(&mut drain, last_worker);
         }
         match last {
             LastBlocker::Handle(index) => {
