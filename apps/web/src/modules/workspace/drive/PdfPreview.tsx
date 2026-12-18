@@ -223,7 +223,8 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         ) : null}
         <canvas
           ref={canvasRef}
-          aria-label={filename}
+          role="img"
+          aria-label={`${filename}, page ${page} of ${numPages}`}
           className={phase === 'ready' ? 'block h-full w-full object-contain' : 'hidden'}
         />
       </div>
