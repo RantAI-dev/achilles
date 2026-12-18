@@ -48,7 +48,7 @@ interface MediaPreviewProps {
  * The element's `src` for a file's inline URL: a real URL as it is, a demo URL as a held `blob:` URL
  * (resolveInlineMediaSrc). The hold is released when the URL changes or the view unmounts.
  */
-function useMediaSrc(url: string | null, mediaType: string, onFailed: () => void): string | null {
+export function useMediaSrc(url: string | null, mediaType: string, onFailed: () => void): string | null {
   const external = useRuntime().router.external('workspace');
   const externalRef = useRef(external);
   externalRef.current = external;
