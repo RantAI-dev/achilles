@@ -9,9 +9,7 @@ import { AssetThumbnailPreview } from '../components/AssetThumbnailPreview';
 import { AssetMoreMenu } from './AssetMoreMenu';
 import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
 import { toEditorAsset } from './editorAsset';
-import { mayTrashAsset, type DriveAssetActions } from './driveTypes';
-
-const EMPTY_SPACES: ReadonlyMap<string, SpaceResponse> = new Map();
+import { EMPTY_SPACES, mayTrashAsset, type DriveAssetActions } from './driveTypes';
 
 interface DriveFileGridProps {
   assets: AssetResponse[];

@@ -6,7 +6,7 @@ import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspac
 import type { TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetMoreMenu } from './AssetMoreMenu';
 import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
-import { mayTrashAsset, type DriveAssetActions, type DriveSortDir, type DriveSortKey } from './driveTypes';
+import { EMPTY_SPACES, mayTrashAsset, type DriveAssetActions, type DriveSortDir, type DriveSortKey } from './driveTypes';
 
 interface DriveFileListProps {
   assets: AssetResponse[];
@@ -58,8 +58,6 @@ const SortHeader: React.FC<{
     </th>
   );
 };
-
-const EMPTY_SPACES: ReadonlyMap<string, SpaceResponse> = new Map();
 
 /** The list layout of the Drive browser: one table row per file, straight from the server. */
 export const DriveFileList: React.FC<DriveFileListProps> = ({
