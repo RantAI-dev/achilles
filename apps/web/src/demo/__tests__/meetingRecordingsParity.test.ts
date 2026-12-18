@@ -184,6 +184,11 @@ describe('download disposition is token-authoritative', () => {
 
     const issued = await t.call(host, 'GET', `/v1/blobs/${created.blob.id}/download`);
     expect(issued.status).toBe(200);
+    const issuedRows = t.store.auditLogs.filter(
+      (row) => row.action === 'blob.download_issued' && row.objectId === created.blob.id
+    );
+    expect(issuedRows).toHaveLength(1);
+    expect(issuedRows[0]?.actorId).toBe(host.userId);
     const { download } = (await issued.json()) as { download: { url: string } };
 
     const plain = await t.fetchFn(download.url);

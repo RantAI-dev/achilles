@@ -2,11 +2,10 @@
 // slide and file are copied to the caller (in the source Space only when the caller can edit there),
 // the other kinds answer 409 conflict, and the checks run not found, trashed, permission, title, kind.
 // A guest keeps no copy of someone else's asset in My Drive (403, canDuplicate false); a guest who
-// owns the source, and any member, are unaffected. The demo gives a guest no standing on any Space
-// (spaceRelation in workspaceAccess.ts: Space rows name the user subject), so a guest editing a
-// Space cannot be built in this store; that case runs on the server in
-// tests/contract/workspace-guest-duplicate.contract.test.ts, and the Space cases here put the
-// guest on an asset inside a Space through the store and a direct grant.
+// owns the source, and any member, are unaffected. A guest's Space standing comes only from
+// explicit guest tuples (spaceRelation in workspaceAccess.ts); the viewer-only and editor guest
+// cases run on both doors in tests/contract/workspace-guest-duplicate.contract.test.ts, and the
+// Space cases here put the guest on an asset inside a Space through the store and a direct grant.
 import { describe, expect, test } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
