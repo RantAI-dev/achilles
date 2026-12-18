@@ -29,10 +29,16 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
   const external = useRuntime().router.external('workspace');
   const hookMint = useMintFileDownload(asset.id, shareLinkId);
   const mint = mintOverride ?? hookMint;
-  const [localLinkEnd, setLocalLinkEnd] = useState<string | null>(null);
-  const endedLink = linkEnd ?? localLinkEnd;
+  // The end of a link is kept with that link's id: it shows only while that link opened the file, so
+  // it cannot outlive the link (a normal read that answers, or another file, drops it).
+  const [localLinkEnd, setLocalLinkEnd] = useState<{ linkId: string | null; message: string } | null>(null);
+  const localMessage = localLinkEnd !== null && localLinkEnd.linkId === shareLinkId ? localLinkEnd.message : null;
+  const endedLink = linkEnd ?? localMessage;
 
-  const handleLinkEnd = useCallback((message: string) => setLocalLinkEnd(message), []);
+  const handleLinkEnd = useCallback(
+    (message: string) => setLocalLinkEnd({ linkId: shareLinkId, message }),
+    [shareLinkId],
+  );
 
   const version = asset.currentVersion ?? null;
   const filename = version?.filename ?? asset.title;
@@ -47,13 +53,13 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
         await triggerFileDownload(external, target.url, target.filename);
       } catch (err) {
         if (isShareLinkEndError(err)) {
-          setLocalLinkEnd(formatMutationError(err));
+          setLocalLinkEnd({ linkId: shareLinkId, message: formatMutationError(err) });
         } else {
           onError?.(err);
         }
       }
     })();
-  }, [mint, external, onError]);
+  }, [mint, external, onError, shareLinkId]);
 
   const meta = [sizeText, contentType].filter(Boolean).join(' · ');
 
