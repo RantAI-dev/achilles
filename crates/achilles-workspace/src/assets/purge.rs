@@ -117,6 +117,26 @@ fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
     })
 }
 
+/// The walk position an Empty Trash `cursor` names, validated before any database
+/// read: the key is cast to `timestamptz` in SQL, so a key that is not RFC 3339 is a
+/// bad cursor (`400` on `/cursor`), never a failed cast (`500`).
+fn trash_cursor(raw: Option<&str>) -> Result<Option<(String, Uuid)>, WorkspaceError> {
+    match raw {
+        Some(raw) => {
+            let decoded: PageCursor<String> = decode(raw)?;
+            if !is_rfc3339(&decoded.k) {
+                return Err(WorkspaceError::field(
+                    "/cursor",
+                    "invalid",
+                    "Cursor is invalid.",
+                ));
+            }
+            Ok(Some((decoded.k, decoded.id)))
+        }
+        None => Ok(None),
+    }
+}
+
 /// Logs a Trash read that failed after the walk already purged at least one asset: the
 /// purges stand committed, so the walk stops and reports more left instead of failing a
 /// request the client would retry blindly.
@@ -394,25 +414,12 @@ impl WorkspaceService {
         cursor: Option<&str>,
         budget: Duration,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
+        let mut cursor = trash_cursor(cursor)?;
         let manageable = self.manageable_space_ids(caller).await?;
         let started = tokio::time::Instant::now();
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
         let mut scanned = 0_usize;
-        let mut cursor: Option<(String, Uuid)> = match cursor {
-            Some(raw) => {
-                let decoded: PageCursor<String> = decode(raw)?;
-                if !is_rfc3339(&decoded.k) {
-                    return Err(WorkspaceError::field(
-                        "/cursor",
-                        "invalid",
-                        "Cursor is invalid.",
-                    ));
-                }
-                Some((decoded.k, decoded.id))
-            }
-            None => None,
-        };
         let mut exhausted = false;
         let mut read_failed = false;
         let mut timed_out = false;
@@ -635,6 +642,59 @@ impl WorkspaceService {
             if page.len() < EMPTY_TRASH_PAGE {
                 return Ok(false);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use super::{PageCursor, encode, trash_cursor};
+
+    fn field_of(err: &crate::error::WorkspaceError) -> Option<String> {
+        match err {
+            crate::error::WorkspaceError::Invalid(errors) => {
+                errors.first().map(|error| error.field.clone())
+            }
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn trash_cursor_round_trips_a_minted_position() {
+        let id = uuid::Uuid::now_v7();
+        let minted = encode(&PageCursor {
+            v: super::CURSOR_VERSION,
+            k: "2026-12-18T10:00:00.123456Z".to_owned(),
+            id,
+        })
+        .unwrap();
+        assert_eq!(
+            trash_cursor(Some(&minted)).unwrap(),
+            Some(("2026-12-18T10:00:00.123456Z".to_owned(), id))
+        );
+        assert_eq!(trash_cursor(None).unwrap(), None);
+    }
+
+    #[test]
+    fn trash_cursor_refuses_garbage_foreign_versions_and_bad_keys() {
+        for raw in [
+            "!!!not-base64!!!".to_owned(),
+            encode(&PageCursor {
+                v: 99,
+                k: "2026-12-18T10:00:00.123456Z".to_owned(),
+                id: uuid::Uuid::now_v7(),
+            })
+            .unwrap(),
+            encode(&PageCursor {
+                v: super::CURSOR_VERSION,
+                k: "not-a-date".to_owned(),
+                id: uuid::Uuid::now_v7(),
+            })
+            .unwrap(),
+        ] {
+            let err = trash_cursor(Some(&raw)).unwrap_err();
+            assert_eq!(field_of(&err).as_deref(), Some("/cursor"), "{raw}");
         }
     }
 }
