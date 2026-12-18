@@ -843,6 +843,49 @@ fn resolving_one_key_twenty_thousand_times_counts_each_hit() {
 }
 
 #[test]
+fn resolving_the_last_of_many_keys_repeatedly_counts_linearly() {
+    // 20,000 distinct keys fill the per-resolve table, then its last key repeats
+    // 20,000 times. A hash hit counts once, so the total stays near 20,000; a
+    // scan counting every element it reads counts about 20,000 per repeat.
+    let doc = Doc::new();
+    let mut blocks = vec![RawBlock::item(BlockSpec::root(
+        ContentSpec::TypeXmlElement("paragraph".into()),
+        "default",
+    ))];
+    for i in 0..20_000_u32 {
+        blocks.push(RawBlock::item(
+            BlockSpec::child((50, 0), ContentSpec::Any(vec![AnySpec::Int(i64::from(i))]))
+                .with_parent_sub(&format!("key{i}")),
+        ));
+    }
+    for _ in 0..20_000_u32 {
+        blocks.push(RawBlock::item(
+            BlockSpec::child((50, 0), ContentSpec::Any(vec![AnySpec::Int(1)]))
+                .with_parent_sub("key19999"),
+        ));
+    }
+    reset_intern_comparisons();
+    assert!(
+        resolve_update(
+            &doc,
+            &PlaceIndex::empty(),
+            &wire(&UpdateSpec::one_client(50, 0, blocks))
+        )
+        .is_ok()
+    );
+    assert!(
+        intern_comparisons() <= 25_000,
+        "{} comparisons resolving the last key repeatedly",
+        intern_comparisons()
+    );
+    assert!(
+        intern_comparisons() >= 19_999,
+        "{} comparisons resolving the last key repeatedly",
+        intern_comparisons()
+    );
+}
+
+#[test]
 fn a_parent_sub_key_longer_than_the_cap_is_refused_and_one_at_the_cap_passes() {
     let at_cap = UpdateSpec::one_client(
         42,
