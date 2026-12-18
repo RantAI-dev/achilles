@@ -77,6 +77,20 @@ async function expectRefused(t: ContractTarget, r: Room, refused: Uint8Array): P
   expect(xmlOf(stored, "other")).toBe("");
 }
 
+/** The v1 update struct info byte for a Skip. */
+const SKIP_INFO = 10;
+
+/** A lib0 variable-length unsigned integer, as the v1 update encoding writes a client id. */
+function varUint(value: number): number[] {
+  const bytes: number[] = [];
+  while (value > 0x7f) {
+    bytes.push((value & 0x7f) | 0x80);
+    value = Math.floor(value / 128);
+  }
+  bytes.push(value);
+  return bytes;
+}
+
 describeContract("crdt-sync", (target) => {
   describe("sync", () => {
     test("5: A's paragraph is ACKed, and B who joins after gets it in SYNC with the server state vector", async () => {
@@ -418,6 +432,17 @@ describeContract("crdt-sync", (target) => {
       const merged = Y.mergeUpdates([u1, u3]);
       expect(Y.decodeUpdate(merged).structs.some((struct) => struct instanceof Y.Skip)).toBe(true);
       await expectRefused(target(), r, merged);
+    });
+
+    test("8: an update that is only a Skip over clocks the server lacks is refused with 4400 and not broadcast", async () => {
+      const r = await room(target());
+      // The room's clock-gap check reads only inserted ranges and a Skip inserts none, so this
+      // reaches the place index's Skip check (crates/achilles-crdt/src/places.rs) alone.
+      const skipOnly = Uint8Array.from([1, 1, ...varUint(r.bad.doc.clientID), 0, SKIP_INFO, 5, 0]);
+      const structs = Y.decodeUpdate(skipOnly).structs;
+      expect(structs).toHaveLength(1);
+      expect(structs[0]).toBeInstanceOf(Y.Skip);
+      await expectRefused(target(), r, skipOnly);
     });
 
     test("8: an image whose blob belongs to another organization is refused with 4400 and not broadcast", async () => {
