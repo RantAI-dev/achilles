@@ -10,7 +10,7 @@ use achilles_tasks::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
@@ -53,10 +53,16 @@ async fn list_handovers(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     Path(project_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<ProjectHandover>>> {
     Ok(Json(
-        handovers::list_handovers(s.pool(), &c, parse_id(&project_id, "projectId")?, query).await?,
+        handovers::list_handovers(
+            &s.pool,
+            &c,
+            parse_id(&project_id, "projectId")?,
+            super::super::pagination(&uri)?,
+        )
+        .await?,
     ))
 }
 
@@ -72,7 +78,7 @@ async fn submit_handover(
         StatusCode::CREATED,
         Json(
             handovers::submit_handover(
-                s.pool(),
+                &s.pool,
                 &c,
                 parse_id(&project_id, "projectId")?,
                 request_key(&headers)?,
@@ -93,7 +99,7 @@ async fn decide_handover(
 ) -> Result<Json<ProjectHandover>> {
     Ok(Json(
         handovers::decide_handover(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&handover_id, "handoverId")?,
             request_key(&headers)?,
@@ -113,7 +119,7 @@ async fn archive_project(
 ) -> Result<Json<WorkProject>> {
     Ok(Json(
         handovers::archive_project(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&project_id, "projectId")?,
             request_key(&headers)?,
@@ -133,7 +139,7 @@ async fn restore_project(
 ) -> Result<Json<WorkProject>> {
     Ok(Json(
         handovers::restore_project(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&project_id, "projectId")?,
             request_key(&headers)?,
@@ -153,7 +159,7 @@ async fn reopen_project(
 ) -> Result<Json<WorkProject>> {
     Ok(Json(
         handovers::reopen_project(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&project_id, "projectId")?,
             request_key(&headers)?,

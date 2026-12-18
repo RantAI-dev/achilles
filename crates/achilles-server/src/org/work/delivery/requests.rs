@@ -11,7 +11,7 @@ use achilles_tasks::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post},
 };
@@ -70,10 +70,10 @@ pub(super) fn router() -> Router<OrgState> {
 async fn list_work_requests(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
-    Query(query): Query<RequestListQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<WorkRequest>>> {
     Ok(Json(
-        requests::list_requests(s.pool(), &c, query, true).await?,
+        requests::list_requests(&s.pool, &c, request_filters(&uri)?, true).await?,
     ))
 }
 
@@ -86,7 +86,7 @@ async fn create_work_request(
 ) -> Result<(StatusCode, Json<WorkRequest>)> {
     Ok((
         StatusCode::CREATED,
-        Json(requests::create_work_request(s.pool(), &c, request_key(&headers)?, input).await?),
+        Json(requests::create_work_request(&s.pool, &c, request_key(&headers)?, input).await?),
     ))
 }
 
@@ -97,7 +97,7 @@ async fn get_work_request(
     Path(id): Path<String>,
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
-        requests::get_request(s.pool(), &c, parse_id(&id, "requestId")?).await?,
+        requests::get_request(&s.pool, &c, parse_id(&id, "requestId")?).await?,
     ))
 }
 
@@ -111,7 +111,7 @@ async fn decide_work_request(
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
         requests::decide_work_request(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&id, "requestId")?,
             request_key(&headers)?,
@@ -125,10 +125,10 @@ async fn decide_work_request(
 async fn list_requests(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
-    Query(query): Query<RequestListQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<WorkRequest>>> {
     Ok(Json(
-        requests::list_requests(s.pool(), &c, query, false).await?,
+        requests::list_requests(&s.pool, &c, request_filters(&uri)?, false).await?,
     ))
 }
 
@@ -141,7 +141,7 @@ async fn create_request(
 ) -> Result<(StatusCode, Json<WorkRequest>)> {
     Ok((
         StatusCode::CREATED,
-        Json(requests::create_service_request(s.pool(), &c, request_key(&headers)?, input).await?),
+        Json(requests::create_service_request(&s.pool, &c, request_key(&headers)?, input).await?),
     ))
 }
 
@@ -152,7 +152,7 @@ async fn get_request(
     Path(id): Path<String>,
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
-        requests::get_request(s.pool(), &c, parse_id(&id, "requestId")?).await?,
+        requests::get_request(&s.pool, &c, parse_id(&id, "requestId")?).await?,
     ))
 }
 
@@ -166,7 +166,7 @@ async fn decide_request(
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
         requests::decide_service_request(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&id, "requestId")?,
             request_key(&headers)?,
@@ -186,7 +186,7 @@ async fn resubmit_request(
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
         requests::resubmit_request(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&id, "requestId")?,
             request_key(&headers)?,
@@ -206,7 +206,7 @@ async fn fulfill_request(
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
         requests::fulfill_request(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&id, "requestId")?,
             request_key(&headers)?,
@@ -226,7 +226,7 @@ async fn resolve_request(
 ) -> Result<Json<WorkRequest>> {
     Ok(Json(
         requests::resolve_request(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&id, "requestId")?,
             request_key(&headers)?,
@@ -234,4 +234,17 @@ async fn resolve_request(
         )
         .await?,
     ))
+}
+
+fn request_filters(uri: &axum::http::Uri) -> Result<RequestListQuery> {
+    use crate::chat::query_param;
+    let page = super::super::pagination(uri)?;
+    Ok(RequestListQuery {
+        queue: query_param(uri, "queue"),
+        service_id: query_param(uri, "serviceId"),
+        project_id: query_param(uri, "projectId"),
+        team_id: query_param(uri, "teamId"),
+        limit: page.limit,
+        cursor: page.cursor,
+    })
 }

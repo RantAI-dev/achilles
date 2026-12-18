@@ -238,7 +238,13 @@ pub async fn submit_handover(
         .transpose()?;
     let review_on = validate_opt_date(input.review_on.as_deref(), "/reviewOn")?;
 
-    verify_handover_ready(&mut tx, caller.org_id, project_id, risk_acceptance.as_deref()).await?;
+    verify_handover_ready(
+        &mut tx,
+        caller.org_id,
+        project_id,
+        risk_acceptance.as_deref(),
+    )
+    .await?;
 
     let id = Uuid::now_v7();
     let sql = format!(
@@ -341,12 +347,7 @@ pub async fn decide_handover(
             ("accepted", note)
         }
         "return" => {
-            let reason = validate_text(
-                input.reason.as_deref().unwrap_or(""),
-                "/reason",
-                1,
-                500,
-            )?;
+            let reason = validate_text(input.reason.as_deref().unwrap_or(""), "/reason", 1, 500)?;
             ("returned", Some(reason))
         }
         _ => return Err(invalid("/decision")),

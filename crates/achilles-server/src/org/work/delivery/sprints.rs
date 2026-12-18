@@ -10,7 +10,7 @@ use achilles_tasks::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, post, put},
 };
@@ -55,10 +55,16 @@ async fn list_sprints(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     Path(project_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<WorkSprint>>> {
     Ok(Json(
-        sprints::list_sprints(s.pool(), &c, parse_id(&project_id, "projectId")?, query).await?,
+        sprints::list_sprints(
+            &s.pool,
+            &c,
+            parse_id(&project_id, "projectId")?,
+            super::super::pagination(&uri)?,
+        )
+        .await?,
     ))
 }
 
@@ -74,7 +80,7 @@ async fn create_sprint(
         StatusCode::CREATED,
         Json(
             sprints::create_sprint(
-                s.pool(),
+                &s.pool,
                 &c,
                 parse_id(&project_id, "projectId")?,
                 request_key(&headers)?,
@@ -92,7 +98,7 @@ async fn get_sprint(
     Path(sprint_id): Path<String>,
 ) -> Result<Json<WorkSprintDetail>> {
     Ok(Json(
-        sprints::get_sprint(s.pool(), &c, parse_id(&sprint_id, "sprintId")?).await?,
+        sprints::get_sprint(&s.pool, &c, parse_id(&sprint_id, "sprintId")?).await?,
     ))
 }
 
@@ -104,7 +110,7 @@ async fn replace_sprint_items(
     Json(input): Json<ReplaceSprintItems>,
 ) -> Result<Json<WorkSprintDetail>> {
     Ok(Json(
-        sprints::replace_sprint_items(s.pool(), &c, parse_id(&sprint_id, "sprintId")?, input)
+        sprints::replace_sprint_items(&s.pool, &c, parse_id(&sprint_id, "sprintId")?, input)
             .await?,
     ))
 }
@@ -119,7 +125,7 @@ async fn start_sprint(
 ) -> Result<Json<WorkSprintDetail>> {
     Ok(Json(
         sprints::start_sprint(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&sprint_id, "sprintId")?,
             request_key(&headers)?,
@@ -139,7 +145,7 @@ async fn finish_sprint(
 ) -> Result<Json<WorkSprintDetail>> {
     Ok(Json(
         sprints::finish_sprint(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&sprint_id, "sprintId")?,
             request_key(&headers)?,

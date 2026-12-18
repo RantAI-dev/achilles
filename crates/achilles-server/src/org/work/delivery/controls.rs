@@ -14,7 +14,7 @@ use achilles_tasks::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
     routing::{get, patch, post},
 };
@@ -96,7 +96,7 @@ async fn get_controls(
     Path(project_id): Path<String>,
 ) -> Result<Json<ProjectControls>> {
     Ok(Json(
-        controls::get_controls(s.pool(), &c, parse_id(&project_id, "projectId")?).await?,
+        controls::get_controls(&s.pool, &c, parse_id(&project_id, "projectId")?).await?,
     ))
 }
 
@@ -105,10 +105,16 @@ async fn list_milestones(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     Path(project_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<ProjectMilestone>>> {
     Ok(Json(
-        controls::list_milestones(s.pool(), &c, parse_id(&project_id, "projectId")?, query).await?,
+        controls::list_milestones(
+            &s.pool,
+            &c,
+            parse_id(&project_id, "projectId")?,
+            super::super::pagination(&uri)?,
+        )
+        .await?,
     ))
 }
 
@@ -124,7 +130,7 @@ async fn create_milestone(
         StatusCode::CREATED,
         Json(
             controls::create_milestone(
-                s.pool(),
+                &s.pool,
                 &c,
                 parse_id(&project_id, "projectId")?,
                 request_key(&headers)?,
@@ -144,7 +150,7 @@ async fn update_milestone(
 ) -> Result<Json<ProjectMilestone>> {
     Ok(Json(
         controls::update_milestone(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&project_id, "projectId")?,
             parse_id(&milestone_id, "milestoneId")?,
@@ -159,11 +165,16 @@ async fn list_target_changes(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     Path(project_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<ProjectTargetChange>>> {
     Ok(Json(
-        controls::list_target_changes(s.pool(), &c, parse_id(&project_id, "projectId")?, query)
-            .await?,
+        controls::list_target_changes(
+            &s.pool,
+            &c,
+            parse_id(&project_id, "projectId")?,
+            super::super::pagination(&uri)?,
+        )
+        .await?,
     ))
 }
 
@@ -179,7 +190,7 @@ async fn record_target_change(
         StatusCode::CREATED,
         Json(
             controls::record_target_change(
-                s.pool(),
+                &s.pool,
                 &c,
                 parse_id(&project_id, "projectId")?,
                 request_key(&headers)?,
@@ -197,7 +208,7 @@ async fn get_budget(
     Path(project_id): Path<String>,
 ) -> Result<Json<ProjectBudget>> {
     Ok(Json(
-        controls::get_budget(s.pool(), &c, parse_id(&project_id, "projectId")?).await?,
+        controls::get_budget(&s.pool, &c, parse_id(&project_id, "projectId")?).await?,
     ))
 }
 
@@ -209,7 +220,7 @@ async fn upsert_budget(
     Json(input): Json<UpsertBudget>,
 ) -> Result<Json<ProjectBudget>> {
     Ok(Json(
-        controls::upsert_budget(s.pool(), &c, parse_id(&project_id, "projectId")?, input).await?,
+        controls::upsert_budget(&s.pool, &c, parse_id(&project_id, "projectId")?, input).await?,
     ))
 }
 
@@ -223,7 +234,7 @@ async fn record_budget_payment(
 ) -> Result<Json<ProjectBudget>> {
     Ok(Json(
         controls::record_budget_payment(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&project_id, "projectId")?,
             request_key(&headers)?,
@@ -238,10 +249,16 @@ async fn list_risks(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     Path(project_id): Path<String>,
-    Query(query): Query<PageQuery>,
+    uri: axum::http::Uri,
 ) -> Result<Json<Page<ProjectRisk>>> {
     Ok(Json(
-        controls::list_risks(s.pool(), &c, parse_id(&project_id, "projectId")?, query).await?,
+        controls::list_risks(
+            &s.pool,
+            &c,
+            parse_id(&project_id, "projectId")?,
+            super::super::pagination(&uri)?,
+        )
+        .await?,
     ))
 }
 
@@ -257,7 +274,7 @@ async fn create_risk(
         StatusCode::CREATED,
         Json(
             controls::create_risk(
-                s.pool(),
+                &s.pool,
                 &c,
                 parse_id(&project_id, "projectId")?,
                 request_key(&headers)?,
@@ -277,7 +294,7 @@ async fn update_risk(
 ) -> Result<Json<ProjectRisk>> {
     Ok(Json(
         controls::update_risk(
-            s.pool(),
+            &s.pool,
             &c,
             parse_id(&project_id, "projectId")?,
             parse_id(&risk_id, "riskId")?,
