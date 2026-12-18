@@ -143,5 +143,10 @@ required-features = ["pg-tests"]
 name = "workspace_download_audit_pg"
 required-features = ["pg-tests"]
 
+# The org storage read and the asset file summary, through the booted server.
+[[test]]
+name = "workspace_storage_read_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

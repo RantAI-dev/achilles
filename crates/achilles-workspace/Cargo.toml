@@ -63,6 +63,12 @@ name = "files_pg"
 path = "tests/files_pg.rs"
 required-features = ["pg-tests"]
 
+# The org storage read and the file summary on asset views, against PostgreSQL.
+[[test]]
+name = "storage_read_pg"
+path = "tests/storage_read_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"
