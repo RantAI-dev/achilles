@@ -238,7 +238,7 @@ async fn resolve_request(
 
 fn request_filters(uri: &axum::http::Uri) -> Result<RequestListQuery> {
     use crate::chat::query_param;
-    let page = super::super::pagination(uri)?;
+    let page = super::super::filtered_page(uri, &["queue", "serviceId", "projectId", "teamId"])?;
     Ok(RequestListQuery {
         queue: query_param(uri, "queue"),
         service_id: query_param(uri, "serviceId"),

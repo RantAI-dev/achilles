@@ -25,6 +25,21 @@ pub(super) fn request_key(headers: &HeaderMap) -> Result<&str> {
 }
 
 fn pagination(uri: &axum::http::Uri) -> Result<achilles_tasks::PageQuery> {
+    filtered_page(uri, &[])
+}
+
+fn filtered_page(uri: &axum::http::Uri, filters: &[&str]) -> Result<achilles_tasks::PageQuery> {
+    for pair in uri
+        .query()
+        .unwrap_or_default()
+        .split('&')
+        .filter(|s| !s.is_empty())
+    {
+        let key = pair.split('=').next().unwrap_or_default();
+        if !matches!(key, "limit" | "cursor") && !filters.contains(&key) {
+            return Err(invalid("query"));
+        }
+    }
     let (limit, cursor) = super::teams::page_query(uri.query());
     let limit = limit
         .map(|v| v.parse().map_err(|_| invalid("limit")))

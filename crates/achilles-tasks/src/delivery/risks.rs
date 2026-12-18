@@ -193,6 +193,18 @@ pub async fn create_risk(
     Ok(result)
 }
 
+#[derive(sqlx::FromRow)]
+struct CurrentRisk {
+    version: i64,
+    title: String,
+    owner_id: Uuid,
+    severity: String,
+    mitigation: String,
+    target_on: Option<String>,
+    status: String,
+    resolution_note: String,
+}
+
 pub async fn update_risk(
     pool: &PgPool,
     caller: &Caller,
@@ -206,19 +218,9 @@ pub async fn update_risk(
         return Err(conflict());
     }
 
-    type RiskSnapshot = (
-        i64,
-        String,
-        Uuid,
-        String,
-        String,
-        Option<String>,
-        String,
-        String,
-    );
-    let current: Option<RiskSnapshot> = sqlx::query_as(
+    let current: Option<CurrentRisk> = sqlx::query_as(
         "SELECT version, title, owner_id, severity, mitigation,
-                to_char(target_on, 'YYYY-MM-DD'), status, resolution_note
+                to_char(target_on, 'YYYY-MM-DD') AS target_on, status, resolution_note
          FROM project_risks WHERE org_id = $1 AND project_id = $2 AND id = $3",
     )
     .bind(caller.org_id)
@@ -227,8 +229,16 @@ pub async fn update_risk(
     .fetch_optional(&mut *tx)
     .await
     .map_err(db)?;
-    let (version, cur_title, cur_owner, cur_sev, cur_mit, cur_target, cur_status, cur_res) =
-        current.ok_or_else(missing)?;
+    let CurrentRisk {
+        version,
+        title: cur_title,
+        owner_id: cur_owner,
+        severity: cur_sev,
+        mitigation: cur_mit,
+        target_on: cur_target,
+        status: cur_status,
+        resolution_note: cur_res,
+    } = current.ok_or_else(missing)?;
 
     if !proj.is_manager && cur_owner != caller.user_id {
         return Err(denied());
