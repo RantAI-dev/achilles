@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import { isApiError } from '../../../api/errors';
 import { triggerFileDownload } from '../../../api/clients/fileDownload';
 import {
@@ -43,19 +43,13 @@ export type MintFileDownload = (
  * viewer the link alone authorised; see resolve_viewer_download in files/download.rs).
  */
 export function useMintFileDownload(assetId: string, shareLinkId: string | null): MintFileDownload {
-  // The router builds a new transport object on every call, so the transport is read from a ref at
-  // call time. `mint` then changes only with the file or the link, and the previews' effects keep it.
-  const router = useRuntime().router;
-  const routerRef = useRef(router);
-  routerRef.current = router;
+  const transport = useFeatureTransport('workspace');
   return useCallback(
-    (disposition, signal) => {
-      const transport = routerRef.current.forFeature('workspace');
-      return shareLinkId !== null
+    (disposition, signal) =>
+      shareLinkId !== null
         ? getShareLinkDownload(transport, { linkId: shareLinkId, variant: 'file', disposition }, signal)
-        : getAssetDownload(transport, assetId, { variant: 'file', disposition }, signal);
-    },
-    [assetId, shareLinkId],
+        : getAssetDownload(transport, assetId, { variant: 'file', disposition }, signal),
+    [transport, assetId, shareLinkId],
   );
 }
 
