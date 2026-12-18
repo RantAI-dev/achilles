@@ -139,6 +139,7 @@ import {
   canAgentRetrieveServerAsset,
   keepExistingOrListedIds,
   pickArchiveBaseId,
+  pickExecutiveBriefAsset,
   readCachedWorkspaceRows,
   serverRetrievalCheck,
 } from './cachedWorkspaceRows';
@@ -3479,14 +3480,9 @@ export const AchillesProvider: React.FC<{
       }
 
       if (!reply && hasExecTopic) {
-        // Restricted means the server put the file in a private Space, never what the Space is
-        // named: a "Leadership" Space the server lists as company-visible is not secret.
-        const execAsset = scopedAssets.find(
-          (a) =>
-            Boolean(a.spaceId) &&
-            cachedSpaces.some((s) => s.id === a.spaceId && s.visibility === 'private')
-        );
-        // Unscoped executive questions refuse when no private file is listed, never a generic answer.
+        // Only the Leadership executive brief answers, never another private Space's first file.
+        const execAsset = pickExecutiveBriefAsset(scopedAssets);
+        // Unscoped executive questions refuse when the brief is not listed, never a generic answer.
         if (!scopedProject || execAsset) {
           const execCheck = execAsset
             ? serverRetrievalCheck(execAsset, cachedSpaces, aiExcludedFolders)
