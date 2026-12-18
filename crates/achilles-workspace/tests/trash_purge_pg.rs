@@ -15,6 +15,7 @@
 mod pg;
 
 use std::collections::HashSet;
+use std::fmt;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -42,6 +43,10 @@ use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool};
+use tracing::field::{Field, Visit};
+use tracing::{Event, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context, SubscriberExt};
 use uuid::Uuid;
 
 /// A legal-hold guard holding exactly the given assets.
@@ -1493,6 +1498,114 @@ async fn empty_trash_counts_a_concurrently_purged_asset_as_gone_not_failed() {
     // The single purge of the gone asset keeps answering 404 not_found.
     let err = guarded.purge_asset(&me, b).await.unwrap_err();
     assert_eq!(code_of(&err).as_str(), "not_found", "{err:?}");
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// One event as the test saw it: its fields as text.
+#[derive(Debug)]
+struct Recorded {
+    fields: Vec<(String, String)>,
+}
+
+impl Recorded {
+    fn field(&self, name: &str) -> Option<String> {
+        self.fields
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.clone())
+    }
+}
+
+/// The events recorded while a guard from [`Events::install`] is alive.
+#[derive(Clone, Default)]
+struct Events(Arc<Mutex<Vec<Recorded>>>);
+
+impl Events {
+    /// Records this thread's events until the returned guard drops.
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        let recorder = Recorder(Arc::clone(&self.0));
+        tracing::subscriber::set_default(tracing_subscriber::registry().with(recorder))
+    }
+
+    /// The `workspace_trash_purge_held` events with trigger `empty_trash`, in order.
+    fn held_empty_trash_events(&self) -> Vec<Recorded> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event.field("metric").as_deref() == Some("workspace_trash_purge_held")
+                    && event.field("trigger").as_deref() == Some("empty_trash")
+            })
+            .map(|event| Recorded {
+                fields: event.fields.clone(),
+            })
+            .collect()
+    }
+}
+
+/// Copies each event into an [`Events`] log.
+struct Recorder(Arc<Mutex<Vec<Recorded>>>);
+
+impl<S: Subscriber> Layer<S> for Recorder {
+    fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
+        let mut collected = Collected(Vec::new());
+        event.record(&mut collected);
+        self.0.lock().unwrap().push(Recorded {
+            fields: collected.0,
+        });
+    }
+}
+
+struct Collected(Vec<(String, String)>);
+
+impl Visit for Collected {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.0.push((field.name().to_owned(), value.to_owned()));
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
+        self.0.push((field.name().to_owned(), format!("{value:?}")));
+    }
+}
+
+#[tokio::test]
+async fn empty_trash_emits_a_held_metric_for_each_pre_check_held_asset() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let svc = service(pool.clone(), plain_hooks());
+    let me = owner_caller(owner, org_id);
+
+    let mut held_assets = Vec::new();
+    for _ in 0..2 {
+        let (asset, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
+        svc.trash_asset(&me, asset).await.unwrap();
+        held_assets.push(asset);
+    }
+    let (free, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 20, 0, None).await;
+    svc.trash_asset(&me, free).await.unwrap();
+
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(HoldingGuard(Arc::new(
+            held_assets.iter().copied().collect(),
+        ))))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+
+    let events = Events::default();
+    let _guard = events.install();
+    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    drop(_guard);
+    assert_eq!(emptied.purged_count, 1);
+    assert_eq!(emptied.skipped_held_count, 2);
+    assert_eq!(emptied.failed_count, 0);
+    let held = events.held_empty_trash_events();
+    assert_eq!(held.len(), 2, "{held:?}");
 
     pool.close().await;
     db.finish().await;
