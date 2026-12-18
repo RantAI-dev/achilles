@@ -3,7 +3,8 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! The document ticket route in-process against PostgreSQL: a caller with no grant on an
 //! existing asset and a caller asking for a missing asset get the same 404 `not_found`
-//! answer, byte for byte apart from the request id. Needs `--features pg-tests` and
+//! answer, byte for byte apart from the request id. The state route answers 503 before
+//! loading anything when every merge slot is held. Needs `--features pg-tests` and
 //! `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
@@ -35,7 +36,7 @@ use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::{WorkspaceCaller, WorkspaceHooks, WorkspaceService};
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
+use axum::http::{HeaderMap, Request, StatusCode, header};
 use http_body_util::BodyExt;
 use pg::TestDb;
 use serde_json::Value;
@@ -142,6 +143,30 @@ async fn request_ticket(app: &Router, cookie: &str, asset_id: Uuid) -> (StatusCo
         serde_json::from_slice(&bytes).unwrap()
     };
     (status, json)
+}
+
+async fn request_state(
+    app: &Router,
+    cookie: &str,
+    asset_id: Uuid,
+) -> (StatusCode, HeaderMap, Value) {
+    let res = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/v1/crdt/{asset_id}/state"))
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let json: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, headers, json)
 }
 
 #[tokio::test]
@@ -266,6 +291,169 @@ async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
         missing["error"]["message"], no_access["error"]["message"],
         "missing and no-access share the message"
     );
+
+    boot.drain_after_gateway().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let auth_svc = Arc::new(AuthService::new(
+        pool.clone(),
+        Arc::new(LogOnly),
+        AuthSettings {
+            web_origin: WEB_ORIGIN.to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        },
+    ));
+
+    let org_id = Uuid::now_v7();
+    let owner_id = Uuid::now_v7();
+    let mut tx = pool.begin().await.unwrap();
+    let owner_invite = create_org_with_owner(
+        &mut tx,
+        &auth_svc,
+        OrgCreation::Bootstrap,
+        org_id,
+        "Acme",
+        owner_id,
+        "owner@acme.test",
+        "Owner",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let owner_token = owner_invite.link.rsplit_once("/invite/").unwrap().1;
+    let owner_session = auth_svc
+        .accept_invite(owner_token, PASSWORD, None, &client())
+        .await
+        .unwrap();
+    let owner_cookie = format!("achilles_session={}", owner_session.token);
+
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    let workspace = WorkspaceService::new(pool.clone(), perm, WorkspaceHooks::default());
+    let owner_caller = WorkspaceCaller {
+        user_id: owner_id,
+        org_id,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
+    let view = workspace
+        .create_asset(
+            &owner_caller,
+            CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Plan".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // A head pointing at a snapshot with no payload row: reaching load_state answers
+    // 500, so the 503 below proves the load never ran. The access check reads neither
+    // table, so it still passes for the owner.
+    let snapshot_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO crdt_snapshots (id, org_id, asset_id, generation, compacted_seq, \
+         kind, name, size_bytes, sha256, compression, storage_backend, storage_key) \
+         VALUES ($1, $2, $3, 1, 0, 'working', NULL, 1, $4, 'zstd', 'pg', NULL)",
+    )
+    .bind(snapshot_id)
+    .bind(org_id)
+    .bind(view.id)
+    .bind(vec![0_u8; 32])
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, \
+         compacted_seq, current_snapshot_id) VALUES ($1, $2, $3, 1, 0, 0, $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org_id)
+    .bind(view.id)
+    .bind(snapshot_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let tickets = Arc::new(TicketStore::new(
+        Arc::new(SystemClock),
+        TicketSettings::default(),
+    ));
+    let gateway = Gateway::new(
+        GatewaySettings::default(),
+        tickets.clone(),
+        Arc::new(InactiveSessions),
+        Arc::new(EmptyVisibility),
+        Arc::new(BroadcastBus::new(16)),
+    );
+    let auth = AuthState::new(
+        auth_svc.clone(),
+        WebConfig {
+            cors_allowed_origins: Vec::new(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            trusted_proxies: Vec::new(),
+        },
+        false,
+        Duration::from_secs(3600),
+    );
+    let boot = boot::build(
+        pool.clone(),
+        workspace.clone(),
+        Arc::new(Notify::new()),
+        tickets,
+        gateway,
+        auth,
+        vec![WEB_ORIGIN.to_owned()],
+        1_048_576,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    boot.spawn_worker();
+    let app = build_router_with(
+        AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
+        crdt_router().with_state(boot.state.clone()),
+    );
+
+    let permits = boot.state.merge_permits();
+    let mut held = Vec::new();
+    while let Ok(permit) = Arc::clone(&permits).try_acquire_owned() {
+        held.push(permit);
+    }
+    assert!(!held.is_empty(), "the state route has merge slots to hold");
+
+    let (status, headers, body) = request_state(&app, &owner_cookie, view.id).await;
+    assert_eq!(
+        status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "every slot held answers 503, before any load: {body}"
+    );
+    assert_eq!(body["error"]["code"], "unavailable");
+    let retry_after = headers
+        .get(header::RETRY_AFTER)
+        .expect("the 503 carries Retry-After");
+    assert!(
+        retry_after
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .is_ok_and(|seconds| seconds > 0),
+        "a positive Retry-After: {retry_after:?}"
+    );
+
+    drop(held);
+    let (status, _headers, body) = request_state(&app, &owner_cookie, view.id).await;
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "with a slot free the payload-less snapshot fails the load: {body}"
+    );
+    assert_eq!(body["error"]["code"], "internal");
 
     boot.drain_after_gateway().await;
     db.finish().await;

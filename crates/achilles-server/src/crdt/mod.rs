@@ -74,6 +74,13 @@ impl CrdtState {
             merge_permits: Arc::new(Semaphore::new(STATE_MERGE_PERMITS)),
         }
     }
+
+    /// The merge semaphore, so a test can hold every slot: with none free the state
+    /// route must answer 503 before it loads anything.
+    #[cfg(any(test, feature = "pg-tests"))]
+    pub fn merge_permits(&self) -> Arc<Semaphore> {
+        Arc::clone(&self.merge_permits)
+    }
 }
 
 impl FromRef<CrdtState> for AuthState {
