@@ -69,7 +69,6 @@ export interface DeliveryExtras {
   lifecycle: Map<string, LifecycleRecord>;
   fulfillments: Map<string, FulfillmentRecord>;
   snapshots: Map<string, SprintSnapshots>;
-  budgetAccess: Map<string, Map<string, boolean>>;
 }
 
 // Delivery-only state stays beside WorkState without editing the shared prototype store.
@@ -88,7 +87,6 @@ export function deliveryExtras(state: WorkState): DeliveryExtras {
       lifecycle: new Map(),
       fulfillments: new Map(),
       snapshots: new Map(),
-      budgetAccess: new Map(),
     };
     EXTRAS.set(state, value);
   }
@@ -101,11 +99,11 @@ export function setProjectBudgetAccess(
   userId: string,
   canManage: boolean
 ): void {
-  const access = deliveryExtras(state).budgetAccess;
+  const access = state.budgetGrants;
   let project = access.get(projectId);
   if (!project) {
     project = new Map();
     access.set(projectId, project);
   }
-  project.set(userId, canManage);
+  project.set(userId, canManage ? 'manage' : 'read');
 }

@@ -1,3 +1,6 @@
+import { CONTEXT_ROUTES } from './work/contexts';
+import { ITEM_ROUTES } from './work/items';
+import { DELIVERY_ROUTES } from './work/delivery';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
 import orgFixture from './fixtures/org.json';
@@ -145,16 +148,13 @@ import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { createContractSocketClass } from './socket';
 import { type ContractFixturesApi, DemoStore } from './store';
-
 export type { DemoFetch, DemoFetchOptions };
-
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
 type FixtureUser = (typeof usersFixture)[number];
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 /** `[handler, 'json']` marks a method whose route carries axum's `Json` extractor. */
 type MethodSpec = RouteHandler | [RouteHandler, 'json'];
-
 interface ResolvedMethod {
   handler: RouteHandler;
   /** The method's route has a `Json` extractor, so the body checks run before the handler. */
@@ -177,6 +177,7 @@ const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([patte
 const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
+  ...[...CONTEXT_ROUTES, ...ITEM_ROUTES, ...DELIVERY_ROUTES].map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
   route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
   route('/v1/auth/logout', false, { POST: handleLogout }),

@@ -1,3 +1,4 @@
+import { openPeopleTeamsDirectory } from './workTeams/ui/WorkTeamBits';
 import React, { useMemo } from 'react';
 import NumberFlow from '@number-flow/react';
 import {
@@ -124,8 +125,7 @@ export const TasksSidebarSection: React.FC = () => {
   };
 
   const browseTeams = () => {
-    app.setContactsTab('teams');
-    app.setActiveModule('contacts');
+    openPeopleTeamsDirectory(app.setActiveModule, app.setContactsTab);
   };
 
   const visibleProjects = useMemo(
@@ -216,8 +216,8 @@ export const TasksSidebarSection: React.FC = () => {
                 const active = surface.teams.page?.kind === 'team' && surface.teams.page.teamId === team.id;
                 const pinned = surface.teams.pinnedIds.includes(team.id);
                 return (
+                  <div key={team.id} className="flex items-center gap-1">
                   <button
-                    key={team.id}
                     type="button"
                     aria-current={active ? 'page' : undefined}
                     onClick={() => openTeam(team.id)}
@@ -225,8 +225,13 @@ export const TasksSidebarSection: React.FC = () => {
                   >
                     <Users className="h-4 w-4 shrink-0 opacity-80" />
                     <span className="truncate">{team.name}</span>
-                    {pinned && <Pin className="ml-auto h-3 w-3 shrink-0 opacity-60" aria-hidden="true" />}
                   </button>
+                  <button type="button" onClick={() => surface.teams.togglePin(team.id)}
+                    aria-label={`${pinned ? 'Unpin' : 'Pin'} ${team.name}`} aria-pressed={pinned}
+                    className="rounded p-2 text-fg-3 hover:bg-muted aria-pressed:text-primary">
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  </div>
                 );
               })}
               {canAccess('contacts') && (

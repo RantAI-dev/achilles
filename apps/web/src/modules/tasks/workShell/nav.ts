@@ -39,8 +39,8 @@ function bucketOf(value: string | null): TasksFilter | null {
   return BUCKETS.includes(value as TasksFilter) ? (value as TasksFilter) : null;
 }
 
-function teamTab(value: string | null): 'work' | 'members' | 'contexts' {
-  if (value === 'members' || value === 'contexts') return value;
+function teamTab(value: string | null): 'work' | 'members' | 'contexts' | 'intake' {
+  if (value === 'members' || value === 'contexts' || value === 'intake') return value;
   return 'work';
 }
 

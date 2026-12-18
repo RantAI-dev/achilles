@@ -134,6 +134,7 @@ export interface ProjectLookup {
 export function normalizeProject(project: Schema['WorkProject']): WorkProjectRow {
   return {
     id: project.id,
+    budgetAccess: null,
     key: project.key,
     name: project.name,
     description: project.description,
@@ -198,9 +199,9 @@ export function hasBudgetAccess(
 ): boolean {
   if (d.acl.guest) return false;
   if (isLead || d.acl.admin) return true;
-  const explicit = deliveryExtras(d.state).budgetAccess.get(projectId)?.get(d.caller.userId);
+  const explicit = d.state.budgetGrants.get(projectId)?.get(d.caller.userId);
   if (explicit === undefined) return false;
-  return !manage || explicit;
+  return !manage || explicit === 'manage';
 }
 
 export function requireBudgetAccess(
