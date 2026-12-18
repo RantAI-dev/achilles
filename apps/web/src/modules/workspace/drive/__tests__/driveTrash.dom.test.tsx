@@ -188,7 +188,7 @@ describe('the Trash view', () => {
     await openTrash();
     expect(screen.queryAllByRole('button', { name: /^New$/ })).toHaveLength(0);
     expect(screen.queryAllByText('Read-only', { exact: true })).toHaveLength(0);
-    expect(screen.queryByRole('group', { name: 'Layout view' })).toBeNull();
+    expect(screen.queryAllByRole('group', { name: 'Layout view' })).toHaveLength(0);
     expect(screen.queryAllByLabelText('Sort by')).toHaveLength(0);
     expect(document.querySelectorAll('input[type="file"]')).toHaveLength(0);
   });
@@ -501,7 +501,7 @@ describe('the Trash view', () => {
     // The rewrite refuses after the demo door ran, so its row is gone behind the dialog; what
     // the refusal proves here is the message and that Cancel closes without deleting.
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Delete forever?' })).toBeNull());
+    await waitFor(() => expect(screen.queryAllByRole('dialog', { name: 'Delete forever?' })).toHaveLength(0));
   });
 
   it('Empty Trash repeats while hasMore, then toasts the totals', async () => {
