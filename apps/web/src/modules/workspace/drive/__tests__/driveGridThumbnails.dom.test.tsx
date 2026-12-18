@@ -1,0 +1,248 @@
+// The Drive grid's file thumbnails and file facts: a thumbnail URL is minted only for a card
+// near the viewport that has one, a failed image re-mints exactly once, a refused mint falls
+// back without re-reading the asset, and type and size come from the file summary.
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { useQuery } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { envelope, tick, type Route } from '../../../../auth/__tests__/fakeServer';
+import { useFeatureTransport, useSessionEpoch } from '../../../../api/RuntimeProvider';
+import { getAsset } from '../../../../api/clients/workspace';
+import type { AssetResponse } from '../../../../api/clients/workspace';
+import { useWorkspaceQueryClient, workspaceKeys } from '../../../../api/queries/workspaceKeys';
+import { TooltipProvider } from '../../../../components/ui/tooltip';
+import { DriveFileGrid } from '../DriveFileGrid';
+import type { DriveAssetActions } from '../driveTypes';
+import { scriptedMount } from './scriptedMount';
+
+/** What the browser tells the page about what is near the viewport, one box at a time. */
+class FakeObserver {
+  static byElement = new Map<Element, (entries: { isIntersecting: boolean }[]) => void>();
+  constructor(private callback: (entries: { isIntersecting: boolean }[]) => void) {}
+  observe(el: Element) {
+    FakeObserver.byElement.set(el, this.callback);
+  }
+  disconnect() {}
+  unobserve() {}
+}
+
+/** Brings one card's stage near the viewport, as scrolling it into view would. */
+function showNear(assetId: string) {
+  const el = document.querySelector(`[data-drive-thumbnail="${assetId}"]`);
+  const callback = el ? FakeObserver.byElement.get(el) : undefined;
+  act(() => callback?.([{ isIntersecting: true }]));
+}
+
+beforeEach(() => {
+  FakeObserver.byElement = new Map();
+  globalThis.IntersectionObserver = FakeObserver as never;
+});
+
+afterEach(() => {
+  cleanup();
+  delete (globalThis as { IntersectionObserver?: unknown }).IntersectionObserver;
+});
+
+const access = { role: 'owner', canRename: true, canMove: true, canShare: true, canDuplicate: true } as const;
+
+function fileAsset(
+  id: string,
+  title: string,
+  summary: { contentType: string; sizeBytes: number; hasThumbnail: boolean },
+): AssetResponse {
+  return {
+    id,
+    kind: 'file',
+    title,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    isStarred: false,
+    owner: { id: 'user-1', displayName: 'Alex Owner' },
+    space: null,
+    access: { ...access },
+    fileSummary: summary,
+    currentVersion: null,
+  };
+}
+
+function docAsset(id: string, title: string): AssetResponse {
+  return {
+    id,
+    kind: 'doc',
+    title,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    isStarred: false,
+    owner: { id: 'user-1', displayName: 'Alex Owner' },
+    space: null,
+    access: { ...access },
+    fileSummary: null,
+    currentVersion: null,
+  };
+}
+
+const actions: DriveAssetActions = {
+  open: () => {},
+  toggleStar: () => {},
+  share: () => {},
+  linkToProject: () => {},
+  moveToSpace: () => {},
+  rename: () => {},
+  duplicate: () => {},
+  download: () => {},
+  trash: () => {},
+};
+
+function mountGrid(assets: AssetResponse[], routes: Record<string, Route>, extra?: ReactNode) {
+  return scriptedMount(
+    <TooltipProvider>
+      {extra}
+      <DriveFileGrid
+        assets={assets}
+        baseRecords={[]}
+        actions={actions}
+        showProjects={false}
+        projectMap={new Map()}
+        projectIdsFor={() => []}
+        usersById={new Map()}
+        currentUserId="user-1"
+      />
+    </TooltipProvider>,
+    routes,
+  );
+}
+
+/** The thumbnail mints the scripted server has answered, for one asset. */
+const thumbnailMints = (calls: { key: string }[], assetId: string) =>
+  calls.filter((c) => c.key.includes(`/assets/${assetId}/download`) && c.key.includes('variant=thumbnail'));
+
+/** A thumbnail download answer with a fresh URL on every mint. */
+function thumbnailRoute(assetId: string, counter: { n: number }): Route {
+  return () => {
+    counter.n += 1;
+    return Response.json({
+      url: `https://files.test/${assetId}-${counter.n}.png`,
+      expiresAt: '2026-01-01T00:05:00.000Z',
+      filename: `${assetId}.png`,
+      contentType: 'image/png',
+      sizeBytes: 1536,
+    });
+  };
+}
+
+const downloadKey = (assetId: string) =>
+  `GET /v1/workspace/assets/${assetId}/download?variant=thumbnail&disposition=inline`;
+
+describe('Drive grid thumbnails', () => {
+  it('mints a thumbnail only for a card near the viewport that has one', async () => {
+    const near = fileAsset('asset-near', 'near.png', { contentType: 'image/png', sizeBytes: 1536, hasThumbnail: true });
+    const far = fileAsset('asset-far', 'far.png', { contentType: 'image/png', sizeBytes: 1536, hasThumbnail: true });
+    const bare = fileAsset('asset-bare', 'bare.png', { contentType: 'image/png', sizeBytes: 1536, hasThumbnail: false });
+    const { calls } = mountGrid([near, far, bare], {
+      [downloadKey('asset-near')]: thumbnailRoute('asset-near', { n: 0 }),
+      [downloadKey('asset-far')]: thumbnailRoute('asset-far', { n: 0 }),
+      [downloadKey('asset-bare')]: thumbnailRoute('asset-bare', { n: 0 }),
+    });
+    await screen.findByText('near.png');
+    await tick(30);
+
+    // Nothing has scrolled near yet: no card mints, whatever it holds.
+    expect(thumbnailMints(calls, 'asset-near')).toHaveLength(0);
+    expect(thumbnailMints(calls, 'asset-far')).toHaveLength(0);
+
+    showNear('asset-near');
+    const stage = document.querySelector('[data-drive-thumbnail="asset-near"]');
+    await waitFor(() => expect(stage?.querySelectorAll('img')).toHaveLength(1));
+    expect(thumbnailMints(calls, 'asset-near')).toHaveLength(1);
+    expect(thumbnailMints(calls, 'asset-far')).toHaveLength(0);
+    // A file with no thumbnail never mints and never grows a thumbnail stage.
+    expect(thumbnailMints(calls, 'asset-bare')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-drive-thumbnail="asset-bare"]')).toHaveLength(0);
+  });
+
+  it('re-mints exactly once when the image fails to load, then shows the type icon', async () => {
+    const counter = { n: 0 };
+    const asset = fileAsset('asset-flaky', 'flaky.png', {
+      contentType: 'image/png',
+      sizeBytes: 1536,
+      hasThumbnail: true,
+    });
+    const { calls } = mountGrid([asset], { [downloadKey('asset-flaky')]: thumbnailRoute('asset-flaky', counter) });
+    await screen.findByText('flaky.png');
+    showNear('asset-flaky');
+    const stage = document.querySelector('[data-drive-thumbnail="asset-flaky"]');
+    await waitFor(() => expect(stage?.querySelectorAll('img')).toHaveLength(1));
+
+    // The first signed URL is expired: the image errors and the card re-mints once.
+    fireEvent.error(stage!.querySelector('img')!);
+    await waitFor(() => expect(thumbnailMints(calls, 'asset-flaky')).toHaveLength(2));
+    await waitFor(() => expect(stage?.querySelector('img')?.getAttribute('src')).toContain('asset-flaky-2'));
+
+    // The second image fails too: the type icon stands in, and nothing mints again.
+    fireEvent.error(stage!.querySelector('img')!);
+    await waitFor(() => expect(stage?.querySelectorAll('img')).toHaveLength(0));
+    expect(stage?.querySelectorAll('svg')).toHaveLength(1);
+    await tick(30);
+    expect(thumbnailMints(calls, 'asset-flaky')).toHaveLength(2);
+  });
+});
+
+/** Reads one asset detail, so a refused thumbnail mint that invalidated the read would show. */
+function AssetReadProbe({ assetId }: { assetId: string }) {
+  const transport = useFeatureTransport('workspace');
+  const epoch = useSessionEpoch();
+  const queryClient = useWorkspaceQueryClient();
+  useQuery(
+    {
+      queryKey: workspaceKeys.asset(epoch, assetId),
+      queryFn: ({ signal }) => getAsset(transport, assetId, signal),
+    },
+    queryClient,
+  );
+  return null;
+}
+
+describe('Drive grid thumbnail refusals and file facts', () => {
+  it('falls back to the type icon on a refused mint without re-reading the asset', async () => {
+    const asset = fileAsset('asset-refused', 'refused.png', {
+      contentType: 'image/png',
+      sizeBytes: 1536,
+      hasThumbnail: true,
+    });
+    const detailKey = 'GET /v1/workspace/assets/asset-refused';
+    const { calls } = mountGrid(
+      [asset],
+      {
+        [downloadKey('asset-refused')]: () => envelope(403, 'permission_denied'),
+        [detailKey]: () => Response.json(asset),
+      },
+      <AssetReadProbe assetId="asset-refused" />,
+    );
+    await screen.findByText('refused.png');
+    await waitFor(() => expect(calls.filter((c) => c.key === detailKey)).toHaveLength(1));
+
+    showNear('asset-refused');
+    const stage = document.querySelector('[data-drive-thumbnail="asset-refused"]');
+    await waitFor(() => expect(thumbnailMints(calls, 'asset-refused')).toHaveLength(1));
+    await waitFor(() => expect(stage?.querySelectorAll('svg')).toHaveLength(1));
+    expect(stage?.querySelectorAll('img')).toHaveLength(0);
+    await tick(30);
+    // The refusal stayed on this card: the asset itself was not read again.
+    expect(calls.filter((c) => c.key === detailKey)).toHaveLength(1);
+  });
+
+  it('shows the file type and size from the file summary, and nothing extra on a doc', async () => {
+    const file = fileAsset('asset-facts', 'facts.png', {
+      contentType: 'image/png',
+      sizeBytes: 1536,
+      hasThumbnail: false,
+    });
+    const doc = docAsset('asset-doc', 'Plain doc');
+    mountGrid([file, doc], {});
+    expect(await screen.findByText('PNG · 1.5 KB')).toBeTruthy();
+    expect(screen.queryAllByText('PNG · 1.5 KB')).toHaveLength(1);
+    const docCard = screen.getByText('Plain doc').closest('div.group.rounded-lg');
+    expect(docCard?.textContent).not.toContain('KB');
+    expect(docCard?.textContent).not.toContain('PNG');
+  });
+});
