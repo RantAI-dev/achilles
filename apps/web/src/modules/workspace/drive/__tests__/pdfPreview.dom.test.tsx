@@ -85,7 +85,9 @@ function mockRenderTask(pageNumber: number): MockRenderTask {
     cancelCalls: 0,
     cancel: () => {
       task.cancelCalls += 1;
-      if (!settled) {
+      // A manual task settles only when the test resolves it, even after cancel: a real
+      // task can finish resolving in the same instant it is cancelled.
+      if (!settled && !state.manualPages.has(pageNumber)) {
         settled = true;
         rejectTask(new Error('RenderingCancelledException'));
       }
