@@ -21,6 +21,7 @@ use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, O
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::config::WebConfig;
+use achilles_crdt::{CompactKind, CompactOutcome};
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_realtime::BoxFuture;
 use achilles_realtime::bus::BroadcastBus;
@@ -44,6 +45,7 @@ use sqlx::PgPool;
 use tokio::sync::Notify;
 use tower::ServiceExt;
 use uuid::Uuid;
+use yrs::{Doc, Transact, Xml, XmlElementPrelim, XmlFragment};
 
 const WEB_ORIGIN: &str = "http://web.allowed.test";
 const PASSWORD: &str = "correcthorsebatterystaple";
@@ -453,6 +455,189 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
         "with a slot free the payload-less snapshot fails the load: {body}"
     );
     assert_eq!(body["error"]["code"], "internal");
+
+    boot.drain_after_gateway().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let auth_svc = Arc::new(AuthService::new(
+        pool.clone(),
+        Arc::new(LogOnly),
+        AuthSettings {
+            web_origin: WEB_ORIGIN.to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        },
+    ));
+
+    let org_id = Uuid::now_v7();
+    let owner_id = Uuid::now_v7();
+    let mut tx = pool.begin().await.unwrap();
+    let owner_invite = create_org_with_owner(
+        &mut tx,
+        &auth_svc,
+        OrgCreation::Bootstrap,
+        org_id,
+        "Acme",
+        owner_id,
+        "owner@acme.test",
+        "Owner",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let owner_token = owner_invite.link.rsplit_once("/invite/").unwrap().1;
+    let _owner_session = auth_svc
+        .accept_invite(owner_token, PASSWORD, None, &client())
+        .await
+        .unwrap();
+
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    let workspace = WorkspaceService::new(pool.clone(), perm, WorkspaceHooks::default());
+    let owner_caller = WorkspaceCaller {
+        user_id: owner_id,
+        org_id,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
+    let view = workspace
+        .create_asset(
+            &owner_caller,
+            CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Plan".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let tickets = Arc::new(TicketStore::new(
+        Arc::new(SystemClock),
+        TicketSettings::default(),
+    ));
+    let gateway = Gateway::new(
+        GatewaySettings::default(),
+        tickets.clone(),
+        Arc::new(InactiveSessions),
+        Arc::new(EmptyVisibility),
+        Arc::new(BroadcastBus::new(16)),
+    );
+    let auth = AuthState::new(
+        auth_svc.clone(),
+        WebConfig {
+            cors_allowed_origins: Vec::new(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            trusted_proxies: Vec::new(),
+        },
+        false,
+        Duration::from_secs(3600),
+    );
+    let boot = boot::build(
+        pool.clone(),
+        workspace.clone(),
+        Arc::new(Notify::new()),
+        tickets,
+        gateway,
+        auth,
+        vec![WEB_ORIGIN.to_owned()],
+        1_048_576,
+        Duration::from_secs(10),
+    )
+    .unwrap();
+    let store = boot.compaction_store();
+
+    // A ready blob with a 100-byte upload reservation, as an embedded image upload leaves.
+    let blob_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, status, \
+         storage_key, expires_at, uploaded_at) \
+         VALUES ($1, $2, $3, $4, 'image/png', 'picture.png', 'ready', $5, \
+         now() + interval '1 hour', now())",
+    )
+    .bind(blob_id)
+    .bind(org_id)
+    .bind(vec![0_u8; 32])
+    .bind(100_i64)
+    .bind(format!("blobs/{org_id}/{blob_id}"))
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_org_storage (org_id, reserved_bytes) VALUES ($1, $2) \
+         ON CONFLICT (org_id) DO UPDATE \
+         SET reserved_bytes = workspace_org_storage.reserved_bytes + EXCLUDED.reserved_bytes",
+    )
+    .bind(org_id)
+    .bind(100_i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_upload_reservations (org_id, blob_id, size_bytes, expires_at) \
+         VALUES ($1, $2, $3, now() + interval '1 hour')",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .bind(100_i64)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // One update referencing the blob: an image element in the document root.
+    let doc = Doc::new();
+    let fragment = doc.get_or_insert_xml_fragment("default");
+    let update = {
+        let mut txn = doc.transact_mut();
+        let image = fragment.push_back(&mut txn, XmlElementPrelim::empty("image"));
+        image.insert_attribute(&mut txn, "src", format!("/v1/blobs/{blob_id}"));
+        txn.encode_update_v1()
+    };
+
+    store
+        .append_updates(org_id, view.id, 1, &[&update])
+        .await
+        .unwrap();
+    let outcome = store.compact(view.id, CompactKind::Working).await.unwrap();
+    assert!(
+        matches!(outcome, CompactOutcome::Compacted { .. }),
+        "the compaction wrote a snapshot: {outcome:?}"
+    );
+
+    let pins: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(pins, 1, "the compaction pinned the blob");
+    let reservations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_upload_reservations \
+         WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reservations, 0, "the pinned blob's reservation is released");
+    let reserved_bytes: Option<i64> =
+        sqlx::query_scalar("SELECT reserved_bytes FROM workspace_org_storage WHERE org_id = $1")
+            .bind(org_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        reserved_bytes,
+        Some(0),
+        "no reserved bytes stay on the org ledger"
+    );
 
     boot.drain_after_gateway().await;
     db.finish().await;
