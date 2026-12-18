@@ -2320,6 +2320,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads the caller's org storage figures. Guests are refused. */
+        get: operations["get_workspace_storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/uploads": {
         parameters: {
             query?: never;
@@ -2509,6 +2526,7 @@ export interface components {
             access: components["schemas"]["AssetAccessResponse"];
             createdAt: string;
             currentVersion?: null | components["schemas"]["CurrentVersionResponse"];
+            fileSummary?: null | components["schemas"]["FileSummaryResponse"];
             id: string;
             isStarred: boolean;
             kind: string;
@@ -3132,6 +3150,16 @@ export interface components {
             /** Format: int64 */
             sizeBytes: number;
             url: string;
+        };
+        /**
+         * @description The file facts on an asset row (list rows and single reads): size, content type and
+         *     whether a thumbnail exists. `null` for every non-file asset.
+         */
+        FileSummaryResponse: {
+            contentType: string;
+            hasThumbnail: boolean;
+            /** Format: int64 */
+            sizeBytes: number;
         };
         FreeBusyRequestBody: {
             fromAt: string;
@@ -4079,6 +4107,17 @@ export interface components {
         WorkspaceSettingsResponse: {
             canCreateSpace: boolean;
             spaceCreationPolicy: string;
+        };
+        /** @description The caller's org storage figures: used, active and trash bytes beside the limit. */
+        WorkspaceStorageResponse: {
+            /** Format: int64 */
+            activeBytes: number;
+            /** Format: int64 */
+            limitBytes: number;
+            /** Format: int64 */
+            trashBytes: number;
+            /** Format: int64 */
+            usedBytes: number;
         };
         /**
          * @description Request body for `POST /v1/workspace/uploads`: the `POST /v1/blobs` fields plus a Space
@@ -15325,6 +15364,46 @@ export interface operations {
             };
             /** @description The last manager cannot leave */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_workspace_storage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Org storage figures */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceStorageResponse"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests do not read org storage figures */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
