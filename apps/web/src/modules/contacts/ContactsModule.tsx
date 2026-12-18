@@ -13,6 +13,7 @@ import { Button } from '../../components/ui/button';
 import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { canViewAgent } from '../../lib/permissions';
 import { AddExternalContact } from './AddExternalContact';
 import { ContactProfilePanel } from './ContactProfilePanel';
@@ -24,6 +25,9 @@ import { ExternalContactsTab, filterExternalContacts } from './ExternalContactsT
 import { OrgChartView } from './OrgChartView';
 import { ListEmpty, PeopleList } from './PeopleList';
 import { TeamMenu } from './TeamMenu';
+
+/** Tailwind's `max-lg`: the width below which the profile panel overlays the list instead of sitting beside it. */
+const PROFILE_OVERLAY_QUERY = '(width < 64rem)';
 
 /**
  * Contacts: one list for every way to narrow the directory (everyone, a department, a team, a group,
@@ -120,6 +124,9 @@ export const ContactsModule: React.FC = () => {
   const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
   const showChart = tab === 'org' && chartOpen && showDepartments;
+  // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
+  const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
+  const listCovered = overlaysList && !!profile && peopleTab && !showChart;
 
   let body: React.ReactNode;
   if (tab === 'external') {
@@ -161,7 +168,7 @@ export const ContactsModule: React.FC = () => {
 
   return (
     <div className="relative flex h-full overflow-hidden bg-background">
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div inert={listCovered} className="flex min-w-0 flex-1 flex-col">
         <PageHeader title={title} count={count} className="border-b border-border">
           {!showChart && (
             <ExpandingSearch
