@@ -253,6 +253,106 @@ fn signed_integer_bounds_pass_at_the_limit_and_refuse_past_it() {
 }
 
 #[test]
+fn unsigned_varint_overflow_arms_are_refused() {
+    // Shift 63, chunk 2: the chunk's high bit would fall off the top of the u64, so
+    // accepting it would read 5. As the client count it must be refused outright.
+    let mut at_shift_63 = vec![0x85];
+    at_shift_63.extend_from_slice(&[0x80; 8]);
+    at_shift_63.push(0x02);
+    assert_eq!(
+        WireUpdate::decode(&at_shift_63),
+        Err(WireError::LengthOverflow)
+    );
+    // A nonzero chunk at shift 70, past the 64-bit shift altogether.
+    let mut past_shift_64 = vec![0x85];
+    past_shift_64.extend_from_slice(&[0x80; 9]);
+    past_shift_64.push(0x01);
+    assert_eq!(
+        WireUpdate::decode(&past_shift_64),
+        Err(WireError::LengthOverflow)
+    );
+}
+
+#[test]
+fn signed_varint_overflow_arms_are_refused() {
+    // A chunk of 4 at shift 69, past the 64-bit shift: refused, not read by wrapping
+    // the shift onto low bits.
+    let mut past_shift_64 = vec![125, 0x81];
+    past_shift_64.extend_from_slice(&[0x80; 8]);
+    past_shift_64.push(0x04);
+    // A chunk of 4 at shift 62: only 2 bits remain, so the rest would be lost and
+    // the value would read as -61 instead of being refused.
+    let mut lost_bit = vec![125];
+    lost_bit.extend_from_slice(&[0x80; 8]);
+    lost_bit.push(0x04);
+    for bytes in [past_shift_64, lost_bit] {
+        let update = UpdateSpec::one_client(
+            42,
+            0,
+            vec![RawBlock::item(BlockSpec::root(
+                ContentSpec::AnyRaw { count: 1, bytes },
+                "default",
+            ))],
+        );
+        assert_eq!(
+            WireUpdate::decode(&update.encode()),
+            Err(WireError::LengthOverflow)
+        );
+    }
+}
+
+#[test]
+fn values_past_u32_are_refused_not_truncated() {
+    let two_pow_32 = 1_u64 << 32;
+    // A start clock of 2^32 cannot ride in a u32 clock field.
+    let mut clock = Vec::new();
+    encoder::write_var_u64(&mut clock, 1);
+    encoder::write_var_u64(&mut clock, 0);
+    encoder::write_var_u64(&mut clock, 42);
+    encoder::write_var_u64(&mut clock, two_pow_32);
+    encoder::write_var_u64(&mut clock, 0);
+    assert_eq!(WireUpdate::decode(&clock), Err(WireError::LengthOverflow));
+    // A GC block length of 2^32, truncated, would read as an empty block.
+    let mut len = Vec::new();
+    encoder::write_var_u64(&mut len, 1);
+    encoder::write_var_u64(&mut len, 1);
+    encoder::write_var_u64(&mut len, 42);
+    encoder::write_var_u64(&mut len, 0);
+    len.push(0);
+    encoder::write_var_u64(&mut len, two_pow_32);
+    encoder::write_var_u64(&mut len, 0);
+    assert_eq!(WireUpdate::decode(&len), Err(WireError::LengthOverflow));
+    // A string length of 2^32, truncated, would read as an empty string.
+    let mut text = Vec::new();
+    encoder::write_var_u64(&mut text, 1);
+    encoder::write_var_u64(&mut text, 1);
+    encoder::write_var_u64(&mut text, 42);
+    encoder::write_var_u64(&mut text, 0);
+    text.push(0x04);
+    encoder::write_var_u64(&mut text, 1);
+    encoder::write_string(&mut text, "default");
+    encoder::write_var_u64(&mut text, two_pow_32);
+    encoder::write_var_u64(&mut text, 0);
+    assert_eq!(WireUpdate::decode(&text), Err(WireError::LengthOverflow));
+    // An Any count of 2^32 must not truncate to a zero-length, accepted block.
+    let update = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::AnyRaw {
+                count: two_pow_32,
+                bytes: vec![126],
+            },
+            "default",
+        ))],
+    );
+    assert_eq!(
+        WireUpdate::decode(&update.encode()),
+        Err(WireError::LengthOverflow)
+    );
+}
+
+#[test]
 fn a_start_clock_past_i32_max_with_no_blocks_is_refused() {
     let update = UpdateSpec {
         clients: vec![ClientSpec {
