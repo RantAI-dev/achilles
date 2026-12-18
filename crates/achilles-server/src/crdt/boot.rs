@@ -89,9 +89,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// How long a room shutdown may wait for checkpoints when the whole shutdown has
-/// `shutdown_timeout`: the timeout minus 2 s for the steps after it (the gateway drain
-/// before, the worker stop after), and never less than half of it, so a short timeout
-/// still leaves room for a checkpoint to land.
+/// `shutdown_timeout`: the timeout minus 2 s, and never less than half of it, so a
+/// short timeout still leaves room for a checkpoint to land. The 2 s margin is the
+/// gateway's share: `shutdown_budget` gives it the whole margin, so the compaction
+/// worker stop after the rooms has no share of its own and runs on what is left. The
+/// outer shutdown bound may cut that stop short, which loses nothing: acknowledged
+/// updates are already committed, and an interrupted compaction transaction rolls back.
 fn checkpoint_wait(shutdown_timeout: Duration) -> Duration {
     let minus_two = shutdown_timeout
         .checked_sub(Duration::from_secs(2))
@@ -130,7 +133,8 @@ fn check_handler_limits(
 
 /// Builds the store and the room manager, but does not spawn the compaction worker:
 /// the caller starts it with `spawn_worker` once its listener has bound. `notify` is
-/// the shared outbox wake every other writer uses.
+/// the shared outbox wake every other writer uses. `hooks` must be the registry the
+/// `WorkspaceService` was built with, so compaction releases through the same releaser.
 #[allow(
     clippy::too_many_arguments,
     reason = "boot gathers one dependency per existing service"
