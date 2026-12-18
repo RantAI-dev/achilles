@@ -674,6 +674,7 @@ async fn empty_trash_route_counts_only_callers_trash_and_audits() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["purgedCount"], 2, "{body}");
     assert_eq!(body["skippedHeldCount"], 0, "{body}");
+    assert_eq!(body["skippedRefusedCount"], 0, "{body}");
     assert_eq!(body["hasMore"], false, "{body}");
 
     let (status, body) = request(
@@ -967,5 +968,84 @@ async fn empty_trash_route_continues_past_a_failing_asset() {
     .await
     .unwrap();
     assert_eq!(emptied, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn empty_trash_route_refuses_a_garbage_cursor() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let auth = auth_service_for(&pool);
+    let (_org_id, _owner, owner_cookie) = owner_session(&pool, &auth).await;
+    let app = build_router_for_test(pool.clone(), Arc::clone(&auth), plain_hooks());
+
+    let (status, body) = request(
+        &app,
+        &owner_cookie,
+        "POST",
+        "/v1/workspace/trash/empty?cursor=garbage",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_request", "{body}");
+    db.finish().await;
+}
+
+/// The route purges at most 500 assets per call: 501 trashed assets make the first call stop
+/// at its attempt limit with a `nextCursor`, and the second call, resumed from it, reaches
+/// the end (`nextCursor` null, nothing left in Trash).
+#[tokio::test]
+async fn empty_trash_route_pages_past_its_attempt_limit() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let auth = auth_service_for(&pool);
+    let (org_id, owner, owner_cookie) = owner_session(&pool, &auth).await;
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "INSERT INTO workspace_assets \
+         (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         SELECT gen_random_uuid(), '{org_id}', 'doc', 'Paged', '{owner}', \
+                now() - (g * interval '1 minute'), \
+                now() - (g * interval '1 minute') + interval '30 days' \
+         FROM generate_series(1, 501) AS g"
+    )))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = build_router_for_test(pool.clone(), Arc::clone(&auth), plain_hooks());
+
+    let (status, first) = request(
+        &app,
+        &owner_cookie,
+        "POST",
+        "/v1/workspace/trash/empty",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["purgedCount"], 500, "{first}");
+    assert_eq!(first["skippedRefusedCount"], 0, "{first}");
+    assert_eq!(first["hasMore"], true, "{first}");
+    let cursor = first["nextCursor"]
+        .as_str()
+        .expect("a bounded first call returns nextCursor");
+
+    let uri = format!("/v1/workspace/trash/empty?cursor={cursor}");
+    let (status, second) = request(&app, &owner_cookie, "POST", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(second["purgedCount"], 1, "{second}");
+    assert_eq!(second["skippedRefusedCount"], 0, "{second}");
+    assert_eq!(second["hasMore"], false, "{second}");
+    assert!(second["nextCursor"].is_null(), "{second}");
+
+    let left: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_assets \
+         WHERE org_id = $1 AND trashed_at IS NOT NULL",
+    )
+    .bind(org_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0, "the resumed call emptied the Trash");
     db.finish().await;
 }
