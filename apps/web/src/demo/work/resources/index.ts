@@ -13,6 +13,7 @@ import {
   handleUnlinkItemResourceLink,
 } from './links';
 import {
+  calendarPreference,
   handleBaseWorkItemsSource,
   handleForbiddenBaseWrite,
   handleWorkCalendarMarkers,
@@ -63,5 +64,11 @@ export const RESOURCE_ROUTES: WorkRoutes = [
       DELETE: handleForbiddenBaseWrite,
     },
   ],
+  ['/v1/me/work-calendars/:kind/:id', true, {
+    GET: ctx => calendarPreference(ctx),
+    PUT: ctx => calendarPreference(ctx, true),
+    DELETE: ctx => calendarPreference(ctx, false),
+  }],
+  ['/v1/me/work-calendar-markers', true, { GET: ctx => handleWorkCalendarMarkers(ctx, true) }],
   ['/v1/work-calendar-markers', true, { GET: handleWorkCalendarMarkers }],
 ];

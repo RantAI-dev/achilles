@@ -1,3 +1,4 @@
+import { CalendarSource } from './CalendarSource';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useAccess } from '../../../api/AccessProvider';
@@ -70,7 +71,7 @@ export function ServerWork() {
     return () => window.removeEventListener('popstate', restore);
   }, [scope]);
 
-  const items = <ServerItems itemId={itemId ?? undefined}
+  const items = <ServerItems renderResources={item => <CalendarSource kind="item" id={item.id} />} itemId={itemId ?? undefined}
     projectId={view.kind === 'project' ? view.id : projectId}
     productId={view.kind === 'product' ? view.id : view.kind === 'project' ? undefined : productId}
     teamId={teamPage?.kind === 'team' ? teamPage.teamId : undefined}

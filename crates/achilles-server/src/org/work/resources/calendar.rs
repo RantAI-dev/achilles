@@ -2,6 +2,7 @@
 use super::parse_filtered_query;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
+use achilles_tasks::resources::subscriptions::calendar_source;
 use achilles_tasks::{
     Result, invalid,
     items::types::FocusFilter,
@@ -10,17 +11,33 @@ use achilles_tasks::{
         CalendarMarker, CalendarMarkerPage, CalendarMarkersQuery, calendar_markers,
     },
 };
-use axum::{Json, Router, extract::State, http::Uri, routing::get};
+use axum::{
+    Json, Router, extract::Path, extract::State, http::StatusCode, http::Uri, routing::get,
+};
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list_calendar_markers),
-    components(schemas(CalendarMarker, CalendarMarkerPage))
+    paths(
+        list_calendar_markers,
+        personal_markers,
+        get_calendar_source,
+        follow_calendar_source,
+        unfollow_calendar_source
+    ),
+    components(schemas(CalendarMarker, CalendarMarkerPage, CalendarPreference))
 )]
 pub(super) struct CalendarDoc;
 
 pub(super) fn router() -> Router<OrgState> {
-    Router::new().route("/v1/work-calendar-markers", get(list_calendar_markers))
+    Router::new()
+        .route("/v1/work-calendar-markers", get(list_calendar_markers))
+        .route("/v1/me/work-calendar-markers", get(personal_markers))
+        .route(
+            "/v1/me/work-calendars/{kind}/{id}",
+            get(get_calendar_source)
+                .put(follow_calendar_source)
+                .delete(unfollow_calendar_source),
+        )
 }
 
 /// Lists deadline and publication markers for authorized items in an inclusive date range.
@@ -45,6 +62,26 @@ pub(super) async fn list_calendar_markers(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     uri: Uri,
+) -> Result<Json<CalendarMarkerPage>> {
+    markers(s, c, uri, false).await
+}
+
+#[utoipa::path(get, path="/v1/me/work-calendar-markers",
+    params(("fromOn"=String, Query),("toOn"=String, Query),("cursor"=Option<String>,Query),("limit"=Option<u32>,Query)),
+    responses((status=200, body=CalendarMarkerPage)))]
+async fn personal_markers(
+    State(s): State<OrgState>,
+    caller: OrgCaller,
+    uri: Uri,
+) -> Result<Json<CalendarMarkerPage>> {
+    markers(s, caller.0, uri, true).await
+}
+
+async fn markers(
+    s: OrgState,
+    c: achilles_tasks::Caller,
+    uri: Uri,
+    personal: bool,
 ) -> Result<Json<CalendarMarkerPage>> {
     let (filters, page) = parse_filtered_query(&uri, &["fromOn", "toOn", "focusKind", "focusId"])?;
     let mut from_on = None;
@@ -96,6 +133,7 @@ pub(super) async fn list_calendar_markers(
             s.pool(),
             &c,
             CalendarMarkersQuery {
+                personal,
                 from_on,
                 to_on,
                 focus,
@@ -105,4 +143,38 @@ pub(super) async fn list_calendar_markers(
         )
         .await?,
     ))
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct CalendarPreference {
+    enabled: bool,
+}
+
+#[utoipa::path(get,path="/v1/me/work-calendars/{kind}/{id}",params(("kind"=String, Path),("id"=String,Path)),responses((status=200, body=CalendarPreference)))]
+async fn get_calendar_source(
+    State(s): State<OrgState>,
+    OrgCaller(c): OrgCaller,
+    Path((kind, id)): Path<(String, String)>,
+) -> Result<Json<CalendarPreference>> {
+    Ok(Json(CalendarPreference {
+        enabled: calendar_source(s.pool(), &c, &kind, parse_id(&id, "id")?, None).await?,
+    }))
+}
+#[utoipa::path(put,path="/v1/me/work-calendars/{kind}/{id}",params(("kind"=String, Path),("id"=String,Path)),responses((status=204)))]
+async fn follow_calendar_source(
+    State(s): State<OrgState>,
+    OrgCaller(c): OrgCaller,
+    Path((kind, id)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    calendar_source(s.pool(), &c, &kind, parse_id(&id, "id")?, Some(true)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+#[utoipa::path(delete,path="/v1/me/work-calendars/{kind}/{id}",params(("kind"=String, Path),("id"=String,Path)),responses((status=204)))]
+async fn unfollow_calendar_source(
+    State(s): State<OrgState>,
+    OrgCaller(c): OrgCaller,
+    Path((kind, id)): Path<(String, String)>,
+) -> Result<StatusCode> {
+    calendar_source(s.pool(), &c, &kind, parse_id(&id, "id")?, Some(false)).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

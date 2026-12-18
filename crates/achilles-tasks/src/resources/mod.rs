@@ -3,6 +3,7 @@ pub mod captures;
 pub mod context_docs;
 pub mod links;
 pub mod projections;
+pub mod subscriptions;
 pub mod types;
 
 pub use types::ResourceRef;

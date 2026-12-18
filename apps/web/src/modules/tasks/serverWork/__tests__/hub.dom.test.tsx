@@ -6,6 +6,7 @@ import { API_ONLY, scriptedRuntime } from '../../../../auth/__tests__/fakeServer
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import { resetAllStores } from '../../../../store/resetRegistry';
+import { PersonalWorkDates, CalendarSource } from '../CalendarSource';
 import { ServerAgenda, ServerDashboard, ServerDocs } from '../ServerHub';
 
 afterEach(() => resetAllStores());
@@ -18,6 +19,7 @@ it('keeps project documents, dates and Base drilldown scoped and read-only', asy
   const focus = 'focusKind=project&focusId=p';
   const page = (data: unknown[]) => () => Response.json({ data, nextCursor: null });
   const { runtime, calls } = scriptedRuntime({
+    'GET /v1/me/work-calendars/project/p': () => Response.json({ enabled: false }),
     'GET /v1/work-contexts/project/p/documents': page([{ id: 'doc', title: 'Launch brief', canUnlink: true }]),
     [`GET /v1/work-calendar-markers?fromOn=${ym}-01&toOn=${ym}-${end}&${focus}`]:
       page([{ dateOn: ym + '-18', title: 'Publish artwork', markerKind: 'publish', itemId: 'a', hasOpenAccess: true }]),
@@ -42,4 +44,37 @@ it('keeps project documents, dates and Base drilldown scoped and read-only', asy
   fireEvent.click(screen.getByText('Artwork'));
   await waitFor(() => expect(window.location.search).toBe('?item=a'));
   expect(calls.filter(call => !call.key.startsWith('GET '))).toEqual([]);
+});
+
+it('follows Work dates explicitly, removes them, and never creates a Calendar event', async () => {
+  let enabled = false;
+  const path = '/v1/me/work-calendars/item/a';
+  const { runtime, calls } = scriptedRuntime({
+    [`GET ${path}`]: () => Response.json({ enabled }),
+    [`PUT ${path}`]: () => { enabled = true; return new Response(null, { status: 204 }); },
+    [`DELETE ${path}`]: () => { enabled = false; return new Response(null, { status: 204 }); },
+    'GET /v1/me/work-calendar-markers?fromOn=2027-06-15&toOn=2027-06-15': () => Response.json({
+      data: enabled ? [{ dateOn: '2027-06-15', itemId: 'a', markerKind: 'deadline', title: 'Brief', hasOpenAccess: true }] : [],
+      nextCursor: null,
+    }),
+  }, { migrated: ['tasks'] });
+  runtime.setCapabilities(['tasks']);
+  render(<RuntimeProvider runtime={runtime}>
+    <AccessProvider config={API_ONLY} capabilities={['tasks']} migrated={['tasks']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <CalendarSource kind="item" id="a" /><PersonalWorkDates dates={['2027-06-15']} />
+      </AchillesProvider>
+    </AccessProvider>
+  </RuntimeProvider>);
+  const control = screen.getByLabelText('Show in My calendar') as HTMLInputElement;
+  await waitFor(() => expect(control.disabled).toBe(false));
+  expect(control.checked).toBe(false);
+  expect(screen.queryByText(/Due · Brief/)).toBeNull();
+  fireEvent.click(control);
+  expect(await screen.findByText(/Due · Brief/)).toBeTruthy();
+  await waitFor(() => expect(control.checked && !control.disabled).toBe(true));
+  fireEvent.click(control);
+  await waitFor(() => expect(!control.checked && !control.disabled).toBe(true));
+  expect(screen.queryByText(/Due · Brief/)).toBeNull();
+  expect(calls.map(call => call.key).filter(key => !key.startsWith('GET '))).toEqual([`PUT ${path}`, `DELETE ${path}`]);
 });

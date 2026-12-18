@@ -2,6 +2,7 @@ import {
   charLength,
   hasControlChars,
   jsonResponse,
+  noContentResponse,
   parseUuid,
   trimWhitespace,
 } from '../../http';
@@ -394,7 +395,36 @@ function tupleAfter(
   return false;
 }
 
-export function handleWorkCalendarMarkers(ctx: RequestContext): Response {
+const calendars = new WeakMap<WorkScope['state'], Map<string, Map<string, string>>>();
+
+function sources(work: WorkScope) {
+  let byUser = calendars.get(work.state);
+  if (!byUser) calendars.set(work.state, byUser = new Map());
+  let selected = byUser.get(work.caller.userId);
+  if (!selected) byUser.set(work.caller.userId, selected = new Map());
+  return selected;
+}
+
+export function calendarPreference(ctx: RequestContext, change?: boolean): Response {
+  const opened = openWork(ctx);
+  if (!opened.ok) return opened.response;
+  const work = opened.work;
+  const kind = ctx.params.kind;
+  const id = parseUuid(ctx.params.id ?? '');
+  if (!id) return invalidField(ctx.requestId, '/id');
+  if (kind !== 'product' && kind !== 'project' && kind !== 'item') return invalidField(ctx.requestId, '/kind');
+  const selected = sources(work);
+  const key = kind + ':' + id;
+  if (change === false) selected.delete(key);
+  else {
+    if (!work.acl[kind](id)) return missing(ctx.requestId);
+    if (change === undefined) return jsonResponse({ enabled: selected.has(key) }, 200, ctx.requestId);
+    selected.set(key, id);
+  }
+  return noContentResponse(ctx.requestId);
+}
+
+export function handleWorkCalendarMarkers(ctx: RequestContext, personal = false): Response {
   const opened = openWork(ctx);
   if (!opened.ok) return opened.response;
   const work = opened.work;
@@ -417,6 +447,10 @@ export function handleWorkCalendarMarkers(ctx: RequestContext): Response {
   const focusError = requireFocusRead(work, focus);
   if (focusError) return focusError;
 
+  const selected = personal ? sources(work) : null;
+  const products = selected ? [...selected].filter(([key, id]) =>
+    key.startsWith('product:') && work.acl.product(id) && !work.state.products.get(id)?.isArchived,
+  ) : [];
   const markers: MarkerRow[] = [];
   for (const item of liveVisibleItems(work)) {
     if (focus !== null) {
@@ -426,6 +460,8 @@ export function handleWorkCalendarMarkers(ctx: RequestContext): Response {
         continue;
       }
     }
+    if (selected && !selected.has('item:' + item.id) && !selected.has('project:' + item.projectId)
+      && !products.some(([, id]) => itemContributesToProduct(work, item, id))) continue;
     const dueOn = item.dueOn ?? null;
     const publishOn = item.publishOn ?? null;
     if (

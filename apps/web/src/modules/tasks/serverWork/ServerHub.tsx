@@ -1,3 +1,4 @@
+import { CalendarSource } from './CalendarSource';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { ArrowUpRight, ChevronLeft, ChevronRight, Pin, PinOff, Unlink } from 'lucide-react';
@@ -122,7 +123,8 @@ export function ServerAgenda({ kind, id }: HubProps) {
       <Button variant="outline" size="sm" onClick={() => setMonth(new Date())}>Today</Button>
       <Button variant="ghost" size="sm" aria-label="Next month" onClick={() => setMonth(new Date(year, index + 1, 1))}><ChevronRight /></Button>
     </div>
-    <p className="my-3 text-xs text-fg-3">Shared work dates. Your personal calendar stays unchanged.</p>
+    <p className="my-3 text-xs text-fg-3">Shared work dates. Following adds markers without blocking time.</p>
+    <CalendarSource kind={kind} id={id} />
     <QueryMessage query={markers} />
     {markers.isSuccess && !markers.data.length && <p>No work dates this month.</p>}
     {markers.isSuccess && markers.data.map(row => <button key={row.itemId + row.markerKind + row.dateOn}

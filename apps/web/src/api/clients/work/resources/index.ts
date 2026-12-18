@@ -288,6 +288,22 @@ export function createWorkResourcesClient(transport: Transport) {
       });
     },
 
+    getCalendarSource(kind: 'product' | 'project' | 'item', id: string, signal?: AbortSignal) {
+      return transport.request<{ enabled: boolean }>({
+        method: 'GET', path: `/v1/me/work-calendars/${kind}/${encodeURIComponent(id)}`, signal,
+      });
+    },
+    setCalendarSource(kind: 'product' | 'project' | 'item', id: string, enabled: boolean) {
+      return transport.request<void>({
+        method: enabled ? 'PUT' : 'DELETE', path: `/v1/me/work-calendars/${kind}/${encodeURIComponent(id)}`,
+      });
+    },
+    personalMarkers(query: CalendarMarkersQuery, signal?: AbortSignal) {
+      return transport.request<CalendarMarkerPage>({
+        method: 'GET', path: `/v1/me/work-calendar-markers${markersQuery(query)}`, signal,
+      });
+    },
+
     listCalendarMarkers(
       query: CalendarMarkersQuery,
       options?: SignalArg,

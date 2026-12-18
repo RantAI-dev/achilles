@@ -29,6 +29,7 @@ pub struct CalendarMarkerPage {
 
 #[derive(Debug, Clone)]
 pub struct CalendarMarkersQuery {
+    pub personal: bool,
     pub from_on: String,
     pub to_on: String,
     pub focus: Option<FocusFilter>,
@@ -80,6 +81,18 @@ pub async fn calendar_markers(
 
     let item_read = access::item_read();
     let product_match = ITEM_CONTRIBUTES_TO_PRODUCT_SQL.replace("$2", "$7");
+    let subscription = if query.personal {
+        let product_read = access::PRODUCT_READ;
+        let contributes = ITEM_CONTRIBUTES_TO_PRODUCT_SQL.replace("$2", "s.product_id");
+        format!(
+            "AND EXISTS (SELECT 1 FROM work_calendar_sources s
+            WHERE s.org_id=$1 AND s.user_id=$2 AND (s.item_id=w.id OR s.project_id=w.project_id
+            OR EXISTS (SELECT 1 FROM products p WHERE p.org_id=$1 AND p.id=s.product_id
+                AND NOT p.is_archived AND {product_read} AND {contributes})))"
+        )
+    } else {
+        String::new()
+    };
     let sql = format!(
         "SELECT w.id::text AS id, w.key, w.title, w.category,
                 to_char(w.due_on, 'YYYY-MM-DD') AS due_on,
@@ -94,7 +107,7 @@ pub async fn calendar_markers(
              OR (w.publish_on IS NOT NULL AND w.publish_on >= $5::text::date AND w.publish_on <= $6::text::date)
            )
            AND ($7::uuid IS NULL OR {product_match})
-           AND ($8::uuid IS NULL OR w.project_id = $8)
+           AND ($8::uuid IS NULL OR w.project_id = $8) {subscription}
          ORDER BY w.id ASC"
     );
     let rows: Vec<MarkerItemRow> = sqlx::query_as(AssertSqlSafe(sql.as_str()))

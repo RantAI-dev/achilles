@@ -1,3 +1,5 @@
+import { useAccess } from '../../api/AccessProvider';
+import { PersonalWorkDates } from '../tasks/serverWork/CalendarSource';
 import React, { useMemo } from 'react';
 import { CalendarDays, Megaphone, X } from 'lucide-react';
 import { canViewProject } from '../../lib/permissions';
@@ -29,6 +31,12 @@ const MARKER_DOT: Record<CalendarMarkerKind, string> = {
  * starts clean until the owner opts in from Work.
  */
 export const CalendarWorkLayer: React.FC<CalendarWorkLayerProps> = (props) => {
+  const route = useAccess().route('tasks');
+  if (route === 'api') return <PersonalWorkDates dates={props.visibleDates} />;
+  return route === 'demo' ? <DemoWorkLayer {...props} /> : null;
+};
+
+function DemoWorkLayer(props: CalendarWorkLayerProps) {
   const { state, actions } = useConnectedWork();
   if (state.calendarSubscriptions.length === 0) return null;
   return <ActiveCalendarWorkLayer {...props} subscriptions={state.calendarSubscriptions} actions={actions} />;
