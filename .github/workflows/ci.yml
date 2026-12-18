@@ -1,7 +1,8 @@
 name: ci
-# A whitespace run-name keeps the default title, so only description edits are retitled; the reuse
-# verdict recognises this title and excludes such runs when it looks for the newest full run.
-run-name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && 'ci (description edit)' || ' ' }}
+# Description edits get a fixed title; full pull_request runs get a workflow-set "ci: <PR title>", so
+# a PR title can never equal the edit title and forge an edit run; every other run keeps the default
+# (a whitespace run-name). The reuse verdict excludes only the exact edit title.
+run-name: "${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && 'ci (description edit)' || github.event_name == 'pull_request' && format('ci: {0}', github.event.pull_request.title) || ' ' }}"
 
 # The one required gate check, ci-required, is the last job: it passes only when the plan succeeded
 # and every job the plan selected succeeded (scripts/ci-verdict.sh). Each part of scripts/check.sh runs
