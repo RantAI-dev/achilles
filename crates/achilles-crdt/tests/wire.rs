@@ -1726,3 +1726,79 @@ fn hostile_skip_blocks_are_refused() {
         Err(WireError::ClockOverflow)
     );
 }
+
+#[test]
+fn mutated_updates_never_panic_the_decoder() {
+    // The corpus covers a rich valid update (every content kind, a delete set), a
+    // parity-shaped largest-client and any-at-the-limit update, a hand-built Skip,
+    // and the real Yjs Skip fixtures. Each is swept at every truncated prefix and
+    // every single-byte flip (XOR 0xFF, set to 0x00, set to 0x80): decode must
+    // return Ok or Err, and a panic fails this test at the panicking line.
+    let mut rich_blocks = paragraph_blocks();
+    rich_blocks.push(RawBlock::item(BlockSpec::child(
+        (42, 1),
+        ContentSpec::Format {
+            key: "bold".into(),
+            value_json: "{}".into(),
+        },
+    )));
+    rich_blocks.push(RawBlock::item(
+        BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(2)])).with_parent_sub("level"),
+    ));
+    rich_blocks.push(RawBlock::item(BlockSpec::child(
+        (42, 1),
+        ContentSpec::Deleted(2),
+    )));
+    rich_blocks.push(RawBlock::gc(3));
+    let rich = UpdateSpec::one_client(42, 0, rich_blocks)
+        .with_deletes(vec![(42, vec![(9, 1)])])
+        .encode();
+    let largest_client = UpdateSpec::one_client((1_u64 << 53) - 1, 0, paragraph_blocks()).encode();
+    let any_at_limit = UpdateSpec::one_client(
+        42,
+        0,
+        vec![RawBlock::item(BlockSpec::root(
+            ContentSpec::Any(vec![AnySpec::Int((1_i64 << 53) - 1)]),
+            "default",
+        ))],
+    )
+    .encode();
+    let skip_update = UpdateSpec::one_client(
+        42,
+        0,
+        vec![
+            RawBlock::Skip {
+                len: 1_000_000,
+                info_extra: 0,
+            },
+            RawBlock::item(BlockSpec::root(ContentSpec::Text("x".into()), "default")),
+        ],
+    )
+    .encode();
+    let corpus: Vec<Vec<u8>> = vec![
+        rich,
+        largest_client,
+        any_at_limit,
+        skip_update,
+        include_bytes!("fixtures/skip-merge-1-3.bin").to_vec(),
+        include_bytes!("fixtures/skip-merge-1-3-5.bin").to_vec(),
+    ];
+    let started = std::time::Instant::now();
+    for bytes in &corpus {
+        for end in 0..=bytes.len() {
+            let _ = WireUpdate::decode(&bytes[..end]);
+        }
+        for index in 0..bytes.len() {
+            for flipped in [bytes[index] ^ 0xFF, 0x00, 0x80] {
+                let mut mutated = bytes.clone();
+                mutated[index] = flipped;
+                let _ = WireUpdate::decode(&mutated);
+            }
+        }
+    }
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "sweep took {:?}",
+        started.elapsed()
+    );
+}
