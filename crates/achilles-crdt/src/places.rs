@@ -535,27 +535,12 @@ impl<'a> Ctx<'a> {
             }
         }
         for entry in &self.wire.delete_set {
-            let known = self.known_clock(entry.client);
-            let limit = known.max(self.wire.end_clock(entry.client).unwrap_or(0));
-            // The end clock spans any skipped gap, but a gap the index does not hold
-            // carries no clocks this update can delete: reaching into it is refused
-            // even when the range ends within the limit.
-            let unheld_gap = |range: &std::ops::Range<u32>| {
-                self.wire
-                    .clients
-                    .iter()
-                    .find(|client| client.client == entry.client)
-                    .is_some_and(|client| {
-                        client.skipped.iter().any(|gap| {
-                            gap.end > known && range.start < gap.end && gap.start < range.end
-                        })
-                    })
-            };
-            if entry
-                .ranges
-                .iter()
-                .any(|range| range.end > limit || unheld_gap(range))
-            {
+            // A skipped gap past the known clock was refused above, so the end clock reaches
+            // no clock that is neither carried by this update nor held by the index.
+            let limit = self
+                .known_clock(entry.client)
+                .max(self.wire.end_clock(entry.client).unwrap_or(0));
+            if entry.ranges.iter().any(|range| range.end > limit) {
                 return Err(HandlerViolation::Structural);
             }
         }
