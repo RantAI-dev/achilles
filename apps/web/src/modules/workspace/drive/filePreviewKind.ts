@@ -37,7 +37,7 @@ export function normalizedContentType(contentType: string | null | undefined): s
   return (contentType ?? '').split(';')[0]!.trim().toLowerCase();
 }
 
-function filenameExtension(filename: string | null | undefined): string {
+export function filenameExtension(filename: string | null | undefined): string {
   const name = (filename ?? '').trim().toLowerCase();
   const dot = name.lastIndexOf('.');
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : '';
