@@ -15,10 +15,14 @@ import { demoRuntime } from '../../../../api/demoRuntime';
 import { ERROR_CODES } from '../../../../api/error-codes.gen';
 import { ApiError } from '../../../../api/errors';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
+import type { AssetResponse } from '../../../../api/clients/workspace';
 import { DriveStorageBar } from '../DriveStorageBar';
+import { TrashedAssetView } from '../TrashedAssetView';
 import { MAX_EMPTY_TRASH_CALLS, drainEmptyTrash } from '../EmptyTrashDialog';
 import {
+  CHRIS_ID,
   DAVID_ID,
+  ELENA_ID,
   JORDAN_ID,
   PersonaSwitcher,
   TAYLOR_ID,
@@ -39,6 +43,7 @@ setDefaultTimeout(20_000);
 
 const MB = 1024 * 1024;
 const NO_LIMIT = 9_007_199_254_740_991;
+const COMPANY_SPACE_ID = '7a1e0000-0000-4000-8000-000000000001';
 
 afterEach(() => {
   cleanup();
@@ -117,6 +122,25 @@ describe('the Trash view', () => {
     expect(await screen.findByText('Filterable file')).toBeTruthy();
   });
 
+  it('the Trash header has no New menu, Read-only chip, layout toggle, sort control, or upload', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+
+    // The controls really are there in My Drive, so their absence in Trash is the gate.
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    expect(await screen.findByRole('button', { name: /^New$/ })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Layout view' })).toBeTruthy();
+    expect(screen.getByLabelText('Sort by')).toBeTruthy();
+    expect(document.querySelectorAll('input[type="file"]').length).toBeGreaterThan(0);
+
+    await openTrash();
+    expect(screen.queryAllByRole('button', { name: /^New$/ })).toHaveLength(0);
+    expect(screen.queryAllByText('Read-only', { exact: true })).toHaveLength(0);
+    expect(screen.queryByRole('group', { name: 'Layout view' })).toBeNull();
+    expect(screen.queryAllByLabelText('Sort by')).toHaveLength(0);
+    expect(document.querySelectorAll('input[type="file"]')).toHaveLength(0);
+  });
+
   it('lists newest trashed first, with where it was and when it goes forever', async () => {
     await createTrashedDoc('First trashed');
     await tick(10);
@@ -163,6 +187,81 @@ describe('the Trash view', () => {
     await openRowMenu('Menu restore me');
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Restore' }));
     await waitFor(() => expect(screen.queryAllByText('Menu restore me')).toHaveLength(0));
+  });
+
+  it('a refused row Restore toasts the server message', async () => {
+    await createTrashedDoc('Refused restore');
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path.endsWith('/restore')) {
+        throw new ApiError({
+          status: 403,
+          code: 'permission_denied',
+          message: ERROR_CODES.permission_denied.message,
+        });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('Refused restore');
+    await userEvent.click(within(rowFor('Refused restore')).getByRole('button', { name: 'Restore' }));
+    expect(await screen.findByText(ERROR_CODES.permission_denied.message)).toBeTruthy();
+  });
+
+  it('a refused restore in the trashed view shows the server message there', async () => {
+    // Scripted door, so the refusal lands without the demo store restoring behind it.
+    const { runtime } = scriptedRuntime(
+      {
+        'POST /v1/workspace/assets/asset-1/restore': () =>
+          Response.json(
+            {
+              error: {
+                code: 'permission_denied',
+                message: ERROR_CODES.permission_denied.message,
+                requestId: 'req-1',
+              },
+            },
+            { status: 403 }
+          ),
+      },
+      { migrated: ['workspace'] }
+    );
+    runtime.setCapabilities(['workspace']);
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
+            <SessionContext.Provider value={{ me: ME, signOut: async () => {} }}>
+              {children}
+            </SessionContext.Provider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const asset = {
+      id: 'asset-1',
+      kind: 'doc',
+      title: 'Held restore',
+      owner: { id: ME.id, displayName: 'Alex Morgan' },
+      space: null,
+      isStarred: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: '2026-01-02T00:00:00.000Z',
+      purgeAt: '2026-02-01T00:00:00.000Z',
+      access: { role: 'owner', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+      fileSummary: null,
+      currentVersion: null,
+    } as unknown as AssetResponse;
+    render(
+      <TrashedAssetView asset={asset} currentUserId={ME.id} spacesById={new Map()} onBack={() => {}} />,
+      { wrapper }
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(ERROR_CODES.permission_denied.message);
   });
 
   it('opening a trashed row shows its trashed state, not the editor', async () => {
@@ -405,6 +504,83 @@ describe('Move to Trash', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Move to Trash' }));
     expect(await screen.findByText(/The file was open, so it closed\./)).toBeTruthy();
     expect(await screen.findByRole('heading', { level: 1, name: 'My Drive' })).toBeTruthy();
+  });
+
+  it('the open file header hides Move to Trash for a Space editor who is not a manager', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(DAVID_ID));
+    act(() => setSelectedSpace!(ENGINEERING_SPACE_ID));
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    // The header really mounted (David may share a Space editor's file); its Trash gate is off.
+    expect(await screen.findByRole('button', { name: 'Share' })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Move to Trash' })).toHaveLength(0);
+  });
+
+  it('is hidden for a company Space viewer and shown to the org admin', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+
+    // David only views the company Space: Duplicate proves the menu opened, Trash is not offered.
+    act(() => switchToUser!(DAVID_ID));
+    act(() => setSelectedSpace!(COMPANY_SPACE_ID));
+    await screen.findByText('Employee handbook');
+    await openRowMenu('Employee handbook');
+    expect(await screen.findByRole('menuitem', { name: 'Duplicate' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
+    await userEvent.keyboard('{Escape}');
+
+    // Chris is an org admin, whom the server derives as a manager of company Spaces.
+    act(() => switchToUser!(CHRIS_ID));
+    act(() => setSelectedSpace!(COMPANY_SPACE_ID));
+    await screen.findByText('Employee handbook');
+    await openRowMenu('Employee handbook');
+    expect(await screen.findByRole('menuitem', { name: 'Move to Trash' })).toBeTruthy();
+  });
+
+  it('is hidden for a guest viewing a shared doc', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(TAYLOR_ID));
+    await userEvent.click(screen.getByRole('button', { name: 'Shared with Me' }));
+    await screen.findByText('Northstar Enterprise Pilot Scope & SAML Guide');
+    await openRowMenu('Northstar Enterprise Pilot Scope & SAML Guide');
+    expect(await screen.findByRole('menuitem', { name: 'Open' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
+  });
+
+  it('is hidden for a direct editor grant in My Drive', async () => {
+    const id = await createDoc('Granted editor doc');
+    await apiPost(`/v1/workspace/assets/${id}/grants`, { email: 'david@rantai.test', role: 'editor' });
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(DAVID_ID));
+    await userEvent.click(screen.getByRole('button', { name: 'Shared with Me' }));
+    await screen.findByText('Granted editor doc');
+    await openRowMenu('Granted editor doc');
+    // Rename proves the grant really reads editor; Trash still follows owner-or-manager only.
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
+  });
+
+  it('is hidden for a direct editor grant on a Space asset', async () => {
+    const created = await apiPost('/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Granted Space doc',
+      spaceId: ENGINEERING_SPACE_ID,
+    });
+    await apiPost(`/v1/workspace/assets/${created.id as string}/grants`, {
+      email: 'elena@rantai.test',
+      role: 'editor',
+    });
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(ELENA_ID));
+    await userEvent.click(screen.getByRole('button', { name: 'Shared with Me' }));
+    await screen.findByText('Granted Space doc');
+    await openRowMenu('Granted Space doc');
+    expect(await screen.findByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Move to Trash' })).toHaveLength(0);
   });
 });
 
