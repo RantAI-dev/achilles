@@ -280,31 +280,17 @@ function matchesSegment(haystack: string, needle: string): boolean {
   return new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`).test(haystack);
 }
 
-export function canAiRetrieveAsset(
-  user: UserProfile,
-  asset: WorkspaceAsset,
-  spaces: WorkspaceSpace[],
-  teams: Team[],
+/** Whether AI governance folder rules exclude this file (by folder, wiki Space, or Space name). */
+export function isAiExcludedByFolder(
+  asset: Pick<WorkspaceAsset, 'folder' | 'wikiSpace'>,
+  spaceName: string | undefined,
   aiExcludedFolders: AiExcludedFolder[]
-): {
-  allowed: boolean;
-  reason?: 'no_space_access' | 'confidential_excluded' | 'folder_excluded';
-} {
-  if (!canViewAsset(user, asset, spaces, teams)) {
-    return { allowed: false, reason: 'no_space_access' };
-  }
-  if (asset.aiExcluded === true) {
-    return { allowed: false, reason: 'confidential_excluded' };
-  }
-
-  const space = asset.spaceId
-    ? spaces.find((s) => s.id === asset.spaceId)
-    : undefined;
+): boolean {
   const folderLower = asset.folder.trim().toLowerCase();
   const wikiLower = asset.wikiSpace?.trim().toLowerCase() ?? '';
-  const spaceLower = space?.name.trim().toLowerCase() ?? '';
+  const spaceLower = spaceName?.trim().toLowerCase() ?? '';
 
-  const excludedFolderMatch = aiExcludedFolders.some((f) => {
+  return aiExcludedFolders.some((f) => {
     if (!f.excluded) return false;
     const fname = f.name.trim().toLowerCase();
     const fdept = f.department.trim().toLowerCase();
@@ -317,12 +303,6 @@ export function canAiRetrieveAsset(
     }
     return false;
   });
-
-  if (excludedFolderMatch) {
-    return { allowed: false, reason: 'folder_excluded' };
-  }
-
-  return { allowed: true };
 }
 
 export function canTriageProject(
@@ -728,73 +708,19 @@ export function canInviteAgentToChannel(
     : { allowed: false, reason: compat.reason };
 }
 
-export function canAgentRetrieveAssetInContext(
-  agent: AgentDefinition,
-  invokingUser: UserProfile,
-  channelMembers: UserProfile[] | null,
-  asset: WorkspaceAsset,
-  spaces: WorkspaceSpace[],
-  teams: Team[],
-  projects: TaskProject[],
-  aiExcludedFolders: AiExcludedFolder[]
-): { allowed: boolean; reason?: string } {
-  if (!canViewAgent(invokingUser, agent, teams, projects)) {
-    return { allowed: false, reason: 'Agent not accessible to current user' };
-  }
-
-  const invokerAiCheck = canAiRetrieveAsset(
-    invokingUser,
-    asset,
-    spaces,
-    teams,
-    aiExcludedFolders
-  );
-  if (!invokerAiCheck.allowed) {
-    return {
-      allowed: false,
-      reason:
-        invokerAiCheck.reason === 'confidential_excluded'
-          ? 'Excluded: confidential file'
-          : invokerAiCheck.reason === 'folder_excluded'
-            ? 'Excluded by AI Governance folder policy'
-            : 'No access to source file',
-    };
-  }
-
-  const inBoundSpaces = Boolean(
-    asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)
-  );
-  const inBoundProjects = Boolean(
-    asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
-  );
-  const inBoundAssets = agent.knowledgeAssetIds.includes(asset.id);
+/** Whether the file falls inside the agent's bound knowledge scope (or its personal default). */
+export function isInAgentKnowledgeScope(agent: AgentDefinition, asset: WorkspaceAsset): boolean {
+  if (asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)) return true;
+  if (asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))) return true;
+  if (agent.knowledgeAssetIds.includes(asset.id)) return true;
   const hasExplicitBindings =
     agent.knowledgeSpaceIds.length > 0 ||
     agent.knowledgeProjectIds.length > 0 ||
     agent.knowledgeAssetIds.length > 0;
-  const inPersonalDefault =
+  return (
     agent.visibility === 'personal' &&
     !hasExplicitBindings &&
     asset.ownerId === agent.ownerId &&
-    asset.driveSection === 'my-drive';
-
-  if (!inBoundSpaces && !inBoundProjects && !inBoundAssets && !inPersonalDefault) {
-    return { allowed: false, reason: 'Outside agent knowledge scope' };
-  }
-
-  if (channelMembers && channelMembers.length > 0) {
-    for (const member of channelMembers) {
-      if (
-        !canViewAsset(member, asset, spaces, teams) ||
-        !canAiRetrieveAsset(member, asset, spaces, teams, aiExcludedFolders).allowed
-      ) {
-        return {
-          allowed: false,
-          reason: 'Suppressed by Group Chat Zero-Leak RBAC intersection',
-        };
-      }
-    }
-  }
-
-  return { allowed: true };
+    asset.driveSection === 'my-drive'
+  );
 }
