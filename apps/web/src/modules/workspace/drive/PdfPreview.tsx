@@ -211,8 +211,8 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         // Render offscreen and copy only once it resolves: the visible canvas keeps the
         // old page's frame (and size) until the new page is actually drawn.
         const offscreen = document.createElement('canvas');
-        offscreen.width = Math.floor(viewport.width);
-        offscreen.height = Math.floor(viewport.height);
+        offscreen.width = Math.max(1, Math.floor(viewport.width));
+        offscreen.height = Math.max(1, Math.floor(viewport.height));
         const task = pageProxy.render({
           canvas: offscreen,
           viewport,
