@@ -319,7 +319,6 @@ export interface UpdateProjectInput {
   leadId?: string;
   status?: 'active' | 'archived';
 }
-
 export interface TaskItem {
   parentId?: string;
   workType?: string;
@@ -330,6 +329,7 @@ export interface TaskItem {
   repeat?: "weekly" | "monthly";
   previousOccurrenceId?: string;
   id: string;
+  teamId?: string;
   key?: string;
   issueType?: TaskIssueType;
   title: string;
@@ -362,7 +362,6 @@ export interface TaskItem {
   reportedAt?: string;
   activityLog?: TaskActivityEntry[];
 }
-
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected';
 
 export interface ApprovalChainStep {
