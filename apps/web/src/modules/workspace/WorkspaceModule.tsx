@@ -43,7 +43,9 @@ import { useDriveUploads } from './uploads/useDriveUploads';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useEditorAsset } from './drive/useEditorAsset';
 import { useAssetProjectLinks } from './drive/projectLinks';
-import { useSessionEpoch } from '../../api/RuntimeProvider';
+import { getAssetDownload } from '../../api/clients/workspaceFiles';
+import { triggerFileDownload } from '../../api/clients/fileDownload';
+import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../api/RuntimeProvider';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
 
 /** The rows of skeleton shown while the first page loads. */
@@ -222,6 +224,8 @@ export const WorkspaceModule: React.FC = () => {
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
   const { createFile } = useCreateFile();
+  const transport = useFeatureTransport('workspace');
+  const external = useRuntime().router.external('workspace');
 
   const failToast = (title: string, err: unknown) =>
     showToast(title, formatMutationError(err), 'info');
@@ -252,6 +256,20 @@ export const WorkspaceModule: React.FC = () => {
       void duplicateAsset
         .mutateAsync({ assetId: asset.id, body: {} })
         .catch((err) => failToast('Could not duplicate file', err));
+    },
+    // The download answer is JSON metadata: read it, then trigger the presigned URL ourselves.
+    download: (asset) => {
+      void (async () => {
+        try {
+          const target = await getAssetDownload(transport, asset.id, {
+            variant: 'file',
+            disposition: 'attachment',
+          });
+          await triggerFileDownload(external, target.url, target.filename, target.contentType);
+        } catch (err) {
+          failToast('Could not download file', err);
+        }
+      })();
     },
   };
 
@@ -312,6 +330,11 @@ export const WorkspaceModule: React.FC = () => {
               (openedQuery.data?.kind === 'file' && !isRefused(openedQuery.error)) || linkUnsupported
             }
             onBack={() => setActiveAssetId(null)}
+            onDownload={
+              openedQuery.data?.kind === 'file'
+                ? () => assetActions.download({ id: activeAssetId ?? '' })
+                : undefined
+            }
           />
         </div>
       );

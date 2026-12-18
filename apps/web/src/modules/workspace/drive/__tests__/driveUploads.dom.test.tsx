@@ -1,0 +1,203 @@
+// Drive uploads on the demo door: the New menu's Upload item where creating is allowed (and
+// nowhere else), progress in the panel, the storage-limit banner, and Download through the
+// presigned JSON answer. The demo store outlives one test, so each starts from the fixtures.
+import { afterEach, describe, expect, it } from 'bun:test';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { ApiError } from '../../../../api/errors';
+import type { FetchLike } from '../../../../api/http';
+import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
+import {
+  ALEX_ID,
+  JORDAN_ID,
+  PersonaSwitcher,
+  TAYLOR_ID,
+  driveRuntime,
+  mountDrive,
+  resetDemo,
+  setSelectedSpace,
+  switchToUser,
+  waitForRequest,
+  type DemoRewrite,
+  type RecordedRequest,
+} from './demoDriveHarness';
+
+const COMPANY_SPACE_ID = '7a1e0000-0000-4000-8000-000000000001';
+const STORAGE_LIMIT_TEXT =
+  'Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.';
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+});
+
+/** Opens the New menu and hands back its Upload files item. */
+async function openNewMenu(): Promise<HTMLElement> {
+  await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+  return screen.findByRole('menuitem', { name: 'Upload files' });
+}
+
+async function uploadViaInput(name: string): Promise<void> {
+  const input = document.querySelector('input[type="file"]');
+  expect(input).toBeTruthy();
+  const file = new File(['%PDF-1.7 drive upload'], name, { type: 'application/pdf' });
+  await fireEvent.change(input!, { target: { files: [file] } });
+}
+
+/** A runtime whose presigned PUTs take `delayMs`, so progress is on screen long enough to read. */
+function delayedRuntime(recorded: RecordedRequest[], delayMs: number): RuntimeHandle {
+  const base = driveRuntime(recorded);
+  const demo = demoRuntime!;
+  const external: FetchLike = async (input, init) => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return demo.fetch(input, init);
+  };
+  return { ...base, router: { ...base.router, external: () => external } };
+}
+
+describe('Upload in the New menu', () => {
+  it('offers Upload files to an editor in My Drive', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    expect(await openNewMenu()).toBeTruthy();
+  });
+
+  it('keeps the menu visible on a server door with no creatable kind', async () => {
+    mountDrive(undefined, { access: { capabilities: ['workspace'], migrated: ['workspace'] } });
+    await screen.findByRole('table');
+    expect(await openNewMenu()).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Document' })).toBeNull();
+  });
+
+  it('is not offered to a viewer of a Space', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(JORDAN_ID));
+    act(() => setSelectedSpace!(COMPANY_SPACE_ID));
+    expect(await screen.findByText('Read-only')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^New$/ })).toBeNull();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+  });
+
+  it('is not offered to a guest in My Drive', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(TAYLOR_ID));
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'Upload files' })).toBeNull();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+  });
+});
+
+describe('uploading through the panel', () => {
+  it('shows progress, then the file joins the list', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(delayedRuntime(recorded, 250));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+
+    const bar = await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
+    expect(bar.getAttribute('aria-valuenow')).toBe('0');
+
+    const table = await screen.findByRole('table');
+    await waitFor(() => {
+      expect(within(table).getByText('notes.pdf')).toBeTruthy();
+    });
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/uploads');
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/files');
+  });
+
+  it('a full org shows the storage-limit banner and no Retry', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
+        throw new ApiError({ status: 409, code: 'workspace_storage_limit_reached', message: STORAGE_LIMIT_TEXT });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('big.pdf');
+
+    const banner = await screen.findByRole('alert');
+    expect(banner.textContent).toContain(STORAGE_LIMIT_TEXT);
+    expect(await screen.findByText('big.pdf')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry upload of big.pdf' })).toBeNull();
+  });
+});
+
+/** Uploads+attaches one PDF on the demo door itself, as the default persona. */
+async function seedUploadedFile(title: string): Promise<string> {
+  const fetch = demoRuntime!.fetch;
+  fetch.setActingUser(ALEX_ID);
+  const bytes = new TextEncoder().encode('%PDF-1.7 seeded file\n');
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  const created = await fetch('/v1/workspace/uploads', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ filename: title, contentType: 'application/pdf', sizeBytes: bytes.byteLength, sha256 }),
+  });
+  expect(created.status).toBe(201);
+  const body = (await created.json()) as {
+    blob: { id: string };
+    upload: { url: string; headers: { name: string; value: string }[] };
+  };
+  const headers: Record<string, string> = {};
+  for (const h of body.upload.headers) headers[h.name] = h.value;
+  expect((await fetch(body.upload.url, { method: 'PUT', headers, body: bytes })).status).toBe(200);
+  expect(
+    (
+      await fetch(`/v1/blobs/${body.blob.id}/complete`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+    ).status
+  ).toBe(200);
+  const attached = await fetch('/v1/workspace/files', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ blobId: body.blob.id }),
+  });
+  expect(attached.status).toBe(201);
+  return ((await attached.json()) as { id: string }).id;
+}
+
+describe('Download', () => {
+  it('the row menu downloads through the download route, never a redirect fetch', async () => {
+    const assetId = await seedUploadedFile('report.pdf');
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    const table = await screen.findByRole('table');
+    const row = within(table).getByText('report.pdf').closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Download' }));
+
+    const download = await waitForRequest(
+      recorded,
+      (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
+    );
+    expect(download.path).toContain('variant=file');
+    expect(recorded.some((r) => r.path.includes('demo-downloads'))).toBe(false);
+  });
+
+  it('the open-file card downloads a file no editor here opens', async () => {
+    const assetId = await seedUploadedFile('card.pdf');
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await userEvent.click(await screen.findByText('card.pdf'));
+    expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitForRequest(
+      recorded,
+      (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
+    );
+  });
+});

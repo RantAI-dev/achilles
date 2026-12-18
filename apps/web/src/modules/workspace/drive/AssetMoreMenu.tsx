@@ -2,6 +2,7 @@ import React from 'react';
 import { Menu } from '@base-ui/react/menu';
 import {
   Copy,
+  Download,
   ExternalLink,
   FolderInput,
   FolderKanban,
@@ -59,6 +60,12 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
               <ExternalLink className="h-4 w-4 text-muted-foreground" />
               <span>Open</span>
             </Menu.Item>
+            {a.kind === 'file' && (
+              <Menu.Item onClick={() => actions.download({ id: a.id })} className={itemClass}>
+                <Download className="h-4 w-4 text-muted-foreground" />
+                <span>Download</span>
+              </Menu.Item>
+            )}
             {a.access.canRename && (
               <Menu.Item onClick={() => actions.rename(a)} className={itemClass}>
                 <Pencil className="h-4 w-4 text-muted-foreground" />
