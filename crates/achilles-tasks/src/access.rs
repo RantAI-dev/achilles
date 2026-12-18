@@ -11,7 +11,8 @@ pub async fn active(conn: &mut PgConnection, org: Uuid, user: Uuid) -> Result<bo
 
 // Bind $1 org, $2 user, $3 admin, $4 guest. Project alias p. Private membership is explicit even for admins.
 pub const PROJECT_READ: &str = r"(
-  p.lead_id=$2 OR EXISTS(SELECT 1 FROM task_project_members m WHERE m.org_id=$1 AND m.project_id=p.id AND m.user_id=$2)
+  ((p.visibility <> 'company') AND (p.lead_id=$2 OR EXISTS(
+    SELECT 1 FROM task_project_members m WHERE m.org_id=$1 AND m.project_id=p.id AND m.user_id=$2)))
   OR (p.visibility='company' AND NOT $4)
   OR (p.visibility='team' AND ($3 OR EXISTS(
     SELECT 1 FROM teams t LEFT JOIN team_members tm ON tm.org_id=t.org_id AND tm.team_id=t.id AND tm.user_id=$2
@@ -84,7 +85,8 @@ pub async fn product(
 
 #[must_use]
 pub fn item_read() -> String {
-    format!("((w.project_id IS NULL AND (w.assignee_id=$2 OR w.reporter_id=$2 OR $3 OR (w.category='triage' AND NOT $4)))
+    format!("((w.project_id IS NULL AND (w.assignee_id=$2 OR w.reporter_id=$2 OR $3 OR (w.category='triage' AND NOT $4
+        AND EXISTS(SELECT 1 FROM teams q WHERE q.org_id=$1 AND q.lead_id=$2))))
        OR EXISTS(SELECT 1 FROM task_projects p WHERE p.org_id=$1 AND p.id=w.project_id AND {PROJECT_READ}))")
 }
 
