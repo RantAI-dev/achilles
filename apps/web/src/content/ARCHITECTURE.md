@@ -199,7 +199,7 @@ Ini adalah tulang punggung keamanan **Achilles** (meniru pola Google Zanzibar / 
      - `canEditAsset(user, asset, spaces, teams)` → mewajibkan `canViewAsset`; aset dalam Space mengikuti `canEditInSpace` atau `isExplicitGuestEditor`; aset unspaced `my-drive` / `shared-with-me` hanya dapat diedit oleh owner atau explicit Editor guest.
      - `canMoveAsset(user, asset, spaces, teams)` → External Guest hanya boleh memindahkan aset milik sendiri (`asset.ownerId === user.id`), tidak pernah file bersama/Space.
      - `canShareAsset(user, asset, spaces, teams)` → External Guest dilarang me-reshare aset yang tidak dimilikinya (`orgRole === 'guest'` ditolak jika bukan owner); di dalam `private` Space hanya `canManageSpace` (atau owner) yang boleh membagikan aset.
-     - `canAiRetrieveAsset(user, asset, spaces, teams, aiExcludedFolders)` → gerbang tunggal RAG & Search: wajib lolos `canViewAsset` dan bebas dari flag `asset.aiExcluded` maupun folder `aiExcluded`.
+     - `serverRetrievalCheck(asset, spaces, aiExcludedFolders)` (`store/cachedWorkspaceRows.ts`) → gerbang tunggal RAG & Search di web atas baris Workspace dari server: baris hanya ada bila server mengizinkan user melihatnya, Space-nya (bila disebut) wajib ikut terdaftar, dan bebas dari flag `asset.aiExcluded` maupun folder `aiExcluded`; baris tanpa Space yang diketahui ditolak selama ada aturan folder aktif (*fail closed*).
   3. **Projects & Triage:**
      - `canViewProject(user, project, teams)` → `company` (non-guest), `private` (`leadId` atau `memberIds` — tanpa bypass Admin non-member), `team` (Org Admin, `leadId`, `memberIds`, atau anggota `ownerTeamId`).
      - `canManageProject(user, project, teams)` → `leadId`, Org Admin (untuk `private`, tetap wajib terdaftar di `memberIds`), atau Team Lead `ownerTeamId`.
@@ -354,11 +354,11 @@ flowchart LR
 ```
 
 - **Unified Search Trait & Event-Driven Indexing:** `achilles-search` mengekspos satu trait **`SearchBackend`** yang mengonsumsi event langsung dari `outbox_events` (bukan kode indexing tersebar per modul). Di **W5** memakai backend **PostgreSQL FTS** (`simple + unaccent + pg_trgm`) agar zero infra tambahan; di **W7** menambahkan backend **Tantivy** + **PostgreSQL `pgvector`** secara transparan. Seluruh filter ACL wajib melewati `achilles-perm::list_objects` (dengan pengecualian `ai_excluded = true`).
-- **Zero-Leak Security Guarantee (`canAiRetrieveAsset` & `filterCitations`):**
+- **Zero-Leak Security Guarantee (`serverRetrievalCheck` & `filterCitations`):**
   1. **Pre-filter:** Query Tantivy & `pgvector` hanya mencari pada `org_id` yang sama, `space_id` yang diizinkan user (`canViewSpace`), kepemilikan pribadi (`My Drive` tanpa bypass Admin), serta aset/folder yang tidak bertanda `ai_excluded`. Bila **Opt-In Project Scope** aktif (`activeProjectScope`), retrieval memfilter aset (`projectIds`) dan task (`projectId`) sesuai proyek aktif.
-  2. **Post-filter Verification & Zero-Leak Refusal:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time. Jika prompt menyasar dokumen yang ditolak oleh `canAiRetrieveAsset` (karena Private Space, Team Space lain, `My Drive` pengguna lain, atau `ai_excluded`), sistem **menolak tanpa membocorkan judul, angka anggaran, ataupun sitasi**, dan langsung mencatat event audit **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`).
+  2. **Post-filter Verification & Zero-Leak Refusal:** Sebelum potongan teks (*chunk*) masuk ke prompt LLM, `achilles-perm` memverifikasi ulang hak akses objek secara real-time. Jika prompt menyasar dokumen yang ditolak oleh pemeriksaan akses AI (`serverRetrievalCheck` di web, `achilles-perm` di server; karena Private Space, Team Space lain, `My Drive` pengguna lain, atau `ai_excluded`), sistem **menolak tanpa membocorkan judul, angka anggaran, ataupun sitasi**, dan langsung mencatat event audit **`COPILOT_RETRIEVAL_BLOCKED`** (`outcome: BLOCKED`).
   3. **Cross-Module Citation Filter (`filterCitations`):** Sebelum respons Copilot dirender ke UI, setiap kandidat `CopilotCitation` divalidasi ulang per modul:
-     - `workspace` → cek `canAiRetrieveAsset` + kecocokan `scopedProject` (`asset.projectIds`)
+     - `workspace` → cek `serverRetrievalCheck` + kecocokan `scopedProject` (`asset.projectIds`)
      - `tasks` → cek `canViewProject` + kecocokan `scopedProject` (`task.projectId`) atau kepemilikan/triage
      - `chat` → cek `canViewChannel` (`memberIds.includes(user.id)`)
      - `mail` → cek `canViewEmail`
