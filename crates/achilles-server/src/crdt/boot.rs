@@ -202,6 +202,8 @@ pub fn build(
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #[allow(clippy::panic, reason = "tests")]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use achilles_core::config::{DbConfig, WebConfig};
     use achilles_db::Db;
     use uuid::Uuid;
@@ -425,13 +427,91 @@ mod tests {
             .unwrap();
     }
 
-    #[tokio::test]
-    async fn drain_and_join_workers_drains_then_joins_every_handle() {
+    /// Which gated worker a drain scenario releases last, so the drain is pending on
+    /// that worker alone before it is released.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum LastBlocker {
+        Handle(usize),
+        Recording,
+        Compaction,
+    }
+
+    /// One worker gate: the worker waits for its own release, then sends its own done
+    /// signal, so the test observes each worker's completion on its own channel.
+    struct Gate {
+        release: Option<tokio::sync::oneshot::Sender<()>>,
+        done: Option<tokio::sync::oneshot::Receiver<()>>,
+        finished: Arc<AtomicBool>,
+    }
+
+    fn gated_worker() -> (Gate, JoinHandle<()>) {
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let worker_finished = Arc::clone(&finished);
+        let handle = tokio::spawn(async move {
+            let _ = release_rx.await;
+            worker_finished.store(true, Ordering::SeqCst);
+            let _ = done_tx.send(());
+        });
+        (
+            Gate {
+                release: Some(release_tx),
+                done: Some(done_rx),
+                finished,
+            },
+            handle,
+        )
+    }
+
+    async fn release_gate(gate: &mut Gate) {
+        gate.release
+            .take()
+            .expect("each gate is released once")
+            .send(())
+            .expect("the gated worker is waiting for its release");
+        let done = gate.done.take().expect("each gate signals done once");
+        tokio::time::timeout(Duration::from_secs(10), done)
+            .await
+            .expect("the gated worker finishes after its release")
+            .expect("the gated worker sends its done signal");
+    }
+
+    /// Polls the drain once, with a noop waker, and reports whether it completed.
+    /// The test drives every release and re-polls, and the final timeout await
+    /// registers a real waker before the drain can complete unobserved.
+    fn drain_is_ready<F: std::future::Future<Output = ()>>(
+        drain: &mut std::pin::Pin<Box<F>>,
+    ) -> bool {
+        let waker = std::task::Waker::noop();
+        let mut cx = std::task::Context::from_waker(waker);
+        drain.as_mut().poll(&mut cx).is_ready()
+    }
+
+    fn assert_drain_pending<F: std::future::Future<Output = ()>>(
+        drain: &mut std::pin::Pin<Box<F>>,
+        before: &str,
+    ) {
+        assert!(!drain_is_ready(drain), "the drain finished before {before}");
+    }
+
+    /// Waits until the storage reconcile loop has stopped. With no egress or blob
+    /// workers spawned, that loop holds the only shutdown receiver, and the receiver
+    /// drops when its future ends, so the sender's receiver count reaches zero.
+    async fn wait_recording_finished(shutdown: &watch::Sender<bool>) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while shutdown.receiver_count() > 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the storage reconcile loop stops after its shutdown signal");
+    }
+
+    async fn drain_scenario(last: LastBlocker) {
         use std::net::{IpAddr, Ipv4Addr};
-        use std::sync::atomic::{AtomicBool, Ordering};
 
         let boot = Arc::new(test_boot());
-        boot.spawn_worker();
         let probe = boot.compaction_shutdown.subscribe();
         let gateway = Arc::clone(&boot.state.gateway);
         let localhost = IpAddr::V4(Ipv4Addr::LOCALHOST);
@@ -440,34 +520,30 @@ mod tests {
             "the gateway admits before the drain"
         );
 
-        // Seven worker handles pending on one release gate, each marking itself done.
-        let (release_tx, release_rx) = watch::channel(false);
-        let mut flags = Vec::new();
+        // The compaction slot takes a gated handle instead of the spawned worker:
+        // the drain cannot finish past it until this test releases it, so a drain
+        // that only takes the handle without awaiting it finishes early.
+        let (mut compaction_gate, compaction_handle) = gated_worker();
+        *lock(&boot.compaction_worker) = Some(compaction_handle);
+
+        let mut gates = Vec::new();
         let mut handles = Vec::new();
         for _ in 0..7 {
-            let flag = Arc::new(AtomicBool::new(false));
-            flags.push(Arc::clone(&flag));
-            let mut release = release_rx.clone();
-            handles.push(tokio::spawn(async move {
-                while !*release.borrow() {
-                    if release.changed().await.is_err() {
-                        break;
-                    }
-                }
-                flag.store(true, Ordering::SeqCst);
-            }));
+            let (gate, handle) = gated_worker();
+            gates.push(gate);
+            handles.push(handle);
         }
         let [h1, h2, h3, h4, h5, h6, h7]: [JoinHandle<()>; 7] = handles.try_into().unwrap();
 
-        // Real recording workers over an unreachable pool, left unsignalled: only the
-        // storage reconcile loop runs, sleeping until its shutdown signal.
+        // Real recording workers over an unreachable pool: only the storage
+        // reconcile loop runs, sleeping until its shutdown signal.
         let rec_db = Db::connect_lazy(&DbConfig {
             url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
             max_connections: 1,
             acquire_timeout: Duration::from_millis(100),
         })
         .unwrap();
-        let (rec_shutdown_tx, _rec_shutdown_rx) = watch::channel(false);
+        let (rec_shutdown_tx, _) = watch::channel(false);
         let recording_workers = crate::recordings::RecordingWorkers::spawn(
             rec_db.pool(),
             None,
@@ -478,47 +554,83 @@ mod tests {
             &rec_shutdown_tx,
         );
 
-        let drain_gateway = Arc::clone(&gateway);
-        let drain_boot = Arc::clone(&boot);
-        let drain = tokio::spawn(async move {
-            crate::serve::drain_and_join_workers(
-                &drain_gateway,
-                &drain_boot,
-                Duration::from_secs(2),
-                h1,
-                h2,
-                h3,
-                h4,
-                h5,
-                h6,
-                h7,
-                recording_workers,
-            )
-            .await;
-        });
+        let mut drain = Box::pin(crate::serve::drain_and_join_workers(
+            &gateway,
+            &boot,
+            Duration::from_secs(2),
+            h1,
+            h2,
+            h3,
+            h4,
+            h5,
+            h6,
+            h7,
+            recording_workers,
+        ));
+        let last_handle = match last {
+            LastBlocker::Handle(index) => Some(index),
+            LastBlocker::Recording | LastBlocker::Compaction => None,
+        };
 
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // The first poll starts the drain: the gateway refuses new admissions.
+        assert_drain_pending(&mut drain, "every worker was released");
         assert!(
-            !drain.is_finished(),
-            "the drain waits for every worker handle"
+            matches!(
+                gateway.admit(localhost),
+                Err(achilles_realtime::gateway::AdmitError::ShuttingDown)
+            ),
+            "the gateway shutdown began when the drain started"
         );
-        release_tx.send(true).expect("release the worker handles");
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert!(
-            !drain.is_finished(),
-            "the drain waits for the recording workers after every handle"
-        );
-        rec_shutdown_tx
-            .send(true)
-            .expect("signal the recording workers");
-        tokio::time::timeout(Duration::from_secs(10), drain)
+
+        if last != LastBlocker::Compaction {
+            release_gate(&mut compaction_gate).await;
+            assert_drain_pending(&mut drain, "every worker was released");
+        }
+        if last != LastBlocker::Recording {
+            rec_shutdown_tx
+                .send(true)
+                .expect("signal the recording workers");
+            wait_recording_finished(&rec_shutdown_tx).await;
+            assert_drain_pending(&mut drain, "every worker was released");
+        }
+        for (index, gate) in gates.iter_mut().enumerate() {
+            if Some(index) == last_handle {
+                continue;
+            }
+            release_gate(gate).await;
+            assert_drain_pending(&mut drain, "every worker was released");
+        }
+        match last {
+            LastBlocker::Handle(index) => {
+                let gate = gates
+                    .iter_mut()
+                    .enumerate()
+                    .find_map(|(i, gate)| (i == index).then_some(gate))
+                    .expect("the last handle gate");
+                release_gate(gate).await;
+            }
+            LastBlocker::Recording => {
+                rec_shutdown_tx
+                    .send(true)
+                    .expect("signal the recording workers");
+            }
+            LastBlocker::Compaction => {
+                release_gate(&mut compaction_gate).await;
+            }
+        }
+        tokio::time::timeout(Duration::from_secs(10), drain.as_mut())
             .await
-            .expect("the drain finishes once every worker is signalled")
-            .unwrap();
+            .expect("the drain finishes after the last worker is released");
 
         assert!(
-            flags.iter().all(|flag| flag.load(Ordering::SeqCst)),
+            gates
+                .iter()
+                .all(|gate| gate.finished.load(Ordering::SeqCst)),
             "every worker handle ran to completion"
+        );
+        assert!(
+            compaction_gate.finished.load(Ordering::SeqCst),
+            "the compaction worker ran to completion"
         );
         assert!(
             matches!(
@@ -533,7 +645,27 @@ mod tests {
         );
         assert!(
             lock(&boot.compaction_worker).is_none(),
-            "drain_after_gateway reached: the compaction worker handle was taken to join it"
+            "drain_after_gateway took the compaction worker handle from its slot"
         );
+    }
+
+    #[tokio::test]
+    async fn drain_and_join_workers_drains_then_joins_every_handle() {
+        // Each scenario leaves a different worker gated last, so the pending
+        // assertion before the final release isolates that one worker: dropping
+        // it from the join finishes the drain early in its own scenario.
+        for last in [
+            LastBlocker::Handle(0),
+            LastBlocker::Handle(1),
+            LastBlocker::Handle(2),
+            LastBlocker::Handle(3),
+            LastBlocker::Handle(4),
+            LastBlocker::Handle(5),
+            LastBlocker::Handle(6),
+            LastBlocker::Recording,
+            LastBlocker::Compaction,
+        ] {
+            drain_scenario(last).await;
+        }
     }
 }
