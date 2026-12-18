@@ -112,11 +112,12 @@ describe('opened file on the demo door', () => {
     expect(headingTexts()).toContain('Untitled Document');
   });
 
-  it('a kind no editor opens says so, and not that access was lost', async () => {
+  it('a file kind opens the file view, and not that access was lost', async () => {
     mountDrive(servedWith(EMPLOYEE_HANDBOOK, (record) => ({ ...record, kind: 'file' })));
     await userEvent.click(await screen.findByText('Employee handbook'));
-    expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Employee handbook' })).toBeTruthy();
     expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
+    expect(screen.queryByText('This type of file cannot be opened here yet.')).toBeNull();
   });
 
   it('a Base from a template is created on the server, opens, and is starred there', async () => {
