@@ -180,11 +180,17 @@ pub fn allowed_map(schema: &Schema) -> std::collections::HashMap<String, BTreeSe
 static ALLOWED_STATIC: std::sync::OnceLock<std::collections::HashMap<String, BTreeSet<String>>> =
     std::sync::OnceLock::new();
 
-/// The allowed-child map of the one cached schema, built once for the process: every
-/// caller passes that schema, so the first caller's map serves them all.
-pub(crate) fn allowed_map_cached(
+/// The allowed-child map of the one cached schema, built once for the process.
+/// `schema` must be the `schema()` singleton: the map is cached per process, so a
+/// different schema would silently get the singleton's map. The identity assert
+/// makes that contract fail loudly instead of serving the wrong map.
+pub fn allowed_map_cached(
     schema: &'static Schema,
 ) -> &'static std::collections::HashMap<String, BTreeSet<String>> {
+    assert!(
+        crate::schema().is_ok_and(|one| std::ptr::eq(one, schema)),
+        "allowed_map_cached takes the schema() singleton"
+    );
     ALLOWED_STATIC.get_or_init(|| allowed_map(schema))
 }
 
@@ -260,7 +266,7 @@ pub fn matches(schema: &Schema, expr: &ContentExpr, child_kinds: &[&str]) -> boo
     reason = "tests"
 )]
 mod tests {
-    use super::{matches, parse_content_expr};
+    use super::{allowed_map_cached, matches, parse_content_expr};
     use crate::schema;
 
     #[test]
@@ -288,5 +294,24 @@ mod tests {
         assert!(matches(s, &star, &[]));
         assert!(matches(s, &star, &["tableCell", "tableHeader"]));
         assert!(!matches(s, &star, &["paragraph"]));
+    }
+
+    #[test]
+    fn allowed_map_cached_returns_one_shared_map_for_the_singleton() {
+        let s = schema().unwrap_or_else(|_| panic!("schema"));
+        let first = allowed_map_cached(s);
+        let second = allowed_map_cached(s);
+        assert!(std::ptr::eq(first, second));
+    }
+
+    #[test]
+    #[should_panic(expected = "schema() singleton")]
+    fn allowed_map_cached_refuses_a_schema_that_is_not_the_singleton() {
+        // The cache is per-process, so a schema other than the singleton must fail
+        // loudly instead of being served the singleton's map.
+        let other: &'static crate::Schema = Box::leak(Box::new(
+            crate::parse_schema_manifest(crate::SCHEMA_JSON).unwrap_or_else(|_| panic!("manifest")),
+        ));
+        let _ = allowed_map_cached(other);
     }
 }
