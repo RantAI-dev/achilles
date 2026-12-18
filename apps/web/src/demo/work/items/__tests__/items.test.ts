@@ -105,6 +105,8 @@ describe('work items demo transport', () => {
 
     await bodyJson(await owner.api('POST', `/v1/work-items/${childB.id}/transition`, { expectedVersion: 1, category: 'done' }), 200);
     expect((await bodyJson<Detail>(await owner.api('GET', `/v1/work-items/${epic.id}`), 200)).category).toBe('in_progress');
+    await errorCode(await owner.api('POST', `/v1/work-items/${childA.id}/transition`, { expectedVersion: 2, category: 'done' }), 409, 'conflict');
+    await bodyJson(await owner.api('POST', `/v1/work-items/${grandchild.id}/transition`, { expectedVersion: 1, category: 'done' }), 200);
     await bodyJson(await owner.api('POST', `/v1/work-items/${childA.id}/transition`, { expectedVersion: 2, category: 'done' }), 200);
     expect((await bodyJson<Detail>(await owner.api('GET', `/v1/work-items/${epic.id}`), 200)).category).toBe('done');
 

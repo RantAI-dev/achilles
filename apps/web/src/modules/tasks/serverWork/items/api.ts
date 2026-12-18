@@ -8,17 +8,13 @@ import {
   type WorkItemListQuery,
 } from '../../../../api/clients/work/items';
 import type { Transport } from '../../../../api/http';
-import { createFallbackQueryClient, useFeatureQueryClient } from '../../../../api/queries/queryClients';
+import { useWorkQueryClient } from '../navigation';
+export { useWorkQueryClient } from '../navigation';
 import { useRuntime, useSessionEpoch } from '../../../../api/RuntimeProvider';
 import { randomUuid } from '../../../../lib/randomUuid';
 import { useAchilles } from '../../../../store/AchillesContext';
 import type { WorkScope } from './types';
 
-export const workFallbackQueryClient = createFallbackQueryClient('work');
-
-export function useWorkQueryClient(): QueryClient {
-  return useFeatureQueryClient(workFallbackQueryClient);
-}
 
 export function useWorkScope(): WorkScope {
   const app = useAchilles();

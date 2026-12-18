@@ -2,7 +2,7 @@ import type { WorkProduct, WorkProject } from '../../../api/clients/work/context
 import type { WorkDestination } from '../workSurface';
 
 export type ServerDestination = WorkDestination
-  | { kind: 'team'; id: string; tab?: 'work' | 'members' | 'contexts' | 'intake' }
+  | { kind: 'team'; id: string; tab?: 'work' | 'members' | 'contexts' | 'intake' | 'calendar' }
   | { kind: 'my' | 'directory' };
 
 export interface ServerNavigation {

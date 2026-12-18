@@ -46,8 +46,8 @@ const ready = async () => {
 
 const sidebar = () => screen.getByRole('navigation', { name: 'Work' });
 
-async function openPicker() {
-  fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
+async function openPicker(name = 'All products & projects') {
+  fireEvent.click(screen.getByRole('button', { name }));
   return screen.findByLabelText('Find a product or project');
 }
 
@@ -120,7 +120,7 @@ describe('Work shell navigation, focus and views', () => {
     expect(await screen.findByRole('heading', { name: 'Achilles' })).toBeTruthy();
 
     // Picking a project from a product page narrows focus but keeps the product catalog open.
-    const input = await openPicker();
+    const input = await openPicker('Achilles');
     await user.type(input, 'Q4 Launch');
     fireEvent.click(screen.getByRole('button', { name: 'Focus on Q4 Launch' }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Q4 Launch/ })).toBeTruthy());

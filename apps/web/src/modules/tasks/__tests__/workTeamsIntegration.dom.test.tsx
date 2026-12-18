@@ -162,7 +162,8 @@ describe('Team calendar and focus integration', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New product' })).toBeNull());
     expect(await screen.findByRole('heading', { level: 1, name: 'Partner Portal' })).toBeTruthy();
 
-    // Focusing the new product through the picker, then opening Project Teams.
+    expect(screen.getByTestId('calendar-probe').dataset.focus).toStartWith('product:');
+    await user.click(screen.getByRole('button', { name: 'Clear focus' }));
     await user.click(screen.getByRole('button', { name: 'All products & projects' }));
     await user.click(await screen.findByRole('button', { name: 'Focus on Partner Portal' }));
     await user.click(screen.getByRole('button', { name: 'Teams' }));

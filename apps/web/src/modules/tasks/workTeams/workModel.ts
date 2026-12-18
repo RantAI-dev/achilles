@@ -86,7 +86,8 @@ export function workModel(
   const myTeams = (focus ? involved(focus) : teams)
     .filter((team) => pins.has(team.id) || isTeamMember(actor.id, team)).sort(byName);
   const setFocus: WorkTeams['setFocus'] = (key) => {
-    if (!writable() || (key !== null && !scopes.has(key))) return;
+    if (!writable()) return;
+    if (key !== null && !scopes.has(key) && !store.snapshot().products.some(p => p.key === key && p.ownerId === actor.id)) return;
     const scope = key?.startsWith('project:') ? key.slice(8) : null;
     if (scope !== activeProjectScope) app.setActiveProjectScope(scope);
     const productFocus = scope ? null : key;

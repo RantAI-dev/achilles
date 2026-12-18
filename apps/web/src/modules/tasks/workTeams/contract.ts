@@ -22,7 +22,7 @@ export interface Contributor {
 }
 export type TeamPage =
   | { kind: 'roster'; context: ContextKey }
-  | { kind: 'team'; teamId: string; tab: 'work' | 'members' | 'contexts' | 'intake'; openOnly?: boolean }
+  | { kind: 'team'; teamId: string; tab: 'work' | 'members' | 'contexts' | 'intake' | 'calendar'; openOnly?: boolean }
   | null;
 
 export interface WorkTeams {

@@ -12,7 +12,7 @@ import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import { TaskListTable } from '../../TaskListTable';
 import { PhoneTaskList, usePhoneTaskGrouping } from '../../PhoneTaskList';
-import type { ContextKey, TeamPage as TeamPageRoute, WorkTeams } from '../contract';
+import type { ContextKey, WorkTeams } from '../contract';
 import { LinkTeamDialog } from './LinkTeamDialog';
 import { TeamCalendar } from './TeamCalendar';
 import {
@@ -34,11 +34,9 @@ interface TeamPageProps {
 
 type TeamTab = 'work' | 'members' | 'contexts' | 'intake' | 'calendar';
 
-type TeamRouteWithCalendar = Omit<Extract<NonNullable<TeamPageRoute>, { kind: 'team' }>, 'tab'> & { tab: TeamTab };
 
-/** The shared TeamPage contract has not added the calendar tab yet; keep the runtime route typed here. */
 function navigateTeamTab(workTeams: WorkTeams, teamId: string, tab: TeamTab, openOnly?: boolean) {
-  workTeams.navigate({ kind: 'team', teamId, tab, ...(openOnly ? { openOnly } : {}) } as unknown as TeamPageRoute);
+  workTeams.navigate({ kind: 'team', teamId, tab, ...(openOnly ? { openOnly } : {}) });
 }
 
 const tabClass = (active: boolean) =>
@@ -65,7 +63,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork, onO
   const intakeEnabled = useAccess().canAccess('approvals');
   const [phoneGrouping] = usePhoneTaskGrouping();
   const rawPage = workTeams.page;
-  const page = rawPage?.kind === 'team' ? (rawPage as TeamRouteWithCalendar) : null;
+  const page = rawPage?.kind === 'team' ? rawPage : null;
   const team = page ? directoryTeams.find((t) => t.id === page.teamId) : undefined;
   const [manageOpen, setManageOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
