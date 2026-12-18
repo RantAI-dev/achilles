@@ -113,6 +113,8 @@ export interface AuditRecord {
   id: string;
   seq: number;
   orgId: string;
+  /** The user the row attributes the action to, where the server's audit row carries one. */
+  actorId?: string;
   action: string;
   objectType: string;
   objectId: string;
@@ -439,12 +441,14 @@ export class DemoStore {
     action: string,
     objectType: string,
     objectId: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    actorId?: string
   ): void {
     this.auditLogs.push({
       id: randomUuid(),
       seq: this.nextSeq(),
       orgId,
+      ...(actorId !== undefined ? { actorId } : {}),
       action,
       objectType,
       objectId,

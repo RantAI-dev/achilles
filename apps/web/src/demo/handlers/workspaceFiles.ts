@@ -340,7 +340,13 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
     sourceUrl: null,
   };
   ctx.store.chat.blobs.set(thumbnailId, thumbnail);
+  const replacedThumbnailId = version.thumbnailBlobId;
   version.thumbnailBlobId = thumbnailId;
+  if (replacedThumbnailId !== null) {
+    // The server drops the replaced thumbnail's refs row and schedules its reclaim.
+    ctx.store.chat.blobs.delete(replacedThumbnailId);
+    ctx.store.workspaceFiles.recordReclaim(caller.orgId, replacedThumbnailId);
+  }
   ctx.store.audit(caller.orgId, 'workspace.thumbnail_set', 'asset', asset.id);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }
@@ -438,12 +444,14 @@ function issueFileDownload(
   const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
   const token = generateToken();
   const detected = detectedTypeOf(blob);
+  const disposition = clampDisposition(dispositionRaw === 'inline' ? 'inline' : 'attachment', detected);
+  const signedType = responseContentType(detected);
   ctx.store.chat.downloadTokens.set(token, {
     token,
     blobId: blob.id,
     expiresAtMs,
-    disposition: clampDisposition(dispositionRaw === 'inline' ? 'inline' : 'attachment', detected),
-    responseContentType: responseContentType(detected),
+    disposition,
+    responseContentType: signedType,
   });
   ctx.store.audit(
     caller.orgId,
@@ -451,10 +459,19 @@ function issueFileDownload(
     'blob',
     blob.id,
     shareLinkId === null ? undefined : { shareLinkId },
+    caller.userId,
   );
+  // The signed query mirrors the server's presigned response overrides; the token stays authoritative.
+  const signedQuery = new URLSearchParams({
+    token,
+    'X-Amz-Expires': '300',
+    'response-content-disposition': disposition,
+    'response-content-type': signedType,
+    'response-cache-control': 'private, no-store',
+  });
   return jsonResponse(
     {
-      url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}`,
+      url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?${signedQuery}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
       filename: blob.filename,
       // The JSON answers the declared type (downloads.rs FileDownloadResponse copies

@@ -133,7 +133,7 @@ describeContract("workspace-assets", (target) => {
     await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Editable", visibility: "company", defaultAccess: "view" });
     const source = await createAsset(org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
-    await grantGuestSpaceAccess(org.orgId, space.id, org.guest.userId);
+    await grantGuestSpaceAccess(target(), org.orgId, space.id, org.guest.userId);
 
     expect((await getAsset(org.guest, source.id)).access.canDuplicate).toBe(true);
     const copy = await json<Asset>(await duplicate(org.guest, source.id), 201);

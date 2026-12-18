@@ -1,7 +1,7 @@
 // Contract for W4-2c slice C (plan items 15 to 20, Decisions 8, 9, 11 and 15): Drive upload-init
 // with a quota reservation, attach-once with its ledger moves, browser thumbnails on their own
-// route, the Drive duplicate hook, and the quota guard on the other asset kinds. Server target
-// only. Written before the slice; do not edit to make them pass. Numbers refer to the plan.
+// route, the Drive duplicate hook, and the quota guard on the other asset kinds. Both targets.
+// Written before the slice; do not edit to make them pass. Numbers refer to the plan.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { signInOn, spawnServer } from "./calendar-rsvp-fixtures.ts";
@@ -72,7 +72,7 @@ describeContract("workspace-files", (target) => {
   test("15: My Drive upload-init answers like POST /v1/blobs and reserves the declared size", async () => {
     const org = await freshOrg(target());
     const bytes = bytesOf("hello drive");
-    const before = await orgStorage(org.orgId);
+    const before = await orgStorage(target(), org.orgId);
 
     const created = await expectCreatedUpload(
       target(),
@@ -84,8 +84,8 @@ describeContract("workspace-files", (target) => {
     expect(created.blob.sizeBytes).toBe(bytes.length);
     expect(created.blob.uploadedAt).toBeNull();
 
-    expect(await reservationSize(org.orgId, created.blob.id)).toBe(bytes.length);
-    const after = await orgStorage(org.orgId);
+    expect(await reservationSize(target(), org.orgId, created.blob.id)).toBe(bytes.length);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.reservedBytes).toBe(before.reservedBytes + bytes.length);
     expect(after.activeBlobBytes).toBe(before.activeBlobBytes);
   });
@@ -100,13 +100,13 @@ describeContract("workspace-files", (target) => {
       await initUpload(target(), org.member, { filename: "shared.txt", contentType: "text/plain", bytes, spaceId: space.id }),
       org.orgId,
     );
-    expect(await reservationSize(org.orgId, created.blob.id)).toBe(bytes.length);
+    expect(await reservationSize(target(), org.orgId, created.blob.id)).toBe(bytes.length);
   });
 
   test("15: upload-init in a Space the caller only views is 403 permission_denied and reserves nothing", async () => {
     const org = await freshOrg(target());
     const space = await viewSpace(target(), org.owner);
-    const before = await orgStorage(org.orgId);
+    const before = await orgStorage(target(), org.orgId);
 
     await expectErrorEnvelope(
       await initUpload(target(), org.member, {
@@ -117,7 +117,7 @@ describeContract("workspace-files", (target) => {
       }),
       "permission_denied",
     );
-    expect((await orgStorage(org.orgId)).reservedBytes).toBe(before.reservedBytes);
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(before.reservedBytes);
   });
 
   test("15: upload-init in a Space the caller cannot see is 404 not_found (its manager still can)", async () => {
@@ -221,13 +221,13 @@ describeContract("workspace-files", (target) => {
 
   test("15: an org at its limit is 409 workspace_storage_limit_reached and reserves nothing", async () => {
     const org = await freshOrg(target());
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
       await initUpload(target(), org.member, { filename: "notes.txt", contentType: "text/plain", bytes: bytesOf("no room") }),
       "workspace_storage_limit_reached",
     );
-    const after = await orgStorage(org.orgId);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.activeBlobBytes).toBe(ORG_QUOTA_LIMIT);
     expect(after.reservedBytes).toBe(0);
   });
@@ -240,9 +240,9 @@ describeContract("workspace-files", (target) => {
       contentType: "application/octet-stream",
       bytes: new Uint8Array(100).fill(65),
     });
-    await insertExpiredReservation(org.orgId, stale.blobId, 100);
+    await insertExpiredReservation(target(), org.orgId, stale.blobId, 100);
     // Used is 40 bytes over the limit; freeing the expired 100 makes room for the new 50.
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - 60, 0, 100);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT - 60, 0, 100);
 
     const created = await expectCreatedUpload(
       target(),
@@ -253,10 +253,10 @@ describeContract("workspace-files", (target) => {
       }),
       org.orgId,
     );
-    expect(await reservationSize(org.orgId, stale.blobId)).toBeNull();
-    expect(await reservationSize(org.orgId, created.blob.id)).toBe(50);
-    expect(await reclaimJobCount(org.orgId, stale.blobId)).toBeGreaterThanOrEqual(1);
-    const after = await orgStorage(org.orgId);
+    expect(await reservationSize(target(), org.orgId, stale.blobId)).toBeNull();
+    expect(await reservationSize(target(), org.orgId, created.blob.id)).toBe(50);
+    expect(await reclaimJobCount(target(), org.orgId, stale.blobId)).toBeGreaterThanOrEqual(1);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.activeBlobBytes).toBe(ORG_QUOTA_LIMIT - 60);
     expect(after.reservedBytes).toBe(50);
   });
@@ -269,7 +269,7 @@ describeContract("workspace-files", (target) => {
       contentType: "text/plain",
       bytes,
     });
-    const before = await orgStorage(org.orgId);
+    const before = await orgStorage(target(), org.orgId);
 
     const asset = await expectAttached(await attachRaw(target(), org.member, { blobId: ready.blobId }));
     expect(asset.title).toBe("report.txt");
@@ -282,13 +282,13 @@ describeContract("workspace-files", (target) => {
     expect(version.filename).toBe("report.txt");
     expect(version.hasThumbnail).toBe(false);
 
-    const after = await orgStorage(org.orgId);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.reservedBytes + after.activeBlobBytes).toBe(before.reservedBytes + before.activeBlobBytes);
     expect(after.reservedBytes).toBe(before.reservedBytes - bytes.length);
     expect(after.activeBlobBytes).toBe(before.activeBlobBytes + bytes.length);
-    expect(await reservationSize(org.orgId, ready.blobId)).toBeNull();
+    expect(await reservationSize(target(), org.orgId, ready.blobId)).toBeNull();
 
-    const versions = await fileVersionsOf(org.orgId, asset.id);
+    const versions = await fileVersionsOf(target(), org.orgId, asset.id);
     expect(versions).toHaveLength(1);
     expect(versions[0]?.blobId).toBe(ready.blobId);
     expect(versions[0]?.versionNumber).toBe(1);
@@ -296,15 +296,15 @@ describeContract("workspace-files", (target) => {
     expect(versions[0]?.isPinned).toBe(false);
     expect(versions[0]?.createdBy).toBe(org.member.userId);
     expect(version.id).toBe(versions[0]?.id);
-    expect(await assetCurrentVersionId(asset.id)).toBe(versions[0]?.id);
+    expect(await assetCurrentVersionId(target(), asset.id)).toBe(versions[0]?.id);
 
-    expect(await refsRow(org.orgId, ready.blobId)).toEqual({
+    expect(await refsRow(target(), org.orgId, ready.blobId)).toEqual({
       sizeBytes: bytes.length,
       liveRefCount: 1,
       trashedRefCount: 0,
     });
 
-    const audit = await fileVersionCreatedAudit(org.orgId);
+    const audit = await fileVersionCreatedAudit(target(), org.orgId);
     expect(audit).toHaveLength(1);
     expect(audit[0]?.blobId).toBe(ready.blobId);
     expect(audit[0]?.versionNumber).toBe("1");
@@ -339,7 +339,7 @@ describeContract("workspace-files", (target) => {
 
     await expectErrorEnvelope(await attachRaw(target(), org.member, { blobId: created.blob.id }), "conflict");
 
-    await putBytes(created, bytes);
+    await putBytes(created, bytes, target());
     await completeBlob(target(), org.member, created.blob.id);
     await expectAttached(await attachRaw(target(), org.member, { blobId: created.blob.id }));
   });
@@ -386,16 +386,16 @@ describeContract("workspace-files", (target) => {
     const org = await freshOrg(target());
     const bytes = bytesOf("plain upload");
     const ready = await readyPlainBlob(target(), org.member, { filename: "plain.txt", contentType: "text/plain", bytes });
-    expect(await reservationSize(org.orgId, ready.blobId)).toBeNull();
-    const before = await orgStorage(org.orgId);
+    expect(await reservationSize(target(), org.orgId, ready.blobId)).toBeNull();
+    const before = await orgStorage(target(), org.orgId);
 
     const asset = await expectAttached(await attachRaw(target(), org.member, { blobId: ready.blobId }));
     const version = currentVersionOf(asset);
     expect(version.sizeBytes).toBe(bytes.length);
     expect(version.hasThumbnail).toBe(false);
-    expect(await refsRow(org.orgId, ready.blobId)).toEqual({ sizeBytes: bytes.length, liveRefCount: 1, trashedRefCount: 0 });
+    expect(await refsRow(target(), org.orgId, ready.blobId)).toEqual({ sizeBytes: bytes.length, liveRefCount: 1, trashedRefCount: 0 });
 
-    const after = await orgStorage(org.orgId);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.activeBlobBytes).toBe(before.activeBlobBytes + bytes.length);
     expect(after.reservedBytes).toBe(before.reservedBytes);
   });
@@ -407,31 +407,31 @@ describeContract("workspace-files", (target) => {
       contentType: "text/plain",
       bytes: bytesOf("plain upload"),
     });
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
       await attachRaw(target(), org.member, { blobId: ready.blobId }),
       "workspace_storage_limit_reached",
     );
-    expect(await refsRow(org.orgId, ready.blobId)).toBeNull();
-    expect((await orgStorage(org.orgId)).activeBlobBytes).toBe(ORG_QUOTA_LIMIT);
+    expect(await refsRow(target(), org.orgId, ready.blobId)).toBeNull();
+    expect((await orgStorage(target(), org.orgId)).activeBlobBytes).toBe(ORG_QUOTA_LIMIT);
   });
 
   test("16: a reservation that filled the quota exactly still attaches (201)", async () => {
     const org = await freshOrg(target());
     const bytes = bytesOf("exact fit");
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - bytes.length, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT - bytes.length, 0, 0);
     const ready = await readyWorkspaceBlob(target(), org.member, { filename: "exact.txt", contentType: "text/plain", bytes });
-    const before = await orgStorage(org.orgId);
+    const before = await orgStorage(target(), org.orgId);
     expect(before.reservedBytes).toBe(bytes.length);
     expect(before.activeBlobBytes).toBe(ORG_QUOTA_LIMIT - bytes.length);
 
     await expectAttached(await attachRaw(target(), org.member, { blobId: ready.blobId }));
 
-    const after = await orgStorage(org.orgId);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.reservedBytes + after.activeBlobBytes).toBe(ORG_QUOTA_LIMIT);
     expect(after.reservedBytes).toBe(0);
-    expect(await refsRow(org.orgId, ready.blobId)).toEqual({ sizeBytes: bytes.length, liveRefCount: 1, trashedRefCount: 0 });
+    expect(await refsRow(target(), org.orgId, ready.blobId)).toEqual({ sizeBytes: bytes.length, liveRefCount: 1, trashedRefCount: 0 });
   });
 
   test("16: attach into a Space the caller only views is 403 permission_denied", async () => {
@@ -465,26 +465,26 @@ describeContract("workspace-files", (target) => {
   test("18: an editor sets a WebP thumbnail on a JPEG file", async () => {
     const org = await freshOrg(target());
     const asset = await imageAsset(org.owner, "jpeg");
-    const [versionBefore] = await fileVersionsOf(org.orgId, asset.id);
+    const [versionBefore] = await fileVersionsOf(target(), org.orgId, asset.id);
     const thumb = webpBytes(200, 150);
-    const before = await orgStorage(org.orgId);
+    const before = await orgStorage(target(), org.orgId);
 
     const res = await putThumbnail(target(), org.owner, asset.id, thumb, "image/webp");
     expect(hasThumbnailOf(await json(res, 200))).toBe(true);
 
-    const versions = await fileVersionsOf(org.orgId, asset.id);
+    const versions = await fileVersionsOf(target(), org.orgId, asset.id);
     expect(versions).toHaveLength(1);
     expect(versions[0]?.id).toBe(versionBefore?.id);
     expect(versions[0]?.thumbnailBlobId).not.toBeNull();
     const thumbnailId = versions[0]?.thumbnailBlobId as string;
-    expect(await refsRow(org.orgId, thumbnailId)).toEqual({ sizeBytes: thumb.length, liveRefCount: 1, trashedRefCount: 0 });
-    expect(await refsRow(org.orgId, versionBefore?.blobId as string)).toEqual({
+    expect(await refsRow(target(), org.orgId, thumbnailId)).toEqual({ sizeBytes: thumb.length, liveRefCount: 1, trashedRefCount: 0 });
+    expect(await refsRow(target(), org.orgId, versionBefore?.blobId as string)).toEqual({
       sizeBytes: jpegBytes(800, 600).length,
       liveRefCount: 1,
       trashedRefCount: 0,
     });
 
-    const after = await orgStorage(org.orgId);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.activeBlobBytes).toBe(before.activeBlobBytes + thumb.length);
     expect(after.reservedBytes).toBe(before.reservedBytes);
   });
@@ -497,9 +497,9 @@ describeContract("workspace-files", (target) => {
     const res = await putThumbnail(target(), org.owner, asset.id, thumb, "image/jpeg");
     expect(hasThumbnailOf(await json(res, 200))).toBe(true);
 
-    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const [version] = await fileVersionsOf(target(), org.orgId, asset.id);
     expect(version?.thumbnailBlobId).not.toBeNull();
-    expect(await refsRow(org.orgId, version?.thumbnailBlobId as string)).toEqual({
+    expect(await refsRow(target(), org.orgId, version?.thumbnailBlobId as string)).toEqual({
       sizeBytes: thumb.length,
       liveRefCount: 1,
       trashedRefCount: 0,
@@ -511,20 +511,20 @@ describeContract("workspace-files", (target) => {
     const asset = await imageAsset(org.owner, "jpeg");
     const first = webpBytes(100, 100);
     await json(await putThumbnail(target(), org.owner, asset.id, first, "image/webp"), 200);
-    const [beforeReplace] = await fileVersionsOf(org.orgId, asset.id);
+    const [beforeReplace] = await fileVersionsOf(target(), org.orgId, asset.id);
     const oldThumbnailId = beforeReplace?.thumbnailBlobId as string;
-    expect(await refsRow(org.orgId, oldThumbnailId)).toEqual({ sizeBytes: first.length, liveRefCount: 1, trashedRefCount: 0 });
+    expect(await refsRow(target(), org.orgId, oldThumbnailId)).toEqual({ sizeBytes: first.length, liveRefCount: 1, trashedRefCount: 0 });
 
     const second = jpegBytes(120, 90);
     const res = await putThumbnail(target(), org.owner, asset.id, second, "image/jpeg");
     expect(hasThumbnailOf(await json(res, 200))).toBe(true);
 
-    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const [version] = await fileVersionsOf(target(), org.orgId, asset.id);
     expect(version?.thumbnailBlobId).not.toBe(oldThumbnailId);
     expect(version?.thumbnailBlobId).not.toBeNull();
-    expect(await refsRow(org.orgId, oldThumbnailId)).toBeNull();
-    expect(await reclaimJobCount(org.orgId, oldThumbnailId)).toBe(1);
-    expect(await refsRow(org.orgId, version?.thumbnailBlobId as string)).toEqual({
+    expect(await refsRow(target(), org.orgId, oldThumbnailId)).toBeNull();
+    expect(await reclaimJobCount(target(), org.orgId, oldThumbnailId)).toBe(1);
+    expect(await refsRow(target(), org.orgId, version?.thumbnailBlobId as string)).toEqual({
       sizeBytes: second.length,
       liveRefCount: 1,
       trashedRefCount: 0,
@@ -618,8 +618,8 @@ describeContract("workspace-files", (target) => {
     const asset = await imageAsset(org.owner, "jpeg");
     const thumb = webpBytes(80, 80);
     await json(await putThumbnail(target(), org.owner, asset.id, thumb, "image/webp"), 200);
-    const [source] = await fileVersionsOf(org.orgId, asset.id);
-    const before = await orgStorage(org.orgId);
+    const [source] = await fileVersionsOf(target(), org.orgId, asset.id);
+    const before = await orgStorage(target(), org.orgId);
 
     const copy = await json<FileAsset>(
       await api(target(), "POST", `${ASSETS_PATH}/${asset.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
@@ -630,27 +630,27 @@ describeContract("workspace-files", (target) => {
     expect(currentVersionOf(copy).hasThumbnail).toBe(true);
     expect(currentVersionOf(copy).versionNumber).toBe(1);
 
-    const versions = await fileVersionsOf(org.orgId, copy.id);
+    const versions = await fileVersionsOf(target(), org.orgId, copy.id);
     expect(versions).toHaveLength(1);
     expect(versions[0]?.versionNumber).toBe(1);
     expect(versions[0]?.blobId).toBe(source?.blobId);
     expect(versions[0]?.thumbnailBlobId).toBe(source?.thumbnailBlobId);
     expect(versions[0]?.thumbnailBlobId).not.toBeNull();
     expect(versions[0]?.createdBy).toBe(org.owner.userId);
-    expect(await assetCurrentVersionId(copy.id)).toBe(versions[0]?.id);
+    expect(await assetCurrentVersionId(target(), copy.id)).toBe(versions[0]?.id);
 
-    expect(await refsRow(org.orgId, source?.blobId as string)).toEqual({
+    expect(await refsRow(target(), org.orgId, source?.blobId as string)).toEqual({
       sizeBytes: jpegBytes(800, 600).length,
       liveRefCount: 2,
       trashedRefCount: 0,
     });
-    expect(await refsRow(org.orgId, source?.thumbnailBlobId as string)).toEqual({
+    expect(await refsRow(target(), org.orgId, source?.thumbnailBlobId as string)).toEqual({
       sizeBytes: thumb.length,
       liveRefCount: 2,
       trashedRefCount: 0,
     });
 
-    const after = await orgStorage(org.orgId);
+    const after = await orgStorage(target(), org.orgId);
     expect(after.activeBlobBytes).toBe(before.activeBlobBytes);
     expect(after.reservedBytes).toBe(before.reservedBytes);
   });
@@ -662,15 +662,15 @@ describeContract("workspace-files", (target) => {
       contentType: "text/plain",
       bytes: bytesOf("duplicate me"),
     });
-    const [source] = await fileVersionsOf(org.orgId, asset.id);
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    const [source] = await fileVersionsOf(target(), org.orgId, asset.id);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     const copy = await json<FileAsset>(
       await api(target(), "POST", `${ASSETS_PATH}/${asset.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
       201,
     );
     expect(copy.id).not.toBe(asset.id);
-    expect(await refsRow(org.orgId, source?.blobId as string)).toEqual({
+    expect(await refsRow(target(), org.orgId, source?.blobId as string)).toEqual({
       sizeBytes: bytesOf("duplicate me").length,
       liveRefCount: 2,
       trashedRefCount: 0,
@@ -691,8 +691,8 @@ describeContract("workspace-files", (target) => {
       }),
       201,
     );
-    const [source] = await fileVersionsOf(org.orgId, asset.id);
-    const before = await refsRow(org.orgId, source?.blobId as string);
+    const [source] = await fileVersionsOf(target(), org.orgId, asset.id);
+    const before = await refsRow(target(), org.orgId, source?.blobId as string);
 
     const view = await json<FileAsset>(await api(target(), "GET", `${ASSETS_PATH}/${asset.id}`, { cookie: org.guest.cookie }), 200);
     expect(view.access.canDuplicate).toBe(false);
@@ -700,7 +700,7 @@ describeContract("workspace-files", (target) => {
       await api(target(), "POST", `${ASSETS_PATH}/${asset.id}/duplicate`, { cookie: org.guest.cookie, body: {} }),
       "permission_denied",
     );
-    expect(await refsRow(org.orgId, source?.blobId as string)).toEqual(before);
+    expect(await refsRow(target(), org.orgId, source?.blobId as string)).toEqual(before);
     const drive = await json<{ data: FileAsset[] }>(
       await api(target(), "GET", `${ASSETS_PATH}?view=my_drive&limit=100`, { cookie: org.guest.cookie }),
       200,
@@ -711,7 +711,7 @@ describeContract("workspace-files", (target) => {
 
   test("11: a new doc in a full org is 409 workspace_storage_limit_reached", async () => {
     const org = await freshOrg(target());
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
       await api(target(), "POST", ASSETS_PATH, { cookie: org.owner.cookie, body: { kind: "doc", title: "No room" } }),
@@ -722,7 +722,7 @@ describeContract("workspace-files", (target) => {
   test("11: duplicating a doc in a full org is 409 workspace_storage_limit_reached", async () => {
     const org = await freshOrg(target());
     const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
       await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/duplicate`, { cookie: org.owner.cookie, body: {} }),
@@ -740,7 +740,7 @@ describeContract("workspace-files", (target) => {
       }),
       201,
     );
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
       await api(target(), "POST", `${ASSETS_PATH}/${doc.id}/duplicate`, { cookie: org.guest.cookie, body: {} }),
@@ -752,7 +752,7 @@ describeContract("workspace-files", (target) => {
     const org = await freshOrg(target());
     const doc = await createAssetAs(target(), org.member, { kind: "doc", title: "Trashed plan" });
     await trashAsset(target(), doc.id);
-    const before = await orgStorage(org.orgId);
+    const before = await orgStorage(target(), org.orgId);
 
     await expectErrorEnvelope(
       await initUpload(target(), org.member, {
@@ -763,7 +763,7 @@ describeContract("workspace-files", (target) => {
       }),
       "asset_trashed",
     );
-    expect((await orgStorage(org.orgId)).reservedBytes).toBe(before.reservedBytes);
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(before.reservedBytes);
   });
 
   test("15: a viewer on a trashed Doc gets 403 permission_denied on upload-init (the editor gets asset_trashed)", async () => {
@@ -802,7 +802,7 @@ describeContract("workspace-files", (target) => {
       200,
     );
     const version = currentVersionOf(fetched);
-    expect(version.id).toBe(await assetCurrentVersionId(asset.id));
+    expect(version.id).toBe(await assetCurrentVersionId(target(), asset.id));
     expect(version.versionNumber).toBe(1);
     expect(version.hasThumbnail).toBe(false);
 
@@ -827,7 +827,7 @@ describeContract("workspace-files", (target) => {
     await expectErrorEnvelope(await attachRaw(target(), org.guest, { blobId: blob.blobId }), "permission_denied");
 
     const space = await editSpace(target(), org.owner);
-    await grantGuestSpaceAccess(org.orgId, space.id, org.guest.userId);
+    await grantGuestSpaceAccess(target(), org.orgId, space.id, org.guest.userId);
     const attached = await expectAttached(
       await attachRaw(target(), org.guest, { blobId: blob.blobId, spaceId: space.id }),
     );
@@ -835,6 +835,7 @@ describeContract("workspace-files", (target) => {
   });
 
   test("20: without object storage the three routes answer 503 unavailable after the session check", async () => {
+    // Server only: it spawns a server with no object storage configured.
     if (target().name !== "server") return;
     const org = await freshOrg(target());
     const server = await spawnServer(target());
@@ -884,6 +885,7 @@ describeContract("workspace-files", (target) => {
   });
 
   test("18: thumbnail requests dropped mid-upload strand no reservation", async () => {
+    // Server only: it aborts live HTTP requests and reads stranded reservation rows.
     if (target().name !== "server") return;
     const org = await freshOrg(target());
     const asset = await imageAsset(org.member, "webp");
@@ -917,8 +919,8 @@ describeContract("workspace-files", (target) => {
     let stranded = -1;
     let reserved = -1;
     while (Date.now() < deadline) {
-      stranded = await thumbnailReservationCount(org.orgId);
-      reserved = (await orgStorage(org.orgId)).reservedBytes;
+      stranded = await thumbnailReservationCount(target(), org.orgId);
+      reserved = (await orgStorage(target(), org.orgId)).reservedBytes;
       if (stranded === 0 && reserved === 0) break;
       await Bun.sleep(100);
     }
@@ -929,34 +931,34 @@ describeContract("workspace-files", (target) => {
   test("18: a thumbnail in a full organization is 409 workspace_storage_limit_reached and leaves nothing", async () => {
     const org = await freshOrg(target());
     const asset = await imageAsset(org.member, "jpeg");
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT, 0, 0);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT, 0, 0);
 
     await expectErrorEnvelope(
       await putThumbnail(target(), org.member, asset.id, webpBytes(320, 240), "image/webp"),
       "workspace_storage_limit_reached",
     );
 
-    const [version] = await fileVersionsOf(org.orgId, asset.id);
+    const [version] = await fileVersionsOf(target(), org.orgId, asset.id);
     expect(version?.thumbnailBlobId).toBeNull();
-    expect(await thumbnailBlobCount(org.orgId)).toBe(0);
-    expect(await thumbnailReservationCount(org.orgId)).toBe(0);
-    expect((await orgStorage(org.orgId)).reservedBytes).toBe(0);
+    expect(await thumbnailBlobCount(target(), org.orgId)).toBe(0);
+    expect(await thumbnailReservationCount(target(), org.orgId)).toBe(0);
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(0);
   });
 
   test("18: a thumbnail succeeds once an expired reservation is pruned", async () => {
     const org = await freshOrg(target());
     const asset = await imageAsset(org.member, "jpeg");
-    const [source] = await fileVersionsOf(org.orgId, asset.id);
+    const [source] = await fileVersionsOf(target(), org.orgId, asset.id);
     const thumb = webpBytes(320, 240);
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - thumb.length, 0, 1000);
-    await insertExpiredReservation(org.orgId, source?.blobId as string, 1000);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT - thumb.length, 0, 1000);
+    await insertExpiredReservation(target(), org.orgId, source?.blobId as string, 1000);
 
     const updated = await json<FileAsset>(
       await putThumbnail(target(), org.member, asset.id, thumb, "image/webp"),
       200,
     );
     expect(currentVersionOf(updated).hasThumbnail).toBe(true);
-    expect((await orgStorage(org.orgId)).reservedBytes).toBe(0);
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(0);
   });
 
   test("16: attach succeeds after an expired reservation is pruned, for a blob without one", async () => {
@@ -972,10 +974,10 @@ describeContract("workspace-files", (target) => {
       bytes: bytesOf("real-bytes-here"),
     });
     const size = blob.bytes.length;
-    await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - size, 0, 1000);
-    await insertExpiredReservation(org.orgId, dummy.blobId, 1000);
+    await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT - size, 0, 1000);
+    await insertExpiredReservation(target(), org.orgId, dummy.blobId, 1000);
 
     await expectAttached(await attachRaw(target(), org.member, { blobId: blob.blobId }));
-    expect((await orgStorage(org.orgId)).reservedBytes).toBe(0);
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(0);
   });
 });
