@@ -46,7 +46,7 @@ describe('calendar module menu on a phone', () => {
     setPhone(true);
     mountShell('/calendar');
     expect(screen.queryByLabelText(/^(Show|Hide) module menu$/)).toBeNull();
-    expect(screen.queryByText('Calendar Layers')).toBeNull();
+    expect(screen.queryByText('Calendars')).toBeNull();
   });
 
   it('stays open on a desktop', () => {
@@ -60,7 +60,7 @@ describe('calendar module menu on a phone', () => {
     mountShell('/calendar');
     await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
     const drawer = await screen.findByRole('dialog');
-    expect(within(drawer).getByText('Calendar Layers')).toBeTruthy();
+    expect(within(drawer).getByText('Calendars')).toBeTruthy();
   });
 
   it('leaving the calendar for chat on a phone shows the chat list', async () => {
