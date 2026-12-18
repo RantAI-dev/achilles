@@ -1134,8 +1134,10 @@ fn a_skipped_gap_the_index_holds_is_accepted() {
 
 #[test]
 fn a_delete_reaching_into_an_unheld_skipped_gap_is_refused() {
-    // The entry's end clock (6) spans the gap, but the gap carries no clocks: a
-    // delete range inside it is not covered by the limit.
+    // The refusal comes from the entry rule: the skipped gap 4..6 is past the known
+    // clock 4. The end clock (6) covers the delete range 4..6 on its own, so the delete
+    // limit would accept it. This pins the entry rule for a delete-carrying update, not
+    // a separate delete rule.
     let (doc, index) = loaded(42, "hi");
     let mut update = wire(
         &UpdateSpec::one_client(
