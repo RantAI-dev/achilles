@@ -33,10 +33,26 @@ use crate::serve::ServerError;
 pub struct CrdtBoot {
     pub state: CrdtState,
     compaction_shutdown: watch::Sender<bool>,
+    compaction_receiver: Mutex<Option<watch::Receiver<bool>>>,
+    compaction_store: Arc<CrdtStore>,
     compaction_worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl CrdtBoot {
+    /// Starts the compaction worker, where the other background workers start: after the
+    /// listener binds, so a boot that fails before then never polls the database. A second
+    /// call does nothing, because the receiver has already gone to the worker.
+    pub fn spawn_worker(&self) {
+        let receiver = lock(&self.compaction_receiver).take();
+        let Some(receiver) = receiver else {
+            return;
+        };
+        let worker = tokio::spawn(run_compaction_worker(
+            Arc::clone(&self.compaction_store),
+            receiver,
+        ));
+        *lock(&self.compaction_worker) = Some(worker);
+    }
     /// Drains the rooms and checkpoints, then stops the compaction worker. Call only after
     /// the gateway has drained its sockets, so no room gains a member after this starts.
     pub async fn drain_after_gateway(&self) {
@@ -49,6 +65,14 @@ impl CrdtBoot {
 
     fn take_worker(&self) -> Option<JoinHandle<()>> {
         lock(&self.compaction_worker).take()
+    }
+}
+
+impl Drop for CrdtBoot {
+    fn drop(&mut self) {
+        // Signal rather than rely on the sender disappearing with the fields: no path
+        // leaves a spawned worker running after the boot is gone.
+        let _ = self.compaction_shutdown.send(true);
     }
 }
 
@@ -86,8 +110,9 @@ fn check_handler_limits(
     Ok(())
 }
 
-/// Builds the store, the room manager and the compaction worker, and spawns the worker.
-/// `notify` is the shared outbox wake every other writer uses.
+/// Builds the store and the room manager, but does not spawn the compaction worker:
+/// the caller starts it with `spawn_worker` once its listener has bound. `notify` is
+/// the shared outbox wake every other writer uses.
 #[allow(
     clippy::too_many_arguments,
     reason = "boot gathers one dependency per existing service"
@@ -127,8 +152,8 @@ pub fn build(
     let manager = RoomManager::new(config, room_store, access, handlers.clone());
     let handler_kinds: HashSet<AssetKind> = handlers.keys().copied().collect();
 
-    let (compaction_shutdown, compaction_rx) = watch::channel(false);
-    let compaction_worker = tokio::spawn(run_compaction_worker(store.clone(), compaction_rx));
+    let (compaction_shutdown, compaction_receiver) = watch::channel(false);
+    let compaction_store = Arc::clone(&store);
 
     Ok(CrdtBoot {
         state: CrdtState::new(
@@ -143,7 +168,9 @@ pub fn build(
             max_frame_bytes,
         ),
         compaction_shutdown,
-        compaction_worker: Mutex::new(Some(compaction_worker)),
+        compaction_receiver: Mutex::new(Some(compaction_receiver)),
+        compaction_store,
+        compaction_worker: Mutex::new(None),
     })
 }
 
@@ -151,10 +178,101 @@ pub fn build(
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #[allow(clippy::panic, reason = "tests")]
 mod tests {
-    use achilles_core::config::DbConfig;
+    use achilles_core::config::{DbConfig, WebConfig};
     use achilles_db::Db;
+    use uuid::Uuid;
 
     use super::*;
+
+    struct InactiveSessions;
+
+    impl achilles_realtime::gateway::SessionCheck for InactiveSessions {
+        fn session_by_id(
+            &self,
+            _session_id: Uuid,
+        ) -> achilles_realtime::BoxFuture<
+            '_,
+            Result<achilles_auth::SessionContext, achilles_realtime::gateway::SessionCheckError>,
+        > {
+            Box::pin(async { Err(achilles_realtime::gateway::SessionCheckError::Inactive) })
+        }
+    }
+
+    struct EmptyVisibility;
+
+    impl achilles_realtime::gateway::PresenceVisibility for EmptyVisibility {
+        fn visible<'a>(
+            &'a self,
+            _viewer: &'a achilles_auth::SessionContext,
+            _targets: &'a [Uuid],
+        ) -> achilles_realtime::BoxFuture<
+            'a,
+            Result<HashSet<Uuid>, achilles_realtime::gateway::VisibilityError>,
+        > {
+            Box::pin(async { Ok(HashSet::new()) })
+        }
+    }
+
+    /// A boot over a pool that reaches nothing: building it must not query, and the worker
+    /// it later spawns fails its first poll and then waits for the shutdown signal.
+    fn test_boot() -> CrdtBoot {
+        let db = Db::connect_lazy(&DbConfig {
+            url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
+            max_connections: 1,
+            acquire_timeout: Duration::from_millis(100),
+        })
+        .unwrap();
+        let pool = db.pool().clone();
+        let perm: Arc<dyn achilles_perm::PermissionService> =
+            Arc::new(achilles_perm::PgPermissionService::new(pool.clone()));
+        let workspace = WorkspaceService::new(
+            pool.clone(),
+            perm,
+            achilles_workspace::WorkspaceHooks::default(),
+        );
+        let tickets = Arc::new(TicketStore::new(
+            Arc::new(achilles_realtime::clock::SystemClock),
+            achilles_realtime::ticket::TicketSettings::default(),
+        ));
+        let gateway = Gateway::new(
+            achilles_realtime::gateway::GatewaySettings::default(),
+            Arc::clone(&tickets),
+            Arc::new(InactiveSessions),
+            Arc::new(EmptyVisibility),
+            Arc::new(achilles_realtime::bus::BroadcastBus::new(16)),
+        );
+        let auth_service = Arc::new(achilles_auth::AuthService::new(
+            pool.clone(),
+            Arc::new(achilles_auth::LogOnly),
+            achilles_auth::AuthSettings {
+                web_origin: "http://web.allowed.test".to_owned(),
+                session_ttl: Duration::from_secs(3600),
+                session_idle_timeout: Duration::from_secs(1800),
+            },
+        ));
+        let auth = AuthState::new(
+            auth_service,
+            WebConfig {
+                cors_allowed_origins: Vec::new(),
+                web_origin: "http://web.allowed.test".to_owned(),
+                trusted_proxies: Vec::new(),
+            },
+            false,
+            Duration::from_secs(3600),
+        );
+        build(
+            pool,
+            workspace,
+            Arc::new(Notify::new()),
+            tickets,
+            gateway,
+            auth,
+            vec!["http://web.allowed.test".to_owned()],
+            1_048_576,
+            Duration::from_secs(10),
+        )
+        .unwrap()
+    }
 
     #[test]
     fn checkpoint_wait_leaves_room_after_it_at_500ms_10s_and_120s() {
@@ -213,5 +331,42 @@ mod tests {
             ),
             "unexpected error: {err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn build_starts_no_worker_and_drop_stops_a_spawned_one() {
+        let boot = test_boot();
+        assert!(
+            lock(&boot.compaction_worker).is_none(),
+            "build starts no worker, so a boot failing later never polls the database"
+        );
+        assert!(
+            lock(&boot.compaction_receiver).is_some(),
+            "the receiver waits for spawn_worker"
+        );
+
+        boot.spawn_worker();
+        assert!(
+            lock(&boot.compaction_worker).is_some(),
+            "spawn_worker starts the worker"
+        );
+        boot.spawn_worker();
+        assert!(
+            lock(&boot.compaction_receiver).is_none(),
+            "a second spawn_worker hands out no second receiver"
+        );
+
+        let probe = boot.compaction_shutdown.subscribe();
+        let worker = boot.take_worker().expect("the spawned worker");
+        drop(boot);
+        assert!(
+            *probe.borrow(),
+            "dropping the boot sends the shutdown signal on its own"
+        );
+        // Two poll intervals: the worker may already be waiting out one when the signal lands.
+        tokio::time::timeout(Duration::from_secs(10), worker)
+            .await
+            .expect("the worker stops after the drop")
+            .unwrap();
     }
 }
