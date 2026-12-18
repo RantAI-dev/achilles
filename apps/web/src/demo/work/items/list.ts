@@ -15,6 +15,7 @@ import {
   encodeOpaque,
 } from './extras';
 import { activeBlockers } from './graph';
+import { itemMatchesSources } from './query';
 import { toSummary } from './projection';
 import {
   ALLOWED_CATEGORIES,
@@ -465,6 +466,7 @@ function matchesFilters(work: WorkScope, row: WorkItem, filter: ItemsFilter): bo
     const blocked = activeBlockers(work.state, row).length > 0;
     if (blocked !== filter.isBlocked) return false;
   }
+  if (filter.sources.length > 0 && !itemMatchesSources(work, row.id, filter.sources)) return false;
   return true;
 }
 
@@ -501,10 +503,6 @@ export function handleListWorkItems(ctx: RequestContext): Response {
         ? requireProductRead(work, filter.focus.id, true)
         : requireProjectRead(work, filter.focus.id, false);
     if (denied) return denied;
-  }
-
-  if (filter.sources.length > 0) {
-    return jsonResponse({ data: [], nextCursor: null }, 200, ctx.requestId);
   }
 
   const rows: WorkItem[] = [];

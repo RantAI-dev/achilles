@@ -1,6 +1,7 @@
 import { CONTEXT_ROUTES } from './work/contexts';
 import { ITEM_ROUTES } from './work/items';
 import { DELIVERY_ROUTES } from './work/delivery';
+import { RESOURCE_ROUTES } from './work/resources';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
 import orgFixture from './fixtures/org.json';
@@ -177,7 +178,7 @@ const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([patte
 const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
-  ...[...CONTEXT_ROUTES, ...ITEM_ROUTES, ...DELIVERY_ROUTES].map(([pattern, caller, methods]) => route(pattern, caller, methods)),
+  ...[...CONTEXT_ROUTES, ...ITEM_ROUTES, ...DELIVERY_ROUTES, ...RESOURCE_ROUTES].map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
   route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
   route('/v1/auth/logout', false, { POST: handleLogout }),
