@@ -12,6 +12,7 @@ import type { AssetResponse } from '../../../../api/clients/workspace';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../../../api/queries/workspaceKeys';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { DriveFileGrid } from '../DriveFileGrid';
+import { fileSummaryLabel, fileTypeLabel } from '../driveCells';
 import type { DriveAssetActions } from '../driveTypes';
 import { scriptedMount } from './scriptedMount';
 
@@ -244,5 +245,26 @@ describe('Drive grid thumbnail refusals and file facts', () => {
     const docCard = screen.getByText('Plain doc').closest('div.group.rounded-lg');
     expect(docCard?.textContent).not.toContain('KB');
     expect(docCard?.textContent).not.toContain('PNG');
+  });
+
+  it('labels extensionless, trailing-dot, hidden and long-extension names as File', async () => {
+    expect(fileTypeLabel(null, 'README')).toBe('File');
+    expect(fileTypeLabel(null, 'report.')).toBe('File');
+    expect(fileTypeLabel(null, '.env')).toBe('File');
+    expect(fileTypeLabel(null, 'photo.averylongextension')).toBe('File');
+    expect(fileTypeLabel(null, 'notes.md')).toBe('MD');
+    expect(fileTypeLabel('application/octet-stream', 'archive.tar.gz')).toBe('GZ');
+    expect(
+      fileSummaryLabel({ contentType: '', sizeBytes: 1536, hasThumbnail: false }, 'report.')
+    ).toBe('File · 1.5 KB');
+
+    const dotty = fileAsset('asset-dotty', 'report.', {
+      contentType: '',
+      sizeBytes: 1536,
+      hasThumbnail: false,
+    });
+    mountGrid([dotty], {});
+    const meta = await screen.findByText('File · 1.5 KB');
+    expect(meta.className).toContain('truncate');
   });
 });

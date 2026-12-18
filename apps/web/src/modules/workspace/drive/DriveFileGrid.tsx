@@ -152,7 +152,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
             </div>
 
             {summary && (
-              <p className="text-xs text-muted-foreground tabular-nums">
+              <p className="text-xs text-muted-foreground tabular-nums truncate">
                 {fileSummaryLabel(summary, a.title)}
               </p>
             )}

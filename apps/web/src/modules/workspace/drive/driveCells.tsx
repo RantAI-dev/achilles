@@ -5,7 +5,7 @@ import { formatBytes } from '../../../lib/formatBytes';
 import { formatRelative } from '../../../lib/notifications/relativeTime';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import type { WorkspaceAssetType } from '../../../types/achilles';
-import { normalizedContentType } from './filePreviewKind';
+import { filenameExtension, normalizedContentType } from './filePreviewKind';
 
 /** The icon of one server kind; plain files have no editor icon, so they get a plain file glyph. */
 export const AssetKindIcon: React.FC<{ kind: string }> = ({ kind }) => {
@@ -54,8 +54,10 @@ export function fileTypeLabel(contentType: string | null | undefined, filename: 
     const subtype = declared.split('/')[1] ?? '';
     if (subtype !== '' && subtype.length <= 10) return subtype.toUpperCase();
   }
-  const dot = filename.trim().toLowerCase().lastIndexOf('.');
-  return dot > 0 ? filename.trim().slice(dot + 1).toUpperCase() : 'File';
+  // filenameExtension yields nothing for a trailing dot or a hidden name, so those (and an
+  // extension too long to stay a short label) read as a plain File.
+  const extension = filenameExtension(filename);
+  return extension !== '' && extension.length <= 10 ? extension.toUpperCase() : 'File';
 }
 
 /** The meta line of one file card ("PNG · 1.5 KB"), or null for an asset with no file facts. */
