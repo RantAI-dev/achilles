@@ -60,13 +60,6 @@ async fn kinds_until_close(client: &mut Client) -> Vec<String> {
     }
 }
 
-/// Gives every ready task its turns without moving the paused clock.
-async fn turns() {
-    for _ in 0..200 {
-        tokio::task::yield_now().await;
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_recheck_during_the_join_encode_makes_the_join_stale() {
     let config = CollabConfig {
@@ -94,8 +87,8 @@ async fn a_recheck_during_the_join_encode_makes_the_join_stale() {
         .expect("the pause gate was never reached");
 
     // Inside the encode window now: bump the epoch with a recheck and revoke her grant.
-    // The recheck's bump is its first step, so the settle below is all it needs to land it
-    // while the actor is still parked at the gate.
+    // The recheck's bump is its first, synchronous step, so one settle lands it while the
+    // actor is still parked at the gate.
     h.access.revoke(h.asset, ada.user_id);
     let manager = Arc::clone(&h.manager);
     let asset = h.asset;
@@ -104,7 +97,7 @@ async fn a_recheck_during_the_join_encode_makes_the_join_stale() {
             .recheck(RecheckScope::Asset { asset_id: asset })
             .await;
     });
-    turns().await;
+    h.settle().await;
     gate.release();
 
     // No SYNC was ever queued for her: the stale join checks access again and is refused.
