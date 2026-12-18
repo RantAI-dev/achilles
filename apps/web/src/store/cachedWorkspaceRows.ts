@@ -55,10 +55,9 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     ownerId: row.owner.id,
     updatedAt: row.updatedAt,
     starred: row.isStarred,
-    // The server has no per-file AI flag: only the seeded fixture decides, so a runtime entry
-    // (create/link) never makes a file allowed and a runtime patch never clears a seeded
-    // exclusion. No seeded entry means exclusion unknown, so excluded.
-    aiExcluded: seeded ? seeded.aiExcluded === true : true,
+    // The server has no per-file AI flag. A runtime write may add an exclusion but never clear a
+    // seeded one, and no seeded entry means exclusion unknown, so excluded.
+    aiExcluded: seeded ? seeded.aiExcluded === true || content?.aiExcluded === true : true,
     linkAccess: 'private',
     disableDownload: true,
     guests: [],
@@ -203,7 +202,13 @@ export function serverRetrievalCheck(
   if (!asset.spaceId && aiExcludedFolders.some((f) => f.excluded)) {
     return { allowed: false, reason: 'folder_excluded' };
   }
-  if (isAiExcludedByFolder(asset, space?.name, aiExcludedFolders)) {
+  // A runtime folder write must not take a seeded file out of a folder rule: match both folders.
+  const seededFolder = getSeededAssetContent(asset.id)?.folder;
+  if (
+    isAiExcludedByFolder(asset, space?.name, aiExcludedFolders) ||
+    (seededFolder !== undefined &&
+      isAiExcludedByFolder({ ...asset, folder: seededFolder }, space?.name, aiExcludedFolders))
+  ) {
     return { allowed: false, reason: 'folder_excluded' };
   }
   return { allowed: true };

@@ -326,7 +326,7 @@ describe('mapAsset least-revealing defaults', () => {
     }
   });
 
-  it('decides AI exclusion from the seeded fixture alone, never a runtime patch', () => {
+  it('never lets a runtime patch clear a seeded AI exclusion', () => {
     const hrId = '8c8ec940-719b-5212-a287-45babe110307';
     const seededId = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
     try {
@@ -345,10 +345,11 @@ describe('mapAsset least-revealing defaults', () => {
       const plain = mapAsset(assetRow({ id: seededId, title: 'Team Onboarding Guide' }));
       expect(plain.aiExcluded).toBe(false);
       expect(serverRetrievalCheck(plain, [space({})], [])).toEqual({ allowed: true });
+      // A runtime write may add an exclusion, never remove one.
       setAssetContent(seededId, { aiExcluded: true });
       expect(
         serverRetrievalCheck(mapAsset(assetRow({ id: seededId })), [space({})], [])
-      ).toEqual({ allowed: true });
+      ).toEqual({ allowed: false, reason: 'confidential_excluded' });
     } finally {
       resetAssetContent();
     }
@@ -403,6 +404,24 @@ describe('serverRetrievalCheck', () => {
       assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', title: 'Team Onboarding Guide' })
     );
     expect(serverRetrievalCheck(visible, [space({})], leadershipRule)).toEqual({ allowed: true });
+  });
+
+  it('keeps a seeded file under its folder rule after a runtime folder write', () => {
+    const wikiRule: AiExcludedFolder[] = [
+      { id: 'f-3', name: 'Company Wiki', department: '', itemCount: 1, excluded: true },
+    ];
+    const seededId = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
+    try {
+      setAssetContent(seededId, { folder: 'Scratch' });
+      const moved = mapAsset(assetRow({ id: seededId, title: 'Team Onboarding Guide' }));
+      expect(moved.folder).toBe('Scratch');
+      expect(serverRetrievalCheck(moved, [space({})], wikiRule)).toEqual({
+        allowed: false,
+        reason: 'folder_excluded',
+      });
+    } finally {
+      resetAssetContent();
+    }
   });
 
   it('denies a file in an AI-excluded folder', () => {
