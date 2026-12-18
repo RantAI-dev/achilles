@@ -105,8 +105,8 @@ fn truncated_and_trailing_bytes_are_refused() {
 
 #[test]
 fn an_oversized_client_id_is_refused_wherever_it_appears() {
-    // 2^53 is past the largest canonical varuint, so the integer bound refuses it before
-    // the client-id bound is even reached.
+    // 2^53 is past the largest canonical varuint, so the integer bound refuses it in
+    // every position a client id can appear (header, origin, delete set).
     let too_big = 1_u64 << 53;
     let header = UpdateSpec::one_client(too_big, 0, paragraph_blocks());
     assert_eq!(
