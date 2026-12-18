@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Check, Link2, PlusCircle } from 'lucide-react';
+import { useAccess } from '../../api/AccessProvider';
 import { Button } from '../../components/ui/button';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { formatTaskDueDate } from '../../lib/taskDates';
 import { useAchilles } from '../../store/AchillesContext';
 import type { MeetingActionItem, UserProfile } from '../../types/achilles';
+import { useServerNavigation } from '../tasks/serverWork/navigation';
 import { makeMeetingActionSource, openWorkItem } from '../tasks/workCommands/sourceRefs';
 import { useSourceWorkController } from '../tasks/workCommands/useSourceWork';
 import { WorkBacklinks } from '../tasks/workCommands/WorkBacklinks';
@@ -35,13 +37,18 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
   getUserById,
 }) => {
   const app = useAchilles();
+  const access = useAccess();
+  const navigation = useServerNavigation();
+  const apiMode = access.route('tasks') === 'api';
   const source = useMemo(
     () => makeMeetingActionSource(meetingId, meetingTitle, action.id),
     [meetingId, meetingTitle, action.id]
   );
-  const defaultAssigneeId = app.users.some((user) => user.id === action.assigneeId)
-    ? action.assigneeId
-    : app.currentUser.id;
+  const defaultAssigneeId = apiMode
+    ? action.assigneeId || app.currentUser.id
+    : app.users.some((user) => user.id === action.assigneeId)
+      ? action.assigneeId
+      : app.currentUser.id;
   const controller = useSourceWorkController({
     source,
     sourceHint:
@@ -55,7 +62,17 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
     onCreated: onPushed,
   });
   const [pushError, setPushError] = useState<string | null>(null);
+  const [pushing, setPushing] = useState(false);
   const pic = getUserById(action.assigneeId);
+  const hasOrigin = controller.links.some((row) => row.relation === 'origin');
+  const isPushed = pushed || hasOrigin;
+  const openItem = (itemId: string) => {
+    if (apiMode) {
+      navigation.open({ kind: 'item', id: itemId });
+      return;
+    }
+    openWorkItem(app, itemId);
+  };
 
   const meta = (
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
@@ -70,17 +87,23 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
     return <div className="flex items-center justify-between gap-2">{meta}</div>;
   }
 
-  const pushToTasks = () => {
-    if (pushed) {
+  const pushToTasks = async () => {
+    if (isPushed) {
       app.showToast('Already in Work', 'This meeting action already created a work item.', 'info');
       return;
     }
-    const result = controller.createDirect();
-    if (result.ok) {
-      setPushError(null);
-      onPushed();
-    } else {
-      setPushError(result.error ?? 'Could not create work from this action item.');
+    if (pushing) return;
+    setPushing(true);
+    try {
+      const result = await controller.createDirect();
+      if (result.ok) {
+        setPushError(null);
+        onPushed();
+      } else {
+        setPushError(result.error ?? 'Could not create work from this action item.');
+      }
+    } finally {
+      setPushing(false);
     }
   };
 
@@ -92,15 +115,16 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
           <Button
             variant="outline"
             size="sm"
-            onClick={pushToTasks}
+            disabled={pushing}
+            onClick={() => void pushToTasks()}
             className={
-              pushed
+              isPushed
                 ? 'h-8 border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15 max-sm:h-11'
                 : 'h-8 max-sm:h-11'
             }
           >
-            {pushed ? <Check className="h-3.5 w-3.5" /> : <PlusCircle className="h-3.5 w-3.5" />}
-            {pushed ? 'Pushed to Tasks' : 'Push to Tasks'}
+            {isPushed ? <Check className="h-3.5 w-3.5" /> : <PlusCircle className="h-3.5 w-3.5" />}
+            {isPushed ? 'Pushed to Tasks' : 'Push to Tasks'}
           </Button>
           <Button
             variant="default"
@@ -137,9 +161,9 @@ export const MeetingActionWork: React.FC<MeetingActionWorkProps> = ({
       )}
       <WorkBacklinks
         links={controller.links}
-        onOpen={(itemId) => openWorkItem(app, itemId)}
+        onOpen={openItem}
         onUnlink={(linkId) => {
-          controller.unlink(linkId);
+          void controller.unlink(linkId);
         }}
         variant="list"
         emptyText="No linked work yet."

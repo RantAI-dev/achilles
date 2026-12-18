@@ -3,6 +3,7 @@ import { useAccess } from '../../api/AccessProvider';
 import type { Conversation } from '../../api/clients/chat';
 import { cn } from '../../lib/cn';
 import { useAchilles } from '../../store/AchillesContext';
+import { useServerNavigation } from '../tasks/serverWork/navigation';
 import { openWorkItem } from '../tasks/workCommands/sourceRefs';
 import { makeChatSource } from '../tasks/workCommands/sourceRefs';
 import { useSourceBacklinks, useSourceWorkController } from '../tasks/workCommands/useSourceWork';
@@ -74,8 +75,10 @@ export const ChatWorkProvider: React.FC<{
   const access = useAccess();
   const [target, setTarget] = useState<{ kind: 'create' | 'link'; messageId: string } | null>(null);
   const showActions = access.canAccess('tasks');
+  const tasksRoute = access.route('tasks');
   const available =
-    showActions && access.route('tasks') === 'demo' && app.isDemoMode;
+    showActions &&
+    (tasksRoute === 'api' || (tasksRoute === 'demo' && app.isDemoMode));
   const disabledReason =
     showActions && !available
       ? 'Work capture and linking are not available on this server yet.'
@@ -146,18 +149,27 @@ const ChatMessageWorkLinksInner: React.FC<{
   isSelf: boolean;
 }> = ({ messageId, conversationId, conversation, isSelf }) => {
   const app = useAchilles();
+  const access = useAccess();
+  const navigation = useServerNavigation();
   const source = useMemo(
     () => makeChatSource({ id: conversationId, kind: conversation.kind, name: conversation.name }, messageId),
     [conversationId, conversation.kind, conversation.name, messageId]
   );
   const { rows, unlink } = useSourceBacklinks(source);
   if (rows.length === 0) return null;
+  const openItem = (itemId: string) => {
+    if (access.route('tasks') === 'api') {
+      navigation.open({ kind: 'item', id: itemId });
+      return;
+    }
+    openWorkItem(app, itemId);
+  };
   return (
     <WorkBacklinks
       links={rows}
-      onOpen={(itemId) => openWorkItem(app, itemId)}
+      onOpen={openItem}
       onUnlink={(linkId) => {
-        unlink(linkId);
+        void unlink(linkId);
       }}
       variant="chips"
       className={cn('mt-1 max-w-full', isSelf && 'justify-end')}

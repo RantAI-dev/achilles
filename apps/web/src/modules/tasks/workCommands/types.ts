@@ -14,8 +14,14 @@ export interface WorkSource {
   kindLabel: string;
 }
 
+export interface WorkBacklinkItem {
+  id: string;
+  key?: string;
+  title: string;
+}
+
 export interface WorkBacklinkRow {
-  item: TaskItem;
+  item: WorkBacklinkItem | TaskItem;
   relation: 'origin' | 'reference';
   linkId?: string;
   canUnlink: boolean;
@@ -28,6 +34,26 @@ export interface WorkTaskDraft {
   assigneeId: string;
   dueDate: string | null;
   priority: TaskPriority;
+}
+
+export interface WorkProjectOption {
+  id: string;
+  name: string;
+  key?: string;
+  visibility?: string;
+}
+
+export interface WorkAssigneeOption {
+  id: string;
+  name: string;
+}
+
+export interface WorkLinkCandidate {
+  id: string;
+  key?: string;
+  title: string;
+  projectLabel: string;
+  stateLabel: string;
 }
 
 export interface SourceCreateResult {

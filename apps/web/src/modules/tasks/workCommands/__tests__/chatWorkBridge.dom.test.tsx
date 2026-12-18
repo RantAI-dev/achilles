@@ -149,8 +149,7 @@ describe('Chat Work bridge', () => {
     void user;
   }, 20000);
 
-  it('shows disabled Work actions on a server door instead of faking writes', async () => {
-    const user = userEvent.setup();
+  it('offers enabled Work actions on an API server door', async () => {
     render(
       <Providers>
         <AccessProvider
@@ -165,11 +164,9 @@ describe('Chat Work bridge', () => {
     const row = await findMessageRow(/Morning team!/);
     const create = within(row).getByRole('button', { name: 'Create work' }) as HTMLButtonElement;
     const link = within(row).getByRole('button', { name: 'Link existing work' }) as HTMLButtonElement;
-    expect(create.disabled).toBe(true);
-    expect(link.disabled).toBe(true);
-    expect(create.getAttribute('title')).toContain('server');
-    await user.click(create);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(create.disabled).toBe(false);
+    expect(link.disabled).toBe(false);
+    expect(create.getAttribute('title')).not.toContain('server');
     expect(row).toBeTruthy();
   }, 20000);
 });

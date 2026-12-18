@@ -12,6 +12,7 @@ import {
   workLocalAvailable,
 } from './sourceOperations';
 import { availableProjects, eligibleAssignees } from './workRules';
+import { useApiSourceBacklinks, useApiSourceWork } from './useApiSourceWork';
 import type { SourceCreateResult, WorkBacklinkRow, WorkSource, WorkTaskDraft } from './types';
 import { isIsoDate } from '../../../lib/taskDates';
 
@@ -62,31 +63,57 @@ function normalizedDraft(
   };
 }
 
+function toastCreated(
+  app: ReturnType<typeof useAchilles>,
+  result: SourceCreateResult & { itemId?: string },
+  draft: WorkTaskDraft
+) {
+  if (result.existing) {
+    app.showToast('Already in Work', 'This source already created a work item.', 'info');
+  } else {
+    app.showToast('Work created', `${draft.title.trim()} added to Work.`, 'success');
+  }
+}
+
 export function useSourceWorkController(options: SourceWorkOptions) {
   const app = useAchilles();
   const access = useAccess();
   const { state, actions } = useConnectedWork();
   const tasksAccessible = access.canAccess('tasks');
-  const demoRoute = access.route('tasks') === 'demo';
+  const tasksRoute = access.route('tasks');
+  const demoRoute = tasksRoute === 'demo';
   const localAvailable = workLocalAvailable(app, { tasksAccessible, demoRoute });
+  const apiRoute = tasksAccessible && tasksRoute === 'api';
   const guestRestricted = Boolean(options.restrictGuest && app.currentUser.orgRole === 'guest');
   const visible = tasksAccessible && !guestRestricted && Boolean(options.source);
+  const routeAvailable = apiRoute || localAvailable;
   const disabledReason = !tasksAccessible
     ? null
-    : !localAvailable
-      ? 'Work capture and linking are not available on this server yet.'
-      : guestRestricted
-        ? 'Guests cannot create work from meetings.'
+    : guestRestricted
+      ? 'Guests cannot create work from meetings.'
+      : !routeAvailable
+        ? 'Work capture and linking are not available on this server yet.'
         : null;
-  const available = Boolean(visible && localAvailable && !disabledReason && options.source);
-  const links = useMemo(
-    () =>
-      localAvailable ? collectSourceBacklinks(app, state.itemLinks, options.source) : [],
-    [localAvailable, app.currentUser, app.tasks, app.projects, app.teams, state.itemLinks, options.source]
-  );
-  const initial = normalizedDraft(app, options);
+  const available = Boolean(visible && routeAvailable && !disabledReason && options.source);
   const [createOpen, setCreateOpen] = useState(options.initialDialog === 'create');
   const [linkOpen, setLinkOpen] = useState(options.initialDialog === 'link');
+  const api = useApiSourceWork({
+    enabled: available && apiRoute,
+    source: options.source,
+    createOpen,
+    linkOpen,
+    defaultTitle: options.defaultTitle,
+    defaultProjectId: options.defaultProjectId,
+    defaultAssigneeId: options.defaultAssigneeId,
+    defaultDueDate: options.defaultDueDate,
+    defaultPriority: options.defaultPriority,
+  });
+  const demoLinks = useMemo(
+    () => (localAvailable ? collectSourceBacklinks(app, state.itemLinks, options.source) : []),
+    [localAvailable, app.currentUser, app.tasks, app.projects, app.teams, state.itemLinks, options.source]
+  );
+  const links: WorkBacklinkRow[] = apiRoute ? api.links : demoLinks;
+  const initial = apiRoute ? api.initialDraft : normalizedDraft(app, options);
 
   const closeDialogs = () => {
     setCreateOpen(false);
@@ -110,32 +137,29 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     setLinkOpen(true);
   };
 
-  const submitCreate = (draft: WorkTaskDraft): string | null => {
-    const result = createWorkFromSource(app, options.source, draft, { available });
+  const submitCreate = async (draft: WorkTaskDraft): Promise<string | null> => {
+    const result = apiRoute
+      ? await api.createWork(draft)
+      : createWorkFromSource(app, options.source, draft, { available: localAvailable && available });
     if (!result.ok || !result.itemId) {
       return result.error ?? 'Could not create work. Check the project and permissions, then try again.';
     }
-    if (result.existing) {
-      app.showToast('Already in Work', 'This source already created a work item.', 'info');
-    } else {
-      app.showToast('Work created', `${draft.title.trim()} added to Work.`, 'success');
-    }
+    toastCreated(app, result, draft);
     options.onCreated?.(result.itemId);
     setCreateOpen(false);
     options.onDialogClosed?.();
     return null;
   };
 
-  const submitLink = (itemId: string): string | null => {
-    const result = linkWorkToSource(
-      app,
-      state,
-      options.source,
-      itemId,
-      actions.addItemLink,
-      { available }
-    );
-    if (!result.ok) return result.error ?? 'Could not link work. Check permissions and try again.';
+  const submitLink = async (itemId: string): Promise<string | null> => {
+    const result = apiRoute
+      ? await api.linkExisting(itemId)
+      : linkWorkToSource(app, state, options.source, itemId, actions.addItemLink, {
+          available: localAvailable && available,
+        });
+    if (!result.ok) {
+      return result.error ?? 'Could not link work. Check permissions and try again.';
+    }
     if (!result.existing) {
       app.showToast('Work linked', 'Only a reference was added. Nothing was copied.', 'success');
     }
@@ -144,9 +168,22 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     return null;
   };
 
-  const createDirect = (overrides?: Partial<WorkTaskDraft>): SourceCreateResult => {
+  const createDirect = async (
+    overrides?: Partial<WorkTaskDraft>
+  ): Promise<SourceCreateResult> => {
+    if (apiRoute) {
+      const result = await api.createDirect(overrides);
+      if (result.ok && result.itemId) {
+        const draft = { ...api.initialDraft, ...overrides };
+        toastCreated(app, result, draft);
+        options.onCreated?.(result.itemId);
+      }
+      return result;
+    }
     const draft = { ...initial, ...overrides };
-    const result = createWorkFromSource(app, options.source, draft, { available });
+    const result = createWorkFromSource(app, options.source, draft, {
+      available: localAvailable && available,
+    });
     if (result.ok && result.itemId) {
       if (!result.existing) {
         app.showToast('Work created', `${draft.title.trim()} added to Work.`, 'success');
@@ -156,8 +193,10 @@ export function useSourceWorkController(options: SourceWorkOptions) {
     return result;
   };
 
-  const unlink = (linkId: string): string | null => {
-    const error = actions.removeItemLink(linkId);
+  const unlink = async (linkId: string): Promise<string | null> => {
+    const error = apiRoute
+      ? await api.unlink(linkId)
+      : actions.removeItemLink(linkId);
     if (error) {
       app.showToast('Could not unlink work', error, 'info');
       return error;
@@ -181,6 +220,12 @@ export function useSourceWorkController(options: SourceWorkOptions) {
           sourceHint={options.sourceHint}
           initial={initial}
           disabledReason={disabledReason}
+          mode={apiRoute ? 'api' : 'demo'}
+          projects={apiRoute ? api.projectOptions : undefined}
+          people={apiRoute ? api.peopleOptions : undefined}
+          optionsLoading={apiRoute ? api.optionsLoading : false}
+          optionsError={apiRoute ? api.optionsError : null}
+          onRetryOptions={apiRoute ? api.retryOptions : undefined}
         />
       )}
       {linkOpen && (
@@ -191,6 +236,10 @@ export function useSourceWorkController(options: SourceWorkOptions) {
           sourceLabel={sourceLabel}
           excludeItemIds={links.map((row) => row.item.id)}
           disabledReason={disabledReason}
+          candidates={apiRoute ? api.linkCandidates : undefined}
+          candidatesLoading={apiRoute ? api.candidatesLoading : false}
+          candidatesError={apiRoute ? api.candidatesError : null}
+          onRetryCandidates={apiRoute ? api.retryCandidates : undefined}
         />
       )}
     </>
@@ -219,21 +268,26 @@ export type SourceWorkController = ReturnType<typeof useSourceWorkController>;
 
 export function useSourceBacklinks(source: WorkSource | null): {
   rows: WorkBacklinkRow[];
-  unlink: (linkId: string) => string | null;
+  unlink: (linkId: string) => Promise<string | null>;
 } {
   const app = useAchilles();
   const access = useAccess();
   const { state, actions } = useConnectedWork();
-  const localAvailable =
-    app.isDemoMode && access.canAccess('tasks') && access.route('tasks') === 'demo';
-  const rows = useMemo(
+  const tasksAccessible = access.canAccess('tasks');
+  const tasksRoute = access.route('tasks');
+  const localAvailable = app.isDemoMode && tasksAccessible && tasksRoute === 'demo';
+  const apiRoute = tasksAccessible && tasksRoute === 'api';
+  const api = useApiSourceBacklinks(source, apiRoute);
+  const demoRows = useMemo(
     () => (localAvailable ? collectSourceBacklinks(app, state.itemLinks, source) : []),
     [localAvailable, app.currentUser, app.tasks, app.projects, app.teams, state.itemLinks, source]
   );
-  const unlink = (linkId: string): string | null => {
-    const error = actions.removeItemLink(linkId);
+  const unlink = async (linkId: string): Promise<string | null> => {
+    const error = apiRoute
+      ? await api.unlink(linkId)
+      : actions.removeItemLink(linkId);
     if (error) app.showToast('Could not unlink work', error, 'info');
     return error;
   };
-  return { rows, unlink };
+  return { rows: apiRoute ? api.rows : demoRows, unlink };
 }

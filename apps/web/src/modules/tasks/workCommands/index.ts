@@ -19,6 +19,12 @@ export {
   linkWorkToSource,
   workLocalAvailable,
 } from './sourceOperations';
+export {
+  backlinkQueryForSource,
+  backlinkRowsFromApi,
+  captureInputForSource,
+  normalizeResourceRef,
+} from './sourceApi';
 export { parseWorkCommand } from './commandParser';
 export {
   buildCreatePreview,
