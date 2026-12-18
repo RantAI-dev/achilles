@@ -378,6 +378,32 @@ describe('DriveUploadQueue', () => {
     expect(internalOf(failHarness.queue, failId).source).not.toBeNull();
   });
 
+  test('a non-retryable failure drops its bytes and source, and retry stays a no-op', async () => {
+    const { transport, queue } = harness();
+    transport.failInitWith = new ApiError({
+      status: 409,
+      code: 'workspace_storage_limit_reached',
+      message: 'full',
+    });
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    const failed = await waitFor(queue, id, 'failed');
+    expect(failed.retryable).toBe(false);
+    const internal = (
+      queue as unknown as {
+        items: Map<string, { bytes: ArrayBuffer | null; source: unknown }>;
+      }
+    ).items.get(id)!;
+    expect(internal.bytes).toBeNull();
+    expect(internal.source).toBeNull();
+
+    queue.retry(id);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const after = queue.getSnapshot().find((u) => u.id === id);
+    expect(after?.status).toBe('failed');
+    expect(after?.retryable).toBe(false);
+    expect(transport.inits).toBe(0);
+  });
+
   test('a complete conflict re-PUTs while the target is ahead, with one init', async () => {
     const { transport, external, queue } = harness();
     transport.completeFailures = 1;
