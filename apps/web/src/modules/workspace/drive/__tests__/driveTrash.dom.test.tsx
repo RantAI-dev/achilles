@@ -37,6 +37,7 @@ import {
   type RecordedRequest,
 } from './demoDriveHarness';
 import { scriptedMount } from './scriptedMount';
+import { createLinkedDoc, grantJordan, mountShareLink } from './shareLinkOpenHarness';
 
 // Full-shell mounts on this shared machine run slower than the 5s default.
 setDefaultTimeout(20_000);
@@ -308,6 +309,30 @@ describe('the Trash view', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back to Trash' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
     expect(await screen.findByText('Back target')).toBeTruthy();
+  });
+
+  it('a link viewer of a trashed file sees Back to Drive and lands where they were, not in Trash', async () => {
+    const { assetId, token } = await createLinkedDoc('editor');
+    await grantJordan(assetId, 'viewer');
+    const rewrite: DemoRewrite = (req, body) => {
+      if (req.method !== 'GET' || req.path !== `/v1/workspace/assets/${assetId}`) return body;
+      const one = body as AssetResponse;
+      return {
+        ...one,
+        trashedAt: '2026-11-11T08:30:00.000Z',
+        access: { ...one.access, role: 'viewer', canShare: true, canMove: true },
+      };
+    };
+    mountShareLink(JORDAN_ID, token, [], rewrite);
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Back to Trash' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+
+    // Jordan's own Trash holds nothing of Alex's: back goes to the section the link landed in.
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Recent' })).toBeTruthy();
+    expect(screen.queryByText(/is in Trash\./)).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Trash' })).toBeNull();
   });
 
   it('a Space editor who is not a manager sees no Restore on a trashed Space doc; the manager does', async () => {

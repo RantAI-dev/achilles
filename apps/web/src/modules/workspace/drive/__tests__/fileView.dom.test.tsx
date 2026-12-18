@@ -3,14 +3,14 @@
 // file, and the link-end line when the link has ended. The minter and the byte fetch are
 // injected; the shell-level share-link cases live in shareLinkOpen*.dom.test.tsx.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike, Transport } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
-import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
+import { workspaceKeys, workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
-import type { MintFileDownload } from '../useAssetDownload';
+import { useAssetDownload, type MintFileDownload } from '../useAssetDownload';
 
 type CurrentVersion = NonNullable<AssetResponse['currentVersion']>;
 
@@ -184,5 +184,116 @@ describe('FileView Office and download-only cards', () => {
 
     mount(fileAsset({ filename: 'slides.pdf', contentType: 'application/pdf', sizeBytes: 26 * 1024 * 1024 }), mint);
     expect(await screen.findByText(/too large to preview here/)).toBeTruthy();
+  });
+});
+
+// A refused mint may mean the access behind the open file was lost: the file's own read is
+// invalidated so it decides. The fallback client holds the primed read in these mounts.
+const refused403 = () =>
+  new ApiError({ status: 403, code: 'permission_denied', message: 'You do not have access to this file.' });
+const server500 = () => new ApiError({ status: 500, code: 'internal', message: 'Something went wrong on our side.' });
+
+function primeAssetRead(assetId = 'asset-1'): void {
+  workspaceQueryClient.setQueryData(workspaceKeys.asset(0, assetId), fileAsset());
+}
+
+function assetReadInvalidated(assetId = 'asset-1'): boolean {
+  return workspaceQueryClient.getQueryState(workspaceKeys.asset(0, assetId))?.isInvalidated === true;
+}
+
+const imageAsset = () => fileAsset({ filename: 'photo.png', contentType: 'image/png', sizeBytes: 1000 });
+
+describe('a refused mint re-reads the open file', () => {
+  it('an inline mint answering 403 invalidates the file read', async () => {
+    primeAssetRead();
+    const mint: MintFileDownload = () => Promise.reject(refused403());
+    mount(imageAsset(), mint);
+    expect(await screen.findByText(/could not be loaded here/)).toBeTruthy();
+    await waitFor(() => expect(assetReadInvalidated()).toBe(true));
+  });
+
+  it('an inline mint answering 500 does not invalidate the file read', async () => {
+    primeAssetRead();
+    const mint: MintFileDownload = () => Promise.reject(server500());
+    mount(imageAsset(), mint);
+    expect(await screen.findByText(/could not be loaded here/)).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(assetReadInvalidated()).toBe(false);
+  });
+
+  it('a refused re-mint after the image element errors invalidates the file read', async () => {
+    primeAssetRead();
+    let calls = 0;
+    const mint: MintFileDownload = () => {
+      calls += 1;
+      return calls === 1
+        ? Promise.resolve(downloadAnswer('https://files.test/img-1.png', 'photo.png'))
+        : Promise.reject(refused403());
+    };
+    mount(imageAsset(), mint);
+    fireEvent.error(await screen.findByAltText('photo.png'));
+    await waitFor(() => expect(assetReadInvalidated()).toBe(true));
+    expect(calls).toBe(2);
+  });
+
+  it('the Download button answering 403 invalidates the file read', async () => {
+    primeAssetRead();
+    const mint: MintFileDownload = (disposition) =>
+      disposition === 'attachment'
+        ? Promise.reject(refused403())
+        : Promise.resolve(downloadAnswer('https://files.test/img-1.png', 'photo.png'));
+    mount(imageAsset(), mint);
+    await screen.findByAltText('photo.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(assetReadInvalidated()).toBe(true));
+  });
+
+  it('the Download button answering 500 does not invalidate the file read', async () => {
+    primeAssetRead();
+    let attachmentAsked = false;
+    const mint: MintFileDownload = (disposition) => {
+      if (disposition !== 'attachment') {
+        return Promise.resolve(downloadAnswer('https://files.test/img-1.png', 'photo.png'));
+      }
+      attachmentAsked = true;
+      return Promise.reject(server500());
+    };
+    mount(imageAsset(), mint);
+    await screen.findByAltText('photo.png');
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(attachmentAsked).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(assetReadInvalidated()).toBe(false);
+  });
+});
+
+describe('the list Download answering refused', () => {
+  function mountListDownload(mintError: unknown) {
+    primeAssetRead();
+    const failing: Transport = { request: () => Promise.reject(mintError) };
+    const runtime: RuntimeHandle = {
+      router: { auth: failing, forFeature: () => failing, external: () => noFetch },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const failures: unknown[] = [];
+    const view = renderHook(() => useAssetDownload((err) => failures.push(err)), {
+      wrapper: ({ children }) => <RuntimeProvider runtime={runtime}>{children}</RuntimeProvider>,
+    });
+    return { view, failures };
+  }
+
+  it('403 invalidates the file read and still reports the failure', async () => {
+    const { view, failures } = mountListDownload(refused403());
+    view.result.current({ id: 'asset-1' });
+    await waitFor(() => expect(failures).toHaveLength(1));
+    expect(assetReadInvalidated()).toBe(true);
+  });
+
+  it('500 reports the failure without invalidating the file read', async () => {
+    const { view, failures } = mountListDownload(server500());
+    view.result.current({ id: 'asset-1' });
+    await waitFor(() => expect(failures).toHaveLength(1));
+    expect(assetReadInvalidated()).toBe(false);
   });
 });
