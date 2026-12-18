@@ -276,6 +276,22 @@ describe('DriveUploadQueue', () => {
     expect(done.assetId).toBe('asset-1');
   });
 
+  test('an onAttached throw after the attach still settles done', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onAttached: () => {
+        throw new Error('refresh failed');
+      },
+    });
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+    expect(done.error).toBeNull();
+  });
+
   test('cancel after the attach is a no-op and the row settles done', async () => {
     const transport = new FakeTransport();
     const external = new FakeExternal();
