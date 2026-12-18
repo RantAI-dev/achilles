@@ -675,14 +675,18 @@ impl WireUpdate {
     /// Memory: retained memory is set by the smallest blocks. The worst case is a
     /// single client of minimal two-byte GC blocks: one `WireBlock` (168 bytes,
     /// pinned by test) per block, about 84 bytes retained per input byte — 84 MiB
-    /// of blocks for a 1 MiB frame, before the per-client hash indexes. At the
-    /// other extreme, one minimal block per client (152,154 clients in a 1 MiB
-    /// frame) retains one block per client once decoded vectors are shrunk to
-    /// fit: measured about 34 bytes per input byte for blocks plus client
-    /// entries. This decoder imposes no byte cap of its own; the bound is the
-    /// caller's per-update cap (`CrdtConfig::max_update_bytes`, 1 MiB by
-    /// default), which keeps the peak at that scale. Callers must not pass more
-    /// than their cap.
+    /// of blocks for a 1 MiB frame, before the per-client hash indexes. The
+    /// transient peak while that `Vec` grows is higher: when it grows from 2^18
+    /// to 2^19 slots (the pinned 524,284-block frame), the old and new buffers
+    /// coexist — about 44 MB + 88 MB = 132 MB, about 1.5× the retained figure
+    /// and about 126 bytes per input byte. At the other extreme, one minimal
+    /// block per client (152,154 clients in a 1 MiB frame) retains one block per
+    /// client once decoded vectors are shrunk to fit: measured about 34 bytes
+    /// per input byte for blocks plus client entries. This decoder imposes no
+    /// byte cap of its own; the bound is the caller's per-update cap
+    /// (`CrdtConfig::max_update_bytes`, 1 MiB by default), which bounds both the
+    /// retained memory and the transient growth peak at that scale. Callers must
+    /// not pass more than their cap.
     pub fn decode(bytes: &[u8]) -> Result<Self, WireError> {
         let mut cursor = Cursor::new(bytes);
         let num_clients = cursor.read_var_u64()?;
