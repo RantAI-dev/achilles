@@ -121,7 +121,6 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
           if (!retriedRef.current && !stale()) {
             retriedRef.current = true;
             const fresh = (await refetchRef.current()).data;
-            if (stale()) return;
             if (fresh && fresh !== url) {
               setPinnedUrl(fresh);
               return;
