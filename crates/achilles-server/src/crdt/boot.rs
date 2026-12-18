@@ -12,15 +12,14 @@ use achilles_collab::config::CollabConfig;
 use achilles_collab::manager::RoomManager;
 use achilles_collab::store::RoomStore;
 use achilles_core::asset_kind::AssetKind;
-use achilles_core::workspace_hooks::UploadReservationReleaser;
 use achilles_crdt::{
     CompactionExtractor, CrdtAssetHandler, CrdtConfig, CrdtStore, run_compaction_worker,
 };
 use achilles_docs::DocsHandler;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
-use achilles_workspace::WorkspaceService;
-use sqlx::{PgConnection, PgPool};
+use achilles_workspace::{WorkspaceHooks, WorkspaceService};
+use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
 use tokio::task::JoinHandle;
 
@@ -129,7 +128,7 @@ fn check_handler_limits(
 pub fn build(
     pool: PgPool,
     workspace: WorkspaceService,
-    reservation_releaser: Arc<dyn UploadReservationReleaser<PgConnection>>,
+    hooks: &WorkspaceHooks,
     notify: Arc<Notify>,
     tickets: Arc<TicketStore>,
     gateway: Arc<Gateway>,
@@ -151,7 +150,7 @@ pub fn build(
             .with_config(store_config)
             .with_extractor(extractor)
             .with_outbox_wake(notify)
-            .with_reservation_releaser(reservation_releaser),
+            .with_reservation_releaser(hooks.reservation_releaser().clone()),
     );
     let room_store: Arc<dyn RoomStore> = store.clone();
     let access: Arc<dyn AccessCheck> = Arc::new(WorkspaceAccessCheck::new(workspace.clone()));
@@ -276,7 +275,7 @@ mod tests {
         build(
             pool,
             workspace,
-            hooks.reservation_releaser().clone(),
+            &hooks,
             Arc::new(Notify::new()),
             tickets,
             gateway,
