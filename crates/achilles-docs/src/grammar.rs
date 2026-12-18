@@ -138,8 +138,10 @@ impl Grammar<'_> {
         resolved: &achilles_crdt::ResolvedBlock,
     ) -> Result<Slot, HandlerViolation> {
         match &resolved.exact {
-            ExactPlace::Root(name) => {
-                if item.parent_sub.is_some() || &**name != ROOT {
+            ExactPlace::Root { name, key } => {
+                // A key on the root place, written or inherited from a left neighbour
+                // yrs seats under it, is not the Docs root slot.
+                if key.is_some() || item.parent_sub.is_some() || &**name != ROOT {
                     return Err(HandlerViolation::Structural);
                 }
                 Ok(Slot::Root)

@@ -86,6 +86,52 @@ fn paragraphs(count: usize) -> (Doc, XmlFragmentRef, Vec<u8>) {
 }
 
 #[tokio::test]
+async fn an_inherited_key_under_a_keyed_root_is_refused() {
+    // Stored: client 5 clock 0 is a paragraph at the root under key `title`.
+    // Client 9's paragraph inherits its place from (5, 0): yrs seats it under
+    // that key, so the unkeyed root slot must not accept it. The room built from
+    // this document is poisoned at load, so the state here carries only the place
+    // index crdt builds for it: the refusal must come from the root slot itself.
+    let base = UpdateSpec::one_client(
+        5,
+        0,
+        vec![RawBlock::item(
+            BlockSpec::root(ContentSpec::TypeXmlElement("paragraph".into()), ROOT)
+                .with_parent_sub("title"),
+        )],
+    );
+    let (dst, _) = loaded(&base.encode());
+    let state_bytes = {
+        let txn = dst.transact();
+        txn.encode_state_as_update_v1(&yrs::StateVector::default())
+    };
+    let (index, _) =
+        achilles_crdt::resolve_build(&dst, &WireUpdate::decode(&state_bytes).unwrap()).unwrap();
+    let mut state = DocsRoomState {
+        index,
+        staged: None,
+        added_roots: Vec::new(),
+        blocks: std::collections::BTreeMap::new(),
+        total: 0,
+        poisoned: false,
+        converted: 0,
+    };
+    let hostile = UpdateSpec::one_client(
+        9,
+        0,
+        vec![RawBlock::item(BlockSpec::inherited(
+            (5, 0),
+            ContentSpec::TypeXmlElement("paragraph".into()),
+        ))],
+    );
+    let wire = WireUpdate::decode(&hostile.encode()).unwrap();
+    assert_eq!(
+        handler().check_update(&dst, &wire, &mut state),
+        Err(HandlerViolation::Structural)
+    );
+}
+
+#[tokio::test]
 async fn a_key_change_on_an_xml_text_is_refused() {
     let src = new_document();
     let fragment = src.get_or_insert_xml_fragment(ROOT);
