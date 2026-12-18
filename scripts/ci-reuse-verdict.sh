@@ -6,14 +6,14 @@
 # other state fails closed, so an edit after a red run can never turn ci-required green.
 #
 #   env PLAN=<plan result> REPO=<owner/repo> HEAD_SHA=<sha> HEAD_BRANCH=<PR head ref> \
-#       RUN_ID=<this run's id> scripts/ci-reuse-verdict.sh
+#       PR_NUMBER=<this PR's number> RUN_ID=<this run's id> scripts/ci-reuse-verdict.sh
 #
 # CI_REUSE_POLL_SECONDS (default 30) and CI_REUSE_TIMEOUT_SECONDS (default 2700, 45 minutes) bound
 # the wait for a full run that is still queued or in progress. CI_REUSE_EDIT_TITLE overrides the
 # run-name that marks a description-edit run (ci.yml sets it; keep the two in step).
 #
 # API fields used (docs.github.com/rest/actions/workflow-runs and .../workflow-jobs): a run's
-# id, display_title, head_sha, head_branch, event, status, conclusion and created_at, from
+# id, display_title, head_sha, head_branch, pull_requests, event, status, conclusion and created_at, from
 # GET repos/{repo}/actions/workflows/ci.yml/runs; a job's name, status and conclusion, from
 # GET repos/{repo}/actions/runs/{run_id}/jobs. gh reads its token from GH_TOKEN or GITHUB_TOKEN.
 set -uo pipefail
@@ -35,8 +35,8 @@ esac
 case "$timeout_seconds" in
   ''|*[!0-9]*) echo "ci-reuse-verdict: CI_REUSE_TIMEOUT_SECONDS is not a number: $timeout_seconds" >&2; exit 2 ;;
 esac
-plan_result="${PLAN:-}"; repo="${REPO:-}"; head_sha="${HEAD_SHA:-}"; head_branch="${HEAD_BRANCH:-}"; this_run_id="${RUN_ID:-}"
-for var in PLAN REPO HEAD_SHA HEAD_BRANCH RUN_ID; do
+plan_result="${PLAN:-}"; repo="${REPO:-}"; head_sha="${HEAD_SHA:-}"; head_branch="${HEAD_BRANCH:-}"; pr_number="${PR_NUMBER:-}"; this_run_id="${RUN_ID:-}"
+for var in PLAN REPO HEAD_SHA HEAD_BRANCH PR_NUMBER RUN_ID; do
   if [ -z "${!var:-}" ]; then
     echo "ci-reuse-verdict: $var is not set" >&2
     exit 2
@@ -44,6 +44,9 @@ for var in PLAN REPO HEAD_SHA HEAD_BRANCH RUN_ID; do
 done
 case "$this_run_id" in
   ''|*[!0-9]*) echo "ci-reuse-verdict: RUN_ID is not a number: $this_run_id" >&2; exit 2 ;;
+esac
+case "$pr_number" in
+  ''|*[!0-9]*) echo "ci-reuse-verdict: PR_NUMBER is not a number: $pr_number" >&2; exit 2 ;;
 esac
 
 [ "$plan_result" = success ] \
@@ -53,11 +56,14 @@ deadline=$(( $(date +%s) + timeout_seconds ))
 while :; do
   runs_json="$(gh api "repos/$repo/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head_sha&per_page=100")" \
     || fail "could not list workflow runs for this workflow with gh api"
-  # The newest full run on this head: pull_request events only, this run and other
-  # description-edit runs excluded, ordered by creation and id so list order cannot matter.
-  candidate="$(jq -r --arg sha "$head_sha" --arg branch "$head_branch" --arg this "$this_run_id" --arg title "$edit_title" '
+  # The newest full run on this head: pull_request events only, tied to this PR (a run naming
+  # another PR is out; an empty pull_requests, as on fork PRs, falls back to branch + SHA + event),
+  # this run and other description-edit runs excluded, ordered by creation and id so list order
+  # cannot matter.
+  candidate="$(jq -r --arg sha "$head_sha" --arg branch "$head_branch" --argjson pr "$pr_number" --arg this "$this_run_id" --arg title "$edit_title" '
     (.workflow_runs // [])
     | map(select(.event == "pull_request" and .head_sha == $sha and .head_branch == $branch
+                 and ((.pull_requests // []) | length == 0 or (map(.number) | index($pr) != null))
                  and (.id | tostring) != $this and .display_title != $title))
     | sort_by(.created_at, .id) | reverse | first
     | if . == null then empty

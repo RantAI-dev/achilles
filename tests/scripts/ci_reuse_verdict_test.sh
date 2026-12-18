@@ -42,18 +42,20 @@ reset_case() {
   case_dir="$work/case"; rm -rf "$case_dir"; mkdir -p "$case_dir/runs"
   export STUB_DIR="$case_dir"
   export PATH="$stubbin:$PATH"
-  export REPO="owner/repo" HEAD_SHA="abc123head" HEAD_BRANCH="feat/shiny" RUN_ID="999" PLAN=success
+  export REPO="owner/repo" HEAD_SHA="abc123head" HEAD_BRANCH="feat/shiny" PR_NUMBER="42" RUN_ID="999" PLAN=success
   export CI_REUSE_POLL_SECONDS=0 CI_REUSE_TIMEOUT_SECONDS=10
   unset CI_REUSE_EDIT_TITLE
 }
 
-# run_obj <id> <head sha> <event> <status> <conclusion or ""> <title> <created at> [head branch]
+# run_obj <id> <head sha> <event> <status> <conclusion or ""> <title> <created at> [head branch] [PR number or "empty"]
 run_obj() {
   jq -n -c --argjson id "$1" --arg sha "$2" --arg event "$3" --arg status "$4" \
     --arg conclusion "$5" --arg title "$6" --arg created "$7" --arg branch "${8:-feat/shiny}" \
+    --arg pr "${9:-42}" \
     '{id: $id, head_sha: $sha, head_branch: $branch, event: $event, status: $status,
       conclusion: (if $conclusion == "" then null else $conclusion end),
-      display_title: $title, created_at: $created}'
+      display_title: $title, created_at: $created,
+      pull_requests: (if $pr == "empty" then [] else [{number: ($pr | tonumber)}] end)}'
 }
 
 # add_runs: wrap the run objects on stdin as the next canned runs-list answer. It usually runs on
@@ -213,6 +215,16 @@ else
   failures=$((failures + 1))
   echo "FAIL [edit title in ci.yml matches the script] script='$title_from_script' run-name='$run_name_line'"
 fi
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z" "feat/shiny" "43"; } | add_runs
+set_jobs success
+expect "a green run of another PR on the same branch and SHA is not reused" 1
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z" "feat/shiny" "empty"; } | add_runs
+set_jobs success
+expect "a fork-style run with an empty pull_requests is still reused" 0
 
 echo "ci_reuse_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
