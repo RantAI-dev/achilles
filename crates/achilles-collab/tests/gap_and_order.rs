@@ -10,6 +10,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use achilles_collab::access::DocRole;
 use achilles_collab::config::CollabConfig;
 use support::{Client, GENERATION, Harness, Peer, TestHandler};
@@ -84,6 +86,110 @@ async fn an_internal_clock_gap_inside_one_update_is_refused_before_applying() {
         h.store.loads(),
         loads_before,
         "nothing was applied, so no rebuild"
+    );
+}
+
+/// A merged update whose Skip stands for clocks the room already holds is applied and
+/// broadcast: Yjs writes that Skip in `mergeUpdates` when one client's updates are not
+/// contiguous, and the decoder steps over it. The room holds u2 (sent normally), so the
+/// merge of u1 and u3 integrates u3; a member's peer, fed u1 and u2 then the broadcast,
+/// reads all three paragraphs.
+#[tokio::test(start_paused = true)]
+async fn a_merged_update_whose_skip_the_room_already_holds_is_applied_and_broadcast() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut ada_client = joined(&h, &ada).await;
+    let mut bob_client = joined(&h, &bob).await;
+    let bob_peer = Peer::new(20);
+    let u1: Vec<u8> = include_bytes!("fixtures/skip-merge-u1.bin").to_vec();
+    let u2: Vec<u8> = include_bytes!("fixtures/skip-merge-u2.bin").to_vec();
+    let merged13: Vec<u8> = include_bytes!("fixtures/skip-merge-1-3.bin").to_vec();
+    ada_client.update(GENERATION, u1);
+    assert_eq!(ada_client.expect_ack().await, 1);
+    bob_peer.apply(&bob_client.expect_update().await);
+    ada_client.update(GENERATION, u2);
+    assert_eq!(ada_client.expect_ack().await, 2);
+    bob_peer.apply(&bob_client.expect_update().await);
+    // The ACK (not an ERROR frame or a close) is the applied outcome; Bob's broadcast is
+    // the same merged bytes, applied on top of what he already holds.
+    ada_client.update(GENERATION, merged13);
+    assert_eq!(
+        ada_client.expect_ack().await,
+        3,
+        "the merged update was applied"
+    );
+    bob_peer.apply(&bob_client.expect_update().await);
+    assert_eq!(
+        bob_peer.texts(),
+        vec!["first".to_owned(), "second".to_owned(), "third".to_owned()],
+        "the broadcast completes the document"
+    );
+    assert_eq!(h.store.committed().len(), 3, "the merged update was stored");
+    // A later joiner syncs the same three paragraphs from the room state.
+    let grace = h.member(DocRole::Editor, "Grace");
+    let mut grace_client = h.open(&grace);
+    let synced = grace_client.expect_sync().await;
+    let joiner = Peer::new(21);
+    joiner.apply(&synced.diff);
+    assert_eq!(
+        joiner.texts(),
+        vec!["first".to_owned(), "second".to_owned(), "third".to_owned()],
+        "the room state holds all three paragraphs"
+    );
+}
+
+/// The same merged update against a room that holds only u1 is refused before the handler
+/// and before apply: the gate's logged reason is the clock gap, which never reaches the
+/// wire, so the ERROR before the 4400 close carries the generic `invalid_request` code.
+/// Nothing is stored, broadcast or rebuilt, and the document keeps the one paragraph.
+#[tokio::test(start_paused = true)]
+async fn a_merged_update_whose_skip_the_room_does_not_hold_is_refused_before_the_handler() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut ada_client = joined(&h, &ada).await;
+    let mut bob_client = joined(&h, &bob).await;
+    let u1: Vec<u8> = include_bytes!("fixtures/skip-merge-u1.bin").to_vec();
+    let merged13: Vec<u8> = include_bytes!("fixtures/skip-merge-1-3.bin").to_vec();
+    ada_client.update(GENERATION, u1);
+    assert_eq!(ada_client.expect_ack().await, 1);
+    bob_client.expect_update().await;
+    let loads_before = h.store.loads();
+    let checks_before = h.handler.check_update_svs().len();
+    ada_client.update(GENERATION, merged13);
+    let code = ada_client.expect_close(4400).await;
+    assert_eq!(
+        code.as_deref(),
+        Some("invalid_request"),
+        "the ERROR frame before the 4400 close"
+    );
+    assert_eq!(
+        h.handler.check_update_svs().len(),
+        checks_before,
+        "refused before the handler was consulted"
+    );
+    assert_eq!(
+        h.store.committed().len(),
+        1,
+        "the gapped merged update was not stored"
+    );
+    assert_eq!(
+        h.store.loads(),
+        loads_before,
+        "nothing was applied, so no rebuild"
+    );
+    bob_client.expect_quiet(Duration::from_secs(1)).await;
+    // A later joiner sees only the stored paragraph: the third never landed.
+    let grace = h.member(DocRole::Editor, "Grace");
+    let mut grace_client = h.open(&grace);
+    let synced = grace_client.expect_sync().await;
+    let joiner = Peer::new(22);
+    joiner.apply(&synced.diff);
+    assert_eq!(
+        joiner.texts(),
+        vec!["first".to_owned()],
+        "the room state still holds one paragraph"
     );
 }
 
