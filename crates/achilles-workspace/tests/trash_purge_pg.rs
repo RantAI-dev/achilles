@@ -1134,6 +1134,7 @@ async fn purge_races_restore_empty_trash_and_shared_purges_without_drift() {
             "purge outcome {outcome:?}"
         );
         let emptied = join(empty).await.unwrap();
+        assert_eq!(emptied.failed_count, 0, "{emptied:?}");
         assert!(emptied.purged_count <= 1, "{emptied:?}");
         assert_eq!(asset_rows(&pool, org_id, asset).await, 0);
         assert_reconcile_agrees(&pool, org_id).await;
@@ -1399,6 +1400,99 @@ async fn empty_trash_continues_past_a_failing_asset_and_reports_it() {
     .await
     .unwrap();
     assert_eq!(failed.as_deref(), Some("1"));
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Purges `target` with a plain-hooks purge the first time Empty Trash asks about holds, as a
+/// concurrent purge landing between the candidate listing and the walk would. Holds nothing.
+struct VanishGuard {
+    target: Uuid,
+    pool: PgPool,
+    done: Arc<Mutex<bool>>,
+}
+
+impl LegalHoldGuard<PgConnection> for VanishGuard {
+    fn held<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org_id: Uuid,
+        _object_type: &'a str,
+        _ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StorageHookError>> {
+        Box::pin(async move {
+            {
+                let mut done = self.done.lock().unwrap();
+                if *done {
+                    return Ok(Vec::new());
+                }
+                *done = true;
+            }
+            purge_committed(
+                &self.pool,
+                &plain_hooks(),
+                org_id,
+                self.target,
+                &HookActor::system(),
+                PurgeReason::Manual,
+            )
+            .await
+            .map_err(|cause| StorageHookError {
+                hook: "vanish",
+                message: cause.to_string(),
+                is_retryable: false,
+            })?;
+            Ok(Vec::new())
+        })
+    }
+}
+
+#[tokio::test]
+async fn empty_trash_counts_a_concurrently_purged_asset_as_gone_not_failed() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let svc = service(pool.clone(), plain_hooks());
+    let me = owner_caller(owner, org_id);
+
+    // B trashed first, A newest: the walk meets A before B, and the guard purge of B lands
+    // between the listing and B's turn.
+    let (b, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
+    let (a, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 20, 0, None).await;
+    svc.trash_asset(&me, b).await.unwrap();
+    svc.trash_asset(&me, a).await.unwrap();
+
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(VanishGuard {
+            target: b,
+            pool: pool.clone(),
+            done: Arc::new(Mutex::new(false)),
+        }))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    assert_eq!(emptied.purged_count, 1);
+    assert_eq!(emptied.skipped_held_count, 0);
+    assert_eq!(emptied.failed_count, 0);
+    assert!(!emptied.has_more);
+    assert_eq!(asset_rows(&pool, org_id, a).await, 0);
+    assert_eq!(asset_rows(&pool, org_id, b).await, 0);
+    let failed: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'failedCount' FROM audit_logs \
+         WHERE org_id = $1 AND action = 'workspace.trash_emptied'",
+    )
+    .bind(org_id)
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed.as_deref(), Some("0"));
+
+    // The single purge of the gone asset keeps answering 404 not_found.
+    let err = guarded.purge_asset(&me, b).await.unwrap_err();
+    assert_eq!(code_of(&err).as_str(), "not_found", "{err:?}");
 
     pool.close().await;
     db.finish().await;
