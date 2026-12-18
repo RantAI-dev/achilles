@@ -185,6 +185,32 @@ describeContract("crdt-sync", (target) => {
       A.socket.close();
       B.socket.close();
     });
+    test("5: a merged update whose Skip covers clocks the server holds is applied and relayed", async () => {
+      const { owner, asset } = await ownedDoc(target());
+      const a = await sharedWith(target(), owner, asset.id, "editor");
+      const b = await sharedWith(target(), owner, asset.id, "editor");
+      const A = await join(target(), a, asset.id);
+      const B = await join(target(), b, asset.id);
+      const u1 = editOf(A.doc, () => appendParagraph(A.doc, "one"));
+      A.socket.update(A.generation, u1);
+      await A.socket.next(TAG.ACK);
+      A.socket.update(A.generation, editOf(A.doc, () => appendParagraph(A.doc, "two")));
+      await A.socket.next(TAG.ACK);
+      const u3 = editOf(A.doc, () => appendParagraph(A.doc, "three"));
+      // Yjs merges 1 and 3 into one update that steps over the clocks of 2 with a Skip.
+      const merged = Y.mergeUpdates([u1, u3]);
+      expect(Y.decodeUpdate(merged).structs.some((struct) => struct instanceof Y.Skip)).toBe(true);
+
+      A.socket.update(A.generation, merged);
+      await A.socket.next(TAG.ACK);
+      for (let relayed = 0; relayed < 3; relayed++) {
+        Y.applyUpdate(B.doc, decodeUpdateFrame((await B.socket.next(TAG.UPDATE)).body).update);
+      }
+      expect(xmlOf(B.doc)).toBe("<paragraph>one</paragraph><paragraph>two</paragraph><paragraph>three</paragraph>");
+      expect(sameState(docOfState((await fetchState(target(), a, asset.id)).update), A.doc)).toBe(true);
+      A.socket.close();
+      B.socket.close();
+    });
   });
 
   describe("roles and generations", () => {
@@ -367,6 +393,18 @@ describeContract("crdt-sync", (target) => {
       editOf(scratch, () => appendParagraph(scratch, "first"));
       const dependent = editOf(scratch, () => appendParagraph(scratch, "second"));
       await expectRefused(target(), r, dependent);
+    });
+
+    test("8: a merged update whose Skip covers clocks the server lacks is refused with 4400 and not broadcast", async () => {
+      const r = await room(target());
+      // Paragraph two is never sent, so the Skip over its clocks leaves a gap the server does not hold.
+      const scratch = new Y.Doc();
+      const u1 = editOf(scratch, () => appendParagraph(scratch, "one"));
+      editOf(scratch, () => appendParagraph(scratch, "two"));
+      const u3 = editOf(scratch, () => appendParagraph(scratch, "three"));
+      const merged = Y.mergeUpdates([u1, u3]);
+      expect(Y.decodeUpdate(merged).structs.some((struct) => struct instanceof Y.Skip)).toBe(true);
+      await expectRefused(target(), r, merged);
     });
 
     test("8: an image whose blob belongs to another organization is refused with 4400 and not broadcast", async () => {
