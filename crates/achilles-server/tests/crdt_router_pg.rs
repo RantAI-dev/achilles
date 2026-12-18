@@ -14,14 +14,14 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, NewInvite, OrgRole};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::config::WebConfig;
-use achilles_core::workspace_hooks::UploadReservationReleaser;
+use achilles_core::workspace_hooks::{StorageHookError, UploadReservationReleaser};
 use achilles_crdt::{CompactKind, CompactOutcome};
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_realtime::BoxFuture;
@@ -87,6 +87,32 @@ fn workspace_releaser() -> Arc<dyn UploadReservationReleaser<PgConnection>> {
     let contributors = achilles_server::storage_boot::quota_contributors();
     let hooks = achilles_server::storage_boot::workspace_hooks(1_000_000, &contributors).unwrap();
     hooks.reservation_releaser().clone()
+}
+
+/// A releaser double that records the org and blob ids of every release.
+#[derive(Default)]
+struct CountingReleaser {
+    calls: Mutex<Vec<(Uuid, Vec<Uuid>)>>,
+}
+
+impl CountingReleaser {
+    fn calls(&self) -> Vec<(Uuid, Vec<Uuid>)> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl UploadReservationReleaser<PgConnection> for CountingReleaser {
+    fn release_pinned<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org_id: Uuid,
+        blob_ids: &'a [Uuid],
+    ) -> achilles_core::meetings::BoxFuture<'a, Result<u64, StorageHookError>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push((org_id, blob_ids.to_vec()));
+            Ok(blob_ids.len() as u64)
+        })
+    }
 }
 
 fn client() -> ClientInfo {
@@ -470,8 +496,21 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
     db.finish().await;
 }
 
-#[tokio::test]
-async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation() {
+/// One boot store after a compaction that pinned a ready blob carrying a reservation.
+struct ReservedBlobBoot {
+    db: TestDb,
+    pool: PgPool,
+    org_id: Uuid,
+    blob_id: Uuid,
+    boot: boot::CrdtBoot,
+}
+
+/// Builds the boot store over `reservation_releaser`, inserts a ready blob with a
+/// 100-byte upload reservation, and compacts one update referencing it through
+/// `compaction_store()`.
+async fn reserved_blob_boot(
+    reservation_releaser: Arc<dyn UploadReservationReleaser<PgConnection>>,
+) -> ReservedBlobBoot {
     let db = TestDb::new().await;
     let pool = db.pool.clone();
     let auth_svc = Arc::new(AuthService::new(
@@ -550,7 +589,7 @@ async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
-        workspace_releaser(),
+        reservation_releaser,
         Arc::new(Notify::new()),
         tickets,
         gateway,
@@ -619,12 +658,28 @@ async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation
         "the compaction wrote a snapshot: {outcome:?}"
     );
 
+    ReservedBlobBoot {
+        db,
+        pool,
+        org_id,
+        blob_id,
+        boot,
+    }
+}
+
+#[tokio::test]
+async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation() {
+    let setup = reserved_blob_boot(workspace_releaser()).await;
+    let org_id = setup.org_id;
+    let blob_id = setup.blob_id;
+    let pool = &setup.pool;
+
     let pins: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2",
     )
     .bind(org_id)
     .bind(blob_id)
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
     assert_eq!(pins, 1, "the compaction pinned the blob");
@@ -634,14 +689,14 @@ async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation
     )
     .bind(org_id)
     .bind(blob_id)
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
     assert_eq!(reservations, 0, "the pinned blob's reservation is released");
     let reserved_bytes: Option<i64> =
         sqlx::query_scalar("SELECT reserved_bytes FROM workspace_org_storage WHERE org_id = $1")
             .bind(org_id)
-            .fetch_one(&pool)
+            .fetch_one(pool)
             .await
             .unwrap();
     assert_eq!(
@@ -650,6 +705,25 @@ async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation
         "no reserved bytes stay on the org ledger"
     );
 
-    boot.drain_after_gateway().await;
-    db.finish().await;
+    setup.boot.drain_after_gateway().await;
+    setup.db.finish().await;
+}
+
+#[tokio::test]
+async fn the_boot_store_compacts_with_the_releaser_it_is_given() {
+    let counting = Arc::new(CountingReleaser::default());
+    let releaser: Arc<dyn UploadReservationReleaser<PgConnection>> = counting.clone();
+    let setup = reserved_blob_boot(releaser).await;
+
+    let calls = counting.calls();
+    assert_eq!(
+        calls.len(),
+        1,
+        "the given releaser saw the release: {calls:?}"
+    );
+    assert_eq!(calls[0].0, setup.org_id);
+    assert_eq!(calls[0].1, vec![setup.blob_id]);
+
+    setup.boot.drain_after_gateway().await;
+    setup.db.finish().await;
 }
