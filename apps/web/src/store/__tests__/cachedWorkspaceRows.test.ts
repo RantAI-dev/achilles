@@ -178,6 +178,29 @@ describe('readCachedWorkspaceRows', () => {
     expect(readCachedWorkspaceRows(client, EPOCH).spaces.map((s) => s.id)).toEqual(['space-1']);
   });
 
+  it('refuses files of a Space whose list query rejected on refetch', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.spaces(EPOCH);
+    client.setQueryData(listKey, [spaceRow({})]);
+    await expect(
+      client.fetchQuery({
+        queryKey: listKey,
+        queryFn: async () => {
+          throw new Error('gone');
+        },
+      })
+    ).rejects.toThrow('gone');
+    client.setQueryData(workspaceKeys.asset(EPOCH, 'asset-1'), assetRow({}));
+
+    const rows = readCachedWorkspaceRows(client, EPOCH);
+    expect(rows.spaces).toEqual([]);
+    expect(rows.assets.map((a) => a.id)).toEqual(['asset-1']);
+    expect(serverRetrievalCheck(rows.assets[0], rows.spaces, [])).toEqual({
+      allowed: false,
+      reason: 'no_space_access',
+    });
+  });
+
   it('excludes trashed assets', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(
