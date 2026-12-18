@@ -570,6 +570,7 @@ export async function handleDownloadShareLinkFile(ctx: RequestContext): Promise<
 
   const resolved = resolveFileBlob(ctx, asset.id, variant.raw);
   if (!resolved.ok) return resolved.response;
-  recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
+  // Only a token open records a use: the server's link_access_by_id (share_links/access.rs) does not.
+  if (linkId === null) recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
   return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, link.id);
 }
