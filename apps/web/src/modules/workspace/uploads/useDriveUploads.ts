@@ -55,6 +55,8 @@ export interface UploadQueueDeps {
   transport: Transport;
   external: FetchLike;
   onAttached?: () => void;
+  /** Called once after a thumbnail is stored, so reads cached before the store can refresh. */
+  onThumbnailStored?: () => void;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
 }
 
@@ -384,6 +386,11 @@ export class DriveUploadQueue {
       // The queue may have ended (unmount, epoch change) while the thumbnail was made.
       if (item.controller.signal.aborted) return;
       await setAssetThumbnail(this.deps.transport, assetId, thumbnail, item.controller.signal);
+      // The attach refresh already read the asset without its thumbnail; read once more now
+      // that the thumbnail is stored, unless the queue ended in the meantime. Inside this
+      // try, so a throwing refresh cannot fail the upload either.
+      if (item.controller.signal.aborted) return;
+      this.deps.onThumbnailStored?.();
     } catch {
       // The file is attached either way; a missing thumbnail only loses the preview copy.
     }
@@ -413,6 +420,9 @@ export function useDriveUploads() {
         onAttached: () => {
           void invalidateAssetReads(queryClient, epochRef.current);
           void invalidateStorageReads(queryClient, epochRef.current);
+        },
+        onThumbnailStored: () => {
+          void invalidateAssetReads(queryClient, epochRef.current);
         },
       }),
     };
