@@ -14171,6 +14171,53 @@
         }
       }
     },
+    "/v1/workspace/storage": {
+      "get": {
+        "tags": [],
+        "summary": "Reads the caller's org storage figures. Guests are refused.",
+        "operationId": "get_workspace_storage",
+        "responses": {
+          "200": {
+            "description": "Org storage figures",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceStorageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests do not read org storage figures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/uploads": {
       "post": {
         "tags": [],
@@ -14889,6 +14936,17 @@
               {
                 "$ref": "#/components/schemas/CurrentVersionResponse",
                 "description": "The file's current version on single-asset answers (attach, thumbnail, duplicate and\nget); always `null` in list rows, for files too, and for non-file assets."
+              }
+            ]
+          },
+          "fileSummary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileSummaryResponse",
+                "description": "The file summary for a file asset with a current version; `null` for every other\nkind. Present on list rows too, unlike `currentVersion`."
               }
             ]
           },
@@ -17194,6 +17252,27 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "FileSummaryResponse": {
+        "type": "object",
+        "description": "The file facts on an asset row (list rows and single reads): size, content type and\nwhether a thumbnail exists. `null` for every non-file asset.",
+        "required": [
+          "sizeBytes",
+          "contentType",
+          "hasThumbnail"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "hasThumbnail": {
+            "type": "boolean"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -20603,6 +20682,38 @@
           },
           "spaceCreationPolicy": {
             "type": "string"
+          }
+        }
+      },
+      "WorkspaceStorageResponse": {
+        "type": "object",
+        "description": "The caller's org storage figures: used, active and trash bytes beside the limit.",
+        "required": [
+          "usedBytes",
+          "activeBytes",
+          "trashBytes",
+          "limitBytes"
+        ],
+        "properties": {
+          "activeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "limitBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "trashBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "usedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },
