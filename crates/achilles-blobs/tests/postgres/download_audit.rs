@@ -119,7 +119,7 @@ async fn share_link_download_writes_the_asset_id_beside_the_share_link_id() {
 }
 
 #[tokio::test]
-async fn download_outside_drive_has_no_asset_id() {
+async fn download_outside_drive_writes_empty_audit_metadata() {
     let f = Fixture::new().await;
     let org_id = f.create_org("Org").await;
     let user_id = f.create_user(org_id, "member").await;
@@ -128,8 +128,8 @@ async fn download_outside_drive_has_no_asset_id() {
 
     // The generic download path: chat attachments and /v1/blobs/{id}/download.
     f.service.download(&me, blob_id).await.unwrap();
-    let has_asset_key: bool = sqlx::query_scalar(
-        "SELECT metadata ? 'assetId' FROM audit_logs \
+    let metadata_is_empty: bool = sqlx::query_scalar(
+        "SELECT metadata = '{}'::jsonb FROM audit_logs \
          WHERE object_id = $1 AND action = 'blob.download_issued' \
          ORDER BY created_at DESC LIMIT 1",
     )
@@ -137,6 +137,9 @@ async fn download_outside_drive_has_no_asset_id() {
     .fetch_one(&f.db.pool)
     .await
     .unwrap();
-    assert!(!has_asset_key);
+    assert!(
+        metadata_is_empty,
+        "a download outside Drive writes no metadata at all"
+    );
     f.finish().await;
 }
