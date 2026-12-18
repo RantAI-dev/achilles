@@ -241,7 +241,7 @@ describe('opened file on the demo door', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
-    expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
+    expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
   });
 
   it('a window focus closes an open image when the re-read is refused and revokes its object URL', async () => {
@@ -269,7 +269,7 @@ describe('opened file on the demo door', () => {
       refuse = true;
       windowFocus();
       expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
-      expect(screen.queryByAltText('photo.png')).toBeNull();
+      expect(screen.queryAllByAltText('photo.png')).toHaveLength(0);
       expect(revoked).toContain(src);
     } finally {
       URL.revokeObjectURL = realRevoke;
@@ -347,7 +347,7 @@ describe('opened file on the demo door', () => {
     windowFocus();
     await waitFor(() => expect(assetReads).toBeGreaterThan(readsAfterOpen));
     expect(screen.getByLabelText('clip.mp4')).toBeTruthy();
-    expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
+    expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
     expect(downloads).toBe(downloadsAfterOpen);
   });
 });
