@@ -38,6 +38,7 @@ import {
   type LinkAssetTarget,
 } from './drive/driveTypes';
 import { DriveUploadsFeedback } from './drive/DriveUploadsPanel';
+import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { useDriveUploads } from './uploads/useDriveUploads';
 import { useDriveFilters } from './drive/useDriveFilters';
@@ -209,7 +210,8 @@ export const WorkspaceModule: React.FC = () => {
   }, [users]);
 
   // The opened file comes from the server; the Drive list reads the same hooks.
-  const { query: openedQuery, opened, loading: openedLoading, linkUnsupported } = useEditorAsset(activeAssetId);
+  const { query: openedQuery, opened, loading: openedLoading, linkUnsupported, fileAsset, fileShareLinkId } =
+    useEditorAsset(activeAssetId);
   const sessionEpoch = useSessionEpoch();
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
   // Normal access keeping the file open forgets why its link ended: losing that access later
@@ -304,6 +306,20 @@ export const WorkspaceModule: React.FC = () => {
 
   // Active Asset Interactive Editor/Preview
   if (activeAssetId) {
+    if (!opened && fileAsset) {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          <FileView
+            asset={fileAsset}
+            shareLinkId={fileShareLinkId}
+            linkEnd={shareLinkEnd}
+            onBack={() => setActiveAssetId(null)}
+            onError={(err) => failToast('Could not download file', err)}
+          />
+        </div>
+      );
+    }
+
     if (!opened) {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">

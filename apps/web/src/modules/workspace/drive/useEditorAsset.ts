@@ -55,5 +55,18 @@ export function useEditorAsset(assetId: string | null | undefined) {
     linkForAsset && (!data || refused) && toEditorAsset(linkForAsset.asset) === null
   );
 
-  return { query, opened, loading: Boolean(assetId) && query.isPending, linkUnsupported };
+  // A Drive `file` has no editor: the file view reads it from the normal answer when there is
+  // one, else from the link's answer. The link download is named only while the link alone
+  // opened it (no normal answer), since the asset download route refuses a link-only viewer.
+  const normalResponse = !refused && data ? data : null;
+  const fileAsset =
+    normalResponse?.kind === 'file'
+      ? normalResponse
+      : linkForAsset?.asset.kind === 'file'
+        ? linkForAsset.asset
+        : null;
+  const fileShareLinkId =
+    fileAsset !== null && normalResponse === null && linkForAsset ? linkForAsset.linkId : null;
+
+  return { query, opened, loading: Boolean(assetId) && query.isPending, linkUnsupported, fileAsset, fileShareLinkId };
 }
