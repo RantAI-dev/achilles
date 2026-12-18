@@ -183,6 +183,34 @@ describe('POST /v1/workspace/uploads (copies workspace-files 15)', () => {
     expect(await codeOf(res)).toBe('permission_denied');
   });
 
+  test('complete extends the reservation to at least an hour and quota counts by it, not the upload TTL', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = pdfBytes();
+    store.workspaceFiles.orgQuotaBytes.set(ORG, bytes.byteLength);
+    const created = await initUpload(fetch, alex, { filename: 'notes.pdf', contentType: 'application/pdf', bytes });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as CreatedUpload;
+    const before = store.workspaceFiles.reservations.get(body.blob.id)!;
+    expect(before).toBeTruthy();
+    const beforeExpiresAtMs = before.expiresAtMs;
+
+    const headers: Record<string, string> = {};
+    for (const h of body.upload.headers) headers[h.name] = h.value;
+    expect((await fetch(body.upload.url, { method: 'PUT', headers, body: bytes })).status).toBe(200);
+    const completedAt = Date.now();
+    expect((await call(fetch, alex, 'POST', `/v1/blobs/${body.blob.id}/complete`, {})).status).toBe(200);
+
+    const after = store.workspaceFiles.reservations.get(body.blob.id)!;
+    expect(after.expiresAtMs).toBeGreaterThanOrEqual(completedAt + 3600_000 - 5_000);
+    expect(after.expiresAtMs).toBeGreaterThan(beforeExpiresAtMs);
+
+    // The 15-minute upload TTL passing must not free the quota: the reservation still counts.
+    store.chat.blobs.get(body.blob.id)!.expiresAtMs = Date.now() - 1_000;
+    expect(store.workspaceFiles.fits(store, ORG, 1)).toBe(false);
+    expect(store.workspaceFiles.usedBytes(store, ORG)).toBe(bytes.byteLength);
+  });
+
   test('an org at its limit is 409 workspace_storage_limit_reached and reserves nothing', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
