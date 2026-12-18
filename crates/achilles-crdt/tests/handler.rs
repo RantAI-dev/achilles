@@ -12,7 +12,8 @@
 
 use achilles_crdt::{ChangeRecorder, RootKind, new_document};
 use yrs::branch::{Branch, BranchID};
-use yrs::{Doc, Map, Text, Transact, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+use yrs::types::Attrs;
+use yrs::{Doc, ID, Map, Text, Transact, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
 fn record(doc: &Doc, roots: &[(&'static str, RootKind)], edit: &[u8]) -> achilles_crdt::Changes {
     use yrs::Update;
@@ -135,4 +136,55 @@ fn a_new_root_is_changed_and_new() {
     let changes = record(&dst, &[("default", RootKind::XmlFragment)], &edit);
     assert!(changes.changed_roots.contains(&"other".to_owned()));
     assert_eq!(changes.new_roots, vec!["other".to_owned()]);
+}
+
+#[test]
+fn a_delete_is_reported_in_the_delete_set() {
+    let src = Doc::new();
+    let fragment = src.get_or_insert_xml_fragment("default");
+    let (text, base) = {
+        let mut txn = src.transact_mut();
+        let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        let text = paragraph.push_back(&mut txn, XmlTextPrelim::new("hi"));
+        (text, txn.encode_update_v1())
+    };
+    let dst = new_document();
+    let _ = record(&dst, &[("default", RootKind::XmlFragment)], &base);
+    let edit = {
+        let mut txn = src.transact_mut();
+        text.remove_range(&mut txn, 0, 1);
+        txn.encode_update_v1()
+    };
+    let changes = record(&dst, &[("default", RootKind::XmlFragment)], &edit);
+    assert_eq!(changes.changed_roots, vec!["default".to_owned()]);
+    assert!(!changes.deleted.is_empty());
+    // The string item is the clock after the XmlText branch item (clock 1).
+    assert!(changes.deleted.contains(&ID::new(src.client_id(), 2)));
+}
+
+#[test]
+fn a_format_item_lists_the_text_branch() {
+    let src = Doc::new();
+    let fragment = src.get_or_insert_xml_fragment("default");
+    let (text, base) = {
+        let mut txn = src.transact_mut();
+        let paragraph = fragment.push_back(&mut txn, XmlElementPrelim::empty("paragraph"));
+        let text = paragraph.push_back(&mut txn, XmlTextPrelim::new("hi"));
+        (text, txn.encode_update_v1())
+    };
+    let dst = new_document();
+    let _ = record(&dst, &[("default", RootKind::XmlFragment)], &base);
+    let edit = {
+        let mut txn = src.transact_mut();
+        text.format(&mut txn, 0, 2, Attrs::from([("bold".into(), true.into())]));
+        txn.encode_update_v1()
+    };
+    let text_id = {
+        let branch: &Branch = text.as_ref();
+        branch.id()
+    };
+    let changes = record(&dst, &[("default", RootKind::XmlFragment)], &edit);
+    assert_eq!(changes.changed_roots, vec!["default".to_owned()]);
+    assert!(changes.changed.contains(&text_id));
+    assert!(changes.deleted.is_empty());
 }
