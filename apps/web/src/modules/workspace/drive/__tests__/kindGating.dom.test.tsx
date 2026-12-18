@@ -48,11 +48,15 @@ function AssetOpener() {
 }
 
 describe('file kinds without an editor', () => {
-  it('the Drive New menu lists only the kinds the viewer may use, and is not rendered when none remain', async () => {
-    const hidden = mountDrive(driveRuntime([]), { access: WORKSPACE_ONLY });
+  it('the Drive New menu lists only the kinds the viewer may use, and offers only Upload when none remain', async () => {
+    const uploadOnly = mountDrive(driveRuntime([]), { access: WORKSPACE_ONLY });
     await screen.findByText('Q4 Product Launch Plan');
-    expect(screen.queryAllByRole('button', { name: /^New$/ })).toHaveLength(0);
-    hidden.unmount();
+    // No kind is creatable here, so Upload is all New offers; it keeps the menu rendered.
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    const uploadItems = await screen.findAllByRole('menuitem');
+    expect(uploadItems.map((item) => item.textContent?.trim())).toEqual(['Upload files']);
+    await userEvent.keyboard('{Escape}');
+    uploadOnly.unmount();
 
     mountDrive(driveRuntime([]), {
       access: {
@@ -63,9 +67,9 @@ describe('file kinds without an editor', () => {
     await screen.findByText('Q4 Product Launch Plan');
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Document']);
-    // One group only, so nothing to separate.
-    expect(screen.getByRole('menu').querySelectorAll('.border-t')).toHaveLength(0);
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Upload files', 'Document']);
+    // Upload, then one group of kinds: the only separator is the one after Upload.
+    expect(screen.getByRole('menu').querySelectorAll('.border-t')).toHaveLength(1);
   });
 
   it('Home, the palette and the Base dialog gate their create entries by kind', async () => {
