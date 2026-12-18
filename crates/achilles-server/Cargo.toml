@@ -138,5 +138,10 @@ required-features = ["pg-tests"]
 name = "workspace_storage_duplicate_pg"
 required-features = ["pg-tests"]
 
+# The Drive download routes name the asset in the download audit, against an in-process router.
+[[test]]
+name = "workspace_download_audit_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
