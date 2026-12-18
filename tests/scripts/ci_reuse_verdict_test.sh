@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Tests for scripts/ci-reuse-verdict.sh, the rule behind ci-required on a description-edit run: it
+# may reuse only the newest full run on the same head, and only when that run's ci-required job
+# concluded success. A stub gh on PATH replays canned API answers, in sequence when a case polls;
+# no network. CI_REUSE_VERDICT names another script to test, which is how the mutation check shows
+# that a loosened rule fails these cases.
+#
+#   tests/scripts/ci_reuse_verdict_test.sh      exit 0 when every case passes
+set -uo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+verdict="${CI_REUSE_VERDICT:-$root/scripts/ci-reuse-verdict.sh}"
+passed=0; failures=0
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+stubbin="$work/bin"; mkdir -p "$stubbin"
+cat >"$stubbin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -uo pipefail
+endpoint="${2:-}"
+case "$endpoint" in
+  *"/actions/workflows/ci.yml/runs"*)
+    counter="$STUB_DIR/runs.counter"
+    n=0; [ -f "$counter" ] && n="$(cat "$counter")"
+    n=$((n + 1)); printf '%s' "$n" >"$counter"
+    total="$(find "$STUB_DIR/runs" -name 'runs_*.json' | wc -l)"; total=$((total))
+    [ "$n" -gt "$total" ] && n="$total"
+    cat "$STUB_DIR/runs/runs_$n.json"
+    ;;
+  *"/actions/runs/"*"/jobs"*)
+    run_id="$(printf '%s' "$endpoint" | sed -E 's#.*/actions/runs/([0-9]+)/jobs.*#\1#')"
+    if [ -f "$STUB_DIR/jobs_$run_id.json" ]; then cat "$STUB_DIR/jobs_$run_id.json"
+    else cat "$STUB_DIR/jobs.json"; fi
+    ;;
+  *) echo "stub gh: unexpected endpoint: $endpoint" >&2; exit 1 ;;
+esac
+STUB
+chmod +x "$stubbin/gh"
+
+case_dir=""; run_seq=0
+reset_case() {
+  case_dir="$work/case"; rm -rf "$case_dir"; mkdir -p "$case_dir/runs"
+  export STUB_DIR="$case_dir"
+  export PATH="$stubbin:$PATH"
+  export REPO="owner/repo" HEAD_SHA="abc123head" RUN_ID="999" PLAN=success
+  export CI_REUSE_POLL_SECONDS=0 CI_REUSE_TIMEOUT_SECONDS=10
+  unset CI_REUSE_EDIT_TITLE
+  run_seq=0
+}
+
+# run_obj <id> <head sha> <event> <status> <conclusion or ""> <title> <created at>
+run_obj() {
+  jq -n -c --argjson id "$1" --arg sha "$2" --arg event "$3" --arg status "$4" \
+    --arg conclusion "$5" --arg title "$6" --arg created "$7" \
+    '{id: $id, head_sha: $sha, event: $event, status: $status,
+      conclusion: (if $conclusion == "" then null else $conclusion end),
+      display_title: $title, created_at: $created}'
+}
+
+# add_runs: wrap the run objects on stdin as the next canned runs-list answer.
+add_runs() {
+  run_seq=$((run_seq + 1))
+  jq -s '{total_count: length, workflow_runs: .}' >"$case_dir/runs/runs_$run_seq.json"
+}
+
+self_run() {
+  run_obj 999 abc123head pull_request in_progress "" "ci (description edit)" "2026-01-02T00:00:00Z"
+}
+
+# set_jobs <ci-required conclusion>: the jobs answer for whichever run is asked, and
+# set_jobs_for <run id> <conclusion> for one run only.
+set_jobs() {
+  jq -n --arg c "$1" '{total_count: 2, jobs: [
+    {name: "plan", status: "completed", conclusion: "success"},
+    {name: "ci-required", status: "completed", conclusion: $c}]}' >"$case_dir/jobs.json"
+}
+set_jobs_for() {
+  jq -n --arg c "$2" '{total_count: 2, jobs: [
+    {name: "plan", status: "completed", conclusion: "success"},
+    {name: "ci-required", status: "completed", conclusion: $c}]}' >"$case_dir/jobs_$1.json"
+}
+
+expect() {
+  local name="$1" want="$2" out rc
+  out="$(bash "$verdict" 2>&1)"; rc=$?
+  if [ "$rc" = "$want" ]; then
+    passed=$((passed + 1))
+  else
+    failures=$((failures + 1))
+    echo "FAIL [$name] expected exit $want, got $rc:"
+    while IFS= read -r line; do echo "    $line"; done <<<"$out"
+  fi
+}
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a full run whose ci-required succeeded is reused" 0
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed failure "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs failure
+expect "a full run whose ci-required failed is not reused" 1
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed cancelled "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs cancelled
+expect "a full run whose ci-required was cancelled is not reused" 1
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed skipped "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs skipped
+expect "a full run whose ci-required was skipped is not reused" 1
+
+reset_case
+{ self_run; } | add_runs
+set_jobs success
+expect "no full run for the head fails it" 1
+
+reset_case
+{ self_run; run_obj 998 abc123head pull_request completed success "ci (description edit)" "2026-01-01T12:00:00Z"; } | add_runs
+set_jobs success
+expect "only description-edit runs exist fails it" 1
+
+# The older run is listed first and passed; the verdict must still be the newest run's.
+reset_case
+{ run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request completed failure "feat(web): shiny thing" "2026-01-01T01:00:00Z"
+  self_run; } | add_runs
+set_jobs_for 100 success; set_jobs_for 101 failure; set_jobs failure
+expect "the newest full run failed while an older one passed fails it" 1
+
+reset_case
+{ self_run; run_obj 100 abc123head pull_request in_progress "" "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a full run in progress then successful is waited for and reused" 0
+
+reset_case
+export PLAN=failure
+{ self_run; run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "this run's plan failed fails it even when the full run passed" 1
+
+reset_case
+{ self_run; run_obj 100 other999sha pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a full run on another head is not reused" 1
+
+reset_case
+{ self_run; run_obj 100 abc123head push completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a push run on the same head is not reused" 1
+
+# The newest full run fails after waiting; the older passed run must not be fallen back to.
+reset_case
+{ run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request in_progress "" "feat(web): shiny thing" "2026-01-01T01:00:00Z"
+  self_run; } | add_runs
+{ run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request completed failure "feat(web): shiny thing" "2026-01-01T01:00:00Z"
+  self_run; } | add_runs
+set_jobs_for 100 success; set_jobs_for 101 failure; set_jobs failure
+expect "the newest full run fails after waiting, older passed run not reused" 1
+
+reset_case
+export CI_REUSE_TIMEOUT_SECONDS=1
+{ self_run; run_obj 100 abc123head pull_request in_progress "" "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a full run still in progress at the timeout fails it" 1
+
+echo "ci_reuse_verdict_test: $passed passed, $failures failed"
+[ "$failures" -eq 0 ]
