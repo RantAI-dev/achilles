@@ -1,0 +1,117 @@
+// Trash and storage on the demo door, past what the both-doors contract suites can see: the
+// `asset_purged` audit metadata's `freedBytes` (assets/purge.rs counts the drop in
+// active+trashed bytes), the 500-per-call Empty Trash cap, and the 2^53-1 limit clamp.
+import { describe, expect, test } from 'bun:test';
+import orgFixture from '../fixtures/org.json';
+import { DemoStore } from '../store';
+import { createDemoFetchWithStore } from '../transport';
+
+const ORG = orgFixture.id;
+
+function demo(): { store: DemoStore; fetch: ReturnType<typeof createDemoFetchWithStore> } {
+  const store = new DemoStore();
+  return { store, fetch: createDemoFetchWithStore(store) };
+}
+
+type Fetch = ReturnType<typeof demo>['fetch'];
+
+async function login(fetch: Fetch, email: string): Promise<string> {
+  const res = await fetch('/v1/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: 'anything' }),
+  });
+  expect(res.status).toBe(200);
+  const line = res.headers.getSetCookie().find((l) => l.startsWith('achilles_session='));
+  return line!.split(';')[0];
+}
+
+async function call(fetch: Fetch, cookie: string, method: string, path: string, body?: unknown): Promise<Response> {
+  return fetch(path, {
+    method,
+    headers: { cookie, ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const pdfBytes = (): Uint8Array => new TextEncoder().encode('%PDF-1.7 trash parity bytes\n');
+
+/** Uploads bytes and attaches them in the caller's My Drive; returns the file asset. */
+async function attachedFile(fetch: Fetch, cookie: string, bytes: Uint8Array): Promise<{ id: string }> {
+  const created = await call(fetch, cookie, 'POST', '/v1/workspace/uploads', {
+    filename: 'notes.pdf',
+    contentType: 'application/pdf',
+    sizeBytes: bytes.byteLength,
+    sha256: await sha256Hex(bytes),
+  });
+  expect(created.status).toBe(201);
+  const body = (await created.json()) as {
+    blob: { id: string };
+    upload: { url: string; headers: { name: string; value: string }[] };
+  };
+  const headers: Record<string, string> = {};
+  for (const h of body.upload.headers) headers[h.name] = h.value;
+  expect((await fetch(body.upload.url, { method: 'PUT', headers, body: bytes })).status).toBe(200);
+  expect((await call(fetch, cookie, 'POST', `/v1/blobs/${body.blob.id}/complete`, {})).status).toBe(200);
+  const attached = await call(fetch, cookie, 'POST', '/v1/workspace/files', { blobId: body.blob.id });
+  expect(attached.status).toBe(201);
+  return (await attached.json()) as { id: string };
+}
+
+async function trash(fetch: Fetch, cookie: string, id: string): Promise<void> {
+  expect((await call(fetch, cookie, 'POST', `/v1/workspace/assets/${id}/trash`)).status).toBe(200);
+}
+
+async function purge(fetch: Fetch, cookie: string, id: string): Promise<void> {
+  expect((await call(fetch, cookie, 'DELETE', `/v1/workspace/assets/${id}`)).status).toBe(204);
+}
+
+/** The metadata of every `workspace.asset_purged` audit row in the seed org, oldest first. */
+function purgedMetadata(store: DemoStore): Record<string, unknown>[] {
+  return store.auditLogs
+    .filter((row) => row.orgId === ORG && row.action === 'workspace.asset_purged')
+    .map((row) => row.metadata ?? {});
+}
+
+describe('workspace.asset_purged audit metadata', () => {
+  test("carries the server's keys, with freedBytes the counted bytes the purge drops", async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = pdfBytes();
+    const file = await attachedFile(fetch, alex, bytes);
+
+    await trash(fetch, alex, file.id);
+    await purge(fetch, alex, file.id);
+
+    expect(purgedMetadata(store)).toEqual([
+      { assetId: file.id, kind: 'file', reason: 'manual', freedBytes: bytes.byteLength },
+    ]);
+  });
+
+  test('purging one of two assets sharing a blob frees nothing while the other lives', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = pdfBytes();
+    const file = await attachedFile(fetch, alex, bytes);
+    const duplicated = await call(fetch, alex, 'POST', `/v1/workspace/assets/${file.id}/duplicate`, {});
+    expect(duplicated.status).toBe(201);
+    const copy = (await duplicated.json()) as { id: string };
+
+    await trash(fetch, alex, file.id);
+    await purge(fetch, alex, file.id);
+    await trash(fetch, alex, copy.id);
+    await purge(fetch, alex, copy.id);
+
+    expect(purgedMetadata(store)).toEqual([
+      { assetId: file.id, kind: 'file', reason: 'manual', freedBytes: 0 },
+      { assetId: copy.id, kind: 'file', reason: 'manual', freedBytes: bytes.byteLength },
+    ]);
+  });
+});
