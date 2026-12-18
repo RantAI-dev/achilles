@@ -794,6 +794,28 @@ describeContract("workspace-files", (target) => {
     );
   });
 
+  test("11: a new and a duplicated doc succeed once an expired reservation in the org is pruned", async () => {
+    const org = await freshOrg(target());
+    const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });
+    const bodies = [
+      { path: ASSETS_PATH, body: { kind: "doc", title: "Room again" } },
+      { path: `${ASSETS_PATH}/${doc.id}/duplicate`, body: {} },
+    ];
+    for (const { path, body } of bodies) {
+      const stale = await readyPlainBlob(target(), org.member, {
+        filename: "stale.bin",
+        contentType: "application/octet-stream",
+        bytes: new Uint8Array(100).fill(65),
+      });
+      await insertExpiredReservation(target(), org.orgId, stale.blobId, 100);
+      await setOrgStorage(target(), org.orgId, ORG_QUOTA_LIMIT - 50, 0, 100);
+
+      await json(await api(target(), "POST", path, { cookie: org.owner.cookie, body }), 201);
+      expect(await reservationSize(target(), org.orgId, stale.blobId)).toBeNull();
+      expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(0);
+    }
+  });
+
   test("guest duplicate: in a full org a guest viewer still gets 403, not the quota answer", async () => {
     const org = await freshOrg(target());
     const doc = await createAssetAs(target(), org.owner, { kind: "doc", title: "Plan" });

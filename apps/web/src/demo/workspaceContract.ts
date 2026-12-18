@@ -132,10 +132,9 @@ export function createWorkspaceContractHook(store: DemoStore) {
     },
     /** Gives a guest one viewer or editor tuple on one Space. */
     grantGuestSpaceRelation(orgId: string, spaceId: string, guestUserId: string, relation: 'viewer' | 'editor'): void {
-      ws.guestSpaceAccess.set(guestSpaceKey(orgId, spaceId, guestUserId), {
-        viewer: true,
-        editor: relation === 'editor',
-      });
+      const key = guestSpaceKey(orgId, spaceId, guestUserId);
+      const held = ws.guestSpaceAccess.get(key) ?? { viewer: false, editor: false };
+      ws.guestSpaceAccess.set(key, { ...held, [relation]: true });
     },
     /** The metadata of every workspace.file_version_created audit row in the org, oldest first. */
     fileVersionCreatedAudit(orgId: string): { blobId: string | null; versionNumber: string | null; sizeBytes: string | null }[] {
