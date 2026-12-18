@@ -31,10 +31,12 @@ import {
   mountDrive,
   openWorkspaceAsset,
   resetDemo,
+  setProjectScope,
   setSelectedSpace,
   switchToUser,
   waitForRequest,
   ENGINEERING_SPACE_ID,
+  Q4_LAUNCH_PROJECT_ID,
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
@@ -156,6 +158,17 @@ describe('the Trash view', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('Filterable file')).toBeTruthy();
+  });
+
+  it('a project scope does not hide Trash files or disable Empty Trash', async () => {
+    await createTrashedDoc('Scoped trash file');
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => setProjectScope!(Q4_LAUNCH_PROJECT_ID));
+    await openTrash();
+    expect(await screen.findByText('Scoped trash file')).toBeTruthy();
+    expect(screen.queryAllByText('Trash is empty')).toHaveLength(0);
+    expect((screen.getByRole('button', { name: 'Empty Trash' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('the Trash header has no New menu, Read-only chip, layout toggle, sort control, or upload', async () => {
