@@ -6,8 +6,8 @@
 //! persisted). Each failed outcome owes the database one attempt, stored when the hold passes,
 //! and only then is the row sent again. The hold doubles with each set-aside (60s, 120s, ... up
 //! to the max). The first set-aside of a row counts whatever caused it. After that only a
-//! refusal by the database (see [`crate::refuses_row`]) moves the row toward closing, and a row that
-//! reaches its tenth set-aside is closed in this process: never sent again here, and failed by
+//! refusal by the database (see [`crate::refuses_row`]) moves the row toward closing, and a row
+//! that reaches its tenth set-aside is closed in this process: never sent again here, and failed by
 //! one guarded write once per max hold until that write lands. Any other error holds the row
 //! without counting it toward closing, and never closes it.
 
@@ -177,8 +177,8 @@ impl SetAside {
     }
 
     /// Holds `id` again for its current repeat's hold, repeats and owed unchanged. Used when an
-    /// owed write failed without a refusal (see [`crate::refuses_row`], a connection failure for one):
-    /// the row was never refused, so the failure must not move it toward closing.
+    /// owed write failed without a refusal (see [`crate::refuses_row`], a connection failure for
+    /// one): the row was never refused, so the failure must not move it toward closing.
     pub(crate) fn rehold_unchanged(&mut self, id: Uuid) {
         let until = match self.entries.get(&id) {
             Some(Entry::Held { repeats, .. }) => self.now() + self.hold_for(*repeats),
