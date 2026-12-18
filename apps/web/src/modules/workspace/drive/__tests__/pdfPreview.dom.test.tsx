@@ -1,0 +1,359 @@
+// The PDF preview: a declared PDF routes to PdfPreview, whose bytes come from one attachment
+// mint through the router fetch, and pdf.js (mocked at the lazy seam, so no real pdf.js runs)
+// gets no-eval params. Page turns re-render with the old task cancelled; unmount aborts and
+// destroys; password, render and fetch failures are the download-only card without pdf.js words.
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { AssetResponse } from '../../../../api/clients/workspace';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { ApiError } from '../../../../api/errors';
+import type { FetchLike, Transport } from '../../../../api/http';
+import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
+import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
+import { FileView } from '../FileView';
+import type { MintFileDownload } from '../useAssetDownload';
+import { ALEX_ID, resetDemo } from './demoDriveHarness';
+
+interface MockRenderTask {
+  promise: Promise<void>;
+  cancelCalls: number;
+  cancel: () => void;
+}
+interface MockLoadingTask {
+  promise: Promise<unknown>;
+  destroyCalls: number;
+  destroy: () => Promise<void>;
+}
+
+const state = {
+  numPages: 2,
+  password: false,
+  renderErrorPages: new Set<number>(),
+  pendingPages: new Set<number>(),
+  getDocumentCalls: [] as Record<string, unknown>[],
+  getPageCalls: [] as number[],
+  renderCalls: [] as { page: number; viewportWidth: number; annotationMode: unknown }[],
+  renderTasks: [] as MockRenderTask[],
+  loadingTasks: [] as MockLoadingTask[],
+};
+
+function resetMockState() {
+  state.numPages = 2;
+  state.password = false;
+  state.renderErrorPages = new Set();
+  state.pendingPages = new Set();
+  state.getDocumentCalls = [];
+  state.getPageCalls = [];
+  state.renderCalls = [];
+  state.renderTasks = [];
+  state.loadingTasks = [];
+}
+
+function mockRenderTask(pageNumber: number): MockRenderTask {
+  let settled = false;
+  let resolveTask: () => void = () => {};
+  let rejectTask: (err: Error) => void = () => {};
+  const promise = new Promise<void>((resolve, reject) => {
+    resolveTask = resolve;
+    rejectTask = reject;
+  });
+  // The component cancels and moves on; a late cancel rejection must not surface as unhandled.
+  promise.catch(() => {});
+  const task: MockRenderTask = {
+    promise,
+    cancelCalls: 0,
+    cancel: () => {
+      task.cancelCalls += 1;
+      if (!settled) {
+        settled = true;
+        rejectTask(new Error('RenderingCancelledException'));
+      }
+    },
+  };
+  if (state.renderErrorPages.has(pageNumber)) {
+    queueMicrotask(() => {
+      if (!settled) {
+        settled = true;
+        rejectTask(new Error('render secret boom'));
+      }
+    });
+  } else if (!state.pendingPages.has(pageNumber)) {
+    queueMicrotask(() => {
+      if (!settled) {
+        settled = true;
+        resolveTask();
+      }
+    });
+  }
+  state.renderTasks.push(task);
+  return task;
+}
+
+function mockDocument() {
+  return {
+    get numPages() {
+      return state.numPages;
+    },
+    getPage: (pageNumber: number) => {
+      state.getPageCalls.push(pageNumber);
+      return Promise.resolve({
+        getViewport: ({ scale }: { scale: number }) => ({ width: 120 * scale, height: 160 * scale, scale }),
+        render: (args: { viewport: { width: number }; annotationMode: unknown }) => {
+          state.renderCalls.push({
+            page: pageNumber,
+            viewportWidth: args.viewport.width,
+            annotationMode: args.annotationMode,
+          });
+          return mockRenderTask(pageNumber);
+        },
+      });
+    },
+  };
+}
+
+mock.module('../pdfJs', () => ({
+  AnnotationMode: { DISABLE: 0, ENABLE: 1, ENABLE_FORMS: 2, ENABLE_STORAGE: 3 },
+  getDocument: (params: Record<string, unknown>) => {
+    state.getDocumentCalls.push(params);
+    const task: MockLoadingTask = {
+      promise: state.password
+        ? Promise.reject(new Error('password secret required'))
+        : Promise.resolve(mockDocument()),
+      destroyCalls: 0,
+      destroy: () => {
+        task.destroyCalls += 1;
+        return Promise.resolve();
+      },
+    };
+    task.promise.catch(() => {});
+    state.loadingTasks.push(task);
+    return task;
+  },
+}));
+
+const PDF_BYTES = new TextEncoder().encode('%PDF-1.7 fake bytes');
+const unusedTransport: Transport = { request: () => Promise.reject(new Error('unused')) };
+
+function pdfAsset(sizeBytes: number | null = PDF_BYTES.length): AssetResponse {
+  return {
+    id: 'asset-1',
+    kind: 'file',
+    title: 'slides.pdf',
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-02T00:00:00.000Z',
+    isStarred: false,
+    owner: { id: 'user-1', displayName: 'Alex' },
+    access: { role: 'owner', canShare: true, canMove: true, canRename: true, canDuplicate: true },
+    currentVersion: {
+      id: 'version-1',
+      versionNumber: 1,
+      filename: 'slides.pdf',
+      contentType: 'application/pdf',
+      sizeBytes,
+      hasThumbnail: false,
+    },
+  };
+}
+
+function runtimeWith(external: FetchLike): RuntimeHandle {
+  return {
+    router: { auth: unusedTransport, forFeature: () => unusedTransport, external: () => external },
+    setActingUser: () => {},
+    resetDemo: () => {},
+  };
+}
+
+/** A mint that records each disposition asked for, answering one fixed attachment URL. */
+function recordingMint(dispositions: string[]): MintFileDownload {
+  return (disposition) => {
+    dispositions.push(disposition);
+    return Promise.resolve({
+      url: 'https://files.test/slides.pdf',
+      expiresAt: '2026-01-01T00:05:00.000Z',
+      filename: 'slides.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: PDF_BYTES.length,
+    });
+  };
+}
+
+const pdfFetch: FetchLike = () => Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+
+function mountPdf(mint: MintFileDownload, external: FetchLike = pdfFetch, shareLinkId: string | null = null, sizeBytes?: number | null) {
+  return render(
+    <RuntimeProvider runtime={runtimeWith(external)}>
+      <FileView asset={pdfAsset(sizeBytes)} shareLinkId={shareLinkId} linkEnd={null} onBack={() => {}} mint={mint} />
+    </RuntimeProvider>
+  );
+}
+
+beforeEach(() => {
+  resetMockState();
+});
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+  workspaceQueryClient.clear();
+});
+
+describe('PdfPreview routing and load', () => {
+  it('a PDF routes to the canvas, minted once as attachment, with no-eval getDocument params', async () => {
+    const dispositions: string[] = [];
+    const { container } = mountPdf(recordingMint(dispositions));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const canvas = container.querySelector('canvas');
+    expect(canvas?.getAttribute('aria-label')).toBe('slides.pdf');
+    expect(canvas !== null && canvas.width > 0).toBe(true);
+    expect(dispositions).toEqual(['attachment']);
+    expect(state.getDocumentCalls).toHaveLength(1);
+    const params = state.getDocumentCalls[0]!;
+    expect(params.isEvalSupported).toBe(false);
+    expect(params.enableXfa).toBe(false);
+    expect(Array.from(params.data as Uint8Array)).toEqual(Array.from(PDF_BYTES));
+    expect(state.renderCalls[0]).toEqual({ page: 1, viewportWidth: 120, annotationMode: 0 });
+  });
+
+  it('Next and Previous change the page and label, cancelling the old render task', async () => {
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const firstTask = state.renderTasks[0]!;
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(state.getPageCalls).toContain(2);
+    expect(firstTask.cancelCalls).toBeGreaterThanOrEqual(1);
+
+    // Hang the next page-1 render, then leave it: its task must be cancelled by the page change.
+    state.pendingPages = new Set([1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
+    await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(1));
+    const hungTask = state.renderTasks[state.renderTasks.length - 1]!;
+    expect(hungTask.cancelCalls).toBe(0);
+    state.pendingPages = new Set();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(hungTask.cancelCalls).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('PdfPreview unmount', () => {
+  it('aborts the in-flight byte fetch on unmount', async () => {
+    let seenSignal: AbortSignal | undefined;
+    const hangingFetch: FetchLike = (_url, init) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    };
+    const { unmount } = mountPdf(recordingMint([]), hangingFetch);
+    await waitFor(() => expect(seenSignal).toBeTruthy());
+    expect(seenSignal!.aborted).toBe(false);
+    unmount();
+    expect(seenSignal!.aborted).toBe(true);
+  });
+
+  it('destroys the loading task on unmount once the document is shown', async () => {
+    const { unmount } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    unmount();
+    expect(state.loadingTasks).toHaveLength(1);
+    expect(state.loadingTasks[0]!.destroyCalls).toBe(1);
+  });
+});
+
+describe('PdfPreview failures', () => {
+  it('a password error shows the download-only card without pdf.js words', async () => {
+    state.password = true;
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('This PDF could not be shown here. Download it to read it.')).toBeTruthy();
+    expect(container.textContent).not.toContain('password secret');
+    expect(screen.getByRole('button', { name: 'Download file' })).toBeTruthy();
+  });
+
+  it('a render error shows the download-only card without pdf.js words', async () => {
+    state.renderErrorPages = new Set([1]);
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('This PDF could not be shown here. Download it to read it.')).toBeTruthy();
+    expect(container.textContent).not.toContain('render secret boom');
+  });
+
+  it('a refused byte fetch (!res.ok) shows the download-only card and never loads pdf.js', async () => {
+    const refusedFetch: FetchLike = () => Promise.resolve(new Response('nope', { status: 500 }));
+    mountPdf(recordingMint([]), refusedFetch);
+    expect(await screen.findByText('This PDF could not be shown here. Download it to read it.')).toBeTruthy();
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+
+  it('an ended share link calls onLinkEnd and shows the link-end line', async () => {
+    const mint: MintFileDownload = () =>
+      Promise.reject(
+        new ApiError({ status: 404, code: 'share_link_expired', message: 'This share link has expired. Ask the person who sent it for a new link.' })
+      );
+    mountPdf(mint, pdfFetch, 'link-1');
+    expect(
+      await screen.findByText('This share link has expired. Ask the person who sent it for a new link.')
+    ).toBeTruthy();
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+
+  it('at exactly 25 MiB the PDF still previews', async () => {
+    const dispositions: string[] = [];
+    mountPdf(recordingMint(dispositions), pdfFetch, null, 25 * 1024 * 1024);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(dispositions).toEqual(['attachment']);
+  });
+
+  it('over 25 MiB is download-only saying why, with no mint and no load', async () => {
+    const dispositions: string[] = [];
+    mountPdf(recordingMint(dispositions), pdfFetch, null, 26 * 1024 * 1024);
+    expect(await screen.findByText('This PDF is too large to preview here. Download it to read it.')).toBeTruthy();
+    expect(dispositions).toEqual([]);
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+});
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Uploads one PDF as Alex on the demo door and attaches it; the attached asset is what the view reads. */
+async function attachedPdfAsset(bytes: Uint8Array): Promise<AssetResponse> {
+  demoRuntime!.fetch.setActingUser(ALEX_ID);
+  const headers = { 'content-type': 'application/json' };
+  const init = await demoRuntime!.fetch('/v1/workspace/uploads', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ filename: 'slides.pdf', contentType: 'application/pdf', sizeBytes: bytes.byteLength, sha256: await sha256Hex(bytes) }),
+  });
+  expect(init.status).toBe(201);
+  const created = (await init.json()) as {
+    blob: { id: string };
+    upload: { url: string; headers: { name: string; value: string }[] };
+  };
+  const putHeaders: Record<string, string> = {};
+  for (const h of created.upload.headers) putHeaders[h.name] = h.value;
+  expect((await demoRuntime!.fetch(created.upload.url, { method: 'PUT', headers: putHeaders, body: bytes })).status).toBe(200);
+  expect(
+    (await demoRuntime!.fetch(`/v1/blobs/${created.blob.id}/complete`, { method: 'POST', headers, body: '{}' })).status
+  ).toBe(200);
+  const attached = await demoRuntime!.fetch('/v1/workspace/files', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ blobId: created.blob.id }),
+  });
+  expect(attached.status).toBe(201);
+  return (await attached.json()) as AssetResponse;
+}
+
+describe('PdfPreview on the demo door', () => {
+  it('a PDF uploaded on door 1 reaches getDocument with its bytes', async () => {
+    const asset = await attachedPdfAsset(PDF_BYTES);
+    render(<FileView asset={asset} shareLinkId={null} linkEnd={null} onBack={() => {}} />);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(state.getDocumentCalls).toHaveLength(1);
+    const data = state.getDocumentCalls[0]!.data as Uint8Array;
+    expect(Array.from(data)).toEqual(Array.from(PDF_BYTES));
+  });
+});
