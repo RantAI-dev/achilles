@@ -26,6 +26,20 @@ pub(crate) fn is_retryable_sqlstate(code: &str) -> bool {
     matches!(code, "40P01" | "40001" | "55P03")
 }
 
+/// Whether a retry of the same work can clear `err`. A refusal of the data stays the same on every
+/// retry: a database error of class 22, 23, 27 or P0 (see [`achilles_db::refuses_row`]), or a value
+/// the code cannot decode. Everything else may clear: a deadlock, a timeout, a failover or
+/// shutdown, a lost connection, an exhausted pool, a worker that stopped.
+pub(crate) fn is_retryable_error(err: &sqlx::Error) -> bool {
+    !(achilles_db::refuses_row(err)
+        || matches!(
+            err,
+            sqlx::Error::ColumnDecode { .. }
+                | sqlx::Error::Decode(_)
+                | sqlx::Error::TypeNotFound { .. }
+        ))
+}
+
 /// A storage invariant that does not hold, such as a count that would go below zero.
 pub(crate) fn invariant(message: &str) -> StorageHookError {
     StorageHookError {

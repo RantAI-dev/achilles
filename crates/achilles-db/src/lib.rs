@@ -2,9 +2,11 @@
 
 pub mod jobs;
 pub mod outbox;
+mod refusal;
 mod request_tx;
 mod retry;
 
+pub use refusal::refuses_row;
 pub use request_tx::begin_request;
 
 use std::future::Future;
