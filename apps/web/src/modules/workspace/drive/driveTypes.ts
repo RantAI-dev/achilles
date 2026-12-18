@@ -40,4 +40,5 @@ export interface DriveAssetActions {
   moveToSpace: (asset: AssetActionTarget) => void;
   rename: (asset: { id: string; title: string }) => void;
   duplicate: (asset: { id: string }) => void;
+  download: (asset: { id: string }) => void;
 }
