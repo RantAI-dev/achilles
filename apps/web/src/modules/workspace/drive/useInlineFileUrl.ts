@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { isRefused } from '../../../api/errors';
 import { useSessionEpoch } from '../../../api/RuntimeProvider';
-import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
+import { useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from '../../../api/queries/workspaceKeys';
 import type { DownloadDisposition } from '../../../api/clients/workspaceFiles';
 import { invalidateAssetRead } from './useAssetRecheck';
 import type { MintFileDownload } from './useAssetDownload';
@@ -45,6 +45,9 @@ export function useInlineFileUrl(
         }
       },
       enabled,
+      // The app client would otherwise retry a refused mint three times, and each attempt
+      // re-reads the asset above; a refusal is final, a 500 keeps the usual retries.
+      retry: workspaceReadRetry(queryClient),
       staleTime: INLINE_URL_STALE_MS,
       gcTime: INLINE_URL_GC_MS,
       refetchOnWindowFocus: false,

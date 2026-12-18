@@ -3,10 +3,14 @@
 // file, and the link-end line when the link has ended. The minter and the byte fetch are
 // injected; the shell-level share-link cases live in shareLinkOpen*.dom.test.tsx.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { API_ONLY } from '../../../../auth/__tests__/fakeServer';
+import { AccessProvider } from '../../../../api/AccessProvider';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
-import type { FetchLike, Transport } from '../../../../api/http';
+import type { FetchLike, Transport, TransportRequest } from '../../../../api/http';
+import { useWorkspaceAsset } from '../../../../api/queries/useWorkspaceAssets';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { workspaceKeys, workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
@@ -295,5 +299,53 @@ describe('the list Download answering refused', () => {
     view.result.current({ id: 'asset-1' });
     await waitFor(() => expect(failures).toHaveLength(1));
     expect(assetReadInvalidated()).toBe(false);
+  });
+});
+
+describe('a refused mint on the app client', () => {
+  it('is sent once and re-reads the asset once', async () => {
+    let assetReads = 0;
+    let mints = 0;
+    const transport: Transport = {
+      async request<T>(req: TransportRequest): Promise<T> {
+        if (req.path.includes('/download')) {
+          mints += 1;
+          // Let the probe's first asset read settle before the mint refuses, as when a person
+          // has had the file open a while.
+          await new Promise((resolve) => setTimeout(resolve, 100));
+          throw refused403();
+        }
+        if (req.method === 'GET' && req.path === '/v1/workspace/assets/asset-1') {
+          assetReads += 1;
+          return imageAsset() as T;
+        }
+        throw new Error(`unexpected ${req.method} ${req.path}`);
+      },
+    };
+    const runtime: RuntimeHandle = {
+      router: { auth: transport, forFeature: () => transport, external: () => noFetch },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const AssetProbe = () => {
+      useWorkspaceAsset('asset-1');
+      return null;
+    };
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
+            <AssetProbe />
+            <FileView asset={imageAsset()} shareLinkId={null} linkEnd={null} onBack={() => {}} />
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText(/could not be loaded here/)).toBeTruthy();
+    await waitFor(() => expect(assetReads).toBe(2), { timeout: 5000 });
+    // Past the app client's first retry backoff: a retried refused mint would re-read again.
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    expect(mints).toBe(1);
+    expect(assetReads).toBe(2);
   });
 });
