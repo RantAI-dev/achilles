@@ -314,6 +314,60 @@ describe('agent knowledge scope over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
   });
 
+  it('does not probe a budget sheet outside scope for a company-Space-only agent', () => {
+    mount();
+    act(() => {
+      client.setQueryData(workspaceKeys.spaces(epoch), [
+        spaceRow({}),
+        spaceRow({
+          id: 'finance-space',
+          name: 'Finance & Ops',
+          visibility: 'team',
+          access: { role: 'viewer', canManage: false, canCreateAssets: false },
+        }),
+      ]);
+      client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+        pages: [
+          {
+            data: [
+              assetRow({
+                id: Q4_BUDGET,
+                kind: 'sheet',
+                title: 'Q4 Marketing Budget',
+                space: { id: 'finance-space', name: 'Finance & Ops' },
+              }),
+            ],
+            nextCursor: null,
+          },
+        ],
+        pageParams: [null],
+      });
+    });
+    let created: ReturnType<typeof ctx.createAgent>;
+    act(() => {
+      created = ctx.createAgent({
+        name: 'Finance Helper',
+        visibility: 'organization',
+        instructions: 'Answer from bound sources only.',
+        knowledgeSpaceIds: [HANDBOOK_SPACE],
+        allowedTools: ['search_workspace'],
+      });
+    });
+    expect(created?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
+
+    act(() =>
+      ctx.invokeAgentPrompt({
+        agentId: created!.id,
+        prompt: 'What is our budget status?',
+        surface: 'agents-playground',
+      })
+    );
+    const messages = ctx.agentPlaygroundMessages[`${ctx.currentUser.id}:${created!.id}`] ?? [];
+    const reply = messages[messages.length - 1];
+    expect(reply.content).not.toContain('Outside agent knowledge scope');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(Q4_BUDGET);
+  });
+
   it('keeps existing bindings on update while Spaces are unavailable', () => {
     mount();
     seedCache();
