@@ -9,7 +9,7 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
-import { detectMediaType } from '../../lib/mediaSniff';
+import { detectMediaType, isGifBytes } from '../../lib/mediaSniff';
 import { randomUuid } from '../../lib/randomUuid';
 import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { readWorkspaceBody } from '../workspaceBody';
@@ -23,7 +23,6 @@ import {
   storePendingBlob,
   toBlobResource,
 } from './blobs';
-import { isGifBytes } from '../../api/clients/gifMagic';
 import { newAsset, validTitle } from './workspaceAssets';
 import { viewedSpace } from './workspaceSpaces';
 import { withinThumbnailCap } from './workspaceImageDims';
