@@ -12,7 +12,7 @@ use super::ShareLinkStatus;
 use super::read::StoredLink;
 use crate::assets::AssetRow;
 use crate::assets::grants::AssetRole;
-use crate::assets::view::{AssetAccessRole, load_view_as};
+use crate::assets::view::{AccessContext, AssetAccessRole, asset_view, grant_role_for};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 
@@ -71,15 +71,23 @@ pub(super) async fn creator_standing(
         role,
         request_id: None,
     };
-    let view = load_view_as(conn, ctx, &subject, asset).await?;
+    let as_subject = WorkspaceContext::new(&subject, ctx.perm, ctx.hooks);
+    let access = AccessContext::load(conn, &as_subject).await?;
+    let grant = grant_role_for(conn, org_id, asset.id, &access.principals).await?;
+    let view = asset_view(&access, asset, grant, false);
     let role = match view.access.role {
         AssetAccessRole::Owner | AssetAccessRole::Editor => AssetRole::Editor,
         AssetAccessRole::Commenter => AssetRole::Commenter,
         AssetAccessRole::Viewer => AssetRole::Viewer,
     };
+    // The view's `can_share` flag is false for every trashed asset, because a
+    // trashed asset refuses the share mutation itself. Standing is about the
+    // creator, so it reads `AccessContext::can_share`, which ignores Trash:
+    // a link on a trashed asset keeps its standing and answers not found at
+    // open, then reads live again after a restore.
     Ok(Some(Standing {
         role,
-        can_share: view.access.can_share,
+        can_share: access.can_share(asset),
     }))
 }
 

@@ -847,6 +847,97 @@ async fn every_mutation_refuses_a_trashed_asset_with_asset_trashed() {
 }
 
 #[tokio::test]
+async fn a_non_owner_creators_link_reads_live_while_its_space_asset_is_trashed() {
+    use achilles_workspace::share_links::ShareLinkStatus;
+
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = org_owner(&pool, org).await;
+    let mira = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000);
+    let owner_caller = WorkspaceCaller {
+        user_id: owner,
+        org_id: org,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
+    // A private Space mira manages: she may share its assets though she does
+    // not own them.
+    let space = svc
+        .create_space(
+            &owner_caller,
+            CreateSpace {
+                name: "Shared".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner, mira],
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let (asset, _, _) = file_with_thumbnail(&pool, &svc, org, owner, 120, 0, Some(space.id)).await;
+    let mira_caller = caller(mira, org);
+    let link = svc
+        .create_share_link(
+            &mira_caller,
+            asset,
+            CreateShareLink {
+                role: AssetRole::Viewer,
+                audience: LinkAudience::Members,
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    let listed_status = |svc: &WorkspaceService| {
+        let svc = svc.clone();
+        let owner_caller = owner_caller.clone();
+        async move {
+            let links = svc
+                .list_share_links(&owner_caller, asset, 50, None)
+                .await
+                .unwrap();
+            links
+                .data
+                .iter()
+                .find(|row| row.id == link.link.id)
+                .map(|row| row.status)
+                .expect("the link is listed")
+        }
+    };
+
+    assert_eq!(
+        listed_status(&svc).await,
+        ShareLinkStatus::Live,
+        "live asset"
+    );
+
+    // Trash does not stop the link answering (it opens as not found), and its
+    // standing is the creator's, not the asset's: mira is still an editor.
+    svc.trash_asset(&owner_caller, asset).await.unwrap();
+    assert_eq!(
+        listed_status(&svc).await,
+        ShareLinkStatus::Live,
+        "trashed asset: the creator has not gone inactive"
+    );
+
+    svc.restore_asset(&owner_caller, asset).await.unwrap();
+    assert_eq!(
+        listed_status(&svc).await,
+        ShareLinkStatus::Live,
+        "restored asset"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn trashed_view_offers_no_mutation_the_asset_refuses() {
     let db = TestDb::new().await;
     let pool = server_pool(&db).await;
