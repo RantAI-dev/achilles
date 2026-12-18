@@ -145,4 +145,44 @@ describeContract("workspace-storage", (target) => {
     expect((await api(target(), "DELETE", `${ASSETS_PATH}/${file.id}`, { cookie: org.member.cookie })).status).toBe(204);
     expect(await storageOf(org.member)).toEqual({ usedBytes: 0, activeBytes: 0, trashBytes: 0, limitBytes: ORG_QUOTA_LIMIT });
   });
+
+  // The server's live-wins partition (crates/achilles-workspace/src/storage/ledger.rs,
+  // `active_part` / `trashed_part`): a blob with any live reference counts in
+  // `activeBytes`, so trashing one of two assets sharing the blob — a duplicate
+  // copies the version onto the same blob — moves nothing until the last live
+  // reference is trashed, and restoring one reference moves the bytes back.
+  test("live-wins in storage: a duplicated file stays active until the copy is trashed too", async () => {
+    const org = await freshOrg(target());
+    const bytes = bytesOf("duplicate me");
+    const file = await attachedFile(target(), org.member, { filename: "numbers.txt", contentType: "text/plain", bytes });
+    const copy = await json<{ id: string }>(
+      await api(target(), "POST", `${ASSETS_PATH}/${file.id}/duplicate`, { cookie: org.member.cookie, body: {} }),
+      201,
+    );
+    expect(copy.id).not.toBe(file.id);
+
+    await json(await api(target(), "POST", `${ASSETS_PATH}/${file.id}/trash`, { cookie: org.member.cookie }), 200);
+    expect(await storageOf(org.member)).toEqual({
+      usedBytes: bytes.length,
+      activeBytes: bytes.length,
+      trashBytes: 0,
+      limitBytes: ORG_QUOTA_LIMIT,
+    });
+
+    await json(await api(target(), "POST", `${ASSETS_PATH}/${copy.id}/trash`, { cookie: org.member.cookie }), 200);
+    expect(await storageOf(org.member)).toEqual({
+      usedBytes: bytes.length,
+      activeBytes: 0,
+      trashBytes: bytes.length,
+      limitBytes: ORG_QUOTA_LIMIT,
+    });
+
+    await json(await api(target(), "POST", `${ASSETS_PATH}/${copy.id}/restore`, { cookie: org.member.cookie }), 200);
+    expect(await storageOf(org.member)).toEqual({
+      usedBytes: bytes.length,
+      activeBytes: bytes.length,
+      trashBytes: 0,
+      limitBytes: ORG_QUOTA_LIMIT,
+    });
+  });
 });
