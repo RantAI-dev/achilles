@@ -29,8 +29,10 @@ export type CreateShareLinkRequest = components['schemas']['CreateShareLinkReque
 export type PatchShareLinkRequest = components['schemas']['PatchShareLinkRequest'];
 export type OpenShareLinkRequest = components['schemas']['OpenShareLinkRequest'];
 export type OpenedShareLinkResponse = components['schemas']['OpenedShareLinkResponse'];
+export type EmptyTrashResponse = components['schemas']['EmptyTrashResponse'];
+export type WorkspaceStorageResponse = components['schemas']['WorkspaceStorageResponse'];
 
-export type AssetView = 'my_drive' | 'shared_with_me' | 'starred' | 'space';
+export type AssetView = 'my_drive' | 'shared_with_me' | 'starred' | 'space' | 'trash';
 
 /** The filters and sort of one asset list. Its cursor is only valid for the same query. */
 export interface AssetListQuery {
@@ -154,6 +156,29 @@ export function starAsset(t: Transport, assetId: string): Promise<void> {
 
 export function unstarAsset(t: Transport, assetId: string): Promise<void> {
   return t.request<void>({ method: 'DELETE', path: `${assetPath(assetId)}/star` });
+}
+
+export function trashAsset(t: Transport, assetId: string): Promise<AssetResponse> {
+  return t.request<AssetResponse>({ method: 'POST', path: `${assetPath(assetId)}/trash` });
+}
+
+export function restoreAsset(t: Transport, assetId: string): Promise<AssetResponse> {
+  return t.request<AssetResponse>({ method: 'POST', path: `${assetPath(assetId)}/restore` });
+}
+
+/** Permanently deletes one trashed asset. */
+export function purgeAsset(t: Transport, assetId: string): Promise<void> {
+  return t.request<void>({ method: 'DELETE', path: assetPath(assetId) });
+}
+
+/** Permanently deletes the caller's trashed assets, at most 500 per call. */
+export function emptyTrash(t: Transport): Promise<EmptyTrashResponse> {
+  return t.request<EmptyTrashResponse>({ method: 'POST', path: '/v1/workspace/trash/empty' });
+}
+
+/** The org's storage figures behind the quota bar. Guests are refused by the server. */
+export function getWorkspaceStorage(t: Transport, signal?: AbortSignal): Promise<WorkspaceStorageResponse> {
+  return t.request<WorkspaceStorageResponse>({ method: 'GET', path: '/v1/workspace/storage', signal });
 }
 
 function grantsPath(assetId: string): string {

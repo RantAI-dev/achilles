@@ -26,6 +26,10 @@ export const workspaceKeys = {
   /** One signed inline URL of a file's version through one link (none when a viewer opened it). Outside `assets`, so a write does not re-mint it. */
   fileUrl: (epoch: number, assetId: string, versionId: string | null, shareLinkId: string | null) =>
     ['workspace', epoch, 'file-urls', assetId, versionId ?? '', shareLinkId ?? '', 'inline'] as const,
+  /** The prefix every signed inline URL sits under, so a purge can drop a file's cached URLs. */
+  fileUrls: (epoch: number) => ['workspace', epoch, 'file-urls'] as const,
+  /** The org storage figures behind the quota bar. Outside `assets`, so Trash writes name it explicitly. */
+  storage: (epoch: number) => ['workspace', epoch, 'storage'] as const,
 };
 
 export const workspaceQueryClient = createFallbackQueryClient('workspace');
@@ -81,4 +85,32 @@ export function invalidateShareLinkReads(queryClient: QueryClient, epoch: number
 
 export function invalidateSettingsReads(queryClient: QueryClient, epoch: number): Promise<void> {
   return queryClient.invalidateQueries({ queryKey: workspaceKeys.settings(epoch) });
+}
+
+export function invalidateStorageReads(queryClient: QueryClient, epoch: number): Promise<void> {
+  return queryClient.invalidateQueries({ queryKey: workspaceKeys.storage(epoch) });
+}
+
+/**
+ * A Trash write moves an asset between lists and shifts bytes between the active and trash
+ * partitions, so every asset read and the storage figures refresh. Purging one asset also drops
+ * its cached signed inline URLs: the file is gone, and a cached URL must not outlive it.
+ */
+export function invalidateTrashReads(queryClient: QueryClient, epoch: number, purgedAssetId?: string): Promise<void> {
+  if (purgedAssetId !== undefined) {
+    queryClient.removeQueries({ queryKey: [...workspaceKeys.fileUrls(epoch), purgedAssetId] });
+  }
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: workspaceKeys.assets(epoch) }),
+    queryClient.invalidateQueries({ queryKey: workspaceKeys.storage(epoch) }),
+  ]).then(() => undefined);
+}
+
+/** Empty Trash purges assets the caller may not know by id here, so every cached inline URL goes. */
+export function invalidateEmptyTrashReads(queryClient: QueryClient, epoch: number): Promise<void> {
+  queryClient.removeQueries({ queryKey: workspaceKeys.fileUrls(epoch) });
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: workspaceKeys.assets(epoch) }),
+    queryClient.invalidateQueries({ queryKey: workspaceKeys.storage(epoch) }),
+  ]).then(() => undefined);
 }
