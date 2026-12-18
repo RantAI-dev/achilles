@@ -378,18 +378,38 @@ describeContract("workspace-trash", (target) => {
     const theirs = await createAssetAs(target(), other, { kind: "doc", title: "Theirs" });
     await trash(other, theirs.id);
 
-    const emptied = await json<{ purgedCount: number; skippedHeldCount: number; failedCount: number; hasMore: boolean }>(
+    const emptied = await json<{
+      purgedCount: number;
+      skippedHeldCount: number;
+      skippedRefusedCount: number;
+      failedCount: number;
+      hasMore: boolean;
+      nextCursor: string | null;
+    }>(
       await api(target(), "POST", "/v1/workspace/trash/empty", { cookie: org.owner.cookie }),
       200,
     );
-    expect(emptied).toEqual({ purgedCount: 2, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+    expect(emptied).toEqual({ purgedCount: 2, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null });
     expect((await getAsset(other, theirs.id)).trashedAt).not.toBeNull();
 
-    const again = await json<{ purgedCount: number; skippedHeldCount: number; failedCount: number; hasMore: boolean }>(
+    const again = await json<{
+      purgedCount: number;
+      skippedHeldCount: number;
+      skippedRefusedCount: number;
+      failedCount: number;
+      hasMore: boolean;
+      nextCursor: string | null;
+    }>(
       await api(target(), "POST", "/v1/workspace/trash/empty", { cookie: org.owner.cookie }),
       200,
     );
-    expect(again).toEqual({ purgedCount: 0, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+    expect(again).toEqual({ purgedCount: 0, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null });
+    // A cursor Empty Trash never minted is refused before any purge (purge.rs trash_cursor).
+    const refused = await expectErrorEnvelope(
+      await api(target(), "POST", "/v1/workspace/trash/empty?cursor=not-a-cursor", { cookie: org.owner.cookie }),
+      "invalid_request",
+    );
+    expect(refused.error.errors?.map((e) => e.field)).toEqual(["/cursor"]);
     const actions = await target().fixtures.auditActions(org.orgId);
     expect(actions.filter((action) => action === "workspace.trash_emptied")).toHaveLength(2);
   });
@@ -418,11 +438,18 @@ describeContract("workspace-trash", (target) => {
     // the caller's own assets plus every Space they manage (assets/purge.rs empty_trash).
     const second = await createAssetAs(target(), org.member, { kind: "doc", title: "Member's second", spaceId: space.id });
     await trash(org.member, second.id);
-    const emptied = await json<{ purgedCount: number; skippedHeldCount: number; failedCount: number; hasMore: boolean }>(
+    const emptied = await json<{
+      purgedCount: number;
+      skippedHeldCount: number;
+      skippedRefusedCount: number;
+      failedCount: number;
+      hasMore: boolean;
+      nextCursor: string | null;
+    }>(
       await api(target(), "POST", "/v1/workspace/trash/empty", { cookie: org.admin.cookie }),
       200,
     );
-    expect(emptied).toEqual({ purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+    expect(emptied).toEqual({ purgedCount: 1, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null });
     await expectErrorEnvelope(await api(target(), "GET", assetPath(second.id), { cookie: org.member.cookie }), "not_found");
 
     const closed = await createSpaceAs(target(), org.owner, {
