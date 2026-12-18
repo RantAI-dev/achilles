@@ -613,7 +613,7 @@ describeContract('tasks', (target) => {
       201,
     );
     const privateProject = await json<WorkRow>(
-      await ownerApi('POST', '/projects', newProject(owner.userId)),
+      await ownerApi('POST', '/projects', { ...newProject(owner.userId), key: 'PRIV' }),
       201,
     );
     const hiddenItem = await json<WorkRow>(

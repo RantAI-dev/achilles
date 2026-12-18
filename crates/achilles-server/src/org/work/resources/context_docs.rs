@@ -23,7 +23,7 @@ use uuid::Uuid;
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(
-        list_documents,
+        list_work_context_documents,
         link_document,
         patch_document,
         delete_document
@@ -42,7 +42,7 @@ pub(super) fn router() -> Router<OrgState> {
     Router::new()
         .route(
             "/v1/work-contexts/{kind}/{id}/documents",
-            get(list_documents).post(link_document),
+            get(list_work_context_documents).post(link_document),
         )
         .route(
             "/v1/work-contexts/{kind}/{id}/documents/{linkId}",
@@ -113,7 +113,7 @@ impl ContextDocumentResponse {
         (status = 404, description = "Context not found or unreadable", body = ErrorEnvelope),
     )
 )]
-pub(super) async fn list_documents(
+pub(super) async fn list_work_context_documents(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
     Path((kind_raw, context_id)): Path<(String, String)>,

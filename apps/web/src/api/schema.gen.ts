@@ -2988,7 +2988,7 @@ export interface paths {
             cookie?: never;
         };
         /** Lists direct context documents and product feature specifications with live asset titles. */
-        get: operations["list_documents"];
+        get: operations["list_work_context_documents"];
         put?: never;
         /** Links a visible Workspace asset to a product, project, or feature context. */
         post: operations["link_document"];
@@ -19575,7 +19575,7 @@ export interface operations {
             };
         };
     };
-    list_documents: {
+    list_work_context_documents: {
         parameters: {
             query?: {
                 /** @description Page size */

@@ -16041,7 +16041,7 @@
       "get": {
         "tags": [],
         "summary": "Lists direct context documents and product feature specifications with live asset titles.",
-        "operationId": "list_documents",
+        "operationId": "list_work_context_documents",
         "parameters": [
           {
             "name": "kind",
