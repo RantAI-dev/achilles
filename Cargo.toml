@@ -37,6 +37,7 @@ achilles-sheets = { path = "crates/achilles-sheets" }
 achilles-slide-codec = { path = "crates/achilles-slide-codec" }
 achilles-slide-files = { path = "crates/achilles-slide-files" }
 achilles-slides = { path = "crates/achilles-slides" }
+achilles-tasks = { path = "crates/achilles-tasks" }
 achilles-workspace = { path = "crates/achilles-workspace" }
 # Media engine (achilles-media): the copies in vendor/, each a workspace of its own.
 crabkit-auth = { path = "vendor/crabkit/crates/auth" }

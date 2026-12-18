@@ -133,7 +133,7 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
 
   it('shows a member who is not an org admin only Tasks', () => {
     mount({ path: '/admin', config: API_ONLY, features: FEATURES, dataSource: asUser(MEMBER.id) });
-    expect(railModules()).toEqual(['Tasks']);
+    expect(railModules()).toEqual(['Work']);
     expectAbsent(screen.queryByText('Nothing is available here yet.'));
   });
 });

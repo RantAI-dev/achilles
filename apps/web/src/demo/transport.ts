@@ -1,3 +1,4 @@
+import { WORK_ROUTES } from './work/routes';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
 import { actAs, createBrowserSession } from './browserSession';
@@ -148,8 +149,8 @@ import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { checkDemoOrigin } from './originGuard';
 import { createDemoSocketClass } from './docSocket';
-import { type ContractFixturesApi, DemoStore } from './store';
-
+import type { ContractFixturesApi } from './contractFixturesApi';
+import { DemoStore } from './store';
 export type { DemoFetch, DemoFetchOptions };
 
 type MeResponse = components['schemas']['MeResponse'];
@@ -175,13 +176,13 @@ interface RouteEntry {
 
 const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-const MULTIPART_ROUTES: RouteEntry[] = MULTIPART_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) =>
   route(pattern, caller, methods)
 );
 const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
+  ...WORK_ROUTES.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
   route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
   route('/v1/auth/logout', false, { POST: handleLogout }),
@@ -266,7 +267,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id/pins', true, { GET: handleListPins }),
   route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
   route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
-  ...MULTIPART_ROUTES,
+  ...MULTIPART_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/blobs', true, { POST: handleCreateBlob }),
   route('/v1/blobs/:id', true, { GET: handleGetBlob, DELETE: handleDeleteBlob }),
   route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
@@ -572,6 +573,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     'meetings.recording',
     'notifications',
     'slides.comments',
+    'approvals', 'tasks',
     // W4-2w: Spaces, settings and assets, listed as the server lists it.
     'workspace',
   ],
@@ -588,5 +590,6 @@ export const contractFixtures: ContractFixturesApi = contractStore.contractFixtu
 
 export const contractRecordings = createRecordingContractHook(contractStore);
 export const contractWorkspace = createWorkspaceContractHook(contractStore);
+export const contractWork = (orgId: string) => contractStore.work.get(orgId);
 /** `write(assetId, state)` stands for an edit: the demo has no document socket. */
 export const contractDocuments = contractStore.docVersions;

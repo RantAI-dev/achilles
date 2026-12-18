@@ -208,7 +208,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     mountShell({ path: '/docs/architecture', config: API_ONLY, features: ['tasks'] });
     expectAbsent(screen.queryByText('Nothing is available here yet.'));
     expectAbsent(screen.queryByText('Requirements & Architecture'));
-    expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Work', level: 2 })).toBeTruthy();
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   // The docs viewer has no module menu, so the rail shows the logo. With Home hidden, the logo
@@ -261,7 +261,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(await screen.findByRole('heading', { name: /AI Governance/ }, { timeout: 8000 })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Policy & Onboarding Helper' }));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expectAbsent(screen.queryByRole('heading', { name: 'Tasks' }));
+    expectAbsent(screen.queryByRole('heading', { name: 'Work' }));
     expect(screen.getByRole('heading', { name: /AI Governance/ })).toBeTruthy();
   }, 15000); // Same Admin mount as the test above.
 

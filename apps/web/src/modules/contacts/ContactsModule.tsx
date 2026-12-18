@@ -1,3 +1,9 @@
+import { TeamMenu } from './TeamMenu';
+import { Layers, Network, MessageSquarePlus } from 'lucide-react';
+import { cn } from '../../lib/cn';
+import { AddExternalContact } from './AddExternalContact';
+import { ServerContexts } from '../tasks/serverWork/contexts';
+import { useServerNavigation } from '../tasks/serverWork/navigation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { MessageSquarePlus, Network } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
@@ -161,7 +167,7 @@ export const ContactsModule: React.FC = () => {
   const searchLabel = tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people';
   const canGroupChat = peopleTab && !isGuest && canAccess('chat');
 
-  const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
+  const team = tab === 'teams' && !teamsDirectory && !teamsDirectoryOpen && scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const orgChartShown = tab === 'org' && showDepartments && (departments.length > 0 || chartOpen);
   // On a phone the page's extra actions are round buttons in the title bar, left of Search, and the bar names the list.
   usePhoneBarTitle(isPhone ? (title === 'Everyone' || title === 'Collaborators' ? 'Contacts' : title) : null);
@@ -179,6 +185,11 @@ export const ContactsModule: React.FC = () => {
                 className={cn(FLOAT_BUTTON, chartOpen ? 'bg-brand-soft text-brand-text' : 'text-foreground')}
               >
                 <Network aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
+            {team && (workTeams.enabled || liveTeams) && (
+              <button type="button" aria-label="Team contexts" className={FLOAT_BUTTON} onClick={() => openContexts(team.id)}>
+                <Layers aria-hidden="true" className="h-5 w-5" />
               </button>
             )}
             {team && <TeamMenu team={team} float onManage={() => setManagingTeamId(team.id)} />}
