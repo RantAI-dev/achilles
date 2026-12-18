@@ -10,9 +10,9 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-/// Client ids are 53-bit values: yrs masks anything at or above 2^53 onto another client's id.
-pub const MAX_CLIENT_ID: u64 = 1 << 53;
 /// The largest integer a canonical varint here may hold: 2^53 - 1, as lib0 and Yjs bound theirs.
+/// Client ids ride in the same varints, so this bound is also the client-id bound: anything at
+/// or above 2^53, which yrs would mask onto another client's id, never reaches a client field.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 /// The deepest `Any` nesting the decoder walks. Mirrors the converter's depth bound.
 pub const MAX_ANY_DEPTH: usize = 64;
@@ -74,8 +74,6 @@ pub enum WireError {
     Truncated,
     #[error("update has trailing bytes")]
     TrailingBytes,
-    #[error("client id is too large")]
-    ClientIdTooLarge,
     #[error("client listed twice")]
     DuplicateClient,
     #[error("block has no length")]
@@ -425,12 +423,10 @@ impl<'a> Cursor<'a> {
         }
     }
 
+    /// Reads a client id. `read_var_u64` already refuses anything above 2^53 - 1, so no
+    /// further client bound can fire here.
     fn read_client(&mut self) -> Result<u64, WireError> {
-        let client = self.read_var_u64()?;
-        if client >= MAX_CLIENT_ID {
-            return Err(WireError::ClientIdTooLarge);
-        }
-        Ok(client)
+        self.read_var_u64()
     }
 
     fn read_id(&mut self) -> Result<Wid, WireError> {
