@@ -33,6 +33,7 @@ const BEGIN_ALLOW: &[(&str, usize, &str)] = &[
     ("achilles-contacts/src/bootstrap.rs", 1, "one-time organization bootstrap command; no request reaches it"),
     ("achilles-server/src/seed_dev/apply.rs", 3, "seed-dev command writes; no request reaches it"),
     ("achilles-calendar/src/settings.rs", 1, "seed_with_id only; the seed-dev command calls it, no request reaches it"),
+    ("achilles-server/src/crdt/revocation_pg_tests.rs", 4, "a test file of its own, built only for tests; no request reaches it"),
 ];
 
 /// Pool-direct writes: relative file, exact finding count, why the pool is acceptable there.
@@ -47,7 +48,9 @@ const POOL_WRITE_ALLOW: &[(&str, usize, &str)] = &[
 /// Lock waits and writes on a connection a function acquired from the pool: relative file,
 /// exact finding count, why waiting there is acceptable.
 #[rustfmt::skip]
-const ACQUIRED_ALLOW: &[(&str, usize, &str)] = &[];
+const ACQUIRED_ALLOW: &[(&str, usize, &str)] = &[
+    ("achilles-server/src/crdt/revocation_pg_tests.rs", 1, "a test file of its own, built only for tests; no request reaches it"),
+];
 
 /// Error-propagating `.await` expressions after `.commit()` in the same function body: relative
 /// file, exact finding count, why the post-commit await is acceptable.
