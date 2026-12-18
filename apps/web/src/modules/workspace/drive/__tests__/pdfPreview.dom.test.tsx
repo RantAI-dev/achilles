@@ -556,6 +556,22 @@ describe('PdfPreview URL pinning', () => {
     expect(state.getDocumentCalls).toHaveLength(2);
   });
 
+  it('changing the share link inside one mount fetches the new link at page 1 and destroys the old task', async () => {
+    const { mint, external, fetchUrls } = countingMintAndFetch();
+    const view = render(pdfEl(mint, external, 'link-1', PDF_BYTES.length, 'asset-1', 'version-1'));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+
+    // FileView stays keyed by asset id; only the share link inside it changes.
+    view.rerender(pdfEl(mint, external, 'link-2', PDF_BYTES.length, 'asset-1', 'version-1'));
+
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-2.pdf']);
+    expect(state.loadingTasks[0]!.destroyCalls).toBe(1);
+    expect(state.getDocumentCalls).toHaveLength(2);
+  });
+
   it('a refused first fetch re-mints once and shows the fresh URL', async () => {
     const { mint } = countingMintAndFetch();
     const fetchUrls: string[] = [];
