@@ -40,7 +40,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::field::{Field, Visit};
-use tracing::{Event, Subscriber};
+use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use uuid::Uuid;
@@ -85,9 +85,15 @@ async fn drifted_org(pool: &PgPool) -> Uuid {
 /// A retryable code (40001, a serialization failure) models a conflict that clears. A constraint
 /// code (23514) models a failure that stays until someone fixes the data.
 async fn fail_org_ledger_inserts(pool: &PgPool, org: Uuid, sqlstate: &str) {
+    fail_org_ledger_inserts_using(pool, org, &format!("ERRCODE = '{sqlstate}'")).await;
+}
+
+/// [`fail_org_ledger_inserts`] with the `RAISE ... USING` options given, so a test can also set
+/// the table and constraint a foreign key violation names.
+async fn fail_org_ledger_inserts_using(pool: &PgPool, org: Uuid, using: &str) {
     sqlx::raw_sql(AssertSqlSafe(format!(
         "CREATE FUNCTION fail_org_ledger() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN RAISE EXCEPTION 'injected failure' USING ERRCODE = '{sqlstate}'; END $$"
+         $$ BEGIN RAISE EXCEPTION 'injected failure' USING {using}; END $$"
     )))
     .execute(pool)
     .await
@@ -116,8 +122,9 @@ async fn stop_failing_org_ledger_inserts(pool: &PgPool) {
 /// The message the loop logs when a whole pass fails.
 const PASS_FAILED_MESSAGE: &str = "storage reconcile pass failed";
 
-/// One `warn!` event as the test saw it: its fields as text.
+/// One event as the test saw it: its level and its fields as text.
 struct Recorded {
+    level: Level,
     fields: Vec<(String, String)>,
 }
 
@@ -151,6 +158,11 @@ fn event_log() -> &'static Events {
 impl Events {
     /// How many times `org`'s reconcile has failed and been logged.
     fn org_failures(&self, org: Uuid) -> usize {
+        self.org_failure_events(org).len()
+    }
+
+    /// The level and message of each log line that reports a failure of `org`'s reconcile.
+    fn org_failure_events(&self, org: Uuid) -> Vec<(Level, String)> {
         self.0
             .lock()
             .unwrap()
@@ -159,7 +171,8 @@ impl Events {
                 event.field("org_id").as_deref() == Some(org.to_string().as_str())
                     && event.field("error").is_some()
             })
-            .count()
+            .map(|event| (event.level, event.field("message").unwrap_or_default()))
+            .collect()
     }
 
     /// Whether the loop has logged a failed pass. It logs that message once per failed pass, and an
@@ -181,6 +194,7 @@ impl<S: Subscriber> Layer<S> for Recorder {
         let mut collected = Collected(Vec::new());
         event.record(&mut collected);
         self.0.lock().unwrap().push(Recorded {
+            level: *event.metadata().level(),
             fields: collected.0,
         });
     }
@@ -334,6 +348,98 @@ async fn the_loop_keeps_the_daily_schedule_after_a_permanent_org_failure() {
     );
     stop.send(true).unwrap();
     join_within(task).await;
+    db.finish().await;
+}
+
+/// Runs one pass in which `org`'s ledger insert raises `sqlstate`, and returns whether the pass
+/// failed. The healthy organization must still be repaired either way.
+async fn pass_fails_when_org_raises(sqlstate: &str) -> bool {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let failing = drifted_org(pool).await;
+    let healthy = drifted_org(pool).await;
+    fail_org_ledger_inserts(pool, failing, sqlstate).await;
+
+    let result = tokio::time::timeout(Duration::from_secs(10), run_storage_reconcile_once(pool))
+        .await
+        .expect("one pass finishes within the limit");
+
+    assert_eq!(
+        support::ledger(pool, healthy).await,
+        (40, 0, 0),
+        "the pass still repairs the other organizations"
+    );
+    db.finish().await;
+    result.is_err()
+}
+
+/// A failover or restart ends the session with 57P01. It clears on the next pass, so the pass
+/// counts as failed and the loop retries it soon.
+#[tokio::test]
+async fn a_failover_that_ends_the_session_is_a_failed_pass() {
+    assert!(
+        pass_fails_when_org_raises("57P01").await,
+        "an admin shutdown (57P01) clears on a fresh pass, so it is a failed pass"
+    );
+}
+
+/// A statement timeout (57014) is a slow statement, not bad data, so the pass counts as failed.
+#[tokio::test]
+async fn a_statement_timeout_is_a_failed_pass() {
+    assert!(
+        pass_fails_when_org_raises("57014").await,
+        "a statement timeout (57014) clears on a fresh pass, so it is a failed pass"
+    );
+}
+
+/// An organization deleted after the pass read it fails its ledger insert on the foreign key to
+/// `organizations`. Nothing is left to repair, so the pass logs a warning, keeps the daily
+/// schedule, and does not promise a retry.
+#[tokio::test]
+async fn an_org_deleted_mid_pass_is_a_warning_with_no_retry() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = drifted_org(&pool).await;
+    fail_org_ledger_inserts_using(
+        &pool,
+        org,
+        "ERRCODE = '23503', TABLE = 'workspace_org_storage', \
+         CONSTRAINT = 'workspace_org_storage_org_id_fkey'",
+    )
+    .await;
+    let events = event_log();
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
+        pool.clone(),
+        Duration::ZERO,
+        HOUR,
+        100,
+        RETRY,
+        shutdown,
+    ));
+
+    wait_until(|| events.org_failures(org) > 0).await;
+    // A retry would run after RETRY (250 ms here). The daily schedule waits an hour.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let failures = events.org_failure_events(org);
+    assert_eq!(
+        failures.len(),
+        1,
+        "the pass kept its daily schedule: no retry ran"
+    );
+    let (level, message) = &failures[0];
+    assert_eq!(
+        *level,
+        Level::WARN,
+        "a deleted organization is expected, so it is logged at warn: {message}"
+    );
+    assert!(
+        !message.contains("retries"),
+        "a deleted organization has nothing for a retry to repair: {message}"
+    );
+    stop.send(true).unwrap();
+    join_within(task).await;
+    stop_failing_org_ledger_inserts(&pool).await;
     db.finish().await;
 }
 
