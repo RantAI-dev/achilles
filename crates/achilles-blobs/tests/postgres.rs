@@ -7,6 +7,8 @@
 mod create_ready;
 #[path = "postgres/create_ready_lock_timeout.rs"]
 mod create_ready_lock_timeout;
+#[path = "postgres/download_audit.rs"]
+mod download_audit;
 #[path = "postgres/egress_gc.rs"]
 mod egress_gc;
 #[path = "postgres/exports.rs"]
