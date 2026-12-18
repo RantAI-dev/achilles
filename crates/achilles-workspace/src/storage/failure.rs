@@ -12,12 +12,18 @@ pub(crate) fn hook_failure(err: sqlx::Error) -> StorageHookError {
     let is_retryable = err
         .as_database_error()
         .and_then(|db| db.code())
-        .is_some_and(|code| matches!(code.as_ref(), "40P01" | "40001" | "55P03"));
+        .is_some_and(|code| is_retryable_sqlstate(&code));
     StorageHookError {
         hook: HOOK,
         message: err.to_string(),
         is_retryable,
     }
+}
+
+/// Whether a retry of the transaction can clear an error with this SQLSTATE: a deadlock, a
+/// serialization failure or a lock timeout.
+pub(crate) fn is_retryable_sqlstate(code: &str) -> bool {
+    matches!(code, "40P01" | "40001" | "55P03")
 }
 
 /// A storage invariant that does not hold, such as a count that would go below zero.
