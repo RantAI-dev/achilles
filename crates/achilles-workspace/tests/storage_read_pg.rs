@@ -9,8 +9,9 @@
 //! The org storage read (`WorkspaceService::get_storage`) and the `fileSummary` on asset
 //! views, against PostgreSQL. Each test fails without the rule it names: a fresh org reads
 //! zeros and creates no ledger row, used bytes sum the ledger plus every contributor, a
-//! guest is refused, the read takes no lock on the ledger row, and list rows carry the
-//! joined file summary with `currentVersion` still null.
+//! guest is refused, the read takes no lock on the ledger row, list rows carry the joined
+//! file summary with `currentVersion` still null, and a file with no current version has no
+//! summary on its list row or its single read.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
