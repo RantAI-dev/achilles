@@ -81,9 +81,10 @@ function collectAssetRows(
   at: number
 ): void {
   if (isAssetRow(data)) {
-    if (!data.trashedAt) {
-      out.set(data.id, data);
-      suppliedAt.set(data.id, Math.max(suppliedAt.get(data.id) ?? 0, at));
+    if (at >= (suppliedAt.get(data.id) ?? -1)) {
+      if (data.trashedAt) out.delete(data.id);
+      else out.set(data.id, data);
+      suppliedAt.set(data.id, at);
     }
     return;
   }
