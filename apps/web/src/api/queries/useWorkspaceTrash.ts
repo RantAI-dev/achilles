@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, type QueryClient } from '@tanstack/react-query';
 import { useSession } from '../../auth/SessionContext';
 import { useAccess } from '../AccessProvider';
 import {
@@ -10,12 +10,11 @@ import {
   type WorkspaceStorageResponse,
 } from '../clients/workspace';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
-import { isApiError } from '../errors';
+import { isApiError, isRefused } from '../errors';
 import {
   invalidateAssetReads,
   invalidateEmptyTrashReads,
   invalidateTrashReads,
-  rereadWhenRefused,
   useWorkspaceQueryClient,
   workspaceKeys,
   workspaceReadRetry,
@@ -44,6 +43,16 @@ export function useWorkspaceStorage(options?: { enabled?: boolean }) {
   );
 }
 
+/**
+ * Someone else restored, purged or re-trashed the asset first (404, or 409 conflict), or access
+ * changed (403): the lists on screen are stale, so reread them.
+ */
+function rereadWhenTrashMoved(queryClient: QueryClient, epoch: number): (error: unknown) => void {
+  return (error) => {
+    if (isRefused(error) || isApiError(error, 'conflict')) void invalidateAssetReads(queryClient, epoch);
+  };
+}
+
 /** Trashing moves the asset out of every list but Trash, and its bytes into the trash partition. */
 export function useTrashAsset() {
   const transport = useFeatureTransport('workspace');
@@ -69,10 +78,7 @@ export function useRestoreAsset() {
     {
       mutationFn: (assetId: string) => restoreAsset(transport, assetId),
       onSuccess: () => invalidateTrashReads(queryClient, epoch),
-      // Already restored elsewhere (409 conflict): the lists on screen are stale, so reread them.
-      onError: (error) => {
-        if (isApiError(error, 'conflict')) void invalidateAssetReads(queryClient, epoch);
-      },
+      onError: rereadWhenTrashMoved(queryClient, epoch),
     },
     queryClient
   );
@@ -88,8 +94,7 @@ export function usePurgeAsset() {
     {
       mutationFn: (assetId: string) => purgeAsset(transport, assetId),
       onSuccess: (_data, assetId) => invalidateTrashReads(queryClient, epoch, assetId),
-      // Already purged elsewhere (404): reread the lists, as a sharing write does on a refusal.
-      onError: rereadWhenRefused(queryClient, epoch),
+      onError: rereadWhenTrashMoved(queryClient, epoch),
     },
     queryClient
   );

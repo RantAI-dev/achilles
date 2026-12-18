@@ -174,6 +174,34 @@ describe('useWorkspaceTrash', () => {
     expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
   });
 
+  it('restoring an asset purged elsewhere (404) rereads the lists', async () => {
+    const { queryClient, wrapper } = harness({
+      [`POST /v1/workspace/assets/${ASSET}/restore`]: () => envelope(404, 'not_found'),
+    });
+    seedReads(queryClient);
+
+    const restore = renderHook(() => useRestoreAsset(), { wrapper });
+    await act(async () => {
+      await expect(restore.result.current.mutateAsync(ASSET)).rejects.toThrow();
+    });
+
+    expect(invalidated(queryClient, workspaceKeys.assetList(0, { view: 'my_drive' }))).toBe(true);
+  });
+
+  it('purging an asset restored elsewhere (409 conflict) rereads the lists', async () => {
+    const { queryClient, wrapper } = harness({
+      [`DELETE /v1/workspace/assets/${ASSET}`]: () => envelope(409, 'conflict'),
+    });
+    seedReads(queryClient);
+
+    const purge = renderHook(() => usePurgeAsset(), { wrapper });
+    await act(async () => {
+      await expect(purge.result.current.mutateAsync(ASSET)).rejects.toThrow();
+    });
+
+    expect(invalidated(queryClient, workspaceKeys.assetList(0, { view: 'my_drive' }))).toBe(true);
+  });
+
   it('purging an already-purged asset (404) rereads the lists', async () => {
     const { queryClient, wrapper } = harness({
       [`DELETE /v1/workspace/assets/${ASSET}`]: () => envelope(404, 'not_found'),
