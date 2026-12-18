@@ -10,8 +10,11 @@ export interface FocusRequest {
 
 interface UseGridScrollArgs {
   workStartHour: number;
-  /** Where a vertical grid opens, when its rows are not all one hour tall (folded off-hours). */
-  openAtPx?: number;
+  /**
+   * Where a vertical grid opens, when its rows are not all one hour tall (folded off-hours). A ref
+   * is read when the opening is applied, so a view can set it from a scale it builds after this hook.
+   */
+  openAtPx?: number | { readonly current: number };
   axis?: GridScrollAxis;
   /** Remounts of the scroller in the same view restore the saved position instead of opening at working hours. */
   restoreOnRemount?: boolean;
@@ -26,6 +29,10 @@ interface UseGridScrollResult {
   onScroll: (event: UIEvent<HTMLElement>) => void;
   /** The scroller, once mounted. */
   element: HTMLElement | null;
+  /** The user placed the grid (opened or folded a run): later changes leave the position alone. */
+  keep: () => void;
+  /** Re-applies the opening position while nobody has placed the grid, after the rows change height. */
+  reopen: () => void;
 }
 
 /**
@@ -118,7 +125,9 @@ export function useGridScroll({
   const openPosition = useCallback(
     (node: HTMLElement) =>
       axisRef.current === 'vertical' && openAtPxRef.current !== undefined
-        ? openAtPxRef.current
+        ? typeof openAtPxRef.current === 'number'
+          ? openAtPxRef.current
+          : openAtPxRef.current.current
         : workStartHourRef.current * measureUnit(node),
     [measureUnit]
   );
@@ -139,6 +148,8 @@ export function useGridScroll({
   });
 
   // Opening: working hours on a mount, and on a settings change while nobody has placed the grid.
+  // Opening or folding a run is not a settings change: the view calls keep() first, and openAtPx is
+  // read through a ref, so a fold never scrolls the grid back to working hours.
   // A remount restores the saved position when the view asks for it, or when a focus placed it.
   useLayoutEffect(() => {
     if (!element) return;
@@ -149,7 +160,7 @@ export function useGridScroll({
       return;
     }
     if (holdRef.current === 'opening') setPosition(element, openPosition(element));
-  }, [element, workStartHour, openAtPx, restoreOnRemount, openPosition, setPosition]);
+  }, [element, workStartHour, restoreOnRemount, openPosition, setPosition]);
 
   // A focus scrolls its trigger the least distance that shows it, and keeps the position.
   const revealFocus = useCallback(
@@ -202,7 +213,16 @@ export function useGridScroll({
     [positionOf]
   );
 
-  return { scrollRef, onScroll, element };
+  const keep = useCallback(() => {
+    holdRef.current = 'kept';
+  }, []);
+
+  const reopen = useCallback(() => {
+    const node = elementRef.current;
+    if (node && holdRef.current === 'opening') setPosition(node, openPosition(node));
+  }, [openPosition, setPosition]);
+
+  return { scrollRef, onScroll, element, keep, reopen };
 }
 
 /** A value for a double-quoted attribute selector, such as `[data-slot-key="…"]`. */

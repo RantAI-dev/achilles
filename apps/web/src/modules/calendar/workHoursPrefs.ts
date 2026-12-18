@@ -9,14 +9,32 @@ export interface WorkHoursPrefs {
   folded: Record<FoldEdge, boolean>;
 }
 
-const STORAGE_KEY = 'achilles.calendarHours.v1';
+export const STORAGE_KEY = 'achilles.calendarHours.v1';
 const DEFAULT_PREFS: WorkHoursPrefs = { hours: null, folded: { early: true, late: true } };
 
-function read(): Record<string, WorkHoursPrefs> {
+const isHour = (h: unknown): h is number => typeof h === 'number' && Number.isFinite(h) && h >= 0 && h <= 24;
+
+/** One stored entry, or null when it is not one this version wrote (it then follows the defaults). */
+function validPrefs(value: unknown): WorkHoursPrefs | null {
+  if (!value || typeof value !== 'object') return null;
+  const { hours, folded } = value as Partial<WorkHoursPrefs>;
+  if (!folded || typeof folded.early !== 'boolean' || typeof folded.late !== 'boolean') return null;
+  if (hours !== null && !(hours && isHour(hours.start) && isHour(hours.end) && hours.start < hours.end)) return null;
+  return { hours: hours ?? null, folded: { early: folded.early, late: folded.late } };
+}
+
+/** Everyone's saved choices on this browser, keeping only entries that are well formed. */
+export function readStoredPrefs(): Record<string, WorkHoursPrefs> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Record<string, WorkHoursPrefs>) : {};
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    const parsed: unknown = raw ? JSON.parse(raw) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, WorkHoursPrefs> = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      const prefs = validPrefs(value);
+      if (prefs) out[id] = prefs;
+    }
+    return out;
   } catch {
     return {};
   }
@@ -30,7 +48,7 @@ interface Store {
 }
 
 export const useWorkHoursStore = create<Store>()((set) => ({
-  byUser: read(),
+  byUser: readStoredPrefs(),
   fallback: DEFAULT_PREFS,
   update: (userId, patch) =>
     set((s) => {
@@ -44,7 +62,9 @@ export const useWorkHoursStore = create<Store>()((set) => ({
     }),
 }));
 
-registerStoreReset(() => useWorkHoursStore.setState({ byUser: {}, fallback: DEFAULT_PREFS }));
+// A persona switch, logout or 401 resets the stores. The saved choices belong to each person on this
+// browser, so they are read back from storage instead of being dropped (and later overwritten).
+registerStoreReset(() => useWorkHoursStore.setState({ byUser: readStoredPrefs(), fallback: DEFAULT_PREFS }));
 
 /** The caller's working-hours preferences, and the setters the sidebar and the grid use. */
 export function useWorkHoursPrefs(userId: string) {

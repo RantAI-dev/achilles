@@ -11,11 +11,11 @@ import {
   type SecondaryTimezoneId,
   type TimezoneId,
 } from '../../lib/schedule';
-import { useGridScroll, type FocusRequest } from './useGridScroll';
+import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
-import { buildHourScale, type FoldEdge } from './hourScale';
-import { useFitHourHeight } from './useFitHourHeight';
+import type { FoldEdge } from './hourScale';
+import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { TimezoneHeaderCell } from './CalendarHeader';
@@ -91,27 +91,16 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   onOpenCreateModal,
   onEditEvent,
 }) => {
-  const baseScale = useMemo(
-    () => buildHourScale(workStartHour, workEndHour, foldedOffHours),
-    [workStartHour, workEndHour, foldedOffHours]
-  );
-  const gridScroll = useGridScroll({
+  const { gridScroll, scale, toggleFold } = useHourGrid({
     workStartHour,
-    openAtPx: baseScale.early ? 0 : baseScale.y(workStartHour),
+    workEndHour,
+    foldedOffHours,
     focusRequest,
+    onToggleFold,
   });
-  const hourPx = useFitHourHeight(
-    gridScroll.element,
-    baseScale.visibleHours.length,
-    baseScale.totalPx - baseScale.visibleHours.length * baseScale.hourPx
-  );
-  const scale = useMemo(
-    () => (hourPx === baseScale.hourPx ? baseScale : buildHourScale(workStartHour, workEndHour, foldedOffHours, hourPx)),
-    [baseScale, hourPx, workStartHour, workEndHour, foldedOffHours]
-  );
   const slotInfos = useMemo(
     () => scale.visibleHours.map((h) => ({ key: `${selectedDate}T${h}`, dateIso: selectedDate, hour: h })),
-    [selectedDate]
+    [selectedDate, scale.visibleHours]
   );
   const initialSlotHour = Math.min(23, Math.max(0, Math.ceil(workStartHour)));
   const slotKeys = useSlotKeys({ slots: slotInfos, initialKey: `${selectedDate}T${initialSlotHour}`, mode: 'day' });
@@ -246,7 +235,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
           scale={scale}
           hasSecondaryTz={hasSecondaryTz}
           formatSecondaryHour={formatSecondaryHour}
-          onToggleFold={onToggleFold}
+          onToggleFold={toggleFold}
         />
 
         <div
@@ -263,7 +252,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             variant="day"
             slotKeys={slotKeys}
             onCreate={(date, hour) => onOpenCreateModal({ date, startHour: hour })}
-            onToggleFold={onToggleFold}
+            onToggleFold={toggleFold}
           />
 
           {isToday && nowHour !== null && (
@@ -288,7 +277,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             onSelectEventKey={onSelectEventKey}
             onEditEvent={onEditEvent}
             scale={scale}
-            onToggleFold={onToggleFold}
+            onToggleFold={toggleFold}
           />
         </div>
       </div>

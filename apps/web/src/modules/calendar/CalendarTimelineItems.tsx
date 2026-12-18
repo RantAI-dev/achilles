@@ -23,6 +23,8 @@ import {
 } from './calendarSegments';
 import { CancelledEventBadge } from './CancelledEventBadge';
 import { foldLabel, scaledBox, type FoldEdge, type HourScale } from './hourScale';
+import { escapedAttributeValue } from './useGridScroll';
+
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };
@@ -124,11 +126,16 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
   });
 
   // Items wholly inside a folded run are counted on the fold instead of drawn.
-  const foldedCount: Record<FoldEdge, number> = { early: 0, late: 0 };
+  const folded: Record<FoldEdge, { count: number; firstId: string | null }> = {
+    early: { count: 0, firstId: null },
+    late: { count: 0, firstId: null },
+  };
   for (let i = dayEntries.length - 1; i >= 0; i--) {
     const edge = scale.isFolded(dayEntries[i].segment);
     if (edge) {
-      foldedCount[edge] += 1;
+      folded[edge].count += 1;
+      // Entries are sorted by start, so the last one written is the earliest in the run.
+      folded[edge].firstId = dayEntries[i].id;
       dayEntries.splice(i, 1);
     }
   }
@@ -149,18 +156,34 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
     <>
       {(['early', 'late'] as const).map((edge) => {
         const fold = scale[edge];
-        if (!fold || foldedCount[edge] === 0) return null;
-        const n = foldedCount[edge];
+        const count = folded[edge];
+        if (!fold || count.count === 0) return null;
+        const text = `${count.count} ${count.count === 1 ? 'event' : 'events'}`;
+        const firstId = count.firstId;
         return (
           <button
             key={`folded-${edge}`}
             type="button"
-            onClick={() => onToggleFold(edge)}
-            aria-label={`${n} ${n === 1 ? 'event' : 'events'} at ${foldLabel(fold)}. Show`}
+            aria-expanded={false}
+            onClick={(e) => {
+              const column = e.currentTarget.parentElement;
+              onToggleFold(edge);
+              // Once the run is open, focus and show the first item it held, so the keyboard and the
+              // eye both land on what the pill promised.
+              requestAnimationFrame(() => {
+                const target = firstId
+                  ? column?.querySelector<HTMLElement>(`[data-entry-id="${escapedAttributeValue(firstId)}"]`)
+                  : null;
+                if (!target) return;
+                target.focus({ preventScroll: true });
+                target.scrollIntoView?.({ block: 'nearest' });
+              });
+            }}
+            aria-label={`${text} at ${foldLabel(fold)}. Show`}
             style={{ top: `${scale.y(fold.from) + 6}px` }}
             className="absolute left-1.5 z-10 inline-flex h-5 items-center rounded-full bg-background px-2 text-[11px] font-medium text-muted-foreground shadow-2xs ring-1 ring-border transition-colors duration-150 hover:text-foreground cursor-pointer tabular-nums"
           >
-            {n} {n === 1 ? 'event' : 'events'}
+            {text}
           </button>
         );
       })}
@@ -205,6 +228,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
           >
             <Popover.Trigger
               data-popover-key={triggerKey}
+              data-entry-id={item.id}
               aria-label={ariaLabel}
               style={{
                 top: `${topPx}px`,
