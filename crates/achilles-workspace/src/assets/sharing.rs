@@ -17,9 +17,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::WorkspaceService;
+use crate::assets::AssetRow;
 use crate::assets::grants::{AssetRole, GrantSubject, set_principal_role};
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_live_asset};
-use crate::assets::view::{AssetAccessRole, AssetView, load_view};
+use crate::assets::view::{
+    AccessContext, AssetAccessRole, AssetView, load_view, load_view_with_access,
+};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 
@@ -96,8 +99,15 @@ pub struct GrantList {
 
 /// The highest role the caller may grant on the asset. A grant never exceeds the caller's own
 /// role, and the owner counts as an editor. Refused with `403` unless the caller may share.
-pub(crate) fn grant_ceiling(view: &AssetView) -> Result<AssetRole, WorkspaceError> {
-    if !view.access.can_share {
+/// The gate ignores Trash: the two share reads answer on a trashed asset for whoever could
+/// share its live form, while every mutation locks the live asset first and answers
+/// `409 asset_trashed` before reaching this gate.
+pub(crate) fn grant_ceiling(
+    access: &AccessContext,
+    row: &AssetRow,
+    view: &AssetView,
+) -> Result<AssetRole, WorkspaceError> {
+    if !access.can_share(row) {
         return Err(WorkspaceError::PermissionDenied);
     }
     Ok(match view.access.role {
@@ -171,8 +181,9 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
-        grant_ceiling(&view)?;
+        let access = AccessContext::load(&mut tx, &ctx).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
+        grant_ceiling(&access, &row, &view)?;
         let page = read::page(&mut tx, caller.org_id, asset_id, limit, cursor).await?;
         tx.commit().await?;
         Ok(page)
@@ -191,8 +202,9 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
-        let ceiling = grant_ceiling(&view)?;
+        let access = AccessContext::load(&mut tx, &ctx).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
+        let ceiling = grant_ceiling(&access, &row, &view)?;
         let subject = resolve_target(&mut tx, caller.org_id, &input.target).await?;
         if is_self_grant(subject, caller, row.owner_id) {
             return Err(WorkspaceError::ShareSelfGrant);
@@ -260,8 +272,9 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
-        let ceiling = grant_ceiling(&view)?;
+        let access = AccessContext::load(&mut tx, &ctx).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
+        let ceiling = grant_ceiling(&access, &row, &view)?;
         let stored = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
             .await?
             .ok_or(WorkspaceError::NotFound)?;

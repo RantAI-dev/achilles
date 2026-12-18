@@ -12,7 +12,7 @@ use super::{CreateShareLink, CreatedShareLink, LIVE_LINKS_FULL, MAX_LIVE_LINKS, 
 use crate::WorkspaceService;
 use crate::assets::lock_live_asset;
 use crate::assets::sharing::grant_ceiling;
-use crate::assets::view::load_view;
+use crate::assets::view::{AccessContext, load_view_with_access};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 
@@ -29,8 +29,9 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
-        let view = load_view(&mut tx, &ctx, &row).await?;
-        let ceiling = grant_ceiling(&view)?;
+        let access = AccessContext::load(&mut tx, &ctx).await?;
+        let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
+        let ceiling = grant_ceiling(&access, &row, &view)?;
         if input.role > ceiling {
             return Err(WorkspaceError::PermissionDenied);
         }
