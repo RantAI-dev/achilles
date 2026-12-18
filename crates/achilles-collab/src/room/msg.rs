@@ -32,10 +32,11 @@ pub(crate) enum RoomMsg {
     Leave {
         conn: Uuid,
     },
-    /// Runs the revalidation rule on the members of `user` (or every member), then replies.
+    /// Runs the revalidation rule on the members of `user` (or every member), then replies
+    /// whether every targeted member got an answer.
     Recheck {
         user: Option<Uuid>,
-        done: oneshot::Sender<()>,
+        done: oneshot::Sender<bool>,
     },
     CloseAsset {
         done: oneshot::Sender<()>,

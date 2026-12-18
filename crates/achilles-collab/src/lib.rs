@@ -13,6 +13,7 @@ pub mod access;
 pub mod config;
 pub mod manager;
 pub mod protocol;
+pub mod revocation;
 pub mod socket;
 pub mod store;
 #[cfg(feature = "test-support")]

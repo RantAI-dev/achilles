@@ -54,6 +54,9 @@ pub struct CollabConfig {
     pub store_timeout: Duration,
     /// Checkpoints that run at once (item 16).
     pub checkpoint_concurrency: usize,
+    /// Access checks in flight across the whole process, interval and rechecks alike:
+    /// the database pool is smaller than an unbounded fan-out of rooms would drain.
+    pub access_check_concurrency: usize,
     /// How long shutdown waits for pending checkpoints (item 16).
     pub shutdown_checkpoint_wait: Duration,
     /// Room loads that run at once (item 15).
@@ -88,6 +91,7 @@ impl Default for CollabConfig {
             strike_ban: Duration::from_secs(5 * 60),
             store_timeout: Duration::from_secs(10),
             checkpoint_concurrency: 2,
+            access_check_concurrency: 8,
             shutdown_checkpoint_wait: Duration::from_secs(10),
             room_load_concurrency: 4,
         }
