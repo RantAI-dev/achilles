@@ -30,7 +30,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use achilles_workspace::storage::{
-    run_storage_reconcile_loop_with_page_size, run_storage_reconcile_once,
+    STORAGE_RECONCILE_RETRY_DELAY, run_storage_reconcile_loop_with_page_size,
+    run_storage_reconcile_once,
 };
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
@@ -330,6 +331,13 @@ async fn the_loop_keeps_the_daily_schedule_after_a_permanent_org_failure() {
     stop.send(true).unwrap();
     join_within(task).await;
     db.finish().await;
+}
+
+/// A failed pass waits the production retry delay: 15 minutes, so a short outage does not
+/// cost a whole day of reconciliation.
+#[test]
+fn the_retry_delay_is_fifteen_minutes() {
+    assert_eq!(STORAGE_RECONCILE_RETRY_DELAY, Duration::from_secs(900));
 }
 
 /// The statement that releases the pass's advisory lock. The proxy stalls the session that sends it.
