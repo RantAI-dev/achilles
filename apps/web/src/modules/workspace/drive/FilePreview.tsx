@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { resolveInlineMediaSrc } from '../../../api/clients/fileDownload';
 import { formatMutationError } from '../../../api/errors';
+import { useRuntime } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
-import { filePreviewKind, isTextFileKind, TEXT_PREVIEW_MAX_BYTES } from './filePreviewKind';
+import { filePreviewKind, isTextFileKind, normalizedContentType, TEXT_PREVIEW_MAX_BYTES } from './filePreviewKind';
 import { TextPreview } from './TextPreview';
 import { isShareLinkEndError, type MintFileDownload } from './useAssetDownload';
 import { useInlineFileUrl, type InlineFileKey } from './useInlineFileUrl';
@@ -30,22 +32,64 @@ const DownloadOnlyCard: React.FC<{ message: string; onDownload: () => void }> = 
 interface MediaPreviewProps {
   mint: MintFileDownload;
   fileKey: InlineFileKey;
+  /** The declared type, which picks the blob's type when a demo URL is held as an object URL. */
+  mediaType: string;
   filename: string;
   onDownload: () => void;
   onLinkEnd: (message: string) => void;
 }
 
 /**
+ * The element's `src` for a file's inline URL: a real URL as it is, a demo URL as a held `blob:` URL
+ * (resolveInlineMediaSrc). The hold is released when the URL changes or the view unmounts.
+ */
+function useMediaSrc(url: string | null, mediaType: string, onFailed: () => void): string | null {
+  const external = useRuntime().router.external('workspace');
+  const externalRef = useRef(external);
+  externalRef.current = external;
+  const onFailedRef = useRef(onFailed);
+  onFailedRef.current = onFailed;
+  const [src, setSrc] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (url === null) return;
+    const controller = new AbortController();
+    let release: (() => void) | null = null;
+    resolveInlineMediaSrc(externalRef.current, url, mediaType, controller.signal).then(
+      (resolved) => {
+        if (controller.signal.aborted) {
+          resolved.revoke();
+          return;
+        }
+        release = resolved.revoke;
+        setSrc(resolved.src);
+      },
+      () => {
+        if (!controller.signal.aborted) onFailedRef.current();
+      },
+    );
+    return () => {
+      controller.abort();
+      release?.();
+      setSrc(null);
+    };
+  }, [url, mediaType]);
+
+  return src;
+}
+
+/**
  * The file's inline URL from the cache, read again once when the element reports an error (an
  * expired presigned URL), then the download-only card. A share link that ended is reported instead.
  */
-function useInlineUrl({ mint, fileKey, onLinkEnd }: Pick<MediaPreviewProps, 'mint' | 'fileKey' | 'onLinkEnd'>) {
+function useInlineUrl({ mint, fileKey, mediaType, onLinkEnd }: Pick<MediaPreviewProps, 'mint' | 'fileKey' | 'mediaType' | 'onLinkEnd'>) {
   const onLinkEndRef = useRef(onLinkEnd);
   onLinkEndRef.current = onLinkEnd;
   const { data, error, isError, refetch } = useInlineFileUrl(fileKey, mint);
   const [failed, setFailed] = useState(false);
   const retriedRef = useRef(false);
   const keyText = `${fileKey.assetId}|${fileKey.versionId}|${fileKey.shareLinkId}`;
+  const src = useMediaSrc(data ?? null, mediaType, () => setFailed(true));
 
   useEffect(() => {
     retriedRef.current = false;
@@ -67,11 +111,11 @@ function useInlineUrl({ mint, fileKey, onLinkEnd }: Pick<MediaPreviewProps, 'min
     void refetch();
   };
 
-  return { url: data ?? null, failed, handleError };
+  return { url: src, failed, handleError };
 }
 
-const ImagePreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, filename, onDownload, onLinkEnd }) => {
-  const { url, failed, handleError } = useInlineUrl({ mint, fileKey, onLinkEnd });
+const ImagePreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, mediaType, filename, onDownload, onLinkEnd }) => {
+  const { url, failed, handleError } = useInlineUrl({ mint, fileKey, mediaType, onLinkEnd });
   if (failed) {
     return <DownloadOnlyCard message="This image could not be loaded here. Download it to see it." onDownload={onDownload} />;
   }
@@ -88,8 +132,8 @@ const ImagePreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, filename, on
   );
 };
 
-const VideoPreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, filename, onDownload, onLinkEnd }) => {
-  const { url, failed, handleError } = useInlineUrl({ mint, fileKey, onLinkEnd });
+const VideoPreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, mediaType, filename, onDownload, onLinkEnd }) => {
+  const { url, failed, handleError } = useInlineUrl({ mint, fileKey, mediaType, onLinkEnd });
   if (failed) {
     return <DownloadOnlyCard message="This video could not be loaded here. Download it to watch it." onDownload={onDownload} />;
   }
@@ -106,8 +150,8 @@ const VideoPreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, filename, on
   );
 };
 
-const AudioPreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, filename, onDownload, onLinkEnd }) => {
-  const { url, failed, handleError } = useInlineUrl({ mint, fileKey, onLinkEnd });
+const AudioPreview: React.FC<MediaPreviewProps> = ({ mint, fileKey, mediaType, filename, onDownload, onLinkEnd }) => {
+  const { url, failed, handleError } = useInlineUrl({ mint, fileKey, mediaType, onLinkEnd });
   if (failed) {
     return <DownloadOnlyCard message="This audio could not be loaded here. Download it to listen to it." onDownload={onDownload} />;
   }
@@ -135,7 +179,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
   onLinkEnd,
 }) => {
   const kind = filePreviewKind({ contentType, filename, sizeBytes });
-  const media = { mint, fileKey, filename, onDownload, onLinkEnd };
+  const media = { mint, fileKey, mediaType: normalizedContentType(contentType), filename, onDownload, onLinkEnd };
   if (kind === 'image') return <ImagePreview {...media} />;
   if (kind === 'video') return <VideoPreview {...media} />;
   if (kind === 'audio') return <AudioPreview {...media} />;

@@ -30,7 +30,8 @@ const OFFICE_TYPES = new Set([
 const TEXT_TYPES = new Set(['text/plain', 'text/csv', 'text/markdown', 'application/json', 'text/json']);
 const TEXT_EXTENSIONS = new Set(['txt', 'csv', 'md', 'markdown', 'json']);
 
-function normalizedContentType(contentType: string | null | undefined): string {
+/** The declared type without parameters, lowercased (`image/PNG; x=1` is `image/png`). */
+export function normalizedContentType(contentType: string | null | undefined): string {
   return (contentType ?? '').split(';')[0]!.trim().toLowerCase();
 }
 
