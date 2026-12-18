@@ -54,8 +54,8 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     ownerId: row.owner.id,
     updatedAt: row.updatedAt,
     starred: row.isStarred,
-    // The server has no per-file AI flag, so the demo content layer is the only source; a row with no content entry is not excluded.
-    aiExcluded: content?.aiExcluded === true,
+    // The server has no per-file AI flag: a content entry decides, and no entry means exclusion unknown, so excluded.
+    aiExcluded: content ? content.aiExcluded === true : true,
     linkAccess: 'private',
     disableDownload: true,
     guests: [],
