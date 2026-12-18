@@ -191,6 +191,10 @@ export function serverRetrievalCheck(
   if (asset.aiExcluded) {
     return { allowed: false, reason: 'confidential_excluded' };
   }
+  // The server hides Space for non-viewers, so an unknown Space may be an excluded one: fail closed.
+  if (!asset.spaceId && aiExcludedFolders.some((f) => f.excluded)) {
+    return { allowed: false, reason: 'folder_excluded' };
+  }
   if (isAiExcludedByFolder(asset, space?.name, aiExcludedFolders)) {
     return { allowed: false, reason: 'folder_excluded' };
   }
