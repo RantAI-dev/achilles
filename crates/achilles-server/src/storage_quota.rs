@@ -1,6 +1,6 @@
 //! The org storage quota contributors, built from one list. The quota guards and the storage read
 //! take the slice `wire` returns, and the hooks register the same instances, so a contributor added
-//! to `boot_contributors` (W4-2d) reaches every check and the read.
+//! to `boot_contributors` reaches every check and the read.
 
 use std::sync::Arc;
 
@@ -9,9 +9,9 @@ use achilles_workspace::WorkspaceHooksBuilder;
 use achilles_workspace::storage::Contributors;
 use sqlx::PgConnection;
 
-/// The quota contributors boot registers. Empty until W4-2d wires the CRDT contributor.
+/// The quota contributors boot registers: the CRDT snapshot and pinned blob bytes of the org.
 pub(crate) fn boot_contributors() -> Vec<Arc<dyn StorageQuotaContributor<PgConnection>>> {
-    Vec::new()
+    vec![Arc::new(achilles_crdt::CrdtQuotaContributor)]
 }
 
 /// The slice the guards judge with, and `builder` with the same instances registered on it.
