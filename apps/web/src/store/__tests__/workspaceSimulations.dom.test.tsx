@@ -195,12 +195,25 @@ describe('Copilot over cached server rows', () => {
   it('does not treat a company-visible Space as secret because of its name', () => {
     mount();
     seedCache();
-    act(() => ctx.sendCopilotPrompt('executive board packet confidential strategy update'));
+    act(() => ctx.sendCopilotPrompt('Summarize Strategy notes'));
     const reply = lastAssistant();
     expect(reply.content).not.toContain('Access Restricted');
-    // The executive branch must not answer from this file as if it were secret either.
+    // A company-visible file is answered as an ordinary file, never as a secret one.
     expect(reply.content).not.toContain('Shared only with');
     expect(reply.citations?.map((c) => c.entityId)).toContain(STRATEGY_NOTES);
+  });
+
+  it('refuses an executive question when no private file is listed', () => {
+    mount();
+    seedCache();
+    act(() =>
+      ctx.sendCopilotPrompt('Show me the executive board packet and M&A confidential brief')
+    );
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(STRATEGY_NOTES);
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(SECRET_DRAFT);
   });
 });
 
