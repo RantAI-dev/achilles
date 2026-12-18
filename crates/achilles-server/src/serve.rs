@@ -1,6 +1,7 @@
-use std::future::IntoFuture;
+use std::future::{Future, IntoFuture};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, ObjectStore, S3ObjectStore};
@@ -452,19 +453,25 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
-            gateway.shutdown(config.shutdown_timeout).await;
-            crdt_boot.drain_after_gateway().await;
-            let _ = tokio::join!(
-                dispatcher_handle,
-                notify_consumer_handle,
-                sweeper_handle,
-                recovery_handle,
-                purge_trash_handle,
-                session_repair_handle,
-                leftover_repair_handle,
-                recording_workers.join(),
-            );
-            let _ = tokio::time::timeout(config.shutdown_timeout, thumbnail_tasks.wait()).await;
+            // The server stopped by itself, so nothing bounds this wait except the same
+            // timeout the signal path has always had: sockets close, rooms checkpoint,
+            // then the compaction worker stops, all inside the one bounded shutdown.
+            let shutdown = async {
+                gateway.shutdown(config.shutdown_timeout).await;
+                crdt_boot.drain_after_gateway().await;
+                let _ = tokio::join!(
+                    dispatcher_handle,
+                    notify_consumer_handle,
+                    sweeper_handle,
+                    recovery_handle,
+                    purge_trash_handle,
+                    session_repair_handle,
+                    leftover_repair_handle,
+                    recording_workers.join(),
+                );
+                thumbnail_tasks.wait().await;
+            };
+            let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
@@ -490,20 +497,36 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 thumbnail_tasks.wait().await;
                 server_res
             };
-            match tokio::time::timeout(config.shutdown_timeout, shutdown).await {
-                Ok(result) => result.map_err(ServerError::Serve)?,
-                Err(_) => {
-                    tracing::warn!(
-                        timeout_ms = u64::try_from(config.shutdown_timeout.as_millis()).unwrap_or(u64::MAX),
-                        "shutdown timed out waiting for in-flight requests"
-                    );
-                }
+            if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {
+                result.map_err(ServerError::Serve)?;
             }
         }
     }
 
     tracing::info!("server stopped");
     Ok(())
+}
+
+/// Runs one shutdown to completion, abandoning it when `timeout` elapses and logging
+/// the one expiry line both exit paths share. The drain inside it checkpoints rooms
+/// before the compaction worker stops, so bounding it bounds that order as a whole.
+async fn run_bounded_shutdown<F>(
+    timeout: Duration,
+    shutdown: F,
+) -> Result<F::Output, tokio::time::error::Elapsed>
+where
+    F: Future,
+{
+    match tokio::time::timeout(timeout, shutdown).await {
+        Ok(output) => Ok(output),
+        Err(err) => {
+            tracing::warn!(
+                timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                "shutdown timed out waiting for in-flight requests"
+            );
+            Err(err)
+        }
+    }
 }
 
 async fn wait_for_shutdown_signal() {
@@ -570,6 +593,38 @@ mod tests {
         assert!(router.handler("conversation").is_some());
         assert!(router.handler("meeting").is_some());
         assert!(router.handler("workspace_share_link").is_some());
+    }
+
+    #[tokio::test]
+    async fn bounded_shutdown_returns_after_the_timeout_when_the_drain_never_ends() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Instant;
+
+        let drain_started = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+        let result = run_bounded_shutdown(Duration::from_millis(50), {
+            let drain_started = Arc::clone(&drain_started);
+            async move {
+                drain_started.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await
+            }
+        })
+        .await;
+        assert!(
+            result.is_err(),
+            "a drain that never ends must hit the bound"
+        );
+        assert!(
+            drain_started.load(Ordering::SeqCst),
+            "the drain started before the bound abandoned it"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the bounded path returned instead of waiting on the drain"
+        );
+
+        let finished = run_bounded_shutdown(Duration::from_secs(5), async { 7_u8 }).await;
+        assert_eq!(finished.unwrap(), 7);
     }
 
     #[test]
