@@ -120,8 +120,6 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
     const stale = () => renderTokenRef.current !== token;
     void (async () => {
       try {
-        renderTaskRef.current?.cancel();
-        renderTaskRef.current = null;
         const canvas = canvasRef.current;
         if (canvas === null) throw new Error('no canvas');
         const pageProxy = await doc.getPage(page);
