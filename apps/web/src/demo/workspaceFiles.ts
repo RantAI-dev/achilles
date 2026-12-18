@@ -99,7 +99,7 @@ export class WorkspaceFilesStore {
    * The org's ledger partition, as the server's live-wins rule counts it: a blob any live asset
    * references counts once in `activeBytes`; a blob only trashed assets reference counts once in
    * `trashBytes`; each live reservation not yet attached counts in `reservedBytes`. An expired
-   * reservation counts nothing, as the server's prune would have removed it.
+   * reservation counts nothing here; the server counts it until a refusal or its sweep prunes it.
    */
   storageFigures(store: DemoStore, orgId: string): { activeBytes: number; trashBytes: number; reservedBytes: number } {
     const raw = this.rawFigures(store, orgId);
@@ -159,5 +159,11 @@ export class WorkspaceFilesStore {
   fitsAfterPrune(store: DemoStore, orgId: string, sizeBytes: number): boolean {
     if (this.fits(store, orgId, sizeBytes)) return true;
     return this.pruneExpiredReservations(orgId) > 0 && this.fits(store, orgId, sizeBytes);
+  }
+
+  /** Whether a new non-file asset is admitted: the org is below its limit, judged in the same order. */
+  admitsAssetAfterPrune(store: DemoStore, orgId: string): boolean {
+    const belowLimit = () => this.usedBytes(store, orgId) < this.quotaFor(orgId);
+    return belowLimit() || (this.pruneExpiredReservations(orgId) > 0 && belowLimit());
   }
 }

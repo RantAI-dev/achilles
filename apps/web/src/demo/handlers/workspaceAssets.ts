@@ -53,7 +53,7 @@ function trashed(requestId: string): Response {
 
 /** The server's asset-create guard: a new or duplicated non-file asset in a full org is refused. */
 function storageFull(ctx: RequestContext, orgId: string): boolean {
-  return ctx.store.workspaceFiles.usedBytes(ctx.store, orgId) >= ctx.store.workspaceFiles.quotaFor(orgId);
+  return !ctx.store.workspaceFiles.admitsAssetAfterPrune(ctx.store, orgId);
 }
 
 /** A title is 1 to 255 characters after trimming, with no control characters. */
@@ -292,6 +292,7 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   const spaceId = seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
   ctx.store.workspace.assets.set(copy.id, copy);
+  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   // A duplicated file copy shares the source version's blobs (and its thumbnail).
   const sourceVersion = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
   if (sourceVersion) {
@@ -309,7 +310,6 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
       sizeBytes: ctx.store.chat.blobs.get(sourceVersion.blobId)?.sizeBytes ?? 0,
     });
   }
-  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
   return jsonResponse(toAssetResponse(ctx.store, copy, caller, { detail: true }), 201, ctx.requestId);
 }
