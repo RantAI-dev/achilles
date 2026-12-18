@@ -395,12 +395,27 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
       - name: Test the verdicts
         run: |
           bash tests/scripts/ci_verdict_test.sh
           bash tests/scripts/ci_reuse_verdict_test.sh
+          bash tests/scripts/pr_body_guard_test.sh
+      # The plan guard checked the body as of this run's event. Re-check the live body here, on
+      # every pull_request run and both verdict paths: an edit made while a full run was in flight
+      # (its own edit run failed the plan early) must not slip past that full run's green verdict.
+      - name: Guard the live pull request body
+        if: github.event_name == 'pull_request'
+        env:
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          live_body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""')"
+          bash scripts/pr-body-guard.sh <<<"$live_body"
       - name: Verdict
         if: needs.plan.outputs.reuse != 'true'
         env:
