@@ -25,8 +25,8 @@ use achilles_core::error_codes::ErrorCode;
 use achilles_crdt::CrdtDuplicateHook;
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceError;
-use achilles_workspace::assets::CreateAssetInput;
 use achilles_workspace::assets::grants::AssetRole;
+use achilles_workspace::assets::{CreateAssetInput, CreateGrant, GrantTarget};
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::files::download::DownloadVariant;
@@ -1068,6 +1068,89 @@ async fn trash_restore_and_duplicate_racing_never_drive_counts_negative_and_reco
     run_storage_reconcile_once(&pool).await.unwrap();
     let after = ledger(&pool, org).await;
     assert_eq!(before, after, "reconcile corrected the ledger");
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn trashed_asset_share_lists_still_answer_their_readers() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    let grantee = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000);
+    let who = caller(owner, org);
+    let (asset, _, _) = file_with_thumbnail(&pool, &svc, org, owner, 120, 0, None).await;
+
+    // The owner shares the live asset once each way.
+    let grantee_email = format!("{}@trash.test", grantee.simple());
+    let grant = svc
+        .create_grant(
+            &who,
+            asset,
+            CreateGrant {
+                target: GrantTarget::Email(grantee_email),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(grant.created, "the grant is new: {grant:?}");
+    let link = svc
+        .create_share_link(
+            &who,
+            asset,
+            CreateShareLink {
+                role: AssetRole::Viewer,
+                audience: LinkAudience::Members,
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    // Live, the owner lists both rows.
+    let grants = svc.list_grants(&who, asset, 50, None).await.unwrap();
+    assert_eq!(grants.data.len(), 1);
+    assert_eq!(grants.data[0].id, grant.grant.id);
+    let links = svc.list_share_links(&who, asset, 50, None).await.unwrap();
+    assert_eq!(links.data.len(), 1);
+    assert_eq!(links.data[0].id, link.link.id);
+
+    // The viewer grantee may view the asset but may not list its shares: 403 live.
+    let viewer = caller(grantee, org);
+    let live_grants = svc.list_grants(&viewer, asset, 50, None).await.unwrap_err();
+    assert_eq!(code_of(&live_grants).as_str(), "permission_denied");
+    assert_eq!(code_of(&live_grants).status(), 403);
+    let live_links = svc
+        .list_share_links(&viewer, asset, 50, None)
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&live_links).as_str(), "permission_denied");
+
+    svc.trash_asset(&who, asset).await.unwrap();
+
+    // Trashed, the reads still answer their readers: each list returns its one row.
+    let grants = svc.list_grants(&who, asset, 50, None).await.unwrap();
+    assert_eq!(grants.data.len(), 1);
+    assert_eq!(grants.data[0].id, grant.grant.id);
+    let links = svc.list_share_links(&who, asset, 50, None).await.unwrap();
+    assert_eq!(links.data.len(), 1);
+    assert_eq!(links.data[0].id, link.link.id);
+
+    // Trashed, the viewer still gets the live asset's refusal, not the rows.
+    let trashed_grants = svc.list_grants(&viewer, asset, 50, None).await.unwrap_err();
+    assert_eq!(code_of(&trashed_grants).as_str(), "permission_denied");
+    assert_eq!(code_of(&trashed_grants).status(), 403);
+    let trashed_links = svc
+        .list_share_links(&viewer, asset, 50, None)
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&trashed_links).as_str(), "permission_denied");
+    assert_eq!(code_of(&trashed_links).status(), 403);
 
     pool.close().await;
     db.finish().await;
