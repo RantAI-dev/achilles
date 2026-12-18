@@ -5,10 +5,18 @@ import { formatMutationError, isApiError } from '../../../api/errors';
 import { Button } from '../../../components/ui/button';
 import type { DriveUploadsHandle, UploadItem } from '../uploads/useDriveUploads';
 
+interface DriveStorageLimitBannerProps {
+  visible: boolean;
+  onDismiss: () => void;
+  /** Opens the Trash view (not the purge itself), where space can be freed. */
+  onOpenTrash?: () => void;
+}
+
 /** The one banner a storage-limit refusal raises above the file list, worded by the registry. */
-export const DriveStorageLimitBanner: React.FC<{ visible: boolean; onDismiss: () => void }> = ({
+export const DriveStorageLimitBanner: React.FC<DriveStorageLimitBannerProps> = ({
   visible,
   onDismiss,
+  onOpenTrash,
 }) => {
   if (!visible) return null;
   return (
@@ -16,7 +24,18 @@ export const DriveStorageLimitBanner: React.FC<{ visible: boolean; onDismiss: ()
       role="alert"
       className="mb-3 flex items-start justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3"
     >
-      <p className="text-sm text-foreground">{ERROR_CODES.workspace_storage_limit_reached.message}</p>
+      <p className="text-sm text-foreground">
+        {ERROR_CODES.workspace_storage_limit_reached.message}{' '}
+        {onOpenTrash && (
+          <button
+            type="button"
+            onClick={onOpenTrash}
+            className="font-medium text-primary underline underline-offset-2 cursor-pointer"
+          >
+            Empty Trash
+          </button>
+        )}
+      </p>
       <Button
         type="button"
         variant="ghost"
@@ -155,9 +174,16 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
 };
 
 /** The banner and the uploads panel sit above the file list while any upload is in flight or failed. */
-export const DriveUploadsFeedback: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driveUploads }) => (
+export const DriveUploadsFeedback: React.FC<{
+  driveUploads: DriveUploadsHandle;
+  onOpenTrash?: () => void;
+}> = ({ driveUploads, onOpenTrash }) => (
   <>
-    <DriveStorageLimitBanner visible={driveUploads.quotaReached} onDismiss={driveUploads.dismissQuotaBanner} />
+    <DriveStorageLimitBanner
+      visible={driveUploads.quotaReached}
+      onDismiss={driveUploads.dismissQuotaBanner}
+      onOpenTrash={onOpenTrash}
+    />
     <DriveUploadsPanel
       uploads={driveUploads.uploads}
       onCancel={driveUploads.cancel}
