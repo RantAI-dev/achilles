@@ -126,6 +126,30 @@ describe('Copilot over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
   });
 
+  it('does not cite a file whose read was refused on refetch', async () => {
+    mount();
+    seedCache();
+    // The handbook now arrives only through its detail query, which then fails on refetch:
+    // the stale cached row must stop feeding Copilot.
+    act(() => {
+      client.removeQueries({ queryKey: workspaceKeys.assetList(epoch, { view: 'my_drive' }) });
+      client.setQueryData(workspaceKeys.asset(epoch, HANDBOOK), assetRow({}));
+    });
+    await act(async () => {
+      await expect(
+        client.fetchQuery({
+          queryKey: workspaceKeys.asset(epoch, HANDBOOK),
+          queryFn: async () => {
+            throw new Error('gone');
+          },
+        })
+      ).rejects.toThrow('gone');
+    });
+    act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
+    const reply = lastAssistant();
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
+  });
+
   it('never cites a file the server did not list', () => {
     mount();
     seedCache();
