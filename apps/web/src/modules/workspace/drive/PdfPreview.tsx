@@ -39,8 +39,9 @@ const PdfDownloadOnlyCard: React.FC<{ message: string; onDownload: () => void }>
 /**
  * A PDF on a canvas, from its attachment bytes. pdf.js loads lazily behind `./pdfJs` only when
  * this mounts, and renders page by page with the bare canvas API: no viewer, annotation or text
- * layer and no forms, so no embedded script ever runs. Any failure (password, damage, a refused
- * fetch) is the download-only card, never pdf.js's own words.
+ * layer and no interactive forms (AnnotationMode.ENABLE draws only static annotation appearance
+ * streams: highlights, stamps, filled values), so no embedded script ever runs. Any failure
+ * (password, damage, a refused fetch) is the download-only card, never pdf.js's own words.
  */
 export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename, sizeBytes, onDownload, onLinkEnd }) => {
   const external = useRuntime().router.external('workspace');
@@ -93,7 +94,8 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
       try {
         const pdfjs = await import('./pdfJs');
         if (stale()) return;
-        annotationModeRef.current = pdfjs.AnnotationMode.DISABLE;
+        // ENABLE (never ENABLE_FORMS / ENABLE_STORAGE): static appearance streams only.
+        annotationModeRef.current = pdfjs.AnnotationMode.ENABLE;
         const res = await externalRef.current(url, { signal: controller.signal });
         if (!res.ok) throw new Error('download refused');
         const bytes = await res.arrayBuffer();
