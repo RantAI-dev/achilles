@@ -22,6 +22,8 @@ function seededClient(): QueryClient {
   client.setQueryData(workspaceKeys.storage(1), {});
   client.setQueryData(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null), 'https://example/a-1');
   client.setQueryData(workspaceKeys.fileUrl(1, 'a-2', 'v-2', null), 'https://example/a-2');
+  client.setQueryData(workspaceKeys.fileUrl(1, 'a-1', null, null, 'inline', 'thumbnail'), 'https://example/a-1-thumb');
+  client.setQueryData(workspaceKeys.fileUrl(1, 'a-2', null, null, 'inline', 'thumbnail'), 'https://example/a-2-thumb');
   return client;
 }
 
@@ -72,6 +74,9 @@ describe('workspace invalidation', () => {
     expect(invalidated(client, workspaceKeys.asset(1, 'a-1'))).toBe(true);
     expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
     expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeDefined();
+    expect(
+      client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', null, null, 'inline', 'thumbnail'))
+    ).toBeDefined();
   });
 
   it('a purge drops the purged file’s cached inline URLs and refreshes storage', async () => {
@@ -80,7 +85,13 @@ describe('workspace invalidation', () => {
     await invalidateTrashReads(client, 1, 'a-1');
 
     expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeUndefined();
+    expect(
+      client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', null, null, 'inline', 'thumbnail'))
+    ).toBeUndefined();
     expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-2', 'v-2', null))).toBeDefined();
+    expect(
+      client.getQueryState(workspaceKeys.fileUrl(1, 'a-2', null, null, 'inline', 'thumbnail'))
+    ).toBeDefined();
     expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
     expect(invalidated(client, workspaceKeys.asset(1, 'a-1'))).toBe(true);
   });
@@ -91,8 +102,30 @@ describe('workspace invalidation', () => {
     await invalidateEmptyTrashReads(client, 1);
 
     expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeUndefined();
+    expect(
+      client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', null, null, 'inline', 'thumbnail'))
+    ).toBeUndefined();
     expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-2', 'v-2', null))).toBeUndefined();
+    expect(
+      client.getQueryState(workspaceKeys.fileUrl(1, 'a-2', null, null, 'inline', 'thumbnail'))
+    ).toBeUndefined();
     expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
+  });
+
+  it('the thumbnail variant keeps its own cache key under the file-urls prefix', () => {
+    const file = workspaceKeys.fileUrl(1, 'a-1', null, null);
+    const thumbnail = workspaceKeys.fileUrl(1, 'a-1', null, null, 'inline', 'thumbnail');
+
+    // Without the variant segment the thumbnail URL would overwrite the full-size one.
+    expect(thumbnail).not.toEqual(file);
+    expect(thumbnail[thumbnail.length - 1]).toBe('thumbnail');
+    expect(thumbnail.slice(0, workspaceKeys.fileUrls(1).length)).toEqual([...workspaceKeys.fileUrls(1)]);
+
+    const client = seededClient();
+    expect(
+      client.getQueryData(workspaceKeys.fileUrl(1, 'a-1', null, null, 'inline', 'thumbnail'))
+    ).toBe('https://example/a-1-thumb');
+    expect(client.getQueryData(file)).toBeUndefined();
   });
 
   it('keeps one persona epoch apart from the next', async () => {

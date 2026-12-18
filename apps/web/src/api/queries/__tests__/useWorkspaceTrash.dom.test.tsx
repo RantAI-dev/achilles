@@ -46,6 +46,10 @@ function seedReads(queryClient: QueryClient): void {
   queryClient.setQueryData(workspaceKeys.asset(0, ASSET), {});
   queryClient.setQueryData(workspaceKeys.storage(0), STORAGE);
   queryClient.setQueryData(workspaceKeys.fileUrl(0, ASSET, 'v-1', null), 'https://example/a-1');
+  queryClient.setQueryData(
+    workspaceKeys.fileUrl(0, ASSET, null, null, 'inline', 'thumbnail'),
+    'https://example/a-1-thumb'
+  );
 }
 
 const invalidated = (client: QueryClient, key: readonly unknown[]) => client.getQueryState(key)?.isInvalidated;
@@ -102,6 +106,9 @@ describe('useWorkspaceTrash', () => {
     expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
     expect(invalidated(queryClient, workspaceKeys.storage(0))).toBe(true);
     expect(queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, 'v-1', null))).toBeDefined();
+    expect(
+      queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, null, null, 'inline', 'thumbnail'))
+    ).toBeDefined();
     trash.unmount();
 
     // Clear the trash step's invalidations and re-seed, so only the restore can set them again.
@@ -137,6 +144,9 @@ describe('useWorkspaceTrash', () => {
 
     expect(calls.map((c) => c.key)).toEqual([`DELETE /v1/workspace/assets/${ASSET}`]);
     expect(queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, 'v-1', null))).toBeUndefined();
+    expect(
+      queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, null, null, 'inline', 'thumbnail'))
+    ).toBeUndefined();
     expect(invalidated(queryClient, workspaceKeys.storage(0))).toBe(true);
     expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
   });
@@ -155,6 +165,9 @@ describe('useWorkspaceTrash', () => {
 
     expect(calls.map((c) => c.key)).toEqual(['POST /v1/workspace/trash/empty']);
     expect(queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, 'v-1', null))).toBeUndefined();
+    expect(
+      queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, null, null, 'inline', 'thumbnail'))
+    ).toBeUndefined();
     expect(invalidated(queryClient, workspaceKeys.storage(0))).toBe(true);
     expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
   });
