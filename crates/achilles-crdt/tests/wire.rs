@@ -275,17 +275,16 @@ fn unsigned_varint_overflow_arms_are_refused() {
 
 #[test]
 fn signed_varint_overflow_arms_are_refused() {
-    // A chunk of 4 at shift 69, past the 64-bit shift: refused, not read by wrapping
-    // the shift onto low bits.
-    let mut past_shift_64 = vec![125, 0x81];
-    past_shift_64.extend_from_slice(&[0x80; 8]);
-    past_shift_64.push(0x04);
-    // A chunk of 4 at shift 62: only 2 bits remain, so the rest would be lost and
-    // the value would read as -61 instead of being refused.
-    let mut lost_bit = vec![125];
+    // A chunk of 4 at shift 62: only 2 bits remain in the u64, so the rest would
+    // be lost and the value would read as 1 instead of being refused.
+    let mut lost_bit = vec![125, 0x81];
     lost_bit.extend_from_slice(&[0x80; 8]);
     lost_bit.push(0x04);
-    for bytes in [past_shift_64, lost_bit] {
+    // A nonzero chunk at shift 69, past the 64-bit shift altogether.
+    let mut past_shift_64 = vec![125, 0x81];
+    past_shift_64.extend_from_slice(&[0x80; 9]);
+    past_shift_64.push(0x01);
+    for bytes in [lost_bit, past_shift_64] {
         let update = UpdateSpec::one_client(
             42,
             0,
