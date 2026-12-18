@@ -1620,6 +1620,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/work-calendar-markers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["personal_markers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/work-calendars/{kind}/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_calendar_source"];
+        put: operations["follow_calendar_source"];
+        post?: never;
+        delete: operations["unfollow_calendar_source"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/work-team-pins/{teamId}": {
         parameters: {
             query?: never;
@@ -4137,6 +4169,9 @@ export interface components {
         CalendarMarkerPage: {
             data: components["schemas"]["CalendarMarker"][];
             nextCursor?: string | null;
+        };
+        CalendarPreference: {
+            enabled: boolean;
         };
         /** @description Organization calendar settings. */
         CalendarSettingsResponse: {
@@ -14577,6 +14612,92 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InitiativeDetail"];
                 };
+            };
+        };
+    };
+    personal_markers: {
+        parameters: {
+            query: {
+                fromOn: string;
+                toOn: string;
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarMarkerPage"];
+                };
+            };
+        };
+    };
+    get_calendar_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarPreference"];
+                };
+            };
+        };
+    };
+    follow_calendar_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    unfollow_calendar_source: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                kind: string;
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
