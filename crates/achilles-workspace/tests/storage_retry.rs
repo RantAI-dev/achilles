@@ -132,12 +132,9 @@ impl Events {
     /// install does not rebuild that cache. The global default does.
     fn install(&self) {
         let recorder = Recorder(Arc::clone(&self.0));
-        match tracing::subscriber::set_global_default(tracing_subscriber::registry().with(recorder))
-        {
-            Ok(()) => {}
-            // One loop test per process installs it; a second install simply keeps the first.
-            Err(_) => {}
-        }
+        let subscriber = tracing_subscriber::registry().with(recorder);
+        // One loop test per process installs it; a second install simply keeps the first.
+        let _ = tracing::subscriber::set_global_default(subscriber);
     }
 
     /// Whether `org`'s reconcile has failed and been logged yet.
