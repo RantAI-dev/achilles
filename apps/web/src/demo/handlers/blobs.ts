@@ -29,6 +29,22 @@ const DOWNLOAD_TTL_MS = 300 * 1000;
 // crates/achilles-blobs/src/service.rs:490), not just the 15-minute upload TTL.
 const RESERVATION_EXTEND_MS = 3600 * 1000;
 
+// crates/achilles-blobs/src/mime_policy.rs:17-31 STORAGE_ALLOWLIST (the thirteen types stored
+// under their declared name; anything else is stored as application/octet-stream).
+const STORAGE_ALLOWLIST = new Set([
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'video/mp4', 'video/webm',
+  'audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'text/plain',
+]);
+
+/**
+ * crates/achilles-blobs/src/mime_policy.rs:66-72 storage_content_type, as the upload target
+ * signs it (crates/achilles-blobs/src/service.rs:368,390) and complete verifies it (:435).
+ * `create_with_quota` shares `create_inner`, so this is every blob, not Workspace only.
+ */
+function storageContentType(declared: string): string {
+  return STORAGE_ALLOWLIST.has(declared) ? declared : 'application/octet-stream';
+}
+
 const CREATE_BLOB_KEYS = new Set(['filename', 'contentType', 'sizeBytes', 'sha256']);
 const MEDIA_PART_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
 const SHA256_RE = /^[0-9a-fA-F]{64}$/;
@@ -288,7 +304,7 @@ export function storePendingBlob(
       method: 'PUT',
       url: `https://blobs.demo.invalid/demo-uploads/${id}?token=${token}`,
       headers: [
-        { name: 'Content-Type', value: contentType },
+        { name: 'Content-Type', value: storageContentType(contentType) },
         { name: 'Content-Disposition', value: contentDisposition(filename) },
         { name: 'x-amz-checksum-sha256', value: sha256HexToBase64(sha256) },
       ],
@@ -473,7 +489,7 @@ export async function handleDemoBlobUpload(ctx: RequestContext): Promise<Respons
   const reqDisp = headers.get('content-disposition');
   const reqSha = headers.get('x-amz-checksum-sha256');
   if (
-    reqType !== blob.contentType ||
+    reqType !== storageContentType(blob.contentType) ||
     reqDisp !== contentDisposition(blob.filename) ||
     reqSha !== sha256HexToBase64(blob.sha256)
   ) {

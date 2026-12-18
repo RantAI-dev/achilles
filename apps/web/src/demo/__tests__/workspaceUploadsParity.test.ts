@@ -381,7 +381,7 @@ describe('GET download (copies workspace-downloads)', () => {
     expect(await codeOf(res)).toBe('conflict');
   });
 
-  test('an HTML file answers application/octet-stream in the JSON and at the URL, attachment even when inline is asked (copies workspace-downloads HTML cases)', async () => {
+  test('an HTML file answers its declared type in the JSON and octet-stream at the URL, attachment even when inline is asked (copies workspace-downloads HTML cases)', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const bytes = new TextEncoder().encode('<!doctype html><html><body>hi</body></html>');
@@ -390,7 +390,7 @@ describe('GET download (copies workspace-downloads)', () => {
     const plain = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download`);
     expect(plain.status).toBe(200);
     const plainBody = (await plain.json()) as { url: string; contentType: string };
-    expect(plainBody.contentType).toBe('application/octet-stream');
+    expect(plainBody.contentType).toBe('text/html');
     const plainServed = await fetch(plainBody.url);
     expect(plainServed.status).toBe(200);
     expect(plainServed.headers.get('content-type')).toBe('application/octet-stream');
@@ -398,10 +398,21 @@ describe('GET download (copies workspace-downloads)', () => {
 
     const inline = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download?disposition=inline`);
     const inlineBody = (await inline.json()) as { url: string; contentType: string };
-    expect(inlineBody.contentType).toBe('application/octet-stream');
+    expect(inlineBody.contentType).toBe('text/html');
     const inlineServed = await fetch(inlineBody.url);
     expect(inlineServed.headers.get('content-type')).toBe('application/octet-stream');
     expect(inlineServed.headers.get('content-disposition') ?? '').toMatch(/^attachment/);
+  });
+
+  test('upload-init for a type outside the storage list targets the PUT as octet-stream while the blob keeps its declared type (service.rs storage_content_type)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = new TextEncoder().encode('<!doctype html><html><body>hi</body></html>');
+    const res = await initUpload(fetch, alex, { filename: 'page.html', contentType: 'text/html', bytes });
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as CreatedUpload & { blob: { id: string; contentType: string } };
+    expect(body.blob.contentType).toBe('text/html');
+    expect(body.upload.headers.find((h) => h.name === 'Content-Type')?.value).toBe('application/octet-stream');
   });
 
   test('a PNG asked for inline stays inline signed as image/png (copies workspace-downloads inline cases)', async () => {

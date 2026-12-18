@@ -304,12 +304,6 @@ export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Resp
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }
 
-// crates/achilles-blobs/src/mime_policy.rs:17-31 STORAGE_ALLOWLIST (the thirteen types stored
-// under their declared name; anything else is stored as application/octet-stream).
-const STORAGE_ALLOWLIST = new Set([
-  'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf', 'video/mp4', 'video/webm',
-  'audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'text/plain',
-]);
 // crates/achilles-blobs/src/mime_policy.rs:34-47 PREVIEW_ALLOWLIST (the twelve types a download
 // may claim: the storage list minus text/plain).
 const PREVIEW_ALLOWLIST = new Set([
@@ -323,11 +317,6 @@ const INLINE_SAFE_ALLOWLIST = new Set([
   'audio/mp4', 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav',
 ]);
 const OCTET_STREAM = 'application/octet-stream';
-
-/** crates/achilles-blobs/src/mime_policy.rs:66-72 storage_content_type. */
-function storageContentType(declared: string): string {
-  return STORAGE_ALLOWLIST.has(declared) ? declared : OCTET_STREAM;
-}
 
 /**
  * crates/achilles-blobs/src/mime_policy.rs:80-96 response_content_type with use_detected true, as
@@ -401,8 +390,9 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
       url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?token=${token}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
       filename: blob.filename,
-      // The JSON answers the stored type (downloads.rs FileDownloadResponse), never the sniff.
-      contentType: storageContentType(blob.contentType),
+      // The JSON answers the declared type (downloads.rs FileDownloadResponse copies
+      // blob.content_type), never the sniff or the storage clamp signed into the URL.
+      contentType: blob.contentType,
       sizeBytes: blob.sizeBytes,
     },
     200,
