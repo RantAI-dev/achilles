@@ -1165,6 +1165,116 @@ async fn trash_restore_and_duplicate_racing_never_drive_counts_negative_and_reco
 }
 
 #[tokio::test]
+async fn restore_trash_and_upload_race_on_a_space_asset_without_deadlock() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = org_owner(&pool, org).await;
+    let uploader = member(&pool, org).await;
+    let svc = service(pool.clone(), 10_000_000);
+    let owner_caller = WorkspaceCaller {
+        user_id: owner,
+        org_id: org,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
+    let space = svc
+        .create_space(
+            &owner_caller,
+            CreateSpace {
+                name: "Raced".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: Some(DefaultAccess::Edit),
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner],
+                member_ids: vec![],
+            },
+        )
+        .await
+        .unwrap();
+    let (asset, blob, thumb) =
+        file_with_thumbnail(&pool, &svc, org, owner, 200, 30, Some(space.id)).await;
+    let thumb = thumb.unwrap();
+    let upload_caller = caller(uploader, org);
+
+    // The canonical lock order (asset, org storage, reservations, blobs, refs)
+    // is what keeps restore against trash and upload from deadlocking on a
+    // Space asset, whose restore also locks the Space row. The My Drive race
+    // above never takes that lock.
+    for round in 0..20 {
+        let view = svc.get_asset(&owner_caller, asset).await.unwrap();
+        if view.trashed_at.is_some() {
+            svc.restore_asset(&owner_caller, asset).await.unwrap();
+        }
+        let upload_blob =
+            ready_blob(&pool, org, uploader, 150, "image/jpeg", Some("image/jpeg")).await;
+        reservation(&pool, org, upload_blob, 150).await;
+        let barrier = Arc::new(tokio::sync::Barrier::new(3));
+        let restore = {
+            let svc = svc.clone();
+            let who = owner_caller.clone();
+            let barrier = Arc::clone(&barrier);
+            tokio::spawn(async move {
+                barrier.wait().await;
+                svc.restore_asset(&who, asset).await
+            })
+        };
+        let trash = {
+            let svc = svc.clone();
+            let who = owner_caller.clone();
+            let barrier = Arc::clone(&barrier);
+            tokio::spawn(async move {
+                barrier.wait().await;
+                svc.trash_asset(&who, asset).await
+            })
+        };
+        let upload = {
+            let svc = svc.clone();
+            let who = upload_caller.clone();
+            tokio::spawn(async move {
+                barrier.wait().await;
+                svc.attach_file(&who, upload_blob, None, Some(space.id))
+                    .await
+            })
+        };
+        assert_clean(round, "restore", &join(restore).await);
+        assert_clean(round, "trash", &join(trash).await);
+        let uploaded = join(upload).await;
+        assert!(
+            uploaded.is_ok(),
+            "round {round}: upload failed: {:?}",
+            uploaded.err()
+        );
+        for blob_id in [blob, thumb] {
+            let (_, live, trashed_count) = refs(&pool, org, blob_id).await.unwrap();
+            assert!(
+                live >= 0 && trashed_count >= 0,
+                "round {round}: negative refs"
+            );
+        }
+        let (active, trashed_bytes, _) = ledger(&pool, org).await;
+        assert!(
+            active >= 0 && trashed_bytes >= 0,
+            "round {round}: negative bytes"
+        );
+    }
+
+    let view = svc.get_asset(&owner_caller, asset).await.unwrap();
+    if view.trashed_at.is_some() {
+        svc.restore_asset(&owner_caller, asset).await.unwrap();
+    }
+    let before = ledger(&pool, org).await;
+    run_storage_reconcile_once(&pool).await.unwrap();
+    let after = ledger(&pool, org).await;
+    assert_eq!(before, after, "reconcile corrected the ledger");
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn trashed_asset_share_lists_still_answer_their_readers() {
     let db = TestDb::new().await;
     let pool = server_pool(&db).await;
