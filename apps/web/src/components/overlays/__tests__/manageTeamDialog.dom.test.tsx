@@ -7,6 +7,7 @@ import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import workspaceFixture from '../../../demo/fixtures/workspace.json';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../ui/tooltip';
@@ -335,7 +336,7 @@ describe('ManageTeamDialog', () => {
           }),
         'GET /v1/workspace/spaces?limit=100': () =>
           Response.json({
-            data: snap.spaces.map((s) => ({
+            data: workspaceFixture.spaces.map((s) => ({
               id: s.id,
               name: s.name,
               description: s.description,

@@ -3,13 +3,11 @@
 import type { WorkspaceDataSource, WorkspaceSnapshot } from '../data/dataSource';
 import {
   CURRENT_USER_ID,
-  INITIAL_SPACES,
   INITIAL_TEAMS,
   SEED_AGENTS,
   SEED_AGENT_AUDIT_LOGS,
   SEED_AI_EXCLUDED_FOLDERS,
   SEED_APPROVALS,
-  SEED_ASSETS,
   SEED_AUDIT_LOGS,
   SEED_BASE_ACCOUNTS,
   SEED_BASE_APPS,
@@ -41,19 +39,8 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
     },
     users: SEED_USERS.map((u) => ({ ...u })),
     teams: INITIAL_TEAMS.map((t) => ({ ...t, memberIds: [...t.memberIds] })),
-    spaces: INITIAL_SPACES.map((s) => ({
-      ...s,
-      managerIds: [...s.managerIds],
-      memberIds: s.memberIds ? [...s.memberIds] : undefined,
-    })),
     projects: SEED_PROJECTS.map((p) => ({ ...p, memberIds: [...p.memberIds] })),
     sprints: SEED_SPRINTS.map((s) => ({ ...s })),
-    assets: SEED_ASSETS.map((a) => ({
-      ...a,
-      guests: a.guests.map((g) => ({ ...g })),
-      projectIds: a.projectIds ? [...a.projectIds] : undefined,
-      sheetCells: a.sheetCells ? { ...a.sheetCells } : undefined,
-    })),
     baseRecords: SEED_BASE_RECORDS.map((r) => ({ ...r })),
     baseAccounts: SEED_BASE_ACCOUNTS.map((a) => ({ ...a })),
     baseMilestones: SEED_BASE_MILESTONES.map((m) => ({ ...m })),

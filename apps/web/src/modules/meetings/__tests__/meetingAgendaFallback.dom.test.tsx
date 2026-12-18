@@ -10,6 +10,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createDemoRuntime } from '../../../demo';
 import usersFixture from '../../../demo/fixtures/users.json';
+import workspaceFixture from '../../../demo/fixtures/workspace.json';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { DemoStore } from '../../../demo/store';
 import { addDays, getTodayIso } from '../../../lib/schedule';
@@ -23,7 +24,7 @@ const ALEX_ID = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
 const JORDAN_ID = usersFixture.find((u) => u.email === 'jordan@rantai.test')!.id;
 const MAYA_ID = usersFixture.find((u) => u.email === 'maya@rantai.test')!.id;
 // Maya's own deck: asset visibility passes on ownership, so only the agenda lookup can fail.
-const AGENDA = seedWorkspaceDataSource.loadInitialSnapshot().assets.find((a) => a.ownerId === MAYA_ID)!;
+const AGENDA = workspaceFixture.assets.find((a) => a.ownerId === MAYA_ID)!;
 
 function mount(demo: ReturnType<typeof createDemoRuntime>, userId: string) {
   demo.fetch.setActingUser(userId);

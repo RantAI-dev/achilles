@@ -53,21 +53,15 @@ import {
 import {
   canAccessAdminConsole,
   canDecideApproval,
-  canEditInSpace,
   canManageAgent,
   canManageProject,
-  canManageSpace,
-  canMoveAsset,
-  canShareAsset,
   canTriageProject,
   canViewAgent,
   canViewApproval,
-  canViewAsset,
   canViewCopilotSession,
   canViewEmail,
   canViewMeeting,
   canViewProject,
-  canViewSpace,
   getAllowedAgentVisibilities,
   getCollaboratorIdsForGuest,
   getPersonaRoleBadge,
@@ -107,14 +101,12 @@ import type {
   CopilotSession,
   CreateAgentInput,
   CreateProjectInput,
-  CreateSpaceInput,
   DriveSection,
   EmailMessage,
   MailFolder,
   MeetingRecord,
   ModuleId,
   PresenceStatus,
-  SharedGuest,
   SpaceCreationPolicy,
   TaskActivityEntry,
   TaskIssueType,
@@ -127,10 +119,8 @@ import type {
   Team,
   UpdateAgentInput,
   UpdateProjectInput,
-  UpdateSpaceInput,
   UserProfile,
   WorkspaceAsset,
-  WorkspaceAssetType,
   WorkspaceOrganization,
   WorkspaceSpace,
 } from '../types/achilles';
@@ -160,7 +150,7 @@ import type {
   TaskScope,
   TasksFilter,
 } from './types';
-import { resetAssetContent } from './assetContent';
+import { getAssetContent, resetAssetContent } from './assetContent';
 import { resetAllStores } from './resetRegistry';
 import { initCalendarUiStore, useCalendarUiStore } from './calendarUiStore';
 import { initUiStore, useUiStore } from './uiStore';
@@ -172,6 +162,10 @@ import { seedMeetingNotes } from '../modules/meetings/state/meetingNotes';
 export * from './types';
 
 const AchillesContext = createContext<AchillesContextValue | null>(null);
+
+// The server lists Spaces; the context keeps the field empty for the chat guest-collaborator
+// hook, which reads it and must not change (modules/chat).
+const EMPTY_SPACES: WorkspaceSpace[] = [];
 
 export const AchillesProvider: React.FC<{
   children: React.ReactNode;
@@ -273,36 +267,11 @@ export const AchillesProvider: React.FC<{
 
 
   const [teams, setTeams] = useState<Team[]>(initialSnapshot.teams);
-  const [spaces, setSpaces] = useState<WorkspaceSpace[]>(initialSnapshot.spaces);
   const teamsRef = useRef(teams);
   teamsRef.current = teams;
-  const spacesRef = useRef(spaces);
-  spacesRef.current = spaces;
-  const [assets, setAssets] = useState<WorkspaceAsset[]>(initialSnapshot.assets);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
-  const [workspaceTypeFilter, setWorkspaceTypeFilter] = useState<WorkspaceAssetType | 'all'>('all');
   const [driveSection, setDriveSection] = useState<DriveSection>('all');
   const [selectedSpaceId, setSelectedSpaceId] = useState<string | null>(null);
-  const [shareModalAssetId, setShareModalAssetIdState] = useState<string | null>(null);
-
-  const selectedWikiSpace = useMemo(
-    () => (selectedSpaceId ? spaces.find((s) => s.id === selectedSpaceId)?.name ?? null : null),
-    [selectedSpaceId, spaces]
-  );
-
-  const setSelectedWikiSpace = useCallback(
-    (spaceNameOrId: string | null) => {
-      if (!spaceNameOrId) {
-        setSelectedSpaceId(null);
-        return;
-      }
-      const matched = spaces.find(
-        (s) => s.id === spaceNameOrId || s.name.toLowerCase() === spaceNameOrId.toLowerCase()
-      );
-      setSelectedSpaceId(matched ? matched.id : null);
-    },
-    [spaces]
-  );
 
   const [baseRecords, setBaseRecords] = useState<BaseRecord[]>(initialSnapshot.baseRecords);
   const [baseAccounts, setBaseAccounts] = useState<BaseAccount[]>(initialSnapshot.baseAccounts);
@@ -549,26 +518,6 @@ export const AchillesProvider: React.FC<{
     return () => window.removeEventListener('popstate', onPopState);
   }, [currentUser]);
 
-  const setShareModalAssetId = useCallback(
-    (id: string | null) => {
-      if (!id) {
-        setShareModalAssetIdState(null);
-        return;
-      }
-      const target = assets.find((a) => a.id === id);
-      if (!target || !canShareAsset(currentUser, target, spaces, teams)) {
-        showToast(
-          'Sharing restricted',
-          'You do not have permission to manage sharing settings for this file.',
-          'info'
-        );
-        return;
-      }
-      setShareModalAssetIdState(id);
-    },
-    [assets, currentUser, spaces, teams, showToast]
-  );
-
   const openCreateProjectDialog = useCallback(() => {
     if (currentUser.orgRole === 'guest') {
       showToast(
@@ -743,24 +692,14 @@ export const AchillesProvider: React.FC<{
           ? 'home'
           : target.activeModule;
 
-      const targetSpace = target.selectedSpaceId
-        ? spaces.find((s) => s.id === target.selectedSpaceId)
-        : undefined;
-      const safeSpaceId =
-        targetSpace && canViewSpace(currentUser, targetSpace, teams)
-          ? targetSpace.id
-          : null;
+      // The server answers for the Space and file; a restored id the person may not see is
+      // refused by those screens, never by a prototype list here.
+      const safeSpaceId = target.selectedSpaceId;
 
       const safeDriveSection: DriveSection =
         target.driveSection === 'wiki' && !safeSpaceId ? 'all' : target.driveSection;
 
-      const targetAsset = target.activeAssetId
-        ? assets.find((a) => a.id === target.activeAssetId)
-        : undefined;
-      const safeAssetId =
-        targetAsset && canViewAsset(currentUser, targetAsset, spaces, teams)
-          ? targetAsset.id
-          : null;
+      const safeAssetId = target.activeAssetId;
 
       const targetScopeProj = target.activeProjectScope
         ? projects.find((p) => p.id === target.activeProjectScope)
@@ -833,7 +772,7 @@ export const AchillesProvider: React.FC<{
       setActiveAgentsView(safeAgentsView);
       setActiveAgentDetailTab(safeAgentDetailTab);
     },
-    [currentUser, spaces, teams, assets, projects, copilotSessions, agents]
+    [currentUser, teams, projects, copilotSessions, agents]
   );
 
   const canGoBack = historyState.index > 0;
@@ -906,20 +845,8 @@ export const AchillesProvider: React.FC<{
       resetAllStores();
       setCurrentUserId(nextUser.id);
 
-      if (selectedSpaceId) {
-        const activeSpaceObj = spaces.find((s) => s.id === selectedSpaceId);
-        if (!activeSpaceObj || !canViewSpace(nextUser, activeSpaceObj, teams)) {
-          setSelectedSpaceId(null);
-          setDriveSection((prev) => (prev === 'wiki' ? 'all' : prev));
-        }
-      }
-
-      if (activeAssetId) {
-        const activeAssetObj = assets.find((a) => a.id === activeAssetId);
-        if (!activeAssetObj || !canViewAsset(nextUser, activeAssetObj, spaces, teams)) {
-          setActiveAssetId(null);
-        }
-      }
+      // Selected Space and open file ids stay for the server screens to answer for the new
+      // persona; the reset above already dropped the previous persona's cached rows.
 
       let nextScope = activeProjectScope;
       if (activeProjectScope) {
@@ -1043,7 +970,6 @@ export const AchillesProvider: React.FC<{
       }
 
       setSelectedTaskId(null);
-      setShareModalAssetIdState(null);
       useCalendarUiStore.getState().setCreateEventModalOpen(false);
       setCreateApprovalModalOpen(false);
       setCreateIssueModalOpen(false);
@@ -1066,10 +992,8 @@ export const AchillesProvider: React.FC<{
     [
       users,
       selectedSpaceId,
-      spaces,
       teams,
       activeAssetId,
-      assets,
       activeProjectScope,
       activeProjectId,
       projects,
@@ -1979,400 +1903,6 @@ export const AchillesProvider: React.FC<{
   const { meetings, setActiveMeetingId, createMeeting } =
     useMeetingsCalendarBridge(currentUserId);
 
-  const createSpace = useCallback(
-    (input: CreateSpaceInput): WorkspaceSpace => {
-      const id = createUniqueId('space');
-      const trimmedName = input.name.trim() || 'Untitled Space';
-      const resolvedIcon: WorkspaceSpace['icon'] =
-        input.icon ??
-        (input.visibility === 'company'
-          ? 'book'
-          : input.visibility === 'private'
-            ? 'lock'
-            : 'users');
-
-      const linkedTeam =
-        input.visibility === 'team' && input.teamId
-          ? teams.find((t) => t.id === input.teamId)
-          : undefined;
-      const defaultAccess =
-        input.defaultAccess ?? (input.visibility === 'company' ? 'view' : 'edit');
-      const managerIds =
-        input.managerIds && input.managerIds.length > 0
-          ? Array.from(new Set(input.managerIds))
-          : Array.from(
-              new Set(linkedTeam ? [currentUserId, linkedTeam.leadId] : [currentUserId])
-            );
-      const memberIds =
-        input.visibility === 'private'
-          ? Array.from(new Set([currentUserId, ...managerIds, ...(input.memberIds ?? [])]))
-          : undefined;
-
-      const space: WorkspaceSpace = {
-        id,
-        name: trimmedName,
-        description:
-          input.description.trim() ||
-          (input.visibility === 'company'
-            ? 'Shared company-wide docs, guides, and workspace assets.'
-            : input.visibility === 'private'
-              ? 'Restricted private space for invited collaborators.'
-              : 'Dedicated team space for specs, docs, and Base tables.'),
-        visibility: input.visibility,
-        defaultAccess,
-        teamId: input.visibility === 'team' ? input.teamId : undefined,
-        managerIds,
-        memberIds,
-        icon: resolvedIcon,
-      };
-
-      setSpaces((prev) => [...prev, space]);
-      if (space.visibility === 'team' && space.teamId) {
-        setTeams((prev) =>
-          prev.map((t) =>
-            t.id === space.teamId && !t.defaultSpaceId
-              ? { ...t, defaultSpaceId: space.id }
-              : t
-          )
-        );
-      }
-
-      appendAudit(
-        'PERMISSION',
-        'SPACE_CREATED',
-        space.name,
-        `Created ${space.visibility} Space (default=${space.defaultAccess})${linkedTeam ? ` linked to ${linkedTeam.name}` : ''}.`,
-        'ALLOWED'
-      );
-      showToast(
-        'Space created',
-        `"${space.name}" added to Workspace Spaces.`,
-        'success'
-      );
-      return space;
-    },
-    [teams, currentUserId, appendAudit, showToast]
-  );
-
-  const updateSpace = useCallback(
-    (spaceId: string, patch: UpdateSpaceInput) => {
-      const existing = spaces.find((s) => s.id === spaceId);
-      if (!existing) return;
-      if (!canManageSpace(currentUser, existing, teams)) {
-        appendAudit(
-          'PERMISSION',
-          'SPACE_UPDATE_DENIED',
-          existing.name,
-          `${currentUser.name} attempted to update Space "${existing.name}" without management permission.`,
-          'BLOCKED'
-        );
-        showToast(
-          'Access restricted',
-          'Only Space Managers, Team Leads, or Org Admins can edit Space settings.',
-          'info'
-        );
-        return;
-      }
-
-      const nextName = patch.name !== undefined ? patch.name.trim() || existing.name : existing.name;
-      const nextDescription =
-        patch.description !== undefined ? patch.description.trim() : existing.description;
-      const nextVisibility = patch.visibility ?? existing.visibility;
-      const nextDefaultAccess = patch.defaultAccess ?? existing.defaultAccess;
-      const nextTeamId =
-        nextVisibility === 'team'
-          ? 'teamId' in patch
-            ? patch.teamId || undefined
-            : existing.teamId
-          : undefined;
-      const nextManagerIds =
-        patch.managerIds !== undefined
-          ? Array.from(new Set(patch.managerIds.length > 0 ? patch.managerIds : existing.managerIds))
-          : existing.managerIds;
-      const nextMemberIds =
-        nextVisibility === 'private'
-          ? Array.from(
-              new Set(
-                patch.memberIds !== undefined
-                  ? [...nextManagerIds, ...patch.memberIds]
-                  : existing.memberIds && existing.memberIds.length > 0
-                    ? existing.memberIds
-                    : [currentUserId, ...nextManagerIds]
-              )
-            )
-          : undefined;
-      const nextIcon = patch.icon ?? existing.icon;
-
-      setSpaces((prev) =>
-        prev.map((s) =>
-          s.id === spaceId
-            ? {
-                ...s,
-                name: nextName,
-                description: nextDescription,
-                visibility: nextVisibility,
-                defaultAccess: nextDefaultAccess,
-                teamId: nextTeamId,
-                managerIds: nextManagerIds,
-                memberIds: nextMemberIds,
-                icon: nextIcon,
-              }
-            : s
-        )
-      );
-
-      if (nextName !== existing.name) {
-        setAssets((prev) =>
-          prev.map((a) =>
-            a.spaceId === spaceId
-              ? {
-                  ...a,
-                  wikiSpace: nextName,
-                  folder: a.folder === existing.name ? nextName : a.folder,
-                }
-              : a
-          )
-        );
-      }
-
-      const linkedTeam = nextTeamId ? teams.find((t) => t.id === nextTeamId) : undefined;
-      appendAudit(
-        'PERMISSION',
-        'SPACE_UPDATED',
-        nextName,
-        `Updated Space settings (${nextVisibility} · default=${nextDefaultAccess}${linkedTeam ? ` · ${linkedTeam.name}` : ''}).`,
-        'ALLOWED'
-      );
-      showToast('Space updated', `"${nextName}" settings saved.`, 'success');
-    },
-    [spaces, currentUser, teams, currentUserId, appendAudit, showToast]
-  );
-
-  const deleteSpace = useCallback(
-    (spaceId: string, fallbackSpaceId?: string) => {
-      const existing = spaces.find((s) => s.id === spaceId);
-      if (!existing) return;
-      if (!canManageSpace(currentUser, existing, teams)) {
-        appendAudit(
-          'PERMISSION',
-          'SPACE_DELETE_DENIED',
-          existing.name,
-          `${currentUser.name} attempted to delete Space "${existing.name}" without management permission.`,
-          'BLOCKED'
-        );
-        showToast(
-          'Access restricted',
-          'Only Space Managers, Team Leads, or Org Admins can delete this Space.',
-          'info'
-        );
-        return;
-      }
-
-      const fallbackSpace =
-        fallbackSpaceId && fallbackSpaceId !== spaceId
-          ? spaces.find((s) => s.id === fallbackSpaceId)
-          : undefined;
-      if (
-        fallbackSpaceId &&
-        (!fallbackSpace ||
-          !canViewSpace(currentUser, fallbackSpace, teams) ||
-          !canEditInSpace(currentUser, fallbackSpace, teams))
-      ) {
-        appendAudit(
-          'PERMISSION',
-          'SPACE_DELETE_DENIED',
-          existing.name,
-          `${currentUser.name} attempted to migrate files from "${existing.name}" into an unauthorized fallback Space.`,
-          'BLOCKED'
-        );
-        showToast('Access restricted', 'You cannot move files into the selected fallback Space.', 'info');
-        return;
-      }
-      const spaceAssets = assets.filter((a) => a.spaceId === spaceId);
-      const movedCount = spaceAssets.length;
-      const allOwnedByCurrentUser =
-        movedCount > 0 && spaceAssets.every((a) => a.ownerId === currentUser.id);
-      const singleExternalOwner =
-        !allOwnedByCurrentUser &&
-        movedCount > 0 &&
-        new Set(spaceAssets.map((a) => a.ownerId)).size === 1
-          ? getUserById(spaceAssets[0].ownerId).name
-          : null;
-
-      setAssets((prev) =>
-        prev.map((a) => {
-          if (a.spaceId !== spaceId) return a;
-          if (fallbackSpace) {
-            return {
-              ...a,
-              spaceId: fallbackSpace.id,
-              wikiSpace: fallbackSpace.name,
-              folder: fallbackSpace.name,
-              driveSection: fallbackSpace.visibility === 'private' ? 'my-drive' : 'shared-drives',
-            };
-          }
-          return {
-            ...a,
-            spaceId: undefined,
-            wikiSpace: undefined,
-            folder: 'My Drive',
-            driveSection: 'my-drive',
-          };
-        })
-      );
-
-      setTeams((prev) =>
-        prev.map((t) => (t.defaultSpaceId === spaceId ? { ...t, defaultSpaceId: undefined } : t))
-      );
-
-      setSpaces((prev) => prev.filter((s) => s.id !== spaceId));
-
-      if (selectedSpaceId === spaceId) {
-        setSelectedSpaceId(null);
-        setDriveSection((prev) => (prev === 'wiki' ? 'all' : prev));
-      }
-
-      const unspacedAuditDetail =
-        movedCount === 0
-          ? 'Deleted empty Space.'
-          : allOwnedByCurrentUser
-            ? `Deleted Space; moved ${movedCount} file(s) to your My Drive.`
-            : singleExternalOwner
-              ? `Deleted Space; returned ${movedCount} file(s) to ${singleExternalOwner}'s My Drive.`
-              : `Deleted Space; returned ${movedCount} file(s) to each owner's My Drive.`;
-      const unspacedToastDetail =
-        movedCount === 0
-          ? `"${existing.name}" removed.`
-          : allOwnedByCurrentUser
-            ? `"${existing.name}" removed. ${movedCount} file(s) moved to your My Drive.`
-            : singleExternalOwner
-              ? `"${existing.name}" removed. ${movedCount} file(s) returned to ${singleExternalOwner}'s My Drive.`
-              : `"${existing.name}" removed. ${movedCount} file(s) returned to each owner's My Drive.`;
-
-      appendAudit(
-        'PERMISSION',
-        'SPACE_DELETED',
-        existing.name,
-        fallbackSpace
-          ? `Deleted Space; moved ${movedCount} file(s) to "${fallbackSpace.name}".`
-          : unspacedAuditDetail,
-        'RECORDED'
-      );
-      showToast(
-        'Space deleted',
-        fallbackSpace
-          ? `"${existing.name}" removed. Files moved to ${fallbackSpace.name}.`
-          : unspacedToastDetail,
-        'info'
-      );
-    },
-    [spaces, currentUser, teams, assets, selectedSpaceId, getUserById, appendAudit, showToast]
-  );
-
-  const moveAssetToSpace = useCallback(
-    (assetId: string, targetSpaceId: string | null) => {
-      const asset = assets.find((a) => a.id === assetId);
-      if (!asset) return;
-
-      if (!canMoveAsset(currentUser, asset, spaces, teams)) {
-        appendAudit(
-          'PERMISSION',
-          'ASSET_MOVE_DENIED',
-          asset.title,
-          `User ${currentUser.name} attempted to move "${asset.title}" without edit/move permission.`,
-          'BLOCKED'
-        );
-        showToast('Access denied', 'You do not have permission to move this file.', 'info');
-        return;
-      }
-
-      const targetSpace = targetSpaceId ? spaces.find((s) => s.id === targetSpaceId) : undefined;
-      if (targetSpaceId && !targetSpace) return;
-      if (!targetSpace && asset.ownerId !== currentUser.id) {
-        const sourceSpace = asset.spaceId
-          ? spaces.find((s) => s.id === asset.spaceId)
-          : undefined;
-        if (!sourceSpace || !canManageSpace(currentUser, sourceSpace, teams)) {
-          appendAudit(
-            'PERMISSION',
-            'ASSET_REMOVE_FROM_SPACE_DENIED',
-            asset.title,
-            `User ${currentUser.name} attempted to remove "${asset.title}" from Space without Space Manager permission.`,
-            'BLOCKED'
-          );
-          showToast(
-            'Access restricted',
-            'Only the file owner or a Space Manager can remove another user’s file from a Space.',
-            'info'
-          );
-          return;
-        }
-      }
-      if (
-        targetSpace &&
-        (!canViewSpace(currentUser, targetSpace, teams) ||
-          !canEditInSpace(currentUser, targetSpace, teams))
-      ) {
-        appendAudit(
-          'PERMISSION',
-          'ASSET_MOVE_DENIED',
-          asset.title,
-          `User ${currentUser.name} attempted to move "${asset.title}" into restricted Space "${targetSpace.name}".`,
-          'BLOCKED'
-        );
-        showToast('Access denied', `You cannot add files to "${targetSpace.name}".`, 'info');
-        return;
-      }
-
-      setAssets((prev) =>
-        prev.map((a) => {
-          if (a.id !== assetId) return a;
-          if (targetSpace) {
-            return {
-              ...a,
-              spaceId: targetSpace.id,
-              wikiSpace: targetSpace.name,
-              folder: targetSpace.name,
-              driveSection: targetSpace.visibility === 'private' ? 'my-drive' : 'shared-drives',
-              updatedAt: 'Just now',
-            };
-          }
-          return {
-            ...a,
-            spaceId: undefined,
-            wikiSpace: undefined,
-            folder: 'My Drive',
-            driveSection: 'my-drive',
-            updatedAt: 'Just now',
-          };
-        })
-      );
-
-      const ownerName = getUserById(asset.ownerId).name;
-      const myDriveMessage =
-        asset.ownerId === currentUser.id
-          ? 'Moved to your My Drive.'
-          : `Returned to ${ownerName}'s My Drive.`;
-
-      appendAudit(
-        'PERMISSION',
-        targetSpace ? 'ASSET_MOVED_TO_SPACE' : 'ASSET_REMOVED_FROM_SPACE',
-        asset.title,
-        targetSpace
-          ? `Moved "${asset.title}" to Space "${targetSpace.name}".`
-          : `Removed "${asset.title}" from Space (${myDriveMessage}).`,
-        'ALLOWED'
-      );
-
-      if (targetSpace) {
-        showToast(`Moved "${asset.title}" to ${targetSpace.name}`, undefined, 'success');
-      } else {
-        showToast('Removed from Space', `"${asset.title}" · ${myDriveMessage}`, 'info');
-      }
-    },
-    [assets, spaces, currentUser, teams, getUserById, appendAudit, showToast]
-  );
-
   const applyDirectory = useCallback(
     (
       entries: components['schemas']['DirectoryEntryResponse'][],
@@ -2385,16 +1915,11 @@ export const AchillesProvider: React.FC<{
       const removedIds = new Set(
         teamsRef.current.filter((t) => !nextIds.has(t.id)).map((t) => t.id)
       );
-      setTeams((prev) => mergeDirectoryTeams(prev, nextTeams, entries, spacesRef.current));
+      setTeams((prev) => mergeDirectoryTeams(prev, nextTeams, entries));
       if (removedIds.size > 0) {
         setProjects((prev) =>
           prev.map((p) =>
             p.ownerTeamId && removedIds.has(p.ownerTeamId) ? { ...p, ownerTeamId: undefined } : p
-          )
-        );
-        setSpaces((prev) =>
-          prev.map((s) =>
-            s.teamId && removedIds.has(s.teamId) ? { ...s, visibility: 'company', teamId: undefined } : s
           )
         );
       }
@@ -2431,74 +1956,6 @@ export const AchillesProvider: React.FC<{
     [baseTemplates, users, currentUserId]
   );
 
-  const updateAssetSharing = useCallback(
-    (assetId: string, patch: Partial<Pick<WorkspaceAsset, 'linkAccess' | 'disableDownload' | 'linkExpiryDays'>>) => {
-      const target = assets.find((a) => a.id === assetId);
-      if (!target || !canShareAsset(currentUser, target, spaces, teams)) {
-        appendAudit(
-          'PERMISSION',
-          'SHARING_POLICY_DENIED',
-          target?.title ?? assetId,
-          `User ${currentUser.name} attempted to modify sharing policy without permission.`,
-          'BLOCKED'
-        );
-        showToast('Access denied', 'You do not have permission to change sharing settings for this file.', 'info');
-        return;
-      }
-      setAssets((prev) => prev.map((a) => (a.id === assetId ? { ...a, ...patch } : a)));
-      appendAudit(
-        'PERMISSION',
-        'SHARING_POLICY_UPDATED',
-        target.title,
-        `Updated sharing settings (${Object.keys(patch).join(', ')}).`,
-        'ALLOWED'
-      );
-    },
-    [assets, currentUser, spaces, teams, appendAudit, showToast]
-  );
-
-  const addGuestToAsset = useCallback(
-    (assetId: string, guest: SharedGuest) => {
-      const target = assets.find((a) => a.id === assetId);
-      const normalizedEmail = guest.email.trim().toLowerCase();
-      if (!normalizedEmail) return;
-      const normalizedGuest: SharedGuest = { ...guest, email: normalizedEmail };
-      if (!target || !canShareAsset(currentUser, target, spaces, teams)) {
-        appendAudit(
-          'PERMISSION',
-          'GUEST_ACCESS_DENIED',
-          target?.title ?? assetId,
-          `User ${currentUser.name} attempted to invite ${normalizedEmail} without share permission.`,
-          'BLOCKED'
-        );
-        showToast('Access denied', 'You do not have permission to invite collaborators to this file.', 'info');
-        return;
-      }
-      setAssets((prev) =>
-        prev.map((a) =>
-          a.id === assetId
-            ? {
-                ...a,
-                guests: [
-                  ...a.guests.filter((g) => g.email.trim().toLowerCase() !== normalizedEmail),
-                  normalizedGuest,
-                ],
-              }
-            : a
-        )
-      );
-      appendAudit(
-        'PERMISSION',
-        'GUEST_ACCESS_INVITED',
-        target.title,
-        `Granted ${normalizedGuest.role} access to ${normalizedEmail}.`,
-        'ALLOWED'
-      );
-      showToast('Guest invited', `${normalizedEmail} granted ${normalizedGuest.role} access.`, 'success');
-    },
-    [assets, currentUser, spaces, teams, appendAudit, showToast]
-  );
-
   // The server's cached answer for the Base, raised by an opened link's own role, decides:
   // the rule the open view uses. No cached answer means no edit.
   const assertCanEditBaseAsset = useCallback(
@@ -2532,9 +1989,17 @@ export const AchillesProvider: React.FC<{
     [workspaceQueryClient, workspaceEpoch, currentUser, appendAudit, showToast]
   );
 
+  const cachedAssetById = useCallback(
+    (assetId: string) =>
+      readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch).assets.find(
+        (a) => a.id === assetId
+      ),
+    [workspaceQueryClient, workspaceEpoch]
+  );
+
   const executeAutomationRule = useCallback(
     (rule: BaseAutomationRule, triggerRecord?: BaseRecord) => {
-      const baseAsset = assets.find((a) => a.id === rule.baseAssetId);
+      const baseAsset = cachedAssetById(rule.baseAssetId);
       setBaseAutomations((prev) =>
         prev.map((r) =>
           r.id === rule.id
@@ -2578,7 +2043,7 @@ export const AchillesProvider: React.FC<{
         'ALLOWED'
       );
     },
-    [assets, currentUserId, addTask, appendAudit, runtime]
+    [cachedAssetById, currentUserId, addTask, appendAudit, runtime]
   );
 
   const addBaseAutomation = useCallback(
@@ -2593,7 +2058,7 @@ export const AchillesProvider: React.FC<{
         lastTriggered: 'Never',
       };
       setBaseAutomations((prev) => [created, ...prev]);
-      const baseAsset = assets.find((a) => a.id === input.baseAssetId);
+      const baseAsset = cachedAssetById(input.baseAssetId);
       appendAudit(
         'WORKSPACE',
         'BASE_AUTOMATION_CREATED',
@@ -2604,7 +2069,7 @@ export const AchillesProvider: React.FC<{
       showToast('Automation created', `"${created.name}" is now active in Base.`, 'success');
       return created;
     },
-    [assets, assertCanEditBaseAsset, appendAudit, showToast]
+    [cachedAssetById, assertCanEditBaseAsset, appendAudit, showToast]
   );
 
   const toggleBaseAutomation = useCallback(
@@ -2669,7 +2134,7 @@ export const AchillesProvider: React.FC<{
   const runAiFillOnBase = useCallback(
     (tableId: string) => {
       if (!assertCanEditBaseAsset(tableId, 'run AI field fill')) return;
-      const targetAsset = assets.find((a) => a.id === tableId);
+      const targetAsset = cachedAssetById(tableId);
       setBaseRecords((prev) =>
         prev.map((r) => {
           if (r.tableId !== tableId || r.aiFilled) return r;
@@ -2699,7 +2164,7 @@ export const AchillesProvider: React.FC<{
       );
       showToast('Copilot AI Field complete', 'Populated missing insights across all visible rows.', 'ai');
     },
-    [assets, appendAudit, showToast, assertCanEditBaseAsset]
+    [cachedAssetById, appendAudit, showToast, assertCanEditBaseAsset]
   );
 
   const addBaseRecord = useCallback(
@@ -2720,9 +2185,8 @@ export const AchillesProvider: React.FC<{
     ) => {
       if (!assertCanEditBaseAsset(tableId, 'add a Base record')) return '';
       const id = createUniqueId('rec');
-      const targetAsset = assets.find((a) => a.id === tableId);
       const supportsScore =
-        targetAsset?.templateKind === 'feedback' ||
+        getAssetContent(tableId)?.templateKind === 'feedback' ||
         baseRecords.some((r) => r.tableId === tableId && typeof r.score === 'number');
       const rec: BaseRecord = {
         id,
@@ -2755,7 +2219,6 @@ export const AchillesProvider: React.FC<{
       return id;
     },
     [
-      assets,
       baseRecords,
       baseAutomations,
       currentUserId,
@@ -3111,7 +2574,7 @@ export const AchillesProvider: React.FC<{
         sourceTables.push('milestones');
       }
 
-      const targetAsset = assets.find((a) => a.id === baseAssetId);
+      const targetAsset = cachedAssetById(baseAssetId);
       const baseTitle = targetAsset?.title ?? 'Base';
       const layoutLabel =
         layout === 'portal'
@@ -3159,7 +2622,7 @@ export const AchillesProvider: React.FC<{
       showToast('App generated in Studio', `"${created.name}" is ready to preview & publish.`, 'ai');
       return created;
     },
-    [assets, assertCanEditBaseAsset, showToast]
+    [cachedAssetById, assertCanEditBaseAsset, showToast]
   );
 
   const updateBaseApp = useCallback(
@@ -3706,8 +3169,6 @@ export const AchillesProvider: React.FC<{
     },
     [
       currentUser,
-      assets,
-      spaces,
       teams,
       agents,
       projects,
@@ -6105,10 +5566,8 @@ export const AchillesProvider: React.FC<{
           organization,
           users,
           teams,
-          spaces,
           projects,
           sprints,
-          assets,
           baseRecords,
           baseAccounts,
           baseMilestones,
@@ -6142,10 +5601,8 @@ export const AchillesProvider: React.FC<{
     organization,
     users,
     teams,
-    spaces,
     projects,
     sprints,
-    assets,
     baseRecords,
     baseAccounts,
     baseMilestones,
@@ -6190,10 +5647,8 @@ export const AchillesProvider: React.FC<{
     setUsers(fresh.users);
     setCurrentUserId(nextUserId);
     setTeams(fresh.teams);
-    setSpaces(fresh.spaces);
     setEmails(fresh.emails);
     seedMeetingNotes(fresh.meetings);
-    setAssets(fresh.assets);
     setBaseRecords(fresh.baseRecords);
     setBaseAccounts(fresh.baseAccounts);
     setBaseMilestones(fresh.baseMilestones);
@@ -6232,10 +5687,8 @@ export const AchillesProvider: React.FC<{
 
 
     setActiveAssetId(null);
-    setWorkspaceTypeFilter('all');
     setDriveSection('all');
     setSelectedSpaceId(null);
-    setShareModalAssetIdState(null);
 
     setActiveBaseTableId('initiatives');
     setActiveBaseViewMode('table');
@@ -6344,27 +5797,14 @@ export const AchillesProvider: React.FC<{
     meetings,
     setActiveMeetingId,
     createMeeting,
-    assets,
-    spaces,
+    spaces: EMPTY_SPACES,
     selectedSpaceId,
     setSelectedSpaceId,
-    createSpace,
-    updateSpace,
-    deleteSpace,
-    moveAssetToSpace,
     activeAssetId,
     setActiveAssetId,
     openWorkspaceAsset,
-    workspaceTypeFilter,
-    setWorkspaceTypeFilter,
     driveSection,
     setDriveSection,
-    selectedWikiSpace,
-    setSelectedWikiSpace,
-    shareModalAssetId,
-    setShareModalAssetId,
-    updateAssetSharing,
-    addGuestToAsset,
     baseRecords,
     baseAccounts,
     addBaseAccount,

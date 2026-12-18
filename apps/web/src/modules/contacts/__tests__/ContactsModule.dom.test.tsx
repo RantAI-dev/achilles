@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { API_ONLY, envelope, scriptedRuntime } from '../../../auth/__tests__/fakeServer';
+import workspaceFixture from '../../../demo/fixtures/workspace.json';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -106,7 +107,7 @@ describe('ContactsModule team Space button', () => {
 
   it('shows the button only when the Spaces list holds the team Space, and stays quiet when the list fails', async () => {
     // With no Space in the list, the cards offer their people only: no button names any Space.
-    const prototypeNames = SNAP.spaces.map((space) => space.name);
+    const prototypeNames = workspaceFixture.spaces.map((space) => space.name);
     const spaceButtons = () =>
       screen.queryAllByRole('button').filter((b) => prototypeNames.includes(b.textContent?.trim() ?? ''));
     for (const answer of [() => Response.json({ data: [], nextCursor: null }), () => envelope(500, 'internal')]) {

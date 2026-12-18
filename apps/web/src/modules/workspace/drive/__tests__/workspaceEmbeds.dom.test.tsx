@@ -6,14 +6,32 @@ import { cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
-import { SEED_ASSETS } from '../../../../data/seedData';
 import { resetAllStores } from '../../../../store/resetRegistry';
+import type { WorkspaceAsset } from '../../../../types/achilles';
 import { DocView } from '../../views/DocView';
 import { SlideView } from '../../views/SlideView';
 import { ROADMAP_ID, readerSetup, refused, renderOnDemo, tick } from './workspaceReadersHarness';
 
-const seedDoc = SEED_ASSETS.find((a) => a.id === '5006adc9-ab6f-58c6-9997-b44aacfa4ef0')!;
-const seedDeck = SEED_ASSETS.find((a) => a.id === '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af')!;
+const seedDoc: WorkspaceAsset = {
+  id: '5006adc9-ab6f-58c6-9997-b44aacfa4ef0',
+  title: 'Q4 Product Launch Plan',
+  type: 'doc',
+  folder: 'Product',
+  driveSection: 'shared-drives',
+  ownerId: '94bcde57-5863-5a56-8dac-48bc39c90cef',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  starred: false,
+  linkAccess: 'org',
+  disableDownload: false,
+  guests: [],
+  description: 'Launch checklist.',
+};
+const seedDeck: WorkspaceAsset = {
+  ...seedDoc,
+  id: '9e7fbcf7-b955-5fbb-9cbe-11b93ffa78af',
+  title: 'Q4 Team Kickoff Deck',
+  type: 'slide',
+};
 
 afterEach(async () => {
   cleanup();
