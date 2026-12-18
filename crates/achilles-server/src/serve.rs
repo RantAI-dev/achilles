@@ -24,9 +24,7 @@ use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{Gateway, GatewaySettings};
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
-use achilles_workspace::storage::{
-    Contributors, PgBlobQuotaGuard, PgUploadReservationReleaser, QuotaAssetCreateGuard,
-};
+use achilles_workspace::storage::PgBlobQuotaGuard;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
 
@@ -173,10 +171,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     .with_capabilities(capabilities);
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
-    // The org's Workspace storage quota. No CRDT quota contributor is registered yet (W4-2d wires
-    // it), so the list is empty. One guard serves the blob service and the blob reclaim job.
+    // The org's Workspace storage quota. One guard serves the blob service and the blob
+    // reclaim job.
     let quota_limit = config.workspace.org_quota_bytes;
-    let contributors: Contributors = Arc::from(Vec::new());
+    let contributors = crate::storage_boot::quota_contributors();
     let blob_quota_guard = Arc::new(PgBlobQuotaGuard::new(
         quota_limit,
         Arc::clone(&contributors),
@@ -220,16 +218,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
     // checked at attach. Compaction releases the reservations of the blobs it pins.
     // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
-    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder()
-        .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(
-            quota_limit,
-            Arc::clone(&contributors),
-        )))
-        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
-        .with_storage_quota_bytes(quota_limit)
-        .with_duplicate_hook(Arc::new(achilles_crdt::CrdtDuplicateHook::default()))
-        .with_duplicate_hook(Arc::new(achilles_workspace::files::DriveDuplicateHook))
-        .build()?;
+    let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
+    let purge_trash_hooks = Arc::new(workspace_hooks.clone());
     let thumbnail_tasks = crate::PendingTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_thumbnail_tasks(thumbnail_tasks.clone())
@@ -395,6 +385,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::clone(&notify),
         shutdown_tx.subscribe(),
     ));
+    let purge_trash_handle = tokio::spawn(achilles_workspace::storage::run_purge_trash_loop(
+        db.pool().clone(),
+        purge_trash_hooks,
+        achilles_workspace::storage::PURGE_TRASH_FIRST_DELAY,
+        achilles_workspace::storage::PURGE_TRASH_INTERVAL,
+        shutdown_tx.subscribe(),
+    ));
     let session_repair_handle = tokio::spawn(achilles_meetings::run_session_repair(
         db.pool().clone(),
         shutdown_tx.subscribe(),
@@ -439,6 +436,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 notify_consumer_handle,
                 sweeper_handle,
                 recovery_handle,
+                purge_trash_handle,
                 session_repair_handle,
                 leftover_repair_handle,
                 recording_workers.join(),
@@ -449,13 +447,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _, _, _, _, ()) = tokio::join!(
+                let (server_res, (), _, _, _, _, _, _, _, ()) = tokio::join!(
                     &mut server,
                     gateway.shutdown(config.shutdown_timeout),
                     dispatcher_handle,
                     notify_consumer_handle,
                     sweeper_handle,
                     recovery_handle,
+                    purge_trash_handle,
                     session_repair_handle,
                     leftover_repair_handle,
                     recording_workers.join(),
