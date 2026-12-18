@@ -82,11 +82,10 @@ impl PresenceVisibility for EmptyVisibility {
     }
 }
 
-/// The releaser boot registers, from the same workspace hooks boot calls.
-fn workspace_releaser() -> Arc<dyn UploadReservationReleaser<PgConnection>> {
+/// The hooks boot registers, from the same workspace hooks boot calls.
+fn workspace_hooks() -> WorkspaceHooks {
     let contributors = achilles_server::storage_boot::quota_contributors();
-    let hooks = achilles_server::storage_boot::workspace_hooks(1_000_000, &contributors).unwrap();
-    hooks.reservation_releaser().clone()
+    achilles_server::storage_boot::workspace_hooks(1_000_000, &contributors).unwrap()
 }
 
 /// A releaser double that records the org and blob ids of every release.
@@ -295,7 +294,7 @@ async fn ticket_route_answers_one_404_for_no_access_and_for_missing() {
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
-        workspace_releaser(),
+        &workspace_hooks(),
         Arc::new(Notify::new()),
         tickets,
         gateway,
@@ -442,7 +441,7 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
-        workspace_releaser(),
+        &workspace_hooks(),
         Arc::new(Notify::new()),
         tickets,
         gateway,
@@ -505,12 +504,10 @@ struct ReservedBlobBoot {
     boot: boot::CrdtBoot,
 }
 
-/// Builds the boot store over `reservation_releaser`, inserts a ready blob with a
+/// Builds the boot store over `hooks`' releaser, inserts a ready blob with a
 /// 100-byte upload reservation, and compacts one update referencing it through
 /// `compaction_store()`.
-async fn reserved_blob_boot(
-    reservation_releaser: Arc<dyn UploadReservationReleaser<PgConnection>>,
-) -> ReservedBlobBoot {
+async fn reserved_blob_boot(hooks: WorkspaceHooks) -> ReservedBlobBoot {
     let db = TestDb::new().await;
     let pool = db.pool.clone();
     let auth_svc = Arc::new(AuthService::new(
@@ -589,7 +586,7 @@ async fn reserved_blob_boot(
     let boot = boot::build(
         pool.clone(),
         workspace.clone(),
-        reservation_releaser,
+        &hooks,
         Arc::new(Notify::new()),
         tickets,
         gateway,
@@ -669,7 +666,7 @@ async fn reserved_blob_boot(
 
 #[tokio::test]
 async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation() {
-    let setup = reserved_blob_boot(workspace_releaser()).await;
+    let setup = reserved_blob_boot(workspace_hooks()).await;
     let org_id = setup.org_id;
     let blob_id = setup.blob_id;
     let pool = &setup.pool;
@@ -712,8 +709,11 @@ async fn compaction_through_the_boot_store_releases_the_pinned_blobs_reservation
 #[tokio::test]
 async fn the_boot_store_compacts_with_the_releaser_it_is_given() {
     let counting = Arc::new(CountingReleaser::default());
-    let releaser: Arc<dyn UploadReservationReleaser<PgConnection>> = counting.clone();
-    let setup = reserved_blob_boot(releaser).await;
+    let hooks = WorkspaceHooks::builder()
+        .with_reservation_releaser(counting.clone())
+        .build()
+        .unwrap();
+    let setup = reserved_blob_boot(hooks).await;
 
     let calls = counting.calls();
     assert_eq!(
