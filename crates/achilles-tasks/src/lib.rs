@@ -1,5 +1,6 @@
 //! Work uses the authenticated People directory, never a second set of teams.
 pub mod access;
+pub mod catalog;
 pub mod contexts;
 pub mod delivery;
 pub mod receipt;

@@ -1,4 +1,5 @@
 //! Work endpoints share the directory session and request transaction boundaries.
+mod catalog;
 mod contexts;
 mod delivery;
 mod rosters;
@@ -10,12 +11,14 @@ use utoipa::OpenApi;
 pub(super) fn router() -> Router<OrgState> {
     contexts::router()
         .merge(delivery::router())
+        .merge(catalog::router())
         .merge(rosters::router())
 }
 
 pub(super) fn openapi() -> utoipa::openapi::OpenApi {
     let mut doc = contexts::ContextDoc::openapi();
     doc.merge(delivery::openapi());
+    doc.merge(catalog::openapi());
     doc.merge(rosters::openapi());
     doc
 }
