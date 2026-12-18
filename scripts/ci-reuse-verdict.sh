@@ -82,6 +82,8 @@ while :; do
       sleep "$poll_seconds"
       ;;
     completed)
+      [ "$run_conclusion" = success ] \
+        || fail "the newest full run $run_id for head $head_sha completed with run conclusion ${run_conclusion:-none}, not success"
       jobs_json="$(gh api "repos/$repo/actions/runs/$run_id/jobs?per_page=100")" \
         || fail "could not list the jobs of full run $run_id with gh api"
       job_conclusion="$(jq -r '[.jobs[]? | select(.name == "ci-required")] | first | .conclusion // ""' <<<"$jobs_json")" \

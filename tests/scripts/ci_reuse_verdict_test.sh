@@ -226,5 +226,11 @@ reset_case
 set_jobs success
 expect "a fork-style run with an empty pull_requests is still reused" 0
 
+# The run's own conclusion must be success too, even when its ci-required job somehow is.
+reset_case
+{ self_run; run_obj 100 abc123head pull_request completed failure "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+set_jobs success
+expect "a full run whose own conclusion is failure is not reused even if ci-required is green" 1
+
 echo "ci_reuse_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
