@@ -244,7 +244,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       )}
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <label className="relative min-w-[136px] flex-1 sm:max-w-xs">
+        <label className="relative min-w-[158px] flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3" aria-hidden="true" />
           <input
             type="search"
