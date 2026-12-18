@@ -342,6 +342,8 @@ describe('Home requests only where the files are', () => {
 
     await user.click(screen.getByRole('button', { name: 'Files' }));
     await waitFor(() => expect(workspaceCalls(recorded).length).toBeGreaterThan(0));
-    expect(await screen.findByText('Product Roadmap')).toBeTruthy();
+    // Product Roadmap is also a Copilot citation now that no-content files are AI-excluded, so scope to the rail.
+    const rail = screen.getByRole('complementary');
+    expect(await within(rail).findByText('Product Roadmap')).toBeTruthy();
   });
 });
