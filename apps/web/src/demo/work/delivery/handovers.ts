@@ -390,7 +390,9 @@ export function handleArchiveProject(ctx: RequestContext): Promise<Response> {
     if (replay.kind === 'replay') {
       const current = d.state.projects.get(projectId);
       if (!current) return notFound(ctx);
-      return jsonResponse(projectView(d.state, d.caller, current), 200, ctx.requestId);
+      const saved = replay.receipt.response as ReturnType<typeof projectView>;
+      const { budgetAccess } = projectView(d.state, d.caller, current);
+      return jsonResponse({ ...saved, budgetAccess }, 200, ctx.requestId);
     }
     const project = lookup.value.project;
     const state = project.state;
@@ -443,7 +445,9 @@ export function handleRestoreProject(ctx: RequestContext): Promise<Response> {
     if (replay.kind === 'replay') {
       const current = d.state.projects.get(projectId);
       if (!current) return notFound(ctx);
-      return jsonResponse(projectView(d.state, d.caller, current), 200, ctx.requestId);
+      const saved = replay.receipt.response as ReturnType<typeof projectView>;
+      const { budgetAccess } = projectView(d.state, d.caller, current);
+      return jsonResponse({ ...saved, budgetAccess }, 200, ctx.requestId);
     }
     const project = lookup.value.project;
     if (
@@ -498,7 +502,9 @@ export function handleReopenProject(ctx: RequestContext): Promise<Response> {
     if (replay.kind === 'replay') {
       const current = d.state.projects.get(projectId);
       if (!current) return notFound(ctx);
-      return jsonResponse(projectView(d.state, d.caller, current), 200, ctx.requestId);
+      const saved = replay.receipt.response as ReturnType<typeof projectView>;
+      const { budgetAccess } = projectView(d.state, d.caller, current);
+      return jsonResponse({ ...saved, budgetAccess }, 200, ctx.requestId);
     }
     const project = lookup.value.project;
     if (

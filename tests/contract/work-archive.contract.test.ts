@@ -184,6 +184,12 @@ describeContract('tasks', (target) => {
       'conflict',
     );
 
+    // Retrying the original operation after reopening returns its receipt without re-archiving.
+    expect(await json<WorkProject>(
+      await ownerApi('POST', `/projects/${project.id}/archive`, archiveBody, archiveKey),
+      200,
+    )).toEqual(archived);
+
     const handovers = await json<{ data: Array<{ status: string }>; nextCursor: string | null }>(
       await ownerApi('GET', `/projects/${project.id}/handovers`),
       200,

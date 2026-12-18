@@ -399,8 +399,11 @@ pub async fn archive_project(
 
     let route = format!("/projects/{project_id}/archive");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkProject>(&mut tx).await? {
-        return contexts::project(&mut tx, caller, project_id).await;
+    if let Some(mut saved) = receipt.replay::<WorkProject>(&mut tx).await? {
+        saved.budget_access = contexts::project(&mut tx, caller, project_id)
+            .await?
+            .budget_access;
+        return Ok(saved);
     }
 
     // Only an Accepted project can be archived; active projects must complete handover first.
@@ -469,8 +472,11 @@ pub async fn restore_project(
 
     let route = format!("/projects/{project_id}/restore");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkProject>(&mut tx).await? {
-        return contexts::project(&mut tx, caller, project_id).await;
+    if let Some(mut saved) = receipt.replay::<WorkProject>(&mut tx).await? {
+        saved.budget_access = contexts::project(&mut tx, caller, project_id)
+            .await?
+            .budget_access;
+        return Ok(saved);
     }
 
     if proj.state != "archived" || proj.version != input.expected_version {
@@ -523,8 +529,11 @@ pub async fn reopen_project(
 
     let route = format!("/projects/{project_id}/reopen");
     let receipt = Receipt::new(caller, &route, key, &input)?;
-    if let Some(_saved) = receipt.replay::<WorkProject>(&mut tx).await? {
-        return contexts::project(&mut tx, caller, project_id).await;
+    if let Some(mut saved) = receipt.replay::<WorkProject>(&mut tx).await? {
+        saved.budget_access = contexts::project(&mut tx, caller, project_id)
+            .await?
+            .budget_access;
+        return Ok(saved);
     }
 
     if proj.state != "closed" || proj.version != input.expected_version {
