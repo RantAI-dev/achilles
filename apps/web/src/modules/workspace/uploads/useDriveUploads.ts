@@ -1,4 +1,4 @@
-import { useRef, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import {
   cancelBlob,
   completeBlob,
@@ -324,12 +324,23 @@ export function useDriveUploads() {
   }
   const queue = queueRef.current;
   const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
+  const [quotaDismissed, setQuotaDismissed] = useState(false);
+  const quotaReached =
+    !quotaDismissed &&
+    uploads.some((u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached'));
   return {
     uploads,
-    enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => queue.enqueue(files, spaceId),
+    quotaReached,
+    dismissQuotaBanner: () => setQuotaDismissed(true),
+    enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => {
+      setQuotaDismissed(false);
+      return queue.enqueue(files, spaceId);
+    },
     cancel: (id: string) => queue.cancel(id),
     retry: (id: string) => queue.retry(id),
     dismiss: (id: string) => queue.dismiss(id),
     queue,
   };
 }
+
+export type DriveUploadsHandle = ReturnType<typeof useDriveUploads>;
