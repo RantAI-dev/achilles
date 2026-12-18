@@ -28,7 +28,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use achilles_workspace::storage::{
-    run_storage_reconcile_loop_with_page_size, run_storage_reconcile_once,
+    STORAGE_RECONCILE_UNLOCK_TIMEOUT, run_storage_reconcile_loop_with_page_size,
+    run_storage_reconcile_once,
 };
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::watch;
@@ -248,4 +249,13 @@ async fn the_loop_retries_soon_after_an_org_fails_mid_pass() {
     stop.send(true).unwrap();
     join_within(task).await;
     db.finish().await;
+}
+
+#[test]
+fn the_lock_release_has_a_time_limit() {
+    assert_eq!(
+        STORAGE_RECONCILE_UNLOCK_TIMEOUT,
+        Duration::from_secs(5),
+        "releasing the pass's advisory lock is bounded, so a hung session cannot hold the loop"
+    );
 }
