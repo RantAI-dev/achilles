@@ -105,6 +105,12 @@ describe('uploading through the panel', () => {
     const bar = await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
     expect(bar.getAttribute('aria-valuenow')).toBe('0');
 
+    // Progress then completes: the bar leaves the uploading state and the row settles.
+    await waitFor(() => {
+      expect(screen.queryAllByRole('progressbar').length).toBe(0);
+    });
+    expect(await screen.findByText('Added to Drive')).toBeTruthy();
+
     const table = await screen.findByRole('table');
     await waitFor(() => {
       expect(within(table).getByText('notes.pdf')).toBeTruthy();
@@ -251,7 +257,14 @@ describe('Download', () => {
   it('the row menu downloads through the download route, never a redirect fetch', async () => {
     const assetId = await seedUploadedFile('report.pdf');
     const recorded: RecordedRequest[] = [];
-    mountDrive(driveRuntime(recorded));
+    const externalCalls: string[] = [];
+    const base = driveRuntime(recorded);
+    const demo = demoRuntime!;
+    const external: FetchLike = async (input, init) => {
+      externalCalls.push(String(input));
+      return demo.fetch(input, init);
+    };
+    mountDrive({ ...base, router: { ...base.router, external: () => external } });
     const table = await screen.findByRole('table');
     const row = within(table).getByText('report.pdf').closest('tr')!;
     await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
@@ -262,7 +275,11 @@ describe('Download', () => {
       (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
     );
     expect(download.path).toContain('variant=file');
-    expect(recorded.some((r) => r.path.includes('demo-downloads'))).toBe(false);
+    // The presigned bytes are fetched through `external` (never the recorded transport),
+    // and only after the download route answered.
+    await waitFor(() => {
+      expect(externalCalls.some((u) => u.includes('demo-downloads'))).toBe(true);
+    });
     await waitFor(() => {
       expect(downloads.map((d) => d.download)).toEqual(['report.pdf']);
     });
