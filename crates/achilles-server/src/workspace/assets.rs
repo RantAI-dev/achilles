@@ -34,6 +34,8 @@ use crate::org::{OrgCaller, OrgState};
         move_asset,
         star_asset,
         unstar_asset,
+        trash_asset,
+        restore_asset,
     ),
     components(schemas(
         CreateAssetRequest,
@@ -70,6 +72,14 @@ pub(super) fn router() -> Router<OrgState> {
         .route(
             "/v1/workspace/assets/{assetId}/star",
             axum::routing::put(star_asset).delete(unstar_asset),
+        )
+        .route(
+            "/v1/workspace/assets/{assetId}/trash",
+            axum::routing::post(trash_asset),
+        )
+        .route(
+            "/v1/workspace/assets/{assetId}/restore",
+            axum::routing::post(restore_asset),
         )
 }
 
@@ -142,10 +152,11 @@ fn parse_list_query(uri: &Uri) -> Result<(AssetListQuery, Option<String>), Works
         Some("shared_with_me") => View::SharedWithMe,
         Some("starred") => View::Starred,
         Some("space") => View::Space,
+        Some("trash") => View::Trash,
         _ => {
             return Err(field_error(
                 "/view",
-                "View must be my_drive, shared_with_me, starred or space.",
+                "View must be my_drive, shared_with_me, starred, space or trash.",
             ));
         }
     };
@@ -214,7 +225,7 @@ fn parse_list_query(uri: &Uri) -> Result<(AssetListQuery, Option<String>), Works
     get,
     path = "/v1/workspace/assets",
     params(
-        ("view" = String, Query, description = "my_drive, shared_with_me, starred or space"),
+        ("view" = String, Query, description = "my_drive, shared_with_me, starred, space or trash (newest trashedAt first)"),
         ("spaceId" = Option<String>, Query, description = "Space filter; required for the space view"),
         ("q" = Option<String>, Query, description = "Case-insensitive title contains search"),
         ("kind" = Option<String>, Query, description = "Comma-separated asset kinds"),
@@ -549,6 +560,74 @@ pub(crate) async fn unstar_asset(
         .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Moves one live asset to Trash, setting `trashedAt` and `purgeAt` thirty days out.
+#[utoipa::path(
+    post,
+    path = "/v1/workspace/assets/{assetId}/trash",
+    params(("assetId" = String, Path, description = "Asset id")),
+    responses(
+        (status = 200, description = "Asset moved to Trash", body = AssetResponse),
+        (status = 400, description = "Invalid asset id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "The caller may not trash this asset", body = ErrorEnvelope),
+        (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
+        (status = 409, description = "Asset is already trashed", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn trash_asset(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_asset_id): Path<String>,
+) -> Response {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .trash_asset(&caller, asset_id)
+        .await
+    {
+        Ok(asset) => (StatusCode::OK, Json(AssetResponse::from(asset))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Restores one trashed asset, clearing `trashedAt` and `purgeAt`.
+#[utoipa::path(
+    post,
+    path = "/v1/workspace/assets/{assetId}/restore",
+    params(("assetId" = String, Path, description = "Asset id")),
+    responses(
+        (status = 200, description = "Asset restored", body = AssetResponse),
+        (status = 400, description = "Invalid asset id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "The caller may not restore this asset", body = ErrorEnvelope),
+        (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
+        (status = 409, description = "Asset is not in Trash", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn restore_asset(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_asset_id): Path<String>,
+) -> Response {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .restore_asset(&caller, asset_id)
+        .await
+    {
+        Ok(asset) => (StatusCode::OK, Json(AssetResponse::from(asset))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
