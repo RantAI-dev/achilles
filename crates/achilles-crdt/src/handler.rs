@@ -94,9 +94,9 @@ pub struct Changes {
     /// B lists B and its ancestors, not the new paragraph or its text. A handler needs
     /// both to see new content: re-validate the subtrees of the listed branches, which
     /// alone shows that paragraph inside B, and use `Resolution::added_roots()`
-    /// (obtained from `resolve_update` before the apply), which alone shows a new root
-    /// branch, since `added_roots()` lists root-level types only and a new root branch
-    /// is never in `changed`.
+    /// (obtained from `resolve_update` before the apply), which alone shows a new
+    /// top-level branch under a root, since `added_roots()` lists types added at a
+    /// root only and such a branch is never in `changed`.
     pub changed: Vec<BranchID>,
     /// The ranges the apply deleted. This can also hold deletes the update never carried:
     /// `new_document()` leaves yrs's format cleanup on, so a remote apply makes the server
