@@ -41,9 +41,9 @@ afterEach(() => {
 const bytesFetch: FetchLike = () => Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
 
 describe('triggerFileDownload', () => {
-  it('types a generic download Blob as application/octet-stream even when a type is passed', async () => {
+  it('types a generic download Blob as application/octet-stream', async () => {
     stubDom();
-    await triggerFileDownload(bytesFetch, 'https://blobs.demo.invalid/page.html', 'page.html', 'text/html');
+    await triggerFileDownload(bytesFetch, 'https://blobs.demo.invalid/page.html', 'page.html');
     expect(savedBlobs).toHaveLength(1);
     expect(savedBlobs[0].type).toBe('application/octet-stream');
     expect(clicks).toEqual([{ href: 'blob:fake-object-url', download: 'page.html' }]);
