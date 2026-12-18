@@ -2,8 +2,10 @@ import { describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
 import {
   invalidateAssetReads,
+  invalidateEmptyTrashReads,
   invalidateSettingsReads,
   invalidateSpaceReads,
+  invalidateTrashReads,
   workspaceKeys,
 } from '../workspaceKeys';
 
@@ -14,6 +16,9 @@ function seededClient(): QueryClient {
   client.setQueryData(workspaceKeys.assetList(1, { view: 'my_drive' }), { pages: [], pageParams: [] });
   client.setQueryData(workspaceKeys.asset(1, 'a-1'), {});
   client.setQueryData(workspaceKeys.settings(1), {});
+  client.setQueryData(workspaceKeys.storage(1), {});
+  client.setQueryData(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null), 'https://example/a-1');
+  client.setQueryData(workspaceKeys.fileUrl(1, 'a-2', 'v-2', null), 'https://example/a-2');
   return client;
 }
 
@@ -49,6 +54,38 @@ describe('workspace invalidation', () => {
 
     expect(invalidated(client, workspaceKeys.settings(1))).toBe(true);
     expect(invalidated(client, workspaceKeys.spaces(1))).toBe(false);
+  });
+
+  it('a trash write refreshes the asset reads and the storage figures, and keeps cached file URLs', async () => {
+    const client = seededClient();
+
+    await invalidateTrashReads(client, 1);
+
+    expect(invalidated(client, workspaceKeys.assetList(1, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(client, workspaceKeys.asset(1, 'a-1'))).toBe(true);
+    expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
+    expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeDefined();
+  });
+
+  it('a purge drops the purged file’s cached inline URLs and refreshes storage', async () => {
+    const client = seededClient();
+
+    await invalidateTrashReads(client, 1, 'a-1');
+
+    expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeUndefined();
+    expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-2', 'v-2', null))).toBeDefined();
+    expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
+    expect(invalidated(client, workspaceKeys.asset(1, 'a-1'))).toBe(true);
+  });
+
+  it('emptying Trash drops every cached inline URL and refreshes storage', async () => {
+    const client = seededClient();
+
+    await invalidateEmptyTrashReads(client, 1);
+
+    expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-1', 'v-1', null))).toBeUndefined();
+    expect(client.getQueryState(workspaceKeys.fileUrl(1, 'a-2', 'v-2', null))).toBeUndefined();
+    expect(invalidated(client, workspaceKeys.storage(1))).toBe(true);
   });
 
   it('keeps one persona epoch apart from the next', async () => {
