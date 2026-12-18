@@ -110,10 +110,26 @@ describe('readCachedWorkspaceRows', () => {
 describe('mapAsset least-revealing defaults', () => {
   it('defaults fields with no server counterpart to the least revealing value', () => {
     const mapped = mapAsset(assetRow({}));
-    expect(mapped.aiExcluded).toBe(true);
     expect(mapped.linkAccess).toBe('private');
     expect(mapped.templateKind).toBeUndefined();
     expect(mapped.guests).toEqual([]);
+  });
+
+  it('refuses a per-file AI-excluded file even with folder rules off', () => {
+    const hr = mapAsset(
+      assetRow({
+        id: '8c8ec940-719b-5212-a287-45babe110307',
+        title: 'HR Compensation Guidelines',
+        space: { id: 'space-1', name: 'Leadership' },
+      })
+    );
+    expect(serverRetrievalCheck(hr, [space({ name: 'Leadership' })], [])).toEqual({
+      allowed: false,
+      reason: 'confidential_excluded',
+    });
+    // A listed file with no content entry is not per-file excluded.
+    const plain = mapAsset(assetRow({}));
+    expect(serverRetrievalCheck(plain, [space({})], [])).toEqual({ allowed: true });
   });
 });
 
