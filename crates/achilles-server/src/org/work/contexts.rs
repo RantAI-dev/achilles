@@ -7,8 +7,8 @@ use achilles_tasks::{
 };
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode, Uri},
     routing::{get, put},
 };
 
@@ -30,18 +30,22 @@ pub(super) fn router() -> Router<OrgState> {
 async fn list_projects(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
-    Query(query): Query<PageQuery>,
+    uri: Uri,
 ) -> Result<Json<Page<WorkProject>>> {
-    Ok(Json(contexts::projects(&s.pool, &c, query).await?))
+    Ok(Json(
+        contexts::projects(&s.pool, &c, super::pagination(&uri)?).await?,
+    ))
 }
 
 #[utoipa::path(get,path="/v1/products",params(PageQuery),responses((status=200,body=Page<WorkProduct>)))]
 async fn list_products(
     State(s): State<OrgState>,
     OrgCaller(c): OrgCaller,
-    Query(query): Query<PageQuery>,
+    uri: Uri,
 ) -> Result<Json<Page<WorkProduct>>> {
-    Ok(Json(contexts::products(&s.pool, &c, query).await?))
+    Ok(Json(
+        contexts::products(&s.pool, &c, super::pagination(&uri)?).await?,
+    ))
 }
 
 #[utoipa::path(get,path="/v1/projects/{projectId}",params(("projectId"=String,Path)),responses((status=200,body=WorkProject)))]

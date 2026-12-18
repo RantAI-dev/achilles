@@ -29,7 +29,7 @@ impl Receipt {
         })
     }
 
-    pub async fn replay<T: DeserializeOwned + Send + Unpin>(
+    pub async fn replay<T: DeserializeOwned + Send + Unpin + 'static>(
         &self,
         conn: &mut PgConnection,
     ) -> Result<Option<T>> {

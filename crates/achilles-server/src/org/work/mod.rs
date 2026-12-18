@@ -20,3 +20,11 @@ pub(super) fn request_key(headers: &HeaderMap) -> Result<&str> {
         .filter(|v| !v.trim().is_empty() && v.len() <= 128)
         .ok_or_else(|| invalid("Idempotency-Key"))
 }
+
+fn pagination(uri: &axum::http::Uri) -> Result<achilles_tasks::PageQuery> {
+    let (limit, cursor) = super::teams::page_query(uri.query());
+    let limit = limit
+        .map(|v| v.parse().map_err(|_| invalid("limit")))
+        .transpose()?;
+    Ok(achilles_tasks::PageQuery { limit, cursor })
+}
