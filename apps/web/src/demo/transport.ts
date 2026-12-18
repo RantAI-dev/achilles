@@ -1,3 +1,8 @@
+import { CONTEXT_ROUTES } from './work/contexts';
+import { CATALOG_ROUTES } from './work/catalog';
+import { ITEM_ROUTES } from './work/items';
+import { DELIVERY_ROUTES } from './work/delivery';
+import { RESOURCE_ROUTES } from './work/resources';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
 import orgFixture from './fixtures/org.json';
@@ -145,16 +150,13 @@ import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { createContractSocketClass } from './socket';
 import { type ContractFixturesApi, DemoStore } from './store';
-
 export type { DemoFetch, DemoFetchOptions };
-
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
 type FixtureUser = (typeof usersFixture)[number];
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 /** `[handler, 'json']` marks a method whose route carries axum's `Json` extractor. */
 type MethodSpec = RouteHandler | [RouteHandler, 'json'];
-
 interface ResolvedMethod {
   handler: RouteHandler;
   /** The method's route has a `Json` extractor, so the body checks run before the handler. */
@@ -177,6 +179,7 @@ const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([patte
 const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
+  ...[...CONTEXT_ROUTES, ...CATALOG_ROUTES, ...ITEM_ROUTES, ...DELIVERY_ROUTES, ...RESOURCE_ROUTES].map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
   route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
   route('/v1/auth/logout', false, { POST: handleLogout }),
@@ -577,7 +580,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
     // Meeting recordings, listed exactly when meetings is (the contract server runs Egress enabled).
     'meetings.recording',
     'notifications',
-    // W4-2w: Spaces, settings and assets, listed as the server lists it.
+    'approvals', 'tasks',
     'workspace',
   ],
   browserSession: false,
@@ -593,3 +596,5 @@ export const contractFixtures: ContractFixturesApi = contractStore.contractFixtu
 
 export const contractRecordings = createRecordingContractHook(contractStore);
 export const contractWorkspace = createWorkspaceContractHook(contractStore);
+
+export const contractWork = (orgId: string) => contractStore.work.get(orgId);
