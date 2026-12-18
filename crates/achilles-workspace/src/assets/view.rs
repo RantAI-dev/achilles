@@ -258,6 +258,8 @@ pub(crate) const fn guest_copy_refused(
 /// with `check` (acceptance A14): `can_rename` is `editor` on the asset and
 /// `can_duplicate` is `viewer`, except that a guest who does not own the source and is
 /// not an editor of its Space never duplicates into My Drive (`guest_copy_refused`).
+/// A trashed asset refuses every mutation with `409 asset_trashed`, so all four flags
+/// read false there; reading it and restoring it stay available.
 /// A My Drive owner holds an explicit `editor` tuple; in a Space, editing comes through
 /// `parent` from the Space's editors, or from a direct editor grant.
 pub fn asset_view(
@@ -295,29 +297,37 @@ pub fn asset_view(
         granted_role.unwrap_or(AssetAccessRole::Viewer)
     };
 
-    let can_rename =
-        (owner && space_id.is_none()) || in_editor_space || grant_role == Some(AssetRole::Editor);
-    let can_move = if ctx.caller_is_guest {
-        owner
-    } else if space_id.is_some() {
-        in_editor_space
-    } else {
-        owner
-    };
+    // One branch for Trash: every mutation locks the live asset first and refuses a
+    // trashed one, so no action flag may offer what would only answer 409 asset_trashed.
+    let trashed = row.trashed_at.is_some();
+    let can_rename = !trashed
+        && ((owner && space_id.is_none())
+            || in_editor_space
+            || grant_role == Some(AssetRole::Editor));
+    let can_move = !trashed
+        && (if ctx.caller_is_guest {
+            owner
+        } else if space_id.is_some() {
+            in_editor_space
+        } else {
+            owner
+        });
     // A guest never shares, not even their own asset: the directory shows a guest only
     // themselves, so a guest's email lookup would reveal who is a member.
-    let can_share = if ctx.caller_is_guest {
-        false
-    } else if owner {
-        true
-    } else if space_id.is_none() {
-        false
-    } else if in_private_space {
-        in_manager_space
-    } else {
-        in_manager_space || in_editor_space
-    };
-    let can_duplicate = !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
+    let can_share = !trashed
+        && (if ctx.caller_is_guest {
+            false
+        } else if owner {
+            true
+        } else if space_id.is_none() {
+            false
+        } else if in_private_space {
+            in_manager_space
+        } else {
+            in_manager_space || in_editor_space
+        });
+    let can_duplicate = !trashed
+        && !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
         && (owner || in_viewer_space || grant_role.is_some());
 
     let space = match (space_id, &row.space_name) {

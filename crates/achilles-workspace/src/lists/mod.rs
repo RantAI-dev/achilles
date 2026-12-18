@@ -25,8 +25,8 @@ pub struct AssetPage {
 }
 
 impl WorkspaceService {
-    /// Lists the caller's assets in one view, trashed assets excluded, keyset paged by
-    /// the query's sort.
+    /// Lists the caller's assets in one view, keyset paged by the query's sort: every
+    /// view but Trash lists only live assets, and Trash lists only trashed ones.
     pub async fn list_assets(
         &self,
         caller: &WorkspaceCaller,
