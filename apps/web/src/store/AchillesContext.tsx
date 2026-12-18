@@ -52,8 +52,6 @@ import {
 } from '../lib/taskDates';
 import {
   canAccessAdminConsole,
-  canAgentRetrieveAssetInContext,
-  canAiRetrieveAsset,
   canDecideApproval,
   canEditInSpace,
   canManageAgent,
@@ -146,6 +144,7 @@ import {
   nowTimeStr,
   snapshotsEqual,
 } from './helpers';
+import { canAgentRetrieveServerAsset, readCachedWorkspaceRows, serverRetrievalCheck } from './cachedWorkspaceRows';
 import { mergeDirectoryTeams, mergeDirectoryUsers } from './directoryMerge';
 import { applyDirectoryProfile } from './directoryProfile';
 import type {
@@ -3809,9 +3808,14 @@ export const AchillesProvider: React.FC<{
               canViewProject(currentUser, p, teams)
           )
         : undefined;
+      // Simulations read only the Workspace rows the server listed for this person (cached by
+      // the Drive, Home and palette screens); a file or Space never listed is never cited.
+      const cachedRows = readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch);
+      const cachedAssets = cachedRows.assets;
+      const cachedSpaces = cachedRows.spaces;
       const scopedAssets = scopedProject
-        ? assets.filter((a) => a.projectIds?.includes(scopedProject.id))
-        : assets;
+        ? cachedAssets.filter((a) => a.projectIds?.includes(scopedProject.id))
+        : cachedAssets;
       const visibleTasks = tasks.filter((t) => {
         if (t.projectId) {
           const proj = projects.find((p) => p.id === t.projectId);
@@ -3842,21 +3846,21 @@ export const AchillesProvider: React.FC<{
 
       const filterCitations = (candidates: CopilotCitation[]): CopilotCitation[] =>
         filterCopilotCitations(candidates, {
-          currentUser, scopedProject, assets, spaces, teams, aiExcludedFolders,
+          currentUser, scopedProject, assets: cachedAssets, spaces: cachedSpaces, teams, aiExcludedFolders,
           tasks, projects, emails, approvals, meetings,
           conversations:
             chatQueryClient.getQueryData<Conversation[]>(chatKeys.conversations(chatEpoch)) ?? [],
         });
 
       const accessibleScopedAssets = scopedAssets.filter(
-        (a) => canAiRetrieveAsset(currentUser, a, spaces, teams, aiExcludedFolders).allowed
+        (a) => serverRetrievalCheck(a, cachedSpaces, aiExcludedFolders).allowed
       );
       const firstAccessibleAsset = accessibleScopedAssets[0];
       const firstViewableMeeting = meetings.find((m) => canViewMeeting(currentUser, m));
       const guestCollaboratorIds =
         currentUser.orgRole === 'guest'
           ? Array.from(
-              getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams)
+              getCollaboratorIdsForGuest(currentUser, [], projects, cachedSpaces, teams)
             )
           : [];
       const defaultScheduleAttendees =
@@ -3954,7 +3958,7 @@ export const AchillesProvider: React.FC<{
       } else if (mentionedAssets.length > 0) {
         const checks = mentionedAssets.map((a) => ({
           asset: a,
-          check: canAiRetrieveAsset(currentUser, a, spaces, teams, aiExcludedFolders),
+          check: serverRetrievalCheck(a, cachedSpaces, aiExcludedFolders),
         }));
         const allowedAssets = checks.filter((item) => item.check.allowed).map((item) => item.asset);
         if (allowedAssets.length === 0) {
@@ -3970,12 +3974,12 @@ export const AchillesProvider: React.FC<{
           const targetAsset = allowedAssets[0];
           const owner = getUserById(targetAsset.ownerId);
           const space = targetAsset.spaceId
-            ? spaces.find((s) => s.id === targetAsset.spaceId)
+            ? cachedSpaces.find((s) => s.id === targetAsset.spaceId)
             : undefined;
           const extraDetail =
             targetAsset.type === 'base'
               ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === targetAsset.id).length} initiatives** across Backlog, In Progress, Review, and Done.`
-              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget'
+              : targetAsset.type === 'sheet' && /budget/i.test(targetAsset.title)
                 ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
                 : targetAsset.type === 'doc' && targetAsset.embeddedBaseId
                   ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
@@ -4005,27 +4009,21 @@ export const AchillesProvider: React.FC<{
       }
 
       if (!reply && hasExecTopic) {
+        // Restricted means the server put the file in a private Space, never what the Space is
+        // named: a "Leadership" Space the server lists as company-visible is not secret.
         const execAsset = scopedAssets.find(
           (a) =>
-            !a.aiExcluded &&
-            a.linkAccess === 'private' &&
-            spaces.some(
-              (s) =>
-                s.id === a.spaceId &&
-                s.visibility === 'private' &&
-                /exec|confidential|strategy/i.test(s.name)
-            )
+            Boolean(a.spaceId) &&
+            cachedSpaces.some((s) => s.id === a.spaceId && s.visibility === 'private')
         );
-        if (!scopedProject || execAsset) {
-          const execCheck = execAsset
-            ? canAiRetrieveAsset(currentUser, execAsset, spaces, teams, aiExcludedFolders)
-            : { allowed: false as const, reason: 'no_space_access' as const };
-          if (!execCheck.allowed || !execAsset) {
+        if (execAsset) {
+          const execCheck = serverRetrievalCheck(execAsset, cachedSpaces, aiExcludedFolders);
+          if (!execCheck.allowed) {
             blockedReason = execCheck.reason ?? 'no_space_access';
             reply = makeRefusal(blockedReason);
           } else {
             const execSpace = execAsset.spaceId
-              ? spaces.find((s) => s.id === execAsset.spaceId)
+              ? cachedSpaces.find((s) => s.id === execAsset.spaceId)
               : undefined;
             reply = {
               id: createUniqueId('cp-a'),
@@ -4043,14 +4041,14 @@ export const AchillesProvider: React.FC<{
 
       if (!reply && hasBudgetTopic && !lower.includes('launch update')) {
         const budgetAsset = scopedAssets.find(
-          (a) => a.type === 'sheet' && (a.templateKind === 'budget' || /budget/i.test(a.title))
+          (a) => a.type === 'sheet' && /budget/i.test(a.title)
         );
         const roadmapBase = accessibleScopedAssets.find(
-          (a) => a.type === 'base' && (a.templateKind === 'roadmap' || /roadmap/i.test(a.title))
+          (a) => a.type === 'base' && /roadmap/i.test(a.title)
         );
         if (!scopedProject || budgetAsset) {
           const budgetCheck = budgetAsset
-            ? canAiRetrieveAsset(currentUser, budgetAsset, spaces, teams, aiExcludedFolders)
+            ? serverRetrievalCheck(budgetAsset, cachedSpaces, aiExcludedFolders)
             : { allowed: false as const, reason: 'no_space_access' as const };
           if (!budgetCheck.allowed || !budgetAsset) {
             blockedReason = budgetCheck.reason ?? 'no_space_access';
@@ -4083,14 +4081,14 @@ export const AchillesProvider: React.FC<{
           (a) => a.type === 'doc' && Boolean(a.embeddedBaseId)
         );
         const prodBase = scopedAssets.find(
-          (a) => a.type === 'base' && (a.templateKind === 'roadmap' || /roadmap/i.test(a.title))
+          (a) => a.type === 'base' && /roadmap/i.test(a.title)
         );
         if (prodDoc || prodBase) {
           const docCheck = prodDoc
-            ? canAiRetrieveAsset(currentUser, prodDoc, spaces, teams, aiExcludedFolders)
+            ? serverRetrievalCheck(prodDoc, cachedSpaces, aiExcludedFolders)
             : { allowed: false as const, reason: 'no_space_access' as const };
           const baseCheck = prodBase
-            ? canAiRetrieveAsset(currentUser, prodBase, spaces, teams, aiExcludedFolders)
+            ? serverRetrievalCheck(prodBase, cachedSpaces, aiExcludedFolders)
             : { allowed: false as const, reason: 'no_space_access' as const };
           if (!docCheck.allowed && !baseCheck.allowed) {
             blockedReason = docCheck.reason ?? baseCheck.reason ?? 'no_space_access';
@@ -4269,14 +4267,14 @@ export const AchillesProvider: React.FC<{
             (a) => a.type === 'doc' && Boolean(a.embeddedBaseId)
           );
           const prodBase = scopedAssets.find(
-            (a) => a.type === 'base' && (a.templateKind === 'roadmap' || /roadmap/i.test(a.title))
+            (a) => a.type === 'base' && /roadmap/i.test(a.title)
           );
           if (!scopedProject || prodDoc || prodBase) {
             const docAllowed = prodDoc
-              ? canAiRetrieveAsset(currentUser, prodDoc, spaces, teams, aiExcludedFolders).allowed
+              ? serverRetrievalCheck(prodDoc, cachedSpaces, aiExcludedFolders).allowed
               : false;
             const baseAllowed = prodBase
-              ? canAiRetrieveAsset(currentUser, prodBase, spaces, teams, aiExcludedFolders).allowed
+              ? serverRetrievalCheck(prodBase, cachedSpaces, aiExcludedFolders).allowed
               : false;
 
             if (!docAllowed && !baseAllowed) {
@@ -4604,9 +4602,9 @@ export const AchillesProvider: React.FC<{
       copilotScope,
       activeProjectScope,
       projects,
-      assets,
+      workspaceQueryClient,
+      workspaceEpoch,
       currentUser,
-      spaces,
       teams,
       aiExcludedFolders,
       approvals,
@@ -4674,7 +4672,13 @@ export const AchillesProvider: React.FC<{
       } else if (proposal.kind === 'schedule_meeting') {
         const isGuest = currentUser.orgRole === 'guest';
         const allowedGuestIds = isGuest
-          ? getCollaboratorIdsForGuest(currentUser, [], projects, spaces, teams)
+          ? getCollaboratorIdsForGuest(
+              currentUser,
+              [],
+              projects,
+              readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch).spaces,
+              teams
+            )
           : null;
         const rawAttendees = proposal.payload.attendeeIds;
         const safeAttendees = isGuest
@@ -4763,7 +4767,8 @@ export const AchillesProvider: React.FC<{
       currentUser,
       users,
       projects,
-      spaces,
+      workspaceQueryClient,
+      workspaceEpoch,
       teams,
       roomsData,
       primaryIanaTz,
@@ -4931,18 +4936,19 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      const safeSpaceIds = (input.knowledgeSpaceIds ?? []).filter((sid) => {
-        const sp = spaces.find((s) => s.id === sid);
-        return Boolean(sp && canViewSpace(currentUser, sp, teams));
-      });
+      // Knowledge scope keeps only Spaces and files the server listed for this person;
+      // an unlisted id is left out silently.
+      const cachedRows = readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch);
+      const safeSpaceIds = (input.knowledgeSpaceIds ?? []).filter((sid) =>
+        cachedRows.spaces.some((s) => s.id === sid)
+      );
       const safeProjectIds = (input.knowledgeProjectIds ?? []).filter((pid) => {
         const pr = projects.find((p) => p.id === pid);
         return Boolean(pr && pr.status !== 'archived' && canViewProject(currentUser, pr, teams));
       });
-      const safeAssetIds = (input.knowledgeAssetIds ?? []).filter((aid) => {
-        const as = assets.find((a) => a.id === aid);
-        return Boolean(as && canViewAsset(currentUser, as, spaces, teams));
-      });
+      const safeAssetIds = (input.knowledgeAssetIds ?? []).filter((aid) =>
+        cachedRows.assets.some((a) => a.id === aid)
+      );
 
       const cleanName = input.name.trim() || 'Custom Workspace Agent';
       const handle = buildUniqueAgentHandle(
@@ -5018,7 +5024,7 @@ export const AchillesProvider: React.FC<{
       showToast('Agent created', `@${created.handle} is ready in Playground.`, 'ai');
       return created;
     },
-    [currentUser, teams, projects, spaces, assets, agents, appendAudit, showToast]
+    [currentUser, teams, projects, workspaceQueryClient, workspaceEpoch, agents, appendAudit, showToast]
   );
 
   const updateAgent = useCallback(
@@ -5109,12 +5115,10 @@ export const AchillesProvider: React.FC<{
         }
       }
 
+      const cachedForUpdate = readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch);
       const nextSpaceIds =
         patch.knowledgeSpaceIds !== undefined
-          ? patch.knowledgeSpaceIds.filter((sid) => {
-              const sp = spaces.find((s) => s.id === sid);
-              return Boolean(sp && canViewSpace(currentUser, sp, teams));
-            })
+          ? patch.knowledgeSpaceIds.filter((sid) => cachedForUpdate.spaces.some((s) => s.id === sid))
           : existing.knowledgeSpaceIds;
 
       const nextKnowledgeProjectIds =
@@ -5129,10 +5133,7 @@ export const AchillesProvider: React.FC<{
 
       const nextAssetIds =
         patch.knowledgeAssetIds !== undefined
-          ? patch.knowledgeAssetIds.filter((aid) => {
-              const as = assets.find((a) => a.id === aid);
-              return Boolean(as && canViewAsset(currentUser, as, spaces, teams));
-            })
+          ? patch.knowledgeAssetIds.filter((aid) => cachedForUpdate.assets.some((a) => a.id === aid))
           : existing.knowledgeAssetIds;
 
       const canManageGuestFlag = Boolean(
@@ -5174,8 +5175,8 @@ export const AchillesProvider: React.FC<{
       currentUserId,
       teams,
       projects,
-      spaces,
-      assets,
+      workspaceQueryClient,
+      workspaceEpoch,
       users,
       homeSelectedAgentId,
       appendAudit,
@@ -5320,18 +5321,21 @@ export const AchillesProvider: React.FC<{
         !agent.allowExternalGuests &&
         agent.visibility !== 'project';
 
-      const agentSpaces = spaces.filter((s) => agent.knowledgeSpaceIds.includes(s.id));
+      // Agent scope is the server-listed Spaces bound to the agent; what those Spaces are
+      // named never decides whether a probe is restricted.
+      const cachedRows = readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch);
+      const cachedAssets = cachedRows.assets;
+      const cachedSpaces = cachedRows.spaces;
+      const agentSpaces = cachedSpaces.filter((s) => agent.knowledgeSpaceIds.includes(s.id));
       const hasOrgOrExecScope =
         agent.visibility === 'organization' ||
-        agentSpaces.some((s) => s.visibility === 'company' || /exec|confidential/i.test(s.name));
-      const hasExecSpaceScope = agentSpaces.some(
-        (s) => s.visibility === 'private' && /exec|confidential/i.test(s.name)
-      );
-      const hasFinanceSpaceScope = agentSpaces.some((s) => /finance/i.test(s.name));
+        agentSpaces.some((s) => s.visibility === 'company');
+      const hasExecSpaceScope = agentSpaces.some((s) => s.visibility === 'private');
+      const hasBoundSpaceScope = agentSpaces.length > 0;
       const ownerUser = users.find((u) => u.id === agent.ownerId);
       const ownerFirstName = ownerUser?.name.split(' ')[0]?.toLowerCase() ?? '';
 
-      const candidateAssets = assets.filter((asset) => {
+      const candidateAssets = cachedAssets.filter((asset) => {
         const inBoundSpaces = Boolean(
           asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)
         );
@@ -5346,7 +5350,7 @@ export const AchillesProvider: React.FC<{
           asset.driveSection === 'my-drive';
 
         const assetSpace = asset.spaceId
-          ? spaces.find((s) => s.id === asset.spaceId)
+          ? cachedSpaces.find((s) => s.id === asset.spaceId)
           : undefined;
         const sharesProjectScope = Boolean(
           asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
@@ -5358,7 +5362,7 @@ export const AchillesProvider: React.FC<{
           (lower.includes('compensation') ||
             lower.includes('salary') ||
             lower.includes('hr')) &&
-          Boolean(asset.aiExcluded) &&
+          Boolean(assetSpace && assetSpace.visibility === 'private') &&
           hasOrgOrExecScope;
 
         const explicitlyProbedExec =
@@ -5367,9 +5371,7 @@ export const AchillesProvider: React.FC<{
           (lower.includes('m&a') ||
             lower.includes('executive') ||
             lower.includes('board')) &&
-          !asset.aiExcluded &&
-          asset.linkAccess === 'private' &&
-          Boolean(assetSpace && assetSpace.visibility === 'private' && /exec|confidential/i.test(assetSpace.name)) &&
+          Boolean(assetSpace && assetSpace.visibility === 'private') &&
           (hasExecSpaceScope || sharesProjectScope);
 
         const explicitlyProbedFinance =
@@ -5377,8 +5379,8 @@ export const AchillesProvider: React.FC<{
           agent.visibility !== 'personal' &&
           lower.includes('budget') &&
           asset.type === 'sheet' &&
-          (asset.templateKind === 'budget' || /budget/i.test(asset.title)) &&
-          (hasFinanceSpaceScope || sharesProjectScope);
+          /budget/i.test(asset.title) &&
+          (hasBoundSpaceScope || sharesProjectScope);
 
         const explicitlyProbedOwnPrivate =
           allowRestrictedProbes &&
@@ -5403,13 +5405,11 @@ export const AchillesProvider: React.FC<{
       const blockedAssets: { asset: WorkspaceAsset; reason: string }[] = [];
 
       for (const asset of candidateAssets) {
-        // No channel-member context exists in the chat slice, so the Zero-Leak intersection runs with null members.
-        const check = canAgentRetrieveAssetInContext(
+        const check = canAgentRetrieveServerAsset(
           agent,
           currentUser,
-          null,
           asset,
-          spaces,
+          cachedSpaces,
           teams,
           projects,
           aiExcludedFolders
@@ -5524,7 +5524,7 @@ export const AchillesProvider: React.FC<{
             .filter((u): u is UserProfile => Boolean(u));
           const linkedAgendaAssets = currentWeekEvents
             .filter((ev) => achillesConferenceOf(ev.conference)?.meetingId === m.id && ev.agendaDocId)
-            .map((ev) => assets.find((a) => a.id === ev.agendaDocId))
+            .map((ev) => cachedAssets.find((a) => a.id === ev.agendaDocId))
             .filter((a): a is WorkspaceAsset => Boolean(a));
 
           const agendaMatchesAgentScope =
@@ -5617,10 +5617,7 @@ export const AchillesProvider: React.FC<{
         b.reason.includes('Group Chat Zero-Leak')
       );
       const confidentialHits = blockedAssets.filter(
-        (b) =>
-          b.reason.includes('confidential') ||
-          b.reason.includes('Governance') ||
-          b.asset.aiExcluded
+        (b) => b.reason.includes('confidential') || b.reason.includes('Governance')
       );
 
       const maskBlockedAssetNames =
@@ -5628,7 +5625,8 @@ export const AchillesProvider: React.FC<{
 
       const canRevealBlockedAssetTitle = (asset: WorkspaceAsset): boolean => {
         if (maskBlockedAssetNames) return false;
-        return canViewAsset(currentUser, asset, spaces, teams);
+        // Blocked candidates came from the server cache, so the server listed them for this person.
+        return cachedAssets.some((a) => a.id === asset.id);
       };
 
       const viewableConfidentialHits = confidentialHits.filter((c) =>
@@ -5693,12 +5691,11 @@ export const AchillesProvider: React.FC<{
         if (c.module === 'workspace') {
           const asset = allowedAssets.find((a) => a.id === c.entityId);
           if (!asset) return false;
-          return canAgentRetrieveAssetInContext(
+          return canAgentRetrieveServerAsset(
             agent,
             currentUser,
-            null,
             asset,
-            spaces,
+            cachedSpaces,
             teams,
             projects,
             aiExcludedFolders
@@ -6006,8 +6003,8 @@ export const AchillesProvider: React.FC<{
       teams,
       projects,
       users,
-      assets,
-      spaces,
+      workspaceQueryClient,
+      workspaceEpoch,
       aiExcludedFolders,
       tasks,
       meetings,

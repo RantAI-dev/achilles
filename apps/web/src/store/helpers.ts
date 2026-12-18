@@ -1,11 +1,11 @@
 import {
-  canAiRetrieveAsset,
   canTriageProject,
   canViewApproval,
   canViewEmail,
   canViewMeeting,
   canViewProject,
 } from '../lib/permissions';
+import { serverRetrievalCheck } from './cachedWorkspaceRows';
 import type { Conversation } from '../api/clients/chat';
 import type {
   AiExcludedFolder,
@@ -194,7 +194,7 @@ export function filterCopilotCitations(
       const asset = assets.find((a) => a.id === c.entityId);
       if (!asset) return false;
       if (scopedProject && !asset.projectIds?.includes(scopedProject.id)) return false;
-      return canAiRetrieveAsset(currentUser, asset, spaces, teams, aiExcludedFolders).allowed;
+      return serverRetrievalCheck(asset, spaces, aiExcludedFolders).allowed;
     }
     if (c.module === 'tasks') {
       if (!c.entityId) return true;
