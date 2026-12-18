@@ -187,7 +187,7 @@ mock.module('../pdfJs', () => ({
 const PDF_BYTES = new TextEncoder().encode('%PDF-1.7 fake bytes');
 const unusedTransport: Transport = { request: () => Promise.reject(new Error('unused')) };
 
-function pdfAsset(sizeBytes: number | null = PDF_BYTES.length, id = 'asset-1'): AssetResponse {
+function pdfAsset(sizeBytes: number | null = PDF_BYTES.length, id = 'asset-1', versionId = 'version-1'): AssetResponse {
   return {
     id,
     kind: 'file',
@@ -198,7 +198,7 @@ function pdfAsset(sizeBytes: number | null = PDF_BYTES.length, id = 'asset-1'): 
     owner: { id: 'user-1', displayName: 'Alex' },
     access: { role: 'owner', canShare: true, canMove: true, canRename: true, canDuplicate: true },
     currentVersion: {
-      id: 'version-1',
+      id: versionId,
       versionNumber: 1,
       filename: 'slides.pdf',
       contentType: 'application/pdf',
@@ -233,10 +233,10 @@ function recordingMint(dispositions: string[]): MintFileDownload {
 const pdfFetch: FetchLike = () => Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
 
 /** The mounted tree for one PDF asset; rerendering it with another size flips the size cap in place. */
-function pdfEl(mint: MintFileDownload, external: FetchLike, shareLinkId: string | null, sizeBytes?: number | null, assetId?: string) {
+function pdfEl(mint: MintFileDownload, external: FetchLike, shareLinkId: string | null, sizeBytes?: number | null, assetId?: string, versionId?: string) {
   return (
     <RuntimeProvider runtime={runtimeWith(external)}>
-      <FileView key={assetId ?? 'asset-1'} asset={pdfAsset(sizeBytes, assetId)} shareLinkId={shareLinkId} linkEnd={null} onBack={() => {}} mint={mint} />
+      <FileView key={assetId ?? 'asset-1'} asset={pdfAsset(sizeBytes, assetId, versionId)} shareLinkId={shareLinkId} linkEnd={null} onBack={() => {}} mint={mint} />
     </RuntimeProvider>
   );
 }
@@ -462,6 +462,22 @@ describe('PdfPreview URL pinning', () => {
     expect(screen.getByText('Page 2 of 2')).toBeTruthy();
     expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf']);
     expect(state.getDocumentCalls).toHaveLength(1);
+  });
+
+  it('changing the version inside one mount fetches the new version at page 1 and destroys the old task', async () => {
+    const { mint, external, fetchUrls } = countingMintAndFetch();
+    const view = render(pdfEl(mint, external, null, PDF_BYTES.length, 'asset-1', 'version-1'));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+
+    // FileView stays keyed by asset id; only the version inside it changes.
+    view.rerender(pdfEl(mint, external, null, PDF_BYTES.length, 'asset-1', 'version-2'));
+
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-2.pdf']);
+    expect(state.loadingTasks[0]!.destroyCalls).toBe(1);
+    expect(state.getDocumentCalls).toHaveLength(2);
   });
 
   it('re-opening inside the stale window fetches and loads exactly once per open', async () => {

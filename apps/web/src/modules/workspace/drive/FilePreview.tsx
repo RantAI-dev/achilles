@@ -198,7 +198,10 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
   if (kind === 'audio') return <AudioPreview {...media} />;
   if (kind === 'text') return <TextPreview mint={mint} fileKey={fileKey} onLinkEnd={onLinkEnd} />;
   if (kind === 'pdf') {
-    return <PdfPreview mint={mint} fileKey={fileKey} filename={filename} sizeBytes={sizeBytes} onDownload={onDownload} onLinkEnd={onLinkEnd} />;
+    // Keyed on the version and link as well as the asset: FileView is keyed by asset id only,
+    // so a version change inside one mount must still remount (and re-pin) the PDF preview.
+    const pdfKey = `${fileKey.assetId}:${fileKey.versionId ?? ''}:${fileKey.shareLinkId ?? ''}`;
+    return <PdfPreview key={pdfKey} mint={mint} fileKey={fileKey} filename={filename} sizeBytes={sizeBytes} onDownload={onDownload} onLinkEnd={onLinkEnd} />;
   }
   if (kind === 'office') {
     return (
