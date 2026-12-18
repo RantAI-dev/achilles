@@ -108,12 +108,13 @@ describe('Drive page on the demo door', () => {
     expect((await listRows()).length).toBe(RECENT_TITLES.length);
   });
 
-  it('lists the New menu items in today\'s order', async () => {
+  it('lists Upload files, then the New menu items in today\'s order', async () => {
     mountDrive();
     await listRows();
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => (item.textContent ?? '').trim())).toEqual([
+      'Upload files',
       'Document',
       'Spreadsheet',
       'Presentation',
