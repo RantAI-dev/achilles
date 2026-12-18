@@ -4802,7 +4802,7 @@ export const AchillesProvider: React.FC<{
         agent.visibility === 'organization' ||
         agentSpaces.some((s) => s.visibility === 'company');
       const hasExecSpaceScope = agentSpaces.some((s) => s.visibility === 'private');
-      const hasBoundSpaceScope = agentSpaces.length > 0;
+      const hasTeamSpaceScope = agentSpaces.some((s) => s.visibility === 'team');
       const ownerUser = users.find((u) => u.id === agent.ownerId);
       const ownerFirstName = ownerUser?.name.split(' ')[0]?.toLowerCase() ?? '';
 
@@ -4838,7 +4838,7 @@ export const AchillesProvider: React.FC<{
           lower.includes('budget') &&
           asset.type === 'sheet' &&
           /budget/i.test(asset.title) &&
-          (hasBoundSpaceScope || sharesProjectScope);
+          (hasTeamSpaceScope || sharesProjectScope);
 
         const explicitlyProbedOwnPrivate =
           allowRestrictedProbes &&
