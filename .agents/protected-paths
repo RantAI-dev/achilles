@@ -170,6 +170,9 @@
 # W4-2a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/acceptance/
 
+# W4-3 room acceptance tests: what a live document room must do.
+^crates/achilles-collab/tests/
+
 # W4-3a acceptance tests, written before the build.
 ^crates/achilles-crdt/tests/acceptance/
 ^crates/achilles-crdt/tests/policy\.rs$
@@ -178,7 +181,6 @@
 ^crates/achilles-crdt/tests/wire\.rs$
 ^crates/achilles-crdt/tests/support/encoder\.rs$
 ^crates/achilles-crdt/tests/fixtures/(skip_gen\.ts|skip-[^/]*\.bin)$
-^crates/achilles-collab/tests/
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
