@@ -138,7 +138,7 @@ fn escape_like(raw: &str) -> String {
 /// `updated_at` the cursor carries, the Space sort key (a Space name the caller may
 /// see, or empty, so a cursor never names an unseen Space), and the joined file summary.
 #[derive(sqlx::FromRow)]
-struct ListRowTuple {
+struct RawListRow {
     id: Uuid,
     org_id: Uuid,
     kind: String,
@@ -165,7 +165,7 @@ struct ListRow {
     file_summary: Option<FileSummaryView>,
 }
 
-fn list_row_of(row: ListRowTuple) -> ListRow {
+fn list_row_of(row: RawListRow) -> ListRow {
     // The CHECK constraint makes an unknown stored kind unreachable; fall back to Doc
     // rather than failing the read, as `assets::row` does.
     let kind = AssetKind::parse(&row.kind).unwrap_or(AssetKind::Doc);
@@ -389,7 +389,7 @@ pub(crate) async fn run_list(
          ORDER BY {order} \
          LIMIT $13"
     );
-    let rows: Vec<ListRowTuple> = sqlx::query_as::<_, ListRowTuple>(sqlx::AssertSqlSafe(sql))
+    let rows: Vec<RawListRow> = sqlx::query_as::<_, RawListRow>(sqlx::AssertSqlSafe(sql))
         .bind(caller.org_id)
         .bind(caller.user_id)
         .bind(query.space_id)
