@@ -53,30 +53,43 @@ export class WorkspaceFilesStore {
   }
 
   /**
-   * The bytes the storage ledger counts for one org: each referenced blob once (a duplicated
-   * file shares its blob, so it counts once), plus each live reservation not yet attached.
-   * An expired reservation counts nothing, as the server's prune would have removed it.
+   * The org's ledger partition, as the server's live-wins rule counts it: a blob any live asset
+   * references counts once in `activeBytes`; a blob only trashed assets reference counts once in
+   * `trashBytes`; each live reservation not yet attached counts in `reservedBytes`. An expired
+   * reservation counts nothing, as the server's prune would have removed it.
    */
-  usedBytes(store: DemoStore, orgId: string): number {
-    const counted = new Set<string>();
-    let used = 0;
+  storageFigures(store: DemoStore, orgId: string): { activeBytes: number; trashBytes: number; reservedBytes: number } {
+    const live = new Set<string>();
+    const trashed = new Set<string>();
     for (const version of this.versionsByAsset.values()) {
       if (version.orgId !== orgId) continue;
+      const asset = store.workspace.assets.get(version.assetId);
+      const bucket = asset !== undefined && asset.trashedAt !== null ? trashed : live;
       for (const blobId of [version.blobId, version.thumbnailBlobId]) {
-        if (blobId === null || counted.has(blobId)) continue;
-        counted.add(blobId);
-        used += store.chat.blobs.get(blobId)?.sizeBytes ?? 0;
+        if (blobId !== null) bucket.add(blobId);
       }
     }
+    let activeBytes = 0;
+    for (const blobId of live) activeBytes += store.chat.blobs.get(blobId)?.sizeBytes ?? 0;
+    let trashBytes = 0;
+    for (const blobId of trashed) {
+      if (!live.has(blobId)) trashBytes += store.chat.blobs.get(blobId)?.sizeBytes ?? 0;
+    }
+    let reservedBytes = 0;
     const now = Date.now();
     for (const reservation of this.reservations.values()) {
-      if (reservation.orgId !== orgId || counted.has(reservation.blobId)) continue;
+      if (reservation.orgId !== orgId || live.has(reservation.blobId) || trashed.has(reservation.blobId)) continue;
       // The reservation's own expiry counts, not the blob's upload TTL: complete extends it.
       if (reservation.expiresAtMs <= now) continue;
-      counted.add(reservation.blobId);
-      used += reservation.sizeBytes;
+      reservedBytes += reservation.sizeBytes;
     }
-    return used;
+    return { activeBytes, trashBytes, reservedBytes };
+  }
+
+  /** The bytes the storage ledger counts for one org: the three partitions summed. */
+  usedBytes(store: DemoStore, orgId: string): number {
+    const figures = this.storageFigures(store, orgId);
+    return figures.activeBytes + figures.trashBytes + figures.reservedBytes;
   }
 
   /** Whether `sizeBytes` more fits inside the org quota beside what already counts. */

@@ -206,8 +206,14 @@ export function toAssetResponse(
   const owner = store.users.get(asset.ownerId);
   const space = rel.space && rel.spaceRel?.viewer ? { id: rel.space.id, name: rel.space.name } : null;
   // List rows never carry the version; a single-asset answer carries the current file version.
-  const version = options?.detail ? store.workspaceFiles.versionsByAsset.get(asset.id) : undefined;
+  // The file summary rides on every answer, list rows included, as the server's rows do.
+  const version = store.workspaceFiles.versionsByAsset.get(asset.id);
   const versionBlob = version ? store.chat.blobs.get(version.blobId) : undefined;
+  const detail = options?.detail === true && version !== undefined;
+  // A trashed asset refuses every mutation, so no action flag may offer one (the server's view).
+  const access = assetAccess(store, asset, caller);
+  const shownAccess =
+    asset.trashedAt !== null ? { ...access, canRename: false, canMove: false, canShare: false, canDuplicate: false } : access;
   return {
     id: asset.id,
     kind: asset.kind,
@@ -219,8 +225,16 @@ export function toAssetResponse(
     updatedAt: asset.updatedAt,
     trashedAt: asset.trashedAt,
     purgeAt: asset.purgeAt,
-    access: assetAccess(store, asset, caller),
-    currentVersion: version
+    access: shownAccess,
+    fileSummary:
+      asset.kind === 'file' && version
+        ? {
+            sizeBytes: versionBlob?.sizeBytes ?? 0,
+            contentType: versionBlob?.contentType ?? '',
+            hasThumbnail: version.thumbnailBlobId !== null,
+          }
+        : null,
+    currentVersion: detail
       ? {
           id: version.id,
           versionNumber: version.versionNumber,
