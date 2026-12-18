@@ -6,22 +6,23 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! The Empty Trash walk's total time budget against PostgreSQL: a spent budget stops
-//! the walk with a partial, audited outcome and a resumable cursor. Needs
-//! `--features pg-tests` and `TEST_DATABASE_URL`.
+//! The Empty Trash walk's bounds against PostgreSQL: a spent time budget stops the walk
+//! with a partial, audited outcome and a resumable cursor, and a short final page ends the
+//! walk without an extra empty-page read. Needs `--features pg-tests` and
+//! `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use achilles_audit::{Actor, AuditContext};
 use achilles_auth::OrgRole;
 use achilles_auth::org_tuples::org_role_tuples;
 use achilles_core::asset_kind::AssetKind;
-use achilles_core::workspace_hooks::{AssetPurgeHook, BoxFuture, StorageHookError};
+use achilles_core::workspace_hooks::{AssetPurgeHook, BoxFuture, LegalHoldGuard, StorageHookError};
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceHooks;
 use achilles_workspace::WorkspaceService;
@@ -277,6 +278,58 @@ async fn empty_trash_stops_at_its_time_budget_and_resumes_from_the_cursor() {
     );
     assert!(!rest.has_more);
     assert_eq!(rest.next_cursor, None);
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Records how many ids each `held` call carried, holding nothing.
+struct CountingGuard(Arc<Mutex<Vec<usize>>>);
+
+impl LegalHoldGuard<PgConnection> for CountingGuard {
+    fn held<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _object_type: &'a str,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StorageHookError>> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(ids.len());
+            Ok(Vec::new())
+        })
+    }
+}
+
+/// A Trash smaller than one page ends the walk on that short page: the holds read for an
+/// extra empty page (a `held` call carrying no ids) never happens.
+#[tokio::test]
+async fn empty_trash_ends_its_walk_on_a_short_page() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let ids = trashed_docs(&pool, org_id, owner, 3).await;
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(CountingGuard(Arc::clone(&calls))))
+        .build()
+        .unwrap();
+    let svc = service(pool.clone(), hooks);
+    let emptied = svc
+        .empty_trash(&owner_caller(owner, org_id), 500, None)
+        .await
+        .unwrap();
+    assert_eq!(emptied.purged_count, ids.len());
+    assert!(!emptied.has_more);
+    {
+        let calls = calls.lock().unwrap();
+        assert!(
+            !calls.contains(&0),
+            "no holds read for an empty page: {calls:?}"
+        );
+    }
 
     pool.close().await;
     db.finish().await;
