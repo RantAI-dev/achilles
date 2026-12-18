@@ -1,22 +1,64 @@
 // Generates the Skip-block fixtures read by crates/achilles-crdt/tests/wire.rs.
 //
-// Run with bun, with yjs resolved from the web app's node_modules via NODE_PATH:
+// Run with bun from the repository root:
 //
-//   NODE_PATH=/home/sulthannauval/.t3/worktrees/achilles/t3-ffd0211c-6cff9c9011499963/apps/web/node_modules \
-//     bun run crates/achilles-crdt/tests/fixtures/skip_gen.ts
+//   bun run crates/achilles-crdt/tests/fixtures/skip_gen.ts
+//
+// yjs is resolved from the web app's node_modules relative to this file (see
+// loadYjs below), or from NODE_PATH when that is set, so no machine-specific
+// path is written in this file.
 //
 // Outputs (next to this file):
 //   skip-merge-1-3.bin    Y.mergeUpdates of transactions 1 and 3 (Skip for 2)
 //   skip-merge-1-3-5.bin  Y.mergeUpdates of transactions 1, 3 and 5 (Skips for 2 and 4)
-//   skip-pending.bin      encodeStateAsUpdate of a doc holding pending structs,
-//                         written only if Yjs emits a Skip there (see run log)
+//
+// There is no skip-pending.bin: encodeStateAsUpdate on a document holding
+// pending structs (transaction 3 applied, transaction 2 missing) writes the
+// same Skip for the missing transaction and the same struct sequence as
+// mergeUpdates of the carried transactions, so its bytes were identical to
+// skip-merge-1-3.bin and a second fixture would cover no new decoder path.
 //
 // The generator asserts, with the small walker below, that the expected number of
 // Skip structs (info ref 10) is present in each merged update.
 
-import * as Y from "yjs";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+// Resolves yjs without a machine-specific path: first the copy in
+// apps/web/node_modules relative to this file (fixtures -> tests ->
+// achilles-crdt -> crates -> repository root), then each NODE_PATH entry,
+// then the bare specifier for a plain node_modules walk.
+async function loadYjs(): Promise<typeof import("yjs")> {
+  const candidates: string[] = [
+    join(
+      import.meta.dir,
+      "../../../../apps/web/node_modules/yjs/dist/yjs.mjs",
+    ),
+    join(import.meta.dir, "../../../../apps/web/node_modules/yjs"),
+  ];
+  for (const entry of (process.env.NODE_PATH ?? "").split(":")) {
+    if (entry) {
+      candidates.push(join(entry, "yjs/dist/yjs.mjs"));
+      candidates.push(join(entry, "yjs"));
+    }
+  }
+  candidates.push("yjs");
+  let lastError: unknown;
+  for (const candidate of candidates) {
+    try {
+      const specifier = candidate.startsWith("/")
+        ? pathToFileURL(candidate).href
+        : candidate;
+      return (await import(specifier)) as typeof import("yjs");
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError;
+}
+
+const Y = await loadYjs();
 
 // --- minimal v1 update walker: counts Skip structs, checks the bytes fully parse ---
 
@@ -210,20 +252,7 @@ if (skips135.length !== 2) {
 }
 write("skip-merge-1-3-5.bin", merged135);
 
-// (c) a doc that integrated transaction 1 and holds transaction 3 as pending
-// structs (transaction 2 missing); encodeStateAsUpdate merges pendingStructs.
-// Report whether a Skip is written for the missing transaction 2.
-const pendingDoc = new Y.Doc();
-Y.applyUpdate(pendingDoc, updates[0]);
-Y.applyUpdate(pendingDoc, updates[2]);
-const pendingEncoded = Y.encodeStateAsUpdate(pendingDoc);
-const pendingSkips = new Walker(pendingEncoded).skipStructs();
-console.log(
-  `skip-pending: encodeStateAsUpdate with pending structs wrote ` +
-    (pendingSkips.length > 0
-      ? `Skip(s) ${JSON.stringify(pendingSkips)}`
-      : "no Skip struct"),
-);
-if (pendingSkips.length > 0) {
-  write("skip-pending.bin", pendingEncoded);
-}
+// No pending-structs fixture: encodeStateAsUpdate with transaction 3 held as
+// pending (transaction 2 missing) writes the same Skip for transaction 2 and
+// the same struct sequence as merged13 above, so its bytes were identical to
+// skip-merge-1-3.bin. See the header for why that case is not written out.

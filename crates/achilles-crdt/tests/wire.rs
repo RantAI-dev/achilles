@@ -1690,15 +1690,9 @@ fn yjs_skip_fixtures_decode_around_the_gap() {
     }
     assert!(merged135.block_at(Wid::new(4242, 18)).is_some());
 
-    // encodeStateAsUpdate with transaction 3 pending carries the same gap.
-    let pending = WireUpdate::decode(include_bytes!("fixtures/skip-pending.bin")).unwrap();
-    let ids_lens: Vec<(u32, u32)> = pending.clients[0]
-        .blocks
-        .iter()
-        .map(|block| (block.id.clock, block.len))
-        .collect();
-    assert_eq!(ids_lens, vec![(0, 1), (1, 1), (2, 1), (3, 3), (9, 5)]);
-    assert_eq!(pending.block_at(Wid::new(4242, 7)), None);
+    // No pending fixture: encodeStateAsUpdate with transaction 3 pending writes
+    // the same bytes as the merge above (see fixtures/skip_gen.ts), so there is
+    // no second shape for the decoder to read.
 
     // A Skip before the first carried block: the block keeps its written clock.
     let leading = UpdateSpec::one_client(
@@ -1727,7 +1721,6 @@ fn yjs_skip_fixtures_agree_with_yrs() {
     for bytes in [
         &include_bytes!("fixtures/skip-merge-1-3.bin")[..],
         &include_bytes!("fixtures/skip-merge-1-3-5.bin")[..],
-        &include_bytes!("fixtures/skip-pending.bin")[..],
     ] {
         assert_yrs_parity(bytes);
     }
