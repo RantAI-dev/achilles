@@ -10,6 +10,9 @@ export type DriveSortKey = 'title' | 'owner' | 'updatedAt' | 'kind' | 'space';
 /** The sort direction; each key has a natural default (newest first for Modified, otherwise ascending). */
 export type DriveSortDir = 'asc' | 'desc';
 
+/** The shared empty Spaces map: what a row judges against before the caller's Spaces load. */
+export const EMPTY_SPACES: ReadonlyMap<string, SpaceResponse> = new Map();
+
 /** The direction a key starts in when the reader picks it: Modified newest first, the rest ascending. */
 export const SORT_DEFAULT_DIR: Record<DriveSortKey, DriveSortDir> = {
   title: 'asc',
