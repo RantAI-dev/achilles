@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render } from '@testing-library/react';
+import { AccessProvider } from '../../api/AccessProvider';
+import type { AssetResponse, SpaceResponse } from '../../api/clients/workspace';
+import { useWorkspaceQueryClient, workspaceKeys } from '../../api/queries/workspaceKeys';
+import { RuntimeProvider, useSessionEpoch } from '../../api/RuntimeProvider';
+import { API_ONLY, scriptedRuntime, tick } from '../../auth/__tests__/fakeServer';
+import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../AchillesContext';
+import { resetAllStores } from '../resetRegistry';
+
+const AT = '2026-01-01T00:00:00.000Z';
+const HANDBOOK_SPACE = '7a1e0000-0000-4000-8000-000000000001';
+const LEADERSHIP_SPACE = 'leadership-space';
+const HANDBOOK = '7a1e0000-0000-4000-8000-000000000003';
+const STRATEGY_NOTES = 'strategy-notes';
+const SECRET_DRAFT = '7a1e0000-0000-4000-8000-000000000007';
+
+function spaceRow(patch: Partial<SpaceResponse>): SpaceResponse {
+  return {
+    id: HANDBOOK_SPACE,
+    name: 'Company handbook',
+    description: '',
+    visibility: 'company',
+    defaultAccess: 'view',
+    teamId: null,
+    icon: 'book',
+    createdAt: AT,
+    updatedAt: AT,
+    access: { role: 'viewer', canManage: false, canCreateAssets: false },
+    ...patch,
+  };
+}
+
+function assetRow(patch: Partial<AssetResponse>): AssetResponse {
+  return {
+    id: HANDBOOK,
+    kind: 'doc',
+    title: 'Employee handbook',
+    owner: { id: '94bcde57-5863-5a56-8dac-48bc39c90cef', displayName: 'Alex Morgan' },
+    space: { id: HANDBOOK_SPACE, name: 'Company handbook' },
+    isStarred: false,
+    createdAt: AT,
+    updatedAt: AT,
+    access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: true },
+    ...patch,
+  };
+}
+
+let ctx!: ReturnType<typeof useAchilles>;
+let client!: QueryClient;
+let epoch = 0;
+
+function Probe() {
+  ctx = useAchilles();
+  client = useWorkspaceQueryClient();
+  epoch = useSessionEpoch();
+  return null;
+}
+
+function mount() {
+  const { runtime } = scriptedRuntime({}, { migrated: ['workspace'] });
+  runtime.setCapabilities(['workspace']);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
+          <AchillesProvider dataSource={seedWorkspaceDataSource}>
+            <Probe />
+          </AchillesProvider>
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>
+  );
+}
+
+function seedCache() {
+  act(() => {
+    client.setQueryData(workspaceKeys.spaces(epoch), [
+      spaceRow({}),
+      spaceRow({
+        id: LEADERSHIP_SPACE,
+        name: 'Leadership Strategy',
+        visibility: 'company',
+        access: { role: 'viewer', canManage: false, canCreateAssets: false },
+      }),
+    ]);
+    client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+      pages: [
+        {
+          data: [
+            assetRow({}),
+            assetRow({
+              id: STRATEGY_NOTES,
+              title: 'Strategy notes',
+              space: { id: LEADERSHIP_SPACE, name: 'Leadership Strategy' },
+            }),
+          ],
+          nextCursor: null,
+        },
+      ],
+      pageParams: [null],
+    });
+  });
+}
+
+function lastAssistant() {
+  const messages = ctx.copilotMessages;
+  return messages[messages.length - 1];
+}
+
+afterEach(async () => {
+  cleanup();
+  resetAllStores();
+  await tick(10);
+});
+
+describe('Copilot over cached server rows', () => {
+  it('cites a file the server listed for this person', () => {
+    mount();
+    seedCache();
+    act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Employee handbook');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
+  });
+
+  it('never cites a file the server did not list', () => {
+    mount();
+    seedCache();
+    act(() => ctx.sendCopilotPrompt('Summarize 2027 strategy draft'));
+    const reply = lastAssistant();
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(SECRET_DRAFT);
+    expect(reply.content).not.toContain(SECRET_DRAFT);
+  });
+
+  it('does not treat a company-visible Space as secret because of its name', () => {
+    mount();
+    seedCache();
+    act(() => ctx.sendCopilotPrompt('executive board packet confidential strategy update'));
+    const reply = lastAssistant();
+    expect(reply.content).not.toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(STRATEGY_NOTES);
+  });
+});
+
+describe('agent knowledge scope over cached server rows', () => {
+  it('keeps only server-listed Spaces and files, leaving unlisted ids out silently', () => {
+    mount();
+    seedCache();
+    let created: ReturnType<typeof ctx.createAgent>;
+    act(() => {
+      created = ctx.createAgent({
+        name: 'Scoped Helper',
+        visibility: 'personal',
+        instructions: 'Answer from bound sources only.',
+        knowledgeSpaceIds: [HANDBOOK_SPACE, 'unlisted-space'],
+        knowledgeAssetIds: [HANDBOOK, 'unlisted-asset'],
+      });
+    });
+    expect(created?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
+    expect(created?.knowledgeAssetIds).toEqual([HANDBOOK]);
+
+    act(() =>
+      ctx.invokeAgentPrompt({
+        agentId: created!.id,
+        prompt: 'Summarize the handbook',
+        surface: 'agents-playground',
+      })
+    );
+    const messages = ctx.agentPlaygroundMessages[`${ctx.currentUser.id}:${created!.id}`] ?? [];
+    const reply = messages[messages.length - 1];
+    expect(reply.content).toContain('Employee handbook');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
+  });
+});

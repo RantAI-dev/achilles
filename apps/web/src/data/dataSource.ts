@@ -20,19 +20,15 @@ import type {
   TaskSprint,
   Team,
   UserProfile,
-  WorkspaceAsset,
   WorkspaceOrganization,
-  WorkspaceSpace,
 } from '../types/achilles';
 
 export interface WorkspaceSnapshot {
   organization: WorkspaceOrganization;
   users: UserProfile[];
   teams: Team[];
-  spaces: WorkspaceSpace[];
   projects: TaskProject[];
   sprints: TaskSprint[];
-  assets: WorkspaceAsset[];
   baseRecords: BaseRecord[];
   baseAccounts: BaseAccount[];
   baseMilestones: BaseMilestone[];
