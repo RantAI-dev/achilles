@@ -210,6 +210,27 @@ describe('readCachedWorkspaceRows', () => {
     expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
   });
 
+  it('lets the newest read of a row win over an older live list when it was trashed', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.assetList(EPOCH, { view: 'my_drive' });
+    client.setQueryData(listKey, {
+      pages: [{ data: [assetRow({})], nextCursor: null }],
+      pageParams: [null],
+    });
+    stampQuery(client, listKey, { dataUpdatedAt: 1000 });
+    const detailKey = workspaceKeys.asset(EPOCH, 'asset-1');
+    client.setQueryData(
+      detailKey,
+      assetRow({ trashedAt: '2026-01-03T00:00:00.000Z' })
+    );
+    stampQuery(client, detailKey, { dataUpdatedAt: 2000 });
+
+    expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
+
+    stampQuery(client, listKey, { dataUpdatedAt: 3000 });
+    expect(readCachedWorkspaceRows(client, EPOCH).assets.map((a) => a.id)).toEqual(['asset-1']);
+  });
+
   it('drops assets whose Space the server lists with no viewer standing', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(workspaceKeys.spaces(EPOCH), [
