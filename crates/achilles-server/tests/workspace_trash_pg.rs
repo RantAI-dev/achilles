@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly};
 use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
 use serde_json::Value;
-use sqlx::PgPool;
 use sqlx::postgres::PgConnectOptions;
+use sqlx::{ConnectOptions, PgPool};
 use uuid::Uuid;
 
 const BIN: &str = env!("CARGO_BIN_EXE_achilles-server");
