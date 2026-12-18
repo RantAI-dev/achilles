@@ -1,12 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useAchilles } from '../../../../store/AchillesContext';
 import type { UserProfile } from '../../../../types/achilles';
-import { parseAmountInput, validateCurrency } from '../budget';
 import { addCalendarDays, dateError, formatDate, todayOr } from '../dates';
 import { initialDeliveryForNewProject } from '../defaults';
 import { personaKeyFor, useDeliveryStore } from '../store';
 import { buildTemplatePlan, TEMPLATE_OPTIONS } from '../templates';
-import type { Currency, ProjectTemplateId } from '../types';
+import type { ProjectTemplateId } from '../types';
 import type { DeliverySurfaceProps } from '../../workSurface';
 import {
   DialogShell,
@@ -33,8 +32,6 @@ interface Draft {
   leadId: string;
   targetDate: string;
   brief: string;
-  currency: Currency;
-  budget: string;
   products: string[];
 }
 
@@ -46,8 +43,6 @@ function initialDraft(today: string, leadId: string, products: string[]): Draft 
     leadId,
     targetDate: addCalendarDays(today, 14),
     brief: '',
-    currency: 'USD',
-    budget: '',
     products,
   };
 }
@@ -168,13 +163,6 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ open, onOpen
     }
     const targetErr = dateError(draft.targetDate, 'Target date');
     if (targetErr) nextErrors.targetDate = targetErr;
-    if (!validateCurrency(draft.currency)) nextErrors.currency = 'Choose USD, IDR or SGD.';
-    let budgetValue = 0;
-    if (draft.budget.trim()) {
-      const parsed = parseAmountInput(draft.budget);
-      if (parsed.error) nextErrors.budget = parsed.error;
-      else budgetValue = (parsed.cents ?? 0) / 100;
-    }
     if (draft.brief.trim().length > 1000) nextErrors.brief = 'Keep the brief under 1000 characters.';
     if (!assignableUsers.some((user) => user.id === draft.leadId)) {
       nextErrors.leadId = 'Choose an available project lead.';
@@ -205,7 +193,6 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ open, onOpen
         template: draft.template,
         brief: draft.brief.trim(),
         today,
-        budget: { currency: draft.currency, budget: budgetValue, spent: 0, committed: 0 },
       })
     );
     if (draft.leadId !== currentUser.id) {
@@ -300,28 +287,6 @@ export const NewProjectDialog: React.FC<NewProjectDialogProps> = ({ open, onOpen
               maxLength={1000}
               placeholder="What should this project achieve?"
               onChange={(event) => set('brief', event.target.value)}
-            />
-          </Field>
-          <Field label="Currency" htmlFor="new-project-currency" error={errors.currency}>
-            <select
-              id="new-project-currency"
-              className={selectClass}
-              value={draft.currency}
-              onChange={(event) => set('currency', event.target.value as Currency)}
-            >
-              <option value="USD">USD</option>
-              <option value="IDR">IDR</option>
-              <option value="SGD">SGD</option>
-            </select>
-          </Field>
-          <Field label="Approved budget" htmlFor="new-project-budget" hint="Optional. You can add spend and commitments later." error={errors.budget}>
-            <input
-              id="new-project-budget"
-              inputMode="decimal"
-              className={inputClass}
-              value={draft.budget}
-              placeholder="0.00"
-              onChange={(event) => set('budget', event.target.value)}
             />
           </Field>
         </div>

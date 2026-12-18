@@ -151,8 +151,9 @@ describe('delivery surfaces', () => {
     fireEvent.change(screen.getByLabelText('Start from'), { target: { value: 'campaign' } });
     fireEvent.click(screen.getByLabelText('Achilles'));
     fireEvent.click(screen.getByLabelText('TokenHub'));
-    fireEvent.click(screen.getByLabelText('Approved budget'));
-    fireEvent.change(screen.getByLabelText('Approved budget'), { target: { value: '100' } });
+    expect(Boolean(screen.queryByLabelText('Approved budget'))).toBe(false);
+    expect(screen.queryByLabelText('Currency')).toBeNull();
+
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
 
     await waitFor(() => {
@@ -183,7 +184,7 @@ describe('delivery surfaces', () => {
     expect(Object.keys(saved?.approvals ?? {})).toHaveLength(2);
     const publish = tasks.find((task) => task.title === 'Publish campaign invitation')!;
     expect(saved?.dependencies[publish.id]).toHaveLength(3);
-    expect(saved?.budget.budget).toBe(100);
+    expect(saved?.budget.budget).toBe(0);
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'project', id: project.id }));
   });
 

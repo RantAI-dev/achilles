@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { Transport, TransportRequest } from '../../../http';
+import type { Transport, TransportRequest } from '../../../../http';
 import { createWorkDeliveryClient } from '../index';
 
 function recordingTransport() {
