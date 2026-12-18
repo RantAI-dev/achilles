@@ -269,7 +269,9 @@ describe('PdfPreview routing and load', () => {
     expect(String(params.standardFontDataUrl).endsWith('pdfjs/standard_fonts/')).toBe(true);
     expect(String(params.iccUrl).endsWith('pdfjs/iccs/')).toBe(true);
     expect(Array.from(params.data as Uint8Array)).toEqual(Array.from(PDF_BYTES));
-    expect(state.renderCalls[0]).toEqual({ page: 1, viewportWidth: 120, annotationMode: 0 });
+    // AnnotationMode.ENABLE (1) draws static appearances only; never FORMS (2) or STORAGE (3).
+    expect(state.renderCalls[0]).toEqual({ page: 1, viewportWidth: 120, annotationMode: 1 });
+    expect(state.renderCalls.every((call) => call.annotationMode !== 2 && call.annotationMode !== 3)).toBe(true);
   });
 
   it('Next and Previous change the page and label, cancelling the old render task', async () => {
