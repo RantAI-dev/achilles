@@ -13,7 +13,8 @@
 mod encoder;
 
 use achilles_crdt::{
-    Wid, WireBlock, WireBlockKind, WireContent, WireError, WireParent, WireTypeRef, WireUpdate,
+    Wid, WireBlock, WireBlockKind, WireClient, WireContent, WireError, WireParent, WireTypeRef,
+    WireUpdate,
 };
 
 use encoder::{AnySpec, BlockSpec, ClientSpec, ContentSpec, RawBlock, UpdateSpec, deep_any_bytes};
@@ -1576,6 +1577,58 @@ fn wire_block_size_and_minimal_frame_peak_stay_pinned() {
     assert!(
         retained <= 96 * 1024 * 1024,
         "minimal frame retains {retained} bytes"
+    );
+}
+
+#[test]
+fn one_block_per_client_frame_peak_stays_pinned() {
+    // The other extreme: one minimal GC block per client. Each client entry is
+    // `[1, id, 0, 0x00, 1]` (5 to 7 input bytes as ids grow), so 152,154 clients
+    // fill a 1 MiB frame. Without shrinking, each client's `blocks` retains the
+    // four-block minimum allocation (672 bytes at the pinned 168-byte block)
+    // for one stored block; with shrinking it retains one. Pin the retained
+    // bytes the same way as the single-client shape above, counting block and
+    // skipped capacities plus the client entries themselves, so this shape
+    // cannot grow back past the single-client worst case unnoticed.
+    let block_size = std::mem::size_of::<WireBlock>();
+    let client_size = std::mem::size_of::<WireClient>();
+    assert!(block_size <= 176, "WireBlock grew to {block_size} bytes");
+    let clients: Vec<ClientSpec> = (1..=152_154_u64)
+        .map(|client| ClientSpec {
+            client,
+            start_clock: 0,
+            blocks: vec![RawBlock::gc(1)],
+        })
+        .collect();
+    let spec = UpdateSpec {
+        clients,
+        deletes: Vec::new(),
+    };
+    let bytes = spec.encode();
+    assert!(bytes.len() <= 1_048_576, "frame is {} bytes", bytes.len());
+    let decoded = WireUpdate::decode(&bytes).unwrap();
+    assert_eq!(decoded.clients.len(), 152_154);
+    let retained = decoded
+        .clients
+        .iter()
+        .map(|entry| {
+            entry.blocks.capacity() * block_size
+                + entry.skipped.capacity() * std::mem::size_of::<std::ops::Range<u32>>()
+        })
+        .sum::<usize>()
+        + decoded.clients.capacity() * client_size;
+    assert!(
+        retained <= 40 * 1024 * 1024,
+        "one-block-per-client frame retains {retained} bytes for {} input bytes",
+        bytes.len()
+    );
+    assert_eq!(decoded.clients.capacity(), decoded.clients.len());
+    assert!(
+        decoded
+            .clients
+            .iter()
+            .all(|entry| entry.blocks.len() == 1 && entry.blocks.capacity() == 1),
+        "per-client blocks were not shrunk to fit"
     );
 }
 
