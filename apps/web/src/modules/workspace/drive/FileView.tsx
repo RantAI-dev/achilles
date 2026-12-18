@@ -2,12 +2,13 @@ import React, { useCallback, useState } from 'react';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { triggerFileDownload } from '../../../api/clients/fileDownload';
 import { formatMutationError, isRefused } from '../../../api/errors';
-import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
+import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
 import { formatBytes } from '../../../lib/formatBytes';
 import { FilePreview } from './FilePreview';
 import { isShareLinkEndError, useMintFileDownload, type MintFileDownload } from './useAssetDownload';
+import { invalidateAssetRead } from './useAssetRecheck';
 
 interface FileViewProps {
   asset: AssetResponse;
@@ -57,9 +58,7 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
       } catch (err) {
         // A refused mint may mean access was lost: the open file's read decides whether the
         // file stays open (a refused re-read closes this view) or this mint alone failed.
-        if (isRefused(err)) {
-          void queryClient.invalidateQueries({ queryKey: workspaceKeys.asset(epoch, asset.id) });
-        }
+        if (isRefused(err)) void invalidateAssetRead(queryClient, epoch, asset.id);
         if (isShareLinkEndError(err)) {
           setLocalLinkEnd({ linkId: shareLinkId, message: formatMutationError(err) });
         } else {

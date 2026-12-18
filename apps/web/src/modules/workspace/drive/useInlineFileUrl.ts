@@ -3,6 +3,7 @@ import { isRefused } from '../../../api/errors';
 import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
 import type { DownloadDisposition } from '../../../api/clients/workspaceFiles';
+import { invalidateAssetRead } from './useAssetRecheck';
 import type { MintFileDownload } from './useAssetDownload';
 
 // A signed URL lives 300 s: the cached one is fresh for 240 s, and an entry no view uses is dropped
@@ -39,11 +40,7 @@ export function useInlineFileUrl(
         } catch (err) {
           // A refused mint may mean access was lost: the open file's read decides whether the
           // file stays open (a refused re-read closes the preview) or this mint alone failed.
-          if (isRefused(err)) {
-            void queryClient.invalidateQueries({
-              queryKey: workspaceKeys.asset(epoch, key.assetId),
-            });
-          }
+          if (isRefused(err)) void invalidateAssetRead(queryClient, epoch, key.assetId);
           throw err;
         }
       },
