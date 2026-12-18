@@ -58,6 +58,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
   if (pinnedUrlRef.current === null && data) pinnedUrlRef.current = data;
   const url = pinnedUrlRef.current;
   const [phase, setPhase] = useState<PdfPhase>('loading');
+  const [bytesTooLarge, setBytesTooLarge] = useState(false);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [page, setPage] = useState(1);
@@ -87,6 +88,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
     // superseded load; the abort still cancels the fetch itself.
     const stale = () => loadTokenRef.current !== token;
     setPhase('loading');
+    setBytesTooLarge(false);
     setDoc(null);
     setNumPages(0);
     setPage(1);
@@ -100,6 +102,11 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
         if (!res.ok) throw new Error('download refused');
         const bytes = await res.arrayBuffer();
         if (stale()) return;
+        // The declared size can be null or wrong; the cap binds on the bytes actually fetched.
+        if (bytes.byteLength > PDF_PREVIEW_MAX_BYTES) {
+          setBytesTooLarge(true);
+          return;
+        }
         // isEvalSupported is not a v6 DocumentInitParameters field (eval support was removed
         // upstream); it is still passed so the no-eval contract holds by construction.
         // maxImageSize / canvasMaxAreaInBytes are DocumentInitParameters in pdf.js v6: one
@@ -211,7 +218,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
     };
   }, [doc, page]);
 
-  if (tooLarge) {
+  if (tooLarge || bytesTooLarge) {
     return (
       <PdfDownloadOnlyCard
         message="This PDF is too large to preview here. Download it to read it."
