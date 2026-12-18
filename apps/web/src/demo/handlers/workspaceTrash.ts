@@ -32,6 +32,7 @@ function invalidAssetId(requestId: string): Response {
  */
 function purgeOne(ctx: RequestContext, caller: CallerContext, asset: AssetRecord, reason: 'manual' | 'empty_trash'): void {
   const ws = ctx.store.workspace;
+  const before = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.workspaceFiles.versionsByAsset.delete(asset.id);
   ws.grants = ws.grants.filter((g) => !(g.orgId === asset.orgId && g.assetId === asset.id));
   for (const key of [...ws.stars]) {
@@ -41,10 +42,13 @@ function purgeOne(ctx: RequestContext, caller: CallerContext, asset: AssetRecord
   ws.shareLinks = ws.shareLinks.filter((l) => !linkIds.has(l.id));
   ws.shareLinkUses = ws.shareLinkUses.filter((u) => !linkIds.has(u.linkId));
   ws.assets.delete(asset.id);
+  const after = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.audit(caller.orgId, 'workspace.asset_purged', 'asset', asset.id, {
     assetId: asset.id,
     kind: asset.kind,
     reason,
+    // As the server counts it (assets/purge.rs): the counted active+trash bytes the purge drops.
+    freedBytes: before.activeBytes + before.trashBytes - (after.activeBytes + after.trashBytes),
   });
 }
 
