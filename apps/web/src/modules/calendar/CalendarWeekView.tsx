@@ -9,11 +9,11 @@ import {
   type SecondaryTimezoneId,
   type TimezoneId,
 } from '../../lib/schedule';
-import { useGridScroll, type FocusRequest } from './useGridScroll';
+import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
-import { buildHourScale, type FoldEdge } from './hourScale';
-import { useFitHourHeight } from './useFitHourHeight';
+import type { FoldEdge } from './hourScale';
+import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
 import { TimezoneHeaderCell } from './CalendarHeader';
@@ -95,24 +95,13 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
   onOpenCreateModal,
   onEditEvent,
 }) => {
-  const baseScale = useMemo(
-    () => buildHourScale(workStartHour, workEndHour, foldedOffHours),
-    [workStartHour, workEndHour, foldedOffHours]
-  );
-  const gridScroll = useGridScroll({
+  const { gridScroll, scale, toggleFold } = useHourGrid({
     workStartHour,
-    openAtPx: baseScale.early ? 0 : baseScale.y(workStartHour),
+    workEndHour,
+    foldedOffHours,
     focusRequest,
+    onToggleFold,
   });
-  const hourPx = useFitHourHeight(
-    gridScroll.element,
-    baseScale.visibleHours.length,
-    baseScale.totalPx - baseScale.visibleHours.length * baseScale.hourPx
-  );
-  const scale = useMemo(
-    () => (hourPx === baseScale.hourPx ? baseScale : buildHourScale(workStartHour, workEndHour, foldedOffHours, hourPx)),
-    [baseScale, hourPx, workStartHour, workEndHour, foldedOffHours]
-  );
   const slotInfos = useMemo(
     () => visibleWeekDates.flatMap((iso) => scale.visibleHours.map((h) => ({ key: `${iso}T${h}`, dateIso: iso, hour: h }))),
     [visibleWeekDates, scale.visibleHours]
@@ -291,7 +280,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
             scale={scale}
             hasSecondaryTz={hasSecondaryTz}
             formatSecondaryHour={formatSecondaryHour}
-            onToggleFold={onToggleFold}
+            onToggleFold={toggleFold}
           />
 
           {visibleWeekDates.map((iso) => {
@@ -313,7 +302,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   variant="week"
                   slotKeys={slotKeys}
                   onCreate={(date, hour) => onOpenCreateModal({ date, startHour: hour })}
-                  onToggleFold={onToggleFold}
+                  onToggleFold={toggleFold}
                 />
 
                 {isToday && nowHour !== null && (
@@ -338,7 +327,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   onSelectEventKey={onSelectEventKey}
                   onEditEvent={onEditEvent}
                   scale={scale}
-                  onToggleFold={onToggleFold}
+                  onToggleFold={toggleFold}
                 />
               </div>
             );

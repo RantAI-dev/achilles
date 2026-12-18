@@ -224,6 +224,11 @@ export const CalendarModule: React.FC = () => {
     [mappedEvents, layers]
   );
 
+  // The grid follows the person's own hours; Smart schedule and Rooms keep the company's.
+  const { prefs: hourPrefs, toggleFold } = useWorkHoursPrefs(callerId);
+  const gridStartHour = hourPrefs.hours?.start ?? calSettings.workStartHour;
+  const gridEndHour = hourPrefs.hours?.end ?? calSettings.workEndHour;
+
   const calendarFocus = useCalendarFocus({
     effectiveViewMode,
     todayIso,
@@ -283,10 +288,6 @@ export const CalendarModule: React.FC = () => {
   const timeColWidth = hasSecondaryTz ? '104px' : '60px';
 
   const nowMinuteTick = useMinuteTick();
-  // The grid follows the person's own hours; Smart schedule and Rooms keep the company's.
-  const { prefs: hourPrefs, toggleFold } = useWorkHoursPrefs(callerId);
-  const gridStartHour = hourPrefs.hours?.start ?? calSettings.workStartHour;
-  const gridEndHour = hourPrefs.hours?.end ?? calSettings.workEndHour;
 
   const { nowHour, roomsNowLeftPct, nowAtMs } = useMemo(() => {
     void nowMinuteTick;
