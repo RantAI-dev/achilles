@@ -4,20 +4,13 @@
 // the storage bar, and the storage-limit banner's link into Trash. The demo store outlives one
 // test, so each starts from the fixtures.
 import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
-import { API_ONLY, ME, scriptedRuntime, tick, type Route } from '../../../../auth/__tests__/fakeServer';
-import { SessionContext } from '../../../../auth/SessionContext';
-import { AccessProvider } from '../../../../api/AccessProvider';
+import { ME, tick, type Route } from '../../../../auth/__tests__/fakeServer';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ERROR_CODES } from '../../../../api/error-codes.gen';
 import { ApiError } from '../../../../api/errors';
-import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import type { AssetResponse, SpaceResponse } from '../../../../api/clients/workspace';
-import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
-import { AchillesProvider } from '../../../../store/AchillesContext';
 import { DriveStorageBar } from '../DriveStorageBar';
 import { TrashView } from '../TrashView';
 import { TrashedAssetView } from '../TrashedAssetView';
@@ -43,6 +36,7 @@ import {
   type DemoRewrite,
   type RecordedRequest,
 } from './demoDriveHarness';
+import { scriptedMount } from './scriptedMount';
 
 // Full-shell mounts on this shared machine run slower than the 5s default.
 setDefaultTimeout(20_000);
@@ -101,25 +95,6 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
     resolve = res;
   });
   return { promise, resolve };
-}
-
-/** Mounts one component on the scripted API door (the wrapper the storage-bar guest test builds). */
-function scriptedMount(node: ReactNode, routes: Record<string, Route>) {
-  const { runtime } = scriptedRuntime(routes, { migrated: ['workspace'] });
-  runtime.setCapabilities(['workspace']);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>
-      <RuntimeProvider runtime={runtime}>
-        <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
-          <SessionContext.Provider value={{ me: ME, signOut: async () => {} }}>
-            {children}
-          </SessionContext.Provider>
-        </AccessProvider>
-      </RuntimeProvider>
-    </QueryClientProvider>
-  );
-  return render(node, { wrapper });
 }
 
 /** Padded band divs holding no text: the empty error band a dialog must not show while idle. */
@@ -272,35 +247,19 @@ describe('the Trash view', () => {
 
   it('a refused restore in the trashed view shows the server message there', async () => {
     // Scripted door, so the refusal lands without the demo store restoring behind it.
-    const { runtime } = scriptedRuntime(
-      {
-        'POST /v1/workspace/assets/asset-1/restore': () =>
-          Response.json(
-            {
-              error: {
-                code: 'permission_denied',
-                message: ERROR_CODES.permission_denied.message,
-                requestId: 'req-1',
-              },
+    const routes: Record<string, Route> = {
+      'POST /v1/workspace/assets/asset-1/restore': () =>
+        Response.json(
+          {
+            error: {
+              code: 'permission_denied',
+              message: ERROR_CODES.permission_denied.message,
+              requestId: 'req-1',
             },
-            { status: 403 }
-          ),
-      },
-      { migrated: ['workspace'] }
-    );
-    runtime.setCapabilities(['workspace']);
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>
-        <RuntimeProvider runtime={runtime}>
-          <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
-            <SessionContext.Provider value={{ me: ME, signOut: async () => {} }}>
-              {children}
-            </SessionContext.Provider>
-          </AccessProvider>
-        </RuntimeProvider>
-      </QueryClientProvider>
-    );
+          },
+          { status: 403 }
+        ),
+    };
     const asset = {
       id: 'asset-1',
       kind: 'doc',
@@ -316,9 +275,9 @@ describe('the Trash view', () => {
       fileSummary: null,
       currentVersion: null,
     } as unknown as AssetResponse;
-    render(
+    scriptedMount(
       <TrashedAssetView asset={asset} currentUserId={ME.id} spacesById={new Map()} onBack={() => {}} />,
-      { wrapper }
+      routes
     );
     await userEvent.click(await screen.findByRole('button', { name: 'Restore' }));
     const alert = await screen.findByRole('alert');
@@ -427,24 +386,10 @@ describe('the Trash view', () => {
       currentVersion: null,
     } as unknown as AssetResponse;
     const mountTrashView = (canManage: boolean) => {
-      const { runtime } = scriptedRuntime({}, { migrated: ['workspace'] });
-      runtime.setCapabilities(['workspace']);
-      const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
       const spaces = new Map<string, SpaceResponse>([
         [ENGINEERING_SPACE_ID, { id: ENGINEERING_SPACE_ID, access: { canManage } } as unknown as SpaceResponse],
       ]);
-      const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={queryClient}>
-          <RuntimeProvider runtime={runtime}>
-            <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
-              <SessionContext.Provider value={{ me: ME, signOut: async () => {} }}>
-                <AchillesProvider dataSource={seedWorkspaceDataSource}>{children}</AchillesProvider>
-              </SessionContext.Provider>
-            </AccessProvider>
-          </RuntimeProvider>
-        </QueryClientProvider>
-      );
-      return render(
+      return scriptedMount(
         <TrashView
           assets={[asset]}
           currentUserId={DAVID_ID}
@@ -454,7 +399,8 @@ describe('the Trash view', () => {
           isFetchingNextPage={false}
           onShowMore={() => {}}
         />,
-        { wrapper }
+        {},
+        { store: true }
       );
     };
 
@@ -941,28 +887,15 @@ describe('the storage bar', () => {
     // A guest session from the start, as a signed-in guest has: the bar renders nothing and
     // the hook never calls /storage (the demo harness's persona switch is mid-session, so the
     // full-shell guest case is covered by the hook's own guest test in useWorkspaceTrash).
-    const { runtime, calls } = scriptedRuntime(
+    const guestMe = { ...ME, organization: { ...ME.organization, role: 'guest' as const } };
+    const { calls } = scriptedMount(
+      <DriveStorageBar />,
       {
         'GET /v1/workspace/storage': () =>
           Response.json({ usedBytes: 1, activeBytes: 1, trashBytes: 0, limitBytes: 100 }),
       },
-      { migrated: ['workspace'] }
+      { me: guestMe }
     );
-    runtime.setCapabilities(['workspace']);
-    const guestMe = { ...ME, organization: { ...ME.organization, role: 'guest' } };
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={queryClient}>
-        <RuntimeProvider runtime={runtime}>
-          <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
-            <SessionContext.Provider value={{ me: guestMe, signOut: async () => {} }}>
-              {children}
-            </SessionContext.Provider>
-          </AccessProvider>
-        </RuntimeProvider>
-      </QueryClientProvider>
-    );
-    render(<DriveStorageBar />, { wrapper });
     await tick(50);
     expect(calls).toEqual([]);
     expect(screen.queryAllByRole('meter')).toHaveLength(0);
