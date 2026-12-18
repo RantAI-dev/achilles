@@ -59,8 +59,12 @@ export function useEditorAsset(assetId: string | null | undefined) {
   // one, else from the link's answer. The link download is named only while the link alone
   // opened it (no normal answer), since the asset download route refuses a link-only viewer.
   const normalResponse = !refused && data ? data : null;
-  const fileAsset =
-    normalResponse?.kind === 'file'
+  // While the normal read is pending, a link record waits: a member with normal access must mint once,
+  // through the asset route, not first through the link and then again through the asset.
+  const awaitingNormal = Boolean(linkForAsset) && query.isPending;
+  const fileAsset = awaitingNormal
+    ? null
+    : normalResponse?.kind === 'file'
       ? normalResponse
       : linkForAsset?.asset.kind === 'file'
         ? linkForAsset.asset

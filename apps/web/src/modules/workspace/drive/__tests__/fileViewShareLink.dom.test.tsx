@@ -9,7 +9,7 @@ import { demoRuntime } from '../../../../api/demoRuntime';
 import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import { ALEX_ID, JORDAN_ID, resetDemo, type RecordedRequest } from './demoDriveHarness';
-import { mountShareLink } from './shareLinkOpenHarness';
+import { grantJordan, mountShareLink } from './shareLinkOpenHarness';
 
 // A download is an anchor click. Here a click would navigate the test page to its blob: URL, and the
 // next test's share-link route would be lost, so the click is recorded instead of performed.
@@ -108,5 +108,17 @@ describe('a file opened through a share link', () => {
     expect(anchorClicks[0]!.download).toBe('linked-note.txt');
     expect(anchorClicks[0]!.href.startsWith('blob:')).toBe(true);
     expect(recorded.some((r) => r.path.includes('/download') && r.path.includes('/assets/'))).toBe(false);
+  });
+
+  it('a member with normal access who opened the link mints once, through the asset route', async () => {
+    const { assetId, token } = await linkedTextFile('member text');
+    await grantJordan(assetId, 'viewer');
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded);
+
+    expect(await screen.findByText((_, el) => el?.tagName === 'PRE' && el.textContent === 'member text')).toBeTruthy();
+    const assetMints = recorded.filter((r) => r.method === 'GET' && r.path.startsWith(`/v1/workspace/assets/${assetId}/download`));
+    expect(assetMints).toHaveLength(1);
+    expect(recorded.filter((r) => r.path === '/v1/workspace/share-links/download')).toHaveLength(0);
   });
 });
