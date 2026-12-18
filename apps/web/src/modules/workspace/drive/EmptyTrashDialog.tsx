@@ -61,10 +61,9 @@ export async function drainEmptyTrash(
       totals.failed += outcome.failedCount + outcome.skippedRefusedCount;
       const cursor = outcome.nextCursor ?? null;
       const stuck = outcome.purgedCount === 0 && (cursor === null || cursor === sentCursor);
-      if (!outcome.hasMore || stuck || calls >= MAX_EMPTY_TRASH_CALLS) {
-        totals.more = outcome.hasMore && (stuck || calls >= MAX_EMPTY_TRASH_CALLS);
-        break;
-      }
+      // Set before the next call, so a call that throws still reports what the last answer left.
+      totals.more = outcome.hasMore;
+      if (!outcome.hasMore || stuck || calls >= MAX_EMPTY_TRASH_CALLS) break;
       sentCursor = cursor;
       outcome = await emptyOnce(cursor);
       calls += 1;
