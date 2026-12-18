@@ -24,7 +24,7 @@ export const TeamIntake: React.FC<{ teamId: string }> = ({ teamId }) => {
 
   return (
     <section
-      aria-label={`${team.name} intake`}
+      aria-label={`${team.name} team inbox`}
       className="flex h-full min-h-[420px] flex-col"
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-4 py-3">

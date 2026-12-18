@@ -1,3 +1,5 @@
+import { TeamIntake } from '../../../approvals/TeamIntake';
+import { useAccess } from '../../../../api/AccessProvider';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, Link2, Layers, Pencil, Pin, PinOff, Plus } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
@@ -28,7 +30,7 @@ interface TeamPageProps {
   onCreateWork: (defaults: { teamId?: string; projectId?: string; context?: ContextKey }) => void;
 }
 
-type TeamTab = 'work' | 'members' | 'contexts';
+type TeamTab = 'work' | 'members' | 'contexts' | 'intake';
 
 const tabClass = (active: boolean) =>
   `relative inline-flex h-10 shrink-0 items-center gap-1.5 px-1 text-[13px] font-medium transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-sm ${
@@ -51,6 +53,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
   } = useAchilles();
   const openProfile = useOpenPersonProfile();
   const isPhone = useIsPhone();
+  const intakeEnabled = useAccess().canAccess('approvals');
   const [phoneGrouping] = usePhoneTaskGrouping();
   const page = workTeams.page?.kind === 'team' ? workTeams.page : null;
   const team = page ? directoryTeams.find((t) => t.id === page.teamId) : undefined;
@@ -62,7 +65,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
     setLinkOpen(false);
   }, [team?.id]);
 
-  const tab: TeamTab = page?.tab ?? 'work';
+  const tab: TeamTab = page?.tab === 'intake' && !intakeEnabled ? 'work' : page?.tab ?? 'work';
   const memberIds = useMemo(() => (team ? teamMemberIds(team) : []), [team]);
   const members = useMemo(
     () => memberIds.map((id) => users.find((u) => u.id === id)).filter((u): u is (typeof users)[number] => Boolean(u)),
@@ -136,6 +139,11 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
             Work
             <span className="text-xs font-normal tabular-nums text-fg-3">{work.length}</span>
           </button>
+          {intakeEnabled && (
+            <button type="button" role="tab" aria-selected={tab === 'intake'} onClick={() => goTab('intake')} className={tabClass(tab === 'intake')}>
+              Intake
+            </button>
+          )}
           <button type="button" role="tab" aria-selected={tab === 'members'} onClick={() => goTab('members')} className={tabClass(tab === 'members')}>
             Members
             <span className="text-xs font-normal tabular-nums text-fg-3">{members.length}</span>
@@ -148,6 +156,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ workTeams, onCreateWork }) =
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">
+        {tab === 'intake' && <TeamIntake key={team.id} teamId={team.id} />}
         {tab === 'work' && (
           <div className="mx-auto w-full max-w-[1180px] px-6 py-4 max-md:px-4">
             <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-fg-2">

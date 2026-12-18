@@ -92,6 +92,8 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
     expect(state().dataset.page).toStartWith('team:');
     expect(screen.getByRole('tab', { name: /Work/ })).toBeTruthy();
+    await user.click(screen.getByRole('tab', { name: 'Intake' }));
+    expect(await screen.findByRole('region', { name: 'Engineering team inbox' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: /^Today/ }));
     await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Team views' })).toBeNull());
