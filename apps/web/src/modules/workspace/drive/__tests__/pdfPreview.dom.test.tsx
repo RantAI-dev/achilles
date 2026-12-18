@@ -427,7 +427,7 @@ describe('PdfPreview page turns', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(2));
     // The render went to an offscreen canvas; the visible one still shows page 1's frame.
-    expect(state.renderTargets[state.renderTargets.length - 1]).not.toBe(canvas);
+    expect(state.renderTargets[state.renderTargets.length - 1] === canvas).toBe(false);
     expect(canvas.width).toBe(120);
     expect(canvas.className).toContain('block');
 
