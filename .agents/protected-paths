@@ -200,6 +200,8 @@
 # The shared PR body guard and its tests: a loosened regex lets an attribution line through on any run.
 ^scripts/pr-body-guard\.sh$
 ^tests/scripts/pr_body_guard_test\.sh$
+# The ci-required wiring test: a dropped or flipped step there silently disables a verdict above.
+^tests/scripts/ci_wiring_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
 # The merge lane's cases: a loosened case lets a loosened lane through. The lane's own scripts are

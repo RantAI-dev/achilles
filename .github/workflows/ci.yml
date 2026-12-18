@@ -408,6 +408,7 @@ jobs:
           bash tests/scripts/ci_verdict_test.sh
           bash tests/scripts/ci_reuse_verdict_test.sh
           bash tests/scripts/pr_body_guard_test.sh
+          bash tests/scripts/ci_wiring_test.sh
       # The plan guard checked the body as of this run's event. Re-check the live body here, on
       # every pull_request run and both verdict paths: an edit made while a full run was in flight
       # (its own edit run failed the plan early) must not slip past that full run's green verdict.
