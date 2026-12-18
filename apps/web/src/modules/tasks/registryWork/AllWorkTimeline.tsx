@@ -7,7 +7,7 @@ import { STATUS_TONE_CLASS } from '../taskVisuals';
 import { WorkStatusBadge, WorkTypeIcon } from './Visuals';
 import type { CustomWorkType } from './types';
 import { kindOf, stageLabel } from './workflow';
-import { isBlocked, projectOf } from './workRules';
+import { isBlocked, projectOf, readinessOf } from './workRules';
 
 const DAY_MS = 86_400_000;
 
@@ -160,7 +160,7 @@ export const AllWorkTimeline: React.FC<AllWorkTimelineProps> = ({
               <td>{task.startDate || task.dueDate || 'Unscheduled'}</td>
               <td>{task.dueDate || 'Unscheduled'}</td>
               <td>{stageLabel(task, customTypes)}</td>
-              <td>{isBlocked(task, allItems) ? `Blocked by ${task.blockedByKey}` : 'Ready'}</td>
+              <td>{readinessOf(task, allItems)}</td>
             </tr>
           ))}
         </tbody>

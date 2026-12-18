@@ -13,7 +13,7 @@ import {
   childrenOf,
   consumersOf,
   depthOf,
-  isBlocked,
+  waitingOnDependency,
   parentCandidates,
   parentOf,
   progressOf,
@@ -60,7 +60,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
   const blockerList = blockerCandidates(item, allItems);
   const blockerOptions = blocker && !blockerList.some((row) => row.id === blocker.id) ? [blocker, ...blockerList] : blockerList;
   const consumers = consumersOf(item, allItems);
-  const blocked = isBlocked(item, allItems);
+  const blocked = waitingOnDependency(item, allItems);
   const steps = item.subtasks ?? [];
   const doneSteps = steps.filter((step) => step.done).length;
   const childAllowed = canHaveChildren(item, allItems);

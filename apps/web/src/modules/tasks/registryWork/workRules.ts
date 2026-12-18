@@ -1,7 +1,7 @@
 import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { canViewProject, isOrgAdmin } from '../../../lib/permissions';
 import { formatTaskDueDate, isIsoDate } from '../../../lib/taskDates';
-import { workChangeError, workParent } from '../../../lib/workHierarchy';
+import { pendingPrerequisite, workChangeError, workParent } from '../../../lib/workHierarchy';
 import type { ContextKey, WorkTeams } from '../workTeams/contract';
 import type {
   ColumnPrefs,
@@ -100,11 +100,15 @@ export function prerequisitesOf(item: TaskItem, items: TaskItem[]): TaskItem[] {
 }
 
 export function isBlocked(item: TaskItem, items: TaskItem[]): boolean {
+  return waitingOnDependency(item, items) || childrenOf(item, items).some(pendingPrerequisite);
+}
+
+export function waitingOnDependency(item: TaskItem, items: TaskItem[]): boolean {
   if (!item.blockedByKey) return false;
   const dep = items.find((row) => row.key === item.blockedByKey);
   if (!dep) return true;
   if (dep.issueType === 'epic') return false;
-  return !(dep.completed || dep.status === 'done');
+  return pendingPrerequisite(dep);
 }
 
 export function consumersOf(item: TaskItem, items: TaskItem[]): TaskItem[] {
@@ -146,8 +150,8 @@ export function subtreeHeight(item: TaskItem, items: TaskItem[]): number {
 }
 
 export function readinessOf(item: TaskItem, items: TaskItem[]): string {
-  const openChildren = childrenOf(item, items).filter((child) => !(child.completed || child.status === 'done')).length;
-  const blocked = isBlocked(item, items);
+  const openChildren = childrenOf(item, items).filter(pendingPrerequisite).length;
+  const blocked = waitingOnDependency(item, items);
   if (blocked) {
     const openCount = openChildren ? ` · ${openChildren} open child${openChildren === 1 ? '' : 'ren'}` : '';
     return `Blocked by ${item.blockedByKey}${openCount}`;

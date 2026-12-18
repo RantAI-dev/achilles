@@ -71,3 +71,13 @@ test('reopening and completing the same occurrence cannot duplicate its successo
   expect(first[0]?.previousOccurrenceId).toBe(recurring.id);
   expect(repeatAfterCompletion(first, recurring.id, 'again')).toHaveLength(2);
 });
+
+test('parent readiness covers every advance and ordinary edits cannot decide approvals', () => {
+  for (const status of ['in_progress', 'in_review', 'done'] as const) {
+    expect(workChangeError(all, child, { status })).toBeTruthy();
+    expect(workChangeError([child, { ...leaf, status: 'declined' }], child, { status })).toBeNull();
+  }
+  expect(workChangeError(all, child, { title: 'Still editable' })).toBeNull();
+  const approval = { ...other, workType: 'Approval' as const };
+  expect(workChangeError([approval], approval, { completed: true })).toBeTruthy();
+});

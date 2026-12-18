@@ -66,6 +66,11 @@ function graphProblem(rows: TaskItem[], item: TaskItem) {
   return null;
 }
 
+export function pendingPrerequisite(item: TaskItem): boolean {
+  return !item.completed && item.status !== 'done' && item.status !== 'declined' &&
+    !('archived' in item && item.archived === true);
+}
+
 export function workChangeError(items: TaskItem[], target: TaskItem, patch: Partial<TaskItem>): string | null {
   const next = { ...target, ...normalizeParent(items, patch) };
   const moving = target.projectId !== next.projectId;
@@ -93,14 +98,17 @@ export function workChangeError(items: TaskItem[], target: TaskItem, patch: Part
   }
   if ('status' in patch || 'completed' in patch) {
     if (next.issueType === 'epic') return 'Epic progress follows its children.';
+    if (target.workType === 'Approval' || next.workType === 'Approval') return 'Decide this approval in Requests.';
     const finishing = patch.completed === true || patch.status === 'done';
-    if (finishing && children.some((t) => !t.completed)) return 'Finish open children first.';
+    const advancing = finishing || patch.status === 'in_progress' || patch.status === 'in_review';
+    const waitingOnChildren = advancing && children.some(pendingPrerequisite);
     if (
-      (finishing || patch.status === 'in_progress' || patch.status === 'in_review') &&
+      advancing &&
       next.blockedByKey &&
-      !items.some((t) => t.key === next.blockedByKey && t.status === 'done')
+      !items.some((t) => t.key === next.blockedByKey && !pendingPrerequisite(t))
     )
-      return 'Resolve the prerequisite first.';
+      return waitingOnChildren ? 'Resolve the prerequisite and finish open children first.' : 'Resolve the prerequisite first.';
+    if (waitingOnChildren) return 'Finish open children first.';
   }
   return null;
 }
