@@ -99,6 +99,16 @@ fn checkpoint_wait(shutdown_timeout: Duration) -> Duration {
     (shutdown_timeout / 2).max(minus_two)
 }
 
+/// Splits the whole shutdown timeout between the gateway drain and the room checkpoint
+/// wait: `(gateway, checkpoint)`. Rooms keep their `checkpoint_wait` share and the
+/// gateway gets the rest, so a socket lease ignoring the close cannot spend the share
+/// rooms need to land their checkpoints. The shares sum to at most `shutdown_timeout`.
+pub(crate) fn shutdown_budget(shutdown_timeout: Duration) -> (Duration, Duration) {
+    let checkpoint = checkpoint_wait(shutdown_timeout);
+    let gateway = shutdown_timeout.saturating_sub(checkpoint);
+    (gateway, checkpoint)
+}
+
 /// Boot fails when a handler accepts updates the store would refuse: a room must never
 /// accept an update its own commit then rejects.
 fn check_handler_limits(
@@ -156,7 +166,7 @@ pub fn build(
     let access: Arc<dyn AccessCheck> = Arc::new(WorkspaceAccessCheck::new(workspace.clone()));
     let config = CollabConfig {
         max_frame_bytes,
-        shutdown_checkpoint_wait: checkpoint_wait(shutdown_timeout),
+        shutdown_checkpoint_wait: shutdown_budget(shutdown_timeout).1,
         ..CollabConfig::default()
     };
     let manager = RoomManager::new(config, room_store, access, handlers.clone());
@@ -304,6 +314,30 @@ mod tests {
             Duration::from_secs(118),
             "120 s minus 2 s"
         );
+    }
+
+    #[test]
+    fn shutdown_budget_shares_never_exceed_the_timeout_and_checkpoint_stays_positive() {
+        let mut cases: Vec<Duration> = (0..=120).map(Duration::from_secs).collect();
+        cases.extend([
+            Duration::from_millis(1),
+            Duration::from_millis(500),
+            Duration::from_millis(999),
+            Duration::from_millis(1500),
+        ]);
+        for timeout in cases {
+            let (gateway, checkpoint) = shutdown_budget(timeout);
+            assert!(
+                gateway + checkpoint <= timeout,
+                "shares exceed {timeout:?}: gateway {gateway:?}, checkpoint {checkpoint:?}"
+            );
+            if timeout >= Duration::from_secs(1) {
+                assert!(
+                    checkpoint > Duration::ZERO,
+                    "the checkpoint share of {timeout:?} must be positive"
+                );
+            }
+        }
     }
 
     #[tokio::test]
