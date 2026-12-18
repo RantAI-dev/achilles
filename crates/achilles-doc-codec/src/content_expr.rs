@@ -184,6 +184,10 @@ static ALLOWED_STATIC: std::sync::OnceLock<std::collections::HashMap<String, BTr
 /// `schema` must be the `schema()` singleton: the map is cached per process, so a
 /// different schema would silently get the singleton's map. The identity assert
 /// makes that contract fail loudly instead of serving the wrong map.
+///
+/// # Panics
+///
+/// When `schema` is not the `schema()` singleton.
 pub fn allowed_map_cached(
     schema: &'static Schema,
 ) -> &'static std::collections::HashMap<String, BTreeSet<String>> {
