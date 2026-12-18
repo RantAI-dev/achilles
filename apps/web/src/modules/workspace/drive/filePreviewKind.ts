@@ -9,7 +9,7 @@ export type FilePreviewKind = 'image' | 'video' | 'audio' | 'text' | 'pdf' | 'of
 /** Plain text previews stop here: over this many bytes the file is download-only. */
 export const TEXT_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 
-/** PDF previews stop at the server's default max blob size (25 MiB): over it, download only. */
+/** PDF previews stop at the server's default max blob size (25 MiB): over it, the PDF preview is download-only. */
 export const PDF_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -62,13 +62,7 @@ export function filePreviewKind(input: {
   if (IMAGE_TYPES.has(declared)) return 'image';
   if (VIDEO_TYPES.has(declared)) return 'video';
   if (AUDIO_TYPES.has(declared)) return 'audio';
-  if (declared === 'application/pdf') {
-    const size = input.sizeBytes;
-    if (size !== null && size !== undefined && Number.isFinite(size) && size > PDF_PREVIEW_MAX_BYTES) {
-      return 'download';
-    }
-    return 'pdf';
-  }
+  if (declared === 'application/pdf') return 'pdf';
   if (OFFICE_TYPES.has(declared)) return 'office';
   if (isTextFileKind(input.contentType, input.filename)) {
     const size = input.sizeBytes;

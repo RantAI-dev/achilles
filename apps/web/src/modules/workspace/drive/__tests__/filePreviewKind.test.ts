@@ -78,10 +78,10 @@ describe('filePreviewKind PDF type', () => {
     expect(at('application/pdf', 'slides.pdf', null)).toBe('pdf');
   });
 
-  it('a PDF over 25 MiB is download-only, at the cap it previews', () => {
+  it('the kind is pdf whatever the size; PdfPreview enforces the 25 MiB cap', () => {
     expect(PDF_PREVIEW_MAX_BYTES).toBe(25 * 1024 * 1024);
     expect(at('application/pdf', 'big.pdf', PDF_PREVIEW_MAX_BYTES)).toBe('pdf');
-    expect(at('application/pdf', 'big.pdf', PDF_PREVIEW_MAX_BYTES + 1)).toBe('download');
+    expect(at('application/pdf', 'big.pdf', PDF_PREVIEW_MAX_BYTES + 1)).toBe('pdf');
   });
 });
 
