@@ -30,5 +30,5 @@ export function handleDownloadAttachment(ctx: RequestContext): Response {
   const blob = viewerRow ? visibleAttachmentBlob(ctx.store, conv, viewerRow, blobId) : undefined;
   if (!blob) return errorResponse('not_found', ctx.requestId);
 
-  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob);
+  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob, auth.caller.userId);
 }

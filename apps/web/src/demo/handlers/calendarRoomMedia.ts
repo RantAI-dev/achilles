@@ -350,5 +350,5 @@ export function handleDownloadRoomMedia(ctx: RequestContext): Response {
   const wanted = variant === 'thumbnail' && mediaRes.item.thumbnailBlobId !== null ? mediaRes.item.thumbnailBlobId : mediaRes.item.blobId;
   const blob = ctx.store.chat.blobs.get(wanted);
   if (!blob) return errorResponse('not_found', ctx.requestId);
-  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob);
+  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob, auth.caller.userId);
 }

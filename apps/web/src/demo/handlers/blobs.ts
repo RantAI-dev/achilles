@@ -152,7 +152,8 @@ function isValidContentType(value: string): boolean {
 export function issueDemoBlobDownload(
   ctx: RequestContext,
   auditOrgId: string,
-  blob: BlobRecord
+  blob: BlobRecord,
+  actorId: string
 ): Response {
   if (blob.status !== 'ready') {
     return errorResponse('conflict', ctx.requestId);
@@ -165,7 +166,7 @@ export function issueDemoBlobDownload(
     blobId: blob.id,
     expiresAtMs: nowMs + DOWNLOAD_TTL_MS,
   });
-  ctx.store.audit(auditOrgId, 'blob.download_issued', 'blob', blob.id);
+  ctx.store.audit(auditOrgId, 'blob.download_issued', 'blob', blob.id, undefined, actorId);
 
   return jsonResponse(
     {
@@ -468,7 +469,7 @@ export function handleDownloadBlob(ctx: RequestContext): Response {
   if (blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('permission_denied', ctx.requestId);
   }
-  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob);
+  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob, auth.caller.userId);
 }
 
 export async function handleDemoBlobUpload(ctx: RequestContext): Promise<Response> {

@@ -302,6 +302,12 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
       createdBy: caller.userId,
       createdAt: ctx.store.nowIso(),
     });
+    // The server's duplicate hook audits the copied version like an attach does.
+    ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', copy.id, {
+      versionNumber: sourceVersion.versionNumber,
+      blobId: sourceVersion.blobId,
+      sizeBytes: ctx.store.chat.blobs.get(sourceVersion.blobId)?.sizeBytes ?? 0,
+    });
   }
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });

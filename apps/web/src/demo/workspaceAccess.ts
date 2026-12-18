@@ -61,8 +61,8 @@ function isActiveTeamMember(store: DemoStore, orgId: string, teamId: string, use
 export function spaceRelation(store: DemoStore, space: SpaceRecord, caller: CallerContext): SpaceRelation {
   // A guest sees a Space only through explicit guest tuples, never through its visibility.
   if (caller.role === 'guest') {
-    const granted = store.workspace.guestSpaceAccess.has(guestSpaceKey(caller.orgId, space.id, caller.userId));
-    return { manager: false, viewer: granted, editor: granted };
+    const granted = store.workspace.guestSpaceAccess.get(guestSpaceKey(caller.orgId, space.id, caller.userId));
+    return { manager: false, viewer: granted?.viewer ?? false, editor: granted?.editor ?? false };
   }
   const row = explicitRow(store, space.id, caller.userId);
   const admin = isOrgAdmin(caller.role);

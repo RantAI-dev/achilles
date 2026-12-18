@@ -233,6 +233,20 @@ export async function grantGuestSpaceAccess(target: ContractTarget, orgId: strin
   }
 }
 
+/** Gives a guest one direct viewer or editor tuple on one Space. */
+export async function grantGuestSpaceRelation(target: ContractTarget, orgId: string, spaceId: string, guestUserId: string, relation: "viewer" | "editor"): Promise<void> {
+  if (target.name === "demo") return (await demoHook()).grantGuestSpaceRelation(orgId, spaceId, guestUserId, relation);
+  await query(
+    "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) " +
+      "VALUES ($1, $2, 'space', $3, $4, 'guest', $5, NULL)",
+    crypto.randomUUID(),
+    orgId,
+    spaceId,
+    relation,
+    guestUserId,
+  );
+}
+
 /** The metadata of every workspace.file_version_created audit row in the org, oldest first. */
 export async function fileVersionCreatedAudit(target: ContractTarget, orgId: string): Promise<{ blobId: string | null; versionNumber: string | null; sizeBytes: string | null }[]> {
   if (target.name === "demo") return (await demoHook()).fileVersionCreatedAudit(orgId);
