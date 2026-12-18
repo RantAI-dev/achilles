@@ -188,6 +188,17 @@ describe('Download', () => {
     expect(recorded.some((r) => r.path.includes('demo-downloads'))).toBe(false);
   });
 
+  it('a non-file row menu offers no Download', async () => {
+    mountDrive(driveRuntime([]));
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByRole('heading', { level: 1, name: 'My Drive' });
+    const table = await screen.findByRole('table');
+    const row = within(table).getByText('Personal Q1 Leadership Scratchpad').closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
+    await screen.findByRole('menuitem', { name: 'Open' });
+    expect(screen.queryByRole('menuitem', { name: 'Download' })).toBeNull();
+  });
+
   it('the open-file card downloads a file no editor here opens', async () => {
     const assetId = await seedUploadedFile('card.pdf');
     const recorded: RecordedRequest[] = [];
