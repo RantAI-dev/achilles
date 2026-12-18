@@ -168,6 +168,7 @@ pub(crate) fn service_spec(service_id: &str) -> Result<(&'static str, Option<&'s
         "system_access" => Ok(("work_item", Some("Manager approval"))),
         "time_off" => Ok(("none", Some("Manager approval"))),
         "product_feedback" => Ok(("none", None)),
+        "work_approval" => Ok(("none", None)),
         _ => Err(invalid("/serviceId")),
     }
 }

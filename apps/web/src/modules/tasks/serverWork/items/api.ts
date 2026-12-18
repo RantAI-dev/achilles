@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { isApiError, isRefused } from '../../../../api/errors';
 import { createWorkContextsClient } from '../../../../api/clients/work/contexts';
+import { createWorkDeliveryClient } from '../../../../api/clients/work/delivery';
 import {
   createWorkItemsClient,
   type WorkItemDetail,
@@ -36,6 +37,8 @@ export const workKeys = {
     ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'comments', itemId] as const,
   history: (scope: WorkScope, itemId: string) =>
     ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'history', itemId] as const,
+  approvals: (scope: WorkScope, itemId: string) =>
+    ['work', scope.epoch, scope.orgId, scope.userId, 'items', 'approvals', itemId] as const,
   projects: (scope: WorkScope) =>
     ['work', scope.epoch, scope.orgId, scope.userId, 'projects'] as const,
   products: (scope: WorkScope) =>
@@ -51,7 +54,8 @@ export function useWorkClients() {
   return useMemo(() => {
     const items = createWorkItemsClient(transport);
     const contexts = createWorkContextsClient(transport);
-    return { transport, items, contexts };
+    const delivery = createWorkDeliveryClient(transport);
+    return { transport, items, contexts, delivery };
   }, [transport]);
 }
 

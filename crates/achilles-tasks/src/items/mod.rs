@@ -1,6 +1,7 @@
 //! Work items domain services: CRUD, hierarchy, unified wait-graph cycle checks,
 //! links, collaboration, checklist promotion, atomic bulk edit, and saved views.
 pub mod actions;
+pub mod approvals;
 pub mod collab;
 pub mod detail;
 pub mod links;
@@ -558,6 +559,9 @@ pub(crate) const ACTIVE_BLOCKER: &str = "(EXISTS (
 ) OR EXISTS (
     SELECT 1 FROM tasks c WHERE c.org_id = w.org_id AND c.parent_id = w.id
       AND NOT c.is_archived AND c.category NOT IN ('done', 'declined')
+) OR EXISTS (
+    SELECT 1 FROM work_approval_links al
+    WHERE al.org_id = w.org_id AND al.item_id = w.id AND al.status <> 'approved'
 ))";
 
 pub async fn has_active_blocker(

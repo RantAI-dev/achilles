@@ -34,6 +34,7 @@ import {
   requireReadRequest,
   validateAssigneeForTarget,
 } from './requestState';
+import { projectRequestResubmission } from './approvals';
 import {
   parseFulfillInput,
   parseResolveInput,
@@ -101,19 +102,24 @@ export function handleResubmitRequest(ctx: RequestContext): Promise<Response> {
       answers = cloneJson(row.answers);
     }
     const nextRevision = row.revision + 1;
+    const stepMap: Array<{ oldId: string; newId: string }> = [];
     const copied = found.steps
       .filter((candidate) => candidate.revision === row.revision)
-      .map((candidate) => ({
-        id: newId(),
-        revision: nextRevision,
-        name: candidate.name,
-        approverId: candidate.approverId,
-        teamId: candidate.teamId,
-        status: 'pending',
-        decidedBy: null,
-        decidedAt: null,
-        reason: null,
-      }));
+      .map((candidate) => {
+        const id = newId();
+        stepMap.push({ oldId: candidate.id, newId: id });
+        return {
+          id,
+          revision: nextRevision,
+          name: candidate.name,
+          approverId: candidate.approverId,
+          teamId: candidate.teamId,
+          status: 'pending',
+          decidedBy: null,
+          decidedAt: null,
+          reason: null,
+        };
+      });
     const updated: WorkRequestRow = {
       ...row,
       answers,
@@ -126,6 +132,7 @@ export function handleResubmitRequest(ctx: RequestContext): Promise<Response> {
       updatedAt: nowIso(),
     };
     d.state.requests.set(row.id, updated);
+    projectRequestResubmission(d, row.revision, updated, stepMap, note);
     audit(d, 'work.request_resubmitted', 'work_request', row.id, {
       revision: nextRevision,
     });

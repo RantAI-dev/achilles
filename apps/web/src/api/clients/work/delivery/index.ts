@@ -1,5 +1,8 @@
 import type { Transport } from '../../../http';
 import type { components } from '../../../schema.gen';
+import { createWorkApprovalClient } from './approvals';
+
+export * from './approvals';
 
 type Schema = components['schemas'];
 
@@ -567,6 +570,7 @@ export function createWorkDeliveryClient(t: Transport) {
         body,
       });
     },
+    ...createWorkApprovalClient(t),
   };
 }
 

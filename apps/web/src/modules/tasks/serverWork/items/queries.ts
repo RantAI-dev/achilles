@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query';
+import type { WorkItemApprovalLink } from '../../../../api/clients/work/delivery';
 import type {
   WorkCommentPage,
   WorkHistoryPage,
@@ -250,5 +251,23 @@ export function useResolvedWorkRefs(ids: readonly (string | null | undefined)[],
       return { id, available: false, loading: refs.pending.has(id) };
     },
     [refs],
+  );
+}
+
+export function useWorkApprovals(itemId: string, enabled = true) {
+  const { delivery } = useWorkClients();
+  const scope = useWorkScope();
+  const queryClient = useWorkQueryClient();
+  return useQuery(
+    {
+      queryKey: workKeys.approvals(scope, itemId),
+      queryFn: async ({ signal }) => {
+        const page = await delivery.listWorkApprovalRequests(itemId, { limit: 100 }, signal);
+        return page.data as WorkItemApprovalLink[];
+      },
+      enabled: enabled && Boolean(itemId),
+      retry: workReadRetry(queryClient),
+    },
+    queryClient,
   );
 }

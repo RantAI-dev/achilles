@@ -213,6 +213,43 @@ async fn evaluate_readiness(
             });
         }
 
+        let approval_rows: Vec<(Uuid, Uuid, Uuid, Uuid, i32, String, i64)> = sqlx::query_as(
+            "SELECT al.item_id, al.id, al.request_id, al.request_step_id, al.revision, \
+                    al.status, al.version \
+             FROM work_approval_links al \
+             WHERE al.org_id=$1 AND (al.item_id=$2 OR al.item_id IN ( \
+                 SELECT c.id FROM tasks c WHERE c.org_id=$1 AND c.parent_id=$2 \
+             )) ORDER BY al.id",
+        )
+        .bind(caller.org_id)
+        .bind(item_id)
+        .fetch_all(&mut *conn)
+        .await
+        .map_err(db)?;
+        let mut has_blocked_approval = false;
+        for (link_item, link_id, request_id, step_id, revision, status, link_version) in
+            approval_rows
+        {
+            hasher.update(b"approval");
+            hasher.update(link_item.as_bytes());
+            hasher.update(link_id.as_bytes());
+            hasher.update(request_id.as_bytes());
+            hasher.update(step_id.as_bytes());
+            hasher.update(revision.to_be_bytes());
+            hasher.update(status.as_bytes());
+            hasher.update(link_version.to_be_bytes());
+            if status != "approved" {
+                has_blocked_approval = true;
+            }
+        }
+        if has_blocked_approval {
+            blockers.push(ReleaseBlocker {
+                kind: "blocked_approval".to_owned(),
+                item_id: Some(item_id.to_string()),
+                message: "Resolve approval gates before confirming the release.".to_owned(),
+            });
+        }
+
         let feat_rows: Vec<(Uuid, String, String, i64)> = sqlx::query_as(
             "SELECT f.id, f.name, f.stage, f.version \
              FROM work_features wf \

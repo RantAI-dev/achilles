@@ -516,6 +516,7 @@ pub async fn decide_service_request(
         _ => return Err(invalid("/decision")),
     }
 
+    crate::items::approvals::sync_request_decision(&mut tx, caller, id).await?;
     let updated_row = fetch_raw(&mut tx, caller.org_id, id).await?;
     let updated_steps = fetch_steps(&mut tx, caller.org_id, id).await?;
     let result = hydrate(&mut tx, caller, updated_row, updated_steps).await?;
@@ -579,12 +580,14 @@ pub async fn resubmit_request(
     .await
     .map_err(db)?;
 
+    let mut step_map = Vec::new();
     for prev in steps.iter().filter(|s| s.revision == row.revision) {
+        let new_step_id = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO work_request_steps(id, org_id, request_id, revision, name, approver_id, team_id)
              VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
-        .bind(Uuid::now_v7())
+        .bind(new_step_id)
         .bind(caller.org_id)
         .bind(id)
         .bind(next_revision)
@@ -594,7 +597,17 @@ pub async fn resubmit_request(
         .execute(&mut *tx)
         .await
         .map_err(db)?;
+        step_map.push((prev.id, new_step_id));
     }
+    crate::items::approvals::sync_request_resubmission(
+        &mut tx,
+        caller,
+        id,
+        next_revision,
+        &step_map,
+        &note,
+    )
+    .await?;
 
     let updated_row = fetch_raw(&mut tx, caller.org_id, id).await?;
     let updated_steps = fetch_steps(&mut tx, caller.org_id, id).await?;

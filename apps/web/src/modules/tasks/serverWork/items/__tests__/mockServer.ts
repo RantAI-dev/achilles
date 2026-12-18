@@ -1,4 +1,5 @@
 import type { MeResponse } from '../../../../../auth/__tests__/fakeServer';
+import type { WorkItemApprovalLink } from '../../../../../api/clients/work/delivery';
 
 import {
   createFixtures,
@@ -56,6 +57,7 @@ export function createMockServer(options: MockServerOptions = {}) {
   const fixtures = createFixtures();
   const { directory, teamRows, projects, products, comments, history } = fixtures;
   const { details } = fixtures;
+  const approvalLinks = new Map<string, WorkItemApprovalLink[]>();
   const requests: Recorded[] = [];
   let intercept: ((req: Recorded) => Response | null | Promise<Response | null>) | null = null;
   let nextId = 100;
@@ -71,7 +73,10 @@ export function createMockServer(options: MockServerOptions = {}) {
         .filter((other) => other.blockedByIds.includes(row.id))
         .map((other) => other.id)
         .sort();
-      row.isBlocked = row.blockedByIds.some((id) => {
+      const hasOpenApproval = (approvalLinks.get(row.id) ?? []).some(
+        (link) => link.status !== 'approved',
+      );
+      row.isBlocked = hasOpenApproval || row.blockedByIds.some((id) => {
         const blocker = details.get(id);
         return blocker !== undefined && !blocker.isArchived && blocker.category !== 'done' && blocker.category !== 'declined';
       });
@@ -89,7 +94,7 @@ export function createMockServer(options: MockServerOptions = {}) {
         canEdit,
         canMove: !row.isArchived && !guest && row.parentId === null && row.childIds.length === 0,
         canReparent: !row.isArchived && !guest && row.typeKey !== 'epic',
-        canTransition: canEdit && row.typeKey !== 'epic' && !row.isBlocked,
+        canTransition: canEdit && row.typeKey !== 'epic' && row.typeKey !== 'approval' && !row.isBlocked,
         canManageLinks: !row.isArchived && !guest,
         canComment: canEdit,
         canPromoteChecklist: !row.isArchived && !guest && row.typeKey !== 'approval',
@@ -273,6 +278,51 @@ export function createMockServer(options: MockServerOptions = {}) {
     const row = details.get(itemId);
     if (!row) return apiError(404, 'not_found', 'Not found.');
 
+    if (rest === 'approval-requests' && method === 'GET') {
+      return json({ data: approvalLinks.get(itemId) ?? [], nextCursor: null });
+    }
+    if (rest === 'approval-requests' && method === 'POST') {
+      if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');
+      const input = body as {
+        expectedVersion: number;
+        approverId: string;
+        title?: string;
+        description?: string;
+        stepName?: string;
+      };
+      if (input.expectedVersion !== row.version) {
+        return apiError(409, 'conflict', 'The request conflicts with the current state.');
+      }
+      if (!input.approverId || typeof input.approverId !== 'string') {
+        return apiError(400, 'invalid_request', 'Check the highlighted fields.');
+      }
+      const now = new Date().toISOString();
+      row.version += 1;
+      row.updatedAt = now;
+      const link: WorkItemApprovalLink = {
+        id: `approval-${nextId++}`,
+        itemId,
+        requestId: `request-${nextId++}`,
+        requestNumber: `REQ-${nextId++}`,
+        requestVersion: 1,
+        stepId: `step-${nextId++}`,
+        stepName: input.stepName ?? 'Approval',
+        approverId: input.approverId,
+        revision: 1,
+        status: 'pending',
+        decidedBy: null,
+        decidedAt: null,
+        reason: null,
+        version: 1,
+        itemVersion: row.version,
+        createdAt: now,
+        updatedAt: now,
+      };
+      approvalLinks.set(itemId, [...(approvalLinks.get(itemId) ?? []), link]);
+      appendHistory(itemId, currentUser.id, 'approval_requested', row.version);
+      syncRelations();
+      return json(link, 201);
+    }
     if (rest === '' && method === 'GET') {
       syncRelations();
       return json(row);
@@ -526,7 +576,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     currentUser,
     fetch: fakeFetch,
     requests,
-    state: { details, comments, history },
+    state: { details, comments, history, approvalLinks },
     setIntercept(fn: typeof intercept) {
       intercept = fn;
     },

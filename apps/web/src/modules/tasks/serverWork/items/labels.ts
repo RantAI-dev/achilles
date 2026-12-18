@@ -137,6 +137,9 @@ const HISTORY_EVENTS: Record<string, string> = {
   reparented: 'Parent changed',
   links_updated: 'Links updated',
   checklist_promoted: 'Checklist promoted',
+  approval_requested: 'Approval requested',
+  approval_decided: 'Approval decided',
+  approval_resubmitted: 'Approval resubmitted',
 };
 
 export function historyEventLabel(event: string): string {

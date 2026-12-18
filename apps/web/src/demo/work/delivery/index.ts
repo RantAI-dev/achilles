@@ -1,4 +1,5 @@
 import type { WorkRoutes } from '../state';
+import { handleCreateWorkApprovalRequest, handleListWorkApprovalRequests } from './approvals';
 import {
   handleCreateRequest,
   handleCreateWorkRequest,
@@ -57,6 +58,11 @@ export const DELIVERY_ROUTES: WorkRoutes = [
   ['/v1/work-requests', true, { GET: handleListWorkRequests, POST: [handleCreateWorkRequest, 'json'] }],
   ['/v1/work-requests/:requestId', true, { GET: handleGetWorkRequest }],
   ['/v1/work-requests/:requestId/decide', true, { POST: [handleDecideWorkRequest, 'json'] }],
+  [
+    '/v1/work-items/:itemId/approval-requests',
+    true,
+    { GET: handleListWorkApprovalRequests, POST: [handleCreateWorkApprovalRequest, 'json'] },
+  ],
   ['/v1/requests', true, { GET: handleListRequests, POST: [handleCreateRequest, 'json'] }],
   ['/v1/requests/:requestId', true, { GET: handleGetRequest }],
   ['/v1/requests/:requestId/decisions', true, { POST: [handleDecideRequest, 'json'] }],

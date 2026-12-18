@@ -37,6 +37,7 @@ import {
   parseDecideWorkRequest,
 } from './decisionInputs';
 import { createFulfillmentItem } from './requestFulfillment';
+import { projectRequestDecision } from './approvals';
 
 export function handleDecideWorkRequest(ctx: RequestContext): Promise<Response> {
   return withDeliveryContext(ctx, async (d) => {
@@ -401,6 +402,7 @@ export function handleDecideRequest(ctx: RequestContext): Promise<Response> {
         return invalidField(ctx, '/decision');
     }
     d.state.requests.set(row.id, updated);
+    projectRequestDecision(d, updated);
     const result = hydrateRequest(d, updated);
     saveReceipt(d, 'POST', route, keyResult.key, input, 200, result);
     return jsonResponse(result, 200, ctx.requestId);

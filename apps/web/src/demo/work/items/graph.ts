@@ -1,4 +1,5 @@
 import type { WorkItem, WorkState } from '../state';
+import { deliveryExtras } from '../delivery/models';
 
 export function childrenOf(state: WorkState, itemId: string): WorkItem[] {
   const children: WorkItem[] = [];
@@ -92,6 +93,13 @@ export function activeBlockers(state: WorkState, item: WorkItem): WorkItem[] {
   for (const child of state.items.values()) {
     if (child.parentId === item.id && !child.isArchived && child.category !== 'done' &&
         child.category !== 'declined' && !item.blockedByIds.includes(child.id)) blockers.push(child);
+  }
+  for (const link of deliveryExtras(state).approvalLinks.values()) {
+    if (link.itemId === item.id && link.status !== 'approved') {
+      // Approval gates participate in the same readiness predicate; callers only assert length.
+      if (!blockers.includes(item)) blockers.push(item);
+      break;
+    }
   }
   return blockers;
 }

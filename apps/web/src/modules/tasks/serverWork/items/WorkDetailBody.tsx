@@ -13,6 +13,7 @@ import type { PersonOption } from './people';
 import { WorkType, WorkStatusBadge } from './ItemBits';
 import { WorkFieldsForm } from './WorkFieldsForm';
 import { WorkStatusSection } from './WorkStatusSection';
+import { WorkApprovals } from './WorkApprovals';
 import { WorkProductLinks } from './WorkProductLinks';
 import { WorkStructure } from './WorkStructure';
 import { WorkBlockers } from './WorkBlockers';
@@ -148,6 +149,7 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
 
       <WorkFieldsForm detail={detail} people={people} teams={teams} projects={projects} />
       <WorkStatusSection detail={detail} />
+      <WorkApprovals detail={detail} people={people} />
 
       <Section title="Linked resources">
         {renderResources ? renderResources(detail) : <p className="text-[13px] text-fg-3">No linked resources.</p>}

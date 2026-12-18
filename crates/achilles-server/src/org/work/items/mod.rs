@@ -1,4 +1,5 @@
 //! Work items, links, collaboration, checklist promotion, bulk edit, and saved views HTTP wiring.
+mod approval_handlers;
 mod collab_handlers;
 mod handlers;
 
@@ -6,6 +7,7 @@ use super::{OrgState, request_key};
 use achilles_tasks::{
     Page, Result, invalid,
     items::{
+        approvals::{CreateItemApprovalRequest, WorkItemApproval},
         parse_sort,
         types::{
             ArchiveFilter, BulkEditResult, BulkEditTarget, BulkEditWorkItems, ChecklistEntry,
@@ -38,6 +40,8 @@ use utoipa::OpenApi;
         handlers::reparent_work_item,
         handlers::transition_work_item,
         handlers::replace_work_item_links,
+        approval_handlers::list_work_item_approval_requests,
+        approval_handlers::create_work_item_approval_request,
         collab_handlers::list_work_item_comments,
         collab_handlers::create_work_item_comment,
         collab_handlers::replace_work_item_watchers,
@@ -60,6 +64,8 @@ use utoipa::OpenApi;
         ReparentWorkItem,
         TransitionWorkItem,
         ReplaceWorkLinks,
+        CreateItemApprovalRequest,
+        WorkItemApproval,
         BulkEditTarget,
         BulkEditWorkItems,
         BulkEditResult,
@@ -80,6 +86,7 @@ use utoipa::OpenApi;
         PatchWorkView,
         SavedWorkView,
         Page<WorkItemSummary>,
+        Page<WorkItemApproval>,
         Page<WorkComment>,
         Page<WorkHistoryEntry>,
         Page<SavedWorkView>,
@@ -121,6 +128,7 @@ pub(super) fn router() -> Router<OrgState> {
             "/v1/work-items/{itemId}/links",
             put(handlers::replace_work_item_links),
         )
+        .merge(approval_handlers::router())
         .route(
             "/v1/work-items/{itemId}/comments",
             get(collab_handlers::list_work_item_comments)

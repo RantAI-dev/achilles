@@ -48,6 +48,8 @@ export function serviceSpec(serviceId: string): { mode: string; defaultStep: str
       return { mode: 'none', defaultStep: 'Manager approval' };
     case 'product_feedback':
       return { mode: 'none', defaultStep: null };
+    case 'work_approval':
+      return { mode: 'none', defaultStep: null };
     default:
       return null;
   }
