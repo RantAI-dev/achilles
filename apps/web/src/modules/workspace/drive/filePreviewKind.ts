@@ -15,7 +15,6 @@ const AUDIO_TYPES = new Set([
   'audio/mpeg',
   'audio/ogg',
   'audio/wav',
-  'audio/x-wav',
   'audio/mp4',
   'audio/webm',
 ]);
