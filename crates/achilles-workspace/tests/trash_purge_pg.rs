@@ -1342,3 +1342,64 @@ async fn empty_trash_does_not_starve_purgeable_assets_behind_held_ones() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn empty_trash_continues_past_a_failing_asset_and_reports_it() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let svc = service(pool.clone(), plain_hooks());
+    let me = owner_caller(owner, org_id);
+
+    // Trashed oldest first, so the walk meets newest, middle (failing), oldest.
+    let (oldest, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 10, 0, None).await;
+    let (middle, middle_blob, _) =
+        file_with_thumbnail(&pool, &svc, org_id, owner, 20, 0, None).await;
+    let (newest, _, _) = file_with_thumbnail(&pool, &svc, org_id, owner, 30, 0, None).await;
+    for asset in [oldest, middle, newest] {
+        svc.trash_asset(&me, asset).await.unwrap();
+    }
+
+    let hooks = WorkspaceHooks::builder()
+        .with_purge_hook(Arc::new(FailingHook(middle)))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    assert_eq!(emptied.purged_count, 2);
+    assert_eq!(emptied.skipped_held_count, 0);
+    assert_eq!(emptied.failed_count, 1);
+    assert!(!emptied.has_more);
+    assert_eq!(asset_rows(&pool, org_id, oldest).await, 0);
+    assert_eq!(asset_rows(&pool, org_id, newest).await, 0);
+    let still: Option<bool> =
+        sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE id = $1")
+            .bind(middle)
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(still, Some(true));
+    assert_eq!(refs(&pool, org_id, middle_blob).await, Some((20, 0, 1)));
+    assert_eq!(ledger(&pool, org_id).await, (0, 20, 0));
+    assert_eq!(
+        audit_count(&pool, org_id, "workspace.asset_purged").await,
+        2
+    );
+    assert_eq!(
+        audit_count(&pool, org_id, "workspace.trash_emptied").await,
+        1
+    );
+    let failed: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'failedCount' FROM audit_logs \
+         WHERE org_id = $1 AND action = 'workspace.trash_emptied'",
+    )
+    .bind(org_id)
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed.as_deref(), Some("1"));
+
+    pool.close().await;
+    db.finish().await;
+}
