@@ -1,12 +1,8 @@
 // Generates the merged-update fixtures read by crates/achilles-collab/tests/gap_and_order.rs.
 //
-// Run with bun from the repository root:
+// Run from the repository root:
 //
-//   bun run crates/achilles-collab/tests/fixtures/skip_merge_gen.ts
-//
-// yjs is resolved from the web app's node_modules relative to this file (see
-// loadYjs below), or from NODE_PATH when that is set, so no machine-specific
-// path is written in this file.
+//   NODE_PATH=apps/web/node_modules bun crates/achilles-collab/tests/fixtures/skip_merge_gen.ts
 //
 // Outputs (next to this file):
 //   skip-merge-u1.bin    transaction 1: paragraph "first"
@@ -23,42 +19,8 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 
-// Resolves yjs without a machine-specific path: first the copy in
-// apps/web/node_modules relative to this file (fixtures -> tests ->
-// achilles-collab -> crates -> repository root), then each NODE_PATH entry,
-// then the bare specifier for a plain node_modules walk.
-async function loadYjs(): Promise<typeof import("yjs")> {
-  const candidates: string[] = [
-    join(
-      import.meta.dir,
-      "../../../../apps/web/node_modules/yjs/dist/yjs.mjs",
-    ),
-    join(import.meta.dir, "../../../../apps/web/node_modules/yjs"),
-  ];
-  for (const entry of (process.env.NODE_PATH ?? "").split(":")) {
-    if (entry) {
-      candidates.push(join(entry, "yjs/dist/yjs.mjs"));
-      candidates.push(join(entry, "yjs"));
-    }
-  }
-  candidates.push("yjs");
-  let lastError: unknown;
-  for (const candidate of candidates) {
-    try {
-      const specifier = candidate.startsWith("/")
-        ? pathToFileURL(candidate).href
-        : candidate;
-      return (await import(specifier)) as typeof import("yjs");
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError;
-}
-
-const Y = await loadYjs();
+import * as Y from "yjs";
 
 const ROOT = "default";
 
@@ -96,15 +58,12 @@ for (const [index, update] of updates.entries()) {
   }
 }
 
-const outDir = import.meta.dir;
-const write = (name: string, bytes: Uint8Array) => {
-  writeFileSync(join(outDir, name), bytes);
-  console.log(`${name}: ${bytes.length} bytes`);
-};
-
-write("skip-merge-u1.bin", updates[0]);
-write("skip-merge-u2.bin", updates[1]);
-write("skip-merge-u3.bin", updates[2]);
+writeFileSync(join(import.meta.dir, "skip-merge-u1.bin"), updates[0]);
+console.log(`skip-merge-u1.bin: ${updates[0].length} bytes`);
+writeFileSync(join(import.meta.dir, "skip-merge-u2.bin"), updates[1]);
+console.log(`skip-merge-u2.bin: ${updates[1].length} bytes`);
+writeFileSync(join(import.meta.dir, "skip-merge-u3.bin"), updates[2]);
+console.log(`skip-merge-u3.bin: ${updates[2].length} bytes`);
 
 // Transactions 1 and 3 merged: a Skip stands in for transaction 2's clocks.
 const merged13 = Y.mergeUpdates([updates[0], updates[2]]);
@@ -113,4 +72,5 @@ console.log(`skip-merge-1-3: ${skips13} Skip struct(s)`);
 if (skips13 !== 1) {
   throw new Error(`expected exactly 1 Skip in merge of 1 and 3, got ${skips13}`);
 }
-write("skip-merge-1-3.bin", merged13);
+writeFileSync(join(import.meta.dir, "skip-merge-1-3.bin"), merged13);
+console.log(`skip-merge-1-3.bin: ${merged13.length} bytes`);
