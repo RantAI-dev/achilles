@@ -20703,6 +20703,7 @@
           "limitBytes": {
             "type": "integer",
             "format": "int64",
+            "description": "The org quota in bytes. `9007199254740991` (2^53 - 1) means no limit is configured.",
             "minimum": 0
           },
           "trashBytes": {

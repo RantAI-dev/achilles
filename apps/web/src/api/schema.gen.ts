@@ -4112,7 +4112,10 @@ export interface components {
         WorkspaceStorageResponse: {
             /** Format: int64 */
             activeBytes: number;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The org quota in bytes. `9007199254740991` (2^53 - 1) means no limit is configured.
+             */
             limitBytes: number;
             /** Format: int64 */
             trashBytes: number;
