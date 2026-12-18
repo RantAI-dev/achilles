@@ -86,6 +86,7 @@ name = "achilles-collab"
 version = "0.1.0"
 dependencies = [
  "achilles-auth",
+ "achilles-collab",
  "achilles-core",
  "achilles-crdt",
  "achilles-docs",

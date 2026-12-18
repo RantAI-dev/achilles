@@ -272,6 +272,10 @@ pub(super) async fn serve<T: DocTransport>(transport: &mut T, mut joined: Joined
                         break;
                     }
                     Next::Frame(message) => {
+                        #[cfg(feature = "test-support")]
+                        if let Some(gate) = joined.manager.serve_pause() {
+                            gate.park().await;
+                        }
                         let outcome = write_raced(
                             transport,
                             message,
