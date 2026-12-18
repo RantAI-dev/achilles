@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Trash2 } from 'lucide-react';
+import { Menu } from '@base-ui/react/menu';
+import { MoreHorizontal, RotateCcw, Trash2 } from 'lucide-react';
 import { formatMutationError } from '../../../api/errors';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import { useRestoreAsset } from '../../../api/queries/useWorkspaceTrash';
@@ -19,6 +20,9 @@ interface TrashViewProps {
   isFetchingNextPage: boolean;
   onShowMore: () => void;
 }
+
+const menuItemClass =
+  'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent';
 
 /** One trashed row's place: its Space when the caller can see it, else the owner's Drive label. */
 function trashedPlace(asset: AssetResponse, currentUserId: string): string {
@@ -88,7 +92,7 @@ export const TrashView: React.FC<TrashViewProps> = ({
                 <th className="py-2.5 pl-4 pr-4 font-medium">Name</th>
                 <th className="py-2.5 px-4 font-medium w-52 hidden md:table-cell">Deleted</th>
                 <th className="py-2.5 px-4 font-medium w-64 hidden lg:table-cell">Deleted forever on</th>
-                <th className="py-2.5 pl-4 pr-4 font-medium w-56 text-right">
+                <th className="py-2.5 pl-4 pr-4 font-medium w-auto sm:w-56 text-right">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -119,26 +123,56 @@ export const TrashView: React.FC<TrashViewProps> = ({
                   </td>
                   <td className="py-3 pl-4 pr-4 text-right" onClick={(e) => e.stopPropagation()}>
                     {mayRestoreAsset(a, spacesById) && (
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={restore.isPending && restoringId === a.id}
-                          onClick={() => handleRestore(a)}
-                        >
-                          Restore
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive hover:text-destructive"
-                          onClick={() => setPurging(a)}
-                        >
-                          Delete forever
-                        </Button>
-                      </div>
+                      <>
+                        {/* From `sm` up the two named buttons fit; below it they would squeeze
+                            the name to a few characters, so one menu trigger stands in. */}
+                        <div className="hidden sm:inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={restore.isPending && restoringId === a.id}
+                            onClick={() => handleRestore(a)}
+                          >
+                            Restore
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="text-destructive hover:text-destructive"
+                            onClick={() => setPurging(a)}
+                          >
+                            Delete forever
+                          </Button>
+                        </div>
+                        <Menu.Root>
+                          <Menu.Trigger
+                            aria-label="More actions"
+                            className="inline-flex sm:hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Menu.Trigger>
+                          <Menu.Portal>
+                            <Menu.Positioner sideOffset={4} align="end" className="z-50">
+                              <Menu.Popup className="w-48 rounded-lg border border-border bg-popover text-popover-foreground shadow-lg p-1 outline-none origin-[var(--transform-origin)] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] data-[starting-style]:opacity-0 data-[starting-style]:scale-[0.96] data-[ending-style]:opacity-0 data-[ending-style]:scale-[0.96]">
+                                <Menu.Item
+                                  disabled={restore.isPending && restoringId === a.id}
+                                  onClick={() => handleRestore(a)}
+                                  className={menuItemClass}
+                                >
+                                  <RotateCcw className="h-4 w-4 text-muted-foreground" />
+                                  <span>Restore</span>
+                                </Menu.Item>
+                                <Menu.Item onClick={() => setPurging(a)} className={menuItemClass}>
+                                  <Trash2 className="h-4 w-4 text-destructive" />
+                                  <span className="text-destructive">Delete forever</span>
+                                </Menu.Item>
+                              </Menu.Popup>
+                            </Menu.Positioner>
+                          </Menu.Portal>
+                        </Menu.Root>
+                      </>
                     )}
                   </td>
                 </tr>
