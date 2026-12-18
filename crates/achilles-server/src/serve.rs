@@ -25,7 +25,7 @@ use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{Gateway, GatewaySettings};
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_workspace::storage::{
-    Contributors, PgBlobQuotaGuard, PgUploadReservationReleaser, QuotaAssetCreateGuard,
+    PgBlobQuotaGuard, PgUploadReservationReleaser, QuotaAssetCreateGuard,
 };
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
@@ -42,6 +42,7 @@ use crate::org::OrgState;
 use crate::ready::AppState;
 use crate::recordings::RecordingWorkers;
 use crate::router::build_app_with_meetings;
+use crate::storage_quota;
 use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
@@ -173,10 +174,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     .with_capabilities(capabilities);
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
-    // The org's Workspace storage quota. No CRDT quota contributor is registered yet (W4-2d wires
-    // it), so the list is empty. One guard serves the blob service and the blob reclaim job.
+    // The org's Workspace storage quota. One contributor list feeds the quota guards and the hooks'
+    // storage read alike; W4-2d adds its contributor to `boot_contributors`. One guard serves the
+    // blob service and the blob reclaim job.
     let quota_limit = config.workspace.org_quota_bytes;
-    let contributors: Contributors = Arc::from(Vec::new());
+    let (contributors, quota_hooks) = storage_quota::wire(
+        &storage_quota::boot_contributors(),
+        achilles_workspace::WorkspaceHooks::builder(),
+    );
     let blob_quota_guard = Arc::new(PgBlobQuotaGuard::new(
         quota_limit,
         Arc::clone(&contributors),
@@ -220,7 +225,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
     // checked at attach. Compaction releases the reservations of the blobs it pins.
     // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
-    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder()
+    let workspace_hooks = quota_hooks
         .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(
             quota_limit,
             Arc::clone(&contributors),
