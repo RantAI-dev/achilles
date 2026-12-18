@@ -62,12 +62,21 @@ pub enum PurgeOutcome {
 pub struct EmptyTrashOutcome {
     pub purged_count: usize,
     pub skipped_held_count: usize,
+    /// Assets the caller may not purge on the locked row (the right was lost since the
+    /// listing): skipped without spending an attempt, and counted here.
+    pub skipped_refused_count: usize,
     pub failed_count: usize,
     pub has_more: bool,
 }
 
-/// Candidates whose legal holds one Empty Trash walk asks about at a time.
-const EMPTY_TRASH_GUARD_PAGE: usize = 100;
+/// Candidates one Empty Trash page reads at a time: the page is the memory bound, so a
+/// Trash of any size is walked in pages of ids rather than held whole.
+const EMPTY_TRASH_PAGE: usize = 100;
+
+/// The most candidates one Empty Trash call examines, held and refused skips included.
+/// Without it, a Trash fronted by thousands of held assets would make one call scan them
+/// all; at the bound the walk stops and `has_more` reports the rows left.
+const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 
 /// The audit actor a hook actor records as: the user or guest, or the system for a job.
 fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
@@ -302,12 +311,17 @@ impl WorkspaceService {
 
     /// Empties the caller's Trash: at most `limit` purge attempts over exactly the set and
     /// order the Trash view lists for the caller (their own assets, plus any in a Space they
-    /// manage, newest `trashed_at` first), one transaction per asset. Held assets are asked
-    /// about a page at a time and skipped without spending an attempt, so they never starve
-    /// the purgeable ones behind them; a failed asset spends its attempt, is logged, and the
-    /// walk continues. The caller's right is re-judged on each locked row, so an asset whose
-    /// right was lost since the listing is skipped counted nowhere. `has_more` stays true
-    /// while purgeable trashed assets remain unattempted.
+    /// manage, newest `trashed_at` first), one transaction per asset. Candidates are read a
+    /// keyset page at a time, never whole, and one call examines at most
+    /// [`EMPTY_TRASH_MAX_SCANNED`] rows: held and refused assets are skipped without spending
+    /// an attempt, so they never starve purgeable ones, but a Trash fronted by more held
+    /// rows than the bound stops the walk there instead of scanning them all. A failed asset
+    /// spends its attempt, is logged, and the walk continues. The caller's right is re-judged
+    /// on each locked row, so an asset whose right was lost since the listing is skipped and
+    /// counted in `skipped_refused_count`. `has_more` is true only when rows the walk did not
+    /// reach remain and a bounded probe past the cursor finds one not under legal hold (a
+    /// remainder the probe bound cuts short also reports true, since its holds are unknown);
+    /// a walk that reached the end reports false, whatever held or refused rows it left.
     #[tracing::instrument(
         name = "workspace.trash_empty",
         skip(self, caller),
@@ -318,52 +332,44 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         limit: usize,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
-        let candidates: Vec<Uuid> = {
+        let manageable: Vec<Uuid> = {
             let mut tx = achilles_db::begin_request(&self.pool).await?;
             let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
             let access = AccessContext::load(&mut tx, &ctx).await?;
-            let manageable: Vec<Uuid> = access.manager_space_ids.iter().copied().collect();
-            let ids: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT a.id FROM workspace_assets a \
-                 WHERE a.org_id = $1 AND a.trashed_at IS NOT NULL \
-                   AND (a.owner_id = $2 OR a.space_id = ANY($3)) \
-                 ORDER BY a.trashed_at DESC, a.id DESC",
-            )
-            .bind(caller.org_id)
-            .bind(caller.user_id)
-            .bind(&manageable)
-            .fetch_all(&mut *tx)
-            .await?;
+            let ids: Vec<Uuid> = access.manager_space_ids.iter().copied().collect();
             tx.commit().await?;
             ids
         };
         let mut outcome = EmptyTrashOutcome::default();
-        let mut index = 0_usize;
         let mut attempted = 0_usize;
-        while index < candidates.len() && attempted < limit {
-            let end = (index + EMPTY_TRASH_GUARD_PAGE).min(candidates.len());
-            let page = candidates.get(index..end).unwrap_or(&[]);
-            let held_ids: HashSet<Uuid> = {
-                let mut tx = achilles_db::begin_request(&self.pool).await?;
-                let held = self
-                    .hooks
-                    .legal_hold_guard()
-                    .held(&mut tx, caller.org_id, "asset", page)
-                    .await?;
-                tx.commit().await?;
-                held.into_iter().collect()
-            };
-            for &asset_id in page {
+        let mut scanned = 0_usize;
+        let mut cursor: Option<(String, Uuid)> = None;
+        let mut exhausted = false;
+        'walk: loop {
+            if attempted >= limit || scanned >= EMPTY_TRASH_MAX_SCANNED {
+                break;
+            }
+            let page = self
+                .trash_page(caller, &manageable, cursor.as_ref())
+                .await?;
+            if page.is_empty() || page.len() < EMPTY_TRASH_PAGE {
+                exhausted = page.is_empty();
+            }
+            let take = page.len().min(EMPTY_TRASH_MAX_SCANNED - scanned);
+            let rows = page.get(..take).unwrap_or(&[]);
+            let held_ids = self.held_asset_ids(caller.org_id, rows).await?;
+            for (asset_id, trashed_at) in rows {
                 if attempted >= limit {
-                    break;
+                    break 'walk;
                 }
-                if held_ids.contains(&asset_id) {
+                scanned += 1;
+                cursor = Some((trashed_at.clone(), *asset_id));
+                if held_ids.contains(asset_id) {
                     log_outcome(PurgeReason::EmptyTrash, &PurgeOutcome::Held);
                     outcome.skipped_held_count += 1;
-                    index += 1;
                     continue;
                 }
-                index += 1;
+                let asset_id = *asset_id;
                 let result = retry_retryable(|| async move {
                     self.purge_once_for(caller, asset_id, PurgeReason::EmptyTrash)
                         .await
@@ -381,7 +387,9 @@ impl WorkspaceService {
                             PurgeOutcome::NotTrashed | PurgeOutcome::Gone => attempted += 1,
                         }
                     }
-                    Err(WorkspaceError::PermissionDenied) => {}
+                    Err(WorkspaceError::PermissionDenied) => {
+                        outcome.skipped_refused_count += 1;
+                    }
                     Err(err) => {
                         attempted += 1;
                         outcome.failed_count += 1;
@@ -397,17 +405,14 @@ impl WorkspaceService {
                     }
                 }
             }
+            if exhausted || take < page.len() {
+                break;
+            }
         }
-        if index < candidates.len() {
-            let remaining = candidates.get(index..).unwrap_or(&[]);
-            let mut tx = achilles_db::begin_request(&self.pool).await?;
-            let held = self
-                .hooks
-                .legal_hold_guard()
-                .held(&mut tx, caller.org_id, "asset", remaining)
+        if !exhausted {
+            outcome.has_more = self
+                .trash_has_more(caller, &manageable, cursor.as_ref())
                 .await?;
-            tx.commit().await?;
-            outcome.has_more = remaining.len() > held.len();
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller
@@ -419,6 +424,7 @@ impl WorkspaceService {
                 json!({
                     "purgedCount": outcome.purged_count,
                     "skippedHeldCount": outcome.skipped_held_count,
+                    "skippedRefusedCount": outcome.skipped_refused_count,
                     "failedCount": outcome.failed_count,
                     "hasMore": outcome.has_more,
                 }),
@@ -426,5 +432,88 @@ impl WorkspaceService {
             .await?;
         tx.commit().await?;
         Ok(outcome)
+    }
+
+    /// One keyset page of the caller's Trash candidates, newest `trashed_at` first, as
+    /// `(id, trashed_at)` pairs: the same set and order the Trash view lists.
+    async fn trash_page(
+        &self,
+        caller: &WorkspaceCaller,
+        manageable: &[Uuid],
+        cursor: Option<&(String, Uuid)>,
+    ) -> Result<Vec<(Uuid, String)>, WorkspaceError> {
+        let (after_at, after_id) = match cursor {
+            Some((at, id)) => (Some(at.clone()), Some(*id)),
+            None => (None, None),
+        };
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            "SELECT a.id, \
+             to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+             FROM workspace_assets a \
+             WHERE a.org_id = $1 AND a.trashed_at IS NOT NULL \
+               AND (a.owner_id = $2 OR a.space_id = ANY($3)) \
+               AND ($4::text IS NULL OR (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid)) \
+             ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6",
+        )
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .bind(manageable)
+        .bind(after_at)
+        .bind(after_id)
+        .bind(i64::try_from(EMPTY_TRASH_PAGE).unwrap_or(i64::MAX))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(rows)
+    }
+
+    /// The held ids among one page of candidates, asked of the legal-hold guard in one call.
+    async fn held_asset_ids(
+        &self,
+        org_id: Uuid,
+        rows: &[(Uuid, String)],
+    ) -> Result<HashSet<Uuid>, WorkspaceError> {
+        let ids: Vec<Uuid> = rows.iter().map(|(id, _)| *id).collect();
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let held = self
+            .hooks
+            .legal_hold_guard()
+            .held(&mut tx, org_id, "asset", &ids)
+            .await?;
+        tx.commit().await?;
+        Ok(held.into_iter().collect())
+    }
+
+    /// Whether purgeable rows remain past `cursor`: probes pages forward, bounded like the
+    /// walk, until a row not under legal hold shows, the candidates run out, or the probe
+    /// bound cuts the answer short (reported as more left, since the holds are unknown).
+    /// Permission is not probed: it is judged on each locked row at its purge.
+    async fn trash_has_more(
+        &self,
+        caller: &WorkspaceCaller,
+        manageable: &[Uuid],
+        cursor: Option<&(String, Uuid)>,
+    ) -> Result<bool, WorkspaceError> {
+        let mut cursor = cursor.cloned();
+        let mut probed = 0_usize;
+        loop {
+            if probed >= EMPTY_TRASH_MAX_SCANNED {
+                return Ok(true);
+            }
+            let page = self.trash_page(caller, manageable, cursor.as_ref()).await?;
+            let Some(last) = page.last().cloned() else {
+                return Ok(false);
+            };
+            let held = self.held_asset_ids(caller.org_id, &page).await?;
+            probed += page.len();
+            cursor = Some((last.1, last.0));
+            if page.iter().any(|(id, _)| !held.contains(id)) {
+                return Ok(true);
+            }
+            if page.len() < EMPTY_TRASH_PAGE {
+                return Ok(false);
+            }
+        }
     }
 }
