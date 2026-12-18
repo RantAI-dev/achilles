@@ -55,43 +55,34 @@ export function cancelBlob(t: Transport, id: string): Promise<void> {
   });
 }
 
-/**
- * Uploads one file the W1-5 way: create the blob, PUT the bytes to the presigned URL with exactly the
- * signed headers, then complete it. Returns the blob, now `ready`. A failed PUT is `upstream_failed`.
- */
-export async function uploadFile(
-  t: Transport,
-  external: FetchLike,
+/** Reads a file's bytes and their SHA-256 hex: the hashing step every upload starts with. */
+export async function hashUploadFile(
   file: UploadSource,
-  options?: UploadFileOptions
-): Promise<BlobResource> {
-  const signal = options?.signal;
+  signal?: AbortSignal
+): Promise<{ bytes: ArrayBuffer; sha256: string }> {
   if (signal?.aborted) throw createAbortError();
   const bytes = await file.arrayBuffer();
   if (signal?.aborted) throw createAbortError();
   const sha256 = await sha256Hex(bytes);
   if (signal?.aborted) throw createAbortError();
+  return { bytes, sha256 };
+}
 
-  const contentType = file.type || 'application/octet-stream';
-  const created = await createBlob(
-    t,
-    {
-      filename: file.name,
-      contentType,
-      sizeBytes: file.size,
-      sha256,
-    },
-    signal
-  );
-  options?.onCreated?.(created.blob.id);
-  if (signal?.aborted) throw createAbortError();
+export type UploadTarget = components['schemas']['UploadTarget'];
 
+/** PUTs bytes to a presigned upload URL with exactly the signed headers. A failed PUT is `upstream_failed`. */
+export async function putUploadedBytes(
+  external: FetchLike,
+  upload: UploadTarget,
+  bytes: ArrayBuffer,
+  signal?: AbortSignal
+): Promise<void> {
   const headers: Record<string, string> = {};
-  for (const h of created.upload.headers) headers[h.name] = h.value;
+  for (const h of upload.headers) headers[h.name] = h.value;
   let res: Response;
   try {
-    res = await external(created.upload.url, {
-      method: created.upload.method || 'PUT',
+    res = await external(upload.url, {
+      method: upload.method || 'PUT',
       headers,
       body: bytes,
       signal,
@@ -107,6 +98,36 @@ export async function uploadFile(
   if (!res.ok) {
     throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the upload.' });
   }
+}
+
+/**
+ * Uploads one file the W1-5 way: create the blob, PUT the bytes to the presigned URL with exactly the
+ * signed headers, then complete it. Returns the blob, now `ready`. A failed PUT is `upstream_failed`.
+ */
+export async function uploadFile(
+  t: Transport,
+  external: FetchLike,
+  file: UploadSource,
+  options?: UploadFileOptions
+): Promise<BlobResource> {
+  const signal = options?.signal;
+  const { bytes, sha256 } = await hashUploadFile(file, signal);
+
+  const contentType = file.type || 'application/octet-stream';
+  const created = await createBlob(
+    t,
+    {
+      filename: file.name,
+      contentType,
+      sizeBytes: file.size,
+      sha256,
+    },
+    signal
+  );
+  options?.onCreated?.(created.blob.id);
+  if (signal?.aborted) throw createAbortError();
+
+  await putUploadedBytes(external, created.upload, bytes, signal);
   return (await completeBlob(t, created.blob.id, signal)).blob;
 }
 

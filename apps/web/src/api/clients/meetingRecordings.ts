@@ -2,6 +2,7 @@ import { ApiError } from '../errors';
 import type { FetchLike, Transport } from '../http';
 import { createMediaObjectUrl, holdObjectUrl } from '../queries/objectUrls';
 import type { components } from '../schema.gen';
+import { isDemoBlobUrl, triggerFileDownload } from './fileDownload';
 
 export type ActiveRecordingResponse = components['schemas']['ActiveRecordingResponse'];
 export type DownloadRecordingResponse = components['schemas']['DownloadRecordingResponse'];
@@ -17,8 +18,6 @@ export function getActiveRecording(
 ): ActiveRecordingResponse | null {
   return m?.activeRecording ?? null;
 }
-
-const DEMO_BLOB_PREFIX = 'https://blobs.demo.invalid/';
 
 function recordingsBase(meetingId: string): string {
   return `/v1/meetings/${encodeURIComponent(meetingId)}/recordings`;
@@ -88,7 +87,7 @@ export function deleteRecording(t: Transport, meetingId: string, recordingId: st
 }
 
 export function isDemoDownloadUrl(url: string): boolean {
-  return url.startsWith(DEMO_BLOB_PREFIX);
+  return isDemoBlobUrl(url);
 }
 
 /**
@@ -124,29 +123,5 @@ export async function triggerRecordingDownload(
   url: string,
   filename: string
 ): Promise<void> {
-  const anchor = document.createElement('a');
-  anchor.download = filename;
-  anchor.rel = 'noopener noreferrer';
-  if (isDemoDownloadUrl(url)) {
-    const res = await externalFetch(url, { method: 'GET' });
-    if (!res.ok) {
-      throw new ApiError({
-        status: 502,
-        code: 'upstream_failed',
-        message: 'Storage refused the download.',
-      });
-    }
-    const blob = await res.blob();
-    const objectUrl = createMediaObjectUrl(blob, 'video/mp4');
-    anchor.href = objectUrl;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-    return;
-  }
-  anchor.href = url;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  return triggerFileDownload(externalFetch, url, filename, 'video/mp4');
 }

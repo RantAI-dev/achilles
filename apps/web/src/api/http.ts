@@ -6,6 +6,8 @@ export interface TransportRequest {
   method: HttpMethod;
   path: string;
   body?: unknown;
+  /** Raw bytes (a thumbnail PUT) instead of JSON: sent with its own Content-Type, never JSON-encoded. */
+  rawBody?: { body: Blob; contentType: string };
   /** Extra request headers, such as `Idempotency-Key`; `Accept` and `Content-Type` stay the transport's. */
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -75,7 +77,10 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
         headers,
         signal: req.signal,
       };
-      if (req.body !== undefined) {
+      if (req.rawBody !== undefined) {
+        headers.set('Content-Type', req.rawBody.contentType);
+        init.body = req.rawBody.body;
+      } else if (req.body !== undefined) {
         headers.set('Content-Type', 'application/json');
         init.body = JSON.stringify(req.body);
       }
