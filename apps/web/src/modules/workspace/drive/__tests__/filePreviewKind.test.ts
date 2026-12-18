@@ -17,9 +17,11 @@ describe('filePreviewKind media types', () => {
   it('previews MP4/WebM video and MP3/OGG/WAV audio', () => {
     expect(at('video/mp4', 'clip.mp4')).toBe('video');
     expect(at('video/webm', 'clip.webm')).toBe('video');
-    for (const type of ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/x-wav', 'audio/mp4']) {
+    for (const type of ['audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4']) {
       expect(at(type, 'sound.bin')).toBe('audio');
     }
+    // audio/x-wav is not in the server's inline-safe list, so it is download-only.
+    expect(at('audio/x-wav', 'sound.wav')).toBe('download');
   });
 
   it('never previews SVG, HTML, XML, PDF, archives or unknown types', () => {
