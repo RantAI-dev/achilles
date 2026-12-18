@@ -1,4 +1,4 @@
-import { canViewProject, isOrgAdmin } from '../../../lib/permissions';
+import { canTriageProject, canViewProject, isOrgAdmin } from '../../../lib/permissions';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import type { ContextKey } from '../workTeams/contract';
 
@@ -48,6 +48,14 @@ export function isBlocked(item: TaskItem, items: readonly TaskItem[]): boolean {
   return !blocker || !isDone(blocker);
 }
 
+export function canReadProjectless(user: UserProfile, item: TaskItem, teams: readonly Team[]): boolean {
+  if (item.projectId) return false;
+  if (item.assigneeId === user.id || item.reporterId === user.id || isOrgAdmin(user)) return true;
+  if (user.orgRole === 'guest') return false;
+  if (item.teamId) return teams.some(team => team.id === item.teamId && team.leadId === user.id);
+  return item.status === 'triage' && canTriageProject(user, undefined, [...teams]);
+}
+
 export function canViewWorkItem(
   user: UserProfile,
   item: TaskItem,
@@ -56,10 +64,9 @@ export function canViewWorkItem(
 ): boolean {
   if (item.projectId) {
     const project = projects.find((p) => p.id === item.projectId);
-    return Boolean(project && canViewProject(user, project, [...teams]));
+    return Boolean(project && !(user.orgRole === 'guest' && project.visibility === 'private') && canViewProject(user, project, [...teams]));
   }
-  if (item.status === 'triage') return user.orgRole !== 'guest';
-  return item.assigneeId === user.id || item.reporterId === user.id || isOrgAdmin(user);
+  return canReadProjectless(user, item, teams);
 }
 
 /** Mirrors the Tasks edit rule: active readable project (guest only own item), or own personal item. */
@@ -69,14 +76,6 @@ export function canChangeWorkItem(
   projects: readonly TaskProject[],
   teams: readonly Team[]
 ): boolean {
-  if (item.projectId) {
-    const project = projects.find((p) => p.id === item.projectId);
-    if (!project || project.status === 'archived' || !canViewProject(user, project, [...teams])) {
-      return false;
-    }
-    if (user.orgRole === 'guest') return item.assigneeId === user.id;
-    return true;
-  }
-  if (item.status === 'triage') return user.orgRole !== 'guest';
-  return item.assigneeId === user.id || item.reporterId === user.id || isOrgAdmin(user);
+  if (!canViewWorkItem(user, item, projects, teams) || isArchivedProjectItem(item, projects)) return false;
+  return user.orgRole !== 'guest' || item.assigneeId === user.id;
 }

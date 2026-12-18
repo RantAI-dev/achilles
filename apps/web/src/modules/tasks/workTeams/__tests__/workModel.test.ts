@@ -178,5 +178,7 @@ test('general triage rights never expose unrelated personal work to team leads',
     task('personal', { projectId: undefined, teamId: 'other', assigneeId: 'outside' }),
     task('request', { projectId: undefined, teamId: 'other', assigneeId: 'outside', status: 'triage' }),
   ];
+  expect(view().work('other', null)).toEqual([]);
+  app.tasks[1]!.reporterId = app.currentUser.id;
   expect(view().work('other', null).map((item) => item.id)).toEqual(['request']);
 });

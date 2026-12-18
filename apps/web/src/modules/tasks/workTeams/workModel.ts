@@ -1,5 +1,6 @@
+import { canReadProjectless } from '../connectedWork/itemRules';
 import {
-  canManageProject, canTriageProject, canViewProject, isOrgAdmin, isTeamMember,
+  canManageProject, canViewProject, isTeamMember,
 } from '../../../lib/permissions';
 import { createUniqueId } from '../../../store/helpers';
 import type { AchillesContextValue } from '../../../store/types';
@@ -54,13 +55,10 @@ export function workModel(
   const contributors = state.contributors.filter((c) => visible.has(c.context) && users.has(c.userId))
     .map((c) => ({ ...c }));
 
-  const triage = enabled && canTriageProject(actor, undefined, teams);
-  const leads = (task: TaskItem) => task.teamId && directory.get(task.teamId)?.leadId === actor.id;
-  const personal = (task: TaskItem) => task.assigneeId === actor.id || task.reporterId === actor.id;
   const tasks = new Map<string, TaskItem>();
   const owned = new Map<string, TaskItem[]>();
   for (const task of enabled ? app.tasks : []) {
-    if (task.projectId ? !active.has(task.projectId) : !personal(task) && !leads(task) && !isOrgAdmin(actor) && !(task.status === 'triage' && triage)) continue;
+    if (task.projectId ? !active.has(task.projectId) : !canReadProjectless(actor, task, teams)) continue;
     if (tasks.has(task.id)) continue;
     tasks.set(task.id, task);
     if (!task.teamId || !directory.has(task.teamId)) continue;
@@ -159,8 +157,6 @@ export function workModel(
     assign(taskId, teamId) {
       const task = tasks.get(taskId);
       if (!writable() || !task || (teamId !== null && !directory.has(teamId))) return denied;
-      if (!task.projectId && task.status !== 'triage' && !personal(task) && !leads(task) && !isOrgAdmin(actor))
-        return denied;
       return app.updateTask(taskId, { teamId: teamId ?? undefined }) ? null : denied;
     },
     createProduct(name, projectIds) {

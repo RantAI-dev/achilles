@@ -1,5 +1,5 @@
 import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../../../types/achilles';
-import { canViewProject, isOrgAdmin } from '../../../lib/permissions';
+import { canChangeWorkItem } from '../connectedWork/itemRules';
 import { formatTaskDueDate, isIsoDate } from '../../../lib/taskDates';
 import { pendingPrerequisite, workChangeError, workParent } from '../../../lib/workHierarchy';
 import type { ContextKey, WorkTeams } from '../workTeams/contract';
@@ -218,14 +218,7 @@ export function canEditTask(
   actor: UserProfile,
   orgTeams: Team[],
 ): boolean {
-  if (task.projectId) {
-    const project = projects.find((row) => row.id === task.projectId);
-    if (!project || project.status === 'archived' || !canViewProject(actor, project, orgTeams)) return false;
-    if (actor.orgRole === 'guest') return task.assigneeId === actor.id;
-    return true;
-  }
-  if (task.status === 'triage') return actor.orgRole !== 'guest';
-  return task.assigneeId === actor.id || task.reporterId === actor.id || isOrgAdmin(actor);
+  return canChangeWorkItem(actor, task, projects, orgTeams);
 }
 
 export function featureIdsOf(task: TaskItem): string[] {

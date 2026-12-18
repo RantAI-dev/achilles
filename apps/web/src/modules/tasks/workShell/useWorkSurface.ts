@@ -1,5 +1,6 @@
+import { canReadProjectless } from '../connectedWork/itemRules';
 import { useCallback, useMemo } from 'react';
-import { canTriageProject, canViewProject, isOrgAdmin } from '../../../lib/permissions';
+import { canViewProject } from '../../../lib/permissions';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../types/achilles';
 import type { WorkSurface } from '../workSurface';
@@ -33,9 +34,6 @@ export function visibleWorkItems(
 ): TaskItem[] {
   const visibleProjects = visibleWorkProjects(actor, projects, teams);
   const projectIds = new Set(visibleProjects.map((project) => project.id));
-  const teamLeadIds = new Set(teams.filter((team) => team.leadId === actor.id).map((team) => team.id));
-  const admin = isOrgAdmin(actor);
-  const generalTriage = canTriageProject(actor, undefined, [...teams]);
   const seen = new Set<string>();
   const rows: TaskItem[] = [];
   for (const task of tasks) {
@@ -48,12 +46,7 @@ export function visibleWorkItems(
         !!project &&
         !(actor.orgRole === 'guest' && project.visibility === 'private');
     } else {
-      visible =
-        task.assigneeId === actor.id ||
-        task.reporterId === actor.id ||
-        admin ||
-        (!!task.teamId && teamLeadIds.has(task.teamId)) ||
-        (!task.teamId && task.status === 'triage' && generalTriage);
+      visible = canReadProjectless(actor, task, teams);
     }
     if (!visible) continue;
     seen.add(task.id);

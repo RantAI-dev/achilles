@@ -1,3 +1,5 @@
+import { canViewWorkItem, canChangeWorkItem } from '../../connectedWork/itemRules';
+import { canEditTask } from '../../registryWork/workRules';
 import { describe, expect, test } from 'bun:test';
 import type { TaskItem, TaskProject, Team, UserProfile } from '../../../../types/achilles';
 import {
@@ -185,6 +187,10 @@ describe('WorkSurface ACL boundary', () => {
 
   test('team lead gets responsible team work and general triage, never unrelated personal items', () => {
     const lead = user('lead');
+    const other = tasks.find(item => item.id === 'other-team-triage')!;
+    expect(canViewWorkItem(lead, other, projects, teams)).toBe(false);
+    expect(canChangeWorkItem(lead, other, projects, teams)).toBe(false);
+    expect(canEditTask(other, projects, lead, teams)).toBe(false);
     expect(visibleWorkItems(lead, tasks, projects, teams).map((row) => row.id)).toEqual([
       'company-work',
       'team-work',
