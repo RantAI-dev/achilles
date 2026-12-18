@@ -20,6 +20,7 @@ pub mod recordings;
 mod router;
 pub mod seed_dev;
 mod serve;
+mod storage_quota;
 pub mod test_jobs;
 mod web_guard;
 pub mod workspace;
