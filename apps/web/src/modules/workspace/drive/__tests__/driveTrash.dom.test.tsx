@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
-import { API_ONLY, ME, scriptedRuntime, tick } from '../../../../auth/__tests__/fakeServer';
+import { API_ONLY, ME, scriptedRuntime, tick, type Route } from '../../../../auth/__tests__/fakeServer';
 import { SessionContext } from '../../../../auth/SessionContext';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -18,7 +18,8 @@ import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { DriveStorageBar } from '../DriveStorageBar';
 import { TrashedAssetView } from '../TrashedAssetView';
-import { MAX_EMPTY_TRASH_CALLS, drainEmptyTrash } from '../EmptyTrashDialog';
+import { EmptyTrashDialog, MAX_EMPTY_TRASH_CALLS, drainEmptyTrash } from '../EmptyTrashDialog';
+import { PurgeAssetDialog } from '../PurgeAssetDialog';
 import {
   CHRIS_ID,
   DAVID_ID,
@@ -86,6 +87,41 @@ async function openTrash(): Promise<void> {
 /** The table row holding `title`. */
 function rowFor(title: string): HTMLElement {
   return screen.getByText(title).closest('tr')!;
+}
+
+/** A promise the test resolves when it wants the scripted answer to land. */
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/** Mounts one component on the scripted API door (the wrapper the storage-bar guest test builds). */
+function scriptedMount(node: ReactNode, routes: Record<string, Route>) {
+  const { runtime } = scriptedRuntime(routes, { migrated: ['workspace'] });
+  runtime.setCapabilities(['workspace']);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={['workspace']} migrated={['workspace']}>
+          <SessionContext.Provider value={{ me: ME, signOut: async () => {} }}>
+            {children}
+          </SessionContext.Provider>
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>
+  );
+  return render(node, { wrapper });
+}
+
+/** Padded band divs holding no text: the empty error band a dialog must not show while idle. */
+function emptyPaddedBands(dialog: HTMLElement): HTMLElement[] {
+  return Array.from(dialog.querySelectorAll('div')).filter(
+    (d) => d.className.includes('px-4 py-3.5') && (d.textContent ?? '').trim() === ''
+  );
 }
 
 /** Opens the More actions menu of the row holding `title`. */
@@ -440,6 +476,77 @@ describe('the Trash view', () => {
     });
     expect(calls).toBe(MAX_EMPTY_TRASH_CALLS);
     expect(totals).toEqual({ purged: MAX_EMPTY_TRASH_CALLS, skippedHeld: 0, failed: 0, error: null });
+  });
+});
+
+describe('the purge dialogs', () => {
+  it('the Delete forever confirm wraps the file name instead of truncating it, with no empty band', async () => {
+    await createTrashedDoc('A very long file name that must stay readable in the confirm dialog');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+    await screen.findByText('A very long file name that must stay readable in the confirm dialog');
+    await userEvent.click(
+      within(rowFor('A very long file name that must stay readable in the confirm dialog')).getByRole('button', {
+        name: 'Delete forever',
+      })
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Delete forever?' });
+    const description = within(dialog).getByText(/will be permanently deleted\./);
+    expect(description.textContent).toContain('A very long file name that must stay readable');
+    expect(description.className).not.toContain('truncate');
+    expect(emptyPaddedBands(dialog)).toHaveLength(0);
+  });
+
+  it('Empty Trash shows progress while pending, and no empty band while idle', async () => {
+    const gate = deferred<Response>();
+    scriptedMount(<EmptyTrashDialog open onClose={() => {}} />, {
+      'POST /v1/workspace/trash/empty': () => gate.promise,
+    });
+    const dialog = await screen.findByRole('dialog', { name: 'Empty Trash?' });
+    expect(emptyPaddedBands(dialog)).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Empty Trash' }));
+    expect(await within(dialog).findByText('Emptying Trash…')).toBeTruthy();
+    gate.resolve(
+      Response.json({ purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false })
+    );
+    await tick(20);
+  });
+
+  it('Delete forever shows progress while pending', async () => {
+    const gate = deferred<Response>();
+    let closed = false;
+    const asset = {
+      id: 'asset-1',
+      kind: 'doc',
+      title: 'Pending purge',
+      owner: { id: ME.id, displayName: 'Alex Morgan' },
+      space: null,
+      isStarred: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: '2026-01-02T00:00:00.000Z',
+      purgeAt: '2026-02-01T00:00:00.000Z',
+      access: { role: 'owner', canRename: false, canMove: false, canShare: false, canDuplicate: false },
+      fileSummary: null,
+      currentVersion: null,
+    } as unknown as AssetResponse;
+    scriptedMount(
+      <PurgeAssetDialog
+        asset={asset}
+        onClose={() => {
+          closed = true;
+        }}
+      />,
+      { 'DELETE /v1/workspace/assets/asset-1': () => gate.promise }
+    );
+    const dialog = await screen.findByRole('dialog', { name: 'Delete forever?' });
+    expect(emptyPaddedBands(dialog)).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete forever' }));
+    expect(await within(dialog).findByText('Deleting…')).toBeTruthy();
+    gate.resolve(new Response(null, { status: 204 }));
+    await tick(20);
+    expect(closed).toBe(true);
   });
 });
 

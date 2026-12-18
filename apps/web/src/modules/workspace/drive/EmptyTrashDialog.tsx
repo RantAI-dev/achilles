@@ -114,13 +114,17 @@ export const EmptyTrashDialog: React.FC<EmptyTrashDialogProps> = ({ open, onClos
           </div>
           <DialogClose />
         </div>
-        <div className="px-4 py-3.5">
-          {error && (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          )}
-        </div>
+        {(error || pending) && (
+          <div className="px-4 py-3.5">
+            {error ? (
+              <p role="alert" className="text-xs text-destructive">
+                {error}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Emptying Trash…</p>
+            )}
+          </div>
+        )}
         <div className="px-4 py-2.5 bg-muted/35 border-t border-border flex items-center justify-end gap-2">
           <Button
             type="button"
