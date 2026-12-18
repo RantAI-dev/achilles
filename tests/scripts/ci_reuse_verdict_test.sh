@@ -93,22 +93,22 @@ expect() {
 }
 
 reset_case
-{ self_run; run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs success
 expect "a full run whose ci-required succeeded is reused" 0
 
 reset_case
-{ self_run; run_obj 100 abc123head pull_request completed failure "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed failure "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs failure
 expect "a full run whose ci-required failed is not reused" 1
 
 reset_case
-{ self_run; run_obj 100 abc123head pull_request completed cancelled "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed cancelled "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs cancelled
 expect "a full run whose ci-required was cancelled is not reused" 1
 
 reset_case
-{ self_run; run_obj 100 abc123head pull_request completed skipped "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed skipped "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs skipped
 expect "a full run whose ci-required was skipped is not reused" 1
 
@@ -124,50 +124,66 @@ expect "only description-edit runs exist fails it" 1
 
 # The older run is listed first and passed; the verdict must still be the newest run's.
 reset_case
-{ run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"
-  run_obj 101 abc123head pull_request completed failure "feat(web): shiny thing" "2026-01-01T01:00:00Z"
+{ run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request completed failure "ci: feat(web): shiny thing" "2026-01-01T01:00:00Z"
   self_run; } | add_runs
 set_jobs_for 100 success; set_jobs_for 101 failure; set_jobs failure
 expect "the newest full run failed while an older one passed fails it" 1
 
 reset_case
-{ self_run; run_obj 100 abc123head pull_request in_progress "" "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
-{ self_run; run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request in_progress "" "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs success
 expect "a full run in progress then successful is waited for and reused" 0
 
 reset_case
 export PLAN=failure
-{ self_run; run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs success
 expect "this run's plan failed fails it even when the full run passed" 1
 
 reset_case
-{ self_run; run_obj 100 other999sha pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 other999sha pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs success
 expect "a full run on another head is not reused" 1
 
 reset_case
-{ self_run; run_obj 100 abc123head push completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head push completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs success
 expect "a push run on the same head is not reused" 1
 
 # The newest full run fails after waiting; the older passed run must not be fallen back to.
 reset_case
-{ run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"
-  run_obj 101 abc123head pull_request in_progress "" "feat(web): shiny thing" "2026-01-01T01:00:00Z"
+{ run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request in_progress "" "ci: feat(web): shiny thing" "2026-01-01T01:00:00Z"
   self_run; } | add_runs
-{ run_obj 100 abc123head pull_request completed success "feat(web): shiny thing" "2026-01-01T00:00:00Z"
-  run_obj 101 abc123head pull_request completed failure "feat(web): shiny thing" "2026-01-01T01:00:00Z"
+{ run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request completed failure "ci: feat(web): shiny thing" "2026-01-01T01:00:00Z"
   self_run; } | add_runs
 set_jobs_for 100 success; set_jobs_for 101 failure; set_jobs failure
 expect "the newest full run fails after waiting, older passed run not reused" 1
 
 reset_case
 export CI_REUSE_TIMEOUT_SECONDS=1
-{ self_run; run_obj 100 abc123head pull_request in_progress "" "feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
+{ self_run; run_obj 100 abc123head pull_request in_progress "" "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"; } | add_runs
 set_jobs success
 expect "a full run still in progress at the timeout fails it" 1
+
+# A PR titled "ci (description edit)" makes its full runs "ci: ci (description edit)" under the
+# run-name in ci.yml; such a run is a full run, never an edit run to skip past.
+reset_case
+{ run_obj 100 abc123head pull_request completed success "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request completed failure "ci: ci (description edit)" "2026-01-01T01:00:00Z"
+  self_run; } | add_runs
+set_jobs_for 100 success; set_jobs_for 101 failure; set_jobs failure
+expect "a forged-title red full run newer than a green one fails the reuse" 1
+
+reset_case
+{ run_obj 100 abc123head pull_request completed failure "ci: feat(web): shiny thing" "2026-01-01T00:00:00Z"
+  run_obj 101 abc123head pull_request completed success "ci: ci (description edit)" "2026-01-01T01:00:00Z"
+  self_run; } | add_runs
+set_jobs_for 100 failure; set_jobs_for 101 success; set_jobs success
+expect "a forged-title green full run is still the newest full run" 0
 
 echo "ci_reuse_verdict_test: $passed passed, $failures failed"
 [ "$failures" -eq 0 ]
