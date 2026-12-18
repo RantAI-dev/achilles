@@ -155,8 +155,13 @@ fn a_delete_is_reported_in_the_delete_set() {
         text.remove_range(&mut txn, 0, 1);
         txn.encode_update_v1()
     };
+    let text_id = {
+        let branch: &Branch = text.as_ref();
+        branch.id()
+    };
     let changes = record(&dst, &[("default", RootKind::XmlFragment)], &edit);
     assert_eq!(changes.changed_roots, vec!["default".to_owned()]);
+    assert!(changes.changed.contains(&text_id));
     assert!(!changes.deleted.is_empty());
     // The string item is the clock after the XmlText branch item (clock 1).
     assert!(changes.deleted.contains(&ID::new(src.client_id(), 2)));
