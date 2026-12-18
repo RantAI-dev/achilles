@@ -53,6 +53,7 @@ impl CrdtBoot {
         ));
         *lock(&self.compaction_worker) = Some(worker);
     }
+
     /// Drains the rooms and checkpoints, then stops the compaction worker. Call only after
     /// the gateway has drained its sockets, so no room gains a member after this starts.
     pub async fn drain_after_gateway(&self) {
@@ -213,8 +214,8 @@ mod tests {
         }
     }
 
-    /// A boot over a pool that reaches nothing: building it must not query, and the worker
-    /// it later spawns fails its first poll and then waits for the shutdown signal.
+    /// A boot over a pool that reaches nothing: building it must not query, and a worker
+    /// spawned from it fails its polls fast instead of hanging on a connection.
     fn test_boot() -> CrdtBoot {
         let db = Db::connect_lazy(&DbConfig {
             url: "postgres://u:p@127.0.0.1:1/db".to_owned(),
@@ -358,13 +359,17 @@ mod tests {
 
         let probe = boot.compaction_shutdown.subscribe();
         let worker = boot.take_worker().expect("the spawned worker");
+        // Let the worker run: its first poll fails on the unreachable pool, so the drop
+        // below lands while it waits for the next poll, not before it ever ran.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!worker.is_finished(), "the worker waits for the next poll");
         drop(boot);
         assert!(
             *probe.borrow(),
             "dropping the boot sends the shutdown signal on its own"
         );
-        // Two poll intervals: the worker may already be waiting out one when the signal lands.
-        tokio::time::timeout(Duration::from_secs(10), worker)
+        // Under the 5 s poll interval: the signal must end the wait, not the interval.
+        tokio::time::timeout(Duration::from_secs(2), worker)
             .await
             .expect("the worker stops after the drop")
             .unwrap();
