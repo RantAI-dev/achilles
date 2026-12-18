@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowUp, ArrowUpRight, Plus, X } from 'lucide-react';
 import type { CalendarHolidayMarker } from '../../components/ui/calendar';
 import { CompleteCheck } from '../../components/ui/CompleteCheck';
@@ -9,10 +9,14 @@ import { UserAvatar } from '../../components/ui/UserAvatar';
 import { cn } from '../../lib/cn';
 import { WORKSPACE_TODAY_ISO, addDaysIso, isTaskOverdue } from '../../lib/taskDates';
 import { isEnterToSend } from '../../lib/enterToSend';
+import { canDeleteOrCreateTeam } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
 import type { TaskIssueType, TaskItem, TaskPriority, TaskSprint, TaskStatus } from '../../types/achilles';
 import { PhoneTaskPage } from './PhoneTaskPage';
 import { useTaskDraft } from './taskDrafts';
+import { useWorkTeams } from './workTeams/useWorkTeams';
+import { CreateWorkTeamDialog } from './workTeams/ui/CreateWorkTeamDialog';
+import type { ContextKey } from './workTeams/contract';
 import { GrowingText, Person, Prop, Section } from './taskDetailParts';
 import {
   PriorityIcon,
@@ -71,7 +75,10 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   holidayByDate,
   phone,
 }) => {
-  const { updateTask, toggleTaskSubtask, addTaskSubtask, addTaskComment, navigateToEntity, getUserById, projects } = useAchilles();
+  const { currentUser, updateTask, toggleTaskSubtask, addTaskSubtask, addTaskComment, navigateToEntity, getUserById, projects, teams, showToast } = useAchilles();
+  const workTeams = useWorkTeams();
+  const [newTeamOpen, setNewTeamOpen] = useState(false);
+  const canCreateTeam = workTeams.enabled && canDeleteOrCreateTeam(currentUser);
   const [subtask, setSubtask] = useTaskDraft(task.id, 'subtask');
   const [comment, setComment] = useTaskDraft(task.id, 'comment');
   const commentCount = task.comments?.length ?? 0;
@@ -332,6 +339,40 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
               aria-label="Project"
             />
           </Prop>
+          {workTeams.enabled && (
+            <Prop label="Team">
+              <div className="flex min-w-0 items-center gap-1">
+                <Select
+                  variant="property"
+                  value={task.teamId ?? '__none__'}
+                  onValueChange={(next) => {
+                    const problem = workTeams.assign(task.id, next === '__none__' ? null : next);
+                    if (problem) showToast('Team not updated', problem, 'info');
+                  }}
+                  options={[
+                    { value: '__none__', label: 'No team' },
+                    ...[...teams]
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map((t) => ({ value: t.id, label: t.name })),
+                  ]}
+                  renderValue={(o, v) => <span className={cn('truncate', v === '__none__' && 'text-fg-3')}>{o?.label ?? 'No team'}</span>}
+                  aria-label="Team"
+                />
+                {canCreateTeam && (
+                  <Tooltip content="New team">
+                    <button
+                      type="button"
+                      aria-label="Create new team"
+                      onClick={() => setNewTeamOpen(true)}
+                      className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-fg-3 transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    >
+                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            </Prop>
+          )}
           {inSprintProject && (
             <>
               <Prop label="Sprint">
@@ -486,6 +527,15 @@ export const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
           <p ref={announcer} role="status" className="sr-only" />
         </Section>
       </div>
+      {canCreateTeam && (
+        <CreateWorkTeamDialog
+          open={newTeamOpen}
+          onOpenChange={setNewTeamOpen}
+          defaultContext={task.projectId ? (`project:${task.projectId}` as ContextKey) : null}
+          workTeams={workTeams}
+          assignTask={{ id: task.id, key: task.key, title: task.title, assigneeId: task.assigneeId }}
+        />
+      )}
     </>
   );
 

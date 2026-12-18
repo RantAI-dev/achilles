@@ -292,7 +292,17 @@ export interface AchillesContextValue {
   updateTask: (taskId: string, patch: Partial<Omit<TaskItem, 'id'>>) => boolean;
   createProject: (input: CreateProjectInput) => TaskProject | null;
   updateProject: (projectId: string, patch: UpdateProjectInput) => void;
+  promoteChecklist: (taskId: string, stepId: string) => string | null;
   addTask: (input: {
+    environment?: string;
+    stepsToReproduce?: string;
+    teamId?: string;
+    parentId?: string;
+    workType?: string;
+    customFields?: Record<string, string>;
+    acceptance?: string;
+    publishDate?: string;
+    repeat?: TaskItem['repeat'];
     title: string;
     issueType?: TaskIssueType;
     dueDate?: string;

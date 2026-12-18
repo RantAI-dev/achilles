@@ -1,0 +1,209 @@
+import React, { useMemo, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { ArrowUp } from 'lucide-react';
+import { UserAvatar } from '../../../../components/ui/UserAvatar';
+import { Button } from '../../../../components/ui/button';
+import { formatMutationError } from '../../../../api/errors';
+import type { WorkItemDetail } from '../../../../api/clients/work/items';
+import { isEnterToSend } from '../../../../lib/enterToSend';
+import { Section } from '../../taskDetailParts';
+import { useWorkApi, useIdempotencyKey, isWorkConflict, isWorkRefused } from './api';
+import { useWorkComments } from './queries';
+import { avatarProfile, personById, type PersonOption } from './people';
+import { formatDateTime } from './labels';
+
+export interface WorkCommentsProps {
+  detail: WorkItemDetail;
+  people: readonly PersonOption[];
+}
+
+export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) => {
+  const api = useWorkApi();
+  const keys = useIdempotencyKey();
+  const commentsQuery = useWorkComments(detail.id, true);
+  const [comment, setComment] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const comments = useMemo(
+    () => commentsQuery.data?.pages.flatMap((page) => page.data) ?? [],
+    [commentsQuery.data],
+  );
+
+  const mutation = useMutation({
+    mutationFn: ({ body, key }: { body: string; key: string }) =>
+      api.items.createWorkItemComment(detail.id, { body }, { idempotencyKey: key }),
+  });
+
+  const canComment = detail.capabilities.canComment && !detail.isArchived;
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (mutation.isPending) return;
+    if (!canComment) {
+      setError('Comments are read-only for this work.');
+      return;
+    }
+    const trimmed = comment.trim();
+    if (!trimmed) {
+      setError('Write a comment first.');
+      return;
+    }
+    if (trimmed.length > 10_000) {
+      setError('Keep comments under 10,000 characters.');
+      return;
+    }
+    setError('');
+    setNotice('');
+    try {
+      await mutation.mutateAsync({ body: trimmed, key: keys.keyFor({ body: trimmed }) });
+      keys.reset();
+      setComment('');
+      await api.invalidate();
+      setNotice('Comment posted.');
+    } catch (caught) {
+      if (isWorkConflict(caught)) {
+        await api.invalidate();
+        setError(
+          `${formatMutationError(caught)} Latest values were loaded; review before posting again.`,
+        );
+      } else {
+        setError(formatMutationError(caught));
+      }
+    }
+  };
+
+  const fetchError = commentsQuery.isFetchNextPageError ? commentsQuery.error : null;
+  const initialError = commentsQuery.isError && comments.length === 0 ? commentsQuery.error : null;
+
+  return (
+    <Section
+      title="Comments"
+      aside={comments.length ? `${comments.length} ${comments.length === 1 ? 'comment' : 'comments'}` : undefined}
+    >
+      {initialError ? (
+        <div className="space-y-2">
+          <p role="alert" className="cal-tone-red rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
+            {isWorkRefused(initialError) ? 'Comments are not available.' : formatMutationError(initialError)}
+          </p>
+          {!isWorkRefused(initialError) && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void commentsQuery.refetch()}
+              className="max-md:h-11"
+            >
+              Retry comments
+            </Button>
+          )}
+        </div>
+      ) : commentsQuery.isPending && comments.length === 0 ? (
+        <p role="status" className="text-xs text-fg-3">
+          Loading comments…
+        </p>
+      ) : comments.length === 0 ? (
+        <p className="text-xs text-fg-3">No comments yet.</p>
+      ) : (
+        <ol className="space-y-3">
+          {comments.map((entry) => {
+            const author = personById(people, entry.actorId);
+            return (
+              <li key={entry.id} className="flex gap-2.5">
+                {author ? (
+                  <UserAvatar user={avatarProfile(author)} size="xs" className="mt-0.5" />
+                ) : (
+                  <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] text-fg-3">
+                    ?
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <span className="truncate text-[13px] font-medium text-foreground">
+                      {author?.name ?? 'Unknown user'}
+                    </span>
+                    <span className="shrink-0 text-xs tabular-nums text-fg-3">
+                      {formatDateTime(entry.createdAt)}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-fg-2">
+                    {entry.body}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {fetchError && (
+        <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
+          {formatMutationError(fetchError)}
+        </p>
+      )}
+      {commentsQuery.hasNextPage && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={commentsQuery.isFetchingNextPage}
+          onClick={() => void commentsQuery.fetchNextPage()}
+          className="mt-2 max-md:h-11"
+        >
+          {commentsQuery.isFetchingNextPage
+            ? 'Loading comments…'
+            : commentsQuery.isFetchNextPageError
+              ? 'Retry loading comments'
+              : 'Load more comments'}
+        </Button>
+      )}
+
+      {error && (
+        <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="mt-1.5 text-xs text-fg-2">
+          {notice}
+        </p>
+      )}
+
+      {canComment ? (
+        <form
+          onSubmit={submit}
+          className="mt-3 flex items-end gap-2 rounded-lg p-2 shadow-[inset_0_0_0_1px_var(--border)] focus-within:shadow-[inset_0_0_0_1px_var(--ring)]"
+        >
+          <textarea
+            value={comment}
+            disabled={mutation.isPending}
+            onChange={(event) => {
+              setComment(event.target.value);
+              setError('');
+            }}
+            onKeyDown={(event) => {
+              if (isEnterToSend(event)) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }}
+            rows={1}
+            placeholder="Write a comment…"
+            aria-label="Comment"
+            className="min-h-8 min-w-0 flex-1 resize-none bg-transparent px-1 py-1 text-sm text-foreground placeholder:text-fg-3 focus:outline-none disabled:opacity-50"
+          />
+          <button
+            type="submit"
+            disabled={mutation.isPending || !comment.trim()}
+            aria-label="Post comment"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-[opacity,transform] duration-150 active:scale-[0.94] disabled:bg-muted disabled:text-fg-3 max-md:h-11 max-md:w-11 cursor-pointer disabled:cursor-default"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        </form>
+      ) : (
+        <p className="mt-2 text-xs text-fg-3">Comments are read-only for this work.</p>
+      )}
+    </Section>
+  );
+};

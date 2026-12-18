@@ -5,7 +5,7 @@ import { App } from '../../App';
 import { expectAbsent } from '../../test/expectAbsent';
 import { tick } from './fakeServer';
 
-const MODULE_LABELS = ['Home', 'Agents', 'Chat', 'Mail', 'Calendar', 'Meetings', 'Workspace', 'Tasks', 'Approvals', 'Contacts', 'Admin'];
+const MODULE_LABELS = ['Home', 'Agents', 'Chat', 'Mail', 'Calendar', 'Meetings', 'Workspace', 'Work', 'Requests', 'Contacts', 'Admin'];
 
 afterEach(async () => {
   await tick(20);
