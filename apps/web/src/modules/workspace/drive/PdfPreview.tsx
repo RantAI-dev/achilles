@@ -288,9 +288,7 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => {
-            if (phase === 'ready') setPage((current) => Math.max(1, current - 1));
-          }}
+          onClick={() => setPage((current) => Math.max(1, current - 1))}
           aria-disabled={phase !== 'ready' || page <= 1}
           className={phase !== 'ready' || page <= 1 ? 'opacity-50' : undefined}
           aria-label="Previous page"
