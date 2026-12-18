@@ -1,0 +1,283 @@
+#![cfg(feature = "pg-tests")]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+//! The Empty Trash walk's total time budget against PostgreSQL: a spent budget stops
+//! the walk with a partial, audited outcome and a resumable cursor. Needs
+//! `--features pg-tests` and `TEST_DATABASE_URL`.
+
+#[path = "../../achilles-perm/tests/support/pg.rs"]
+mod pg;
+
+use std::str::FromStr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use achilles_audit::{Actor, AuditContext};
+use achilles_auth::OrgRole;
+use achilles_auth::org_tuples::org_role_tuples;
+use achilles_core::asset_kind::AssetKind;
+use achilles_core::workspace_hooks::{AssetPurgeHook, BoxFuture, StorageHookError};
+use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
+use achilles_workspace::WorkspaceHooks;
+use achilles_workspace::WorkspaceService;
+use achilles_workspace::caller::WorkspaceCaller;
+use achilles_workspace::files::DriveDuplicateHook;
+use achilles_workspace::storage::PgUploadReservationReleaser;
+use pg::TestDb;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::{PgConnection, PgPool};
+use uuid::Uuid;
+
+async fn server_pool(db: &TestDb) -> PgPool {
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let options = PgConnectOptions::from_str(&url)
+        .unwrap()
+        .database(db.db_name());
+    PgPoolOptions::new()
+        .max_connections(10)
+        .acquire_timeout(Duration::from_secs(3))
+        .connect_with(options)
+        .await
+        .unwrap()
+}
+
+fn plain_hooks() -> WorkspaceHooks {
+    WorkspaceHooks::builder()
+        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .with_duplicate_hook(Arc::new(DriveDuplicateHook))
+        .build()
+        .unwrap()
+}
+
+fn service(pool: PgPool, hooks: WorkspaceHooks) -> WorkspaceService {
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    WorkspaceService::new(pool, perm, hooks)
+}
+
+async fn write_org_tuples(pool: &PgPool, org: Uuid, user: Uuid, role: OrgRole) {
+    let tuples = org_role_tuples(org, user, role).unwrap();
+    if tuples.is_empty() {
+        return;
+    }
+    let ctx = AuditContext {
+        actor: Actor::system(),
+        request_id: None,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    PgTupleWriter::write(&mut tx, OrgId::new(org).unwrap(), &ctx, &tuples)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn org(pool: &PgPool) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Budget Org')")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn member(pool: &PgPool, org_id: Uuid, role: &str, tuples: OrgRole) -> Uuid {
+    let user = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO users (id, display_name, password_hash, status) \
+         VALUES ($1, 'Budget Member', 'test-hash', 'active')",
+    )
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    let email = format!("{}@budget.test", user.simple());
+    sqlx::query(
+        "INSERT INTO user_emails (id, user_id, email, email_normalized, is_primary) \
+         VALUES ($1, $2, $3, $4, true)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(user)
+    .bind(&email)
+    .bind(achilles_auth::email::normalize(&email))
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, $4)")
+        .bind(Uuid::now_v7())
+        .bind(org_id)
+        .bind(user)
+        .bind(role)
+        .execute(pool)
+        .await
+        .unwrap();
+    write_org_tuples(pool, org_id, user, tuples).await;
+    user
+}
+
+fn owner_caller(user: Uuid, org_id: Uuid) -> WorkspaceCaller {
+    WorkspaceCaller {
+        user_id: user,
+        org_id,
+        role: OrgRole::Owner,
+        request_id: None,
+    }
+}
+
+async fn count1(pool: &PgPool, sql: &str, org_id: Uuid, asset_id: Uuid) -> i64 {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(sql.to_owned()))
+        .bind(org_id)
+        .bind(asset_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Rows naming the asset in every asset-keyed table (audit history aside).
+async fn asset_rows(pool: &PgPool, org_id: Uuid, asset_id: Uuid) -> i64 {
+    count1(
+        pool,
+        "SELECT \
+         (SELECT count(*) FROM workspace_assets WHERE org_id = $1 AND id = $2) \
+         + (SELECT count(*) FROM workspace_file_versions WHERE org_id = $1 AND asset_id = $2) \
+         + (SELECT count(*) FROM workspace_asset_grants WHERE org_id = $1 AND asset_id = $2) \
+         + (SELECT count(*) FROM workspace_asset_stars WHERE org_id = $1 AND asset_id = $2) \
+         + (SELECT count(*) FROM workspace_share_links WHERE org_id = $1 AND asset_id = $2) \
+         + (SELECT count(*) FROM crdt_heads WHERE org_id = $1 AND asset_id = $2) \
+         + (SELECT count(*) FROM crdt_snapshots WHERE org_id = $1 AND asset_id = $2) \
+         + (SELECT count(*) FROM permission_tuples WHERE org_id = $1 \
+             AND ((object_type = 'asset' AND object_id = $2) \
+                  OR (subject_type = 'asset' AND subject_id = $2)))",
+        org_id,
+        asset_id,
+    )
+    .await
+}
+
+async fn audit_count(pool: &PgPool, org_id: Uuid, action: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM audit_logs WHERE org_id = $1 AND action = $2")
+        .bind(org_id)
+        .bind(action)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// Trashed purgeable docs for one owner, inserted directly: `count` rows a minute
+/// apart, newest first in walk order. Returns their ids.
+async fn trashed_docs(pool: &PgPool, org_id: Uuid, owner: Uuid, count: i32) -> Vec<Uuid> {
+    let ids: Vec<Uuid> = (0..count).map(|_| Uuid::now_v7()).collect();
+    let ages: Vec<i32> = (0..count).collect();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         SELECT u.id, $1, 'doc', 'Budgeted', $2, \
+                now() - (u.age || ' minutes')::interval, \
+                now() - (u.age || ' minutes')::interval + interval '30 days' \
+         FROM unnest($3::uuid[], $4::int[]) AS u(id, age)",
+    )
+    .bind(org_id)
+    .bind(owner)
+    .bind(&ids)
+    .bind(&ages)
+    .execute(pool)
+    .await
+    .unwrap();
+    ids
+}
+
+#[tokio::test]
+async fn empty_trash_with_no_time_budget_purges_nothing_and_reports_more() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let ids = trashed_docs(&pool, org_id, owner, 3).await;
+    let svc = service(pool.clone(), plain_hooks());
+
+    let emptied = svc
+        .empty_trash_within(&me, 500, None, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        emptied.purged_count, 0,
+        "the budget stop precedes any purge"
+    );
+    assert!(emptied.has_more, "the unreached rows are reported");
+    assert_eq!(
+        audit_count(&pool, org_id, "workspace.trash_emptied").await,
+        1,
+        "the partial outcome is still audited"
+    );
+    for id in &ids {
+        assert_eq!(asset_rows(&pool, org_id, *id).await, 1);
+    }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Sleeps mid-purge, so a small walk budget lapses between assets.
+struct SlowHook;
+
+impl AssetPurgeHook<PgConnection> for SlowHook {
+    fn name(&self) -> &'static str {
+        "slow"
+    }
+
+    fn purge_asset<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _asset_id: Uuid,
+        _kind: AssetKind,
+    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn empty_trash_stops_at_its_time_budget_and_resumes_from_the_cursor() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    trashed_docs(&pool, org_id, owner, 10).await;
+
+    let hooks = WorkspaceHooks::builder()
+        .with_purge_hook(Arc::new(SlowHook))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let first = guarded
+        .empty_trash_within(&me, 500, None, Duration::from_millis(300))
+        .await
+        .unwrap();
+    assert!(
+        (1..10).contains(&first.purged_count),
+        "the budget stops the walk partway: purged {}",
+        first.purged_count
+    );
+    assert!(first.has_more);
+    let cursor = first.next_cursor.clone().expect("walk stopped mid-Trash");
+
+    let rest = guarded.empty_trash(&me, 500, Some(&cursor)).await.unwrap();
+    assert_eq!(
+        first.purged_count + rest.purged_count,
+        10,
+        "resuming after the cursor loses no row and repeats none"
+    );
+    assert!(!rest.has_more);
+    assert_eq!(rest.next_cursor, None);
+
+    pool.close().await;
+    db.finish().await;
+}

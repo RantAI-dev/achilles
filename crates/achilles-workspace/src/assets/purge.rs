@@ -5,6 +5,7 @@
 //! blob id order.
 
 use std::collections::HashSet;
+use std::time::Duration;
 
 use achilles_audit::{Actor, ActorType, AuditEvent, Outcome};
 use achilles_core::workspace_hooks::HookActor;
@@ -81,6 +82,11 @@ const EMPTY_TRASH_PAGE: usize = 100;
 /// Without it, a Trash fronted by thousands of held assets would make one call scan them
 /// all; at the bound the walk stops and `has_more` reports the rows left.
 const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
+
+/// The total time one Empty Trash call may spend walking, purge attempts and their retry
+/// backoffs included: at the budget the walk stops with a partial outcome, so one HTTP
+/// call cannot run past its timeout however many assets contend.
+const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(20);
 
 /// One page of Empty Trash candidates in `(trashed_at, id)` keyset order, newest first.
 /// The cursor bound is a plain row comparison with no `IS NULL` alternative: wrapped in
@@ -361,19 +367,35 @@ impl WorkspaceService {
     /// continues after the rows an earlier call already examined: the walk stops at the
     /// scan bound or the attempt limit with `next_cursor` set, so a purgeable asset behind
     /// more held rows than one call may scan is reached by the next call, never rescanned
-    /// from the top forever.
-    #[tracing::instrument(
-        name = "workspace.trash_empty",
-        skip(self, caller, cursor),
-        fields(limit = %limit)
-    )]
+    /// from the top forever. The whole walk is bounded by `EMPTY_TRASH_TIME_BUDGET`;
+    /// at the budget it stops the same way, with the partial outcome audited and
+    /// `next_cursor` set.
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
         limit: usize,
         cursor: Option<&str>,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
+        self.empty_trash_within(caller, limit, cursor, EMPTY_TRASH_TIME_BUDGET)
+            .await
+    }
+
+    /// [`WorkspaceService::empty_trash`] with an explicit total time budget for the walk,
+    /// so tests can stop it mid-walk without waiting out the production budget.
+    #[tracing::instrument(
+        name = "workspace.trash_empty",
+        skip(self, caller, cursor, budget),
+        fields(limit = %limit)
+    )]
+    pub async fn empty_trash_within(
+        &self,
+        caller: &WorkspaceCaller,
+        limit: usize,
+        cursor: Option<&str>,
+        budget: Duration,
+    ) -> Result<EmptyTrashOutcome, WorkspaceError> {
         let manageable = self.manageable_space_ids(caller).await?;
+        let started = tokio::time::Instant::now();
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
         let mut scanned = 0_usize;
@@ -393,8 +415,13 @@ impl WorkspaceService {
         };
         let mut exhausted = false;
         let mut read_failed = false;
+        let mut timed_out = false;
         'walk: loop {
             if attempted >= limit || scanned >= EMPTY_TRASH_MAX_SCANNED {
+                break;
+            }
+            if started.elapsed() >= budget {
+                timed_out = true;
                 break;
             }
             let page = match self.trash_page(caller, &manageable, cursor.as_ref()).await {
@@ -422,6 +449,12 @@ impl WorkspaceService {
             };
             for (asset_id, trashed_at) in rows {
                 if attempted >= limit {
+                    break 'walk;
+                }
+                // Checked before the cursor advances past this row, so a timed-out
+                // walk resumes at exactly the row it did not reach.
+                if started.elapsed() >= budget {
+                    timed_out = true;
                     break 'walk;
                 }
                 scanned += 1;
@@ -471,7 +504,7 @@ impl WorkspaceService {
                 break;
             }
         }
-        if read_failed {
+        if read_failed || timed_out {
             outcome.has_more = true;
         } else if !exhausted {
             match self
