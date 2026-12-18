@@ -232,6 +232,24 @@ describe('readCachedWorkspaceRows', () => {
     expect(readCachedWorkspaceRows(client, EPOCH).assets.map((a) => a.id)).toEqual(['asset-1']);
   });
 
+  it('lets a newer Space detail win over an older list copy', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.spaces(EPOCH);
+    client.setQueryData(listKey, [spaceRow({ name: 'Product' })]);
+    stampQuery(client, listKey, { dataUpdatedAt: 1000 });
+    const detailKey = workspaceKeys.space(EPOCH, 'space-1');
+    client.setQueryData(
+      detailKey,
+      spaceRow({ name: 'Legal', access: { role: 'none', canManage: false, canCreateAssets: false } })
+    );
+    stampQuery(client, detailKey, { dataUpdatedAt: 2000 });
+    client.setQueryData(workspaceKeys.asset(EPOCH, 'asset-1'), assetRow({}));
+
+    const rows = readCachedWorkspaceRows(client, EPOCH);
+    expect(rows.spaces.map((s) => s.name)).toEqual(['Legal']);
+    expect(rows.assets).toEqual([]);
+  });
+
   it('drops assets whose Space the server lists with no viewer standing', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(workspaceKeys.spaces(EPOCH), [

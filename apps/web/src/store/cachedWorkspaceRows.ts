@@ -120,8 +120,11 @@ export function readCachedWorkspaceRows(queryClient: QueryClient, epoch: number)
     for (const row of rows) {
       if (row && typeof row === 'object' && typeof (row as SpaceResponse).id === 'string') {
         const space = row as SpaceResponse;
-        if (!spaceRows.has(space.id)) spaceRows.set(space.id, space);
-        spaceSuppliedAt.set(space.id, Math.max(spaceSuppliedAt.get(space.id) ?? 0, at));
+        // The newest read wins, as for assets: a later detail can lower the role or rename the Space.
+        if (at >= (spaceSuppliedAt.get(space.id) ?? -1)) {
+          spaceRows.set(space.id, space);
+          spaceSuppliedAt.set(space.id, at);
+        }
       }
     }
   };
