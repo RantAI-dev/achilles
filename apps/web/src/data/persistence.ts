@@ -22,14 +22,14 @@ export interface PersistedWorkspaceState {
 function isValidSnapshot(value: unknown): value is WorkspaceSnapshot {
   if (!value || typeof value !== 'object') return false;
   const s = value as Record<string, unknown>;
+  // Stored snapshots from before the Workspace slice removal still carry `assets`/`spaces`;
+  // both shapes load, and the extra fields are ignored.
   return (
     Boolean(s.organization && typeof s.organization === 'object') &&
     Array.isArray(s.users) &&
     s.users.length > 0 &&
     Array.isArray(s.teams) &&
-    Array.isArray(s.spaces) &&
     Array.isArray(s.tasks) &&
-    Array.isArray(s.assets) &&
     typeof s.defaultUserId === 'string'
   );
 }

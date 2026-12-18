@@ -8,6 +8,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createDemoRuntime } from '../../../demo';
 import usersFixture from '../../../demo/fixtures/users.json';
+import workspaceFixture from '../../../demo/fixtures/workspace.json';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { DemoStore } from '../../../demo/store';
 import { addDays, getTodayIso } from '../../../lib/schedule';
@@ -17,7 +18,9 @@ import { MeetingsModule } from '../MeetingsModule';
 import { setActiveMeetingId } from '../state/meetingsNav';
 
 const ALEX_ID = usersFixture[0].id;
-const AGENDA = seedWorkspaceDataSource.loadInitialSnapshot().assets[0];
+const AGENDA = workspaceFixture.assets.find(
+  (a) => a.id === '5006adc9-ab6f-58c6-9997-b44aacfa4ef0'
+)!;
 
 function mount(demo: ReturnType<typeof createDemoRuntime>) {
   demo.fetch.setActingUser(ALEX_ID);

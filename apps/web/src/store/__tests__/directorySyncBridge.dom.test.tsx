@@ -18,10 +18,7 @@ function makeSnapshot(): WorkspaceSnapshot {
   const teamToKeep = { ...base.teams[0], id: 'team-keep' };
   const teamToDrop = { ...base.teams[0], id: 'team-drop', name: 'Dropped', handle: 'dropped' };
   const projects = base.projects.map((p, idx) => (idx === 0 ? { ...p, ownerTeamId: 'team-drop' } : p));
-  const spaces = base.spaces.map((s, idx) =>
-    idx === 0 ? { ...s, visibility: 'team' as const, teamId: 'team-drop' } : s
-  );
-  return { ...base, teams: [teamToKeep, teamToDrop], projects, spaces };
+  return { ...base, teams: [teamToKeep, teamToDrop], projects };
 }
 
 afterEach(async () => {
@@ -31,7 +28,7 @@ afterEach(async () => {
 });
 
 describe('DirectorySyncBridge and AchillesProvider integration', () => {
-  it('merges directory and teams, and cleans up projects and spaces of vanished teams', async () => {
+  it('merges directory and teams, and cleans up projects of vanished teams', async () => {
     const snap = makeSnapshot();
     const dataSource: WorkspaceDataSource = {
       id: 'test-sync-1',
@@ -85,8 +82,8 @@ describe('DirectorySyncBridge and AchillesProvider integration', () => {
     expect(ctx.users.find((u) => u.id === 'u-new')?.name).toBe('New Person');
     expect(ctx.teams[0].memberIds).toEqual([snap.users[0].id, 'u-new']);
     expect(ctx.projects[0].ownerTeamId).toBeUndefined();
-    expect(ctx.spaces[0].visibility).toBe('company');
-    expect(ctx.spaces[0].teamId).toBeUndefined();
+    // Spaces live on the server; the context carries none for the directory sync to clean.
+    expect(ctx.spaces).toEqual([]);
 
     act(() => ctx.setTeamDefaultSpace('team-keep', 'space-99'));
     expect(ctx.teams[0].defaultSpaceId).toBe('space-99');
