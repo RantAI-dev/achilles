@@ -44,10 +44,15 @@ struct InternKey {
 /// One table of interned names: an index list plus a hash index into it.
 /// Lookups hash the probe name and compare names only where the full hash
 /// already matches, counting each such comparison, so a hit costs at least
-/// one counted comparison and a miss costs none in the usual case. A scan
-/// in place of the hash index either compares through `find_entry` and
-/// counts every element it reads, or bypasses it and counts nothing on the
-/// repeated-name passes the cost tests assert on: both fail them.
+/// one counted comparison and a miss costs none in the usual case. The cost
+/// tests pin two ends of this. Their upper bounds (many distinct names, and
+/// one repeated name late in the table) fail a lookup that compares through
+/// `find_entry` for every element it reads, because a scan counts
+/// quadratically there. Their lower bounds (every name already interned)
+/// fail a lookup that bypasses `find_entry` and counts nothing, because a
+/// hit must count at least once. A scan that bypasses `find_entry` but
+/// counts once per hit reads the same counts as this hash index, so the
+/// counter alone cannot tell it apart; the tests do not claim otherwise.
 #[derive(Debug, Clone)]
 pub(super) struct InternTable {
     list: Vec<InternKey>,
