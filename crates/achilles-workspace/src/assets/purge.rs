@@ -209,14 +209,25 @@ pub async fn purge_committed(
     actor: &HookActor,
     reason: PurgeReason,
 ) -> Result<PurgeOutcome, WorkspaceError> {
-    let outcome = retry_retryable(|| async move {
-        let mut tx = achilles_db::begin_request(pool).await?;
-        let outcome = purge_trashed_asset(&mut tx, hooks, org_id, asset_id, actor, reason).await?;
-        tx.commit().await?;
-        Ok::<PurgeOutcome, WorkspaceError>(outcome)
-    })
-    .await?;
+    let outcome =
+        retry_retryable(|| purge_once(pool, hooks, org_id, asset_id, actor, reason)).await?;
     log_outcome(reason, &outcome);
+    Ok(outcome)
+}
+
+/// One attempt of [`purge_committed`]: the purge and its commit, so nothing after the commit
+/// can fail the attempt.
+async fn purge_once(
+    pool: &PgPool,
+    hooks: &WorkspaceHooks,
+    org_id: Uuid,
+    asset_id: Uuid,
+    actor: &HookActor,
+    reason: PurgeReason,
+) -> Result<PurgeOutcome, WorkspaceError> {
+    let mut tx = achilles_db::begin_request(pool).await?;
+    let outcome = purge_trashed_asset(&mut tx, hooks, org_id, asset_id, actor, reason).await?;
+    tx.commit().await?;
     Ok(outcome)
 }
 
