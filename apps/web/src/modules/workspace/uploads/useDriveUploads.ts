@@ -11,7 +11,7 @@ import { putBytesWithProgress } from '../../../api/clients/presignedPut';
 import { attachWorkspaceFile, initWorkspaceUpload, setAssetThumbnail } from '../../../api/clients/workspaceFiles';
 import { isApiError } from '../../../api/errors';
 import type { FetchLike, Transport } from '../../../api/http';
-import { invalidateAssetReads, useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
+import { invalidateAssetReads, invalidateStorageReads, useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { isRasterImage, makeDriveThumbnail } from '../../../lib/driveThumbnail';
 import { randomUuid } from '../../../lib/randomUuid';
@@ -412,6 +412,7 @@ export function useDriveUploads() {
         external,
         onAttached: () => {
           void invalidateAssetReads(queryClient, epochRef.current);
+          void invalidateStorageReads(queryClient, epochRef.current);
         },
       }),
     };
