@@ -39,8 +39,8 @@ impl HookActor {
 }
 
 /// Why one storage hook step failed. The message is for the server log only;
-/// `is_retryable` marks a deadlock (`40P01`), serialization failure (`40001`)
-/// or lock timeout (`55P03`) the caller may retry on a fresh transaction.
+/// `is_retryable` marks a failure a fresh transaction may clear: anything except a refusal of the
+/// data (SQLSTATE class 22, 23, 27 or P0) or a value that cannot be decoded.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("{hook} failed: {message}")]
 pub struct StorageHookError {
