@@ -186,6 +186,40 @@ describe('Drive grid thumbnails', () => {
     await tick(30);
     expect(thumbnailMints(calls, 'asset-flaky')).toHaveLength(2);
   });
+
+  it('drops the old thumbnail and shows the type icon when the re-mint is refused', async () => {
+    const counter = { n: 0 };
+    const asset = fileAsset('asset-refused-remint', 'refused-remint.png', {
+      contentType: 'image/png',
+      sizeBytes: 1536,
+      hasThumbnail: true,
+    });
+    const route: Route = () => {
+      counter.n += 1;
+      if (counter.n > 1) return envelope(403, 'permission_denied');
+      return Response.json({
+        url: 'https://files.test/asset-refused-remint-1.png',
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        filename: 'asset-refused-remint.png',
+        contentType: 'image/png',
+        sizeBytes: 1536,
+      });
+    };
+    const { calls } = mountGrid([asset], { [downloadKey('asset-refused-remint')]: route });
+    await screen.findByText('refused-remint.png');
+    showNear('asset-refused-remint');
+    const stage = document.querySelector('[data-drive-thumbnail="asset-refused-remint"]');
+    await waitFor(() => expect(stage?.querySelectorAll('img')).toHaveLength(1));
+    expect(stage?.querySelector('img')?.getAttribute('src')).toContain('asset-refused-remint-1');
+
+    // The signed URL expired, and the one re-mint is refused: the old URL must not stay.
+    fireEvent.error(stage!.querySelector('img')!);
+    await waitFor(() => expect(stage?.querySelectorAll('img')).toHaveLength(0));
+    expect(stage?.querySelectorAll('svg')).toHaveLength(1);
+    expect(thumbnailMints(calls, 'asset-refused-remint')).toHaveLength(2);
+    await tick(30);
+    expect(thumbnailMints(calls, 'asset-refused-remint')).toHaveLength(2);
+  });
 });
 
 /** Reads one asset detail, so a refused thumbnail mint that invalidated the read would show. */
