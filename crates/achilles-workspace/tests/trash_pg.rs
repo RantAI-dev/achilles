@@ -129,6 +129,29 @@ async fn member(pool: &PgPool, org: Uuid) -> Uuid {
     user
 }
 
+/// An org owner with the org tuples of the role, as the invite path writes them: Space
+/// creation is not open to a plain member.
+async fn org_owner(pool: &PgPool, org: Uuid) -> Uuid {
+    let user = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO users (id, display_name, password_hash, status) \
+         VALUES ($1, 'Trash Owner', 'test-hash', 'active')",
+    )
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, 'owner')")
+        .bind(Uuid::now_v7())
+        .bind(org)
+        .bind(user)
+        .execute(pool)
+        .await
+        .unwrap();
+    write_org_tuples(pool, org, user, OrgRole::Owner).await;
+    user
+}
+
 fn caller(user: Uuid, org: Uuid) -> WorkspaceCaller {
     WorkspaceCaller {
         user_id: user,
@@ -337,19 +360,35 @@ async fn a_blob_shared_with_a_live_duplicate_stays_active_until_both_are_trashed
 
     // A live duplicate by the same owner sharing the blob: a second file asset whose only
     // version references the same blob, written by plain SQL like a duplicate hook would
-    // after its ref delta.
-    let second = svc
-        .create_asset(
-            &who,
-            CreateAssetInput {
-                kind: AssetKind::File,
-                title: "Copy".to_owned(),
-                space_id: None,
-            },
-        )
-        .await
-        .unwrap()
-        .id;
+    // after its ref delta. A file asset cannot be created empty through the service, so the
+    // row and its owner tuples are written directly.
+    let second = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id) \
+         VALUES ($1, $2, 'file', 'Copy', $3)",
+    )
+    .bind(second)
+    .bind(org)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let owner_subject =
+        achilles_perm::Subject::new(achilles_perm::SubjectType::User, owner).unwrap();
+    let tuples = achilles_workspace::tuples::asset_owner_tuples(org, second, &owner_subject, None);
+    let mut tx = pool.begin().await.unwrap();
+    PgTupleWriter::write(
+        &mut tx,
+        OrgId::new(org).unwrap(),
+        &AuditContext {
+            actor: Actor::system(),
+            request_id: None,
+        },
+        &tuples,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     let version = Uuid::now_v7();
     sqlx::query(
         "INSERT INTO workspace_file_versions \
@@ -403,18 +442,23 @@ async fn restore_into_a_deleted_space_falls_back_to_the_owners_my_drive() {
     let db = TestDb::new().await;
     let pool = server_pool(&db).await;
     let org = org(&pool).await;
-    let owner = member(&pool, org).await;
+    let owner = org_owner(&pool, org).await;
     let other = member(&pool, org).await;
     let svc = service(pool.clone(), 1_000_000);
-    let owner_caller = caller(owner, org);
+    let owner_caller = WorkspaceCaller {
+        user_id: owner,
+        org_id: org,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
     let space = svc
         .create_space(
             &owner_caller,
             CreateSpace {
                 name: "Doomed".to_owned(),
                 description: None,
-                visibility: SpaceVisibility::Company,
-                default_access: Some(DefaultAccess::View),
+                visibility: SpaceVisibility::Private,
+                default_access: None,
                 team_id: None,
                 icon: None,
                 manager_ids: vec![owner],
@@ -463,16 +507,19 @@ async fn who_may_trash_and_restore_follows_owner_or_space_manager() {
     let db = TestDb::new().await;
     let pool = server_pool(&db).await;
     let org = org(&pool).await;
-    let owner = member(&pool, org).await;
+    let owner = org_owner(&pool, org).await;
     let manager = member(&pool, org).await;
     let editor = member(&pool, org).await;
     let viewer = member(&pool, org).await;
     let outsider = member(&pool, org).await;
     let svc = service(pool.clone(), 1_000_000);
-    let owner_caller = caller(owner, org);
-    // A view-only company Space: everyone in the org views it; manager and editor explicit.
-    // The editor gets edit through default_access, made Edit here so the plain editor exists;
-    // manager is a manager member, viewer stays a plain org member.
+    let owner_caller = WorkspaceCaller {
+        user_id: owner,
+        org_id: org,
+        role: OrgRole::Owner,
+        request_id: None,
+    };
+    // A view-only company Space: every org member views it, managers manage it.
     let space = svc
         .create_space(
             &owner_caller,
@@ -480,18 +527,32 @@ async fn who_may_trash_and_restore_follows_owner_or_space_manager() {
                 name: "Rules".to_owned(),
                 description: None,
                 visibility: SpaceVisibility::Company,
-                default_access: Some(DefaultAccess::Edit),
+                default_access: Some(DefaultAccess::View),
                 team_id: None,
                 icon: None,
                 manager_ids: vec![manager, owner],
-                member_ids: vec![editor],
+                member_ids: vec![],
             },
         )
         .await
         .unwrap();
     let (asset, _, _) = file_with_thumbnail(&pool, &svc, org, owner, 50, 0, Some(space.id)).await;
 
-    // Editor without the manager right: can view (403, and the asset exists for them).
+    // A direct editor grant on the Space asset: an editor who can rename it, but who is
+    // neither owner nor Space manager, still may not trash it.
+    svc.create_grant(
+        &owner_caller,
+        asset,
+        achilles_workspace::assets::CreateGrant {
+            target: achilles_workspace::assets::GrantTarget::Email(
+                editor_email(&pool, org, editor).await,
+            ),
+            role: AssetRole::Editor,
+            notify: false,
+        },
+    )
+    .await
+    .unwrap();
     let err = svc
         .trash_asset(&caller(editor, org), asset)
         .await
@@ -503,12 +564,6 @@ async fn who_may_trash_and_restore_follows_owner_or_space_manager() {
         .await
         .unwrap_err();
     assert_eq!(code_of(&err).as_str(), "permission_denied", "{err:?}");
-    // Outsider with a direct viewer grant only? outsider has no access at all: 404.
-    let err = svc
-        .trash_asset(&caller(outsider, org), asset)
-        .await
-        .unwrap_err();
-    assert_eq!(code_of(&err).as_str(), "not_found", "{err:?}");
 
     // Space manager (not the owner) trashes and restores.
     svc.trash_asset(&caller(manager, org), asset).await.unwrap();
@@ -520,6 +575,36 @@ async fn who_may_trash_and_restore_follows_owner_or_space_manager() {
     svc.restore_asset(&caller(manager, org), asset)
         .await
         .unwrap();
+
+    // Outsider: an asset in a private Space they are not a member of reads as absent (404).
+    let private = svc
+        .create_space(
+            &owner_caller,
+            CreateSpace {
+                name: "Closed".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: vec![owner],
+                member_ids: vec![viewer],
+            },
+        )
+        .await
+        .unwrap();
+    let (closed_asset, _, _) =
+        file_with_thumbnail(&pool, &svc, org, owner, 50, 0, Some(private.id)).await;
+    let err = svc
+        .trash_asset(&caller(outsider, org), closed_asset)
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&err).as_str(), "not_found", "{err:?}");
+    let err = svc
+        .restore_asset(&caller(outsider, org), closed_asset)
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&err).as_str(), "not_found", "{err:?}");
 
     // In My Drive only the owner trashes, even against a direct editor grant holder.
     let own = svc
@@ -679,9 +764,22 @@ async fn every_mutation_refuses_a_trashed_asset_with_asset_trashed() {
         .await
         .unwrap_err(),
     ));
+    // An upload aimed at the trashed asset itself: a Doc target, judged on a trashed Doc.
+    let doc = svc
+        .create_asset(
+            &who,
+            CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Trashed doc".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    svc.trash_asset(&who, doc.id).await.unwrap();
     refused.push((
         "upload target",
-        svc.check_upload_target(&who, &UploadTargetRef::Asset(asset))
+        svc.check_upload_target(&who, &UploadTargetRef::Asset(doc.id))
             .await
             .unwrap_err(),
     ));
