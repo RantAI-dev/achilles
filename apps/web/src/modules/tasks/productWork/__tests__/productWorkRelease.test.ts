@@ -132,6 +132,10 @@ describe('release gating, confirmation and immutable snapshots', () => {
     expect(blockers.find((blocker) => blocker.itemId === 'hidden')?.visible).toBe(false);
     expect(byReason('sub')).toContain('1 open subtask(s) remain.');
     expect(byReason('parent')).toContain('1 child work item(s) are open.');
+    const nested = items.map((row) => row.id === 'child'
+      ? { ...row, epicId: undefined, parentId: 'parent' } : row);
+    expect(releaseBlockers(state, state.releases[0], visibilityFor(state, nested, [p1]))
+      .some((row) => row.itemId === 'parent' && row.reason.includes('child work'))).toBe(true);
     expect(byReason('waiting')).toContain('Waiting for Q4L-1.');
     expect(byReason('t2')).toEqual([]);
   });

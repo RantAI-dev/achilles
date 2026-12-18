@@ -1,3 +1,4 @@
+import { workParent } from '../../../../lib/workHierarchy';
 import type { TaskItem, TaskProject } from '../../../../types/achilles';
 import type {
   AuditEntry,
@@ -155,7 +156,7 @@ export function releaseBlockers(
       });
     }
     const openChildren = visibility.items.filter(
-      (other) => other.epicId === item.id && !isTaskDone(other)
+      (other) => workParent(other) === item.id && !isTaskDone(other)
     );
     if (openChildren.length) {
       blockers.push({
@@ -213,6 +214,8 @@ export function releaseToken(
         item.status,
         item.completed ? '1' : '0',
         item.projectId ?? '',
+        workParent(item) ?? '',
+        item.blockedByKey ?? '',
         (item.subtasks ?? []).map((subtask) => `${subtask.id}:${subtask.done ? '1' : '0'}`).join(','),
         (state.featureLinks[item.id] ?? []).join(','),
       ].join(':');
