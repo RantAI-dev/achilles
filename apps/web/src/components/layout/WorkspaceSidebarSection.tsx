@@ -28,6 +28,7 @@ const DRIVE_ENTRIES: { id: DriveSection; label: string; Icon: React.FC<{ classNa
  */
 export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({ onNewSpace }) => {
   const {
+    currentUser,
     driveSection,
     setDriveSection,
     selectedSpaceId,
@@ -125,7 +126,7 @@ export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({
           )}
         </div>
       </div>
-      <DriveStorageBar />
+      <DriveStorageBar enabled={currentUser.orgRole !== 'guest'} />
       {!onNewSpace && <SidebarCreateSpaceDialog open={createOpen} onOpenChange={setCreateOpen} />}
     </div>
   );

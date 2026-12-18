@@ -10,10 +10,13 @@ const NO_LIMIT_BYTES = 9_007_199_254_740_991;
  * Active and Trash. Guests never get a bar (and the hook never calls for them); with no limit
  * configured only the used line shows. A failed read shows nothing rather than wrong figures.
  */
-export const DriveStorageBar: React.FC = () => {
-  const storage = useWorkspaceStorage();
+export const DriveStorageBar: React.FC<{ enabled?: boolean }> = ({ enabled = true }) => {
+  const storage = useWorkspaceStorage({ enabled });
   const data = storage.data;
-  if (!data) return null;
+  // A persona switch to a guest keeps the session's `me`, so the hook's own session check
+  // cannot see it: the caller gates on the persona it rendered for. Cached figures from the
+  // previous persona must not show either.
+  if (!enabled || !data) return null;
 
   const used = formatBytes(data.usedBytes);
   if (data.limitBytes === NO_LIMIT_BYTES) {

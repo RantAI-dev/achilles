@@ -21,6 +21,7 @@ import {
   DAVID_ID,
   JORDAN_ID,
   PersonaSwitcher,
+  TAYLOR_ID,
   driveRuntime,
   mountDrive,
   openWorkspaceAsset,
@@ -493,6 +494,22 @@ describe('the storage bar', () => {
     expect(calls).toEqual([]);
     expect(screen.queryAllByRole('meter')).toHaveLength(0);
     expect(document.body.textContent).not.toContain('used');
+  });
+
+  it('a guest persona on the demo door keeps the sidebar, with no bar and no storage call', async () => {
+    // A persona switch keeps the session's `me`, so the hook's session check still sees the
+    // member: only the call-site gate on the persona stops the bar (and its cached figures).
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    recorded.length = 0;
+    act(() => switchToUser!(TAYLOR_ID));
+
+    expect(await screen.findByRole('button', { name: 'Trash' })).toBeTruthy();
+    await tick(150);
+    expect(recorded.filter((r) => r.path.includes('/v1/workspace/storage'))).toEqual([]);
+    expect(screen.queryAllByRole('meter')).toHaveLength(0);
+    expect(screen.queryAllByText(/used/)).toHaveLength(0);
   });
 });
 
