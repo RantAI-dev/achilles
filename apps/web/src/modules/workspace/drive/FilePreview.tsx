@@ -3,7 +3,7 @@ import { resolveInlineMediaSrc } from '../../../api/clients/fileDownload';
 import { formatMutationError } from '../../../api/errors';
 import { useRuntime } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
-import { filePreviewKind, isTextFileKind, normalizedContentType, PDF_PREVIEW_MAX_BYTES, TEXT_PREVIEW_MAX_BYTES } from './filePreviewKind';
+import { filePreviewKind, isTextFileKind, normalizedContentType, TEXT_PREVIEW_MAX_BYTES } from './filePreviewKind';
 import { PdfPreview } from './PdfPreview';
 import { TextPreview } from './TextPreview';
 import { isShareLinkEndError, type MintFileDownload } from './useAssetDownload';
@@ -210,16 +210,12 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
   }
   const tooLargeForText =
     isTextFileKind(contentType, filename) && sizeBytes !== null && sizeBytes > TEXT_PREVIEW_MAX_BYTES;
-  const tooLargeForPdf =
-    normalizedContentType(contentType) === 'application/pdf' && sizeBytes !== null && sizeBytes > PDF_PREVIEW_MAX_BYTES;
   return (
     <DownloadOnlyCard
       message={
         tooLargeForText
           ? 'This text file is too large to preview here. Download it to read it.'
-          : tooLargeForPdf
-            ? 'This PDF is too large to preview here. Download it to read it.'
-            : 'There is no preview for this type of file here. Download it to open it.'
+          : 'There is no preview for this type of file here. Download it to open it.'
       }
       onDownload={onDownload}
     />
