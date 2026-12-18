@@ -446,4 +446,27 @@ describeContract("workspace-trash", (target) => {
       "not_found",
     );
   });
+
+  // The server audits each Trash write (`asset_trashed` and `asset_restored` in
+  // crates/achilles-workspace/src/assets/trash.rs, `asset_purged` in assets/purge.rs);
+  // read back through the same fixture the Empty Trash case uses.
+  test("trash, restore and purge are audited as the server audits them", async () => {
+    const org = await freshOrg(target());
+    const asset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Audited" });
+    const count = async (action: string): Promise<number> =>
+      (await target().fixtures.auditActions(org.orgId)).filter((a) => a === action).length;
+
+    await trash(org.owner, asset.id);
+    expect(await count("workspace.asset_trashed")).toBe(1);
+    expect(await count("workspace.asset_restored")).toBe(0);
+    expect(await count("workspace.asset_purged")).toBe(0);
+
+    await restore(org.owner, asset.id);
+    expect(await count("workspace.asset_restored")).toBe(1);
+
+    await trash(org.owner, asset.id);
+    expect(await count("workspace.asset_trashed")).toBe(2);
+    expect((await api(target(), "DELETE", assetPath(asset.id), { cookie: org.owner.cookie })).status).toBe(204);
+    expect(await count("workspace.asset_purged")).toBe(1);
+  });
 });
