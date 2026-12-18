@@ -406,8 +406,8 @@ describe('the Trash view', () => {
       if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
         calls += 1;
         return calls === 1
-          ? { purgedCount: 2, skippedHeldCount: 1, failedCount: 1, hasMore: true }
-          : { purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false };
+          ? { purgedCount: 2, skippedHeldCount: 1, skippedRefusedCount: 0, failedCount: 1, hasMore: true, nextCursor: null }
+          : { purgedCount: 1, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null };
       }
       return body;
     };
@@ -433,7 +433,7 @@ describe('the Trash view', () => {
     const scripted: DemoRewrite = (req, body) => {
       if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
         calls += 1;
-        return { purgedCount: 0, skippedHeldCount: 0, failedCount: 5, hasMore: true };
+        return { purgedCount: 0, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 5, hasMore: true, nextCursor: null };
       }
       return body;
     };
@@ -457,7 +457,7 @@ describe('the Trash view', () => {
       if (req.method === 'POST' && req.path === '/v1/workspace/trash/empty') {
         calls += 1;
         if (calls === 1) {
-          return { purgedCount: 2, skippedHeldCount: 0, failedCount: 0, hasMore: true };
+          return { purgedCount: 2, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: true, nextCursor: null };
         }
         throw new ApiError({
           status: 403,
@@ -480,11 +480,23 @@ describe('the Trash view', () => {
     expect(calls).toBe(2);
   });
 
+  it('draining passes nextCursor on, so a page of failed rows does not stop it', async () => {
+    const cursors: (string | null)[] = [];
+    const totals = await drainEmptyTrash(async (cursor) => {
+      cursors.push(cursor);
+      return cursor === null
+        ? { purgedCount: 0, skippedHeldCount: 0, skippedRefusedCount: 1, failedCount: 4, hasMore: true, nextCursor: 'after-5' }
+        : { purgedCount: 3, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null };
+    });
+    expect(cursors).toEqual([null, 'after-5']);
+    expect(totals).toEqual({ purged: 3, skippedHeld: 0, failed: 5, error: null });
+  });
+
   it('draining stops at the call cap however long hasMore stays true', async () => {
     let calls = 0;
     const totals = await drainEmptyTrash(async () => {
       calls += 1;
-      return { purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: true };
+      return { purgedCount: 1, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: true, nextCursor: null };
     });
     expect(calls).toBe(MAX_EMPTY_TRASH_CALLS);
     expect(totals).toEqual({ purged: MAX_EMPTY_TRASH_CALLS, skippedHeld: 0, failed: 0, error: null });
@@ -520,7 +532,7 @@ describe('the purge dialogs', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Empty Trash' }));
     expect(await within(dialog).findByText('Emptying Trash…')).toBeTruthy();
     gate.resolve(
-      Response.json({ purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false })
+      Response.json({ purgedCount: 1, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null })
     );
     await tick(20);
   });
