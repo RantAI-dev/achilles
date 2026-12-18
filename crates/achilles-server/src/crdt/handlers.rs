@@ -147,6 +147,18 @@ fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<(), ()> {
     txn.apply_update(update).map_err(|_| ())
 }
 
+/// Runs one merge under its permit on the calling (blocking) thread.
+fn merge_under_permit(
+    loaded: DocState,
+    permit: OwnedSemaphorePermit,
+    merge: impl FnOnce(&DocState) -> Result<Vec<u8>, ()>,
+) -> Result<Vec<u8>, ()> {
+    // The permit lives for the whole merge, so a dropped request keeps its slot
+    // until the merge actually ends, not until the future is dropped.
+    let _permit = permit;
+    merge(&loaded)
+}
+
 /// Takes one merge slot without queueing: with none free the caller answers the
 /// documented 503 at once, before any state is loaded.
 fn try_merge_permit(permits: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
@@ -215,13 +227,9 @@ pub(crate) async fn document_state(
         }
     };
     let generation = loaded.generation;
-    // The permit rides inside the blocking closure, so a dropped request keeps its
-    // slot until the merge actually ends.
-    let merged = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        merge_doc_state(&loaded)
-    })
-    .await;
+    let merged =
+        tokio::task::spawn_blocking(move || merge_under_permit(loaded, permit, merge_doc_state))
+            .await;
     match merged {
         Ok(Ok(bytes)) => {
             let generation_header = HeaderValue::try_from(generation.to_string())
@@ -332,6 +340,42 @@ mod tests {
         assert!(
             try_merge_permit(&permits).is_ok(),
             "a free slot is taken without queueing"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn merge_permit_is_held_until_the_blocking_merge_ends() {
+        use std::sync::mpsc;
+
+        let permits = Arc::new(Semaphore::new(1));
+        let permit = Arc::clone(&permits).try_acquire_owned().unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let loaded = DocState {
+            generation: 1,
+            last_seq: 0,
+            compacted_seq: 0,
+            current_snapshot_id: None,
+            snapshot: None,
+            updates: Vec::new(),
+        };
+        let join = tokio::task::spawn_blocking(move || {
+            merge_under_permit(loaded, permit, move |_loaded| {
+                let _ = entered_tx.send(());
+                let _ = release_rx.recv();
+                Ok(vec![1])
+            })
+        });
+        entered_rx.recv().unwrap();
+        assert!(
+            Arc::clone(&permits).try_acquire_owned().is_err(),
+            "the only slot stays taken while the merge runs"
+        );
+        release_tx.send(()).unwrap();
+        assert_eq!(join.await.unwrap().unwrap(), vec![1]);
+        assert!(
+            Arc::clone(&permits).try_acquire_owned().is_ok(),
+            "the slot frees once the merge has ended"
         );
     }
 }
