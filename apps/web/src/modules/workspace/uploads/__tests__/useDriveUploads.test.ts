@@ -31,6 +31,7 @@ class FakeTransport implements Transport {
   attachFailures = 0;
   completeFailures = 0;
   failThumbnail = false;
+  thumbnailGate: Promise<void> | null = null;
   firstUploadExpired = false;
   attachGate: Promise<void> | null = null;
   initGate: Promise<void> | null = null;
@@ -85,6 +86,7 @@ class FakeTransport implements Transport {
       return undefined as T;
     }
     if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
+      if (this.thumbnailGate) await this.thumbnailGate;
       if (this.failThumbnail) {
         throw new ApiError({ status: 500, code: 'internal', message: 'no thumbnail' });
       }
@@ -447,6 +449,38 @@ describe('DriveUploadQueue', () => {
     expect(done.assetId).toBe('asset-1');
     expect(transport.deletes).toEqual([]);
     expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+  });
+
+  test('no refresh when the queue is aborted while the thumbnail PUT is in flight', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let releasePut: () => void = () => {};
+    transport.thumbnailGate = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    // The PUT has started and is held at the gate; aborting the queue now still lets this
+    // fake PUT land, so only the queue's post-store abort check can hold the refresh back.
+    for (let i = 0; i < 200; i += 1) {
+      if (transport.calls.some((c) => c.path.endsWith('/thumbnail'))) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+
+    queue.cancelAll();
+    releasePut();
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+    expect(stored).toBe(0);
   });
 
   test('cancelAll aborts running uploads and cancels queued ones without a PUT', async () => {
