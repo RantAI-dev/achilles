@@ -89,6 +89,19 @@ async function makeLink(fetch: Fetch, cookie: string, assetId: string, audience?
 const linkDownload = (fetch: Fetch, cookie: string, body: unknown) =>
   call(fetch, cookie, 'POST', '/v1/workspace/share-links/download', body);
 
+function jpegBytes(width: number, height: number): Uint8Array {
+  const header = [
+    0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+    0xff, 0xc0, 0x00, 0x11, 0x08, (height >> 8) & 0xff, height & 0xff, (width >> 8) & 0xff, width & 0xff,
+    0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01,
+  ];
+  return Uint8Array.from(header);
+}
+const photoFile = () => ({ filename: 'photo.jpg', contentType: 'image/jpeg', bytes: jpegBytes(800, 600) });
+function putThumbnail(fetch: Fetch, cookie: string, assetId: string, bytes: Uint8Array) {
+  return fetch(`/v1/workspace/assets/${assetId}/thumbnail`, { method: 'PUT', headers: { cookie, 'content-type': 'image/jpeg' }, body: bytes });
+}
+
 const textFile = () => ({ filename: 'linked.txt', contentType: 'text/plain', bytes: new TextEncoder().encode('linked bytes') });
 
 function useRows(store: DemoStore, linkId: string): number {
@@ -348,6 +361,46 @@ describe('POST /v1/workspace/share-links/download (copies workspace-downloads sh
     });
     expect(byLink.status).toBe(401);
     expect(await codeOf(byLink)).toBe('unauthenticated');
+  });
+
+  test('a thumbnail variant on a trashed file through a link is 404 not_found with no use or issued row (copies workspace-downloads 403)', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const assetId = await attachedFile(fetch, alex, photoFile());
+    expect((await putThumbnail(fetch, alex, assetId, jpegBytes(100, 80))).status).toBe(200);
+    const link = await makeLink(fetch, alex, assetId);
+    store.workspace.assets.get(assetId)!.trashedAt = new Date().toISOString();
+
+    const res = await linkDownload(fetch, jordan, { token: link.token, variant: 'thumbnail' });
+    expect(res.status).toBe(404);
+    expect(await codeOf(res)).toBe('not_found');
+    expect(useRows(store, link.id)).toBe(0);
+    expect(issuedForLink(store, link.id)).toBe(0);
+  });
+
+  test('a thumbnail variant inline through a link serves the thumbnail and audits the thumbnail blob (copies workspace-downloads 668)', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const assetId = await attachedFile(fetch, alex, photoFile());
+    const thumb = jpegBytes(200, 150);
+    expect((await putThumbnail(fetch, alex, assetId, thumb)).status).toBe(200);
+    const version = store.workspaceFiles.versionsByAsset.get(assetId)!;
+    const link = await makeLink(fetch, alex, assetId);
+
+    const res = await linkDownload(fetch, jordan, { token: link.token, variant: 'thumbnail', disposition: 'inline' });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { url: string; filename: string; sizeBytes: number };
+    expect(body.filename).toBe('thumbnail.jpg');
+    expect(body.sizeBytes).toBe(thumb.byteLength);
+    const signed = store.chat.downloadTokens.get(new URL(body.url).searchParams.get('token')!)!;
+    expect(signed.disposition).toBe('inline');
+    expect(signed.responseContentType).toBe('image/jpeg');
+    const issuedBlobs = store.auditLogs
+      .filter((row) => row.action === 'blob.download_issued' && row.metadata?.shareLinkId === link.id)
+      .map((row) => row.objectId);
+    expect(issuedBlobs).toEqual([version.thumbnailBlobId!]);
   });
 
   test('a guest downloads through a members-and-guests link', async () => {
