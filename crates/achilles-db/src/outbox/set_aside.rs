@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use super::dispatch::{MAX_OUTBOX_ATTEMPTS, SET_ASIDE_MAX};
+use crate::refuses_row;
 
 /// The clock set-aside reads the current time from: the real one in production, a counter the
 /// test advances in tests. Every batch-time read of "now" goes through it, so a test can move
@@ -30,24 +31,6 @@ const MAX_REPEATS: u32 = MAX_OUTBOX_ATTEMPTS as u32;
 
 /// Twice the longest hold, so a breaker is never forgotten while its row is still held here.
 const BREAKER_TTL: Duration = Duration::from_secs(2 * SET_ASIDE_MAX.as_secs());
-
-/// Whether `err` is a refusal of the row itself: the database raised an error for the row's
-/// write with a SQLSTATE in class 22 (data exception), 23 (integrity constraint violation), 27
-/// (triggered data change violation) or P0 (PL/pgSQL `RAISE`, such as a trigger's `P0001`). Only
-/// a refusal moves a row toward closing. Every other error says nothing about the row: a
-/// connection, transaction or server-state error (08, 25, 28, 3D, 40, 53, 55, 57 and the rest),
-/// and class 42 too (insufficient privilege, undefined table), which is a deployment error that
-/// hits every row alike. Counting class 42 would close and fail every pending row. A row that
-/// is held for it is not sent again, and a restart tries it.
-pub(crate) fn refuses_row(err: &sqlx::Error) -> bool {
-    match err {
-        sqlx::Error::Database(db) => matches!(
-            db.code().as_deref().and_then(|code| code.get(..2)),
-            Some("22" | "23" | "27" | "P0")
-        ),
-        _ => false,
-    }
-}
 
 /// One set-aside row: either still held with attempts owed, or closed for this process's life
 /// and still owing the attempts its closing write must store.

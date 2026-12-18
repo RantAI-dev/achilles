@@ -20,7 +20,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use super::failure::{invariant, is_retryable_sqlstate};
+use super::failure::{invariant, is_retryable_error};
 use super::ledger::{OrgStorage, lock_row};
 use super::prune::prune_expired;
 use crate::error::WorkspaceError;
@@ -479,15 +479,14 @@ async fn run_storage_reconcile_once_with_page_size(
     Ok(true)
 }
 
-/// Whether a failed organization is worth a fast retry. A storage invariant that does not hold
-/// stays broken, so it keeps the daily schedule. A deadlock, a serialization failure, a lock
-/// timeout and a lost connection clear on their own, so they retry soon.
+/// Whether a failed organization is worth a fast retry. A refusal of the data, such as a storage
+/// invariant that does not hold, stays broken, so it keeps the daily schedule. Everything else may
+/// clear on its own, such as a deadlock, a failover, a statement timeout or a lost connection, so
+/// it retries soon.
 fn is_retryable(err: &WorkspaceError) -> bool {
     match err {
         WorkspaceError::Hook(cause) => cause.is_retryable,
-        WorkspaceError::Database(sqlx::Error::Database(db)) => {
-            db.code().is_some_and(|code| is_retryable_sqlstate(&code))
-        }
+        WorkspaceError::Database(cause) => is_retryable_error(cause),
         _ => true,
     }
 }

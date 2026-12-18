@@ -39,8 +39,9 @@ use uuid::Uuid;
 
 use super::catch_panic::CatchUnwind;
 use super::router::{ClaimedOutboxRow, Delivery, OutboxRouter};
-use super::set_aside::{SetAside, refuses_row};
+use super::set_aside::SetAside;
 use super::{DeliveryMode, Fanout, OutboxError, RealtimeEvent};
+use crate::refuses_row;
 use crate::retry::retry_backoff_secs;
 
 const DISPATCH_BATCH_LIMIT: usize = 100;
