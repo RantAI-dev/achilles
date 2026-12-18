@@ -465,3 +465,74 @@ describe('currentVersion (copies workspace-files: GET carries the version and li
     expect(body.currentVersion).toMatchObject({ versionNumber: 1, filename: 'versioned.pdf' });
   });
 });
+
+describe('rules a removal must break (copies workspace-files and workspace-downloads)', () => {
+  test('DELETE /v1/blobs/{id} releases a Workspace reservation (copies workspace-files cancel)', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = pdfBytes();
+    store.workspaceFiles.orgQuotaBytes.set(ORG, bytes.byteLength);
+
+    const first = await initUpload(fetch, alex, { filename: 'one.pdf', contentType: 'application/pdf', bytes });
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as CreatedUpload;
+
+    const blocked = await initUpload(fetch, alex, { filename: 'two.pdf', contentType: 'application/pdf', bytes });
+    expect(blocked.status).toBe(409);
+    expect(await codeOf(blocked)).toBe('workspace_storage_limit_reached');
+
+    const deleted = await call(fetch, alex, 'DELETE', `/v1/blobs/${firstBody.blob.id}`);
+    expect(deleted.status).toBe(204);
+    expect(store.workspaceFiles.reservations.has(firstBody.blob.id)).toBe(false);
+
+    const again = await initUpload(fetch, alex, { filename: 'two.pdf', contentType: 'application/pdf', bytes });
+    expect(again.status).toBe(201);
+  });
+
+  test('download of a trashed asset is 409 asset_trashed (copies workspace-downloads trashed case)', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await attachedFile(fetch, alex, { filename: 'gone.pdf', contentType: 'application/pdf', bytes: pdfBytes() });
+    store.workspace.assets.get(asset.id)!.trashedAt = new Date().toISOString();
+
+    const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download`);
+    expect(res.status).toBe(409);
+    expect(await codeOf(res)).toBe('asset_trashed');
+  });
+
+  test('a guest attaching to My Drive is 403 permission_denied (copies workspace-files guest attach)', async () => {
+    const { fetch } = setup();
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const bytes = pdfBytes();
+    const created = await call(fetch, taylor, 'POST', '/v1/blobs', {
+      filename: 'guest.pdf',
+      contentType: 'application/pdf',
+      sizeBytes: bytes.byteLength,
+      sha256: await sha256Hex(bytes),
+    });
+    expect(created.status).toBe(201);
+    const body = (await created.json()) as CreatedUpload;
+    const headers: Record<string, string> = {};
+    for (const h of body.upload.headers) headers[h.name] = h.value;
+    expect((await fetch(body.upload.url, { method: 'PUT', headers, body: bytes })).status).toBe(200);
+    expect((await call(fetch, taylor, 'POST', `/v1/blobs/${body.blob.id}/complete`, {})).status).toBe(200);
+
+    const res = await call(fetch, taylor, 'POST', '/v1/workspace/files', { blobId: body.blob.id });
+    expect(res.status).toBe(403);
+    expect(await codeOf(res)).toBe('permission_denied');
+  });
+
+  test('a thumbnail variant with no thumbnail is 404 not_found (copies workspace-downloads thumbnail case)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await attachedFile(fetch, alex, {
+      filename: 'photo.jpg',
+      contentType: 'image/jpeg',
+      bytes: jpegBytes(1200, 900),
+    });
+
+    const res = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}/download?variant=thumbnail`);
+    expect(res.status).toBe(404);
+    expect(await codeOf(res)).toBe('not_found');
+  });
+});
