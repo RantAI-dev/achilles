@@ -174,16 +174,28 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
           if (scale > budgetScale) scale = budgetScale;
         }
         const viewport = pageProxy.getViewport({ scale });
-        canvas.width = Math.floor(viewport.width);
-        canvas.height = Math.floor(viewport.height);
+        // Render offscreen and copy only once it resolves: the visible canvas keeps the
+        // old page's frame (and size) until the new page is actually drawn.
+        const offscreen = document.createElement('canvas');
+        offscreen.width = Math.floor(viewport.width);
+        offscreen.height = Math.floor(viewport.height);
         const task = pageProxy.render({
-          canvas,
+          canvas: offscreen,
           viewport,
           annotationMode: annotationModeRef.current,
         });
         renderTaskRef.current = task;
         await task.promise;
         if (stale()) return;
+        canvas.width = offscreen.width;
+        canvas.height = offscreen.height;
+        let context: CanvasRenderingContext2D | null = null;
+        try {
+          context = canvas.getContext('2d');
+        } catch {
+          context = null;
+        }
+        context?.drawImage(offscreen, 0, 0);
         setPhase('ready');
       } catch {
         if (stale()) return;
@@ -228,33 +240,39 @@ export const PdfPreview: React.FC<PdfPreviewProps> = ({ mint, fileKey, filename,
           className={phase === 'ready' ? 'block h-full w-full object-contain' : 'hidden'}
         />
       </div>
-      {phase === 'ready' ? (
-        <div className="flex items-center justify-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPage((current) => Math.max(1, current - 1))}
-            disabled={page <= 1}
-            aria-label="Previous page"
-          >
-            Previous
-          </Button>
-          <p aria-live="polite" className="text-sm text-muted-foreground">
-            Page {page} of {numPages}
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPage((current) => Math.min(numPages, current + 1))}
-            disabled={page >= numPages}
-            aria-label="Next page"
-          >
-            Next
-          </Button>
-        </div>
-      ) : null}
+      {/* The row is reserved while loading so nothing shifts; aria-disabled (not
+          disabled) keeps a focused button focusable when a turn reaches a bound. */}
+      <div className="flex h-8 items-center justify-center gap-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            if (phase === 'ready') setPage((current) => Math.max(1, current - 1));
+          }}
+          aria-disabled={phase !== 'ready' || page <= 1}
+          className={phase !== 'ready' || page <= 1 ? 'opacity-50' : undefined}
+          aria-label="Previous page"
+        >
+          Previous
+        </Button>
+        <p aria-live="polite" className="text-sm text-muted-foreground">
+          {phase === 'ready' ? `Page ${page} of ${numPages}` : 'Page — of —'}
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            if (phase === 'ready') setPage((current) => Math.min(numPages, current + 1));
+          }}
+          aria-disabled={phase !== 'ready' || page >= numPages}
+          className={phase !== 'ready' || page >= numPages ? 'opacity-50' : undefined}
+          aria-label="Next page"
+        >
+          Next
+        </Button>
+      </div>
     </div>
   );
 };

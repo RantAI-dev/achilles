@@ -32,6 +32,10 @@ const state = {
   password: false,
   renderErrorPages: new Set<number>(),
   pendingPages: new Set<number>(),
+  manualPages: new Set<number>(),
+  manualRenderResolvers: [] as { page: number; resolve: () => void }[],
+  pageSizes: {} as Record<number, [number, number]>,
+  renderTargets: [] as HTMLCanvasElement[],
   getDocumentCalls: [] as Record<string, unknown>[],
   getPageCalls: [] as number[],
   renderCalls: [] as { page: number; viewportWidth: number; annotationMode: unknown }[],
@@ -46,6 +50,10 @@ function resetMockState() {
   state.password = false;
   state.renderErrorPages = new Set();
   state.pendingPages = new Set();
+  state.manualPages = new Set();
+  state.manualRenderResolvers = [];
+  state.pageSizes = {};
+  state.renderTargets = [];
   state.getDocumentCalls = [];
   state.getPageCalls = [];
   state.renderCalls = [];
@@ -74,7 +82,19 @@ function mockRenderTask(pageNumber: number): MockRenderTask {
       }
     },
   };
-  if (state.renderErrorPages.has(pageNumber)) {
+  if (state.manualPages.has(pageNumber)) {
+    // Stays pending until the test resolves it; cancel only records, as a cancelled
+    // real task may still settle late through its promise.
+    state.manualRenderResolvers.push({
+      page: pageNumber,
+      resolve: () => {
+        if (!settled) {
+          settled = true;
+          resolveTask();
+        }
+      },
+    });
+  } else if (state.renderErrorPages.has(pageNumber)) {
     queueMicrotask(() => {
       if (!settled) {
         settled = true;
@@ -100,14 +120,16 @@ function mockDocument() {
     },
     getPage: (pageNumber: number) => {
       state.getPageCalls.push(pageNumber);
+      const [pageWidth, pageHeight] = state.pageSizes[pageNumber] ?? [state.pageWidth, state.pageHeight];
       return Promise.resolve({
-        getViewport: ({ scale }: { scale: number }) => ({ width: state.pageWidth * scale, height: state.pageHeight * scale, scale }),
-        render: (args: { viewport: { width: number }; annotationMode: unknown }) => {
+        getViewport: ({ scale }: { scale: number }) => ({ width: pageWidth * scale, height: pageHeight * scale, scale }),
+        render: (args: { canvas: HTMLCanvasElement; viewport: { width: number }; annotationMode: unknown }) => {
           state.renderCalls.push({
             page: pageNumber,
             viewportWidth: args.viewport.width,
             annotationMode: args.annotationMode,
           });
+          state.renderTargets.push(args.canvas);
           return mockRenderTask(pageNumber);
         },
       });
@@ -307,6 +329,47 @@ describe('PdfPreview page sizing', () => {
     const pixels = canvas.width * canvas.height;
     expect(pixels).toBeLessThanOrEqual(16_000_000);
     expect(pixels).toBeGreaterThan(15_000_000);
+  });
+});
+
+describe('PdfPreview page turns', () => {
+  it('renders offscreen and keeps the old frame until the new page has rendered', async () => {
+    state.pageSizes = { 1: [120, 160], 2: [240, 160] };
+    state.manualPages = new Set([2]);
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const canvas = container.querySelector('canvas')!;
+    expect(canvas.width).toBe(120);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(state.renderCalls[state.renderCalls.length - 1]?.page).toBe(2));
+    // The render went to an offscreen canvas; the visible one still shows page 1's frame.
+    expect(state.renderTargets[state.renderTargets.length - 1]).not.toBe(canvas);
+    expect(canvas.width).toBe(120);
+    expect(canvas.className).toContain('block');
+
+    state.manualRenderResolvers.find((entry) => entry.page === 2)!.resolve();
+    await waitFor(() => expect(canvas.width).toBe(240));
+  });
+
+  it('keeps focus on Next when the turn reaches the last page', async () => {
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const next = screen.getByRole('button', { name: 'Next page' });
+    next.focus();
+    fireEvent.click(next);
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+    expect(document.activeElement).toBe(next);
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect(next.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('reserves the controls row while the bytes are still loading', async () => {
+    const hangingFetch: FetchLike = () => new Promise<Response>(() => {});
+    mountPdf(recordingMint([]), hangingFetch);
+    const next = await screen.findByRole('button', { name: 'Next page' });
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Previous page' }).getAttribute('aria-disabled')).toBe('true');
   });
 });
 
