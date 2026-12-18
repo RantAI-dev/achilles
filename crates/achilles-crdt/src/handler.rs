@@ -91,10 +91,12 @@ pub struct Changes {
     /// branch here, up to its root, so a touched top-level block appears by its item id. yrs
     /// never lists a branch the same apply created, because `add_changed_type` checks
     /// `has_added`: one update that adds a paragraph with text inside an existing blockquote
-    /// B lists B and its ancestors, not the new paragraph or its text. A handler must
-    /// re-validate the subtrees of the listed branches, or use
-    /// `Resolution::added_roots()` (obtained from `resolve_update` before the apply), to see
-    /// new content.
+    /// B lists B and its ancestors, not the new paragraph or its text. A handler needs
+    /// both to see new content: re-validate the subtrees of the listed branches, which
+    /// alone shows that paragraph inside B, and use `Resolution::added_roots()`
+    /// (obtained from `resolve_update` before the apply), which alone shows a new root
+    /// branch, since `added_roots()` lists root-level types only and a new root branch
+    /// is never in `changed`.
     pub changed: Vec<BranchID>,
     /// The ranges the apply deleted. This can also hold deletes the update never carried:
     /// `new_document()` leaves yrs's format cleanup on, so a remote apply makes the server
