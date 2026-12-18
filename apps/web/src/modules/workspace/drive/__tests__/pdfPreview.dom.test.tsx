@@ -27,6 +27,8 @@ interface MockLoadingTask {
 
 const state = {
   numPages: 2,
+  pageWidth: 120,
+  pageHeight: 160,
   password: false,
   renderErrorPages: new Set<number>(),
   pendingPages: new Set<number>(),
@@ -39,6 +41,8 @@ const state = {
 
 function resetMockState() {
   state.numPages = 2;
+  state.pageWidth = 120;
+  state.pageHeight = 160;
   state.password = false;
   state.renderErrorPages = new Set();
   state.pendingPages = new Set();
@@ -97,7 +101,7 @@ function mockDocument() {
     getPage: (pageNumber: number) => {
       state.getPageCalls.push(pageNumber);
       return Promise.resolve({
-        getViewport: ({ scale }: { scale: number }) => ({ width: 120 * scale, height: 160 * scale, scale }),
+        getViewport: ({ scale }: { scale: number }) => ({ width: state.pageWidth * scale, height: state.pageHeight * scale, scale }),
         render: (args: { viewport: { width: number }; annotationMode: unknown }) => {
           state.renderCalls.push({
             page: pageNumber,
@@ -187,6 +191,28 @@ function mountPdf(mint: MintFileDownload, external: FetchLike = pdfFetch, shareL
   );
 }
 
+/** Restorers for the layout/DPR stubs a sizing test installs; happy-dom has no layout. */
+const restorers: (() => void)[] = [];
+
+function stubStage(width: number, height: number) {
+  const widthDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+  const heightDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => height });
+  restorers.push(() => {
+    if (widthDesc) Object.defineProperty(HTMLElement.prototype, 'clientWidth', widthDesc);
+    if (heightDesc) Object.defineProperty(HTMLElement.prototype, 'clientHeight', heightDesc);
+  });
+}
+
+function stubDpr(value: number) {
+  const desc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+  Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => value });
+  restorers.push(() => {
+    if (desc) Object.defineProperty(window, 'devicePixelRatio', desc);
+  });
+}
+
 beforeEach(() => {
   resetMockState();
 });
@@ -195,6 +221,7 @@ afterEach(() => {
   cleanup();
   resetDemo();
   workspaceQueryClient.clear();
+  restorers.splice(0).forEach((restore) => restore());
 });
 
 describe('PdfPreview routing and load', () => {
@@ -210,6 +237,8 @@ describe('PdfPreview routing and load', () => {
     const params = state.getDocumentCalls[0]!;
     expect(params.isEvalSupported).toBe(false);
     expect(params.enableXfa).toBe(false);
+    expect(params.maxImageSize).toBe(16_000_000);
+    expect(params.canvasMaxAreaInBytes).toBe(64 * 1024 * 1024);
     expect(Array.from(params.data as Uint8Array)).toEqual(Array.from(PDF_BYTES));
     expect(state.renderCalls[0]).toEqual({ page: 1, viewportWidth: 120, annotationMode: 0 });
   });
@@ -234,6 +263,42 @@ describe('PdfPreview routing and load', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
     expect(hungTask.cancelCalls).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('PdfPreview page sizing', () => {
+  it('fits a tall page to the stage height, not only its width', async () => {
+    state.pageWidth = 5;
+    state.pageHeight = 4000;
+    stubStage(600, 600);
+    stubDpr(2);
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const canvas = container.querySelector('canvas')!;
+    // Fit by height: 600/4000 at DPR 2 is a 1200 px tall canvas, never 960000.
+    expect(canvas.height).toBe(1200);
+    expect(canvas.width * canvas.height).toBeLessThanOrEqual(16_000_000);
+  });
+
+  it('clamps devicePixelRatio at 2', async () => {
+    stubStage(240, 320);
+    stubDpr(3);
+    mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    // Stage fit is 2x; an unclamped DPR 3 would ask for 720 px, the clamp stops at 480.
+    expect(state.renderCalls[0]!.viewportWidth).toBe(480);
+  });
+
+  it('keeps an extreme page inside the 16M pixel budget', async () => {
+    state.pageWidth = 5000;
+    state.pageHeight = 5000;
+    stubDpr(2);
+    const { container } = mountPdf(recordingMint([]));
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    const canvas = container.querySelector('canvas')!;
+    const pixels = canvas.width * canvas.height;
+    expect(pixels).toBeLessThanOrEqual(16_000_000);
+    expect(pixels).toBeGreaterThan(15_000_000);
   });
 });
 
