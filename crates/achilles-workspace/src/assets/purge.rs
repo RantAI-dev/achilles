@@ -93,6 +93,21 @@ fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
     })
 }
 
+/// Logs a Trash read that failed after the walk already purged at least one asset: the
+/// purges stand committed, so the walk stops and reports more left instead of failing a
+/// request the client would retry blindly.
+fn log_read_failure(org_id: Uuid, stage: &'static str, err: &WorkspaceError) {
+    tracing::warn!(
+        metric = "workspace_trash_purge_failed",
+        trigger = PurgeReason::EmptyTrash.as_str(),
+        stage,
+        org_id = %org_id,
+        count = 1,
+        error = %err,
+        "workspace trash read failed during empty"
+    );
+}
+
 /// The purge metric events: one per asset, with the trigger that purged it.
 pub(crate) fn log_outcome(reason: PurgeReason, outcome: &PurgeOutcome) {
     match outcome {
@@ -321,7 +336,10 @@ impl WorkspaceService {
     /// counted in `skipped_refused_count`. `has_more` is true only when rows the walk did not
     /// reach remain and a bounded probe past the cursor finds one not under legal hold (a
     /// remainder the probe bound cuts short also reports true, since its holds are unknown);
-    /// a walk that reached the end reports false, whatever held or refused rows it left.
+    /// a walk that reached the end reports false, whatever held or refused rows it left. A
+    /// read that fails after at least one asset was purged stops the walk there: the purges
+    /// stand, the failure is logged, `has_more` reports true, and the partial outcome is
+    /// still audited and returned; a read failure before any purge propagates.
     #[tracing::instrument(
         name = "workspace.trash_empty",
         skip(self, caller),
@@ -332,32 +350,40 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         limit: usize,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
-        let manageable: Vec<Uuid> = {
-            let mut tx = achilles_db::begin_request(&self.pool).await?;
-            let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
-            let access = AccessContext::load(&mut tx, &ctx).await?;
-            let ids: Vec<Uuid> = access.manager_space_ids.iter().copied().collect();
-            tx.commit().await?;
-            ids
-        };
+        let manageable = self.manageable_space_ids(caller).await?;
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
         let mut scanned = 0_usize;
         let mut cursor: Option<(String, Uuid)> = None;
         let mut exhausted = false;
+        let mut read_failed = false;
         'walk: loop {
             if attempted >= limit || scanned >= EMPTY_TRASH_MAX_SCANNED {
                 break;
             }
-            let page = self
-                .trash_page(caller, &manageable, cursor.as_ref())
-                .await?;
+            let page = match self.trash_page(caller, &manageable, cursor.as_ref()).await {
+                Ok(page) => page,
+                Err(err) if outcome.purged_count > 0 => {
+                    log_read_failure(caller.org_id, "trash_page", &err);
+                    read_failed = true;
+                    break;
+                }
+                Err(err) => return Err(err),
+            };
             if page.is_empty() || page.len() < EMPTY_TRASH_PAGE {
                 exhausted = page.is_empty();
             }
             let take = page.len().min(EMPTY_TRASH_MAX_SCANNED - scanned);
             let rows = page.get(..take).unwrap_or(&[]);
-            let held_ids = self.held_asset_ids(caller.org_id, rows).await?;
+            let held_ids = match self.held_asset_ids(caller.org_id, rows).await {
+                Ok(held) => held,
+                Err(err) if outcome.purged_count > 0 => {
+                    log_read_failure(caller.org_id, "held_asset_ids", &err);
+                    read_failed = true;
+                    break;
+                }
+                Err(err) => return Err(err),
+            };
             for (asset_id, trashed_at) in rows {
                 if attempted >= limit {
                     break 'walk;
@@ -409,10 +435,20 @@ impl WorkspaceService {
                 break;
             }
         }
-        if !exhausted {
-            outcome.has_more = self
+        if read_failed {
+            outcome.has_more = true;
+        } else if !exhausted {
+            match self
                 .trash_has_more(caller, &manageable, cursor.as_ref())
-                .await?;
+                .await
+            {
+                Ok(more) => outcome.has_more = more,
+                Err(err) if outcome.purged_count > 0 => {
+                    log_read_failure(caller.org_id, "has_more", &err);
+                    outcome.has_more = true;
+                }
+                Err(err) => return Err(err),
+            }
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller
@@ -432,6 +468,20 @@ impl WorkspaceService {
             .await?;
         tx.commit().await?;
         Ok(outcome)
+    }
+
+    /// The Spaces the caller manages, read in its own committed transaction, so
+    /// `empty_trash` itself opens no transaction before the walk.
+    async fn manageable_space_ids(
+        &self,
+        caller: &WorkspaceCaller,
+    ) -> Result<Vec<Uuid>, WorkspaceError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let access = AccessContext::load(&mut tx, &ctx).await?;
+        let ids: Vec<Uuid> = access.manager_space_ids.iter().copied().collect();
+        tx.commit().await?;
+        Ok(ids)
     }
 
     /// One keyset page of the caller's Trash candidates, newest `trashed_at` first, as

@@ -1755,3 +1755,94 @@ async fn empty_trash_emits_a_held_metric_for_each_pre_check_held_asset() {
     pool.close().await;
     db.finish().await;
 }
+
+/// Answers the first page holds read, then fails later page reads, as a guard whose
+/// database read breaks mid-walk would. The one-asset holds checks inside each purge
+/// always answer, so only the walk's own read fails.
+struct FailAfterFirstGuard {
+    calls: Arc<Mutex<usize>>,
+}
+
+impl LegalHoldGuard<PgConnection> for FailAfterFirstGuard {
+    fn held<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _object_type: &'a str,
+        ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StorageHookError>> {
+        Box::pin(async move {
+            if ids.len() == 1 {
+                return Ok(Vec::new());
+            }
+            let mut calls = self.calls.lock().unwrap();
+            *calls += 1;
+            if *calls == 1 {
+                Ok(Vec::new())
+            } else {
+                Err(StorageHookError {
+                    hook: "fail-after-first",
+                    message: "read failed".to_owned(),
+                    is_retryable: false,
+                })
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn empty_trash_returns_a_partial_outcome_when_a_read_fails_after_purging() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+
+    // More purgeable rows than one page reads, so the walk purges a full page
+    // before the second page's holds read fails.
+    let ids: Vec<Uuid> = (0..150).map(|_| Uuid::now_v7()).collect();
+    let ages: Vec<i32> = (0..150).collect();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         SELECT u.id, $1, 'doc', 'ReadFail', $2, \
+                now() - (u.age || ' minutes')::interval, \
+                now() - (u.age || ' minutes')::interval + interval '30 days' \
+         FROM unnest($3::uuid[], $4::int[]) AS u(id, age)",
+    )
+    .bind(org_id)
+    .bind(owner)
+    .bind(&ids)
+    .bind(&ages)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(FailAfterFirstGuard {
+            calls: Arc::new(Mutex::new(0)),
+        }))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    assert_eq!(emptied.purged_count, 100, "the first page purged");
+    assert_eq!(emptied.failed_count, 0);
+    assert!(emptied.has_more, "the unread remainder is reported");
+    assert_eq!(
+        audit_count(&pool, org_id, "workspace.trash_emptied").await,
+        1,
+        "the partial outcome is still audited"
+    );
+    let purged: Option<String> = sqlx::query_scalar(
+        "SELECT metadata->>'purgedCount' FROM audit_logs \
+         WHERE org_id = $1 AND action = 'workspace.trash_emptied'",
+    )
+    .bind(org_id)
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    assert_eq!(purged.as_deref(), Some("100"));
+
+    pool.close().await;
+    db.finish().await;
+}
