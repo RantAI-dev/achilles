@@ -1,11 +1,14 @@
 // The file view on the demo door: a demo presigned URL (blobs.demo.invalid) cannot be loaded by an
 // element, so the image, video and audio previews load it in process and show a blob: URL.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import type { AssetResponse } from '../../../../api/clients/workspace';
+import type { FetchLike, Transport } from '../../../../api/http';
 import { demoRuntime } from '../../../../api/demoRuntime';
+import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
+import type { MintFileDownload } from '../useAssetDownload';
 import { ALEX_ID, resetDemo } from './demoDriveHarness';
 
 afterEach(() => {
@@ -67,5 +70,41 @@ describe('file previews on the demo door', () => {
     const audio = (await screen.findByLabelText('song.mp3')) as HTMLAudioElement;
     expect(audio.tagName).toBe('AUDIO');
     expect(audio.src.startsWith('blob:')).toBe(true);
+  });
+
+  it('leaving the view aborts the in-flight fetch of a demo image', async () => {
+    const asset = {
+      id: 'asset-1',
+      kind: 'file',
+      title: 'photo.png',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-02T00:00:00.000Z',
+      isStarred: false,
+      owner: { id: 'user-1', displayName: 'Alex' },
+      access: { role: 'owner', canShare: true, canMove: true, canRename: true, canDuplicate: true },
+      currentVersion: { id: 'version-1', versionNumber: 1, filename: 'photo.png', contentType: 'image/png', sizeBytes: 16, hasThumbnail: false },
+    } as AssetResponse;
+    const mint: MintFileDownload = () =>
+      Promise.resolve({ url: 'https://blobs.demo.invalid/demo-downloads/photo', expiresAt: '2026-01-01T00:05:00.000Z', filename: 'photo.png', contentType: 'image/png', sizeBytes: 16 });
+    let seenSignal: AbortSignal | undefined;
+    const external: FetchLike = (_url, init) => {
+      seenSignal = init?.signal ?? undefined;
+      return new Promise<Response>(() => {});
+    };
+    const unused: Transport = { request: () => Promise.reject(new Error('unused')) };
+    const runtime: RuntimeHandle = {
+      router: { auth: unused, forFeature: () => unused, external: () => external },
+      setActingUser: () => {},
+      resetDemo: () => {},
+    };
+    const { unmount } = render(
+      <RuntimeProvider runtime={runtime}>
+        <FileView asset={asset} shareLinkId={null} linkEnd={null} onBack={() => {}} mint={mint} />
+      </RuntimeProvider>
+    );
+    await waitFor(() => expect(seenSignal).toBeTruthy());
+    expect(seenSignal!.aborted).toBe(false);
+    unmount();
+    expect(seenSignal!.aborted).toBe(true);
   });
 });
