@@ -6,7 +6,7 @@
 //! persisted). Each failed outcome owes the database one attempt, stored when the hold passes,
 //! and only then is the row sent again. The hold doubles with each set-aside (60s, 120s, ... up
 //! to the max). The first set-aside of a row counts whatever caused it. After that only a
-//! refusal by the database (see [`refuses_row`]) moves the row toward closing, and a row that
+//! refusal by the database (see [`crate::refuses_row`]) moves the row toward closing, and a row that
 //! reaches its tenth set-aside is closed in this process: never sent again here, and failed by
 //! one guarded write once per max hold until that write lands. Any other error holds the row
 //! without counting it toward closing, and never closes it.
@@ -19,7 +19,6 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use super::dispatch::{MAX_OUTBOX_ATTEMPTS, SET_ASIDE_MAX};
-use crate::refuses_row;
 
 /// The clock set-aside reads the current time from: the real one in production, a counter the
 /// test advances in tests. Every batch-time read of "now" goes through it, so a test can move
@@ -150,7 +149,7 @@ impl SetAside {
 
     /// Holds `id` again after the database refused its owed write: one more repeat and its
     /// doubled hold, the same attempts still owed, so it is not sent until an attempt is
-    /// stored for it. A write that is not a refusal (see [`refuses_row`]) must use
+    /// stored for it. A write that is not a refusal (see [`crate::refuses_row`]) must use
     /// [`Self::rehold_unchanged`] instead: it counts toward nothing.
     pub(crate) fn rehold(&mut self, id: Uuid) {
         let now = self.now();
@@ -178,7 +177,7 @@ impl SetAside {
     }
 
     /// Holds `id` again for its current repeat's hold, repeats and owed unchanged. Used when an
-    /// owed write failed without a refusal (see [`refuses_row`], a connection failure for one):
+    /// owed write failed without a refusal (see [`crate::refuses_row`], a connection failure for one):
     /// the row was never refused, so the failure must not move it toward closing.
     pub(crate) fn rehold_unchanged(&mut self, id: Uuid) {
         let until = match self.entries.get(&id) {
@@ -196,7 +195,7 @@ impl SetAside {
     /// Records a failed outcome write for a row that was just sent, recorded outside the batch.
     ///
     /// A row with no entry is set aside at repeat 1 whatever caused the failure. On a held row,
-    /// a refusal by the database (`refused`, see [`refuses_row`]) is one more set-aside: one
+    /// a refusal by the database (`refused`, see [`crate::refuses_row`]) is one more set-aside: one
     /// more repeat, one more attempt owed. Any other failure still counts the send as one more
     /// attempt owed, but the repeat stays where it is, so it cannot move the row toward
     /// closing; the row is held again for that repeat's hold from now.
@@ -378,6 +377,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
+    use crate::refuses_row;
 
     /// A clock the test advances by storing seconds into the returned counter.
     fn fake_clock() -> (Clock, Arc<AtomicU64>, Instant) {
