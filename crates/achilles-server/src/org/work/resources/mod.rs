@@ -5,6 +5,7 @@ mod captures;
 mod context_docs;
 mod links;
 mod source_access;
+mod time_blocks;
 
 use crate::org::OrgState;
 use crate::web_guard::percent_decode_lossy;
@@ -20,6 +21,7 @@ pub(super) fn router() -> Router<OrgState> {
         .merge(context_docs::router())
         .merge(base::router())
         .merge(calendar::router())
+        .merge(time_blocks::router())
 }
 
 pub(super) fn openapi() -> utoipa::openapi::OpenApi {
@@ -28,6 +30,7 @@ pub(super) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(context_docs::ContextDocsDoc::openapi());
     doc.merge(base::BaseDoc::openapi());
     doc.merge(calendar::CalendarDoc::openapi());
+    doc.merge(time_blocks::TimeBlocksDoc::openapi());
     doc
 }
 

@@ -18,6 +18,7 @@ import {
   handleForbiddenBaseWrite,
   handleWorkCalendarMarkers,
 } from './projections';
+import { handleCreateTimeBlock, handleListTimeBlocks } from './timeBlocks';
 
 /** `/v1` Work connected-resource routes for the in-process demo transport. */
 export const RESOURCE_ROUTES: WorkRoutes = [
@@ -30,6 +31,11 @@ export const RESOURCE_ROUTES: WorkRoutes = [
     '/v1/work-items/:itemId/resource-links/:linkId',
     true,
     { DELETE: handleUnlinkItemResourceLink },
+  ],
+  [
+    '/v1/work-items/:itemId/time-blocks',
+    true,
+    { GET: handleListTimeBlocks, POST: [handleCreateTimeBlock, 'json'] },
   ],
   ['/v1/work-resource-links', true, { GET: handleReverseResourceLinks }],
   ['/v1/work-captures', true, { POST: [handleCreateCapture, 'json'] }],
