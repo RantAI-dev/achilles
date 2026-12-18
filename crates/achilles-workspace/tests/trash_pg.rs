@@ -764,6 +764,22 @@ async fn every_mutation_refuses_a_trashed_asset_with_asset_trashed() {
         .unwrap_err(),
     ));
     refused.push((
+        "grant remove",
+        svc.delete_grant(&who, asset, grant.id).await.unwrap_err(),
+    ));
+    refused.push((
+        "grantee leaving",
+        svc.delete_grant(&caller(other, org), asset, grant.id)
+            .await
+            .unwrap_err(),
+    ));
+    refused.push((
+        "share link revoke",
+        svc.revoke_share_link(&who, asset, link.link.id)
+            .await
+            .unwrap_err(),
+    ));
+    refused.push((
         "share link update",
         svc.update_share_link(
             &who,
@@ -825,6 +841,60 @@ async fn every_mutation_refuses_a_trashed_asset_with_asset_trashed() {
     // Reading the detail still works.
     let detail = svc.get_asset(&who, asset).await.unwrap();
     assert!(detail.trashed_at.is_some());
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn trashed_view_offers_no_mutation_the_asset_refuses() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = member(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000);
+    let who = caller(owner, org);
+    let (asset, _, _) = file_with_thumbnail(&pool, &svc, org, owner, 120, 0, None).await;
+
+    fn assert_no_actions(view: &achilles_workspace::assets::AssetView, where_: &str) {
+        let access = &view.access;
+        assert!(
+            !access.can_rename && !access.can_move && !access.can_share && !access.can_duplicate,
+            "{where_} offers actions a trashed asset refuses: {access:?}"
+        );
+    }
+
+    fn assert_all_actions(view: &achilles_workspace::assets::AssetView, where_: &str) {
+        let access = &view.access;
+        assert!(
+            access.can_rename && access.can_move && access.can_share && access.can_duplicate,
+            "{where_} should offer its owner every action again: {access:?}"
+        );
+    }
+
+    // Live, its owner holds every action flag.
+    assert_all_actions(&svc.get_asset(&who, asset).await.unwrap(), "live detail");
+
+    // Trashed, every flag for a refused mutation reads false: on the trash response,
+    // on the detail read and on the Trash row alike.
+    let trashed = svc.trash_asset(&who, asset).await.unwrap();
+    assert_no_actions(&trashed, "trash response");
+    assert_no_actions(&svc.get_asset(&who, asset).await.unwrap(), "trashed detail");
+    let trash = svc.list_assets(&who, &trash_query(), None).await.unwrap();
+    let row = trash
+        .data
+        .iter()
+        .find(|row| row.id == asset)
+        .expect("the trashed asset is listed in Trash");
+    assert_no_actions(row, "trash row");
+
+    // Restored, the owner holds every flag again.
+    let restored = svc.restore_asset(&who, asset).await.unwrap();
+    assert_all_actions(&restored, "restore response");
+    assert_all_actions(
+        &svc.get_asset(&who, asset).await.unwrap(),
+        "restored detail",
+    );
 
     pool.close().await;
     db.finish().await;
