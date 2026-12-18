@@ -189,6 +189,71 @@ async fn document_access_reports_each_grant_role_owner_and_caller_name() {
 }
 
 #[tokio::test]
+async fn document_access_gives_a_guest_the_shared_role_only_on_the_shared_document() {
+    let env = Env::new().await;
+    let owner = env.person(env.org, OrgRole::Owner, "Doc Owner").await;
+    let owner_caller = env.caller(env.org, &owner);
+    let shared = env
+        .ws
+        .create_asset(
+            &owner_caller,
+            achilles_workspace::assets::CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Shared plan".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let unshared = env
+        .ws
+        .create_asset(
+            &owner_caller,
+            achilles_workspace::assets::CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Unshared plan".to_owned(),
+                space_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let guest = env.person(env.org, OrgRole::Guest, "Guest Reader").await;
+    env.ws
+        .create_grant(
+            &owner_caller,
+            shared.id,
+            CreateGrant {
+                target: GrantTarget::Email(guest.email.clone()),
+                role: AssetRole::Viewer,
+                notify: false,
+            },
+        )
+        .await
+        .unwrap();
+    let guest_caller = env.caller(env.org, &guest);
+
+    let access = env
+        .ws
+        .document_access(&guest_caller, shared.id)
+        .await
+        .unwrap()
+        .expect("a guest views the asset explicitly shared with them");
+    assert_eq!(access.kind, AssetKind::Doc);
+    assert_eq!(access.role, AssetRole::Viewer, "the shared role");
+    assert_eq!(access.display_name, "Guest Reader");
+    assert_eq!(
+        env.ws
+            .document_access(&guest_caller, unshared.id)
+            .await
+            .unwrap(),
+        None,
+        "a guest gets the same none as no access on an unshared document"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
 async fn document_access_is_none_for_no_grant_other_org_trashed_and_missing() {
     let env = Env::new().await;
     let owner = env.person(env.org, OrgRole::Owner, "Doc Owner").await;
