@@ -210,6 +210,10 @@ async fn empty_trash_with_no_time_budget_purges_nothing_and_reports_more() {
     );
     assert!(emptied.has_more, "the unreached rows are reported");
     assert_eq!(
+        emptied.next_cursor, None,
+        "no row was examined and no cursor came in, so resuming starts again from the top"
+    );
+    assert_eq!(
         audit_count(&pool, org_id, "workspace.trash_emptied").await,
         1,
         "the partial outcome is still audited"
