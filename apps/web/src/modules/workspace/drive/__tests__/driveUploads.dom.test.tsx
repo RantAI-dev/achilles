@@ -140,6 +140,36 @@ describe('uploading through the panel', () => {
     expect(await screen.findByText('big.pdf')).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: 'Retry upload of big.pdf' }).length).toBe(0);
   });
+
+  it('enqueueing again does not bring back a dismissed storage banner for the old failed row', async () => {
+    let initAttempts = 0;
+    const refuseFirst: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
+        initAttempts += 1;
+        if (initAttempts === 1) {
+          throw new ApiError({ status: 409, code: 'workspace_storage_limit_reached', message: STORAGE_LIMIT_TEXT });
+        }
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuseFirst));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('big.pdf');
+    await screen.findByRole('button', { name: 'Dismiss upload of big.pdf' });
+    expect(screen.queryAllByRole('alert').length).toBe(1);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss storage limit message' }));
+    expect(screen.queryAllByRole('alert').length).toBe(0);
+
+    await openNewMenu();
+    await uploadViaInput('small.pdf');
+    const table = await screen.findByRole('table');
+    await waitFor(() => {
+      expect(within(table).getByText('small.pdf')).toBeTruthy();
+    });
+    expect(screen.queryAllByRole('alert').length).toBe(0);
+  });
 });
 
 /** A runtime whose presigned PUTs hang until their abort signal fires. */

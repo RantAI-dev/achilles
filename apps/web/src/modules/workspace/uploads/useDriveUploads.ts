@@ -407,18 +407,25 @@ export function useDriveUploads() {
     []
   );
   const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
-  const [quotaDismissed, setQuotaDismissed] = useState(false);
-  const quotaReached =
-    !quotaDismissed &&
-    uploads.some((u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached'));
+  // Dismissal is per failed row: enqueueing more files never brings the banner back for a row
+  // already dismissed, while a new storage-limit failure raises it again.
+  const [dismissedQuotaRows, setDismissedQuotaRows] = useState<ReadonlySet<string>>(new Set());
+  const quotaReached = uploads.some(
+    (u) =>
+      u.status === 'failed' &&
+      isApiError(u.error, 'workspace_storage_limit_reached') &&
+      !dismissedQuotaRows.has(u.id)
+  );
   return {
     uploads,
     quotaReached,
-    dismissQuotaBanner: () => setQuotaDismissed(true),
-    enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => {
-      setQuotaDismissed(false);
-      return queue.enqueue(files, spaceId);
+    dismissQuotaBanner: () => {
+      const ids = uploads
+        .filter((u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached'))
+        .map((u) => u.id);
+      setDismissedQuotaRows((previous) => new Set([...previous, ...ids]));
     },
+    enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => queue.enqueue(files, spaceId),
     cancel: (id: string) => queue.cancel(id),
     retry: (id: string) => queue.retry(id),
     dismiss: (id: string) => queue.dismiss(id),
