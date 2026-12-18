@@ -44,6 +44,13 @@ name = "storage"
 path = "tests/storage/main.rs"
 required-features = ["pg-tests"]
 
+# The storage repair's retry after a failure past the organization list, and its lock-release
+# limit. Its own target because the `storage` acceptance target above is protected.
+[[test]]
+name = "storage_retry"
+path = "tests/storage_retry.rs"
+required-features = ["pg-tests"]
+
 # blob.reclaim of a reserved blob takes no org-row lock.
 [[test]]
 name = "reclaim_reservation_pg"
