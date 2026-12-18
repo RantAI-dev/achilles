@@ -1,0 +1,248 @@
+import React, { useMemo, useState } from 'react';
+import { Columns3, Filter, Layers, List, Plus, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Button } from '../../../../components/ui/button';
+import { SegmentedControl } from '../../../../components/ui/SegmentedControl';
+import { cn } from '../../../../lib/cn';
+import { inputClass } from '../../registryWork/formStyles';
+import { DisplayOptionsDialog } from './DisplayOptionsDialog';
+import { WorkFilterDialog } from './WorkFilterDialog';
+import { projectName, teamName } from './grouping';
+import type { PersonOption } from './people';
+import type { TeamResponse } from '../../../../api/clients/teams';
+import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
+import {
+  DEFAULT_FILTERS,
+  activeFilterCount,
+  type ColumnPrefs,
+  type WorkFilterState,
+  type WorkGroup,
+  type WorkLayout,
+  type WorkListContext,
+  type WorkSort,
+} from './types';
+
+export interface ItemsToolbarProps {
+  filters: WorkFilterState;
+  onFiltersChange: (next: WorkFilterState) => void;
+  context: WorkListContext;
+  layout: WorkLayout;
+  onLayoutChange: (layout: WorkLayout) => void;
+  sort: WorkSort;
+  onSortChange: (sort: WorkSort) => void;
+  group: WorkGroup;
+  onGroupChange: (group: WorkGroup) => void;
+  columns: ColumnPrefs;
+  onColumnsChange: (columns: ColumnPrefs) => void;
+  count: number;
+  canCreate: boolean;
+  onNewWork: () => void;
+  projects: readonly WorkProject[];
+  products: readonly WorkProduct[];
+  teams: readonly TeamResponse[];
+  people: readonly PersonOption[];
+  observedTypeKeys: readonly string[];
+}
+
+function filterCaptions(filters: WorkFilterState, context: WorkListContext, projects: readonly WorkProject[], products: readonly WorkProduct[], teams: readonly TeamResponse[], people: readonly PersonOption[]) {
+  const rows: { key: keyof WorkFilterState; caption: string }[] = [];
+  if (filters.q.trim()) rows.push({ key: 'q', caption: `Search: ${filters.q.trim()}` });
+  if (filters.productId && !context.productId) {
+    const product = products.find((row) => row.id === filters.productId);
+    rows.push({ key: 'productId', caption: `Product: ${product?.name ?? 'Selected'}` });
+  }
+  if (filters.projectId && !context.projectId) {
+    const caption =
+      filters.projectId === '__none__'
+        ? 'No project'
+        : `Project: ${projectName({ projects }, filters.projectId)}`;
+    rows.push({ key: 'projectId', caption });
+  }
+  if (filters.teamId && !context.teamId) {
+    const caption =
+      filters.teamId === '__none__' ? 'No team' : `Team: ${teamName({ teams }, filters.teamId)}`;
+    rows.push({ key: 'teamId', caption });
+  }
+  if (filters.assigneeId && !context.mine) {
+    const person = people.find((row) => row.id === filters.assigneeId);
+    rows.push({ key: 'assigneeId', caption: `Assignee: ${person?.name ?? 'Selected'}` });
+  }
+  if (filters.typeKey) rows.push({ key: 'typeKey', caption: `Type: ${filters.typeKey}` });
+  if (filters.category) rows.push({ key: 'category', caption: `Status: ${filters.category}` });
+  if (filters.priority) rows.push({ key: 'priority', caption: `Priority: ${filters.priority}` });
+  if (filters.label.trim()) rows.push({ key: 'label', caption: `Label: ${filters.label.trim()}` });
+  if (filters.dueFromOn) rows.push({ key: 'dueFromOn', caption: `Due from ${filters.dueFromOn}` });
+  if (filters.dueToOn) rows.push({ key: 'dueToOn', caption: `Due to ${filters.dueToOn}` });
+  if (filters.blocker) rows.push({ key: 'blocker', caption: filters.blocker === 'blocked' ? 'Has blocker' : 'No blocker' });
+  if (filters.archive !== 'exclude') {
+    rows.push({
+      key: 'archive',
+      caption: filters.archive === 'only' ? 'Archived only' : 'Include archived',
+    });
+  }
+  return rows;
+}
+
+export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
+  filters,
+  onFiltersChange,
+  context,
+  layout,
+  onLayoutChange,
+  sort,
+  onSortChange,
+  group,
+  onGroupChange,
+  columns,
+  onColumnsChange,
+  count,
+  canCreate,
+  onNewWork,
+  projects,
+  products,
+  teams,
+  people,
+  observedTypeKeys,
+}) => {
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const captions = useMemo(
+    () => filterCaptions(filters, context, projects, products, teams, people),
+    [filters, context, projects, products, teams, people],
+  );
+  const activeCount = activeFilterCount(filters, context);
+  const clearFilter = (key: keyof WorkFilterState) => {
+    if (key === 'archive') onFiltersChange({ ...filters, archive: 'exclude' });
+    else if (key === 'blocker') onFiltersChange({ ...filters, blocker: '' });
+    else onFiltersChange({ ...filters, [key]: '' });
+  };
+  const heading = context.mine ? 'My Work' : 'All Work';
+
+  return (
+    <>
+      <header className="flex flex-wrap items-center gap-2">
+        <span className="cal-tone-blue inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--ce-bg)] text-[var(--ce-text)]">
+          <Layers className="h-4 w-4" aria-hidden="true" />
+        </span>
+        <h1 className="min-w-0 flex-1 truncate text-[17px] font-semibold tracking-[-0.01em] text-foreground">
+          {heading}
+        </h1>
+        {canCreate && (
+          <Button type="button" size="sm" onClick={onNewWork} className="max-md:h-11">
+            <Plus className="h-3.5 w-3.5" />
+            New work
+          </Button>
+        )}
+      </header>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <label className="relative min-w-[180px] flex-1 sm:max-w-xs">
+          <Search
+            className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-fg-3"
+            aria-hidden="true"
+          />
+          <input
+            type="search"
+            value={filters.q}
+            onChange={(event) => onFiltersChange({ ...filters, q: event.target.value })}
+            placeholder="Search work"
+            aria-label="Search work list"
+            className={cn(inputClass, 'pl-8')}
+          />
+        </label>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={activeCount ? `Filter, ${activeCount} active` : 'Filter'}
+          onClick={() => setFilterOpen(true)}
+          className="max-md:h-11"
+        >
+          <Filter className="h-3.5 w-3.5" />
+          Filter
+          {activeCount > 0 && (
+            <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">
+              {activeCount}
+            </span>
+          )}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label="Display options"
+          onClick={() => setDisplayOpen(true)}
+          className="max-md:h-11"
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Display
+        </Button>
+        <span className="flex-1" />
+        <SegmentedControl
+          ariaLabel="View"
+          size="sm"
+          value={layout}
+          onValueChange={(next) => onLayoutChange(next as WorkLayout)}
+          options={[
+            { value: 'List', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
+            { value: 'Board', label: 'Board', icon: <Columns3 className="h-3.5 w-3.5" /> },
+          ]}
+        />
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
+        <span className="tabular-nums" data-work-count>
+          {count} {count === 1 ? 'item' : 'items'}
+        </span>
+        {captions.map(({ key, caption }) => (
+          <span
+            key={key}
+            className="inline-flex h-6 max-w-full items-center gap-1 rounded-full border border-border bg-muted/40 pl-2 pr-1 text-[11px] text-fg-2"
+          >
+            <span className="truncate">{caption}</span>
+            <button
+              type="button"
+              aria-label={`Remove filter ${caption}`}
+              onClick={() => clearFilter(key)}
+              className="grid h-5 w-5 shrink-0 place-items-center rounded-full hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+        ))}
+        {activeCount > 0 && (
+          <button
+            type="button"
+            onClick={() => onFiltersChange({ ...DEFAULT_FILTERS })}
+            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reset
+          </button>
+        )}
+      </div>
+
+      <WorkFilterDialog
+        open={filterOpen}
+        onOpenChange={setFilterOpen}
+        filters={filters}
+        context={context}
+        onApply={onFiltersChange}
+        projects={projects}
+        products={products}
+        teams={teams}
+        people={people}
+        observedTypeKeys={observedTypeKeys}
+      />
+      <DisplayOptionsDialog
+        open={displayOpen}
+        onOpenChange={setDisplayOpen}
+        group={group}
+        sort={sort}
+        columns={columns}
+        onGroupChange={onGroupChange}
+        onSortChange={onSortChange}
+        onColumnsChange={onColumnsChange}
+      />
+    </>
+  );
+};

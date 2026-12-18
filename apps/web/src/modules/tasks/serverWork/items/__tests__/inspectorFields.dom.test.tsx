@@ -1,0 +1,249 @@
+import { afterEach, describe, expect, it } from 'bun:test';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useRuntimeActions } from '../../../../../api/RuntimeProvider';
+import { resetAllStores } from '../../../../../store/resetRegistry';
+import { renderServerItems } from './harness';
+import { createMockServer, ORG_ID, OWNER_ID, GUEST_ID, TASK_ID, MEMBER_ID } from './mockServer';
+
+afterEach(() => {
+  resetAllStores();
+});
+
+function apiCalls(server: ReturnType<typeof createMockServer>, method: string, prefix: string) {
+  return server.requests.filter(
+    (req) =>
+      req.method === method &&
+      (prefix.endsWith('/') ? req.pathname.startsWith(prefix) : req.pathname === prefix),
+  );
+}
+
+describe('API-mode Work inspector fields and lifecycle', () => {
+  it('loads async detail, renders the resources slot, saves fields, transitions and reopens with a reason', async () => {
+    const server = createMockServer();
+    const view = renderServerItems(server, {
+      props: {
+        itemId: TASK_ID,
+        renderResources: (item) => <div>Resources for {item.key}</div>,
+      },
+    });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    const title = (await within(aside).findByLabelText('Title')) as HTMLTextAreaElement;
+    expect(title.value).toBe('Review onboarding copy');
+    expect(within(aside).getByText('Resources for WRK-2')).toBeTruthy();
+
+    fireEvent.change(title, { target: { value: 'Review onboarding copy v2' } });
+    fireEvent.change(within(aside).getByLabelText('Description'), { target: { value: 'Updated brief' } });
+    fireEvent.change(within(aside).getByLabelText('Acceptance criteria'), { target: { value: 'Legal approved' } });
+    fireEvent.change(within(aside).getByLabelText('Priority'), { target: { value: 'urgent' } });
+    fireEvent.change(within(aside).getByLabelText('Assignee'), { target: { value: OWNER_ID } });
+    fireEvent.change(within(aside).getByLabelText('Team'), { target: { value: '__none__' } });
+    fireEvent.change(within(aside).getByLabelText('Start date'), { target: { value: '2026-12-05' } });
+    fireEvent.change(within(aside).getByLabelText('Due date'), { target: { value: '2026-12-18' } });
+    fireEvent.change(within(aside).getByLabelText('Publish date'), { target: { value: '2026-12-19' } });
+    fireEvent.change(within(aside).getByLabelText('Labels'), { target: { value: 'launch, legal' } });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(1));
+    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[0]!.body).toEqual({
+      expectedVersion: 1,
+      changes: {
+        title: 'Review onboarding copy v2',
+        description: 'Updated brief',
+        acceptance: 'Legal approved',
+        priority: 'urgent',
+        assigneeId: OWNER_ID,
+        teamId: null,
+        startOn: '2026-12-05',
+        dueOn: '2026-12-18',
+        publishOn: '2026-12-19',
+        labels: ['launch', 'legal'],
+      },
+    });
+    expect(await within(aside).findByText('Changes saved.')).toBeTruthy();
+    expect(server.state.details.get(TASK_ID)?.version).toBe(2);
+    expect(server.requests.some((req) => req.pathname === '/v1/work-items' && req.method === 'GET')).toBe(true);
+
+    const status = within(aside).getByLabelText('Status') as HTMLSelectElement;
+    fireEvent.change(status, { target: { value: 'in_progress' } });
+    await waitFor(() => expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)).toHaveLength(1));
+    expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)[0]!.body).toEqual({
+      expectedVersion: 2,
+      category: 'in_progress',
+      reason: null,
+    });
+    expect(await within(aside).findByText(/Status changed to/)).toBeTruthy();
+
+    fireEvent.change(within(aside).getByLabelText('Status'), { target: { value: 'done' } });
+    await waitFor(() => expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)).toHaveLength(2));
+    expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)[1]!.body).toEqual({
+      expectedVersion: 3,
+      category: 'done',
+      reason: null,
+    });
+    expect(server.state.details.get(TASK_ID)?.category).toBe('done');
+
+    fireEvent.change(within(aside).getByLabelText('Status'), { target: { value: 'in_review' } });
+    const reopen = await screen.findByRole('dialog', { name: 'Reopen work' });
+    expect((within(reopen).getByRole('button', { name: 'Reopen work' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(within(reopen).getByLabelText('Reason'), { target: { value: 'Another review pass' } });
+    fireEvent.click(within(reopen).getByRole('button', { name: 'Reopen work' }));
+    await waitFor(() => expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)).toHaveLength(3));
+    expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/transition`)[2]!.body).toEqual({
+      expectedVersion: 4,
+      category: 'in_review',
+      reason: 'Another review pass',
+    });
+    expect(await within(aside).findByText('Status changed to In review.')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reopen work' })).toBeNull());
+    expect(view.calls).toEqual([]);
+  });
+
+  it('keeps the local draft when a patch conflicts and retries with the latest version', async () => {
+    const server = createMockServer();
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    const title = (await within(aside).findByLabelText('Title')) as HTMLTextAreaElement;
+    fireEvent.change(title, { target: { value: 'Conflict draft' } });
+    server.setIntercept((req) =>
+      req.method === 'PATCH' && req.pathname === `/v1/work-items/${TASK_ID}`
+        ? server.apiError(409, 'conflict', 'The request conflicts with the current state.')
+        : null,
+    );
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
+    expect(await within(aside).findByRole('alert')).toBeTruthy();
+    expect(within(aside).getByRole('alert').textContent).toContain('Latest values were loaded');
+    expect((within(aside).getByLabelText('Title') as HTMLTextAreaElement).value).toBe('Conflict draft');
+    expect(server.state.details.get(TASK_ID)?.title).toBe('Review onboarding copy');
+
+    server.setIntercept(null);
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(2));
+    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[1]!.body).toEqual({
+      expectedVersion: 1,
+      changes: { title: 'Conflict draft' },
+    });
+    expect(await within(aside).findByText('Changes saved.')).toBeTruthy();
+    expect(server.state.details.get(TASK_ID)?.title).toBe('Conflict draft');
+  });
+
+  it('hides detail content on a refused read and returns to the list', async () => {
+    const server = createMockServer();
+    const missing = renderServerItems(server, {
+      props: { itemId: '0193b2c4-9999-7999-8999-999999999999' },
+    });
+    expect(await screen.findByText('This work item is not available.')).toBeTruthy();
+    expect(screen.queryByLabelText('Title')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to work' }));
+    expect(missing.calls).toContain(null);
+    missing.unmount();
+    resetAllStores();
+
+    const revoked = createMockServer();
+    const view = renderServerItems(revoked, { props: { itemId: TASK_ID } });
+    await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    await screen.findByDisplayValue('Review onboarding copy');
+    revoked.setIntercept((req) =>
+      req.method === 'GET' && req.pathname === `/v1/work-items/${TASK_ID}`
+        ? revoked.apiError(404, 'not_found', 'Not found.')
+        : null,
+    );
+    await act(async () => {
+      await view.queryClient.invalidateQueries({ queryKey: ['work'] });
+    });
+    expect(await screen.findByText('This work item is not available.')).toBeTruthy();
+    expect(screen.queryByDisplayValue('Review onboarding copy')).toBeNull();
+  });
+
+  it('limits a guest-owned item to allowed updates and comments', async () => {
+    const server = createMockServer({ role: 'guest' });
+    server.state.details.get(TASK_ID)!.assigneeId = GUEST_ID;
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    const title = (await within(aside).findByLabelText('Title')) as HTMLTextAreaElement;
+    expect(screen.queryByRole('button', { name: 'New work' })).toBeNull();
+    expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).disabled).toBe(true);
+    expect((within(aside).getByLabelText('Team') as HTMLSelectElement).disabled).toBe(true);
+    expect((within(aside).getByRole('button', { name: 'Save product links' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    );
+    expect(within(aside).queryByRole('button', { name: 'Save watchers' })).toBeNull();
+    expect(within(aside).queryByLabelText('Add blocker')).toBeNull();
+    expect(within(aside).queryByRole('button', { name: 'Move work' })).toBeNull();
+    expect(within(aside).queryByRole('button', { name: 'Add child' })).toBeNull();
+
+    fireEvent.change(title, { target: { value: 'Guest follow-up' } });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)).toHaveLength(1));
+    expect(apiCalls(server, 'PATCH', `/v1/work-items/${TASK_ID}`)[0]!.body).toEqual({
+      expectedVersion: 1,
+      changes: { title: 'Guest follow-up' },
+    });
+    expect(await within(aside).findByText('Changes saved.')).toBeTruthy();
+
+    const comment = within(aside).getByLabelText('Comment');
+    fireEvent.change(comment, { target: { value: 'Guest note' } });
+    fireEvent.click(within(aside).getByRole('button', { name: 'Post comment' }));
+    await waitFor(() => expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/comments`)).toHaveLength(1));
+    expect(apiCalls(server, 'POST', `/v1/work-items/${TASK_ID}/comments`)[0]!.body).toEqual({ body: 'Guest note' });
+    expect(await within(aside).findByText('Guest note')).toBeTruthy();
+  });
+
+  it('uses actor, epoch and organization scoped work keys and hides detail while a new scope loads', async () => {
+    const server = createMockServer();
+    let bump: (() => void) | null = null;
+    function ScopeProbe() {
+      const actions = useRuntimeActions();
+      bump = () => actions.setActingUser('another-actor');
+      return null;
+    }
+    let detailCalls = 0;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.setIntercept(async (req) => {
+      if (req.method === 'GET' && req.pathname === `/v1/work-items/${TASK_ID}`) {
+        detailCalls += 1;
+        if (detailCalls === 2) await gate;
+      }
+      return null;
+    });
+    const view = renderServerItems(server, {
+      props: { itemId: TASK_ID },
+      extra: <ScopeProbe />,
+    });
+    await screen.findByDisplayValue('Review onboarding copy');
+    const keysBefore = view.queryClient.getQueryCache().getAll().map((query) => query.queryKey);
+    expect(
+      keysBefore.some(
+        (key) => key[0] === 'work' && key[1] === 0 && key[2] === ORG_ID && key[3] === OWNER_ID,
+      ),
+    ).toBe(true);
+    expect(detailCalls).toBe(1);
+
+    act(() => bump!());
+    expect(await screen.findByRole('status', { name: 'Loading work details' })).toBeTruthy();
+    expect(screen.queryByDisplayValue('Review onboarding copy')).toBeNull();
+    await act(async () => {
+      release();
+    });
+    expect(await screen.findByDisplayValue('Review onboarding copy')).toBeTruthy();
+    expect(detailCalls).toBeGreaterThanOrEqual(2);
+    const keysAfter = view.queryClient.getQueryCache().getAll().map((query) => query.queryKey);
+    expect(
+      keysAfter.some(
+        (key) => key[0] === 'work' && key[1] === 1 && key[2] === ORG_ID && key[3] === OWNER_ID,
+      ),
+    ).toBe(true);
+  });
+
+  it('assigns a fresh member from the People directory', async () => {
+    const server = createMockServer();
+    const user = userEvent.setup();
+    renderServerItems(server, { props: { itemId: TASK_ID } });
+    const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    await user.selectOptions(within(aside).getByLabelText('Assignee'), MEMBER_ID);
+    expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(MEMBER_ID);
+  });
+});
