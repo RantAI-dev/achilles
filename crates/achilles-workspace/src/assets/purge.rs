@@ -70,7 +70,9 @@ pub struct EmptyTrashOutcome {
     pub failed_count: usize,
     pub has_more: bool,
     /// The opaque position after the last row this call examined, for continuing with
-    /// `cursor` on the next call; `None` when the walk reached the end.
+    /// `cursor` on the next call; `None` when the walk reached the end. A budget spent
+    /// before the first row, with no incoming cursor, also leaves `None` beside
+    /// `has_more` true: then `None` means start again from the top.
     pub next_cursor: Option<String>,
 }
 
@@ -389,7 +391,9 @@ impl WorkspaceService {
     /// more held rows than one call may scan is reached by the next call, never rescanned
     /// from the top forever. The whole walk is bounded by `EMPTY_TRASH_TIME_BUDGET`;
     /// at the budget it stops the same way, with the partial outcome audited and
-    /// `next_cursor` set.
+    /// `next_cursor` set to resume from — except a budget spent before the first row
+    /// with no incoming cursor, which leaves `next_cursor` `None` beside `has_more`
+    /// true: then `None` means start again from the top.
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
