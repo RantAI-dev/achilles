@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { ContextMenu } from '@base-ui/react/context-menu';
-import { Copy, MessageSquare, Reply } from 'lucide-react';
+import { CheckSquare, Copy, Link2, MessageSquare, Reply } from 'lucide-react';
 import { useIsPhone } from '../../lib/phone';
 import { useRoomArchived } from './ArchivedRoom';
 import type { ChatMessage } from './mentionBuzzTypes';
@@ -17,6 +17,9 @@ export interface MessageMenuActions {
   onTogglePin?: () => void;
   isPinned?: boolean;
   onBuzz?: () => void;
+  onCreateWork?: () => void;
+  onLinkExistingWork?: () => void;
+  workDisabledReason?: string;
 }
 
 interface MessageContextMenuProps extends MessageMenuActions {
@@ -54,10 +57,24 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({ isSelf =
   );
 };
 
-const PointerMenu: React.FC<Pick<MessageContextMenuProps, 'message' | 'onReply' | 'onReplyInThread' | 'children'>> = ({
+const PointerMenu: React.FC<
+  Pick<
+    MessageContextMenuProps,
+    | 'message'
+    | 'onReply'
+    | 'onReplyInThread'
+    | 'onCreateWork'
+    | 'onLinkExistingWork'
+    | 'workDisabledReason'
+    | 'children'
+  >
+> = ({
   message,
   onReply,
   onReplyInThread,
+  onCreateWork,
+  onLinkExistingWork,
+  workDisabledReason,
   children,
 }) => {
   const [open, setOpen] = useState(false);
@@ -65,8 +82,9 @@ const PointerMenu: React.FC<Pick<MessageContextMenuProps, 'message' | 'onReply' 
   const showReply = Boolean(onReply) && !archived;
   const showReplyInThread = Boolean(onReplyInThread) && !archived;
   const showCopy = message.body.trim().length > 0;
+  const showWork = Boolean((onCreateWork || onLinkExistingWork || workDisabledReason) && !archived);
 
-  if (!showReply && !showReplyInThread && !showCopy) {
+  if (!showReply && !showReplyInThread && !showCopy && !showWork) {
     return <>{children}</>;
   }
 
@@ -109,6 +127,35 @@ const PointerMenu: React.FC<Pick<MessageContextMenuProps, 'message' | 'onReply' 
                 <MessageSquare className="h-4 w-4" />
                 <span>Reply in thread</span>
               </ContextMenu.Item>
+            )}
+            {showWork && (
+              <>
+                <ContextMenu.Item
+                  disabled={!onCreateWork}
+                  onClick={() => {
+                    setOpen(false);
+                    onCreateWork?.();
+                  }}
+                  className={`${itemClass} data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50`}
+                >
+                  <CheckSquare className="h-4 w-4" />
+                  <span>Create work</span>
+                </ContextMenu.Item>
+                <ContextMenu.Item
+                  disabled={!onLinkExistingWork}
+                  onClick={() => {
+                    setOpen(false);
+                    onLinkExistingWork?.();
+                  }}
+                  className={`${itemClass} data-[disabled]:cursor-not-allowed data-[disabled]:opacity-50`}
+                >
+                  <Link2 className="h-4 w-4" />
+                  <span>Link existing work</span>
+                </ContextMenu.Item>
+                {workDisabledReason && !onCreateWork && !onLinkExistingWork && (
+                  <p className="px-2.5 pb-1 text-[11px] text-muted-foreground">{workDisabledReason}</p>
+                )}
+              </>
             )}
             {showCopy && (
               <ContextMenu.Item

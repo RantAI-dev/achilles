@@ -1,16 +1,17 @@
-import React, { useState } from 'react';
-import { Check, CheckCircle2, PlusCircle, Sparkles } from 'lucide-react';
-import { Button } from '../../components/ui/button';
+import React, { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Sparkles } from 'lucide-react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { formatTaskDueDate } from '../../lib/taskDates';
+import { cn } from '../../lib/cn';
 import type { UserProfile } from '../../types/achilles';
 import {
   isMeetingActionPushed,
+  markMeetingActionPushed,
   usePushedMeetingActions,
-  usePushMeetingActionToTasks,
   type MeetingNotes,
 } from './state/meetingNotes';
+import { clearMeetingActionFocus, useMeetingActionFocus } from './state/meetingActionFocus';
+import { MeetingActionWork } from './MeetingWorkControls';
 
 interface MeetingNotesPanelProps {
   meetingId: string;
@@ -31,7 +32,44 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
 }) => {
   const [tab, setTab] = useState<'minutes' | 'transcript'>('minutes');
   const pushedActions = usePushedMeetingActions();
-  const pushActionToTasks = usePushMeetingActionToTasks();
+  const actionFocus = useMeetingActionFocus();
+  const [highlighted, setHighlighted] = useState<{
+    actionItemId: string;
+    nonce: number;
+  } | null>(null);
+  const handledFocusRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!actionFocus || actionFocus.meetingId !== meetingId) return;
+    if (handledFocusRef.current === actionFocus.nonce) return;
+    handledFocusRef.current = actionFocus.nonce;
+    setTab('minutes');
+    setHighlighted({ actionItemId: actionFocus.actionItemId, nonce: actionFocus.nonce });
+  }, [actionFocus, meetingId]);
+
+  useEffect(() => {
+    if (!highlighted) return;
+    const run = () => {
+      const target = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-meeting-action-id]'),
+      ).find((el) => el.getAttribute('data-meeting-action-id') === highlighted.actionItemId);
+      if (target) {
+        if (typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ block: 'center' });
+        }
+        if (typeof target.focus === 'function') target.focus({ preventScroll: true });
+      }
+      clearMeetingActionFocus(highlighted.nonce);
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      const frame = requestAnimationFrame(run);
+      return () => {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(frame);
+      };
+    }
+    run();
+    return undefined;
+  }, [highlighted, tab, notes.actionItems]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -98,43 +136,35 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
               ) : (
                 <div className="space-y-2.5">
                   {notes.actionItems.map((item) => {
-                    const pic = getUserById(item.assigneeId);
                     const pushed = isMeetingActionPushed(pushedActions, meetingId, item.id);
                     return (
                       <div
                         key={item.id}
-                        className="rounded-lg border border-border bg-background/60 p-3.5 space-y-2.5"
+                        data-meeting-action-id={item.id}
+                        data-meeting-action-highlighted={
+                          highlighted?.actionItemId === item.id ? 'true' : undefined
+                        }
+                        tabIndex={-1}
+                        className={cn(
+                          'rounded-lg border bg-background/60 p-3.5 space-y-2.5 outline-none',
+                          highlighted?.actionItemId === item.id
+                            ? 'border-primary/60 ring-2 ring-primary/25'
+                            : 'border-border',
+                        )}
                       >
                         <p className="text-sm font-medium text-foreground leading-snug">
                           {item.title}
                         </p>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-                            <UserAvatar user={pic} size="xs" />
-                            <span>{pic.name.split(' ')[0]}</span>
-                            <span>·</span>
-                            <span>{formatTaskDueDate(item.dueDate)}</span>
-                          </div>
-                          {!isGuest && (
-                            <Button
-                              variant={pushed ? 'outline' : 'default'}
-                              size="sm"
-                              onClick={() => pushActionToTasks(meetingId, meetingTitle, item.id)}
-                              className={
-                                pushed
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-                                  : ''
-                              }
-                            >
-                              {pushed ? (
-                                <Check className="h-3.5 w-3.5" />
-                              ) : (
-                                <PlusCircle className="h-3.5 w-3.5" />
-                              )}
-                              {pushed ? 'Pushed to Tasks' : 'Push to Tasks'}
-                            </Button>
-                          )}
-                        </div>
+                        <MeetingActionWork
+                          meetingId={meetingId}
+                          meetingTitle={meetingTitle}
+                          projectId={notes.projectId}
+                          action={item}
+                          isGuest={isGuest}
+                          pushed={pushed}
+                          onPushed={() => markMeetingActionPushed(meetingId, item.id)}
+                          getUserById={getUserById}
+                        />
                       </div>
                     );
                   })}

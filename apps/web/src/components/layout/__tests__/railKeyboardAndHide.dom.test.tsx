@@ -63,7 +63,7 @@ describe('hiding the open app from the Apps menu', () => {
   it('leaves the app for Home', async () => {
     mountShell('/tasks', WITH_HOME);
     const rail = railNav();
-    await waitFor(() => expect(within(rail).getByRole('button', { name: 'Tasks' }).getAttribute('aria-current')).toBe('page'));
+    await waitFor(() => expect(within(rail).getByRole('button', { name: 'Work' }).getAttribute('aria-current')).toBe('page'));
     await userEvent.click(within(rail).getByRole('button', { name: 'Apps' }));
     await userEvent.click(await screen.findByRole('switch', { name: 'Show Work in the rail' }));
     await waitFor(() => expectAbsent(within(rail).queryByRole('button', { name: 'Work' })));
@@ -77,7 +77,7 @@ describe('hiding the open app from the Apps menu', () => {
     expectAbsent(within(rail).queryByRole('button', { name: 'Home' }));
     const expected = railOrder().filter((id) => id !== 'tasks' && id !== 'admin')[0];
     await userEvent.click(within(rail).getByRole('button', { name: 'Apps' }));
-    await userEvent.click(await screen.findByRole('switch', { name: 'Show Tasks in the rail' }));
+    await userEvent.click(await screen.findByRole('switch', { name: 'Show Work in the rail' }));
     await waitFor(() => expect(litItem().map((b) => b.getAttribute('data-rail-app'))).toEqual([expected]));
   });
 });

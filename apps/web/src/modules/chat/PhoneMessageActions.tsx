@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
-import { Copy, MessageSquareText, Pin, PinOff, Plus, Reply, Zap } from 'lucide-react';
+import { CheckSquare, Copy, Link2, MessageSquareText, Pin, PinOff, Plus, Reply, Zap } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '../../lib/cn';
 import { usePhoneBack } from '../../lib/usePhoneBack';
@@ -31,23 +31,34 @@ interface PhoneMessageActionsProps extends MessageMenuActions {
  */
 export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
   isSelf, body, children, onReply, onReplyInThread, onReact, selectedEmojis, onTogglePin, isPinned = false, onBuzz,
+  onCreateWork, onLinkExistingWork, workDisabledReason,
 }) => {
   const [from, setFrom] = useState<BubbleBox | null>(null);
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState(false);
   const canCopy = body.trim().length > 0;
 
-  const rows = [
-    onReply && { label: 'Reply', Icon: Reply, run: onReply },
-    onReplyInThread && { label: 'Reply in thread', Icon: MessageSquareText, run: onReplyInThread },
-    canCopy && {
+  const rows: Array<{
+    label: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    run: () => void;
+    disabled?: boolean;
+  }> = [];
+  if (onReply) rows.push({ label: 'Reply', Icon: Reply, run: onReply });
+  if (onReplyInThread) rows.push({ label: 'Reply in thread', Icon: MessageSquareText, run: onReplyInThread });
+  if (onCreateWork) rows.push({ label: 'Create work', Icon: CheckSquare, run: onCreateWork });
+  else if (workDisabledReason) rows.push({ label: 'Create work', Icon: CheckSquare, run: () => {}, disabled: true });
+  if (onLinkExistingWork) rows.push({ label: 'Link existing work', Icon: Link2, run: onLinkExistingWork });
+  else if (workDisabledReason) rows.push({ label: 'Link existing work', Icon: Link2, run: () => {}, disabled: true });
+  if (canCopy) {
+    rows.push({
       label: 'Copy text',
       Icon: Copy,
       run: () => void navigator.clipboard?.writeText(body).then(() => toast.success('Copied')).catch(() => {}),
-    },
-    onTogglePin && { label: isPinned ? 'Unpin message' : 'Pin message', Icon: isPinned ? PinOff : Pin, run: onTogglePin },
-    onBuzz && { label: 'Buzz', Icon: Zap, run: onBuzz },
-  ].filter((row) => !!row);
+    });
+  }
+  if (onTogglePin) rows.push({ label: isPinned ? 'Unpin message' : 'Pin message', Icon: isPinned ? PinOff : Pin, run: onTogglePin });
+  if (onBuzz) rows.push({ label: 'Buzz', Icon: Zap, run: onBuzz });
   const hasActions = rows.length > 0 || Boolean(onReact);
 
   // One function for the life of the message: the lifted copy is rebuilt when this changes.
@@ -126,21 +137,26 @@ export const PhoneMessageActions: React.FC<PhoneMessageActionsProps> = ({
             className="group fixed inset-0 z-50 select-none outline-none transition-opacity duration-200 [-webkit-touch-callout:none]"
           >
             {from && (
-              <Lifted from={from} pressed={pressed} source={bubble} isSelf={isSelf} menuHeight={rows.length * ROW_H + 12} onDismiss={() => close()}
+              <Lifted from={from} pressed={pressed} source={bubble} isSelf={isSelf} menuHeight={rows.length * ROW_H + 12 + (workDisabledReason ? 32 : 0)} onDismiss={() => close()}
                 reactions={onReact && ((emoji) => close(() => onReact(emoji)))} selectedEmojis={selectedEmojis}
               >
-                {rows.map(({ label, Icon, run }) => (
+                {rows.map(({ label, Icon, run, disabled }) => (
                   <button
                     key={label}
                     type="button"
+                    disabled={disabled}
+                    title={disabled ? workDisabledReason : undefined}
                     onClick={() => close(run)}
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-[14px] px-3 text-left text-base outline-none active:bg-accent focus-visible:bg-accent"
+                    className="flex w-full cursor-pointer items-center gap-3 rounded-[14px] px-3 text-left text-base outline-none active:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
                     style={{ height: ROW_H }}
                   >
                     <Icon className="h-5 w-5 text-muted-foreground" />
                     {label}
                   </button>
                 ))}
+                {workDisabledReason && (
+                  <p className="px-3 pb-1 text-xs text-muted-foreground">{workDisabledReason}</p>
+                )}
               </Lifted>
             )}
           </Dialog.Popup>

@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import { ProjectScopeMenu } from '../../../components/layout/ProjectScopeMenu';
+import { TooltipProvider } from '../../../components/ui/tooltip';
+import { TasksModule } from '../TasksModule';
+import { TasksSidebarSection } from '../TasksSidebarSection';
+import { useWorkTeams } from '../workTeams/useWorkTeams';
+
+const ENGINEERING = 'abba459e-8f2d-5ac3-900c-5b961a21b6ff';
+const PRODUCT_DESIGN = '43fb3d14-2c6c-594c-8efe-de00350e82e7';
+const Q4L = 'project:cd2950df-214e-5dc4-9888-99cb2f27d926';
+const CAPS = ['contacts', 'tasks', 'workspace', 'admin', 'admin.teams'];
+
+function Probe() {
+  const { tasks } = useAchilles();
+  const wt = useWorkTeams();
+  return (
+    <output
+      data-testid="task-probe"
+      data-tasks={tasks.filter((t) => t.title === 'Partner brief').map((t) => `Partner brief=${t.teamId ?? ''}`).join(';')}
+      data-focus={wt.focus ?? ''}
+      data-page={wt.page ? `${wt.page.kind}:${wt.page.kind === 'team' ? `${wt.page.teamId}:${wt.page.tab}:${wt.page.openOnly}` : wt.page.context}` : ''}
+    />
+  );
+}
+
+function mountTasks() {
+  window.history.replaceState(null, '', '/tasks');
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={CAPS}>
+        <AchillesProvider dataSource={seedWorkspaceDataSource}>
+          <TooltipProvider>
+            <div className="h-dvh flex">
+              <TasksSidebarSection />
+              <TasksModule />
+              <ProjectScopeMenu />
+            </div>
+            <Probe />
+          </TooltipProvider>
+        </AchillesProvider>
+      </AccessProvider>
+    </QueryClientProvider>
+  );
+}
+
+async function openTeamsRoster(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('button', { name: 'All products & projects' }));
+  await user.click(await screen.findByRole('button', { name: 'Focus and open Q4 Launch' }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
+  expect(screen.getByTestId('task-probe').dataset.focus).toBe(Q4L);
+  await user.click(screen.getByRole('tab', { name: 'Teams' }));
+  expect(await screen.findByRole('button', { name: 'Edit Engineering participation' })).toBeTruthy();
+  expect(screen.getByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
+}
+
+describe('WorkTeams tasks integration', () => {
+  it('creates work with project and team defaults, assigns via details, and opens the filtered open work', async () => {
+    const user = userEvent.setup();
+    mountTasks();
+    await openTeamsRoster(user);
+
+    await user.click(screen.getByRole('button', { name: /Release readiness/ }));
+    expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'New task' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New work' });
+    const projectSelect = within(dialog).getByLabelText('Project') as HTMLSelectElement;
+    expect(projectSelect.selectedOptions[0]?.textContent).toContain('Q4 Launch');
+    const teamSelect = within(dialog).getByLabelText('Team') as HTMLSelectElement;
+    expect(teamSelect.selectedOptions[0]?.textContent).toContain('Engineering');
+    await user.type(within(dialog).getByLabelText('Title'), 'Partner brief');
+    await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull());
+    expect(await screen.findByRole('button', { name: 'Partner brief' })).toBeTruthy();
+    await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${ENGINEERING}`));
+    expect(await screen.findByRole('complementary', { name: /details$/ })).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Partner brief' }));
+    const owningTeam = await screen.findByRole('combobox', { name: 'Owning team' });
+    expect((owningTeam as HTMLSelectElement).selectedOptions[0]?.textContent).toContain('Engineering');
+    await user.selectOptions(owningTeam, PRODUCT_DESIGN);
+    await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${PRODUCT_DESIGN}`));
+    await user.selectOptions(owningTeam, '__none__');
+    await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe('Partner brief='));
+    await user.selectOptions(owningTeam, ENGINEERING);
+    await waitFor(() => expect(screen.getByTestId('task-probe').dataset.tasks).toBe(`Partner brief=${ENGINEERING}`));
+
+    await user.click(screen.getByRole('tab', { name: /Contexts/ }));
+    await user.click(within(screen.getByRole('list', { name: 'Linked contexts' })).getByRole('button', { name: /Q4 Launch/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
+    const openWork = await screen.findByRole('button', { name: 'View open work for Engineering in Q4 Launch' });
+    expect(openWork.textContent).toContain('1 open');
+    await user.click(openWork);
+    expect(await screen.findByText('Open work only')).toBeTruthy();
+    expect(screen.getByTestId('task-probe').dataset.page).toBe(`team:${ENGINEERING}:work:true`);
+    expect(screen.getByRole('button', { name: 'Partner brief' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Show all work' }));
+    expect(screen.queryByText('Open work only')).toBeNull();
+  }, 30000);
+
+  it('blocks removing a global team member while they hold a local role in a context', async () => {
+    const user = userEvent.setup();
+    mountTasks();
+    await openTeamsRoster(user);
+    await user.click(screen.getByRole('button', { name: 'Edit Engineering participation' }));
+    const edit = await screen.findByRole('dialog', { name: 'Edit participation' });
+    await user.type(within(edit).getByRole('textbox', { name: 'Role for Alex Morgan' }), 'Reviewer');
+    await user.click(within(edit).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit participation' })).toBeNull());
+
+    await user.click(screen.getByRole('button', { name: /Release readiness/ }));
+    await user.click(await screen.findByRole('tab', { name: /Members/ }));
+    await user.click(screen.getByRole('button', { name: 'Manage members' }));
+    const manage = await screen.findByRole('dialog', { name: 'Manage Team' });
+    expect(manage.textContent).toContain('can change access to team Spaces');
+    const alexRow = await within(manage).findByRole('button', { name: /Alex Morgan/ });
+    await user.click(alexRow);
+    await user.click(within(manage).getByRole('button', { name: 'Save Changes' }));
+    expect((await within(manage).findByRole('alert')).textContent).toContain(
+      'Reassign open work and context roles before removing a member.'
+    );
+    expect(screen.getByRole('dialog', { name: 'Manage Team' })).toBeTruthy();
+  }, 30000);
+
+  it('shows team members and contexts, and opens Manage members only for people who may manage the team', async () => {
+    const user = userEvent.setup();
+    mountTasks();
+    await user.click(screen.getByRole('button', { name: /^Engineering/ }));
+    expect(await screen.findByRole('tablist', { name: 'Team views' })).toBeTruthy();
+    await user.click(screen.getByRole('tab', { name: /Members/ }));
+    expect(screen.getByText('Directory members')).toBeTruthy();
+    expect(screen.getByText('Jordan Lee')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Manage members' }));
+    expect(await screen.findByRole('dialog', { name: 'Manage Team' })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await user.click(screen.getByRole('tab', { name: /Contexts/ }));
+    expect(await screen.findByText('Products & projects')).toBeTruthy();
+    const contexts = screen.getByRole('list', { name: 'Linked contexts' });
+    expect(within(contexts).getByRole('button', { name: /Q4 Launch/ })).toBeTruthy();
+    expect(within(contexts).getByRole('button', { name: /Website Redesign/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Link context' })).toBeTruthy();
+  }, 30000);
+});

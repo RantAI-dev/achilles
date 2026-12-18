@@ -1,0 +1,224 @@
+import { describe, expect, it } from 'bun:test';
+import React, { useState } from 'react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
+import type { WorkDestination, WorkSurface } from '../../workSurface';
+import { useWorkTeams } from '../../workTeams/useWorkTeams';
+import { WorkInspector } from '../index';
+
+type App = ReturnType<typeof useAchilles>;
+
+function InspectorHost({
+  openCalls,
+  control,
+}: {
+  openCalls: WorkDestination[];
+  control: { select?: (id: string | null) => void; app?: App };
+}) {
+  const app = useAchilles();
+  const teams = useWorkTeams();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  control.select = setSelectedId;
+  control.app = app;
+  const surface: WorkSurface = {
+    teams,
+    items: app.tasks,
+    projects: app.projects,
+    open: (destination) => openCalls.push(destination),
+    inContext: (task, key) =>
+      key.startsWith('project:') ? task.projectId === key.slice(8) : false,
+  };
+  const item = selectedId ? app.tasks.find((task) => task.id === selectedId) : undefined;
+  return item ? (
+    <WorkInspector {...surface} item={item} onClose={() => setSelectedId(null)}>
+      <button type="button">Linked doc slot</button>
+    </WorkInspector>
+  ) : null;
+}
+
+function mountInspector() {
+  const openCalls: WorkDestination[] = [];
+  const control: { select?: (id: string | null) => void; app?: App } = {};
+  render(
+    <AccessProvider config={{ mode: 'demo', hybrid: false }} capabilities={['contacts']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <InspectorHost openCalls={openCalls} control={control} />
+      </AchillesProvider>
+    </AccessProvider>,
+  );
+  return { openCalls, control, app: () => control.app! };
+}
+
+const ready = async (app: () => App) => {
+  await waitFor(() => expect(app().tasks.length).toBeGreaterThan(0), { timeout: 4000 });
+};
+
+describe('Work inspector', () => {
+  it('edits identity, details, watchers, recurrence, checklist promotion, comments and child work', async () => {
+    const { app, control, openCalls } = mountInspector();
+    await ready(app);
+    let id = '';
+    act(() => {
+      id = app().addTask({
+        title: 'Personal routine',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+        startDate: '2026-12-01',
+        dueDate: '2026-12-10',
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => control.select?.(id));
+    const aside = await screen.findByRole('complementary');
+    expect(within(aside).getByRole('button', { name: 'Linked doc slot' })).toBeTruthy();
+    expect(within(aside).getByText('No product linked')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Updated routine' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.title).toBe('Updated routine'));
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Keep the streak' } });
+    fireEvent.change(screen.getByLabelText('Acceptance criteria'), { target: { value: 'Done every week' } });
+    fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'high' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.priority).toBe('high'));
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-11-30' } });
+    expect(screen.getByRole('alert').textContent).toMatch(/Start date must be on or before/i);
+    expect(app().tasks.find((task) => task.id === id)?.dueDate).toBe('2026-12-10');
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-12-12' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.dueDate).toBe('2026-12-12'));
+
+    const watcher = app().users.find((user) => user.id !== app().currentUser.id)!;
+    const user = userEvent.setup();
+    const watcherBox = within(screen.getByText('Watchers').closest('fieldset')!).getByRole('checkbox', { name: watcher.name });
+    await user.click(watcherBox);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.watcherIds).toContain(watcher.id));
+    const stepInput = screen.getByLabelText('Add step');
+    fireEvent.change(stepInput, { target: { value: 'Promote this step' } });
+    fireEvent.submit(stepInput.closest('form')!);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.subtasks?.length).toBe(1));
+    fireEvent.click(screen.getByRole('button', { name: 'Promote' }));
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.subtasks?.[0]?.promotedId).toBeTruthy());
+    const promoted = app().tasks.find((task) => task.id === id)!.subtasks![0]!;
+    const child = app().tasks.find((task) => task.id === promoted.promotedId)!;
+    expect(child.parentId).toBe(id);
+    expect(child.key).not.toBe(app().tasks.find((task) => task.id === id)?.key);
+    expect(child.key?.startsWith('WRK-')).toBe(true);
+
+    const commentBox = screen.getByLabelText('Comment');
+    fireEvent.change(commentBox, { target: { value: 'First comment' } });
+    fireEvent.submit(commentBox.closest('form')!);
+    await waitFor(() => expect(app().tasks.find((task) => task.id === id)?.comments?.length).toBe(1));
+    await waitFor(() => expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).value).toBe(''));
+    expect(screen.getByRole('button', { name: 'Promoted' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add child' }));
+    let dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Title'), { target: { value: 'Child bug' } });
+    fireEvent.change(within(dialog).getByLabelText('Type'), { target: { value: 'Bug' } });
+    expect((within(dialog).getByLabelText('Parent') as HTMLSelectElement).value).toBe(id);
+    fireEvent.change(within(dialog).getByLabelText('Environment'), { target: { value: 'Web · prod' } });
+    fireEvent.change(within(dialog).getByLabelText('Severity'), { target: { value: 'Critical' } });
+    fireEvent.change(within(dialog).getByLabelText('Due date'), { target: { value: '2026-12-01' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create work' }));
+    await waitFor(() => expect(app().tasks.some((task) => task.title === 'Child bug')).toBe(true));
+    const bug = app().tasks.find((task) => task.title === 'Child bug')!;
+    expect(bug.issueType).toBe('bug');
+    expect(bug.parentId).toBe(id);
+    expect(bug.environment).toBe('Web · prod');
+    expect(bug.customFields?.severity).toBe('Critical');
+    expect(openCalls.some((call) => call.kind === 'item' && call.id === bug.id)).toBe(true);
+    void dialog;
+
+    let repeatId = '';
+    act(() => {
+      repeatId = app().addTask({
+        title: 'Weekly standalone',
+        projectId: undefined,
+        assigneeId: app().currentUser.id,
+        dueDate: '2026-12-10',
+        startDate: '2026-12-01',
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === repeatId)).toBe(true));
+    act(() => control.select?.(repeatId));
+    fireEvent.change(screen.getByLabelText('Repeat after completion'), { target: { value: 'weekly' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.repeat).toBe('weekly'));
+    const status = screen.getByLabelText('Status') as HTMLSelectElement;
+    fireEvent.change(status, { target: { value: 'done' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('done'));
+    await waitFor(() => expect(app().tasks.filter((task) => task.previousOccurrenceId === repeatId).length).toBe(1));
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'in_review' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('in_review'));
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'done' } });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === repeatId)?.status).toBe('done'));
+    expect(app().tasks.filter((task) => task.previousOccurrenceId === repeatId).length).toBe(1);
+  }, 25000);
+
+  it('offers only cycle-safe same-project parents and blocks guarded status moves', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    let rootId = '';
+    let childId = '';
+    let grandId = '';
+    let otherId = '';
+    const addAndWait = async (input: Parameters<App['addTask']>[0]) => {
+      let newId = '';
+      act(() => {
+        newId = app().addTask(input);
+      });
+      await waitFor(() => expect(newId && app().tasks.some((task) => task.id === newId)).toBe(true));
+      return newId;
+    };
+    rootId = await addAndWait({ title: 'Root work', projectId: undefined });
+    childId = await addAndWait({ title: 'Child work', projectId: undefined, parentId: rootId });
+    grandId = await addAndWait({ title: 'Grand work', projectId: undefined, parentId: childId });
+    otherId = await addAndWait({ title: 'Prerequisite work', projectId: undefined });
+    const prereq = app().tasks.find((task) => task.id === otherId)!;
+    act(() => {
+      app().updateTask(childId, { blockedByKey: prereq.key });
+    });
+    await waitFor(() => expect(app().tasks.find((task) => task.id === childId)?.blockedByKey).toBe(prereq.key));
+    act(() => control.select?.(childId));
+    const parentSelect = (await screen.findByLabelText('Parent')) as HTMLSelectElement;
+    const options = [...parentSelect.options].map((option) => option.textContent ?? '');
+    expect(options.some((text) => text.includes('Root work'))).toBe(true);
+    expect(options.some((text) => text.includes('Child work') && !text.includes('Root work') && text !== 'No parent')).toBe(false);
+    expect([...parentSelect.options].map((option) => option.value)).not.toContain(grandId);
+    expect([...parentSelect.options].map((option) => option.value)).not.toContain(childId);
+    const blockerSelect = screen.getByLabelText('Blocker') as HTMLSelectElement;
+    expect([...blockerSelect.options].some((option) => option.textContent?.includes('Prerequisite work'))).toBe(true);
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'in_progress' } });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toMatch(/Resolve the prerequisite/i));
+    expect(app().tasks.find((task) => task.id === childId)?.status).toBe('todo');
+    const lockedParent = app().tasks.find((task) => task.id === rootId)!;
+    expect(lockedParent.parentId).toBeUndefined();
+  }, 20000);
+
+  it('is fully read-only in an archived project and reflects guard reasons', async () => {
+    const { app, control } = mountInspector();
+    await ready(app);
+    const project = app().projects.find((row) => row.status !== 'archived')!;
+    let id = '';
+    act(() => {
+      id = app().addTask({
+        title: 'Archived task',
+        projectId: project.id,
+        assigneeId: app().currentUser.id,
+        issueType: 'bug',
+      });
+    });
+    await waitFor(() => expect(app().tasks.some((task) => task.id === id)).toBe(true));
+    act(() => app().updateProject(project.id, { status: 'archived' }));
+    await waitFor(() => expect(app().projects.find((row) => row.id === project.id)?.status).toBe('archived'));
+    act(() => control.select?.(id));
+    expect(await screen.findByText('Read-only · Archived project')).toBeTruthy();
+    expect((screen.getByLabelText('Title') as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Description') as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByLabelText('Comment') as HTMLTextAreaElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Add child' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByLabelText('Add step')).toBeTruthy();
+    expect((screen.getByLabelText('Add step') as HTMLInputElement).disabled).toBe(true);
+  }, 20000);
+});

@@ -1,0 +1,81 @@
+import React from 'react';
+import { Lock } from 'lucide-react';
+import { Button } from '../../../components/ui/button';
+import type { TaskItem } from '../../../types/achilles';
+import { PhoneTaskPage } from '../PhoneTaskPage';
+import { ItemResources } from '../connectedWork';
+import { ItemProductLinks } from '../productWork';
+import { WorkInspector } from '../registryWork';
+import type { ItemSurfaceProps, WorkSurface } from '../workSurface';
+
+export interface WorkItemInspectorProps extends WorkSurface {
+  item: TaskItem | undefined;
+  itemId: string | null;
+  onClose: () => void;
+  phone?: boolean;
+  backLabel?: string;
+}
+
+/** The real WorkInspector with ProductLinks and Connected resources, or a safe unavailable panel. */
+export const WorkItemInspector: React.FC<WorkItemInspectorProps> = ({
+  item,
+  itemId,
+  onClose,
+  phone = false,
+  backLabel = 'Work',
+  ...surface
+}) => {
+  const missing = (
+    <div className="flex h-full flex-col items-center justify-center gap-3 bg-background px-6 text-center">
+      <span className="grid h-10 w-10 place-items-center rounded-full bg-muted text-fg-3" aria-hidden="true">
+        <Lock className="h-4 w-4" />
+      </span>
+      <h1 className="text-base font-semibold text-foreground">Work item unavailable</h1>
+      <p className="max-w-sm text-sm text-fg-2">
+        This item may be private, archived, or no longer accessible. No details are shown.
+      </p>
+      <Button type="button" variant="outline" size="sm" onClick={onClose} className="max-md:h-11">
+        Back to Work
+      </Button>
+    </div>
+  );
+
+  const content = item ? (
+    <WorkInspector
+      {...surface}
+      item={item}
+      onClose={onClose}
+    >
+      <ItemResources {...surface} item={item} />
+      <ItemProductLinks {...surface} item={item} />
+    </WorkInspector>
+  ) : (
+    missing
+  );
+
+  if (!phone) return <>{content}</>;
+
+  return (
+    <PhoneTaskPage
+      label={item ? `${item.key ?? item.title} details` : 'Work item details'}
+      back={backLabel}
+      onClose={onClose}
+      footer={null}
+    >
+      <div className="flex min-h-0 flex-1 flex-col [&>aside]:min-h-0 [&>aside]:flex-1 [&>aside]:border-l-0">
+        {content}
+      </div>
+    </PhoneTaskPage>
+  );
+};
+
+/** True when a selected id resolves to a row inside the ACL-filtered surface. */
+export function visibleSelectedItem(surface: Pick<WorkSurface, 'items'>, itemId: string | null): TaskItem | undefined {
+  if (!itemId) return undefined;
+  return surface.items.find((item) => item.id === itemId);
+}
+
+/** Small helper for tests and the shell: an item surface carrying the same context. */
+export function itemSurface(surface: WorkSurface, item: TaskItem): ItemSurfaceProps {
+  return { ...surface, item };
+}
