@@ -11,6 +11,9 @@ import {
   settingsHandler,
   timedEvent,
 } from './calendarFullDay.harness';
+import { WorkingHoursRow } from '../WorkingHoursRow';
+
+const COMPANY = { workStartHour: 9, workEndHour: 18, workingDays: [1, 2, 3, 4, 5] };
 
 beforeEach(() => {
   window.localStorage.removeItem(STORAGE_KEY);
@@ -75,6 +78,22 @@ describe('folded off-hours', () => {
     expect(document.activeElement?.getAttribute('aria-label') ?? '').toMatch(/at 08:00$/);
   });
 
+  it('folds around the hours a person picks instead of the company hours', async () => {
+    const user = userEvent.setup();
+    await mountView('day', '2026-12-15', {
+      events: [early, standup],
+      handlers: { 'GET /v1/calendar/settings': settingsHandler('09:00', '18:00') },
+      aside: <WorkingHoursRow company={COMPANY} />,
+    });
+    await screen.findByText('Standup');
+    await user.click(screen.getByRole('button', { name: /^Working hours: 09:00 to 18:00/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'Start' }));
+    await user.click(await screen.findByRole('option', { name: '06:00' }));
+    await screen.findByText('Early gym');
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Show 00:00–06:00' }).length).toBeGreaterThan(0));
+    await user.click(screen.getByRole('button', { name: /^Use company hours/ }));
+    await waitFor(() => expect(screen.queryByText('Early gym')).toBeNull());
+  });
 });
 
 describe('saved folds', () => {
