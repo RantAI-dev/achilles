@@ -66,6 +66,7 @@ import {
   getCollaboratorIdsForGuest,
   getPersonaRoleBadge,
   isApprovalPendingForUser,
+  isInAgentKnowledgeScope,
   isOrgAdmin,
   isTeamLead,
   isTeamMember,
@@ -4788,11 +4789,6 @@ export const AchillesProvider: React.FC<{
       const lower = trimmed.toLowerCase();
 
       // 1. Evaluate all assets in agent scope (plus scoped restricted-asset probes)
-      const hasExplicitAssetScope =
-        agent.knowledgeSpaceIds.length > 0 ||
-        agent.knowledgeProjectIds.length > 0 ||
-        agent.knowledgeAssetIds.length > 0;
-
       const allowRestrictedProbes =
         currentUser.orgRole !== 'guest' &&
         !agent.allowExternalGuests &&
@@ -4813,19 +4809,6 @@ export const AchillesProvider: React.FC<{
       const ownerFirstName = ownerUser?.name.split(' ')[0]?.toLowerCase() ?? '';
 
       const candidateAssets = cachedAssets.filter((asset) => {
-        const inBoundSpaces = Boolean(
-          asset.spaceId && agent.knowledgeSpaceIds.includes(asset.spaceId)
-        );
-        const inBoundProjects = Boolean(
-          asset.projectIds?.some((pid) => agent.knowledgeProjectIds.includes(pid))
-        );
-        const inBoundAssets = agent.knowledgeAssetIds.includes(asset.id);
-        const inPersonalDefault =
-          agent.visibility === 'personal' &&
-          !hasExplicitAssetScope &&
-          asset.ownerId === agent.ownerId &&
-          asset.driveSection === 'my-drive';
-
         const assetSpace = asset.spaceId
           ? cachedSpaces.find((s) => s.id === asset.spaceId)
           : undefined;
@@ -4867,10 +4850,7 @@ export const AchillesProvider: React.FC<{
           Boolean(ownerFirstName && lower.includes(ownerFirstName));
 
         return (
-          inBoundSpaces ||
-          inBoundProjects ||
-          inBoundAssets ||
-          inPersonalDefault ||
+          isInAgentKnowledgeScope(agent, asset) ||
           explicitlyProbedRestricted ||
           explicitlyProbedExec ||
           explicitlyProbedFinance ||
