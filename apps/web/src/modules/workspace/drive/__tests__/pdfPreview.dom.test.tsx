@@ -3,12 +3,12 @@
 // gets no-eval params. Page turns re-render with the old task cancelled; unmount aborts and
 // destroys; password, render and fetch failures are the download-only card without pdf.js words.
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike, Transport } from '../../../../api/http';
-import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
+import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
 import type { MintFileDownload } from '../useAssetDownload';
@@ -299,6 +299,96 @@ describe('PdfPreview page sizing', () => {
     const pixels = canvas.width * canvas.height;
     expect(pixels).toBeLessThanOrEqual(16_000_000);
     expect(pixels).toBeGreaterThan(15_000_000);
+  });
+});
+
+describe('PdfPreview URL pinning', () => {
+  /** A mint answering a fresh URL per call, and a fetch recording every URL it is asked for. */
+  function countingMintAndFetch() {
+    let mintCount = 0;
+    const fetchUrls: string[] = [];
+    const mint: MintFileDownload = () => {
+      mintCount += 1;
+      return Promise.resolve({
+        url: `https://files.test/slides-${mintCount}.pdf`,
+        expiresAt: '2026-01-01T00:05:00.000Z',
+        filename: 'slides.pdf',
+        contentType: 'application/pdf',
+        sizeBytes: PDF_BYTES.length,
+      });
+    };
+    const external: FetchLike = (url) => {
+      fetchUrls.push(String(url));
+      return Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+    };
+    return { mint, external, fetchUrls, mintCount: () => mintCount };
+  }
+
+  it('a background re-mint downloads nothing again and keeps the current page', async () => {
+    const { mint, external, fetchUrls } = countingMintAndFetch();
+    mountPdf(mint, external);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    expect(await screen.findByText('Page 2 of 2')).toBeTruthy();
+
+    await workspaceQueryClient.invalidateQueries();
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(screen.getByText('Page 2 of 2')).toBeTruthy();
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf']);
+    expect(state.getDocumentCalls).toHaveLength(1);
+  });
+
+  it('re-opening inside the stale window fetches and loads exactly once per open', async () => {
+    const { mint, external, fetchUrls, mintCount } = countingMintAndFetch();
+    const first = mountPdf(mint, external);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    first.unmount();
+
+    await workspaceQueryClient.invalidateQueries();
+    mountPdf(mint, external);
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+    // The background re-mint happens; its URL is ignored.
+    await waitFor(() => expect(mintCount()).toBe(2));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    expect(fetchUrls).toEqual(['https://files.test/slides-1.pdf', 'https://files.test/slides-1.pdf']);
+    expect(state.getDocumentCalls).toHaveLength(2);
+  });
+
+  it('a background mint error once a URL is held does not replace the page with the card', async () => {
+    let mintCalls = 0;
+    let resetDemo: () => void = () => {};
+    const Grab = () => {
+      resetDemo = useRuntimeActions().resetDemo;
+      return null;
+    };
+    const mint: MintFileDownload = () => {
+      mintCalls += 1;
+      return mintCalls === 1
+        ? Promise.resolve({
+            url: 'https://files.test/slides-1.pdf',
+            expiresAt: '2026-01-01T00:05:00.000Z',
+            filename: 'slides.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: PDF_BYTES.length,
+          })
+        : Promise.reject(new Error('boom secret'));
+    };
+    render(
+      <RuntimeProvider runtime={runtimeWith(pdfFetch)}>
+        <Grab />
+        <FileView asset={pdfAsset()} shareLinkId={null} linkEnd={null} onBack={() => {}} mint={mint} />
+      </RuntimeProvider>
+    );
+    expect(await screen.findByText('Page 1 of 2')).toBeTruthy();
+
+    // A session change re-keys the URL query; its mint fails in the background.
+    act(() => resetDemo());
+    await new Promise((resolve) => setTimeout(resolve, 80));
+
+    expect(screen.getByText('Page 1 of 2')).toBeTruthy();
+    expect(screen.queryByText('This PDF could not be shown here. Download it to read it.')).toBeNull();
   });
 });
 
