@@ -1,0 +1,45 @@
+import { afterEach, expect, it } from 'bun:test';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AccessProvider } from '../../../../api/AccessProvider';
+import { RuntimeProvider } from '../../../../api/RuntimeProvider';
+import { API_ONLY, scriptedRuntime } from '../../../../auth/__tests__/fakeServer';
+import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
+import { AchillesProvider } from '../../../../store/AchillesContext';
+import { resetAllStores } from '../../../../store/resetRegistry';
+import { ServerAgenda, ServerDashboard, ServerDocs } from '../ServerHub';
+
+afterEach(() => resetAllStores());
+
+it('keeps project documents, dates and Base drilldown scoped and read-only', async () => {
+  window.history.replaceState(null, '', '/tasks?project=p');
+  const now = new Date();
+  const ym = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const focus = 'focusKind=project&focusId=p';
+  const page = (data: unknown[]) => () => Response.json({ data, nextCursor: null });
+  const { runtime, calls } = scriptedRuntime({
+    'GET /v1/work-contexts/project/p/documents': page([{ id: 'doc', title: 'Launch brief', canUnlink: true }]),
+    [`GET /v1/work-calendar-markers?fromOn=${ym}-01&toOn=${ym}-${end}&${focus}`]:
+      page([{ dateOn: ym + '-18', title: 'Publish artwork', markerKind: 'publish', itemId: 'a', hasOpenAccess: true }]),
+    [`GET /v1/base/sources/work/items?${focus}&fields=id%2Ckey%2Ctitle%2Cstatus%2Cpriority%2Cteam%2Ctype%2CisBlocked`]:
+      page([{ id: 'a', title: 'Artwork', key: 'P-1', status: 'done' }, { id: 'b', title: 'Proofread', key: 'P-2', status: 'todo' }]),
+  }, { migrated: ['tasks'] });
+  runtime.setCapabilities(['tasks']);
+  const props = { id: 'p', kind: 'project' as const, version: 1, readOnly: true };
+  render(<RuntimeProvider runtime={runtime}>
+    <AccessProvider config={API_ONLY} capabilities={['tasks']} migrated={['tasks']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <ServerDocs {...props} /><ServerAgenda {...props} /><ServerDashboard {...props} />
+      </AchillesProvider>
+    </AccessProvider>
+  </RuntimeProvider>);
+  expect(await screen.findByText('Launch brief')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Unlink/ })).toBeNull();
+  expect(await screen.findByText('Publish artwork')).toBeTruthy();
+  expect(await screen.findByText('Proofread')).toBeTruthy();
+  fireEvent.click(screen.getByText('done'));
+  expect(screen.queryByText('Proofread')).toBeNull();
+  fireEvent.click(screen.getByText('Artwork'));
+  await waitFor(() => expect(window.location.search).toBe('?item=a'));
+  expect(calls.filter(call => !call.key.startsWith('GET '))).toEqual([]);
+});

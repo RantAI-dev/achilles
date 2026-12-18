@@ -485,5 +485,3 @@ export async function handleCreateCapture(ctx: RequestContext): Promise<Response
   storeReceipt(work.extras, work.caller.userId, 'POST', route, idempotencyKey, input, 201, outcome);
   return jsonResponse(result, 201, ctx.requestId);
 }
-
-

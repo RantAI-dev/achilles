@@ -467,5 +467,3 @@ export function handleDeleteContextDocument(ctx: RequestContext): Response {
   });
   return noContentResponse(ctx.requestId);
 }
-
-
