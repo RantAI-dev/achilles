@@ -5,7 +5,7 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pdfjsAssetFiles } from './pdfjsAssets';
+import { pdfjsAssetFiles, pdfjsAssets } from './pdfjsAssets';
 
 const pdfjsRoot = fileURLToPath(new URL('../node_modules/pdfjs-dist/', import.meta.url));
 
@@ -43,5 +43,69 @@ describe('pdfjsAssetFiles', () => {
     expect(files.some((file) => file.includes('quickjs'))).toBe(false);
     expect(files.some((file) => file.endsWith('_nowasm_fallback.js'))).toBe(false);
     expect(files.some((file) => file.endsWith('.js'))).toBe(false);
+  });
+});
+
+type Middleware = (
+  req: { url?: string },
+  res: { setHeader: (name: string, value: string) => void; end: (body?: Buffer) => void },
+  next: () => void
+) => void;
+
+function devMiddleware(): Middleware {
+  const configureServer = pdfjsAssets(pdfjsRoot).configureServer as unknown as (
+    server: { middlewares: { use: (fn: Middleware) => void } }
+  ) => void;
+  const holder: { fn: Middleware | null } = { fn: null };
+  configureServer({
+    middlewares: {
+      use: (fn) => {
+        holder.fn = fn;
+      },
+    },
+  });
+  if (holder.fn === null) throw new Error('no middleware registered');
+  return holder.fn;
+}
+
+function fakeRes() {
+  const headers = new Map<string, string>();
+  let body: Buffer | null = null;
+  return {
+    headers,
+    body: () => body,
+    setHeader: (name: string, value: string) => {
+      headers.set(name, value);
+    },
+    end: (chunk?: Buffer) => {
+      body = chunk ?? Buffer.alloc(0);
+    },
+  };
+}
+
+describe('pdfjsAssets dev middleware', () => {
+  it('passes a malformed percent escape to next instead of throwing', () => {
+    const middleware = devMiddleware();
+    const res = fakeRes();
+    let nextCalls = 0;
+    expect(() =>
+      middleware({ url: '/pdfjs/%E0%A4%A' }, res, () => {
+        nextCalls += 1;
+      })
+    ).not.toThrow();
+    expect(nextCalls).toBe(1);
+    expect(res.body()).toBeNull();
+  });
+
+  it('still serves an allowed asset', () => {
+    const middleware = devMiddleware();
+    const res = fakeRes();
+    let nextCalls = 0;
+    middleware({ url: '/pdfjs/wasm/openjpeg.wasm' }, res, () => {
+      nextCalls += 1;
+    });
+    expect(nextCalls).toBe(0);
+    expect(res.headers.get('Content-Type')).toBe('application/wasm');
+    expect(res.body()?.length).toBeGreaterThan(0);
   });
 });

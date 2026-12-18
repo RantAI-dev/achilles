@@ -51,7 +51,12 @@ export function pdfjsAssets(pdfjsRoot: string): Plugin {
         const marker = '/pdfjs/';
         const at = urlPath.indexOf(marker);
         if (at < 0) return next();
-        const rel = decodeURIComponent(urlPath.slice(at + marker.length));
+        let rel: string;
+        try {
+          rel = decodeURIComponent(urlPath.slice(at + marker.length));
+        } catch {
+          return next();
+        }
         if (!allowed.has(rel)) return next();
         const body = fs.readFileSync(path.join(pdfjsRoot, rel));
         res.setHeader('Content-Type', CONTENT_TYPES[path.extname(rel)] ?? 'application/octet-stream');
