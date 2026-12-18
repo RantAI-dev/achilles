@@ -3,6 +3,7 @@ pub mod access;
 pub mod contexts;
 pub mod delivery;
 pub mod receipt;
+pub mod rosters;
 
 pub use achilles_contacts::Caller;
 pub use achilles_core::error::ApiError;
