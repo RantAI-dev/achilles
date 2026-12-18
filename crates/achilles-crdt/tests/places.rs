@@ -320,8 +320,9 @@ fn a_resent_block_at_the_tail_of_a_large_index_resolves() {
 
 #[test]
 fn a_root_name_at_the_cap_shared_by_fifty_thousand_origins_resolves() {
-    // One root name at the 1,024-byte cap, then 49,999 items chained by origin: each
-    // copies the place Arc, never the name.
+    // One root name at the 1,024-byte cap, then 49,999 items chained by origin. Every item
+    // must carry the first item's name Arc, not its own copy of the bytes: a copy per item
+    // is about 50 MB here, and the length alone would not show it.
     let huge = "r".repeat(1_024);
     let mut blocks = Vec::with_capacity(50_000);
     blocks.push(RawBlock::item(BlockSpec::root(
@@ -342,10 +343,24 @@ fn a_root_name_at_the_cap_shared_by_fifty_thousand_origins_resolves() {
     )
     .unwrap();
     assert_eq!(resolution.blocks().len(), 50_000);
-    assert!(matches!(
-        &resolution.blocks()[49_999].exact,
-        ExactPlace::Root { name, key: None } if name.len() == 1_024
-    ));
+    let ExactPlace::Root {
+        name: first,
+        key: None,
+    } = &resolution.blocks()[0].exact
+    else {
+        panic!("the first item sits at the root");
+    };
+    assert_eq!(first.len(), 1_024);
+    for block in resolution.blocks() {
+        for place in [&block.nominal, &block.exact] {
+            match place {
+                NominalPlace::Root { name, key: None } => {
+                    assert!(Arc::ptr_eq(name, first), "a root name was copied per item");
+                }
+                other => panic!("every item sits at the root: {other:?}"),
+            }
+        }
+    }
 }
 
 #[test]
