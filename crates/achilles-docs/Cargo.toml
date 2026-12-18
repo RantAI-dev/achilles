@@ -1,0 +1,45 @@
+[package]
+name = "achilles-docs"
+description = "Docs handler for the document sync socket: the yrs to YNode bridge and the CrdtAssetHandler for Docs assets."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Build counters for the cost tests.
+test-support = ["achilles-doc-codec/test-support"]
+# PostgreSQL acceptance tests (the blob check). scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = []
+
+[dependencies]
+achilles-core.workspace = true
+achilles-crdt.workspace = true
+achilles-doc-codec.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+achilles-doc-codec = { workspace = true, features = ["test-support"] }
+achilles-docs = { path = ".", features = ["test-support"] }
+serde_json.workspace = true
+
+# Renamed from the inferred `acceptance`: scripts/contract.sh selects every package with a pg-tests
+# target by test name, so a plain `acceptance` here would also build the PostgreSQL acceptance
+# targets of achilles-crdt and achilles-workspace.
+[[test]]
+name = "docs_acceptance"
+path = "tests/acceptance.rs"
+
+[[test]]
+name = "blobs_pg"
+path = "tests/blobs_pg.rs"
+required-features = ["pg-tests"]
+
+[lints]
+workspace = true

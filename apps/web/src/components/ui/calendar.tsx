@@ -6,6 +6,7 @@ import {
 } from 'react-day-picker';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { cn } from '../../lib/cn';
+import { toneClass } from '../../lib/calendarTone';
 import { toIsoDate } from '../../lib/schedule';
 import { buttonVariants } from './button';
 import { Tooltip } from './tooltip';
@@ -101,9 +102,7 @@ export function Calendar({
                     'h-1 w-1 rounded-full',
                     onSolid
                       ? 'bg-white'
-                      : holiday.kind === 'public'
-                        ? 'bg-rose-500'
-                        : 'bg-amber-500'
+                      : `bg-[var(--ce-bar)] ${toneClass(holiday.kind === 'public' ? 'red' : 'yellow')}`
                   )}
                 />
               )}

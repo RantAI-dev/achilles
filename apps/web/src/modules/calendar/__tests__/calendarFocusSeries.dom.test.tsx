@@ -5,6 +5,7 @@ import { addDays } from '../../../lib/schedule';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { GRACE, eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 import { envelope, tick } from '../../../auth/__tests__/fakeServer';
+import { pickCalendarView } from './pickCalendarView';
 
 const SYNC = '0193b2c4-0000-7000-8000-0000000000e1';
 const STANDUP = '0193b2c4-0000-7000-8000-0000000000d1';
@@ -354,7 +355,7 @@ describe('calendar focus series resolution', () => {
     // The search's list request is in flight, held by the gate.
     await waitFor(() => expect(listCalls()).toBeGreaterThan(listsBefore));
 
-    await user.click(screen.getByRole('button', { name: 'Month' }));
+    await pickCalendarView(user, 'Month');
     await waitFor(() => expect(useCalendarUiStore.getState().focusEvent).toBeNull(), { timeout: 4000 });
     releaseGate();
     await tick(50);

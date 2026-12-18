@@ -6,6 +6,7 @@ pub mod query;
 pub mod shared_with_me;
 pub mod space;
 pub mod starred;
+pub mod trash;
 
 use crate::WorkspaceService;
 use crate::assets::AssetView;
@@ -24,8 +25,8 @@ pub struct AssetPage {
 }
 
 impl WorkspaceService {
-    /// Lists the caller's assets in one view, trashed assets excluded, keyset paged by
-    /// the query's sort.
+    /// Lists the caller's assets in one view, keyset paged by the query's sort: every
+    /// view but Trash lists only live assets, and Trash lists only trashed ones.
     pub async fn list_assets(
         &self,
         caller: &WorkspaceCaller,
@@ -39,6 +40,7 @@ impl WorkspaceService {
             View::SharedWithMe => shared_with_me::list(&mut tx, &ctx, query, cursor).await?,
             View::Starred => starred::list(&mut tx, &ctx, query, cursor).await?,
             View::Space => space::list(&mut tx, &ctx, query, cursor).await?,
+            View::Trash => trash::list(&mut tx, &ctx, query, cursor).await?,
         };
         tx.commit().await?;
         Ok(page)

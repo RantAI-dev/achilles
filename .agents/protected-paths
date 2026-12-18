@@ -164,12 +164,23 @@
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
 ^crates/achilles-blobs/tests/mime_policy\.rs$
+# W4-3 acceptance tests: the place of every item and the handler contract.
+^crates/achilles-crdt/tests/(handler|places)\.rs$
+
 # W4-2a acceptance tests, written by the lead before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/acceptance/
+
+# W4-3 room acceptance tests: what a live document room must do.
+^crates/achilles-collab/tests/
 
 # W4-3a acceptance tests, written before the build.
 ^crates/achilles-crdt/tests/acceptance/
 ^crates/achilles-crdt/tests/policy\.rs$
+
+# W4-3 acceptance tests: what a document update may hold.
+^crates/achilles-crdt/tests/wire\.rs$
+^crates/achilles-crdt/tests/support/encoder\.rs$
+^crates/achilles-crdt/tests/fixtures/(skip_gen\.ts|skip-[^/]*\.bin)$
 
 # W4-24 acceptance tests and fixtures, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-blobs/tests/(voice_sniff\.rs|fixtures/voice/)
@@ -183,8 +194,20 @@
 ^scripts/ci-verdict\.sh$
 # The tests of that verdict: a loosened case lets a loosened verdict through.
 ^tests/scripts/ci_verdict_test\.sh$
+# The description-edit reuse verdict and its tests: a loosened reuse turns a red gate green on an edit.
+^scripts/ci-reuse-verdict\.sh$
+^tests/scripts/ci_reuse_verdict_test\.sh$
+# The shared PR body guard and its tests: a loosened regex lets an attribution line through on any run.
+^scripts/pr-body-guard\.sh$
+^tests/scripts/pr_body_guard_test\.sh$
+# The ci-required wiring test: a dropped or flipped step there silently disables a verdict above.
+^tests/scripts/ci_wiring_test\.sh$
 # scripts/check.sh sources it, so a change here changes what the gate counts as a target directory.
 ^scripts/lib/target-dir\.sh$
 # The merge lane's cases: a loosened case lets a loosened lane through. The lane's own scripts are
 # in the scripts row above, and the lane workflow is under .github/.
 ^tests/scripts/merge_lane_test\.sh$
+
+# W4-3 Docs acceptance tests: what a Docs document may hold.
+^crates/achilles-docs/tests/(acceptance|blobs_pg|honest|hostile)\.rs$
+^crates/achilles-docs/tests/fixtures/

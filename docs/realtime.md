@@ -63,3 +63,65 @@ does not flicker.
 | 1001 | none | The server is shutting down. Reconnect later. |
 
 Reconnect with backoff after any close, and send `presence.watch` again once `ready` arrives.
+
+## Document socket
+
+Each collaborative document has its own socket at `/v1/crdt/{assetId}/ws`, alongside the gateway
+socket above. It speaks binary frames: `[u8 tag][payload]`, every integer a Yjs varuint. Text is
+only the auth frame. The largest frame is `ACHILLES_CRDT_MAX_FRAME_BYTES` (default 1048576, range
+65536 to 16777216); a longer message closes the socket with `1009`.
+
+Opening one:
+
+1. `POST /v1/crdt/{assetId}/ws-ticket` with the session cookie and the app's `Origin`, like
+   `POST /v1/ws-ticket`. The answer is `201` with `{"ticket": "...", "expiresAt": "..."}`. The
+   ticket is single-use, lives 30 seconds, and is scoped to this one asset: it opens no other
+   socket, and a gateway ticket opens no document socket. A caller with no view access, a missing
+   or foreign asset, a trashed asset, or an asset of a kind with no handler all answer the same
+   `404 not_found`.
+2. Read the state with `GET /v1/crdt/{assetId}/state` (the same `404` rule). It answers `200` with
+   `Cache-Control: no-store`, content type `application/octet-stream`, and one Yjs v1 update of
+   the whole document. The `Achilles-Crdt-Generation` header carries the generation that update
+   was read at; a CORS client reads it because the server exposes that header. Keep the generation
+   with the update: the socket's HELLO and UPDATE frames name it.
+3. Open `GET /v1/crdt/{assetId}/ws` from an origin in `ACHILLES_WS_ALLOWED_ORIGINS`. The upgrade
+   checks are the gateway socket's, in the same order: a `ticket` or `token` query parameter is
+   `400`, a disallowed `Origin` is `403`, a non-upgrade request is `400`, and admission refusals
+   are `429` or `503` with `Retry-After`. No ticket or asset check runs before the upgrade.
+4. Send `{"type": "auth", "ticket": "..."}` as the first frame, within 10 seconds, then a HELLO
+   frame within 10 more seconds.
+
+Frames, client to server: `0x01` HELLO `[generation][state vector v1]`; `0x03` UPDATE
+`[generation][update v1]`; `0x05` AWARENESS `[JSON object]` (an empty payload clears your state).
+
+Frames, server to client: `0x02` SYNC `[generation][role byte][varuint length][server state
+vector][diff]`, where the role byte is `0` viewer, `1` commenter or `2` editor; `0x03` UPDATE
+`[generation][update v1]` for another member's committed edit; `0x04` ACK `[generation][seq]`
+for your own, after the commit; `0x05` AWARENESS `[JSON]` with the sender's `connId`, `userId`,
+`displayName` and `role` from its session (never from its payload) and its `state`, which is
+`null` when it leaves or clears; `0x06` ERROR `[JSON {"code"}]`, sent just before every `44xx`
+close.
+
+After SYNC, send your own missing diff first — the update from the server's state vector to
+yours — and only then apply the server's diff and go live. Applying the server's diff first lets
+Yjs's format clean-up emit a delete for offline clocks the server does not have, which the server
+refuses with `4400`.
+
+Close codes:
+
+| Code | Why | Client rule |
+|---|---|---|
+| 4400 | A malformed or out-of-order frame, or an update the document rules refuse. | Discard the local document and reload it from `GET .../state`. |
+| 4401 | A missing or malformed auth frame; a missing, expired, used, or wrongly scoped ticket; or a revoked session. | Get a new ticket and reconnect. |
+| 4403 | You lost view access, you may not write (a viewer's or commenter's UPDATE), or the asset has no handler. | Reconnect read-only if you can still view it, or stop. |
+| 4408 | Auth or HELLO did not arrive in time, or the socket went idle. | Reconnect. |
+| 4409 | The generation is not the document's, or the SYNC did not fit. `ERROR` says `conflict`, or `state_refetch` when the SYNC itself did not fit. | Fetch the state again. If its generation is the one you sent, merge it into your document, rejoin, and send your missing diff first after SYNC. If it is another generation, discard your local document, reload from the fetched state, and rejoin with the new generation. |
+| 4429 | Too many sockets or frames, or too many refused frames on this asset. | Back off, then reconnect. |
+| 1009 | A message longer than `ACHILLES_CRDT_MAX_FRAME_BYTES`. | Send smaller updates. |
+| 1013 | A dependency is down, or the room did not open. | Reconnect later. |
+| 1001 | The server is shutting down. | Reconnect later. |
+
+Viewers and commenters join and sync but their UPDATEs close with `4403`; nobody receives an
+uncommitted update. Presence is per document socket: awareness you send reaches the other
+members under your session's identity, and a member who leaves (or clears with an empty payload)
+reaches you with `state: null`.

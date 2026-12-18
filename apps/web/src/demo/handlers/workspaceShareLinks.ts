@@ -68,7 +68,7 @@ function expiryError(): FieldError {
 }
 
 /** The shape errors of a body field that must be a string when present and not null. */
-function stringTypeErrors(obj: Record<string, unknown>, fields: string[]): FieldError[] {
+export function stringTypeErrors(obj: Record<string, unknown>, fields: string[]): FieldError[] {
   const errors: FieldError[] = [];
   for (const field of fields) {
     if (field in obj && obj[field] !== null && obj[field] !== undefined && typeof obj[field] !== 'string') {
@@ -78,7 +78,7 @@ function stringTypeErrors(obj: Record<string, unknown>, fields: string[]): Field
   return errors;
 }
 
-function stringField(obj: Record<string, unknown>, field: string): string | undefined {
+export function stringField(obj: Record<string, unknown>, field: string): string | undefined {
   const value = obj[field];
   return typeof value === 'string' ? value : undefined;
 }
@@ -375,8 +375,9 @@ export async function handleOpenShareLink(ctx: RequestContext): Promise<Response
 
   recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
   // The link raises only the role; every can* flag stays the caller's own, and nothing beyond
-  // this answer changes: an open gives no lasting access.
-  const view = toAssetResponse(ctx.store, asset, caller);
+  // this answer changes: an open gives no lasting access. A single-file answer carries the
+  // current version, as the server's load_view does for a file kind.
+  const view = toAssetResponse(ctx.store, asset, caller, { detail: true });
   const opened: OpenedShareLinkResponse = {
     asset: { ...view, access: { ...view.access, role: raisedRole(view.access.role, link.role) } },
     link: { id: link.id, role: link.role, expiresAt: link.expiresAt },

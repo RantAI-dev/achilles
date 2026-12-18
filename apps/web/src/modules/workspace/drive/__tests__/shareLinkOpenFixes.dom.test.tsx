@@ -75,7 +75,7 @@ describe('opening a share link: the review fixes', () => {
     expect(screen.queryAllByText(/Link space/)).toHaveLength(0);
   });
 
-  it('2: a trashed file takes nothing from the link, and Share and Move stay the normal read’s', async () => {
+  it('2: a trashed file opened through a link shows its trashed state, taking nothing from the link', async () => {
     const { assetId, token } = await createLinkedDoc('editor');
     await grantJordan(assetId, 'viewer');
     const rewrite: DemoRewrite = (req, body) => {
@@ -88,10 +88,12 @@ describe('opening a share link: the review fixes', () => {
       };
     };
     mountShareLink(JORDAN_ID, token, [], rewrite);
-    expect((await findDocHeadings()).length).toBeGreaterThan(0);
-    await findDisabledEditor();
+    // A trashed file never opens its editor; the rights rule itself is pinned in editorAsset.test.ts.
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.getByText('Only the owner or a Space manager can restore this file.')).toBeTruthy();
+    expect(document.querySelectorAll('textarea')).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
     expect(screen.queryAllByRole('button', { name: 'Share' })).toHaveLength(0);
-    expect(screen.getByRole('button', { name: 'Move to Space' })).toBeTruthy();
   });
 
   it('3: an open answering after a persona switch does nothing for the next person', async () => {
@@ -353,7 +355,7 @@ describe('opening a share link: the review fixes', () => {
     mountShareLink(JORDAN_ID, 'no-such-link', [], rewrite, { client });
     await screen.findByText(UNKNOWN_LINK);
     act(() => navigateToEntity!('workspace', assetId));
-    expect(await screen.findByText('This type of file cannot be opened here yet.')).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: LINK_DOC })).toBeTruthy();
     refuse = true;
     await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
@@ -369,7 +371,7 @@ describe('opening a share link: the review fixes', () => {
     expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
   });
 
-  it('9: a file kind opened by a link cannot be opened here yet', async () => {
+  it('9: a file kind opened by a link shows the file view with its name', async () => {
     const { token } = await createLinkedDoc('viewer');
     const rewrite: DemoRewrite = (req, body) => {
       if (req.method !== 'POST' || !req.path.endsWith('/share-links/open')) return body;
@@ -377,9 +379,9 @@ describe('opening a share link: the review fixes', () => {
       return { ...opened, asset: { ...opened.asset, kind: 'file' } };
     };
     mountShareLink(JORDAN_ID, token, [], rewrite);
-    const message = await screen.findByText('This type of file cannot be opened here yet.');
-    expect(message.className).toContain('max-w-md');
+    expect(await screen.findByRole('heading', { level: 1, name: LINK_DOC })).toBeTruthy();
     expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
+    expect(screen.queryAllByText('This type of file cannot be opened here yet.')).toHaveLength(0);
   });
 
   it('10: unstarring a link-only file removes the star at once, in the header', async () => {

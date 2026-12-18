@@ -170,6 +170,8 @@ set the password. Never run `seed-dev` on staging. The stack sets `ACHILLES_ENV=
 
 The WebSocket at `/v1/ws` goes through the same Caddy route as the rest of `/v1`. With
 `ACHILLES_WS_ALLOWED_ORIGINS` unset, the server allows the web origin, which is the staging origin.
+The document socket at `/v1/crdt/{assetId}/ws` shares that origin list; its frame cap is
+`ACHILLES_CRDT_MAX_FRAME_BYTES` (default 1048576, range 65536 to 16777216).
 
 ## Invite links
 

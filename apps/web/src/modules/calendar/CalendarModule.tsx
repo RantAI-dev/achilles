@@ -21,9 +21,7 @@ import {
   addDays,
   addMonths,
   formatHour,
-  formatMonthYear,
   formatShortDate,
-  formatWeekRange,
   getHoursRange,
   getMonthGridDates,
   getTimezoneIana,
@@ -37,6 +35,7 @@ import type { CalendarViewMode, CompanyHoliday } from '../../types/achilles';
 import { CalendarDayView } from './CalendarDayView';
 import { CalendarHeader } from './CalendarHeader';
 import { CalendarWorkLayer } from './CalendarWorkLayer';
+import { calendarTitle, shownWeekNumber } from './calendarTitle';
 import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
@@ -267,12 +266,10 @@ export const CalendarModule: React.FC = () => {
     else setSelectedDate(addDays(selectedDate, 1));
   };
 
-  const headerTitle = useMemo(() => {
-    if (effectiveViewMode === 'month') return formatMonthYear(selectedDate);
-    if (effectiveViewMode === 'week') return formatWeekRange(visibleWeekDates);
-    if (effectiveViewMode === 'rooms') return `Meeting Rooms · ${formatShortDate(selectedDate)}`;
-    return formatShortDate(selectedDate);
-  }, [effectiveViewMode, selectedDate, visibleWeekDates]);
+  const headerTitle = useMemo(
+    () => calendarTitle(effectiveViewMode, selectedDate, visibleWeekDates),
+    [effectiveViewMode, selectedDate, visibleWeekDates]
+  );
 
   const activeSecondaryTz =
     secondaryTimezone !== 'none' && secondaryTimezone !== primaryTimezone
@@ -441,6 +438,7 @@ export const CalendarModule: React.FC = () => {
     <div className="h-full flex flex-col bg-background">
       <CalendarHeader
         headerTitle={headerTitle}
+        weekNumber={effectiveViewMode === 'week' ? shownWeekNumber(fullWeekDates, selectedDate) : undefined}
         todayIso={todayIso}
         effectiveViewMode={effectiveViewMode}
         viewModeOptions={viewModeOptions}

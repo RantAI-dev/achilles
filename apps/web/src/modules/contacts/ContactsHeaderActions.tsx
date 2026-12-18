@@ -79,21 +79,13 @@ export const ContactsHeaderActions: React.FC<ContactsHeaderActionsProps> = ({
         </Button>
       )
     )}
-    {peopleTab && !isGuest && canChat && (
-      isPhone ? (
-        <Tooltip content="New group chat" side="bottom">
-          <Button variant="default" size="icon" aria-label="New group chat" onClick={startGroupChat}>
-            <MessageSquarePlus className="h-4 w-4" />
-          </Button>
-        </Tooltip>
-      ) : (
-        <Button variant="default" size="md" onClick={startGroupChat}>
-          <MessageSquarePlus className="h-4 w-4" />
-          New group chat
-        </Button>
-      )
+    {!isPhone && peopleTab && !isGuest && canChat && (
+      <Button variant="default" size="md" onClick={startGroupChat}>
+        <MessageSquarePlus className="h-4 w-4" />
+        New group chat
+      </Button>
     )}
-    {tab === 'external' && <AddExternalContact />}
+    {!isPhone && tab === 'external' && <AddExternalContact />}
   </>
 );
 

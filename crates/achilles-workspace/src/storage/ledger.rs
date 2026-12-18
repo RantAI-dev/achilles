@@ -238,6 +238,34 @@ pub async fn apply_ref_delta(
     Ok((new_active - old_active).max(0))
 }
 
+/// Moves `count` references of one blob from live to trashed: the Trash half of the strict
+/// live-wins partition, so the blob's bytes leave `active_blob_bytes` only when its last live
+/// reference moves. The caller holds the org row `FOR UPDATE`.
+pub async fn shift_blob_to_trashed(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+    size_bytes: i64,
+    count: i32,
+) -> Result<(), WorkspaceError> {
+    apply_ref_delta(conn, org_id, blob_id, size_bytes, -count, count).await?;
+    Ok(())
+}
+
+/// Moves `count` references of one blob from trashed back to live: the Restore half of the
+/// strict live-wins partition, so the blob's bytes return to `active_blob_bytes` when its
+/// first live reference returns. The caller holds the org row `FOR UPDATE`.
+pub async fn shift_blob_to_live(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+    size_bytes: i64,
+    count: i32,
+) -> Result<(), WorkspaceError> {
+    apply_ref_delta(conn, org_id, blob_id, size_bytes, count, -count).await?;
+    Ok(())
+}
+
 /// Adds the given deltas to the org's byte counters. The caller holds the row, so it exists.
 async fn adjust_ledger(
     conn: &mut PgConnection,

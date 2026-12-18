@@ -112,7 +112,7 @@ export interface ExternalContact {
 
 export type WorkspaceAssetType = 'doc' | 'sheet' | 'slide' | 'form' | 'base';
 
-export type DriveSection = 'all' | 'starred' | 'my-drive' | 'shared-with-me' | 'shared-drives' | 'wiki';
+export type DriveSection = 'all' | 'starred' | 'my-drive' | 'shared-with-me' | 'shared-drives' | 'wiki' | 'trash';
 
 export interface SharedGuest {
   email: string;

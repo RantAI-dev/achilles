@@ -384,7 +384,7 @@ export function initPlainBlob(target: ContractTarget, caller: Person, opts: NewU
 }
 
 /** Asserts the 201 answer of an upload-init: the same shape as POST /v1/blobs (plan item 15). */
-export async function expectCreatedUpload(res: Response, orgId: string): Promise<CreatedUpload> {
+export async function expectCreatedUpload(target: ContractTarget, res: Response, orgId: string): Promise<CreatedUpload> {
   const body = await json<CreatedUpload>(res, 201);
   expect(Object.keys(body).sort()).toEqual(["blob", "upload"]);
   expect(Object.keys(body.blob).sort()).toEqual(
@@ -393,15 +393,26 @@ export async function expectCreatedUpload(res: Response, orgId: string): Promise
   expect(body.blob.status).toBe("pending");
   expect(body.blob.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   expect(body.upload.method).toBe("PUT");
-  expect(body.upload.url).toContain(`/uploads/${orgId}/${body.blob.id}?`);
+  // The server presigns `/uploads/<orgId>/<blobId>?`; the demo door mints its token URL on its own
+  // host, so a both-doors suite (workspace-storage) branches on the target the harness names.
+  if (target.name === "demo") {
+    expect(body.upload.url).toContain(`/demo-uploads/${body.blob.id}?`);
+  } else {
+    expect(body.upload.url).toContain(`/uploads/${orgId}/${body.blob.id}?`);
+  }
   return body;
 }
 
-/** PUTs the bytes to the presigned staging URL with exactly the headers the server returned. */
-export async function putBytes(created: CreatedUpload, bytes: Uint8Array): Promise<void> {
+/**
+ * PUTs the bytes to the presigned staging URL with exactly the headers the server returned.
+ * With a target, the PUT goes through its external fetch (the demo transport on the demo door,
+ * whose upload URL no real socket can open); without one, plain fetch, as the server suites ran.
+ */
+export async function putBytes(created: CreatedUpload, bytes: Uint8Array, target?: ContractTarget): Promise<void> {
   const headers: Record<string, string> = {};
   for (const header of created.upload.headers) headers[header.name] = header.value;
-  const res = await fetch(created.upload.url, { method: "PUT", headers, body: bytes });
+  const init: RequestInit = { method: "PUT", headers, body: bytes };
+  const res = target === undefined ? await fetch(created.upload.url, init) : await target.external(created.upload.url, init);
   expect(res.status).toBe(200);
 }
 
@@ -417,16 +428,16 @@ export interface ReadyBlob {
 
 /** A ready blob reserved through the workspace upload-init route. */
 export async function readyWorkspaceBlob(target: ContractTarget, caller: Person, opts: NewUpload): Promise<ReadyBlob> {
-  const created = await expectCreatedUpload(await initUpload(target, caller, opts), caller.orgId);
-  await putBytes(created, opts.bytes);
+  const created = await expectCreatedUpload(target, await initUpload(target, caller, opts), caller.orgId);
+  await putBytes(created, opts.bytes, target);
   await completeBlob(target, caller, created.blob.id);
   return { blobId: created.blob.id, bytes: opts.bytes };
 }
 
 /** A ready blob from the plain POST /v1/blobs path (no reservation). */
 export async function readyPlainBlob(target: ContractTarget, caller: Person, opts: NewUpload): Promise<ReadyBlob> {
-  const created = await expectCreatedUpload(await initPlainBlob(target, caller, opts), caller.orgId);
-  await putBytes(created, opts.bytes);
+  const created = await expectCreatedUpload(target, await initPlainBlob(target, caller, opts), caller.orgId);
+  await putBytes(created, opts.bytes, target);
   await completeBlob(target, caller, created.blob.id);
   return { blobId: created.blob.id, bytes: opts.bytes };
 }

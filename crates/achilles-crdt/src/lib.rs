@@ -9,8 +9,10 @@ mod config;
 mod duplicate;
 mod error;
 mod extract;
+mod handler;
 mod hooks;
 mod lock_order;
+mod places;
 mod policy;
 mod read;
 mod snapshot;
@@ -18,6 +20,7 @@ mod state;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod wire;
 mod worker;
 
 pub use compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan, RepinPlan};
@@ -25,12 +28,34 @@ pub use config::{CompactionPolicy, CrdtConfig};
 pub use duplicate::CrdtDuplicateHook;
 pub use error::CrdtError;
 pub use extract::{CompactionExtractor, ExtractError, ExtractedContent};
+pub use handler::{
+    ApplyError, BlobCheckError, BoxFuture, ChangeRecorder, Changes, CrdtAssetHandler,
+    HandlerLimits, HandlerViolation, RootKind,
+};
 pub use hooks::{CrdtPurgeHook, CrdtQuotaContributor};
+pub use places::{
+    ExactPlace, LivenessCache, NominalPlace, PlaceIndex, Resolution, ResolvedBlock, StagedPlaces,
+    StagedRange, resolve_build, resolve_update,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use places::{intern_comparisons, reset_intern_comparisons};
 pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::CrdtStore;
+pub use wire::{
+    AnyValues, Wid, WireBlock, WireBlockKind, WireClient, WireContent, WireDeleteClient, WireError,
+    WireItem, WireParent, WireTypeRef, WireUpdate,
+};
 pub use worker::run_compaction_worker;
 
 /// The generation of a new head. Only a restore (W4-3b) bumps it.
 pub const INITIAL_GENERATION: i64 = 1;
+
+/// A document counting offsets in UTF-16 units like Yjs; yrs' byte counting splits surrogate pairs on delete and panics at the next encode.
+pub fn new_document() -> yrs::Doc {
+    yrs::Doc::with_options(yrs::Options {
+        offset_kind: yrs::OffsetKind::Utf16,
+        ..Default::default()
+    })
+}

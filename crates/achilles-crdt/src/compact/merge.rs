@@ -11,7 +11,7 @@ use crate::error::CrdtError;
 /// fresh document. A merged document that still waits for a missing predecessor is
 /// `PendingStructs`: such a document is never stored (plan item 14).
 pub(crate) fn replay(base: Option<&[u8]>, updates: &[&[u8]]) -> Result<Doc, CrdtError> {
-    let doc = Doc::new();
+    let doc = crate::new_document();
     {
         let mut txn = doc.transact_mut();
         if let Some(bytes) = base {
@@ -78,7 +78,7 @@ mod tests {
 
     #[test]
     fn updates_apply_in_order_and_the_base_is_applied_first() {
-        let writer = Doc::new();
+        let writer = crate::new_document();
         let first = text_update(&writer, "hello ");
         let second = text_update(&writer, "world");
         let merged = replay(None, &[first.as_slice(), second.as_slice()]).expect("in order");
@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn an_update_with_a_missing_predecessor_is_pending_structs() {
-        let writer = Doc::new();
+        let writer = crate::new_document();
         let _predecessor = text_update(&writer, "a");
         let successor = text_update(&writer, "b");
         let err = replay(None, &[successor.as_slice()]).expect_err("the predecessor is missing");
@@ -110,7 +110,7 @@ mod tests {
 
     #[test]
     fn a_state_over_the_limit_is_too_large_and_one_at_the_limit_passes() {
-        let writer = Doc::new();
+        let writer = crate::new_document();
         let update = text_update(&writer, "a body that is longer than sixteen bytes");
         let doc = replay(None, &[update.as_slice()]).expect("valid");
         let size = encode(&doc, usize::MAX).expect("fits").len();

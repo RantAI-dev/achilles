@@ -191,7 +191,7 @@ export async function demoDesk(): Promise<Desk> {
           </SessionGate>
         </QueryClientProvider>
       );
-      await screen.findByText('New Event');
+      await screen.findByText(/^New event$/i);
       act(() => useCalendarUiStore.setState({ primaryTimezone: zone, selectedDate: date }));
     },
     starts: async () => {

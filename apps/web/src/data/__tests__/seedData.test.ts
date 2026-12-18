@@ -6,6 +6,7 @@ import orgFixture from '../../demo/fixtures/org.json';
 import teamsFixture from '../../demo/fixtures/teams.json';
 import userGroupsFixture from '../../demo/fixtures/user-groups.json';
 import usersFixture from '../../demo/fixtures/users.json';
+import workspaceFixture from '../../demo/fixtures/workspace.json';
 import type { ModuleId } from '../../types/achilles';
 import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
 import type { WorkspaceSnapshot } from '../dataSource';
@@ -32,9 +33,12 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
   const userIds = new Set(snap.users.map((u) => u.id));
   const deptIds = new Set(departmentsFixture.map((d) => d.id));
   const teamIds = new Set(snap.teams.map((t) => t.id));
-  const spaceIds = new Set(snap.spaces.map((s) => s.id));
-  const assetIds = new Set(snap.assets.map((a) => a.id));
-  const baseAssetIds = new Set(snap.assets.filter((a) => a.type === 'base').map((a) => a.id));
+  // Spaces and files live on the server now; seed references resolve against its fixtures.
+  const spaceIds = new Set(workspaceFixture.spaces.map((s) => s.id));
+  const assetIds = new Set(workspaceFixture.assets.map((a) => a.id));
+  const baseAssetIds = new Set(
+    workspaceFixture.assets.filter((a) => a.kind === 'base').map((a) => a.id)
+  );
   const channelIds = new Set(chatFixture.conversations.map((c) => c.id));
   const approvalIds = new Set(snap.approvals.map((a) => a.id));
   const meetingIds = new Set(snap.meetings.map((m) => m.id));
@@ -84,20 +88,6 @@ function assertSnapshotReferentialIntegrity(snap: WorkspaceSnapshot) {
     assertRef(t.leadId, userIds, `team(${t.name}).leadId`);
     for (const m of t.memberIds) assertRef(m, userIds, `team(${t.name}).memberIds`);
     assertRef(t.defaultSpaceId, spaceIds, `team(${t.name}).defaultSpaceId`);
-  }
-
-  for (const s of snap.spaces) {
-    assertRef(s.teamId, teamIds, `space(${s.name}).teamId`);
-    for (const m of s.managerIds) assertRef(m, userIds, `space(${s.name}).managerIds`);
-    for (const m of s.memberIds ?? []) assertRef(m, userIds, `space(${s.name}).memberIds`);
-  }
-
-  for (const a of snap.assets) {
-    assertRef(a.ownerId, userIds, `asset(${a.title}).ownerId`);
-    assertRef(a.spaceId, spaceIds, `asset(${a.title}).spaceId`);
-    assertRef(a.backingBaseId, baseAssetIds, `asset(${a.title}).backingBaseId`);
-    assertRef(a.embeddedBaseId, baseAssetIds, `asset(${a.title}).embeddedBaseId`);
-    for (const p of a.projectIds ?? []) assertRef(p, projectIds, `asset(${a.title}).projectIds`);
   }
 
   for (const apr of snap.approvals) {
@@ -267,20 +257,14 @@ describe('seedData UUIDs and fixtures', () => {
       if (t.defaultSpaceId) assertUuid(t.defaultSpaceId, `team ${t.name} defaultSpaceId`);
     }
 
-    for (const s of snap.spaces) {
+    for (const s of workspaceFixture.spaces) {
       assertUuid(s.id, `space ${s.name}`);
-      if (s.teamId) assertUuid(s.teamId, `space ${s.name} teamId`);
-      for (const m of s.managerIds) assertUuid(m, `space ${s.name} managerId`);
-      for (const m of s.memberIds ?? []) assertUuid(m, `space ${s.name} memberId`);
     }
 
-    for (const a of snap.assets) {
+    for (const a of workspaceFixture.assets) {
       assertUuid(a.id, `asset ${a.title}`);
       assertUuid(a.ownerId, `asset ${a.title} ownerId`);
       if (a.spaceId) assertUuid(a.spaceId, `asset ${a.title} spaceId`);
-      if (a.embeddedBaseId) assertUuid(a.embeddedBaseId, `asset ${a.title} embeddedBaseId`);
-      if (a.backingBaseId) assertUuid(a.backingBaseId, `asset ${a.title} backingBaseId`);
-      for (const p of a.projectIds ?? []) assertUuid(p, `asset ${a.title} projectId`);
     }
 
     for (const apr of snap.approvals) {

@@ -207,12 +207,12 @@ async fn ensure_head(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
-    use yrs::{Doc, Map, Transact};
+    use yrs::{Map, Transact};
 
     use super::*;
 
     fn valid_update() -> Vec<u8> {
-        let doc = Doc::new();
+        let doc = crate::new_document();
         let map = doc.get_or_insert_map("body");
         let mut txn = doc.transact_mut();
         map.insert(&mut txn, "key", "value");

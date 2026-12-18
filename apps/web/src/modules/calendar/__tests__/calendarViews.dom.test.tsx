@@ -8,6 +8,7 @@ import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { CalendarModule } from '../CalendarModule';
+import { pickCalendarView } from './pickCalendarView';
 
 const AT = '2026-12-01T00:00:00.000Z';
 const GRACE_ID = '0193b2c4-0000-7000-8000-0000000000a1';
@@ -194,10 +195,10 @@ describe('CalendarModule views and transport wiring', () => {
     expect(await screen.findByText('Sprint Planning')).toBeTruthy();
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Day' }));
+    await pickCalendarView(user, 'Day');
     expect(await screen.findByText('Sprint Planning')).toBeTruthy();
 
-    await user.click(screen.getByRole('button', { name: 'Month' }));
+    await pickCalendarView(user, 'Month');
     expect(await screen.findByText('Sprint Planning')).toBeTruthy();
   });
 
@@ -657,7 +658,10 @@ describe('CalendarModule views and transport wiring', () => {
     });
 
     expect(await screen.findByText('Company Day')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Rooms' })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^View:/ }));
+    expect(await screen.findByRole('menuitemradio', { name: /^Month/ })).toBeTruthy();
+    expect(screen.queryByRole('menuitemradio', { name: /^Rooms/ }) === null).toBe(true);
     expect(calls.some((c) => c.path.includes('free-busy') || c.path.includes('rooms'))).toBe(false);
   });
 });

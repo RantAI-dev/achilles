@@ -51,4 +51,7 @@ export const MIGRATED_MODULES: readonly string[] = [
   'workspace-sharing',
   // W4-2w: share links on the demo transport; the Share dialog and /share/{token} page come later.
   'workspace-share-links',
+  // W4-2w: Trash and the org storage read on both doors.
+  'workspace-trash',
+  'workspace-storage',
 ];

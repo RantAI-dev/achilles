@@ -23,6 +23,20 @@ import {
   handleSetSpaceMember,
 } from './workspaceSpaceMembers';
 import { handleCreateSpace, handleGetSpace, handleListSpaces, handleUpdateSpace } from './workspaceSpaces';
+import {
+  handleAttachWorkspaceFile,
+  handleCreateWorkspaceUpload,
+  handleDownloadAssetFile,
+  handleDownloadShareLinkFile,
+  handleSetAssetThumbnail,
+} from './workspaceFiles';
+import {
+  handleEmptyTrash,
+  handleGetWorkspaceStorage,
+  handlePurgeAsset,
+  handleRestoreAsset,
+  handleTrashAsset,
+} from './workspaceTrash';
 
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 
@@ -38,7 +52,11 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ],
   ['/v1/workspace/settings', true, { GET: handleGetWorkspaceSettings, PATCH: handlePatchWorkspaceSettings }],
   ['/v1/workspace/assets', true, { GET: handleListAssets, POST: handleCreateAsset }],
-  ['/v1/workspace/assets/:assetId', true, { GET: handleGetAsset, PATCH: handleRenameAsset }],
+  ['/v1/workspace/assets/:assetId', true, { GET: handleGetAsset, PATCH: handleRenameAsset, DELETE: handlePurgeAsset }],
+  ['/v1/workspace/assets/:assetId/trash', true, { POST: handleTrashAsset }],
+  ['/v1/workspace/assets/:assetId/restore', true, { POST: handleRestoreAsset }],
+  ['/v1/workspace/trash/empty', true, { POST: handleEmptyTrash }],
+  ['/v1/workspace/storage', true, { GET: handleGetWorkspaceStorage }],
   ['/v1/workspace/assets/:assetId/duplicate', true, { POST: handleDuplicateAsset }],
   ['/v1/workspace/assets/:assetId/move', true, { POST: handleMoveAsset }],
   ['/v1/workspace/assets/:assetId/star', true, { PUT: handleStarAsset, DELETE: handleUnstarAsset }],
@@ -55,4 +73,9 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
     { PATCH: handleUpdateShareLink, DELETE: handleRevokeShareLink },
   ],
   ['/v1/workspace/share-links/open', true, { POST: handleOpenShareLink }],
+  ['/v1/workspace/share-links/download', true, { POST: handleDownloadShareLinkFile }],
+  ['/v1/workspace/uploads', true, { POST: handleCreateWorkspaceUpload }],
+  ['/v1/workspace/files', true, { POST: handleAttachWorkspaceFile }],
+  ['/v1/workspace/assets/:assetId/thumbnail', true, { PUT: handleSetAssetThumbnail }],
+  ['/v1/workspace/assets/:assetId/download', true, { GET: handleDownloadAssetFile }],
 ];

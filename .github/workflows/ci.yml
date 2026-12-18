@@ -1,9 +1,26 @@
 name: ci
+# Description edits get a fixed title; full pull_request runs get a workflow-set "ci: <PR title>", so
+# a PR title can never equal the edit title and forge an edit run; every other run keeps the default
+# (a whitespace run-name). The reuse verdict excludes only the exact edit title.
+run-name: "${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && 'ci (description edit)' || github.event_name == 'pull_request' && format('ci: {0}', github.event.pull_request.title) || ' ' }}"
 
 # The one required gate check, ci-required, is the last job: it passes only when the plan succeeded
 # and every job the plan selected succeeded (scripts/ci-verdict.sh). Each part of scripts/check.sh runs
 # in its own job, so the parts run side by side. The lane (who must approve) is its own workflow,
 # lane.yml, so adding or removing a label never restarts this one.
+#
+# A description edit (a pull_request edited event with no changes.base: the title or body changed,
+# the head did not) still runs the plan guards, so a body with an attribution line fails. It must not
+# re-run every part or cancel the full run in progress, so it gets its own concurrency group and
+# run-name (above), the part jobs are skipped, and ci-required reuses the newest full run's verdict
+# on the same head (scripts/ci-reuse-verdict.sh). The reuse is what makes skipping safe: ci-required
+# is a required check, a skipped required check counts as passed, and branch protection decides a
+# required check from the latest check suite for this workflow on the head, so the edit run's suite is
+# the one evaluated and skipping alone would let an edit after a red run turn it green. ci-required
+# also re-checks the live PR body on every pull_request run, so an edit made while a full run is in
+# flight fails there even if that full run ends green. A red edit run stays red until its own
+# ci-required job is re-run (or a push); whether a later re-run of the full run changes the gate is
+# not relied on. A base change is also an edited event, and it keeps the full run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
@@ -18,7 +35,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Description edits use their own group, so they never cancel a full run in progress; a newer
+  # description edit still cancels an older one. Full runs keep ci-<ref> as before.
+  group: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && format('ci-edit-{0}', github.ref) || format('ci-{0}', github.event_name == 'pull_request' && github.ref || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -34,6 +53,7 @@ jobs:
       rust: ${{ steps.plan.outputs.rust }}
       contract: ${{ steps.plan.outputs.contract }}
       wasm: ${{ steps.plan.outputs.wasm }}
+      reuse: ${{ steps.plan.outputs.reuse }}
     steps:
       # A manual run on another branch would turn this check green on that branch's head without the
       # pull request guards below or the lane.
@@ -72,10 +92,9 @@ jobs:
               fail=1
             fi
           done <<<"$commits"
-          # A here-string, not a pipe: grep -q stops reading at the first match, and under pipefail
-          # the writer's SIGPIPE would turn that match into a pass.
-          if grep -Eiq '^([[:space:]]*(co-authored-by:|generated with[[:space:]])|.*🤖)' <<<"$PR_BODY"; then
-            echo "pr-body: pull request body contains a disallowed attribution line or robot emoji; remove it from the pull request description."
+          # The shared guard holds the regex once; ci-required re-runs it on the live body, so an
+          # edit made while a full run is in flight still fails there (see scripts/pr-body-guard.sh).
+          if ! bash scripts/pr-body-guard.sh <<<"$PR_BODY"; then
             fail=1
           fi
           exit "$fail"
@@ -87,11 +106,14 @@ jobs:
       # A pull request runs the parts its files can affect; a shared or unknown file runs all of them
       # (scripts/check.sh fails closed). main, the nightly run, a manual run and the label
       # ci:all-parts run everything. The label is read from the event, so adding it takes effect on
-      # the next push.
+      # the next push. A description edit (edited, no base change) also sets reuse: the guards above
+      # still ran on this run, and the part jobs below are then skipped in favour of the reuse
+      # verdict in ci-required.
       - name: Plan
         id: plan
         env:
           SCOPED: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'ci:all-parts') }}
+          REUSE: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base }}
           CHECK_BASE: origin/${{ github.event_name == 'pull_request' && github.base_ref || 'main' }}
         run: |
           set -euo pipefail
@@ -107,6 +129,7 @@ jobs:
             echo "rust=$(has rust)"
             echo "contract=$(has contract)"
             echo "wasm=$(has wasm)"
+            echo "reuse=$REUSE"
           } >> "$GITHUB_OUTPUT"
 
   # Each part runs in its own job, with only the setup it needs, and calls scripts/check.sh --part.
@@ -114,7 +137,7 @@ jobs:
   # same plan.
   web:
     needs: plan
-    if: success() && needs.plan.outputs.web == 'true'
+    if: success() && needs.plan.outputs.reuse != 'true' && needs.plan.outputs.web == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -153,7 +176,7 @@ jobs:
 
   rust:
     needs: plan
-    if: success() && needs.plan.outputs.rust == 'true'
+    if: success() && needs.plan.outputs.reuse != 'true' && needs.plan.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -193,7 +216,7 @@ jobs:
 
   contract:
     needs: plan
-    if: success() && needs.plan.outputs.contract == 'true'
+    if: success() && needs.plan.outputs.reuse != 'true' && needs.plan.outputs.contract == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -302,7 +325,7 @@ jobs:
   # its run step reads the parts from the plan, so no per-part output can skip one.
   deploy-wasm-repo:
     needs: plan
-    if: success()
+    if: success() && needs.plan.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -364,17 +387,43 @@ jobs:
           retention-days: 7
 
   # The one required check. It fails unless the plan succeeded and every job the plan selected
-  # succeeded. It runs when a job failed or was skipped, so a missing job cannot pass it.
+  # succeeded. It runs when a job failed or was skipped, so a missing job cannot pass it. On a
+  # description edit the part jobs are skipped by design instead, and the reuse verdict below is
+  # what stands in for them: this run's plan, plus the newest full run's ci-required on this head.
   ci-required:
     needs: [plan, web, rust, contract, deploy-wasm-repo]
     if: always()
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # 50: a description edit may wait up to 45 minutes for the full run it reuses
+    # (scripts/ci-reuse-verdict.sh), on top of the checkout and the verdict tests at the top.
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v4
-      - name: Test the verdict
-        run: bash tests/scripts/ci_verdict_test.sh
+      - name: Test the verdicts
+        run: |
+          bash tests/scripts/ci_verdict_test.sh
+          bash tests/scripts/ci_reuse_verdict_test.sh
+          bash tests/scripts/pr_body_guard_test.sh
+          bash tests/scripts/ci_wiring_test.sh
+      # The plan guard checked the body as of this run's event. Re-check the live body here, on
+      # every pull_request run and both verdict paths: an edit made while a full run was in flight
+      # (its own edit run failed the plan early) must not slip past that full run's green verdict.
+      - name: Guard the live pull request body
+        if: github.event_name == 'pull_request'
+        env:
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          live_body="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.body // ""')"
+          bash scripts/pr-body-guard.sh <<<"$live_body"
       - name: Verdict
+        if: needs.plan.outputs.reuse != 'true'
         env:
           PLAN: ${{ needs.plan.result }}
           PLANNED: ${{ needs.plan.outputs.parts }}
@@ -383,3 +432,16 @@ jobs:
           CONTRACT: ${{ needs.contract.result }}
           DEPLOY_WASM_REPO: ${{ needs.deploy-wasm-repo.result }}
         run: scripts/ci-verdict.sh "$PLAN" "$PLANNED" web="$WEB" rust="$RUST" contract="$CONTRACT" deploy-wasm-repo="$DEPLOY_WASM_REPO"
+      # The normal verdict would fail here (its selected jobs were skipped), so it must not run on
+      # a description edit. The reuse verdict fails closed instead: see scripts/ci-reuse-verdict.sh.
+      - name: Verdict (description edit)
+        if: needs.plan.outputs.reuse == 'true'
+        env:
+          PLAN: ${{ needs.plan.result }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: scripts/ci-reuse-verdict.sh

@@ -1456,6 +1456,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/crdt/{assetId}/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reads the whole committed state of one document as one Yjs v1 update, under the same
+         *     404 rule as the ticket route. PostgreSQL is the source: a room's live document is
+         *     never read here.
+         */
+        get: operations["document_state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/crdt/{assetId}/ws-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issues a single-use ticket scoped to one document, bound to the caller's session and
+         *     `Origin`, after the 404 rule above.
+         */
+        post: operations["issue_document_ticket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/departments": {
         parameters: {
             query?: never;
@@ -3540,7 +3581,8 @@ export interface paths {
         get: operations["get_asset"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Permanently deletes one trashed asset the caller may purge. */
+        delete: operations["purge_asset"];
         options?: never;
         head?: never;
         /** Renames one live asset the caller can edit. */
@@ -3640,6 +3682,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restores one trashed asset, clearing `trashedAt` and `purgeAt`. */
+        post: operations["restore_asset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/share-links": {
         parameters: {
             query?: never;
@@ -3712,6 +3771,23 @@ export interface paths {
          */
         put: operations["set_asset_thumbnail"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/trash": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Moves one live asset to Trash, setting `trashedAt` and `purgeAt` thirty days out. */
+        post: operations["trash_asset"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3856,6 +3932,40 @@ export interface paths {
         post?: never;
         /** Removes one explicit member: by a manager, or by the member themself. */
         delete: operations["remove_space_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/storage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads the caller's org storage figures. Guests are refused. */
+        get: operations["get_workspace_storage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/trash/empty": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Permanently deletes the caller's trashed assets, at most 500 per call. */
+        post: operations["empty_trash"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4050,6 +4160,7 @@ export interface components {
             access: components["schemas"]["AssetAccessResponse"];
             createdAt: string;
             currentVersion?: null | components["schemas"]["CurrentVersionResponse"];
+            fileSummary?: null | components["schemas"]["FileSummaryResponse"];
             id: string;
             isStarred: boolean;
             kind: string;
@@ -4754,6 +4865,19 @@ export interface components {
         };
         /** @description Optional empty JSON body for `decline`, `cancel`, and `leave`. */
         EmptyCallActionRequest: Record<string, never>;
+        /** @description What one Empty Trash call purged. */
+        EmptyTrashResponse: {
+            /** Format: int64 */
+            failedCount: number;
+            hasMore: boolean;
+            nextCursor?: string | null;
+            /** Format: int64 */
+            purgedCount: number;
+            /** Format: int64 */
+            skippedHeldCount: number;
+            /** Format: int64 */
+            skippedRefusedCount: number;
+        };
         /**
          * @description Reason a meeting session ended.
          * @enum {string}
@@ -4930,6 +5054,16 @@ export interface components {
             /** Format: int64 */
             sizeBytes: number;
             url: string;
+        };
+        /**
+         * @description The file facts on an asset row (list rows and single reads): size, content type and
+         *     whether a thumbnail exists. `null` for every non-file asset.
+         */
+        FileSummaryResponse: {
+            contentType: string;
+            hasThumbnail: boolean;
+            /** Format: int64 */
+            sizeBytes: number;
         };
         FinishSprint: {
             /** Format: int64 */
@@ -7863,6 +7997,20 @@ export interface components {
         WorkspaceSettingsResponse: {
             canCreateSpace: boolean;
             spaceCreationPolicy: string;
+        };
+        /** @description The caller's org storage figures: used, active and trash bytes beside the limit. */
+        WorkspaceStorageResponse: {
+            /** Format: int64 */
+            activeBytes: number;
+            /**
+             * Format: int64
+             * @description The org quota in bytes. `9007199254740991` (2^53 - 1) means no limit is configured.
+             */
+            limitBytes: number;
+            /** Format: int64 */
+            trashBytes: number;
+            /** Format: int64 */
+            usedBytes: number;
         };
         /**
          * @description Request body for `POST /v1/workspace/uploads`: the `POST /v1/blobs` fields plus a Space
@@ -14160,6 +14308,143 @@ export interface operations {
             /** @description Cannot unarchive a dm or ext_dm, or no eligible member is left */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    document_state: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The whole document state as one Yjs v1 update */
+            200: {
+                headers: {
+                    /** @description The generation the state was read at */
+                    "Achilles-Crdt-Generation"?: number;
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Path assetId is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No view access, or the asset is missing, foreign, trashed, or of a kind with no handler */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many state merges at once */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    issue_document_ticket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One-time document WebSocket authentication ticket */
+            201: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WsTicketResponse"];
+                };
+            };
+            /** @description Path assetId is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No view access, or the asset is missing, foreign, trashed, or of a kind with no handler */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description WebSocket ticket store is full */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
@@ -22333,7 +22618,7 @@ export interface operations {
     list_assets: {
         parameters: {
             query: {
-                /** @description my_drive, shared_with_me, starred or space */
+                /** @description my_drive, shared_with_me, starred, space or trash (newest trashedAt first) */
                 view: string;
                 /** @description Space filter; required for the space view */
                 spaceId?: string;
@@ -22504,6 +22789,72 @@ export interface operations {
             };
             /** @description Asset not found or not viewable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    purge_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asset permanently deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid asset id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not purge this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is not in Trash, or is under a legal hold */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23093,6 +23444,74 @@ export interface operations {
             };
         };
     };
+    restore_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asset restored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetResponse"];
+                };
+            };
+            /** @description Invalid asset id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not restore this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is not in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_share_links: {
         parameters: {
             query?: {
@@ -23561,6 +23980,74 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying */
                     "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    trash_asset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Asset moved to Trash */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetResponse"];
+                };
+            };
+            /** @description Invalid asset id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not trash this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is already trashed */
+            409: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
@@ -24268,6 +24755,87 @@ export interface operations {
             };
             /** @description The last manager cannot leave */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_workspace_storage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Org storage figures */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceStorageResponse"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guests do not read org storage figures */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    empty_trash: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from a previous Empty Trash response, to continue after the rows it already examined */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Trash emptied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmptyTrashResponse"];
+                };
+            };
+            /** @description Invalid cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

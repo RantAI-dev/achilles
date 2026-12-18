@@ -1,6 +1,7 @@
-use std::future::IntoFuture;
+use std::future::{Future, IntoFuture};
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, CompositeMembershipHook, LogOnly};
 use achilles_blobs::{BlobError, BlobService, ObjectStore, S3ObjectStore};
@@ -24,11 +25,10 @@ use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{Gateway, GatewaySettings};
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
-use achilles_workspace::storage::{
-    Contributors, PgBlobQuotaGuard, PgUploadReservationReleaser, QuotaAssetCreateGuard,
-};
+use achilles_workspace::storage::PgBlobQuotaGuard;
 use tokio::net::TcpListener;
 use tokio::sync::{Notify, watch};
+use tokio::task::JoinHandle;
 
 use crate::auth::{AuthState, CAPABILITIES};
 use crate::calls::CallsState;
@@ -41,7 +41,7 @@ use crate::notifications::{
 use crate::org::OrgState;
 use crate::ready::AppState;
 use crate::recordings::RecordingWorkers;
-use crate::router::build_app_with_meetings;
+use crate::router::build_app_with_meetings_and_crdt;
 use crate::test_jobs::{ContractPingJob, TestJobsState};
 use crate::ws::WsState;
 use crate::ws::deps::{AuthSessionCheck, PgPresenceVisibility};
@@ -76,12 +76,22 @@ pub enum ServerError {
     Serve(std::io::Error),
     #[error("failed to initialize logger: {0}")]
     Logging(#[from] tracing::subscriber::SetGlobalDefaultError),
+    #[error(
+        "document handler for {kind:?} allows updates up to {handler_bytes} bytes, above the store limit {store_bytes}"
+    )]
+    CrdtHandlerLimit {
+        kind: achilles_core::asset_kind::AssetKind,
+        handler_bytes: usize,
+        store_bytes: usize,
+    },
 }
 
 /// Creates the lazy database pool, the auth and blob services, binds `config.host:config.port`,
 /// and serves until SIGINT or SIGTERM. Never applies migrations: that is the `migrate` subcommand's
 /// deploy step (docs/cutover.md).
 pub async fn run(config: Config) -> Result<(), ServerError> {
+    // Taken before `config` is partially moved below.
+    let gateway_share = gateway_wait(&config);
     let db = Db::connect_lazy(&config.db).map_err(|err| match err {
         DbError::InvalidUrl => ServerError::InvalidDatabaseUrl,
         other => ServerError::Db(other),
@@ -173,10 +183,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     .with_capabilities(capabilities);
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
-    // The org's Workspace storage quota. No CRDT quota contributor is registered yet (W4-2d wires
-    // it), so the list is empty. One guard serves the blob service and the blob reclaim job.
+    // The org's Workspace storage quota. One guard serves the blob service and the blob
+    // reclaim job.
     let quota_limit = config.workspace.org_quota_bytes;
-    let contributors: Contributors = Arc::from(Vec::new());
+    let contributors = crate::storage_boot::quota_contributors();
     let blob_quota_guard = Arc::new(PgBlobQuotaGuard::new(
         quota_limit,
         Arc::clone(&contributors),
@@ -220,16 +230,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // A full quota refuses a new or duplicated Doc, Sheet, Slide, Form or Base; a Drive file is
     // checked at attach. Compaction releases the reservations of the blobs it pins.
     // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
-    let workspace_hooks = achilles_workspace::WorkspaceHooks::builder()
-        .with_asset_create_guard(Arc::new(QuotaAssetCreateGuard::new(
-            quota_limit,
-            Arc::clone(&contributors),
-        )))
-        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
-        .with_storage_quota_bytes(quota_limit)
-        .with_duplicate_hook(Arc::new(achilles_crdt::CrdtDuplicateHook::default()))
-        .with_duplicate_hook(Arc::new(achilles_workspace::files::DriveDuplicateHook))
-        .build()?;
+    let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
+    let purge_trash_hooks = Arc::new(workspace_hooks.clone());
     let thumbnail_tasks = crate::PendingTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_thumbnail_tasks(thumbnail_tasks.clone())
@@ -311,6 +313,18 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         tickets,
         config.ws.allowed_origins.clone(),
     );
+    let crdt_boot = crate::crdt::boot::build(
+        db.pool().clone(),
+        org.workspace_service(),
+        &purge_trash_hooks,
+        Arc::clone(&notify),
+        Arc::clone(&ws.tickets),
+        Arc::clone(&gateway),
+        ws.auth.clone(),
+        config.ws.allowed_origins.clone(),
+        config.crdt.max_frame_bytes,
+        config.shutdown_timeout,
+    )?;
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;
@@ -342,7 +356,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     });
     let leftover_finder = meetings.leftover_meeting_finder();
     let calendar_notice_reader = meetings.calendar_notice_reader();
-    let router = build_app_with_meetings(
+    let router = build_app_with_meetings_and_crdt(
         state,
         org,
         blobs.clone(),
@@ -354,6 +368,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         webhook,
         config.env,
         test_jobs,
+        Some(crdt_boot.state.clone()),
     );
 
     let addr = SocketAddr::from((config.host, config.port));
@@ -367,6 +382,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     );
 
     let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
+    crdt_boot.spawn_worker();
     let dispatcher_handle = tokio::spawn(achilles_db::outbox::run_dispatcher(
         db.pool().clone(),
         outbox_router,
@@ -393,6 +409,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         db.pool().clone(),
         job_registry,
         Arc::clone(&notify),
+        shutdown_tx.subscribe(),
+    ));
+    let purge_trash_handle = tokio::spawn(achilles_workspace::storage::run_purge_trash_loop(
+        db.pool().clone(),
+        purge_trash_hooks,
+        achilles_workspace::storage::PURGE_TRASH_FIRST_DELAY,
+        achilles_workspace::storage::PURGE_TRASH_INTERVAL,
         shutdown_tx.subscribe(),
     ));
     let session_repair_handle = tokio::spawn(achilles_meetings::run_session_repair(
@@ -434,51 +457,130 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     tokio::select! {
         result = &mut server => {
             let _ = shutdown_tx.send(true);
-            let _ = tokio::join!(
-                dispatcher_handle,
-                notify_consumer_handle,
-                sweeper_handle,
-                recovery_handle,
-                session_repair_handle,
-                leftover_repair_handle,
-                recording_workers.join(),
-            );
-            let _ = tokio::time::timeout(config.shutdown_timeout, thumbnail_tasks.wait()).await;
+            // The server stopped by itself, so nothing bounds this wait except the same
+            // timeout the signal path has always had: sockets close, rooms checkpoint,
+            // then the compaction worker stops, all inside the one bounded shutdown.
+            let shutdown = async {
+                drain_and_join_workers(
+                    &gateway,
+                    &crdt_boot,
+                    gateway_share,
+                    dispatcher_handle,
+                    notify_consumer_handle,
+                    sweeper_handle,
+                    recovery_handle,
+                    purge_trash_handle,
+                    session_repair_handle,
+                    leftover_repair_handle,
+                    recording_workers,
+                )
+                .await;
+                thumbnail_tasks.wait().await;
+            };
+            let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
         }
         () = wait_for_shutdown_signal() => {
             let _ = shutdown_tx.send(true);
             let shutdown = async {
-                let (server_res, (), _, _, _, _, _, _, ()) = tokio::join!(
+                let (server_res, ()) = tokio::join!(
                     &mut server,
-                    gateway.shutdown(config.shutdown_timeout),
-                    dispatcher_handle,
-                    notify_consumer_handle,
-                    sweeper_handle,
-                    recovery_handle,
-                    session_repair_handle,
-                    leftover_repair_handle,
-                    recording_workers.join(),
+                    drain_and_join_workers(
+                        &gateway,
+                        &crdt_boot,
+                        gateway_share,
+                        dispatcher_handle,
+                        notify_consumer_handle,
+                        sweeper_handle,
+                        recovery_handle,
+                        purge_trash_handle,
+                        session_repair_handle,
+                        leftover_repair_handle,
+                        recording_workers,
+                    ),
                 );
                 // After the HTTP server, the detached thumbnail tasks: their commits and
                 // compensations must land (or lose to this timeout) before the process goes.
                 thumbnail_tasks.wait().await;
                 server_res
             };
-            match tokio::time::timeout(config.shutdown_timeout, shutdown).await {
-                Ok(result) => result.map_err(ServerError::Serve)?,
-                Err(_) => {
-                    tracing::warn!(
-                        timeout_ms = u64::try_from(config.shutdown_timeout.as_millis()).unwrap_or(u64::MAX),
-                        "shutdown timed out waiting for in-flight requests"
-                    );
-                }
+            if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {
+                result.map_err(ServerError::Serve)?;
             }
         }
     }
 
     tracing::info!("server stopped");
     Ok(())
+}
+
+/// The gateway drain's share of the shutdown timeout: what `shutdown_budget` leaves
+/// after the room checkpoints' share, so a socket ignoring the close cannot starve
+/// the checkpoints. Never the whole timeout while the checkpoint share is positive.
+fn gateway_wait(config: &Config) -> Duration {
+    crate::crdt::boot::shutdown_budget(config.shutdown_timeout).0
+}
+
+/// Drains the gateway and rooms and joins every background worker in the same
+/// `tokio::join!`, so a slow worker pass gets the same share of the shutdown bound on
+/// both exit paths. Sockets close first, then rooms checkpoint, and only then does the
+/// compaction worker stop, inside `drain_after_gateway`.
+///
+/// Shared by the signal and self-stop branches so the two joins cannot drift apart.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shutdown joins one handle per background worker"
+)]
+pub(crate) async fn drain_and_join_workers(
+    gateway: &Gateway,
+    crdt_boot: &crate::crdt::boot::CrdtBoot,
+    gateway_wait: Duration,
+    dispatcher_handle: JoinHandle<()>,
+    notify_consumer_handle: JoinHandle<()>,
+    sweeper_handle: JoinHandle<()>,
+    recovery_handle: JoinHandle<()>,
+    purge_trash_handle: JoinHandle<()>,
+    session_repair_handle: JoinHandle<()>,
+    leftover_repair_handle: JoinHandle<()>,
+    recording_workers: RecordingWorkers,
+) {
+    let drain = async {
+        gateway.shutdown(gateway_wait).await;
+        crdt_boot.drain_after_gateway().await;
+    };
+    let _ = tokio::join!(
+        drain,
+        dispatcher_handle,
+        notify_consumer_handle,
+        sweeper_handle,
+        recovery_handle,
+        purge_trash_handle,
+        session_repair_handle,
+        leftover_repair_handle,
+        recording_workers.join(),
+    );
+}
+
+/// Runs one shutdown to completion, abandoning it when `timeout` elapses and logging
+/// the one expiry line both exit paths share. The drain inside it checkpoints rooms
+/// before the compaction worker stops, so bounding it bounds that order as a whole.
+async fn run_bounded_shutdown<F>(
+    timeout: Duration,
+    shutdown: F,
+) -> Result<F::Output, tokio::time::error::Elapsed>
+where
+    F: Future,
+{
+    match tokio::time::timeout(timeout, shutdown).await {
+        Ok(output) => Ok(output),
+        Err(err) => {
+            tracing::warn!(
+                timeout_ms = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                "shutdown timed out before sockets, rooms and workers finished"
+            );
+            Err(err)
+        }
+    }
 }
 
 async fn wait_for_shutdown_signal() {
@@ -545,6 +647,65 @@ mod tests {
         assert!(router.handler("conversation").is_some());
         assert!(router.handler("meeting").is_some());
         assert!(router.handler("workspace_share_link").is_some());
+    }
+
+    #[tokio::test]
+    async fn bounded_shutdown_returns_after_the_timeout_when_the_drain_never_ends() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Instant;
+
+        let drain_started = Arc::new(AtomicBool::new(false));
+        let started = Instant::now();
+        let result = run_bounded_shutdown(Duration::from_millis(50), {
+            let drain_started = Arc::clone(&drain_started);
+            async move {
+                drain_started.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await
+            }
+        })
+        .await;
+        assert!(
+            result.is_err(),
+            "a drain that never ends must hit the bound"
+        );
+        assert!(
+            drain_started.load(Ordering::SeqCst),
+            "the drain started before the bound abandoned it"
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the bounded path returned instead of waiting on the drain"
+        );
+
+        let finished = run_bounded_shutdown(Duration::from_secs(5), async { 7_u8 }).await;
+        assert_eq!(finished.unwrap(), 7);
+    }
+
+    #[test]
+    fn gateway_wait_is_the_budget_share_and_less_than_the_timeout() {
+        let mut config = Config::from_lookup(|key| {
+            (key == "DATABASE_URL").then(|| "postgres://u:p@127.0.0.1:1/db".to_owned())
+        })
+        .unwrap();
+        for timeout in [
+            Duration::from_millis(500),
+            Duration::from_secs(1),
+            Duration::from_secs(10),
+            Duration::from_secs(120),
+        ] {
+            config.shutdown_timeout = timeout;
+            let wait = gateway_wait(&config);
+            assert_eq!(
+                wait,
+                crate::crdt::boot::shutdown_budget(timeout).0,
+                "the gateway gets its budget share of {timeout:?}"
+            );
+            assert!(
+                wait < timeout,
+                "the gateway wait {wait:?} must stay below the whole timeout {timeout:?}, \
+                 or a stuck socket starves the room checkpoints"
+            );
+        }
     }
 
     #[test]

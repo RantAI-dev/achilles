@@ -209,7 +209,8 @@ describe('the share dialog in detail', () => {
 
     mountAs(ALEX_ID, [], trashed);
     await userEvent.click(await screen.findByText(LAUNCH_PLAN));
-    await screen.findAllByRole('heading', { level: 1, name: LAUNCH_PLAN });
+    // A trashed file opens its trashed state, never the editor and its header.
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: 'Share' })).toHaveLength(0);
   });
 

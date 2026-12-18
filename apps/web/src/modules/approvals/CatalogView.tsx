@@ -59,7 +59,7 @@ const ServiceRequestDialog: React.FC<{
   onClose: () => void;
   onSubmitted: (id: string) => void;
 }> = ({ service, onClose, onSubmitted }) => {
-  const { currentUser, users, teams, projects, assets, spaces, getUserById } = useAchilles();
+  const { currentUser, users, teams, projects, getUserById } = useAchilles();
   const { ops, workTeams, enabled } = useRequests();
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
@@ -116,8 +116,6 @@ const ServiceRequestDialog: React.FC<{
       category,
       users,
       teams,
-      assets,
-      spaces,
     });
     return route.chain.map((step, idx) => ({
       user: getUserById(step.approverId),
@@ -131,7 +129,7 @@ const ServiceRequestDialog: React.FC<{
               ? '2nd approver'
               : `Step ${idx}`,
     }));
-  }, [service, currentUser, users, teams, assets, spaces, getUserById]);
+  }, [service, currentUser, users, teams, getUserById]);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();

@@ -42,9 +42,11 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
             : 'This file is not available. It may have been moved, or your access changed.'}
         </p>
       )}
-      <Button variant="outline" size="md" onClick={onBack}>
-        Back to Drive
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button variant="outline" size="md" onClick={onBack}>
+          Back to Drive
+        </Button>
+      </div>
     </div>
   );
 };

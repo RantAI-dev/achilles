@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Clock, HardDrive, Lock, Star, Users } from 'lucide-react';
+import { Clock, HardDrive, Lock, Star, Trash2, Users } from 'lucide-react';
 import {
   useWorkspaceSettings,
   useWorkspaceSpaces,
 } from '../../api/queries/useWorkspaceSpaces';
+import { DriveStorageBar } from '../../modules/workspace/drive/DriveStorageBar';
 import { leaveShareLinkOpener } from '../../modules/workspace/shareLinkOpened';
 import { useAchilles } from '../../store/AchillesContext';
 import type { DriveSection, WorkspaceSpace } from '../../types/achilles';
@@ -17,6 +18,7 @@ const DRIVE_ENTRIES: { id: DriveSection; label: string; Icon: React.FC<{ classNa
   { id: 'my-drive', label: 'My Drive', Icon: HardDrive },
   { id: 'shared-with-me', label: 'Shared with Me', Icon: Users },
   { id: 'starred', label: 'Starred', Icon: Star },
+  { id: 'trash', label: 'Trash', Icon: Trash2 },
 ];
 
 /**
@@ -26,6 +28,7 @@ const DRIVE_ENTRIES: { id: DriveSection; label: string; Icon: React.FC<{ classNa
  */
 export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({ onNewSpace }) => {
   const {
+    currentUser,
     driveSection,
     setDriveSection,
     selectedSpaceId,
@@ -123,6 +126,7 @@ export const WorkspaceSidebarSection: React.FC<{ onNewSpace?: () => void }> = ({
           )}
         </div>
       </div>
+      <DriveStorageBar enabled={currentUser.orgRole !== 'guest'} />
       {!onNewSpace && <SidebarCreateSpaceDialog open={createOpen} onOpenChange={setCreateOpen} />}
     </div>
   );

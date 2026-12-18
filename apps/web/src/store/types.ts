@@ -25,14 +25,12 @@ import type {
   CopilotSession,
   CreateAgentInput,
   CreateProjectInput,
-  CreateSpaceInput,
   DriveSection,
   EmailMessage,
   MailFolder,
   MeetingRecord,
   ModuleId,
   PresenceStatus,
-  SharedGuest,
   SpaceCreationPolicy,
   TaskIssueType,
   TaskItem,
@@ -44,10 +42,7 @@ import type {
   Team,
   UpdateAgentInput,
   UpdateProjectInput,
-  UpdateSpaceInput,
   UserProfile,
-  WorkspaceAsset,
-  WorkspaceAssetType,
   WorkspaceOrganization,
   WorkspaceSpace,
 } from '../types/achilles';
@@ -169,31 +164,16 @@ export interface AchillesContextValue {
     startHour?: number;
   }) => MeetingRecord | null;
 
-  // Workspace & Spaces
-  assets: WorkspaceAsset[];
+  // Workspace & Spaces. Files and Spaces live on the server; `spaces` stays as an empty
+  // array for the chat guest-collaborator hook, which must not change (modules/chat).
   spaces: WorkspaceSpace[];
   selectedSpaceId: string | null;
   setSelectedSpaceId: (spaceId: string | null) => void;
-  createSpace: (input: CreateSpaceInput) => WorkspaceSpace;
-  updateSpace: (spaceId: string, patch: UpdateSpaceInput) => void;
-  deleteSpace: (spaceId: string, fallbackSpaceId?: string) => void;
-  moveAssetToSpace: (assetId: string, targetSpaceId: string | null) => void;
   activeAssetId: string | null;
   setActiveAssetId: (id: string | null) => void;
   openWorkspaceAsset: (assetId: string) => void;
-  workspaceTypeFilter: WorkspaceAssetType | 'all';
-  setWorkspaceTypeFilter: (t: WorkspaceAssetType | 'all') => void;
   driveSection: DriveSection;
   setDriveSection: (s: DriveSection) => void;
-  selectedWikiSpace: string | null;
-  setSelectedWikiSpace: (space: string | null) => void;
-  shareModalAssetId: string | null;
-  setShareModalAssetId: (id: string | null) => void;
-  updateAssetSharing: (
-    assetId: string,
-    patch: Partial<Pick<WorkspaceAsset, 'linkAccess' | 'disableDownload' | 'linkExpiryDays'>>
-  ) => void;
-  addGuestToAsset: (assetId: string, guest: SharedGuest) => void;
 
   // Base Records, Relational Tables & App Studio
   baseRecords: BaseRecord[];

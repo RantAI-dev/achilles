@@ -1,14 +1,17 @@
 //! Assets: rows in My Drive or in a Space, owned by one person, shared by direct grants.
 
 pub mod create;
+pub mod document_access;
 pub mod duplicate;
 pub mod grants;
 pub mod moving;
 pub mod principals;
+pub mod purge;
 pub mod rename;
 pub mod row;
 pub mod sharing;
 pub mod stars;
+pub mod trash;
 pub mod view;
 
 use achilles_core::asset_kind::AssetKind;
@@ -17,6 +20,7 @@ use uuid::Uuid;
 use crate::error::WorkspaceError;
 
 pub use create::create_asset;
+pub use document_access::DocumentAccessInfo;
 pub use grants::{AssetRole, GrantSubject, set_principal_role};
 pub use moving::set_location;
 pub use principals::Principals;

@@ -1,5 +1,5 @@
 import React from 'react';
-import { FolderInput, FolderKanban, Lock, Share2, Star } from 'lucide-react';
+import { FolderInput, FolderKanban, Lock, Share2, Star, Trash2 } from 'lucide-react';
 import { formatRelative } from '../../../lib/notifications/relativeTime';
 import { AssetIcon } from '../../../components/ui/AssetBadge';
 import { Button } from '../../../components/ui/button';
@@ -16,6 +16,8 @@ interface AssetHeaderProps {
   canMove: boolean;
   canLinkToProject: boolean;
   canShare: boolean;
+  /** Whether the caller may move this file to Trash, as the server judges it. */
+  canTrash?: boolean;
   actions: DriveAssetActions;
   /** Stars or unstars the open file; the caller owns the server call. Omitted hides the star. */
   onToggleStar?: () => void;
@@ -35,6 +37,7 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
   canMove,
   canLinkToProject,
   canShare,
+  canTrash = false,
   actions,
   onToggleStar,
 }) => (
@@ -128,6 +131,18 @@ export const AssetHeader: React.FC<AssetHeaderProps> = ({
                 asset.starred ? 'text-amber-400 fill-amber-400' : 'text-muted-foreground'
               }`}
             />
+          </Button>
+        </Tooltip>
+      )}
+      {canTrash && (
+        <Tooltip content="Move to Trash">
+          <Button
+            variant="outline"
+            size="icon"
+            onClick={() => actions.trash(asset)}
+            aria-label="Move to Trash"
+          >
+            <Trash2 className="h-4 w-4 text-muted-foreground" />
           </Button>
         </Tooltip>
       )}

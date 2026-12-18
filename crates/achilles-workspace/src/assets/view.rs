@@ -145,6 +145,30 @@ impl AccessContext {
             principals,
         }
     }
+
+    /// Whether the caller may share `row`'s asset, ignoring Trash. A guest never shares, not
+    /// even their own asset: the directory shows a guest only themselves, so a guest's email
+    /// lookup would reveal who is a member. `asset_view` reads this with `!trashed &&` for the
+    /// flag it shows; the sharing gate reads it bare, so the share reads keep answering on a
+    /// trashed asset while mutations still answer `409 asset_trashed` through the live lock.
+    pub(crate) fn can_share(&self, row: &AssetRow) -> bool {
+        let owner = row.owner_id == self.caller_user_id;
+        let space_id = row.space_id;
+        let in_editor_space = space_id.is_some_and(|id| self.editor_space_ids.contains(&id));
+        let in_manager_space = space_id.is_some_and(|id| self.manager_space_ids.contains(&id));
+        let in_private_space = space_id.is_some_and(|id| self.private_space_ids.contains(&id));
+        if self.caller_is_guest {
+            false
+        } else if owner {
+            true
+        } else if space_id.is_none() {
+            false
+        } else if in_private_space {
+            in_manager_space
+        } else {
+            in_manager_space || in_editor_space
+        }
+    }
 }
 
 /// The caller's role on one asset, as the API shows it.
@@ -206,6 +230,16 @@ pub struct CurrentVersionView {
     pub has_thumbnail: bool,
 }
 
+/// The file facts a list row carries so the Drive grid needs no GET per file: the same
+/// size, content type and thumbnail flag as [`CurrentVersionView`], without its id,
+/// version number or filename.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileSummaryView {
+    pub size_bytes: i64,
+    pub content_type: String,
+    pub has_thumbnail: bool,
+}
+
 /// One asset as the API returns it, already judged for this caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetView {
@@ -223,6 +257,9 @@ pub struct AssetView {
     pub access: AssetAccess,
     /// The file's current version; `None` for non-file assets and inside list pages.
     pub current_version: Option<CurrentVersionView>,
+    /// The file summary on list rows and single reads; `None` for every non-file asset
+    /// and for a file with no current version.
+    pub file_summary: Option<FileSummaryView>,
 }
 
 /// Whether a guest may not copy this asset into My Drive: a guest who does not own the
@@ -245,6 +282,8 @@ pub(crate) const fn guest_copy_refused(
 /// with `check` (acceptance A14): `can_rename` is `editor` on the asset and
 /// `can_duplicate` is `viewer`, except that a guest who does not own the source and is
 /// not an editor of its Space never duplicates into My Drive (`guest_copy_refused`).
+/// A trashed asset refuses every mutation with `409 asset_trashed`, so all four flags
+/// read false there; reading it and restoring it stay available.
 /// A My Drive owner holds an explicit `editor` tuple; in a Space, editing comes through
 /// `parent` from the Space's editors, or from a direct editor grant.
 pub fn asset_view(
@@ -257,8 +296,6 @@ pub fn asset_view(
     let space_id = row.space_id;
     let in_viewer_space = space_id.is_some_and(|id| ctx.viewer_space_ids.contains(&id));
     let in_editor_space = space_id.is_some_and(|id| ctx.editor_space_ids.contains(&id));
-    let in_manager_space = space_id.is_some_and(|id| ctx.manager_space_ids.contains(&id));
-    let in_private_space = space_id.is_some_and(|id| ctx.private_space_ids.contains(&id));
 
     let space_role = if in_editor_space {
         Some(AssetAccessRole::Editor)
@@ -282,29 +319,24 @@ pub fn asset_view(
         granted_role.unwrap_or(AssetAccessRole::Viewer)
     };
 
-    let can_rename =
-        (owner && space_id.is_none()) || in_editor_space || grant_role == Some(AssetRole::Editor);
-    let can_move = if ctx.caller_is_guest {
-        owner
-    } else if space_id.is_some() {
-        in_editor_space
-    } else {
-        owner
-    };
-    // A guest never shares, not even their own asset: the directory shows a guest only
-    // themselves, so a guest's email lookup would reveal who is a member.
-    let can_share = if ctx.caller_is_guest {
-        false
-    } else if owner {
-        true
-    } else if space_id.is_none() {
-        false
-    } else if in_private_space {
-        in_manager_space
-    } else {
-        in_manager_space || in_editor_space
-    };
-    let can_duplicate = !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
+    // One branch for Trash: every mutation locks the live asset first and refuses a
+    // trashed one, so no action flag may offer what would only answer 409 asset_trashed.
+    let trashed = row.trashed_at.is_some();
+    let can_rename = !trashed
+        && ((owner && space_id.is_none())
+            || in_editor_space
+            || grant_role == Some(AssetRole::Editor));
+    let can_move = !trashed
+        && (if ctx.caller_is_guest {
+            owner
+        } else if space_id.is_some() {
+            in_editor_space
+        } else {
+            owner
+        });
+    let can_share = !trashed && ctx.can_share(row);
+    let can_duplicate = !trashed
+        && !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
         && (owner || in_viewer_space || grant_role.is_some());
 
     let space = match (space_id, &row.space_name) {
@@ -335,6 +367,7 @@ pub fn asset_view(
             can_duplicate,
         },
         current_version: None,
+        file_summary: None,
     }
 }
 
@@ -384,19 +417,6 @@ pub(crate) async fn is_starred(
     Ok(starred)
 }
 
-/// Builds one asset's view for `subject`, another person than the request's caller, with the
-/// request's permission service and hooks. The creator re-check of a share link
-/// asks what the link's creator may do now, so the grants, Space listings and principals are theirs.
-pub(crate) async fn load_view_as(
-    conn: &mut PgConnection,
-    ctx: &WorkspaceContext<'_>,
-    subject: &crate::caller::WorkspaceCaller,
-    row: &AssetRow,
-) -> Result<AssetView, WorkspaceError> {
-    let as_subject = WorkspaceContext::new(subject, ctx.perm, ctx.hooks);
-    load_view(conn, &as_subject, row).await
-}
-
 /// Builds one asset's view inside the caller's transaction, before commit: the request
 /// context (Space listings read on `conn`), the caller's grant role and star on `conn`.
 pub(crate) async fn load_view(
@@ -423,6 +443,14 @@ pub(crate) async fn load_view_with_access(
     let mut view = asset_view(access, row, grant_role, starred);
     if row.kind == AssetKind::File {
         view.current_version = load_current_version(conn, ctx.caller.org_id, row.id).await?;
+        view.file_summary = view
+            .current_version
+            .as_ref()
+            .map(|version| FileSummaryView {
+                size_bytes: version.size_bytes,
+                content_type: version.content_type.clone(),
+                has_thumbnail: version.has_thumbnail,
+            });
     }
     Ok(view)
 }

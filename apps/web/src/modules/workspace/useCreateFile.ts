@@ -10,6 +10,7 @@ import { useCreateAsset } from '../../api/queries/useWorkspaceAssets';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../api/queries/workspaceKeys';
 import { useAchilles } from '../../store/AchillesContext';
 import { getAssetContent, setAssetContent } from '../../store/assetContent';
+import { readCachedWorkspaceRows } from '../../store/cachedWorkspaceRows';
 import { getLiveSession } from '../../store/liveSession';
 import type { BaseTemplateId, WorkspaceAssetType } from '../../types/achilles';
 import { CREATE_FILE_META } from './createKinds';
@@ -67,7 +68,6 @@ export function useCreateFile() {
     activeProjectScope,
     selectedSpaceId,
     activeModule,
-    assets,
     baseTemplates,
     openWorkspaceAsset,
     seedBaseRecords,
@@ -163,7 +163,9 @@ export function useCreateFile() {
           const backingSpaceId =
             queryClient.getQueryData<AssetResponse>(workspaceKeys.asset(epoch0, backingBaseId))
               ?.space?.id ??
-            assets.find((a) => a.id === backingBaseId)?.spaceId ??
+            readCachedWorkspaceRows(queryClient, epoch0).assets.find(
+              (a) => a.id === backingBaseId
+            )?.spaceId ??
             null;
           if (!backingSpaceId) return { spaceId: null, spaceName: null };
           const spaces = await spacesOrRefusal();
@@ -207,7 +209,9 @@ export function useCreateFile() {
       // No backing Base named: the seeded feedback Base, only when this person can read it.
       let backingBaseId = options.backingBaseId;
       if (kind === 'form' && !backingBaseId) {
-        const bases = assets.filter((a) => a.type === 'base');
+        const bases = readCachedWorkspaceRows(queryClient, epoch0).assets.filter(
+          (a) => a.type === 'base'
+        );
         const kindOf = (assetId: string) =>
           getAssetContent(assetId)?.templateKind ??
           bases.find((a) => a.id === assetId)?.templateKind;

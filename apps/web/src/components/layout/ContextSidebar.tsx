@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import NumberFlow from '@number-flow/react';
 import {
   Activity,
@@ -19,13 +19,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { MeetingsSidebarSection } from './MeetingsSidebarSection';
+import { CalendarSidebarSection } from '../../modules/calendar/CalendarSidebarSection';
 import { WorkspaceSidebarSection } from './WorkspaceSidebarSection';
 import { useAccess } from '../../api/AccessProvider';
-import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/useCalendar';
-import { useCalendarTodayIso } from '../../modules/calendar/useCalendarTodayIso';
 import { useAchilles } from '../../store/AchillesContext';
-import { useCalendarUiStore } from '../../store/calendarUiStore';
-import type { CalendarLayer, CompanyHoliday, MailFolder } from '../../types/achilles';
+import type { MailFolder } from '../../types/achilles';
 import { ChatSidebarSection } from '../../modules/chat/ChatSidebarSection';
 import { ContactsSidebarSection } from '../../modules/contacts/ContactsSidebarSection';
 import { AdminSidebarSection } from './AdminSidebarSection';
@@ -38,9 +36,7 @@ import { TasksSidebarSection } from '../../modules/tasks/TasksSidebarSection';
 import { useShellModules } from './useShellModules';
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
-import { Calendar } from '../ui/calendar';
 import { SearchInput } from '../ui/SearchInput';
-import { Switch } from '../ui/switch';
 import { Tooltip } from '../ui/tooltip';
 import { useSidebarWidth } from './sidebarWidth';
 import {
@@ -49,22 +45,7 @@ import {
   canViewEmail,
   getAllowedAgentVisibilities,
   isApprovalPendingForUser,
-  isOrgAdmin,
-  isTeamMember,
 } from '../../lib/permissions';
-import { COLOR_BAR } from '../../lib/calendarTone';
-import {
-  addDays,
-  formatHour,
-  formatMonthYear,
-  formatShortDate,
-  formatWorkingDaysLabel,
-  getTimezoneIana,
-  getWeekDates,
-  parseIsoDate,
-  toIsoDate,
-} from '../../lib/schedule';
-import { instantToWallClock, startOfDayInstant, toWireInstant } from '../../lib/zonedTime';
 
 export const ContextSidebar: React.FC<{
   className?: string;
@@ -80,7 +61,6 @@ export const ContextSidebar: React.FC<{
     mailFolder,
     setMailFolder,
     openDocsSection,
-    setActiveModule,
     // Workspace & Spaces
     activeAssetId,
     // Base contextual tables
@@ -103,8 +83,6 @@ export const ContextSidebar: React.FC<{
     setApprovalsFilter,
     approvals,
     selectedApprovalId,
-    // Admin
-    setAdminTab,
     // Agents
     agents,
     activeAgentId,
@@ -127,87 +105,9 @@ export const ContextSidebar: React.FC<{
   }
   const activeModule = shownRef.current;
   const sidebarSize = useSidebarWidth();
-  const {
-    layers: calendarLayers,
-    toggleLayer: toggleCalendarLayer,
-    selectedDate: pickedCalendarDate,
-    setSelectedDate: setCalendarSelectedDate,
-    viewMode: calendarViewMode,
-    showNonWorkingDays: calendarShowNonWorkingDays,
-    setShowNonWorkingDays: setCalendarShowNonWorkingDays,
-    primaryTimezone,
-  } = useCalendarUiStore();
-  const primaryIanaTz = getTimezoneIana(primaryTimezone);
-  const zoneTodayIso = useCalendarTodayIso(primaryIanaTz);
-  const calendarSelectedDate = pickedCalendarDate || zoneTodayIso;
-
   const [baseTableSearch, setBaseTableSearch] = useState('');
   const [addingBaseTable, setAddingBaseTable] = useState(false);
   const [newBaseTableName, setNewBaseTableName] = useState('');
-
-  // Calendar mini-month: browse months independently, re-sync when the selected month changes
-  // or when the view mode changes, so the mini calendar follows the focused date across views.
-  const [miniMonthDate, setMiniMonthDate] = useState<Date>(() => parseIsoDate(calendarSelectedDate));
-  const selectedYearMonth = calendarSelectedDate.slice(0, 7);
-  const prevViewMode = useRef(calendarViewMode);
-  useEffect(() => {
-    if (prevViewMode.current !== calendarViewMode) {
-      prevViewMode.current = calendarViewMode;
-      setMiniMonthDate(parseIsoDate(calendarSelectedDate));
-      return;
-    }
-    setMiniMonthDate((prev) =>
-      toIsoDate(prev).slice(0, 7) === selectedYearMonth ? prev : parseIsoDate(calendarSelectedDate)
-    );
-  }, [selectedYearMonth, calendarSelectedDate, calendarViewMode]);
-
-  const calSettings = useOrgCalendarSettings();
-  const weekStartsOn = calSettings.weekStartsOn;
-  const workingDays = calSettings.workingDays;
-  const miniMonthIso = toIsoDate(miniMonthDate).slice(0, 7);
-
-  const miniMonthWindow = useMemo(() => {
-    const firstDay = `${miniMonthIso}-01`;
-    const lastDay = toIsoDate(new Date(miniMonthDate.getFullYear(), miniMonthDate.getMonth() + 1, 0));
-    const fromAt = toWireInstant(startOfDayInstant(addDays(firstDay, -1), primaryIanaTz) ?? new Date());
-    const toAt = toWireInstant(startOfDayInstant(addDays(lastDay, 2), primaryIanaTz) ?? new Date());
-    return { fromAt, toAt };
-  }, [miniMonthIso, miniMonthDate, primaryIanaTz]);
-  const { data: calEvents = [] } = useCalendarEvents(miniMonthWindow, {
-    enabled: liveModule === 'calendar',
-  });
-
-  const activeWeekDates = useMemo(
-    () => getWeekDates(calendarSelectedDate, weekStartsOn),
-    [calendarSelectedDate, weekStartsOn]
-  );
-
-  const holidayByDate = useMemo(() => {
-    const map = new Map<string, CompanyHoliday>();
-    calSettings.holidays.forEach((h) => map.set(h.date, h));
-    return map;
-  }, [calSettings.holidays]);
-
-  const monthHolidays = useMemo(
-    () =>
-      calSettings.holidays
-        .filter((h) => h.date.startsWith(miniMonthIso))
-        .sort((a, b) => a.date.localeCompare(b.date)),
-    [calSettings.holidays, miniMonthIso]
-  );
-
-  const eventDates = useMemo(() => {
-    const dates = new Set<string>();
-    calEvents.forEach((ev) => {
-      const layer = ev.layer as CalendarLayer;
-      if (!calendarLayers[layer]) return;
-      const dateStr = ev.isAllDay
-        ? ev.startOn
-        : instantToWallClock(ev.startAt, primaryIanaTz).slice(0, 10);
-      if (dateStr) dates.add(dateStr);
-    });
-    return dates;
-  }, [calEvents, calendarLayers, primaryIanaTz]);
 
   // The open Base as the page beside it reads it: the title and the rights come from the server.
   const { opened } = useEditorAsset(activeModule === 'workspace' ? activeAssetId : null);
@@ -352,145 +252,7 @@ export const ContextSidebar: React.FC<{
       )}
 
       {/* CALENDAR SIDEBAR */}
-      {activeModule === 'calendar' && (
-        <div className="flex flex-col h-full overflow-hidden">
-          {/* The breadcrumb shows the module name; this heading names the menu for screen readers. */}
-          <h2 className="sr-only">Calendar</h2>
-
-          <div className="flex-1 min-h-0 px-2 pt-2 pb-3 overflow-y-auto scroll-fade-y space-y-4">
-            <div className="px-0.5">
-              <Calendar
-                mode="single"
-                compact
-                selected={parseIsoDate(calendarSelectedDate)}
-                today={parseIsoDate(zoneTodayIso)}
-                month={miniMonthDate}
-                onMonthChange={setMiniMonthDate}
-                weekStartsOn={weekStartsOn}
-                holidayByDate={holidayByDate}
-                eventDates={eventDates}
-                workingDays={workingDays}
-                dimNonWorkingDays={!calendarShowNonWorkingDays}
-                activeWeekDates={calendarViewMode === 'week' ? activeWeekDates : undefined}
-                onSelect={(next) => {
-                  if (next) setCalendarSelectedDate(toIsoDate(next));
-                }}
-              />
-            </div>
-
-            <section className="pt-3 border-t border-sidebar-border/80 space-y-1.5">
-              <p className="px-2 text-xs font-medium text-muted-foreground">Calendar Layers</p>
-              <div className="space-y-0.5">
-                {(() => {
-                  const firstName = currentUser.name.split(' ')[0];
-                  const isGuest = currentUser.orgRole === 'guest';
-                  const primaryTeam = teams.find((t) => isTeamMember(currentUser.id, t));
-                  const layerItems: { id: CalendarLayer; label: string; dot: string }[] = [
-                    { id: 'personal', label: `Personal (${firstName})`, dot: COLOR_BAR.emerald },
-                    {
-                      id: 'team',
-                      label: isGuest
-                        ? 'Shared Syncs'
-                        : primaryTeam
-                          ? `Team (${primaryTeam.name})`
-                          : 'Team Syncs',
-                      dot: COLOR_BAR.blue,
-                    },
-                  ];
-                  if (!isGuest) {
-                    layerItems.push({ id: 'rooms', label: 'Meeting Rooms', dot: COLOR_BAR.amber });
-                  }
-                  return layerItems;
-                })().map((layer) => (
-                  <label
-                    key={layer.id}
-                    className="h-8 flex items-center gap-2.5 rounded-md px-2 text-sm text-foreground hover:bg-sidebar-accent cursor-pointer"
-                  >
-                    <Switch
-                      checked={calendarLayers[layer.id]}
-                      onCheckedChange={() => toggleCalendarLayer(layer.id)}
-                      aria-label={layer.label}
-                      className="shrink-0"
-                    />
-                    <span className={`h-2 w-2 rounded-full shrink-0 ${layer.dot}`} />
-                    <span className="truncate">{layer.label}</span>
-                  </label>
-                ))}
-                <div className="h-8 flex items-center justify-between gap-2.5 rounded-md px-2 text-sm text-foreground">
-                  <span className="truncate">Non-working days</span>
-                  <Switch
-                    checked={calendarShowNonWorkingDays}
-                    onCheckedChange={setCalendarShowNonWorkingDays}
-                    aria-label="Show non-working days"
-                  />
-                </div>
-              </div>
-            </section>
-
-            <div className="rounded-lg border border-border bg-card p-3 shadow-2xs">
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <p className="text-xs font-medium text-muted-foreground truncate">
-                  Company Schedule
-                </p>
-                {isOrgAdmin(currentUser) && shellModules.includes('admin') && canAccess('admin.teams') && canAccess('calendar.settings') && (
-                  <button
-                    type="button"
-                    title="Configure working hours & holidays in Admin"
-                    onClick={() => {
-                      setAdminTab('teams');
-                      setActiveModule('admin');
-                    }}
-                    className="text-xs font-medium text-primary hover:underline cursor-pointer shrink-0 whitespace-nowrap"
-                  >
-                    Manage →
-                  </button>
-                )}
-              </div>
-              <p className="text-sm font-semibold text-foreground truncate">{organization.name}</p>
-              <dl className="mt-2 space-y-1.5 text-xs">
-                <div className="flex items-baseline justify-between gap-3">
-                  <dt className="text-muted-foreground">Working days</dt>
-                  <dd className="text-right font-medium text-foreground">
-                    {formatWorkingDaysLabel(workingDays)}
-                  </dd>
-                </div>
-                <div className="flex items-baseline justify-between gap-3">
-                  <dt className="text-muted-foreground">Work hours</dt>
-                  <dd className="text-right font-medium text-foreground tabular-nums">
-                    {formatHour(calSettings.workStartHour)}–{formatHour(calSettings.workEndHour)}
-                  </dd>
-                </div>
-              </dl>
-              <div className="mt-2.5 border-t border-border pt-2">
-                <p className="text-xs font-medium text-muted-foreground mb-1.5">
-                  Holidays in {formatMonthYear(toIsoDate(miniMonthDate))}
-                </p>
-                {monthHolidays.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No holidays this month</p>
-                ) : (
-                  <ul className="space-y-1.5">
-                    {monthHolidays.map((h) => (
-                      <li key={h.id} className="flex items-center justify-between gap-2 text-xs">
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                              h.kind === 'public' ? 'bg-rose-500' : 'bg-amber-500'
-                            }`}
-                          />
-                          <span className="truncate text-foreground">{h.name}</span>
-                        </span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
-                          {formatShortDate(h.date)}
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {activeModule === 'calendar' && <CalendarSidebarSection live={liveModule === 'calendar'} />}
 
       {/* MEETINGS SIDEBAR */}
       {activeModule === 'meetings' && <MeetingsSidebarSection />}

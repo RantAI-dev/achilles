@@ -7941,6 +7941,195 @@
         }
       }
     },
+    "/v1/crdt/{assetId}/state": {
+      "get": {
+        "tags": [
+          "crate::crdt::handlers"
+        ],
+        "summary": "Reads the whole committed state of one document as one Yjs v1 update, under the same\n404 rule as the ticket route. PostgreSQL is the source: a room's live document is\nnever read here.",
+        "operationId": "document_state",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The whole document state as one Yjs v1 update",
+            "headers": {
+              "Achilles-Crdt-Generation": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "description": "The generation the state was read at"
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "400": {
+            "description": "Path assetId is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No view access, or the asset is missing, foreign, trashed, or of a kind with no handler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many state merges at once",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/crdt/{assetId}/ws-ticket": {
+      "post": {
+        "tags": [
+          "crate::crdt::handlers"
+        ],
+        "summary": "Issues a single-use ticket scoped to one document, bound to the caller's session and\n`Origin`, after the 404 rule above.",
+        "operationId": "issue_document_ticket",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "One-time document WebSocket authentication ticket",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WsTicketResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Path assetId is not a valid UUID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No view access, or the asset is missing, foreign, trashed, or of a kind with no handler",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "WebSocket ticket store is full",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/departments": {
       "get": {
         "tags": [],
@@ -19863,7 +20052,7 @@
           {
             "name": "view",
             "in": "query",
-            "description": "my_drive, shared_with_me, starred or space",
+            "description": "my_drive, shared_with_me, starred, space or trash (newest trashedAt first)",
             "required": true,
             "schema": {
               "type": "string"
@@ -20103,6 +20292,77 @@
           },
           "404": {
             "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Permanently deletes one trashed asset the caller may purge.",
+        "operationId": "purge_asset",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Asset permanently deleted"
+          },
+          "400": {
+            "description": "Invalid asset id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not purge this asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asset is not in Trash, or is under a legal hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -20861,6 +21121,86 @@
         }
       }
     },
+    "/v1/workspace/assets/{assetId}/restore": {
+      "post": {
+        "tags": [],
+        "summary": "Restores one trashed asset, clearing `trashedAt` and `purgeAt`.",
+        "operationId": "restore_asset",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asset restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not restore this asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asset is not in Trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/assets/{assetId}/share-links": {
       "get": {
         "tags": [],
@@ -21442,6 +21782,86 @@
                 "description": "Seconds to wait before retrying"
               }
             },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/assets/{assetId}/trash": {
+      "post": {
+        "tags": [],
+        "summary": "Moves one live asset to Trash, setting `trashedAt` and `purgeAt` thirty days out.",
+        "operationId": "trash_asset",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Asset moved to Trash",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not trash this asset",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asset is already trashed",
             "content": {
               "application/json": {
                 "schema": {
@@ -22330,6 +22750,103 @@
         }
       }
     },
+    "/v1/workspace/storage": {
+      "get": {
+        "tags": [],
+        "summary": "Reads the caller's org storage figures. Guests are refused.",
+        "operationId": "get_workspace_storage",
+        "responses": {
+          "200": {
+            "description": "Org storage figures",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceStorageResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guests do not read org storage figures",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/trash/empty": {
+      "post": {
+        "tags": [],
+        "summary": "Permanently deletes the caller's trashed assets, at most 500 per call.",
+        "operationId": "empty_trash",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous Empty Trash response, to continue after the rows it already examined",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Trash emptied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmptyTrashResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/uploads": {
       "post": {
         "tags": [],
@@ -23048,6 +23565,17 @@
               {
                 "$ref": "#/components/schemas/CurrentVersionResponse",
                 "description": "The file's current version on single-asset answers (attach, thumbnail, duplicate and\nget); always `null` in list rows, for files too, and for non-file assets."
+              }
+            ]
+          },
+          "fileSummary": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/FileSummaryResponse",
+                "description": "The file summary for a file asset with a current version; `null` for every other\nkind. Present on list rows too, unlike `currentVersion`."
               }
             ]
           },
@@ -25713,6 +26241,48 @@
         "description": "Optional empty JSON body for `decline`, `cancel`, and `leave`.",
         "additionalProperties": false
       },
+      "EmptyTrashResponse": {
+        "type": "object",
+        "description": "What one Empty Trash call purged.",
+        "required": [
+          "purgedCount",
+          "skippedHeldCount",
+          "skippedRefusedCount",
+          "failedCount",
+          "hasMore"
+        ],
+        "properties": {
+          "failedCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "hasMore": {
+            "type": "boolean"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "purgedCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skippedHeldCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skippedRefusedCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
       "EndReasonResponse": {
         "type": "string",
         "description": "Reason a meeting session ended.",
@@ -26412,6 +26982,27 @@
           },
           "url": {
             "type": "string"
+          }
+        }
+      },
+      "FileSummaryResponse": {
+        "type": "object",
+        "description": "The file facts on an asset row (list rows and single reads): size, content type and\nwhether a thumbnail exists. `null` for every non-file asset.",
+        "required": [
+          "sizeBytes",
+          "contentType",
+          "hasThumbnail"
+        ],
+        "properties": {
+          "contentType": {
+            "type": "string"
+          },
+          "hasThumbnail": {
+            "type": "boolean"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },
@@ -38219,6 +38810,39 @@
           },
           "spaceCreationPolicy": {
             "type": "string"
+          }
+        }
+      },
+      "WorkspaceStorageResponse": {
+        "type": "object",
+        "description": "The caller's org storage figures: used, active and trash bytes beside the limit.",
+        "required": [
+          "usedBytes",
+          "activeBytes",
+          "trashBytes",
+          "limitBytes"
+        ],
+        "properties": {
+          "activeBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "limitBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The org quota in bytes. `9007199254740991` (2^53 - 1) means no limit is configured.",
+            "minimum": 0
+          },
+          "trashBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "usedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       },

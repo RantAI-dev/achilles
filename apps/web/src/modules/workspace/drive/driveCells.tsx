@@ -22,7 +22,7 @@ export function placeLabel(ownerId: string, currentUserId: string): string {
 }
 
 /** The full date behind a relative Modified label, for its `title`. */
-function fullDateLabel(iso: string): string {
+export function fullDateLabel(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
   try {

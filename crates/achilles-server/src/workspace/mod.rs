@@ -11,11 +11,14 @@ mod settings;
 mod share_links;
 mod sharing;
 mod spaces;
+mod storage;
 
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceCaller;
-use achilles_workspace::assets::view::{AssetAccess, AssetSpace, AssetView, CurrentVersionView};
+use achilles_workspace::assets::view::{
+    AssetAccess, AssetSpace, AssetView, CurrentVersionView, FileSummaryView,
+};
 use achilles_workspace::spaces::{Space, SpaceAccess, SpaceMember};
 use axum::Router;
 use axum::body::Body;
@@ -32,6 +35,7 @@ use crate::web_guard::percent_decode_lossy;
 pub(crate) fn router() -> Router<OrgState> {
     Router::new()
         .merge(settings::router())
+        .merge(storage::router())
         .merge(spaces::router())
         .merge(assets::router())
         .merge(sharing::router())
@@ -45,6 +49,7 @@ pub(crate) fn router() -> Router<OrgState> {
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
     let mut doc = settings::SettingsDoc::openapi();
+    doc.merge(storage::StorageDoc::openapi());
     doc.merge(spaces::SpacesDoc::openapi());
     doc.merge(assets::AssetsDoc::openapi());
     doc.merge(sharing::SharingDoc::openapi());
@@ -263,6 +268,26 @@ impl From<CurrentVersionView> for CurrentVersionResponse {
     }
 }
 
+/// The file facts on an asset row (list rows and single reads): size, content type and
+/// whether a thumbnail exists. `null` for every non-file asset.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FileSummaryResponse {
+    pub size_bytes: i64,
+    pub content_type: String,
+    pub has_thumbnail: bool,
+}
+
+impl From<FileSummaryView> for FileSummaryResponse {
+    fn from(summary: FileSummaryView) -> Self {
+        Self {
+            size_bytes: summary.size_bytes,
+            content_type: summary.content_type,
+            has_thumbnail: summary.has_thumbnail,
+        }
+    }
+}
+
 /// One asset as the API returns it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -281,6 +306,9 @@ pub(crate) struct AssetResponse {
     /// The file's current version on single-asset answers (attach, thumbnail, duplicate and
     /// get); always `null` in list rows, for files too, and for non-file assets.
     pub current_version: Option<CurrentVersionResponse>,
+    /// The file summary for a file asset with a current version; `null` for every other
+    /// kind. Present on list rows too, unlike `currentVersion`.
+    pub file_summary: Option<FileSummaryResponse>,
 }
 
 impl From<AssetView> for AssetResponse {
@@ -301,6 +329,7 @@ impl From<AssetView> for AssetResponse {
             purge_at: asset.purge_at,
             access: AssetAccessResponse::from(asset.access),
             current_version: asset.current_version.map(CurrentVersionResponse::from),
+            file_summary: asset.file_summary.map(FileSummaryResponse::from),
         }
     }
 }

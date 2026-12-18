@@ -22,7 +22,7 @@ import { WorkspaceWorkLinks } from './WorkspaceWorkLinks';
 import { AssetEditorRoute } from './drive/AssetEditorRoute';
 import { AssetHeader } from './drive/AssetHeader';
 import { DriveDialogs, MoveAndLinkDialogs } from './drive/DriveDialogs';
-import { DriveEmptyState } from './drive/DriveEmptyState';
+import { DriveEmptyState, DriveLoadingRows } from './drive/DriveEmptyState';
 import { DriveFileGrid } from './drive/DriveFileGrid';
 import { DriveFileList } from './drive/DriveFileList';
 import { DriveTitleBar } from './drive/DriveTitleBar';
@@ -30,23 +30,26 @@ import { DriveToolbar } from './drive/DriveToolbar';
 import { HiddenKindCard } from './drive/HiddenKindCard';
 import { placeLabel } from './drive/driveCells';
 import {
-  SORT_DEFAULT_DIR,
   type AssetActionTarget,
   type DriveAssetActions,
-  type DriveSortDir,
-  type DriveSortKey,
   type DriveTypeFilter,
   type LinkAssetTarget,
 } from './drive/driveTypes';
+import { DriveUploadsFeedback } from './drive/DriveUploadsPanel';
+import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
+import { TrashView } from './drive/TrashView';
+import { TrashedAssetView } from './drive/TrashedAssetView';
+import { useDriveTrash } from './drive/useDriveTrash';
+import { useDriveUploads } from './uploads/useDriveUploads';
 import { useDriveFilters } from './drive/useDriveFilters';
+import { useDebouncedSearch } from './drive/useDebouncedSearch';
+import { useDriveSort } from './drive/useDriveSort';
 import { useEditorAsset } from './drive/useEditorAsset';
 import { useAssetProjectLinks } from './drive/projectLinks';
 import { useSessionEpoch } from '../../api/RuntimeProvider';
+import { useAssetDownload } from './drive/useAssetDownload';
 import { clearShareLinkEnd, markOpenedShareLinkUnstarred, useShareLinkEnd } from './shareLinkOpened';
-
-/** The rows of skeleton shown while the first page loads. */
-const SKELETON_ROWS = [0, 1, 2, 3, 4];
 
 export const WorkspaceModule: React.FC = () => {
   const {
@@ -70,10 +73,9 @@ export const WorkspaceModule: React.FC = () => {
 
   const [layout, setLayout] = useState<'grid' | 'list'>('list');
   const [searchQuery, setSearchQuery] = useState('');
-  const [debouncedQ, setDebouncedQ] = useState('');
+  const debouncedQ = useDebouncedSearch(searchQuery);
   const [typeFilter, setTypeFilter] = useState<DriveTypeFilter>('all');
-  const [sortKey, setSortKey] = useState<DriveSortKey>('updatedAt');
-  const [sortDir, setSortDir] = useState<DriveSortDir>('desc');
+  const isTrash = driveSection === 'trash' && !selectedSpaceId;
   const [sharingAssetId, setSharingAssetId] = useState<string | null>(null);
   const [movingAsset, setMovingAsset] = useState<AssetActionTarget | null>(null);
   const [linkingAsset, setLinkingAsset] = useState<LinkAssetTarget | null>(null);
@@ -93,15 +95,9 @@ export const WorkspaceModule: React.FC = () => {
     setRenamingAsset(null);
   }
 
-  // The search box reaches the server 250 ms after the reader stops typing; trimmed, and an
-  // empty box sends no q at all.
-  useEffect(() => {
-    const timer = setTimeout(() => setDebouncedQ(searchQuery.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-
   const showProjects = canAccess('tasks');
-  const scopeActive = showProjects && activeProjectScope ? activeProjectScope : null;
+  // Trash lists what may be restored, whatever project the browser is scoped to.
+  const scopeActive = showProjects && activeProjectScope && !isTrash ? activeProjectScope : null;
   const projectIdsFor = useAssetProjectLinks();
   const { projectMap, scopedProject } = useDriveFilters({
     currentUser,
@@ -111,6 +107,9 @@ export const WorkspaceModule: React.FC = () => {
   });
 
   const spacesQuery = useWorkspaceSpaces();
+  const spacesById = useMemo(() => new Map((spacesQuery.data ?? []).map((s) => [s.id, s])), [spacesQuery.data]);
+  const { sort, sortParam, handleSortKeyChange, handleHeaderSort } = useDriveSort(Boolean(selectedSpaceId));
+  const driveTrash = useDriveTrash(spacesById);
   const activeSpace = useMemo(
     () =>
       selectedSpaceId
@@ -133,25 +132,29 @@ export const WorkspaceModule: React.FC = () => {
       ? activeSpace.access.canCreateAssets
       : !selectedSpaceId;
 
+  // Upload follows creating, except a guest into My Drive (the server answers 403 there);
+  // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
+  // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
+  const canUpload =
+    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
+  const driveUploads = useDriveUploads();
+
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
   const q = debouncedQ === '' ? undefined : debouncedQ;
-  // Every row of a Space shares it, so a sort by Space falls back to the default there.
-  const sort =
-    selectedSpaceId && sortKey === 'space'
-      ? { key: 'updatedAt' as const, dir: SORT_DEFAULT_DIR.updatedAt }
-      : { key: sortKey, dir: sortDir };
-  const sortParam = sort.dir === 'desc' ? `-${sort.key}` : sort.key;
 
   // Recent (the context's `all`) has no server view; every other section names one.
+  // Trash always reads newest trashedAt first, so it sends no sort.
   const listQueryParam: AssetListQuery | null = selectedSpaceId
     ? { view: 'space', spaceId: selectedSpaceId, q, kind, sort: sortParam }
-    : driveSection === 'my-drive'
-      ? { view: 'my_drive', q, kind, sort: sortParam }
-      : driveSection === 'shared-with-me'
-        ? { view: 'shared_with_me', q, kind, sort: sortParam }
-        : driveSection === 'starred'
-          ? { view: 'starred', q, kind, sort: sortParam }
-          : null;
+    : driveSection === 'trash'
+      ? { view: 'trash', q, kind }
+      : driveSection === 'my-drive'
+        ? { view: 'my_drive', q, kind, sort: sortParam }
+        : driveSection === 'shared-with-me'
+          ? { view: 'shared_with_me', q, kind, sort: sortParam }
+          : driveSection === 'starred'
+            ? { view: 'starred', q, kind, sort: sortParam }
+            : null;
   const isRecent = listQueryParam === null;
 
   const listQuery = useWorkspaceAssets(listQueryParam ?? { view: 'my_drive' }, {
@@ -201,7 +204,8 @@ export const WorkspaceModule: React.FC = () => {
   }, [users]);
 
   // The opened file comes from the server; the Drive list reads the same hooks.
-  const { query: openedQuery, opened, loading: openedLoading, linkUnsupported } = useEditorAsset(activeAssetId);
+  const { query: openedQuery, opened, loading: openedLoading, linkUnsupported, fileAsset, fileShareLinkId } =
+    useEditorAsset(activeAssetId);
   const sessionEpoch = useSessionEpoch();
   const shareLinkEnd = useShareLinkEnd(activeAssetId, sessionEpoch, currentUser.id);
   // Normal access keeping the file open forgets why its link ended: losing that access later
@@ -215,9 +219,10 @@ export const WorkspaceModule: React.FC = () => {
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
   const { createFile } = useCreateFile();
-
   const failToast = (title: string, err: unknown) =>
     showToast(title, formatMutationError(err), 'info');
+
+  const downloadAsset = useAssetDownload((err) => failToast('Could not download file', err));
 
   // One star change per file at a time: a second click on the old state would send it again.
   const starring = useRef(new Set<string>());
@@ -246,6 +251,8 @@ export const WorkspaceModule: React.FC = () => {
         .mutateAsync({ assetId: asset.id, body: {} })
         .catch((err) => failToast('Could not duplicate file', err));
     },
+    download: downloadAsset,
+    trash: driveTrash.trash,
   };
 
   // Share opens for one asset id, from the list, a card, a menu, or an open file's header.
@@ -259,25 +266,16 @@ export const WorkspaceModule: React.FC = () => {
     />
   );
 
-  const handleSortKeyChange = (key: DriveSortKey) => {
-    setSortKey(key);
-    setSortDir(SORT_DEFAULT_DIR[key]);
-  };
-
-  const handleHeaderSort = (key: DriveSortKey) => {
-    if (key === sort.key) {
-      setSortKey(key);
-      setSortDir(sort.dir === 'asc' ? 'desc' : 'asc');
-    } else {
-      handleSortKeyChange(key);
-    }
-  };
-
   // Every kind goes through the one create hook, which chooses the place as this screen's
   // selected Space. Base keeps the template dialog (see DriveNewMenu).
   const handleCreateAsset = (type: WorkspaceAssetType) => {
     if (type === 'base') return;
     void createFile(type, { fromWorkspace: true });
+  };
+
+  // Uploads land in the selected Space, else My Drive: the same place New creates from here.
+  const handleUploadFiles = (files: FileList) => {
+    driveUploads.enqueue(Array.from(files), selectedSpaceId);
   };
 
   const clearFilters = () => {
@@ -289,6 +287,38 @@ export const WorkspaceModule: React.FC = () => {
 
   // Active Asset Interactive Editor/Preview
   if (activeAssetId) {
+    // A trashed asset never opens its editor: it shows its trashed state with Restore.
+    if (openedQuery.data?.trashedAt && !isRefused(openedQuery.error)) {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          <TrashedAssetView
+            asset={openedQuery.data}
+            currentUserId={currentUser.id}
+            spacesById={spacesById}
+            onBack={() => {
+              setDriveSection('trash');
+              setSelectedSpaceId(null);
+              setActiveAssetId(null);
+            }}
+          />
+        </div>
+      );
+    }
+    if (!opened && fileAsset) {
+      return (
+        <div className="h-full flex flex-col bg-background overflow-hidden">
+          <FileView
+            key={fileAsset.id}
+            asset={fileAsset}
+            shareLinkId={fileShareLinkId}
+            linkEnd={shareLinkEnd}
+            onBack={() => setActiveAssetId(null)}
+            onError={(err) => failToast('Could not download file', err)}
+          />
+        </div>
+      );
+    }
+
     if (!opened) {
       return (
         <div className="h-full flex flex-col bg-background overflow-hidden">
@@ -296,9 +326,7 @@ export const WorkspaceModule: React.FC = () => {
             loading={openedLoading}
             linkEnd={shareLinkEnd}
             error={openedQuery.error}
-            unsupported={
-              (openedQuery.data?.kind === 'file' && !isRefused(openedQuery.error)) || linkUnsupported
-            }
+            unsupported={linkUnsupported}
             onBack={() => setActiveAssetId(null)}
           />
         </div>
@@ -327,6 +355,7 @@ export const WorkspaceModule: React.FC = () => {
         canMove={rights.canMove}
         canLinkToProject={rights.canMove && showProjects}
         canShare={canShareActiveAsset}
+        canTrash={openedQuery.data ? driveTrash.canTrash(openedQuery.data) : false}
         actions={assetActions}
         onToggleStar={opened.canStar ? toggleOpenedStar : undefined}
       />
@@ -426,7 +455,10 @@ export const WorkspaceModule: React.FC = () => {
           canEditActiveSpace={canEditActiveSpace}
           onCreateAsset={handleCreateAsset}
           onOpenBaseTemplate={openBaseTemplateModal}
-          showSort={!isRecent}
+          canUpload={canUpload}
+          onUploadFiles={handleUploadFiles}
+          showSort={!isRecent && !isTrash}
+          inTrash={isTrash}
           inSpace={Boolean(selectedSpaceId)}
           sortKey={sort.key}
           onSortKeyChange={handleSortKeyChange}
@@ -435,6 +467,7 @@ export const WorkspaceModule: React.FC = () => {
 
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
+        <DriveUploadsFeedback driveUploads={driveUploads} onOpenTrash={driveTrash.openTrash} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">
             <p className="text-sm text-muted-foreground">This Space is not available</p>
@@ -454,14 +487,7 @@ export const WorkspaceModule: React.FC = () => {
             </div>
           </div>
         ) : showLoading ? (
-          <div className="space-y-2" role="status" aria-label="Loading files">
-            {SKELETON_ROWS.map((row) => (
-              <div
-                key={row}
-                className="h-12 rounded-lg bg-muted/40 animate-pulse motion-reduce:animate-none"
-              />
-            ))}
-          </div>
+          <DriveLoadingRows />
         ) : loadError && rows.length === 0 ? (
           <div className="py-16 text-center space-y-3">
             <p className="text-sm text-muted-foreground">
@@ -487,7 +513,19 @@ export const WorkspaceModule: React.FC = () => {
                 </Button>
               </div>
             )}
-            {rows.length === 0 ? (
+            {isTrash ? (
+              <TrashView
+                assets={rows}
+                currentUserId={currentUser.id}
+                spacesById={spacesById}
+                onOpen={setActiveAssetId}
+                hasFilters={hasFilters}
+                onClearFilters={clearFilters}
+                hasMore={hasNextPage}
+                isFetchingNextPage={listQuery.isFetchingNextPage}
+                onShowMore={() => void listQuery.fetchNextPage()}
+              />
+            ) : rows.length === 0 ? (
               <DriveEmptyState
                 scopedProject={scopedProject}
                 recentOnly={isRecent}
@@ -504,6 +542,7 @@ export const WorkspaceModule: React.FC = () => {
                 projectIdsFor={projectIdsFor}
                 usersById={usersById}
                 currentUserId={currentUser.id}
+                spacesById={spacesById}
                 sortable={!isRecent}
                 sortKey={sort.key}
                 sortDir={sort.dir}
@@ -519,9 +558,10 @@ export const WorkspaceModule: React.FC = () => {
                 projectIdsFor={projectIdsFor}
                 usersById={usersById}
                 currentUserId={currentUser.id}
+                spacesById={spacesById}
               />
             )}
-            {!isRecent && hasNextPage && (
+            {!isRecent && !isTrash && hasNextPage && (
               <div className="mt-4 flex justify-center">
                 <Button
                   type="button"

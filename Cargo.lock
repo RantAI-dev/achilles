@@ -82,6 +82,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-collab"
+version = "0.1.0"
+dependencies = [
+ "achilles-auth",
+ "achilles-collab",
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-docs",
+ "achilles-realtime",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+ "yrs",
+]
+
+[[package]]
 name = "achilles-contacts"
 version = "0.1.0"
 dependencies = [
@@ -118,6 +138,7 @@ version = "0.1.0"
 dependencies = [
  "achilles-blobs",
  "achilles-core",
+ "achilles-crdt",
  "achilles-db",
  "achilles-workspace",
  "serde",
@@ -153,6 +174,22 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "achilles-docs"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-doc-codec",
+ "achilles-docs",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
+ "yrs",
 ]
 
 [[package]]
@@ -262,10 +299,12 @@ dependencies = [
  "achilles-auth",
  "achilles-blobs",
  "achilles-calendar",
+ "achilles-collab",
  "achilles-contacts",
  "achilles-core",
  "achilles-crdt",
  "achilles-db",
+ "achilles-docs",
  "achilles-meetings",
  "achilles-message",
  "achilles-notify",
@@ -291,6 +330,7 @@ dependencies = [
  "tracing-subscriber",
  "utoipa",
  "uuid",
+ "yrs",
 ]
 
 [[package]]

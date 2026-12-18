@@ -56,3 +56,4 @@ share_recipient_not_found	404	No active person or group in this organization mat
 share_link_expired	404	This share link has expired. Ask the person who sent it for a new link.
 share_link_revoked	404	This share link was revoked. Ask the person who sent it for a new link.
 share_self_grant	409	You already have access to this asset. Ask someone else who can share it to add you directly.
+asset_legal_hold	409	This file is under a legal hold and cannot be deleted.

@@ -1,0 +1,400 @@
+// Drive uploads on the demo door: the New menu's Upload item where creating is allowed (and
+// nowhere else), progress in the panel, the storage-limit banner, and Download through the
+// presigned JSON answer. The demo store outlives one test, so each starts from the fixtures.
+// "Not offered" is asserted on a match count: a failing `expect(element).toBeNull()` makes bun
+// serialize the whole React-fiber element, which hangs the run instead of reporting the rule.
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { ApiError } from '../../../../api/errors';
+import type { FetchLike } from '../../../../api/http';
+import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
+import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
+import { DriveUploadsPanel } from '../DriveUploadsPanel';
+import type { UploadItem } from '../../uploads/useDriveUploads';
+import {
+  ALEX_ID,
+  JORDAN_ID,
+  PersonaSwitcher,
+  TAYLOR_ID,
+  driveRuntime,
+  mountDrive,
+  resetDemo,
+  setSelectedSpace,
+  switchToUser,
+  waitForRequest,
+  type DemoRewrite,
+  type RecordedRequest,
+} from './demoDriveHarness';
+
+const COMPANY_SPACE_ID = '7a1e0000-0000-4000-8000-000000000001';
+const STORAGE_LIMIT_TEXT =
+  'Your organization has reached its Workspace storage limit. Delete files or empty Trash to free space.';
+
+afterEach(() => {
+  cleanup();
+  resetDemo();
+});
+
+/** Opens the New menu and hands back its Upload files item. */
+async function openNewMenu(): Promise<HTMLElement> {
+  await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+  return screen.findByRole('menuitem', { name: 'Upload files' });
+}
+
+async function uploadViaInput(name: string): Promise<void> {
+  const input = document.querySelector('input[type="file"]');
+  expect(input).toBeTruthy();
+  const file = new File(['%PDF-1.7 drive upload'], name, { type: 'application/pdf' });
+  await fireEvent.change(input!, { target: { files: [file] } });
+}
+
+/** A runtime whose presigned PUTs take `delayMs`, so progress is on screen long enough to read. */
+function delayedRuntime(recorded: RecordedRequest[], delayMs: number): RuntimeHandle {
+  const base = driveRuntime(recorded);
+  const demo = demoRuntime!;
+  const external: FetchLike = async (input, init) => {
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+    return demo.fetch(input, init);
+  };
+  return { ...base, router: { ...base.router, external: () => external } };
+}
+
+describe('Upload in the New menu', () => {
+  it('offers Upload files to an editor in My Drive', async () => {
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    expect(await openNewMenu()).toBeTruthy();
+  });
+
+  it('keeps the menu visible on a server door with no creatable kind', async () => {
+    mountDrive(undefined, { access: { capabilities: ['workspace'], migrated: ['workspace'] } });
+    await screen.findByRole('table');
+    expect(await openNewMenu()).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Document' }).length).toBe(0);
+  });
+
+  it('is not offered to a viewer of a Space', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(JORDAN_ID));
+    act(() => setSelectedSpace!(COMPANY_SPACE_ID));
+    expect(await screen.findByText('Read-only')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: /^New$/ }).length).toBe(0);
+    expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
+  });
+
+  it('is not offered to a guest in My Drive', async () => {
+    mountDrive(driveRuntime([]), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    act(() => switchToUser!(TAYLOR_ID));
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
+    expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
+  });
+});
+
+describe('uploading through the panel', () => {
+  it('shows progress, then the file joins the list', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(delayedRuntime(recorded, 250));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+
+    const bar = await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
+    expect(bar.getAttribute('aria-valuenow')).toBe('0');
+
+    // Progress then completes: the bar leaves the uploading state and the row settles.
+    await waitFor(() => {
+      expect(screen.queryAllByRole('progressbar').length).toBe(0);
+    });
+    expect(await screen.findByText('Added to Drive')).toBeTruthy();
+
+    const table = await screen.findByRole('table');
+    await waitFor(() => {
+      expect(within(table).getByText('notes.pdf')).toBeTruthy();
+    });
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/uploads');
+    await waitForRequest(recorded, (r) => r.method === 'POST' && r.path === '/v1/workspace/files');
+  });
+
+  it('an attached upload refreshes the storage figures', async () => {
+    const recorded: RecordedRequest[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const epoch of [0, 1, 2, 3]) {
+      client.setQueryData(workspaceKeys.storage(epoch), { usedBytes: 0, activeBytes: 0, trashBytes: 0, limitBytes: 100 });
+    }
+    mountDrive(driveRuntime(recorded), { client });
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+
+    await waitFor(() => {
+      const queries = client.getQueryCache().findAll({ queryKey: ['workspace'] });
+      const live = queries.find((query) => query.queryKey[2] === 'assets')?.queryKey[1];
+      const refreshed = queries
+        .filter((query) => query.queryKey[2] === 'storage' && query.state.isInvalidated)
+        .map((query) => query.queryKey[1]);
+      expect(live).toBeDefined();
+      expect(refreshed).toEqual([live]);
+    });
+  });
+
+  it('a full org shows the storage-limit banner and no Retry', async () => {
+    const refuse: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
+        throw new ApiError({ status: 409, code: 'workspace_storage_limit_reached', message: STORAGE_LIMIT_TEXT });
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuse));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('big.pdf');
+
+    // The row settles as failed in the same render that decides the banner, so once Dismiss is
+    // there the banner is either on screen or the code did not select it: no waiting on a timeout.
+    await screen.findByRole('button', { name: 'Dismiss upload of big.pdf' });
+    const banners = screen.queryAllByRole('alert');
+    expect(banners.length).toBe(1);
+    expect(banners[0].textContent).toContain(STORAGE_LIMIT_TEXT);
+    expect(await screen.findByText('big.pdf')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of big.pdf' }).length).toBe(0);
+  });
+
+  it('enqueueing again does not bring back a dismissed storage banner for the old failed row', async () => {
+    let initAttempts = 0;
+    const refuseFirst: DemoRewrite = (req, body) => {
+      if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {
+        initAttempts += 1;
+        if (initAttempts === 1) {
+          throw new ApiError({ status: 409, code: 'workspace_storage_limit_reached', message: STORAGE_LIMIT_TEXT });
+        }
+      }
+      return body;
+    };
+    mountDrive(driveRuntime([], refuseFirst));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('big.pdf');
+    await screen.findByRole('button', { name: 'Dismiss upload of big.pdf' });
+    expect(screen.queryAllByRole('alert').length).toBe(1);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss storage limit message' }));
+    expect(screen.queryAllByRole('alert').length).toBe(0);
+
+    await openNewMenu();
+    await uploadViaInput('small.pdf');
+    const table = await screen.findByRole('table');
+    await waitFor(() => {
+      expect(within(table).getByText('small.pdf')).toBeTruthy();
+    });
+    expect(screen.queryAllByRole('alert').length).toBe(0);
+  });
+});
+
+/** A runtime whose presigned PUTs hang until their abort signal fires. */
+function hangingPutRuntime(
+  recorded: RecordedRequest[],
+  state: { puts: number; aborted: boolean }
+): RuntimeHandle {
+  const base = driveRuntime(recorded);
+  const external: FetchLike = (_input, init) => {
+    state.puts += 1;
+    return new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => {
+        state.aborted = true;
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  return { ...base, router: { ...base.router, external: () => external } };
+}
+
+describe('the queue is tied to the session', () => {
+  it('a persona switch cancels the upload and clears the panel', async () => {
+    const state = { puts: 0, aborted: false };
+    mountDrive(hangingPutRuntime([], state), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+    await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
+
+    act(() => switchToUser!(JORDAN_ID));
+    await waitFor(() => {
+      expect(screen.queryAllByRole('progressbar').length).toBe(0);
+    });
+    expect(state.aborted).toBe(true);
+    expect(screen.queryAllByText('Upload cancelled').length).toBe(0);
+  });
+
+  it('unmounting the Drive aborts the PUT', async () => {
+    const state = { puts: 0, aborted: false };
+    const mounted = mountDrive(hangingPutRuntime([], state));
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadViaInput('notes.pdf');
+    await screen.findByRole('progressbar', { name: 'Uploading notes.pdf' });
+
+    act(() => mounted.unmount());
+    expect(state.aborted).toBe(true);
+  });
+});
+
+/** Uploads+attaches one PDF on the demo door itself, as the default persona. */
+async function seedUploadedFile(title: string, contentType = 'application/pdf'): Promise<string> {
+  const fetch = demoRuntime!.fetch;
+  fetch.setActingUser(ALEX_ID);
+  const bytes = new TextEncoder().encode('%PDF-1.7 seeded file\n');
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  const sha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  const created = await fetch('/v1/workspace/uploads', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ filename: title, contentType, sizeBytes: bytes.byteLength, sha256 }),
+  });
+  expect(created.status).toBe(201);
+  const body = (await created.json()) as {
+    blob: { id: string };
+    upload: { url: string; headers: { name: string; value: string }[] };
+  };
+  const headers: Record<string, string> = {};
+  for (const h of body.upload.headers) headers[h.name] = h.value;
+  expect((await fetch(body.upload.url, { method: 'PUT', headers, body: bytes })).status).toBe(200);
+  expect(
+    (
+      await fetch(`/v1/blobs/${body.blob.id}/complete`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      })
+    ).status
+  ).toBe(200);
+  const attached = await fetch('/v1/workspace/files', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ blobId: body.blob.id }),
+  });
+  expect(attached.status).toBe(201);
+  return ((await attached.json()) as { id: string }).id;
+}
+
+describe('Download', () => {
+  // A browser saves a `download` anchor's file; happy-dom would navigate its one shared window to
+  // the `blob:` href instead, and every later mount of the Drive then opens on Home.
+  const downloads: { href: string; download: string }[] = [];
+  const realCreateElement = document.createElement.bind(document);
+  beforeEach(() => {
+    downloads.length = 0;
+    document.createElement = ((tagName: string) => {
+      const el = realCreateElement(tagName);
+      if (tagName.toLowerCase() === 'a') {
+        const anchor = el as HTMLAnchorElement;
+        anchor.click = () => {
+          downloads.push({ href: anchor.href, download: anchor.download });
+        };
+      }
+      return el;
+    }) as typeof document.createElement;
+  });
+  afterEach(() => {
+    document.createElement = realCreateElement;
+  });
+
+  it('the row menu downloads through the download route, never a redirect fetch', async () => {
+    const assetId = await seedUploadedFile('report.pdf');
+    const recorded: RecordedRequest[] = [];
+    const externalCalls: string[] = [];
+    const base = driveRuntime(recorded);
+    const demo = demoRuntime!;
+    const external: FetchLike = async (input, init) => {
+      externalCalls.push(String(input));
+      return demo.fetch(input, init);
+    };
+    mountDrive({ ...base, router: { ...base.router, external: () => external } });
+    const table = await screen.findByRole('table');
+    const row = within(table).getByText('report.pdf').closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Download' }));
+
+    const download = await waitForRequest(
+      recorded,
+      (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
+    );
+    expect(download.path).toContain('variant=file');
+    // The presigned bytes are fetched through `external` (never the recorded transport),
+    // and only after the download route answered.
+    await waitFor(() => {
+      expect(externalCalls.some((u) => u.includes('demo-downloads'))).toBe(true);
+    });
+    await waitFor(() => {
+      expect(downloads.map((d) => d.download)).toEqual(['report.pdf']);
+    });
+  });
+
+  it('a non-file row menu offers no Download', async () => {
+    mountDrive(driveRuntime([]));
+    await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
+    await screen.findByRole('heading', { level: 1, name: 'My Drive' });
+    const table = await screen.findByRole('table');
+    const row = within(table).getByText('Personal Q1 Leadership Scratchpad').closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
+    await screen.findByRole('menuitem', { name: 'Open' });
+    expect(screen.queryAllByRole('menuitem', { name: 'Download' }).length).toBe(0);
+  });
+
+  it('the open file view downloads a file no editor here opens', async () => {
+    // A PDF now opens in the preview; an archive is a type no viewer here opens.
+    const assetId = await seedUploadedFile('card-scans.zip', 'application/zip');
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    await userEvent.click(await screen.findByText('card-scans.zip'));
+    expect(await screen.findByText('There is no preview for this type of file here. Download it to open it.')).toBeTruthy();
+    await userEvent.click(screen.getAllByRole('button', { name: 'Download' })[0]!);
+    await waitForRequest(
+      recorded,
+      (r) => r.method === 'GET' && r.path.includes(`/v1/workspace/assets/${assetId}/download`)
+    );
+  });
+});
+
+describe('the uploads panel rows', () => {
+  it('hides Cancel once the file is attached, and shows it before', () => {
+    const attached: UploadItem = {
+      id: 'u-attached',
+      name: 'attached.jpg',
+      status: 'attaching',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: 'asset-1',
+    };
+    const pending: UploadItem = {
+      id: 'u-pending',
+      name: 'pending.pdf',
+      status: 'uploading',
+      step: 'uploading',
+      progress: 0,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    render(
+      <DriveUploadsPanel uploads={[attached, pending]} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />
+    );
+    expect(screen.queryAllByRole('button', { name: 'Cancel upload of attached.jpg' }).length).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Cancel upload of pending.pdf' }).length).toBe(1);
+  });
+});

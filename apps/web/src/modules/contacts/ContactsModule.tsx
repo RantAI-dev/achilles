@@ -1,3 +1,6 @@
+import { MessageSquarePlus } from 'lucide-react';
+import { cn } from '../../lib/cn';
+import { AddExternalContact } from './AddExternalContact';
 import { useServerNavigation } from '../tasks/serverWork/navigation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccess } from '../../api/AccessProvider';
@@ -11,11 +14,14 @@ import { ContactsHeaderActions, contactsSearchLabel } from './ContactsHeaderActi
 import { PageHeader } from '../../components/layout/PageHeader';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { ExpandingSearch } from '../../components/ui/ExpandingSearch';
+import { SearchInput } from '../../components/ui/SearchInput';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { canViewAgent } from '../../lib/permissions';
 import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
 import { setContactsPageOpen } from './contactsPageState';
+import { ContactsFab } from './ContactsFab';
 import { ContactsPhoneHeader } from './ContactsPhoneHeader';
+import { CONTACTS_SEARCH_ID, setContactsSearchOpen, useContactsSearchOpen } from './contactsSearchState';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
 import { ContactsAgentsTab, InlineAgentsSearch } from './ContactsAgentsTab';
@@ -56,6 +62,7 @@ export const ContactsModule: React.FC = () => {
     [teamsDirectory, teams, search]
   );
   const isPhone = useIsPhone();
+  const searchOpen = useContactsSearchOpen();
   const [managingTeamId, setManagingTeamId] = useState<string | null>(null);
 
   const { scope, people, loading, failed } = useScopedPeople();
@@ -115,6 +122,22 @@ export const ContactsModule: React.FC = () => {
   // Below `lg` the profile lies over the list (see ContactProfilePanel), so the list is out of reach meanwhile.
   const overlaysList = useMediaQuery(PROFILE_OVERLAY_QUERY);
   const listCovered = (isPhone || overlaysList) && !!profile && peopleTab && !showChart;
+  // The Search button at the top opens the field. A result opens its profile over the search, and Back
+  // returns to the results with the query kept, as in iOS Contacts and Slack.
+  const phoneSearching = isPhone && searchOpen && !showChart;
+  usePhoneBack(phoneSearching, () => setContactsSearchOpen(false));
+  useEffect(() => () => setContactsSearchOpen(false), []);
+  useEffect(() => {
+    if (!isPhone) setContactsSearchOpen(false);
+  }, [isPhone]);
+  // Whenever the phone field closes (Cancel, Back), the list is whole again: nothing on screen says it is filtered.
+  useEffect(() => {
+    if (isPhone && !searchOpen) setSearch('');
+  }, [isPhone, searchOpen]);
+  // Search from the org chart goes back to the list and opens the field there, so it never stays open without one.
+  useEffect(() => {
+    if (isPhone && searchOpen && showChart) setChartOpen(false);
+  }, [isPhone, searchOpen, showChart, setChartOpen]);
   const title = teamsDirectory
     ? 'Teams'
     : tab === 'agents'
@@ -146,6 +169,11 @@ export const ContactsModule: React.FC = () => {
     setActiveModule('chat');
     chatNav.openGroupDialog(preselect);
   };
+
+  const searchLabel = contactsSearchLabel(teamsDirectory, tab);
+  const canGroupChat = peopleTab && !isGuest && canAccess('chat');
+
+  const fab = !isPhone || phoneSearching || phoneProfile ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
 
   const team = tab === 'teams' && !teamsDirectory && scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
@@ -201,31 +229,47 @@ export const ContactsModule: React.FC = () => {
         className="flex min-w-0 flex-1 flex-col"
       >
         {isPhone ? (
-          <ContactsPhoneHeader title={title} count={count}>
-            {!showChart && (
-              <ExpandingSearch
+          phoneSearching ? (
+            <div id={CONTACTS_SEARCH_ID} className="flex h-14 shrink-0 items-center gap-2 px-4">
+              <SearchInput
+                autoFocus
+                className="min-w-0 flex-1"
+                inputClassName="h-12 rounded-full border-transparent bg-muted pl-11 text-base focus:border-transparent focus:ring-0"
                 value={search}
                 onChange={setSearch}
-                label={contactsSearchLabel(teamsDirectory, tab)}
+                placeholder={searchLabel}
               />
-            )}
-            <ContactsHeaderActions
-              isPhone
-              tab={tab}
-              chartOpen={chartOpen}
-              showDepartments={showDepartments}
-              departmentsCount={departments.length}
-              setChartOpen={setChartOpen}
-              team={team}
-              onManageTeam={setManagingTeamId}
-              workTeamsEnabled={liveTeams || workTeams.enabled}
-              onOpenTeamContexts={openContexts}
-              peopleTab={peopleTab}
-              isGuest={isGuest}
-              canChat={canAccess('chat')}
-              startGroupChat={startGroupChat}
-            />
-          </ContactsPhoneHeader>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setContactsSearchOpen(false);
+                }}
+                className="h-11 shrink-0 cursor-pointer rounded-md px-1 text-[15px] font-medium text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <ContactsPhoneHeader title={title} count={count}>
+              <ContactsHeaderActions
+                isPhone
+                tab={tab}
+                chartOpen={chartOpen}
+                showDepartments={showDepartments}
+                departmentsCount={departments.length}
+                setChartOpen={setChartOpen}
+                team={team}
+                onManageTeam={setManagingTeamId}
+                workTeamsEnabled={liveTeams || workTeams.enabled}
+                onOpenTeamContexts={openContexts}
+                peopleTab={peopleTab}
+                isGuest={isGuest}
+                canChat={canAccess('chat')}
+                startGroupChat={startGroupChat}
+              />
+            </ContactsPhoneHeader>
+          )
         ) : (
           <PageHeader title={title} count={count} className="border-b border-border">
             {!showChart && (
@@ -258,8 +302,18 @@ export const ContactsModule: React.FC = () => {
             Only people who share a channel, project or Space with you.
           </p>
         )}
-        <div className="min-h-0 flex-1 overflow-y-auto scroll-fade-y">{body}</div>
+        <div className={cn('min-h-0 flex-1 overflow-y-auto scroll-fade-y', fab && 'max-md:pb-16')}>{body}</div>
       </div>
+
+      {/* The page's primary action on a phone, floating over the list as Compose does in Mail. */}
+      {fab === 'group' && (
+        <ContactsFab
+          icon={<MessageSquarePlus aria-hidden="true" className="h-[18px] w-[18px]" />}
+          label="New group chat"
+          onClick={startGroupChat}
+        />
+      )}
+      {fab === 'external' && <AddExternalContact phone />}
 
       {profile && peopleTab && !showChart && <ContactProfilePanel key={profile.id} person={profile} onClose={closeProfile} />}
 

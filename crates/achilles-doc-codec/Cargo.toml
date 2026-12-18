@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Build counters for other crates' cost tests.
+test-support = []
+
 [dependencies]
 pulldown-cmark.workspace = true
 serde.workspace = true

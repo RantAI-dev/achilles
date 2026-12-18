@@ -3,13 +3,13 @@ import { File, Folder, Share2, Star } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { useAllAssetContent } from '../../../store/assetContent';
-import type { AssetResponse } from '../../../api/clients/workspace';
+import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
 import type { BaseRecord, TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetThumbnailPreview } from '../components/AssetThumbnailPreview';
 import { AssetMoreMenu } from './AssetMoreMenu';
 import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
 import { toEditorAsset } from './editorAsset';
-import type { DriveAssetActions } from './driveTypes';
+import { EMPTY_SPACES, mayTrashAsset, type DriveAssetActions } from './driveTypes';
 
 interface DriveFileGridProps {
   assets: AssetResponse[];
@@ -22,6 +22,8 @@ interface DriveFileGridProps {
   /** The directory, by user id, for owner avatars. */
   usersById: Map<string, UserProfile>;
   currentUserId: string;
+  /** The caller's Spaces by id, for who may trash a card; empty until they load. */
+  spacesById?: ReadonlyMap<string, SpaceResponse>;
 }
 
 /** The grid layout of the Drive browser: one card per file, straight from the server. */
@@ -34,6 +36,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
   projectIdsFor,
   usersById,
   currentUserId,
+  spacesById,
 }) => {
   const allContent = useAllAssetContent();
   return (
@@ -94,7 +97,13 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                   </button>
                 </Tooltip>
               )}
-              <AssetMoreMenu asset={a} compact showProjects={showProjects} actions={actions} />
+              <AssetMoreMenu
+                asset={a}
+                compact
+                showProjects={showProjects}
+                canTrash={mayTrashAsset(a, spacesById ?? EMPTY_SPACES)}
+                actions={actions}
+              />
             </div>
           </div>
 

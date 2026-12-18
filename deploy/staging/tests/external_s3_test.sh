@@ -981,8 +981,10 @@ teardown
 
 setup "web blob upload and download use the server-returned presigned URL verbatim"
 blobs_ts="$REPO_ROOT/apps/web/src/api/clients/blobs.ts"
-grep -qF "external(created.upload.url" "$blobs_ts" \
-  || fail "uploadFile does not PUT to created.upload.url in $blobs_ts"
+grep -qF "external(upload.url" "$blobs_ts" \
+  || fail "putUploadedBytes does not PUT to upload.url in $blobs_ts"
+grep -qF "putUploadedBytes(external, created.upload," "$blobs_ts" \
+  || fail "uploadFile does not PUT to created.upload in $blobs_ts"
 grep -qF "external(url" "$blobs_ts" \
   || fail "fetchDownload does not GET the server-given url in $blobs_ts"
 grep -qE "ACHILLES_S3|8444|seaweedfs" "$blobs_ts" \

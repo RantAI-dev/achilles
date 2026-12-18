@@ -19,9 +19,11 @@ pg-tests = []
 achilles-auth.workspace = true
 achilles-blobs.workspace = true
 achilles-calendar.workspace = true
+achilles-collab.workspace = true
 achilles-contacts.workspace = true
 achilles-core = { workspace = true, features = ["axum", "openapi"] }
 achilles-crdt.workspace = true
+achilles-docs.workspace = true
 achilles-db.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
@@ -44,6 +46,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
+yrs.workspace = true
 
 [dev-dependencies]
 achilles-audit.workspace = true
@@ -129,6 +132,16 @@ required-features = ["pg-tests"]
 name = "workspace_storage_pg"
 required-features = ["pg-tests"]
 
+# Trash and Restore through the booted server.
+[[test]]
+name = "workspace_trash_pg"
+required-features = ["pg-tests"]
+
+# Permanent Trash purge through HTTP and the boot hooks.
+[[test]]
+name = "workspace_trash_purge_pg"
+required-features = ["pg-tests"]
+
 # W4-2c slice A: the prune of a pending blob past its own expiry.
 [[test]]
 name = "workspace_storage_prune_pg"
@@ -142,6 +155,16 @@ required-features = ["pg-tests"]
 # The Drive download routes name the asset in the download audit, against an in-process router.
 [[test]]
 name = "workspace_download_audit_pg"
+required-features = ["pg-tests"]
+
+# The org storage read and the asset file summary, through the booted server.
+[[test]]
+name = "workspace_storage_read_pg"
+required-features = ["pg-tests"]
+
+# The document ticket route: one 404 for no access and for a missing asset, in-process.
+[[test]]
+name = "crdt_router_pg"
 required-features = ["pg-tests"]
 
 [lints]

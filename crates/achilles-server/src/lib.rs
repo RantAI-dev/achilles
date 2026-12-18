@@ -7,6 +7,7 @@ pub mod bootstrap;
 pub mod calendar;
 pub mod calls;
 pub mod chat;
+pub mod crdt;
 pub(crate) mod json_fields;
 pub mod logging;
 pub mod meetings;
@@ -20,6 +21,8 @@ pub mod recordings;
 mod router;
 pub mod seed_dev;
 mod serve;
+pub mod storage_boot;
+mod storage_quota;
 pub mod test_jobs;
 mod web_guard;
 pub mod workspace;
@@ -36,8 +39,8 @@ pub(crate) use pending_tasks::PendingTasks;
 pub use ready::{AppState, ProbeError, ReadinessProbe};
 pub use router::{
     build_app, build_app_for_env, build_app_with_blobs, build_app_with_chat,
-    build_app_with_meetings, build_app_with_notifications, build_app_with_org,
-    build_app_with_realtime, build_router, build_router_with,
+    build_app_with_meetings, build_app_with_meetings_and_crdt, build_app_with_notifications,
+    build_app_with_org, build_app_with_realtime, build_router, build_router_with,
 };
 pub use serve::{ServerError, run};
 pub use test_jobs::TestJobsState;

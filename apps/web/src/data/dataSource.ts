@@ -1,4 +1,3 @@
-import { canViewAsset } from '../lib/permissions';
 import type {
   AgentAuditEntry,
   AgentDefinition,
@@ -21,19 +20,15 @@ import type {
   TaskSprint,
   Team,
   UserProfile,
-  WorkspaceAsset,
   WorkspaceOrganization,
-  WorkspaceSpace,
 } from '../types/achilles';
 
 export interface WorkspaceSnapshot {
   organization: WorkspaceOrganization;
   users: UserProfile[];
   teams: Team[];
-  spaces: WorkspaceSpace[];
   projects: TaskProject[];
   sprints: TaskSprint[];
-  assets: WorkspaceAsset[];
   baseRecords: BaseRecord[];
   baseAccounts: BaseAccount[];
   baseMilestones: BaseMilestone[];
@@ -72,10 +67,10 @@ export function resolveApprovalRoute(params: {
   category: ApprovalRequest['category'];
   users: UserProfile[];
   teams: Team[];
-  assets: WorkspaceAsset[];
-  spaces: WorkspaceSpace[];
+  /** The archive Base the caller picked from the server's rows, or none. */
+  archiveBaseId?: string | null;
 }): ResolvedApprovalRoute {
-  const { requester, category, users, teams, assets, spaces } = params;
+  const { requester, category, users, teams } = params;
 
   const needsFinanceReview =
     category === 'Expense' ||
@@ -145,21 +140,11 @@ export function resolveApprovalRoute(params: {
     });
   }
 
-  const viewableBases = assets.filter(
-    (a) => a.type === 'base' && canViewAsset(requester, a, spaces, teams)
-  );
-  const archiveBase =
-    viewableBases.find(
-      (a) => a.templateKind === 'roadmap' || /roadmap|ops|approval/i.test(a.title)
-    ) ??
-    viewableBases[0] ??
-    assets.find((a) => a.type === 'base');
-
   return {
     chain,
     firstApprover,
     secondApprover,
     chatChannelId: '',
-    archiveBaseId: archiveBase?.id,
+    archiveBaseId: params.archiveBaseId ?? undefined,
   };
 }

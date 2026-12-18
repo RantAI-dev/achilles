@@ -31,7 +31,7 @@ import { orgSpace, viewedSpace } from './workspaceSpaces';
 
 type AssetResponse = components['schemas']['AssetResponse'];
 
-const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space'];
+const VIEWS = ['my_drive', 'shared_with_me', 'starred', 'space', 'trash'];
 const KINDS = ['file', 'doc', 'sheet', 'slide', 'form', 'base'];
 const CREATE_KINDS = ['doc', 'sheet', 'slide', 'form', 'base'];
 // The kinds the server's two duplicate hooks copy; a form or a base has no copy hook yet.
@@ -52,15 +52,19 @@ function trashed(requestId: string): Response {
 }
 
 /** A title is 1 to 255 characters after trimming, with no control characters. */
-function titleError(raw: string): FieldError | null {
+export function validTitle(raw: string): string | null {
   const title = trimWhitespace(raw);
-  return charLength(title) < 1 || charLength(title) > 255 || hasControlChars(title)
+  return charLength(title) >= 1 && charLength(title) <= 255 && !hasControlChars(title) ? title : null;
+}
+
+function titleError(raw: string): FieldError | null {
+  return validTitle(raw) === null
     ? fieldError('/title', 'invalid', 'Use 1 to 255 characters, with no control characters.')
     : null;
 }
 
 /** A fresh live asset record owned by the caller: what create stores, and what a duplicate copies into. */
-function newAsset(ctx: RequestContext, caller: CallerContext, kind: string, title: string, spaceId: string | null): AssetRecord {
+export function newAsset(ctx: RequestContext, caller: CallerContext, kind: string, title: string, spaceId: string | null): AssetRecord {
   const now = ctx.store.nowIso();
   return {
     id: randomUuid(),
@@ -95,7 +99,7 @@ export function handleListAssets(ctx: RequestContext): Response {
   const errors: FieldError[] = [];
 
   const view = get('view');
-  if (view === undefined || !VIEWS.includes(view)) errors.push(fieldError('/view', 'invalid', 'Use my_drive, shared_with_me, starred or space.'));
+  if (view === undefined || !VIEWS.includes(view)) errors.push(fieldError('/view', 'invalid', 'Use my_drive, shared_with_me, starred, space or trash.'));
   const spaceId = get('spaceId');
   if (spaceId !== undefined && parseUuid(spaceId) === null) errors.push(fieldError('/spaceId', 'invalid', 'Use a valid UUID.'));
   const q = get('q');
@@ -114,8 +118,10 @@ export function handleListAssets(ctx: RequestContext): Response {
   if (!limit.ok) errors.push(limit.error);
 
   // The cursor binds the kinds sorted and without repeats, as the server's canonical filter does.
+  // Trash always reads newest trashedAt first, whatever sort was asked for, so its cursor binds that sort.
   const kindScope = kinds === null ? null : [...new Set(kinds)].sort().join(',');
-  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kindScope, ownerId: ownerId ?? null, sort });
+  const effectiveSort = view === 'trash' ? '-trashedAt' : sort;
+  const scope = listScope({ view: view ?? null, spaceId: spaceId ?? null, q: q ?? null, kind: kindScope, ownerId: ownerId ?? null, sort: effectiveSort });
   let after = null;
   if (query.values.has('cursor')) {
     after = decodeWorkspaceCursor(get('cursor') ?? '', scope);
@@ -130,21 +136,33 @@ export function handleListAssets(ctx: RequestContext): Response {
 
   const rows: KeyedRow<AssetResponse>[] = [];
   for (const asset of ctx.store.workspace.assets.values()) {
-    if (asset.orgId !== caller.orgId || asset.trashedAt !== null) continue;
-    if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
-    if (view === 'space' && asset.spaceId !== spaceId) continue;
-    // Shared with me is a direct grant on someone else's asset (the server's GRANT_EXISTS);
-    // the viewable gate below then admits starred grants as well.
-    if (view === 'shared_with_me' && !(asset.ownerId !== caller.userId && directGrantRole(ctx.store, caller.orgId, asset.id, caller) !== undefined)) continue;
-    if (view === 'starred' && !ctx.store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id))) continue;
-    if (view !== 'my_drive' && !canViewAsset(ctx.store, asset, caller)) continue;
+    if (asset.orgId !== caller.orgId) continue;
+    if (view === 'trash') {
+      // Only what the caller may restore: their own assets, plus any in a Space they manage.
+      if (asset.trashedAt === null) continue;
+      const rel = assetRelation(ctx.store, asset, caller);
+      if (!rel.owner && rel.spaceRel?.manager !== true) continue;
+    } else {
+      if (asset.trashedAt !== null) continue;
+      if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
+      if (view === 'space' && asset.spaceId !== spaceId) continue;
+      // Shared with me is a direct grant on someone else's asset (the server's GRANT_EXISTS);
+      // the viewable gate below then admits starred grants as well.
+      if (view === 'shared_with_me' && !(asset.ownerId !== caller.userId && directGrantRole(ctx.store, caller.orgId, asset.id, caller) !== undefined)) continue;
+      if (view === 'starred' && !ctx.store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id))) continue;
+      if (view !== 'my_drive' && !canViewAsset(ctx.store, asset, caller)) continue;
+    }
     if (spaceId !== undefined && asset.spaceId !== spaceId) continue;
     if (q !== undefined && !asset.title.toLowerCase().includes(q.toLowerCase())) continue;
     if (kinds !== null && !kinds.includes(asset.kind)) continue;
     if (ownerId !== undefined && asset.ownerId !== ownerId) continue;
-    rows.push({ id: asset.id, k: sortKeys(ctx, sort, asset, caller), item: toAssetResponse(ctx.store, asset, caller) });
+    rows.push({
+      id: asset.id,
+      k: view === 'trash' ? [asset.trashedAt ?? ''] : sortKeys(ctx, sort, asset, caller),
+      item: toAssetResponse(ctx.store, asset, caller),
+    });
   }
-  const page = keysetPage(rows, sort.startsWith('-'), after, limit.limit);
+  const page = keysetPage(rows, view === 'trash' ? true : sort.startsWith('-'), after, limit.limit);
   const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
   return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
 }
@@ -187,7 +205,7 @@ export function handleGetAsset(ctx: RequestContext): Response {
   if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
   const asset = viewedAsset(ctx.store, auth.caller, assetId);
   if (!asset) return errorResponse('not_found', ctx.requestId);
-  return jsonResponse(toAssetResponse(ctx.store, asset, auth.caller), 200, ctx.requestId);
+  return jsonResponse(toAssetResponse(ctx.store, asset, auth.caller, { detail: true }), 200, ctx.requestId);
 }
 
 /** The JSON object of a write whose fields are all optional strings: a null field is a 400 that names it. */
@@ -262,9 +280,20 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   const spaceId = seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
   ctx.store.workspace.assets.set(copy.id, copy);
+  // A duplicated file copy shares the source version's blobs (and its thumbnail).
+  const sourceVersion = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
+  if (sourceVersion) {
+    ctx.store.workspaceFiles.versionsByAsset.set(copy.id, {
+      ...sourceVersion,
+      id: randomUuid(),
+      assetId: copy.id,
+      createdBy: caller.userId,
+      createdAt: ctx.store.nowIso(),
+    });
+  }
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
-  return jsonResponse(toAssetResponse(ctx.store, copy, caller), 201, ctx.requestId);
+  return jsonResponse(toAssetResponse(ctx.store, copy, caller, { detail: true }), 201, ctx.requestId);
 }
 
 export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {

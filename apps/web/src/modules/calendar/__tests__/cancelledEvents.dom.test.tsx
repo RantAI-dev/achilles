@@ -9,6 +9,7 @@ import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { CalendarModule } from '../CalendarModule';
+import { pickCalendarView } from './pickCalendarView';
 
 const AT = '2026-12-01T00:00:00.000Z';
 const TEAM_ID = '0193b2c4-0000-7000-8000-000000000101';
@@ -271,7 +272,7 @@ describe('cancelled events in the calendar views', () => {
     // Month chip: below 6rem the cancelled chip's time goes screen-reader-only
     // so the title and marker keep the width while the time stays in the name;
     // from 6rem up the time is shrink-0 like a live chip.
-    await user.click(screen.getByRole('button', { name: 'Month' }));
+    await pickCalendarView(user, 'Month');
     const monthTitle = await screen.findByText(longTitle);
     const monthChip = monthTitle.closest('button');
     expect(monthChip?.className).toContain('@container');
@@ -315,7 +316,7 @@ describe('cancelled events in the calendar views', () => {
     expect(screen.getByRole('button', { name: '10:00 Sprint planning' })).toBeTruthy();
 
     // Day all-day chip: bounded by the row width, title truncates, marker stays.
-    await user.click(screen.getByRole('button', { name: 'Day' }));
+    await pickCalendarView(user, 'Day');
     const allDayTitle = await screen.findByText('All-day retrospective cancellation drill for the whole platform');
     expect(allDayTitle.className).toContain('truncate');
     expect(allDayTitle.className).toContain('min-w-0');
@@ -347,12 +348,12 @@ describe('cancelled events in the calendar views', () => {
     });
 
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Month' }));
+    await pickCalendarView(user, 'Month');
     const monthTitle = await screen.findByText('Timed Old');
     expect(monthTitle.className).toContain('line-through');
     expect(screen.getAllByText('Cancelled').length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('button', { name: 'Day' }));
+    await pickCalendarView(user, 'Day');
     const allDayTitle = await screen.findByText('All Day Old');
     expect(allDayTitle.className).toContain('line-through');
     expect(screen.getAllByText('Cancelled').length).toBeGreaterThan(0);
