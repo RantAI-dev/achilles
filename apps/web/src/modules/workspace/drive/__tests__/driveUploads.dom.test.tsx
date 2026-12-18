@@ -135,11 +135,13 @@ describe('uploading through the panel', () => {
     await uploadViaInput('notes.pdf');
 
     await waitFor(() => {
-      const refreshed = client
-        .getQueryCache()
-        .findAll({ queryKey: ['workspace'] })
-        .some((query) => query.queryKey[2] === 'storage' && query.state.isInvalidated);
-      expect(refreshed).toBe(true);
+      const queries = client.getQueryCache().findAll({ queryKey: ['workspace'] });
+      const live = queries.find((query) => query.queryKey[2] === 'assets')?.queryKey[1];
+      const refreshed = queries
+        .filter((query) => query.queryKey[2] === 'storage' && query.state.isInvalidated)
+        .map((query) => query.queryKey[1]);
+      expect(live).toBeDefined();
+      expect(refreshed).toEqual([live]);
     });
   });
 
