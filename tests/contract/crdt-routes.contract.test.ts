@@ -145,6 +145,13 @@ describeContract("crdt-routes", (target) => {
       expect(xmlOf(doc)).toBe("");
     });
 
+    test("2: the state response exposes the generation header to the web Origin", async () => {
+      const { owner, asset } = await ownedDoc(target());
+      const res = await api(target(), "GET", `${CRDT}/${asset.id}/state`, { cookie: owner.cookie });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("access-control-expose-headers")?.toLowerCase()).toContain("achilles-crdt-generation");
+    });
+
     test("2: a viewer may read the state: 200", async () => {
       const { owner, asset } = await ownedDoc(target());
       const viewer = await sharedWith(target(), owner, asset.id, "viewer");
