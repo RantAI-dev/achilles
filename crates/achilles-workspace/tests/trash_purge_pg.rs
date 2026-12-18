@@ -1286,6 +1286,10 @@ async fn empty_trash_rechecks_the_callers_right_on_the_locked_row() {
         .await
         .unwrap();
     assert_eq!(emptied.purged_count, 1);
+    assert_eq!(
+        emptied.skipped_refused_count, 1,
+        "the refused asset is reported"
+    );
     assert_eq!(asset_rows(&pool, org_id, decoy).await, 0);
     let still: Option<bool> =
         sqlx::query_scalar("SELECT trashed_at IS NOT NULL FROM workspace_assets WHERE id = $1")
@@ -1344,6 +1348,66 @@ async fn empty_trash_does_not_starve_purgeable_assets_behind_held_ones() {
                 .unwrap();
         assert_eq!(still, Some(true));
     }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn empty_trash_stops_scanning_at_the_row_bound_and_reports_more() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+
+    // More held rows than one call may scan, newest first, with one purgeable
+    // asset older than all of them: the walk must stop at its row bound
+    // instead of scanning on to it, and say more rows are left.
+    let held_ids: Vec<Uuid> = (0..1010).map(|_| Uuid::now_v7()).collect();
+    let ages: Vec<i32> = (0..1010).collect();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         SELECT u.id, $1, 'doc', 'Held', $2, \
+                now() - (u.age || ' minutes')::interval, \
+                now() - (u.age || ' minutes')::interval + interval '30 days' \
+         FROM unnest($3::uuid[], $4::int[]) AS u(id, age)",
+    )
+    .bind(org_id)
+    .bind(owner)
+    .bind(&held_ids)
+    .bind(&ages)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let purgeable = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         VALUES ($1, $2, 'doc', 'Purgeable', $3, now() - interval '5000 minutes', \
+                 now() - interval '5000 minutes' + interval '30 days')",
+    )
+    .bind(purgeable)
+    .bind(org_id)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(HoldingGuard(Arc::new(
+            held_ids.iter().copied().collect(),
+        ))))
+        .build()
+        .unwrap();
+    let guarded = service(pool.clone(), hooks);
+    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    assert_eq!(
+        emptied.purged_count, 0,
+        "the bound stops the walk before it"
+    );
+    assert_eq!(emptied.skipped_held_count, 1000, "one bounded scan");
+    assert!(emptied.has_more, "unscanned purgeable rows remain");
+    assert_eq!(asset_rows(&pool, org_id, purgeable).await, 1);
 
     pool.close().await;
     db.finish().await;

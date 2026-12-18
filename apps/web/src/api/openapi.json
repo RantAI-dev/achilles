@@ -17073,6 +17073,7 @@
         "required": [
           "purgedCount",
           "skippedHeldCount",
+          "skippedRefusedCount",
           "failedCount",
           "hasMore"
         ],
@@ -17091,6 +17092,11 @@
             "minimum": 0
           },
           "skippedHeldCount": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "skippedRefusedCount": {
             "type": "integer",
             "format": "int64",
             "minimum": 0

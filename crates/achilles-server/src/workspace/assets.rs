@@ -648,6 +648,7 @@ pub(crate) async fn restore_asset(
 pub(crate) struct EmptyTrashResponse {
     pub purged_count: u64,
     pub skipped_held_count: u64,
+    pub skipped_refused_count: u64,
     pub failed_count: u64,
     pub has_more: bool,
 }
@@ -706,6 +707,8 @@ pub(crate) async fn empty_trash(
             Json(EmptyTrashResponse {
                 purged_count: u64::try_from(outcome.purged_count).unwrap_or(u64::MAX),
                 skipped_held_count: u64::try_from(outcome.skipped_held_count).unwrap_or(u64::MAX),
+                skipped_refused_count: u64::try_from(outcome.skipped_refused_count)
+                    .unwrap_or(u64::MAX),
                 failed_count: u64::try_from(outcome.failed_count).unwrap_or(u64::MAX),
                 has_more: outcome.has_more,
             }),

@@ -3094,6 +3094,8 @@ export interface components {
             purgedCount: number;
             /** Format: int64 */
             skippedHeldCount: number;
+            /** Format: int64 */
+            skippedRefusedCount: number;
         };
         /**
          * @description Reason a meeting session ended.
