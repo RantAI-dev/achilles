@@ -75,6 +75,7 @@ describeContract("workspace-files", (target) => {
     const before = await orgStorage(org.orgId);
 
     const created = await expectCreatedUpload(
+      target(),
       await initUpload(target(), org.member, { filename: "notes.txt", contentType: "text/plain", bytes }),
       org.orgId,
     );
@@ -95,6 +96,7 @@ describeContract("workspace-files", (target) => {
     const bytes = bytesOf("space file");
 
     const created = await expectCreatedUpload(
+      target(),
       await initUpload(target(), org.member, { filename: "shared.txt", contentType: "text/plain", bytes, spaceId: space.id }),
       org.orgId,
     );
@@ -124,7 +126,7 @@ describeContract("workspace-files", (target) => {
     const opts = { filename: "shared.txt", contentType: "text/plain", bytes: bytesOf("space file"), spaceId: space.id };
 
     await expectErrorEnvelope(await initUpload(target(), org.member, opts), "not_found");
-    await expectCreatedUpload(await initUpload(target(), org.owner, opts), org.orgId);
+    await expectCreatedUpload(target(), await initUpload(target(), org.owner, opts), org.orgId);
   });
 
   test("15: upload-init for a Doc or Slide the caller edits succeeds", async () => {
@@ -135,10 +137,12 @@ describeContract("workspace-files", (target) => {
     const bytes = bytesOf("embedded image");
 
     await expectCreatedUpload(
+      target(),
       await initUpload(target(), org.member, { filename: "img.png", contentType: "image/png", bytes, assetId: doc.id }),
       org.orgId,
     );
     await expectCreatedUpload(
+      target(),
       await initUpload(target(), org.member, { filename: "img.png", contentType: "image/png", bytes, assetId: slide.id }),
       org.orgId,
     );
@@ -162,7 +166,7 @@ describeContract("workspace-files", (target) => {
     const opts = { filename: "img.png", contentType: "image/png", bytes: bytesOf("img"), assetId: doc.id };
 
     await expectErrorEnvelope(await initUpload(target(), org.member, opts), "not_found");
-    await expectCreatedUpload(await initUpload(target(), org.owner, opts), org.orgId);
+    await expectCreatedUpload(target(), await initUpload(target(), org.owner, opts), org.orgId);
   });
 
   test("15: upload-init with a file assetId is 409 conflict", async () => {
@@ -241,6 +245,7 @@ describeContract("workspace-files", (target) => {
     await setOrgStorage(org.orgId, ORG_QUOTA_LIMIT - 60, 0, 100);
 
     const created = await expectCreatedUpload(
+      target(),
       await initUpload(target(), org.member, {
         filename: "fresh.bin",
         contentType: "application/octet-stream",
@@ -327,6 +332,7 @@ describeContract("workspace-files", (target) => {
     const org = await freshOrg(target());
     const bytes = bytesOf("not ready yet");
     const created = await expectCreatedUpload(
+      target(),
       await initPlainBlob(target(), org.member, { filename: "pending.txt", contentType: "text/plain", bytes }),
       org.orgId,
     );
