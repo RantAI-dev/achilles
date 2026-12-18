@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::assets::AssetRow;
 use crate::assets::grants::AssetRole;
-use crate::assets::view::{AccessContext, asset_view};
+use crate::assets::view::{AccessContext, FileSummaryView, asset_view};
 use crate::caller::WorkspaceContext;
 use crate::error::WorkspaceError;
 use crate::lists::AssetPage;
@@ -135,51 +135,74 @@ fn escape_like(raw: &str) -> String {
 }
 
 /// One list row as the query reads it: the `AssetRow` fields, the microsecond-precision
-/// `updated_at` the cursor carries, and the Space sort key (a Space name the caller may
-/// see, or empty, so a cursor never names an unseen Space).
-type ListRowTuple = (
-    Uuid,
-    Uuid,
-    String,
-    String,
-    Uuid,
-    String,
-    Option<Uuid>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    String,
-    String,
-    String,
-    String,
-);
+/// `updated_at` the cursor carries, the Space sort key (a Space name the caller may
+/// see, or empty, so a cursor never names an unseen Space), and the joined file summary.
+#[derive(sqlx::FromRow)]
+struct ListRowTuple {
+    id: Uuid,
+    org_id: Uuid,
+    kind: String,
+    title: String,
+    owner_id: Uuid,
+    owner_display_name: String,
+    space_id: Option<Uuid>,
+    space_name: Option<String>,
+    trashed_at: Option<String>,
+    purge_at: Option<String>,
+    created_at: String,
+    updated_at: String,
+    updated_sort_key: String,
+    space_sort_key: String,
+    file_size_bytes: Option<i64>,
+    file_content_type: Option<String>,
+    file_has_thumbnail: Option<bool>,
+}
 
 struct ListRow {
     row: AssetRow,
     updated_sort_key: String,
     space_sort_key: String,
+    file_summary: Option<FileSummaryView>,
 }
 
 fn list_row_of(row: ListRowTuple) -> ListRow {
     // The CHECK constraint makes an unknown stored kind unreachable; fall back to Doc
     // rather than failing the read, as `assets::row` does.
+    let kind = AssetKind::parse(&row.kind).unwrap_or(AssetKind::Doc);
+    // The joined summary is null unless the asset is a file with a current version.
+    let file_summary = match (
+        kind,
+        row.file_size_bytes,
+        row.file_content_type,
+        row.file_has_thumbnail,
+    ) {
+        (AssetKind::File, Some(size_bytes), Some(content_type), Some(has_thumbnail)) => {
+            Some(FileSummaryView {
+                size_bytes,
+                content_type,
+                has_thumbnail,
+            })
+        }
+        _ => None,
+    };
     ListRow {
         row: AssetRow {
-            id: row.0,
-            org_id: row.1,
-            kind: AssetKind::parse(&row.2).unwrap_or(AssetKind::Doc),
-            title: row.3,
-            owner_id: row.4,
-            owner_display_name: row.5,
-            space_id: row.6,
-            space_name: row.7,
-            trashed_at: row.8,
-            purge_at: row.9,
-            created_at: row.10,
-            updated_at: row.11,
+            id: row.id,
+            org_id: row.org_id,
+            kind,
+            title: row.title,
+            owner_id: row.owner_id,
+            owner_display_name: row.owner_display_name,
+            space_id: row.space_id,
+            space_name: row.space_name,
+            trashed_at: row.trashed_at,
+            purge_at: row.purge_at,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
         },
-        updated_sort_key: row.12,
-        space_sort_key: row.13,
+        updated_sort_key: row.updated_sort_key,
+        space_sort_key: row.space_sort_key,
+        file_summary,
     }
 }
 
@@ -333,8 +356,9 @@ pub(crate) async fn run_list(
     let kind_names: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
     let q_pattern = query.q.as_deref().map(escape_like);
     let sql = format!(
-        "SELECT a.id, a.org_id, a.kind, a.title, a.owner_id, \
-         u.display_name AS owner_display_name, a.space_id, s.name AS space_name, \
+        "SELECT a.id AS id, a.org_id AS org_id, a.kind AS kind, a.title AS title, \
+         a.owner_id AS owner_id, \
+         u.display_name AS owner_display_name, a.space_id AS space_id, s.name AS space_name, \
          to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
            AS trashed_at, \
          to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
@@ -345,10 +369,16 @@ pub(crate) async fn run_list(
            AS updated_at, \
          to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
            AS updated_sort_key, \
-         {SPACE_KEY} AS space_sort_key \
+         {SPACE_KEY} AS space_sort_key, \
+         b.size AS file_size_bytes, b.content_type AS file_content_type, \
+         CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
+           AS file_has_thumbnail \
          FROM workspace_assets a \
          JOIN users u ON u.id = a.owner_id \
          LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
+         LEFT JOIN workspace_file_versions fv \
+           ON fv.org_id = a.org_id AND fv.asset_id = a.id AND fv.id = a.current_file_version_id \
+         LEFT JOIN blobs b ON b.org_id = fv.org_id AND b.id = fv.blob_id \
          {join} \
          WHERE a.org_id = $1 AND a.trashed_at IS NULL AND ({view_where}) \
            AND ($3::uuid IS NULL OR a.space_id = $3) \
@@ -427,12 +457,14 @@ pub(crate) async fn run_list(
     let data = rows
         .iter()
         .map(|entry| {
-            asset_view(
+            let mut view = asset_view(
                 &access,
                 &entry.row,
                 grants.get(&entry.row.id).copied(),
                 stars.contains(&entry.row.id),
-            )
+            );
+            view.file_summary = entry.file_summary.clone();
+            view
         })
         .collect();
     Ok(AssetPage { data, next_cursor })
