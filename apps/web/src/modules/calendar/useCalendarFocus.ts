@@ -30,7 +30,8 @@ export interface CalendarFocusInput {
   /** True once the loaded window matches the selected date and has no fetch in flight. */
   eventsReady: boolean;
   /** Selects the opened row's popover and asks the view to scroll it into view. Only a focus calls this, never a click. */
-  openFocusedEventKey: (key: string) => void;
+  /** Opens the popover of `key`; `match` is the row it belongs to. */
+  openFocusedEventKey: (key: string, match: CalendarViewEvent) => void;
 }
 
 export interface CalendarFocus {
@@ -174,7 +175,7 @@ export function useCalendarFocus(input: CalendarFocusInput): CalendarFocus {
     if (match) {
       if (!ui.layers[match.layer]) ui.toggleLayer(match.layer);
       const key = popoverKeyFor(effectiveViewMode, match);
-      if (key) openFocusedEventKey(key);
+      if (key) openFocusedEventKey(key, match);
       // The week view hides other non-working days, so the next occurrence may have no column yet.
       if (effectiveViewMode === 'week') {
         ownWrite.current = { ...ownWrite.current, selectedDate: match.date };

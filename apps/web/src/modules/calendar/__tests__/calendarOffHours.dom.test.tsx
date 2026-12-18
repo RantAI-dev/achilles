@@ -12,6 +12,7 @@ import {
   timedEvent,
 } from './calendarFullDay.harness';
 import { WorkingHoursRow } from '../WorkingHoursRow';
+import { ME } from '../../../auth/__tests__/fakeServer';
 
 const COMPANY = { workStartHour: 9, workEndHour: 18, workingDays: [1, 2, 3, 4, 5] };
 
@@ -92,7 +93,9 @@ describe('folded off-hours', () => {
     await screen.findByText('Early gym');
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Show 00:00–06:00' }).length).toBeGreaterThan(0));
     await user.click(screen.getByRole('button', { name: /^Use company hours/ }));
-    await waitFor(() => expect(screen.queryByText('Early gym')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Early gym') === null).toBe(true));
+    // Back on the company hours the row says so, and nothing personal is stored any more.
+    expect(screen.getByRole('button', { name: /^Working hours: 09:00 to 18:00/ })).toBeTruthy();
   });
 });
 
@@ -114,5 +117,79 @@ describe('saved folds', () => {
     );
     resetAllStores();
     expect(Object.keys(useWorkHoursStore.getState().byUser)).toEqual(['alex']);
+  });
+});
+
+/** The directory with the caller's profile hours, as an admin set them in the member profile. */
+const directoryWith = (workingHours: Record<string, unknown> | null, timeZone = 'UTC') => () =>
+  Response.json({
+    data: [
+      { id: ME.user.id, displayName: ME.user.displayName, email: ME.user.email, role: 'owner', managerId: null, teamIds: [], workingHours, timeZone },
+    ],
+    nextCursor: null,
+  });
+
+describe('personal working hours', () => {
+  it('start from the hours on the person\'s profile, not the company hours', async () => {
+    const user = userEvent.setup();
+    await mountView('day', '2026-12-15', {
+      events: [early, standup],
+      handlers: {
+        'GET /v1/calendar/settings': settingsHandler('09:00', '18:00'),
+        'GET /v1/contacts/directory': directoryWith({ days: [1, 2, 3, 4, 5], start: '06:00', end: '15:00' }),
+      },
+      aside: <WorkingHoursRow company={COMPANY} />,
+    });
+    await screen.findByText('Early gym');
+    await user.click(await screen.findByRole('button', { name: /^Working hours: 06:00 to 15:00/ }));
+    expect(await screen.findByText('Following your profile hours')).toBeTruthy();
+    expect(window.localStorage.getItem(STORAGE_KEY) === null).toBe(true);
+  });
+
+  it('offer half hours, so a company day of 08:30 to 17:30 shows and can be picked back', async () => {
+    const user = userEvent.setup();
+    await mountView('day', '2026-12-15', {
+      events: [standup],
+      handlers: { 'GET /v1/calendar/settings': settingsHandler('08:30', '17:30') },
+      aside: <WorkingHoursRow company={{ ...COMPANY, workStartHour: 8.5, workEndHour: 17.5 }} />,
+    });
+    await screen.findByText('Standup');
+    await user.click(screen.getByRole('button', { name: /^Working hours: 08:30 to 17:30/ }));
+    const start = await screen.findByRole('combobox', { name: 'Start' });
+    expect(start.textContent).toContain('08:30');
+    await user.click(start);
+    await user.click(await screen.findByRole('option', { name: '07:30' }));
+    await screen.findByRole('button', { name: /^Working hours: 07:30 to 17:30/ });
+    const stored = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '{}') as Record<string, WorkHoursPrefs>;
+    expect(stored[ME.user.id]?.hours).toEqual({ start: 7.5, end: 17.5 });
+
+    // Picking the company start again goes back to following the company.
+    await user.click(screen.getByRole('combobox', { name: 'Start' }));
+    await user.click(await screen.findByRole('option', { name: '08:30' }));
+    expect(await screen.findByText('Following company hours')).toBeTruthy();
+  });
+
+  it('only offers end times after the start', async () => {
+    const user = userEvent.setup();
+    await mountView('day', '2026-12-15', {
+      events: [standup],
+      handlers: { 'GET /v1/calendar/settings': settingsHandler('09:00', '18:00') },
+      aside: <WorkingHoursRow company={COMPANY} />,
+    });
+    await screen.findByText('Standup');
+    await user.click(screen.getByRole('button', { name: /^Working hours: 09:00 to 18:00/ }));
+    await user.click(await screen.findByRole('combobox', { name: 'End' }));
+    const ends = (await screen.findAllByRole('option')).map((o) => o.textContent?.trim());
+    expect(ends[0]).toBe('09:30');
+    expect(ends.includes('09:00') || ends.includes('04:00')).toBe(false);
+  });
+});
+
+describe('saved personal hours', () => {
+  it('survive a store reset (persona switch, logout, 401)', () => {
+    const saved = { hours: { start: 6, end: 15 }, folded: { early: true, late: true } };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ alex: saved }));
+    resetAllStores();
+    expect(useWorkHoursStore.getState().byUser.alex).toEqual(saved);
   });
 });

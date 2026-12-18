@@ -5,10 +5,27 @@ import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui
 import { Select } from '../../components/ui/select';
 import { formatHour, formatWorkingDaysLabel } from '../../lib/schedule';
 import { useActingCaller } from '../../store/useActingCaller';
-import { useWorkHoursPrefs } from './workHoursPrefs';
+import { useOwnHours } from './useOwnHours';
 
-const START_OPTIONS = Array.from({ length: 24 }, (_, h) => ({ value: String(h), label: formatHour(h) }));
-const END_OPTIONS = Array.from({ length: 24 }, (_, i) => ({ value: String(i + 1), label: formatHour(i + 1) }));
+/** Half-hour steps from `from` to `to`, plus `keep` when it falls between steps (a profile's 08:15). */
+export function hourOptions(from: number, to: number, keep?: number) {
+  const values: number[] = [];
+  for (let h = from; h <= to; h += 0.5) values.push(h);
+  if (keep !== undefined && keep >= from && keep <= to && !values.includes(keep)) values.push(keep);
+  return values.sort((x, y) => x - y).map((h) => ({ value: String(h), label: formatHour(h) }));
+}
+
+/**
+ * The hours after a pick. End only offers times after the start; a start moved to or past the end
+ * carries the end along, keeping the length of the day (capped at 24:00), as calendar apps do.
+ */
+export function nextHours(current: { start: number; end: number }, pick: { start?: number; end?: number }) {
+  const start = pick.start ?? current.start;
+  let end = pick.end ?? current.end;
+  if (end <= start) end = Math.min(24, start + (current.end - current.start));
+  if (end <= start) end = Math.min(24, start + 0.5);
+  return { start, end };
+}
 
 interface WorkingHoursRowProps {
   company: { workStartHour: number; workEndHour: number; workingDays: number[] };
@@ -16,21 +33,19 @@ interface WorkingHoursRowProps {
 
 /**
  * The caller's own working hours. The week and day grids fold the hours outside them; the row
- * shows the company's hours until the person picks their own.
+ * shows the hours on the person's profile (or the company's) until they pick their own here.
  */
 export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company }) => {
   const { id: callerId } = useActingCaller();
-  const { prefs, setHours } = useWorkHoursPrefs(callerId);
-  const start = prefs.hours?.start ?? company.workStartHour;
-  const end = prefs.hours?.end ?? company.workEndHour;
-  const companyLabel = `${formatHour(company.workStartHour)}–${formatHour(company.workEndHour)}`;
+  const { hours, prefs, fallback, fallbackSource, setHours } = useOwnHours(callerId, company);
+  const { start, end } = hours;
+  const fallbackLabel = `${formatHour(fallback.start)}–${formatHour(fallback.end)}`;
+  const fallbackName = fallbackSource === 'profile' ? 'profile' : 'company';
 
-  const pick = (nextStart: number, nextEnd: number) => {
-    // An end at or before the start would leave no working hours; keep at least one.
-    const fixedEnd = nextEnd > nextStart ? nextEnd : Math.min(24, nextStart + 1);
-    const fixedStart = Math.min(nextStart, fixedEnd - 1);
-    if (fixedStart === company.workStartHour && fixedEnd === company.workEndHour) setHours(null);
-    else setHours({ start: fixedStart, end: fixedEnd });
+  const pick = (choice: { start?: number; end?: number }) => {
+    const next = nextHours(hours, choice);
+    // Picking the hours this browser would follow anyway goes back to following them.
+    setHours(next.start === fallback.start && next.end === fallback.end ? null : next);
   };
 
   return (
@@ -53,8 +68,8 @@ export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company }) => 
             <span className="block pb-1 text-xs text-muted-foreground">Start</span>
             <Select
               value={String(start)}
-              options={START_OPTIONS}
-              onValueChange={(v) => pick(Number(v), end)}
+              options={hourOptions(0, 23.5, start)}
+              onValueChange={(v) => pick({ start: Number(v) })}
               aria-label="Start"
               size="sm"
               className="w-full"
@@ -67,8 +82,8 @@ export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company }) => 
             <span className="block pb-1 text-xs text-muted-foreground">End</span>
             <Select
               value={String(end)}
-              options={END_OPTIONS}
-              onValueChange={(v) => pick(start, Number(v))}
+              options={hourOptions(Math.floor(start * 2) / 2 + 0.5, 24, end)}
+              onValueChange={(v) => pick({ end: Number(v) })}
               aria-label="End"
               size="sm"
               className="w-full"
@@ -77,10 +92,10 @@ export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company }) => 
         </div>
         {prefs.hours ? (
           <Button variant="ghost" size="sm" className="mt-2 w-full justify-start" onClick={() => setHours(null)}>
-            Use company hours ({companyLabel})
+            Use {fallbackName} hours ({fallbackLabel})
           </Button>
         ) : (
-          <p className="mt-3 text-xs text-muted-foreground">Following company hours</p>
+          <p className="mt-3 text-xs text-muted-foreground">{fallbackSource === 'profile' ? 'Following your profile hours' : 'Following company hours'}</p>
         )}
       </PopoverContent>
     </PopoverRoot>

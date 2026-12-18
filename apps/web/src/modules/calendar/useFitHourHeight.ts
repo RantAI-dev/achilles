@@ -12,7 +12,11 @@ export function useFitHourHeight(element: HTMLElement | null, openHours: number,
   useEffect(() => {
     if (!element || typeof ResizeObserver === 'undefined') return;
     const header = element.querySelector<HTMLElement>('[data-sticky-header]');
-    const measure = () => setAvailable(element.clientHeight - (header?.offsetHeight ?? 0));
+    // The scroller's bottom padding (room above the floating composer) is not room for hours.
+    const measure = () => {
+      const padding = parseFloat(getComputedStyle(element).paddingBottom) || 0;
+      setAvailable(element.clientHeight - (header?.offsetHeight ?? 0) - padding);
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
