@@ -44,7 +44,7 @@ export const ControlsBudget: React.FC<ProjectTabProps> = (tab) => {
       <SurfaceSection>
         <SectionHeading>Budget</SectionHeading>
         <ReadOnlyNote>
-          Budget details are restricted to project leads and Finance. Amounts, currency and commitments are hidden.
+          You need explicit Finance access to view the budget for this project.
         </ReadOnlyNote>
       </SurfaceSection>
     );
@@ -156,7 +156,7 @@ export const ControlsBudget: React.FC<ProjectTabProps> = (tab) => {
             ? 'Archived projects are read-only.'
             : delivery.status === 'accepted'
               ? 'Accepted projects keep budget figures read-only.'
-              : 'You can read the budget but only the project lead can edit it.'}
+              : 'Your Finance access allows viewing only. Editing requires Manage access.'}
         </ReadOnlyNote>
       )}
 

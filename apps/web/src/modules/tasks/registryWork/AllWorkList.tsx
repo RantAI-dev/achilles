@@ -136,7 +136,7 @@ const DesktopWorkList: React.FC<AllWorkListProps> = ({
               <Cell className="hidden max-w-[140px] truncate text-fg-2 @[1230px]:table-cell">{teamNameOf(task.teamId, teams)}</Cell>
               <Cell>
                 <WorkStatusBadge item={task} customTypes={customTypes} />
-                {blocked !== 'Ready' && (
+                {blocked !== 'Ready' && blocked !== 'Done' && (
                   <span className="mt-1 block text-xs text-fg-2 @[1230px]:hidden">{blocked}</span>
                 )}
               </Cell>
