@@ -145,6 +145,97 @@ describe('uploading through the panel', () => {
     });
   });
 
+  it('a stored thumbnail refreshes the storage figures again', async () => {
+    const recorded: RecordedRequest[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const epoch of [0, 1, 2, 3]) {
+      client.setQueryData(workspaceKeys.storage(epoch), { usedBytes: 0, activeBytes: 0, trashBytes: 0, limitBytes: 100 });
+    }
+    // The thumbnail maker needs a bitmap and a canvas; happy-dom has neither, so stand-ins
+    // are installed for this test only. The bitmap gate holds the thumbnail until the attach
+    // refresh has settled, so only the thumbnail store can refresh storage afterwards.
+    let releaseBitmap: () => void = () => {};
+    const bitmapGate = new Promise<void>((resolve) => {
+      releaseBitmap = resolve;
+    });
+    const globals = globalThis as { createImageBitmap?: unknown; OffscreenCanvas?: unknown };
+    const previousBitmap = globals.createImageBitmap;
+    const previousCanvas = globals.OffscreenCanvas;
+    let entered = false;
+    globals.createImageBitmap = () => {
+      entered = true;
+      return bitmapGate.then(() => ({ width: 800, height: 600, close: () => {} }));
+    };
+    globals.OffscreenCanvas = class {
+      constructor(
+        public width = 0,
+        public height = 0
+      ) {}
+      getContext() {
+        return { drawImage: () => {} };
+      }
+      async convertToBlob() {
+        // A minimal real JPEG (SOI, APP0, SOF0 300x200, EOI): the demo door sniffs the
+        // bytes and reads the dimensions from the header, like the server does.
+        const jpeg = new Uint8Array([
+          0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
+          0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xc8, 0x01,
+          0x2c, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
+        ]);
+        return new Blob([jpeg], { type: 'image/jpeg' });
+      }
+    };
+    try {
+      mountDrive(driveRuntime(recorded), { client });
+      await screen.findByRole('table');
+      await openNewMenu();
+      const input = document.querySelector('input[type="file"]');
+      expect(input).toBeTruthy();
+      const jpeg = new Uint8Array(1024);
+      jpeg.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+      const file = new File([jpeg], 'photo.jpg', { type: 'image/jpeg' });
+      await fireEvent.change(input!, { target: { files: [file] } });
+
+      const storageState = () => {
+        const queries = client.getQueryCache().findAll({ queryKey: ['workspace'] });
+        const live = queries.find((query) => query.queryKey[2] === 'assets')?.queryKey[1];
+        return {
+          live,
+          query: queries.find((query) => query.queryKey[2] === 'storage' && query.queryKey[1] === live),
+          gets: recorded.filter((r) => r.method === 'GET' && r.path === '/v1/workspace/storage').length,
+        };
+      };
+      // The thumbnail maker runs only after the attach refresh has fired, so its entry is
+      // the sync point: settle that refresh, clear it, and only the store can re-refresh.
+      await waitFor(() => expect(entered).toBe(true));
+      await waitFor(() => {
+        const state = storageState();
+        expect(state.live).toBeDefined();
+        expect(state.query?.state.fetchStatus).toBe('idle');
+      });
+      const settled = storageState();
+      act(() => {
+        client.setQueryData(workspaceKeys.storage(settled.live as number), {
+          usedBytes: 0,
+          activeBytes: 0,
+          trashBytes: 0,
+          limitBytes: 100,
+        });
+      });
+      expect(storageState().query?.state.isInvalidated).toBe(false);
+
+      releaseBitmap();
+      await waitForRequest(recorded, (r) => r.method === 'PUT' && r.path.endsWith('/thumbnail'));
+      await waitFor(() => {
+        const state = storageState();
+        expect(state.gets > settled.gets || state.query?.state.isInvalidated === true).toBe(true);
+      });
+    } finally {
+      globals.createImageBitmap = previousBitmap;
+      globals.OffscreenCanvas = previousCanvas;
+    }
+  });
+
   it('a full org shows the storage-limit banner and no Retry', async () => {
     const refuse: DemoRewrite = (req, body) => {
       if (req.method === 'POST' && req.path === '/v1/workspace/uploads') {

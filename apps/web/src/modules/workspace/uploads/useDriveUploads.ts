@@ -423,6 +423,7 @@ export function useDriveUploads() {
         },
         onThumbnailStored: () => {
           void invalidateAssetReads(queryClient, epochRef.current);
+          void invalidateStorageReads(queryClient, epochRef.current);
         },
       }),
     };
