@@ -37,7 +37,7 @@ esac
 STUB
 chmod +x "$stubbin/gh"
 
-case_dir=""; run_seq=0
+case_dir=""
 reset_case() {
   case_dir="$work/case"; rm -rf "$case_dir"; mkdir -p "$case_dir/runs"
   export STUB_DIR="$case_dir"
@@ -45,7 +45,6 @@ reset_case() {
   export REPO="owner/repo" HEAD_SHA="abc123head" HEAD_BRANCH="feat/shiny" RUN_ID="999" PLAN=success
   export CI_REUSE_POLL_SECONDS=0 CI_REUSE_TIMEOUT_SECONDS=10
   unset CI_REUSE_EDIT_TITLE
-  run_seq=0
 }
 
 # run_obj <id> <head sha> <event> <status> <conclusion or ""> <title> <created at> [head branch]
@@ -57,10 +56,13 @@ run_obj() {
       display_title: $title, created_at: $created}'
 }
 
-# add_runs: wrap the run objects on stdin as the next canned runs-list answer.
+# add_runs: wrap the run objects on stdin as the next canned runs-list answer. It usually runs on
+# the right of a pipe, in a subshell, so the sequence number comes from the files already written,
+# never from a shell variable the subshell would lose.
 add_runs() {
-  run_seq=$((run_seq + 1))
-  jq -s '{total_count: length, workflow_runs: .}' >"$case_dir/runs/runs_$run_seq.json"
+  local n
+  n="$(find "$case_dir/runs" -name 'runs_*.json' | wc -l)"; n=$((n + 1))
+  jq -s '{total_count: length, workflow_runs: .}' >"$case_dir/runs/runs_$n.json"
 }
 
 self_run() {
