@@ -9,6 +9,10 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
+import { openAllHours } from './openAllHours';
+
+// These tests read the full 24-hour grid.
+beforeEach(openAllHours);
 
 const AT = '2026-12-01T00:00:00.000Z';
 const TEAM_ID = '0193b2c4-0000-7000-8000-000000000101';

@@ -10,6 +10,8 @@ export interface FocusRequest {
 
 interface UseGridScrollArgs {
   workStartHour: number;
+  /** Where a vertical grid opens, when its rows are not all one hour tall (folded off-hours). */
+  openAtPx?: number;
   axis?: GridScrollAxis;
   /** Remounts of the scroller in the same view restore the saved position instead of opening at working hours. */
   restoreOnRemount?: boolean;
@@ -22,6 +24,8 @@ interface UseGridScrollArgs {
 interface UseGridScrollResult {
   scrollRef: (node: HTMLElement | null) => void;
   onScroll: (event: UIEvent<HTMLElement>) => void;
+  /** The scroller, once mounted. */
+  element: HTMLElement | null;
 }
 
 /**
@@ -46,6 +50,7 @@ const same = (a: number, b: number) => Math.abs(a - b) < 0.5;
  */
 export function useGridScroll({
   workStartHour,
+  openAtPx,
   axis = 'vertical',
   restoreOnRemount = false,
   fallbackUnit = 92,
@@ -64,6 +69,8 @@ export function useGridScroll({
   const handledFocusRef = useRef<FocusRequest | null>(focusRequest);
   const workStartHourRef = useRef(workStartHour);
   workStartHourRef.current = workStartHour;
+  const openAtPxRef = useRef(openAtPx);
+  openAtPxRef.current = openAtPx;
   const axisRef = useRef(axis);
   axisRef.current = axis;
   const fallbackUnitRef = useRef(fallbackUnit);
@@ -108,6 +115,14 @@ export function useGridScroll({
     return width > 0 ? width : fallbackUnitRef.current;
   }, []);
 
+  const openPosition = useCallback(
+    (node: HTMLElement) =>
+      axisRef.current === 'vertical' && openAtPxRef.current !== undefined
+        ? openAtPxRef.current
+        : workStartHourRef.current * measureUnit(node),
+    [measureUnit]
+  );
+
   // The sticky header grows when an all-day row appears. An untouched grid goes back to working hours,
   // because the browser does not keep the first visible row once the header is taller.
   const headerRef = useRef<{ node: HTMLElement; height: number } | null>(null);
@@ -119,7 +134,7 @@ export function useGridScroll({
     const last = headerRef.current;
     headerRef.current = { node: element, height: header.offsetHeight };
     if (last?.node === element && last.height !== header.offsetHeight && holdRef.current === 'opening') {
-      setPosition(element, workStartHourRef.current * measureUnit(element));
+      setPosition(element, openPosition(element));
     }
   });
 
@@ -133,8 +148,8 @@ export function useGridScroll({
       setPosition(element, savedRef.current);
       return;
     }
-    if (holdRef.current === 'opening') setPosition(element, workStartHourRef.current * measureUnit(element));
-  }, [element, workStartHour, restoreOnRemount, measureUnit, setPosition]);
+    if (holdRef.current === 'opening') setPosition(element, openPosition(element));
+  }, [element, workStartHour, openAtPx, restoreOnRemount, openPosition, setPosition]);
 
   // A focus scrolls its trigger the least distance that shows it, and keeps the position.
   const revealFocus = useCallback(
@@ -187,7 +202,7 @@ export function useGridScroll({
     [positionOf]
   );
 
-  return { scrollRef, onScroll };
+  return { scrollRef, onScroll, element };
 }
 
 /** A value for a double-quoted attribute selector, such as `[data-slot-key="…"]`. */

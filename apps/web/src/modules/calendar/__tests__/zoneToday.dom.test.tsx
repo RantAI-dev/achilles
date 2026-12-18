@@ -2,10 +2,14 @@
 // unpicked selection follows the zone's today, and the day view draws its now line only on that
 // day. Fixed at 2026-12-12T01:30Z — Saturday in UTC and Jakarta, still Friday 17:30 in Los
 // Angeles — the header, the today badge and the now line at half past all say 11 December.
-import { afterEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { mountCalendar, resetCalendarStore } from './calendarFocus.harness';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { openAllHours } from './openAllHours';
+
+// These tests read the full 24-hour grid.
+beforeEach(openAllHours);
 
 afterEach(() => {
   cleanup();
