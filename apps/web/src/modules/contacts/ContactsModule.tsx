@@ -1,3 +1,4 @@
+import { useServerNavigation } from '../tasks/serverWork/navigation';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -36,13 +37,18 @@ const PROFILE_OVERLAY_QUERY = '(width < 64rem)';
  */
 export const ContactsModule: React.FC = () => {
   const { currentUser, contactsTab, users, teams, projects, agents, setAppMode, setActiveModule } = useAchilles();
-  const { canAccess } = useAccess();
+  const { canAccess, route } = useAccess();
   const isGuest = currentUser.orgRole === 'guest';
   const tab = effectiveContactsTab(contactsTab, isGuest, canAccess);
   const showDepartments = !isGuest && canAccess('contacts.departments');
   const showAgents = canAccess('agents');
   const { profileId, setProfileId, chartOpen, setChartOpen, teamsDirectory: teamsDirectoryOpen } = useContactsStore();
   const workTeams = useWorkTeams();
+  const { open } = useServerNavigation();
+  const liveTeams = !isGuest && route('tasks') === 'api';
+  const openContexts = (teamId: string) => liveTeams
+    ? open({ kind: 'team', id: teamId, tab: 'contexts' })
+    : workTeams.navigate({ kind: 'team', teamId, tab: 'contexts' });
   const teamsDirectory = tab === 'teams' && teamsDirectoryOpen && workTeams.enabled;
   const [search, setSearch] = useState('');
   const visibleTeams = useMemo(
@@ -212,8 +218,8 @@ export const ContactsModule: React.FC = () => {
               setChartOpen={setChartOpen}
               team={team}
               onManageTeam={setManagingTeamId}
-              workTeamsEnabled={workTeams.enabled}
-              onOpenTeamContexts={(teamId) => workTeams.navigate({ kind: 'team', teamId, tab: 'contexts' })}
+              workTeamsEnabled={liveTeams || workTeams.enabled}
+              onOpenTeamContexts={openContexts}
               peopleTab={peopleTab}
               isGuest={isGuest}
               canChat={canAccess('chat')}
@@ -238,8 +244,8 @@ export const ContactsModule: React.FC = () => {
               setChartOpen={setChartOpen}
               team={team}
               onManageTeam={setManagingTeamId}
-              workTeamsEnabled={workTeams.enabled}
-              onOpenTeamContexts={(teamId) => workTeams.navigate({ kind: 'team', teamId, tab: 'contexts' })}
+              workTeamsEnabled={liveTeams || workTeams.enabled}
+              onOpenTeamContexts={openContexts}
               peopleTab={peopleTab}
               isGuest={isGuest}
               canChat={canAccess('chat')}

@@ -1,3 +1,4 @@
+import { ProfileRolesSection } from '../../workTeams/ui/ProfileRolesSection';
 import { afterEach, expect, it } from 'bun:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
@@ -77,4 +78,27 @@ it('follows Work dates explicitly, removes them, and never creates a Calendar ev
   await waitFor(() => expect(!control.checked && !control.disabled).toBe(true));
   expect(screen.queryByText(/Due · Brief/)).toBeNull();
   expect(calls.map(call => call.key).filter(key => !key.startsWith('GET '))).toEqual([`PUT ${path}`, `DELETE ${path}`]);
+});
+
+it('opens a visible role from People in the live project roster', async () => {
+  window.history.replaceState(null, '', '/contacts');
+  const { runtime } = scriptedRuntime({
+    'GET /v1/work-people/u/roles': () => Response.json({ data: [], nextCursor: 'next' }),
+    'GET /v1/work-people/u/roles?cursor=next': () => Response.json({ data: [{
+      id: 'role', name: 'Price launch', roleLabel: 'Launch lead', contextType: 'project',
+      contextId: 'p', teamId: 't', teamName: 'Marketing', responsibility: 'Plan campaign',
+    }], nextCursor: null }),
+  }, { migrated: ['tasks', 'contacts'] });
+  runtime.setCapabilities(['tasks', 'contacts']);
+  render(<RuntimeProvider runtime={runtime}>
+    <AccessProvider config={API_ONLY} capabilities={['tasks', 'contacts']} migrated={['tasks', 'contacts']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <ProfileRolesSection userId="u" />
+      </AchillesProvider>
+    </AccessProvider>
+  </RuntimeProvider>);
+  expect(await screen.findByText('Launch lead')).toBeTruthy();
+  expect(screen.getByText('Marketing')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Open Price launch roster' }));
+  await waitFor(() => expect(window.location.search).toBe('?project=p&tab=teams'));
 });

@@ -1,3 +1,5 @@
+import { useAccess } from '../../../../api/AccessProvider';
+import { PersonRoles } from '../../serverWork/PersonRoles';
 import React, { useMemo } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { useAchilles } from '../../../../store/AchillesContext';
@@ -17,6 +19,14 @@ interface RoleRow {
 
 /** All visible team and direct roles of a person across products and projects, each linking back to its roster. */
 export const ProfileRolesSection: React.FC<{ userId: string }> = ({ userId }) => {
+  const access = useAccess();
+  const { currentUser } = useAchilles();
+  if (!access.canAccess('contacts') || currentUser.orgRole === 'guest') return null;
+  if (access.route('tasks') === 'api') return <PersonRoles userId={userId} />;
+  return <DemoRoles userId={userId} />;
+};
+
+function DemoRoles({ userId }: { userId: string }) {
   const { teams: directoryTeams } = useAchilles();
   const workTeams = useWorkTeams();
   const rows = useMemo<RoleRow[]>(() => {
