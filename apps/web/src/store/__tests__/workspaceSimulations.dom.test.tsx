@@ -21,6 +21,11 @@ const SEEDED_DOC = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
 const SECRET_DRAFT = '7a1e0000-0000-4000-8000-000000000007';
 const ASSUMPTIONS = '7a1e0000-0000-4000-8000-000000000004';
 const Q4_BUDGET = '461c34b1-cc61-5594-941f-bcff5bc1d770';
+const EXEC_SPACE = '7a1e0000-0000-4000-8000-000000000002';
+const PILOT_SPACE = '4140ff2f-b509-52b5-ace3-81d443f38abd';
+const EXEC_BRIEF = '74b6c39d-7e5d-5f30-a470-fd8b8fdb2448';
+const NORTHSTAR = '0db64d98-e0dd-50f0-9ef7-1ca6b4477998';
+const JORDAN = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
 const RELEASE_BASE = 'release-base';
 const OPS_BASE = 'ops-base';
 
@@ -107,6 +112,51 @@ function seedCache() {
           nextCursor: null,
         },
       ],
+      pageParams: [null],
+    });
+  });
+}
+
+function seedExecutiveCache(briefRow: boolean, leadershipSpace: boolean) {
+  act(() => {
+    const spaces = [
+      spaceRow({
+        id: PILOT_SPACE,
+        name: 'Enterprise Pilot (External)',
+        visibility: 'private',
+        access: { role: 'member', canManage: false, canCreateAssets: false },
+      }),
+    ];
+    if (leadershipSpace) {
+      spaces.push(
+        spaceRow({
+          id: EXEC_SPACE,
+          name: 'Leadership',
+          visibility: 'private',
+          access: { role: 'manager', canManage: true, canCreateAssets: true },
+        })
+      );
+    }
+    client.setQueryData(workspaceKeys.spaces(epoch), spaces);
+    // The pilot file is listed first, as it is for Jordan and Alex alike on this door.
+    const rows = [
+      assetRow({
+        id: NORTHSTAR,
+        title: 'Northstar Enterprise Pilot Scope & SAML Guide',
+        space: { id: PILOT_SPACE, name: 'Enterprise Pilot (External)' },
+      }),
+    ];
+    if (briefRow) {
+      rows.push(
+        assetRow({
+          id: EXEC_BRIEF,
+          title: 'Q4 Executive Strategy & M&A Brief',
+          space: { id: EXEC_SPACE, name: 'Leadership' },
+        })
+      );
+    }
+    client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+      pages: [{ data: rows, nextCursor: null }],
       pageParams: [null],
     });
   });
@@ -234,6 +284,48 @@ describe('Copilot over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(STRATEGY_NOTES);
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(SECRET_DRAFT);
+  });
+
+  it('refuses the executive question for Jordan, who is not in Leadership', () => {
+    mount();
+    act(() => ctx.switchCurrentUser(JORDAN));
+    expect(ctx.currentUser.id).toBe(JORDAN);
+    // Jordan's server list holds the pilot file but no executive brief.
+    seedExecutiveCache(false, false);
+    act(() =>
+      ctx.sendCopilotPrompt('Show me the executive board packet and M&A confidential brief')
+    );
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.content).not.toContain('Northstar Enterprise Pilot Scope & SAML Guide');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(NORTHSTAR);
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(EXEC_BRIEF);
+  });
+
+  it('answers the executive question from the executive brief for Alex', () => {
+    mount();
+    expect(ctx.currentUser.name).toBe('Alex Morgan');
+    seedExecutiveCache(true, true);
+    act(() =>
+      ctx.sendCopilotPrompt('Show me the executive board packet and M&A confidential brief')
+    );
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Q4 Executive Strategy & M&A Brief');
+    expect(reply.content).not.toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(EXEC_BRIEF);
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(NORTHSTAR);
+  });
+
+  it('refuses when the executive brief is listed without its Leadership Space', () => {
+    mount();
+    seedExecutiveCache(true, false);
+    act(() =>
+      ctx.sendCopilotPrompt('Show me the executive board packet and M&A confidential brief')
+    );
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(EXEC_BRIEF);
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(NORTHSTAR);
   });
 
   it('answers a budget question from the budget-template sheet, not the first budget title', () => {

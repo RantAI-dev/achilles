@@ -206,6 +206,17 @@ export function serverRetrievalCheck(
   return { allowed: true };
 }
 
+/**
+ * The Leadership executive brief, by its demo fixture id. Only this file answers an executive
+ * question: the first file of any other private Space (an external pilot file, say) never does,
+ * whatever its Space is named or how visible that Space is.
+ */
+export const EXECUTIVE_BRIEF_ASSET_ID = '74b6c39d-7e5d-5f30-a470-fd8b8fdb2448';
+
+export function pickExecutiveBriefAsset(assets: WorkspaceAsset[]): WorkspaceAsset | undefined {
+  return assets.find((a) => a.id === EXECUTIVE_BRIEF_ASSET_ID);
+}
+
 /** The archive Base for a new approval: a roadmap/ops/approval Base by title, else the first listed, else none. */
 export function pickArchiveBaseId(assets: WorkspaceAsset[]): string | null {
   const bases = assets.filter((a) => a.type === 'base');
