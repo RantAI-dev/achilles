@@ -32,13 +32,21 @@ pub const MAX_PARENT_SUB_KEY_BYTES: usize = 1_024;
 /// branch that is not live sits in collected ground instead, so one type serves before
 /// and after liveness is read. The attribute key belongs to the place: `title` and `src`
 /// of one image are different places, because yrs takes an item's key from its left
-/// neighbour while Yjs keeps the explicit one. Names and keys are shared `Arc`s, interned
+/// neighbour while Yjs keeps the explicit one. A root branch is a map too, so a root
+/// place carries its key the same way: yrs seats an inherited item under its left
+/// neighbour's key in the root map, and a place without the key would seat it under the
+/// root itself. Names and keys are shared `Arc`s, interned
 /// once per update, so equal names compare by pointer instead of copying 300 KB per item.
 #[derive(Debug, Clone, Eq)]
 pub enum NominalPlace {
-    // A handler with map roots must carry the map key here too, not only the root name.
-    Root(Arc<str>),
-    Child { parent: Wid, key: Option<Arc<str>> },
+    Root {
+        name: Arc<str>,
+        key: Option<Arc<str>>,
+    },
+    Child {
+        parent: Wid,
+        key: Option<Arc<str>>,
+    },
     Collected,
 }
 
@@ -47,6 +55,10 @@ pub enum NominalPlace {
 pub type ExactPlace = NominalPlace;
 
 impl NominalPlace {
+    fn root(name: Arc<str>, key: Option<Arc<str>>) -> Self {
+        Self::Root { name, key }
+    }
+
     fn child(parent: Wid, key: Option<Arc<str>>) -> Self {
         Self::Child { parent, key }
     }
@@ -56,13 +68,30 @@ fn arc_eq(left: &Arc<str>, right: &Arc<str>) -> bool {
     Arc::ptr_eq(left, right) || (left.len() == right.len() && left.as_ref() == right.as_ref())
 }
 
+fn arc_opt_eq(left: &Option<Arc<str>>, right: &Option<Arc<str>>) -> bool {
+    match (left, right) {
+        (None, None) => true,
+        (Some(left), Some(right)) => arc_eq(left, right),
+        _ => false,
+    }
+}
+
 /// Compares two claims, not a table lookup, so this equality is outside the
 /// intern comparison counter: the counter covers only name comparisons
 /// inside the intern tables (see `intern`).
 impl PartialEq for NominalPlace {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Root(left), Self::Root(right)) => arc_eq(left, right),
+            (
+                Self::Root {
+                    name: left_name,
+                    key: left_key,
+                },
+                Self::Root {
+                    name: right_name,
+                    key: right_key,
+                },
+            ) => arc_eq(left_name, right_name) && arc_opt_eq(left_key, right_key),
             (
                 Self::Child {
                     parent: left_parent,
@@ -72,14 +101,7 @@ impl PartialEq for NominalPlace {
                     parent: right_parent,
                     key: right_key,
                 },
-            ) => {
-                left_parent == right_parent
-                    && match (left_key, right_key) {
-                        (None, None) => true,
-                        (Some(left), Some(right)) => arc_eq(left, right),
-                        _ => false,
-                    }
-            }
+            ) => left_parent == right_parent && arc_opt_eq(left_key, right_key),
             (Self::Collected, Self::Collected) => true,
             _ => false,
         }
@@ -116,7 +138,7 @@ pub struct StagedPlaces {
 /// a root or a key is a small integer into `roots` or `keys`, not a string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum StoredPlace {
-    Root(u32),
+    Root { name: u32, key: Option<u32> },
     Child { parent: Wid, key: Option<u32> },
     Collected,
 }
@@ -146,7 +168,10 @@ impl PlaceIndex {
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
-            StoredPlace::Root(index) => Some(NominalPlace::Root(self.roots.shared_at(*index)?)),
+            StoredPlace::Root { name, key } => Some(NominalPlace::root(
+                self.roots.shared_at(*name)?,
+                key.and_then(|index| self.keys.shared_at(index)),
+            )),
             StoredPlace::Child { parent, key } => Some(NominalPlace::child(
                 *parent,
                 key.and_then(|index| self.keys.shared_at(index)),
@@ -179,7 +204,10 @@ impl PlaceIndex {
     pub fn commit(&mut self, staged: StagedPlaces) {
         for range in staged.ranges {
             let place = match range.nominal {
-                NominalPlace::Root(name) => StoredPlace::Root(self.roots.intern_arc(name)),
+                NominalPlace::Root { name, key } => StoredPlace::Root {
+                    name: self.roots.intern_arc(name),
+                    key: key.map(|key| self.keys.intern_arc(key)),
+                },
                 NominalPlace::Child { parent, key, .. } => StoredPlace::Child {
                     parent,
                     key: key.map(|name| self.keys.intern_arc(name)),
@@ -259,7 +287,7 @@ impl Resolution {
         }
         let nominal = index.nominal_at(id).ok_or(HandlerViolation::Structural)?;
         Ok(match nominal {
-            NominalPlace::Root(..) | NominalPlace::Collected => nominal,
+            NominalPlace::Root { .. } | NominalPlace::Collected => nominal,
             child @ NominalPlace::Child { parent, .. } => {
                 if cache.is_live(doc, parent) {
                     child
@@ -427,7 +455,7 @@ impl<'a> Ctx<'a> {
 
     fn exact_of_nominal(&mut self, nominal: &NominalPlace) -> Result<ExactPlace, HandlerViolation> {
         match nominal {
-            NominalPlace::Root(name) => Ok(NominalPlace::Root(name.clone())),
+            NominalPlace::Root { name, key } => Ok(NominalPlace::root(name.clone(), key.clone())),
             NominalPlace::Collected => Ok(NominalPlace::Collected),
             NominalPlace::Child { parent, key, .. } => self.exact_of_child(*parent, key.clone()),
         }
@@ -509,7 +537,11 @@ impl<'a> Ctx<'a> {
         match &item.parent {
             WireParent::Root(name) => {
                 let shared = self.intern_name(name);
-                claims.push((NominalPlace::Root(shared.clone()), ExactPlace::Root(shared)));
+                let key = item.parent_sub.as_ref().map(|sub| self.intern_name(sub));
+                claims.push((
+                    NominalPlace::root(shared.clone(), key.clone()),
+                    NominalPlace::root(shared, key),
+                ));
             }
             WireParent::Id(parent) => {
                 let key = item.parent_sub.as_ref().map(|sub| self.intern_name(sub));
@@ -547,9 +579,13 @@ impl<'a> Ctx<'a> {
             return Err(HandlerViolation::Structural);
         }
         // Yjs writes a null right origin on keyed items, so one here means the writer
-        // seated the item by a neighbour yrs would read under a different key.
-        if item.right_origin.is_some() && matches!(exact, NominalPlace::Child { key: Some(_), .. })
-        {
+        // seated the item by a neighbour yrs would read under a different key. A root
+        // map's keys count the same as a child map's.
+        let keyed = matches!(
+            &exact,
+            NominalPlace::Child { key: Some(_), .. } | NominalPlace::Root { key: Some(_), .. }
+        );
+        if item.right_origin.is_some() && keyed {
             return Err(HandlerViolation::Structural);
         }
         let nominal = if claims.iter().all(|(other, _)| *other == first_nominal) {
@@ -558,7 +594,7 @@ impl<'a> Ctx<'a> {
             NominalPlace::Collected
         };
         let depth = match &nominal {
-            NominalPlace::Root(_) | NominalPlace::Collected => 1,
+            NominalPlace::Root { .. } | NominalPlace::Collected => 1,
             NominalPlace::Child { parent, .. } => {
                 let parent_depth = if self.stored_shortcut(*parent) {
                     0
@@ -705,7 +741,10 @@ fn resolve_inner(
             block.item().map(|item| &item.content),
             Some(WireContent::Type(_))
         );
-        if is_type && block.id.clock >= known && matches!(resolved.nominal, NominalPlace::Root(_)) {
+        if is_type
+            && block.id.clock >= known
+            && matches!(resolved.nominal, NominalPlace::Root { .. })
+        {
             added_roots.push(block.id);
         }
     }
