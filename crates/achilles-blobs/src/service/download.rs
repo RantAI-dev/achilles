@@ -12,6 +12,9 @@ pub struct DownloadOptions {
     pub use_detected_type: bool,
     /// Share link the download was authorised by, recorded in the audit metadata when set.
     pub share_link_id: Option<Uuid>,
+    /// Drive asset the blob is served for, recorded in the audit metadata when set: copies
+    /// share one stored file, so the blob id alone cannot name what was downloaded.
+    pub asset_id: Option<Uuid>,
 }
 
 impl BlobService {
@@ -61,9 +64,13 @@ impl BlobService {
         let now_ms: i64 = times.try_get("now_ms")?;
         let expires_ms: i64 = times.try_get("expires_ms")?;
 
-        let metadata = match options.share_link_id {
-            Some(share_link_id) => json!({ "shareLinkId": share_link_id }),
-            None => json!({}),
+        let metadata = match (options.share_link_id, options.asset_id) {
+            (Some(share_link_id), Some(asset_id)) => {
+                json!({ "shareLinkId": share_link_id, "assetId": asset_id })
+            }
+            (Some(share_link_id), None) => json!({ "shareLinkId": share_link_id }),
+            (None, Some(asset_id)) => json!({ "assetId": asset_id }),
+            (None, None) => json!({}),
         };
         achilles_audit::record(
             &mut tx,

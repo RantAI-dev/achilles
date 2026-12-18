@@ -124,6 +124,7 @@ async fn issue_download(
                 disposition,
                 use_detected_type: true,
                 share_link_id: resolved.share_link_id,
+                asset_id: Some(resolved.asset_id),
             },
         )
         .await;

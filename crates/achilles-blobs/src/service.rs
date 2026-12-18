@@ -702,6 +702,7 @@ impl BlobService {
                 disposition: ContentDisposition::Attachment,
                 use_detected_type: false,
                 share_link_id: None,
+                asset_id: None,
             },
         )
         .await
@@ -724,6 +725,7 @@ impl BlobService {
                 disposition: ContentDisposition::Attachment,
                 use_detected_type: false,
                 share_link_id: None,
+                asset_id: None,
             },
         )
         .await
