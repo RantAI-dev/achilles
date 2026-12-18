@@ -1,6 +1,8 @@
 // Drive uploads on the demo door: the New menu's Upload item where creating is allowed (and
 // nowhere else), progress in the panel, the storage-limit banner, and Download through the
 // presigned JSON answer. The demo store outlives one test, so each starts from the fixtures.
+// "Not offered" is asserted on a match count: a failing `expect(element).toBeNull()` makes bun
+// serialize the whole React-fiber element, which hangs the run instead of reporting the rule.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -67,7 +69,7 @@ describe('Upload in the New menu', () => {
     mountDrive(undefined, { access: { capabilities: ['workspace'], migrated: ['workspace'] } });
     await screen.findByRole('table');
     expect(await openNewMenu()).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Document' })).toBeNull();
+    expect(screen.queryAllByRole('menuitem', { name: 'Document' }).length).toBe(0);
   });
 
   it('is not offered to a viewer of a Space', async () => {
@@ -76,8 +78,8 @@ describe('Upload in the New menu', () => {
     act(() => switchToUser!(JORDAN_ID));
     act(() => setSelectedSpace!(COMPANY_SPACE_ID));
     expect(await screen.findByText('Read-only')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^New$/ })).toBeNull();
-    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryAllByRole('button', { name: /^New$/ }).length).toBe(0);
+    expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
   });
 
   it('is not offered to a guest in My Drive', async () => {
@@ -87,8 +89,8 @@ describe('Upload in the New menu', () => {
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Upload files' })).toBeNull();
-    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
+    expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
   });
 });
 
@@ -123,10 +125,14 @@ describe('uploading through the panel', () => {
     await openNewMenu();
     await uploadViaInput('big.pdf');
 
-    const banner = await screen.findByRole('alert');
-    expect(banner.textContent).toContain(STORAGE_LIMIT_TEXT);
+    // The row settles as failed in the same render that decides the banner, so once Dismiss is
+    // there the banner is either on screen or the code did not select it: no waiting on a timeout.
+    await screen.findByRole('button', { name: 'Dismiss upload of big.pdf' });
+    const banners = screen.queryAllByRole('alert');
+    expect(banners.length).toBe(1);
+    expect(banners[0].textContent).toContain(STORAGE_LIMIT_TEXT);
     expect(await screen.findByText('big.pdf')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Retry upload of big.pdf' })).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of big.pdf' }).length).toBe(0);
   });
 });
 
@@ -220,7 +226,7 @@ describe('Download', () => {
     const row = within(table).getByText('Personal Q1 Leadership Scratchpad').closest('tr')!;
     await userEvent.click(within(row).getByRole('button', { name: 'More actions' }));
     await screen.findByRole('menuitem', { name: 'Open' });
-    expect(screen.queryByRole('menuitem', { name: 'Download' })).toBeNull();
+    expect(screen.queryAllByRole('menuitem', { name: 'Download' }).length).toBe(0);
   });
 
   it('the open-file card downloads a file no editor here opens', async () => {
