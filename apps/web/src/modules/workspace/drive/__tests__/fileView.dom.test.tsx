@@ -176,13 +176,13 @@ describe('FileView Office and download-only cards', () => {
     expect(screen.queryByText(/Import/)).toBeNull();
   });
 
-  it('an oversized text file is download-only saying why, and a PDF says no preview here', async () => {
+  it('an oversized text file is download-only saying why, and so is a PDF over 25 MiB', async () => {
     const mint: MintFileDownload = () => Promise.reject(new Error('no mint expected'));
     mount(fileAsset({ filename: 'big.txt', contentType: 'text/plain', sizeBytes: 3 * 1024 * 1024 }), mint);
     expect(await screen.findByText(/too large to preview here/)).toBeTruthy();
     cleanup();
 
-    mount(fileAsset({ filename: 'slides.pdf', contentType: 'application/pdf' }), mint);
-    expect(await screen.findByText(/no preview for this type of file here/)).toBeTruthy();
+    mount(fileAsset({ filename: 'slides.pdf', contentType: 'application/pdf', sizeBytes: 26 * 1024 * 1024 }), mint);
+    expect(await screen.findByText(/too large to preview here/)).toBeTruthy();
   });
 });

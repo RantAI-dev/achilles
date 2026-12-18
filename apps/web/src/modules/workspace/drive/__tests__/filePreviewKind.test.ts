@@ -1,7 +1,7 @@
-// The preview-kind table: declared content type (lowercased) decides media, Office and the
+// The preview-kind table: declared content type (lowercased) decides media, PDF, Office and the
 // never-previewed types; the filename extension only picks text kinds, at most 2 MiB.
 import { describe, expect, it } from 'bun:test';
-import { TEXT_PREVIEW_MAX_BYTES, filePreviewKind, isTextFileKind } from '../filePreviewKind';
+import { PDF_PREVIEW_MAX_BYTES, TEXT_PREVIEW_MAX_BYTES, filePreviewKind, isTextFileKind } from '../filePreviewKind';
 
 const at = (contentType: string | null, filename: string | null, sizeBytes: number | null = 100) =>
   filePreviewKind({ contentType, filename, sizeBytes });
@@ -24,13 +24,13 @@ describe('filePreviewKind media types', () => {
     expect(at('audio/x-wav', 'sound.wav')).toBe('download');
   });
 
-  it('never previews SVG, HTML, XML, PDF, archives or unknown types', () => {
+  it('never previews SVG, HTML, XML, archives or unknown types', () => {
     expect(at('image/svg+xml', 'icon.svg')).toBe('download');
     expect(at('text/html', 'page.html')).toBe('download');
     expect(at('text/html', 'page.txt')).toBe('download');
     expect(at('application/xml', 'data.xml')).toBe('download');
     expect(at('text/xml', 'data.txt')).toBe('download');
-    expect(at('application/pdf', 'slides.pdf')).toBe('download');
+    expect(at('application/octet-stream', 'slides.pdf')).toBe('download');
     expect(at('application/zip', 'bundle.zip')).toBe('download');
     expect(at('application/octet-stream', 'bundle.zip')).toBe('download');
     expect(at('application/octet-stream', 'mystery.bin')).toBe('download');
@@ -39,7 +39,7 @@ describe('filePreviewKind media types', () => {
 
   it('a declared media type wins over a misleading extension', () => {
     expect(at('image/png', 'photo.txt')).toBe('image');
-    expect(at('application/pdf', 'notes.md')).toBe('download');
+    expect(at('application/pdf', 'notes.md')).toBe('pdf');
   });
 });
 
@@ -67,6 +67,21 @@ describe('filePreviewKind text types', () => {
     expect(isTextFileKind('text/plain', 'big.txt')).toBe(true);
     expect(at('application/octet-stream', 'big.md', TEXT_PREVIEW_MAX_BYTES + 1)).toBe('download');
     expect(at('text/plain', 'big.txt', null)).toBe('text');
+  });
+});
+
+describe('filePreviewKind PDF type', () => {
+  it('previews a declared application/pdf, lowercased, whatever the filename', () => {
+    expect(at('application/pdf', 'slides.pdf')).toBe('pdf');
+    expect(at('APPLICATION/PDF; charset=binary', 'slides.bin')).toBe('pdf');
+    expect(at('Application/Pdf', 'noext')).toBe('pdf');
+    expect(at('application/pdf', 'slides.pdf', null)).toBe('pdf');
+  });
+
+  it('a PDF over 25 MiB is download-only, at the cap it previews', () => {
+    expect(PDF_PREVIEW_MAX_BYTES).toBe(25 * 1024 * 1024);
+    expect(at('application/pdf', 'big.pdf', PDF_PREVIEW_MAX_BYTES)).toBe('pdf');
+    expect(at('application/pdf', 'big.pdf', PDF_PREVIEW_MAX_BYTES + 1)).toBe('download');
   });
 });
 

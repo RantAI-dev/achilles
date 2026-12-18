@@ -24,8 +24,13 @@ export const workspaceKeys = {
   shareLinkList: (epoch: number, assetId: string) =>
     ['workspace', epoch, 'assets', 'share-links', assetId, 'list'] as const,
   /** One signed inline URL of a file's version through one link (none when a viewer opened it). Outside `assets`, so a write does not re-mint it. */
-  fileUrl: (epoch: number, assetId: string, versionId: string | null, shareLinkId: string | null) =>
-    ['workspace', epoch, 'file-urls', assetId, versionId ?? '', shareLinkId ?? '', 'inline'] as const,
+  fileUrl: (
+    epoch: number,
+    assetId: string,
+    versionId: string | null,
+    shareLinkId: string | null,
+    disposition: string = 'inline'
+  ) => ['workspace', epoch, 'file-urls', assetId, versionId ?? '', shareLinkId ?? '', disposition] as const,
 };
 
 export const workspaceQueryClient = createFallbackQueryClient('workspace');
