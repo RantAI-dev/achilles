@@ -372,4 +372,3 @@ describe('store scoping and reset', () => {
     expect(useProductWorkStore.getState().workspaces).toEqual({});
   });
 });
-

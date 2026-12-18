@@ -538,4 +538,3 @@ export function confirmWorkPreview(
 
   return fail('This action is not available through Copilot.', true);
 }
-

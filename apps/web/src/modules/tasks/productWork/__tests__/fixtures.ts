@@ -200,4 +200,3 @@ export const release = (over: Partial<Release> & { id: string }): Release => ({
   history: [{ id: `h-${over.id}`, at: TODAY, actorId: 'u1', text: `Planned ${over.id}` }],
   ...over,
 });
-

@@ -404,4 +404,3 @@ describe('insights validation and follow-up keys', () => {
     expect(metricStatus(correction.metric, '2026-12-03')).toBe('Missed');
   });
 });
-

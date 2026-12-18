@@ -152,4 +152,3 @@ export const MetricCard: React.FC<{
     </Card>
   );
 };
-

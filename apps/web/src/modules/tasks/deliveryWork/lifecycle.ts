@@ -431,4 +431,3 @@ export function payCommittedAmount(
   );
   return { ok: true, value: next };
 }
-

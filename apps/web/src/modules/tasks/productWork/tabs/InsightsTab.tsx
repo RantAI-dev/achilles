@@ -298,4 +298,3 @@ export const InsightsTab: React.FC<
     </div>
   );
 };
-
