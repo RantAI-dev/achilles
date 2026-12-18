@@ -1,0 +1,335 @@
+import { useRef, useSyncExternalStore } from 'react';
+import {
+  cancelBlob,
+  completeBlob,
+  hashUploadFile,
+  type UploadSource,
+  type UploadTarget,
+} from '../../../api/clients/blobs';
+import { putBytesWithProgress } from '../../../api/clients/presignedPut';
+import { attachWorkspaceFile, initWorkspaceUpload, setAssetThumbnail } from '../../../api/clients/workspaceFiles';
+import { isApiError } from '../../../api/errors';
+import type { FetchLike, Transport } from '../../../api/http';
+import { invalidateAssetReads, useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
+import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
+import { isRasterImage, makeDriveThumbnail } from '../../../lib/driveThumbnail';
+import { randomUuid } from '../../../lib/randomUuid';
+
+/** One step of an upload, in order. A failed item names the step it failed at. */
+export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'attaching';
+export type UploadStatus = UploadStep | 'done' | 'failed' | 'cancelled';
+
+/** What the uploads panel shows for one file. */
+export interface UploadItem {
+  id: string;
+  name: string;
+  status: UploadStatus;
+  /** The current step, or the step a failure stopped at. */
+  step: UploadStep | null;
+  /** Uploaded fraction 0..1 while uploading; 1 once the PUT has landed. */
+  progress: number;
+  error: unknown;
+  /** False only where retrying cannot help: the storage limit, or a file over the size limit. */
+  retryable: boolean;
+  spaceId: string | null;
+  assetId: string | null;
+}
+
+interface InternalItem {
+  view: UploadItem;
+  source: UploadSource;
+  controller: AbortController;
+  cancelled: boolean;
+  queued: boolean;
+  running: boolean;
+  bytes: ArrayBuffer | null;
+  sha256: string | null;
+  blobId: string | null;
+  upload: UploadTarget | null;
+  resumeStep: UploadStep;
+}
+
+export interface UploadQueueDeps {
+  transport: Transport;
+  external: FetchLike;
+  onAttached?: () => void;
+  makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
+}
+
+/** At most three files upload at once; the rest wait their turn in the panel. */
+const MAX_CONCURRENT_UPLOADS = 3;
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof Error && err.name === 'AbortError';
+}
+
+/** The storage limit and an over-limit file are final: retrying them cannot succeed. */
+function isFinalError(err: unknown): boolean {
+  return isApiError(err) && (err.code === 'workspace_storage_limit_reached' || err.status === 413);
+}
+
+/**
+ * The Drive upload queue: hash, init, PUT with progress, complete, attach, then a best-effort
+ * thumbnail. Cancel aborts and best-effort deletes a pending blob; retry resumes at the failed
+ * step with the same blob (an expired PUT target is cancelled and started again instead).
+ */
+export class DriveUploadQueue {
+  private items = new Map<string, InternalItem>();
+  private order: string[] = [];
+  private listeners = new Set<() => void>();
+  private snapshot: UploadItem[] = [];
+  private activeCount = 0;
+
+  constructor(private readonly deps: UploadQueueDeps) {}
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): UploadItem[] => this.snapshot;
+
+  enqueue(sources: Iterable<UploadSource>, spaceId: string | null): string[] {
+    const ids: string[] = [];
+    for (const source of sources) {
+      const id = randomUuid();
+      ids.push(id);
+      this.order.push(id);
+      this.items.set(id, {
+        view: {
+          id,
+          name: source.name,
+          status: 'hashing',
+          step: 'hashing',
+          progress: 0,
+          error: null,
+          retryable: true,
+          spaceId,
+          assetId: null,
+        },
+        source,
+        controller: new AbortController(),
+        cancelled: false,
+        queued: true,
+        running: false,
+        bytes: null,
+        sha256: null,
+        blobId: null,
+        upload: null,
+        resumeStep: 'hashing',
+      });
+    }
+    this.emit();
+    this.pump();
+    return ids;
+  }
+
+  cancel(id: string): void {
+    const item = this.items.get(id);
+    if (!item || item.view.status === 'done' || item.view.status === 'cancelled') return;
+    item.cancelled = true;
+    item.controller.abort();
+    if (item.blobId !== null) {
+      // Best effort: a pending blob's reservation is released; a ready one answers 409, ignored.
+      void cancelBlob(this.deps.transport, item.blobId).catch(() => undefined);
+    }
+    if (!item.running) {
+      item.queued = false;
+      this.setStatus(item, 'cancelled');
+      this.emit();
+      this.pump();
+    }
+  }
+
+  retry(id: string): void {
+    const item = this.items.get(id);
+    if (!item || item.view.status !== 'failed') return;
+    item.cancelled = false;
+    item.controller = new AbortController();
+    item.view.error = null;
+    item.view.retryable = true;
+    item.resumeStep = item.view.step ?? 'hashing';
+    if (item.resumeStep === 'uploading' && item.upload !== null) {
+      if (Date.parse(item.upload.expiresAt) <= Date.now()) {
+        // The presigned URL is gone: cancel the old blob and start again under a new init.
+        if (item.blobId !== null) {
+          void cancelBlob(this.deps.transport, item.blobId).catch(() => undefined);
+        }
+        item.blobId = null;
+        item.upload = null;
+        item.resumeStep = 'starting';
+      }
+    }
+    item.queued = true;
+    this.setStatus(item, item.resumeStep);
+    this.emit();
+    this.pump();
+  }
+
+  dismiss(id: string): void {
+    if (!this.items.has(id)) return;
+    this.cancel(id);
+    this.items.delete(id);
+    this.order = this.order.filter((existing) => existing !== id);
+    this.emit();
+  }
+
+  private setStatus(item: InternalItem, status: UploadStatus): void {
+    item.view.status = status;
+    // A settled item (done, failed, cancelled) keeps the step it stopped at.
+    if (status !== 'done' && status !== 'failed' && status !== 'cancelled') {
+      item.view.step = status;
+    }
+  }
+
+  private emit(): void {
+    this.snapshot = this.order
+      .map((id) => this.items.get(id)?.view)
+      .filter((view): view is UploadItem => view !== undefined)
+      .map((view) => ({ ...view }));
+    for (const listener of this.listeners) listener();
+  }
+
+  private pump(): void {
+    while (this.activeCount < MAX_CONCURRENT_UPLOADS) {
+      const next = this.order
+        .map((id) => this.items.get(id))
+        .find((item) => item !== undefined && item.queued && !item.running);
+      if (!next) return;
+      next.queued = false;
+      void this.run(next);
+    }
+  }
+
+  private async run(item: InternalItem): Promise<void> {
+    item.running = true;
+    this.activeCount += 1;
+    try {
+      await this.execute(item);
+      if (!item.cancelled && this.items.has(item.view.id)) this.setStatus(item, 'done');
+    } catch (err) {
+      if (item.cancelled || isAbortError(err)) {
+        this.setStatus(item, 'cancelled');
+      } else {
+        item.view.error = err;
+        item.view.retryable = !isFinalError(err);
+        this.setStatus(item, 'failed');
+      }
+    } finally {
+      item.running = false;
+      this.activeCount -= 1;
+      this.emit();
+      this.pump();
+    }
+  }
+
+  private async execute(item: InternalItem): Promise<void> {
+    const { transport, external } = this.deps;
+    const signal = () => item.controller.signal;
+    let step: UploadStep = item.resumeStep;
+    for (;;) {
+      if (signal().aborted) throw new DOMException('Aborted', 'AbortError');
+      this.setStatus(item, step);
+      this.emit();
+      if (step === 'hashing') {
+        const hashed = await hashUploadFile(item.source, signal());
+        item.bytes = hashed.bytes;
+        item.sha256 = hashed.sha256;
+        item.resumeStep = 'starting';
+        step = 'starting';
+      } else if (step === 'starting') {
+        const created = await initWorkspaceUpload(
+          transport,
+          {
+            filename: item.source.name,
+            contentType: item.source.type || 'application/octet-stream',
+            sizeBytes: item.source.size,
+            sha256: item.sha256!,
+            ...(item.view.spaceId ? { spaceId: item.view.spaceId } : {}),
+          },
+          signal()
+        );
+        item.blobId = created.blob.id;
+        item.upload = created.upload;
+        item.resumeStep = 'uploading';
+        step = 'uploading';
+      } else if (step === 'uploading') {
+        item.view.progress = 0;
+        await putBytesWithProgress(external, item.upload!, item.bytes!, {
+          signal: signal(),
+          onProgress: (fraction) => {
+            item.view.progress = fraction;
+            this.emit();
+          },
+        });
+        item.view.progress = 1;
+        item.resumeStep = 'finishing';
+        step = 'finishing';
+      } else if (step === 'finishing') {
+        await completeBlob(transport, item.blobId!, signal());
+        item.resumeStep = 'attaching';
+        step = 'attaching';
+      } else {
+        const asset = await attachWorkspaceFile(
+          transport,
+          {
+            blobId: item.blobId!,
+            ...(item.view.spaceId ? { spaceId: item.view.spaceId } : {}),
+          },
+          signal()
+        );
+        item.view.assetId = asset.id;
+        this.deps.onAttached?.();
+        await this.tryThumbnail(item, asset.id);
+        return;
+      }
+    }
+  }
+
+  /** A thumbnail failure never fails the upload: it is made and stored best effort. */
+  private async tryThumbnail(item: InternalItem, assetId: string): Promise<void> {
+    try {
+      if (!item.bytes) return;
+      if (!isRasterImage(new Uint8Array(item.bytes, 0, Math.min(64, item.bytes.byteLength)))) return;
+      // The picker's File is a Blob; only the thumbnail maker needs that wider shape.
+      const make =
+        this.deps.makeThumbnail ??
+        ((source: UploadSource) => makeDriveThumbnail(source as unknown as Blob));
+      const thumbnail = await make(item.source);
+      if (!thumbnail) return;
+      await setAssetThumbnail(this.deps.transport, assetId, thumbnail, item.controller.signal);
+    } catch {
+      // The file is attached either way; a missing thumbnail only loses the preview copy.
+    }
+  }
+}
+
+/** The Drive's upload queue on the workspace door: attach refreshes every asset read. */
+export function useDriveUploads() {
+  const transport = useFeatureTransport('workspace');
+  const external = useRuntime().router.external('workspace');
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+  const queueRef = useRef<DriveUploadQueue | null>(null);
+  if (queueRef.current === null) {
+    queueRef.current = new DriveUploadQueue({
+      transport,
+      external,
+      onAttached: () => {
+        void invalidateAssetReads(queryClient, epoch);
+      },
+    });
+  }
+  const queue = queueRef.current;
+  const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
+  return {
+    uploads,
+    enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => queue.enqueue(files, spaceId),
+    cancel: (id: string) => queue.cancel(id),
+    retry: (id: string) => queue.retry(id),
+    dismiss: (id: string) => queue.dismiss(id),
+    queue,
+  };
+}
