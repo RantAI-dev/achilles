@@ -25,14 +25,17 @@ mod pg;
 mod support;
 
 use std::fmt;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use achilles_workspace::storage::{
-    STORAGE_RECONCILE_UNLOCK_TIMEOUT, run_storage_reconcile_loop_with_page_size,
-    run_storage_reconcile_once,
+    run_storage_reconcile_loop_with_page_size, run_storage_reconcile_once,
 };
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::field::{Field, Visit};
@@ -329,11 +332,125 @@ async fn the_loop_keeps_the_daily_schedule_after_a_permanent_org_failure() {
     db.finish().await;
 }
 
-#[test]
-fn the_lock_release_has_a_time_limit() {
-    assert_eq!(
-        STORAGE_RECONCILE_UNLOCK_TIMEOUT,
-        Duration::from_secs(5),
-        "releasing the pass's advisory lock is bounded, so a hung session cannot hold the loop"
+/// The statement that releases the pass's advisory lock. The proxy stalls the session that sends it.
+const UNLOCK_SQL: &[u8] = b"pg_advisory_unlock";
+
+/// Starts a TCP proxy in front of PostgreSQL at `host:port` and returns the port it listens on.
+/// Each client connection is forwarded until it sends `pg_advisory_unlock`. From then on the proxy
+/// forwards nothing more from that client, so the release never reaches the server and never
+/// returns: a stalled session. A close from the client still closes the upstream socket, as a
+/// kernel would, so the server ends the session and frees its advisory lock.
+async fn start_stalling_proxy(host: String, port: u16) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (client, _) = listener.accept().await.unwrap();
+            let host = host.clone();
+            tokio::spawn(async move {
+                let Ok(server) = TcpStream::connect((host.as_str(), port)).await else {
+                    return;
+                };
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut server_read, mut server_write) = server.into_split();
+                let to_client = tokio::spawn(async move {
+                    let mut buf = vec![0_u8; 16 * 1024];
+                    loop {
+                        match server_read.read(&mut buf).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                if client_write.write_all(&buf[..n]).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+                let mut stalled = false;
+                let mut buf = vec![0_u8; 16 * 1024];
+                loop {
+                    match client_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let chunk = &buf[..n];
+                            if !stalled && chunk.windows(UNLOCK_SQL.len()).any(|w| w == UNLOCK_SQL)
+                            {
+                                stalled = true;
+                            }
+                            if !stalled && server_write.write_all(chunk).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                // The client closed its side: close the upstream socket too, as a kernel would.
+                drop(server_write);
+                to_client.abort();
+            });
+        }
+    });
+    local
+}
+
+/// The advisory locks held in `pool`'s database, counted in `pg_locks`.
+async fn advisory_locks_held(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A pass whose lock session stalls on the release returns within the release limit, frees the
+/// lock once the session closes, and leaves the next pass free to take it.
+#[tokio::test]
+async fn the_lock_release_returns_when_the_session_stalls() {
+    let db = TestDb::new().await;
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let opts = PgConnectOptions::from_str(&url).unwrap();
+    let port = start_stalling_proxy(opts.get_host().to_owned(), opts.get_port()).await;
+    let proxied = PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(opts.host("127.0.0.1").port(port).database(db.db_name()))
+        .await
+        .unwrap();
+
+    // Without a release limit the pass never returns, and this outer limit fails the test.
+    let started = Instant::now();
+    let first = tokio::time::timeout(
+        Duration::from_secs(20),
+        run_storage_reconcile_once(&proxied),
+    )
+    .await
+    .expect("the pass did not return within 20 s: the lock release has no time limit");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(4),
+        "the release did not stall ({elapsed:?}), so this test proves nothing"
     );
+    assert!(
+        elapsed < Duration::from_secs(6),
+        "the release took {elapsed:?}, more than the 5 s limit and a margin"
+    );
+    assert!(first.unwrap(), "the first pass was skipped");
+
+    // The proxy closed the stalled session, so PostgreSQL frees the lock shortly after.
+    let mut held = advisory_locks_held(&db.pool).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while held > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        held = advisory_locks_held(&db.pool).await;
+    }
+    assert_eq!(held, 0, "the advisory lock is still held");
+
+    let second = run_storage_reconcile_once(&proxied).await;
+    assert!(
+        second.unwrap(),
+        "the second pass was skipped: the lock leaked"
+    );
+
+    proxied.close().await;
+    db.finish().await;
 }
