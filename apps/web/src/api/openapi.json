@@ -14454,6 +14454,17 @@
         "tags": [],
         "summary": "Permanently deletes the caller's trashed assets, at most 500 per call.",
         "operationId": "empty_trash",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous Empty Trash response, to continue after the rows it already examined",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Trash emptied",
@@ -14461,6 +14472,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EmptyTrashResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
@@ -17085,6 +17106,12 @@
           },
           "hasMore": {
             "type": "boolean"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "purgedCount": {
             "type": "integer",

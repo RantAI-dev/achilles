@@ -705,7 +705,7 @@ async fn legal_hold_blocks_manual_purge_and_empty_trash_but_not_other_assets() {
     assert_eq!(code_of(&err).as_str(), "asset_legal_hold", "{err:?}");
 
     let emptied = guarded
-        .empty_trash(&owner_caller(owner, org_id), 500)
+        .empty_trash(&owner_caller(owner, org_id), 500, None)
         .await
         .unwrap();
     assert_eq!(emptied.purged_count, 1);
@@ -894,7 +894,7 @@ async fn empty_trash_purges_only_callers_trash_and_reports_has_more() {
         .await
         .unwrap();
 
-    let first = svc.empty_trash(&me, 1).await.unwrap();
+    let first = svc.empty_trash(&me, 1, None).await.unwrap();
     assert_eq!(first.purged_count, 1);
     assert_eq!(first.skipped_held_count, 0);
     assert!(first.has_more);
@@ -903,7 +903,7 @@ async fn empty_trash_purges_only_callers_trash_and_reports_has_more() {
         1
     );
 
-    let rest = svc.empty_trash(&me, 500).await.unwrap();
+    let rest = svc.empty_trash(&me, 500, None).await.unwrap();
     assert_eq!(rest.purged_count, 3);
     assert_eq!(rest.skipped_held_count, 0);
     assert!(!rest.has_more);
@@ -1130,7 +1130,7 @@ async fn purge_races_restore_empty_trash_and_shared_purges_without_drift() {
             .await
         });
         let (e_svc, e_caller) = (svc.clone(), owner_caller(owner, org_id));
-        let empty = tokio::spawn(async move { e_svc.empty_trash(&e_caller, 100).await });
+        let empty = tokio::spawn(async move { e_svc.empty_trash(&e_caller, 100, None).await });
         let outcome = join(purge).await.unwrap();
         assert!(
             matches!(
@@ -1283,7 +1283,7 @@ async fn empty_trash_rechecks_the_callers_right_on_the_locked_row() {
         .unwrap();
     let guarded = service(pool.clone(), hooks);
     let emptied = guarded
-        .empty_trash(&caller(manager, org_id), 500)
+        .empty_trash(&caller(manager, org_id), 500, None)
         .await
         .unwrap();
     assert_eq!(emptied.purged_count, 1);
@@ -1333,7 +1333,7 @@ async fn empty_trash_does_not_starve_purgeable_assets_behind_held_ones() {
         .build()
         .unwrap();
     let guarded = service(pool.clone(), hooks);
-    let emptied = guarded.empty_trash(&me, 2).await.unwrap();
+    let emptied = guarded.empty_trash(&me, 2, None).await.unwrap();
     assert_eq!(emptied.purged_count, 2);
     assert_eq!(emptied.skipped_held_count, 3);
     assert!(!emptied.has_more);
@@ -1481,14 +1481,31 @@ async fn empty_trash_stops_scanning_at_the_row_bound_and_reports_more() {
         .build()
         .unwrap();
     let guarded = service(pool.clone(), hooks);
-    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    let emptied = guarded.empty_trash(&me, 500, None).await.unwrap();
     assert_eq!(
         emptied.purged_count, 0,
         "the bound stops the walk before it"
     );
     assert_eq!(emptied.skipped_held_count, 1000, "one bounded scan");
     assert!(emptied.has_more, "unscanned purgeable rows remain");
+    assert!(emptied.next_cursor.is_some(), "the walk can continue");
     assert_eq!(asset_rows(&pool, org_id, purgeable).await, 1);
+
+    // Continuing after the first call's cursor reaches the purgeable asset behind
+    // the held rows instead of rescanning the same thousand from the top.
+    let next_cursor = emptied.next_cursor.clone().unwrap();
+    let emptied = guarded
+        .empty_trash(&me, 500, Some(&next_cursor))
+        .await
+        .unwrap();
+    assert_eq!(emptied.purged_count, 1, "the asset behind the held rows");
+    assert_eq!(
+        emptied.skipped_held_count, 10,
+        "only the unscanned held rows"
+    );
+    assert!(!emptied.has_more);
+    assert_eq!(emptied.next_cursor, None, "the walk reached the end");
+    assert_eq!(asset_rows(&pool, org_id, purgeable).await, 0);
 
     pool.close().await;
     db.finish().await;
@@ -1517,7 +1534,7 @@ async fn empty_trash_continues_past_a_failing_asset_and_reports_it() {
         .build()
         .unwrap();
     let guarded = service(pool.clone(), hooks);
-    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    let emptied = guarded.empty_trash(&me, 500, None).await.unwrap();
     assert_eq!(emptied.purged_count, 2);
     assert_eq!(emptied.skipped_held_count, 0);
     assert_eq!(emptied.failed_count, 1);
@@ -1623,7 +1640,7 @@ async fn empty_trash_counts_a_concurrently_purged_asset_as_gone_not_failed() {
         .build()
         .unwrap();
     let guarded = service(pool.clone(), hooks);
-    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    let emptied = guarded.empty_trash(&me, 500, None).await.unwrap();
     assert_eq!(emptied.purged_count, 1);
     assert_eq!(emptied.skipped_held_count, 0);
     assert_eq!(emptied.failed_count, 0);
@@ -1744,7 +1761,7 @@ async fn empty_trash_emits_a_held_metric_for_each_pre_check_held_asset() {
 
     let events = Events::default();
     let _guard = events.install();
-    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    let emptied = guarded.empty_trash(&me, 500, None).await.unwrap();
     drop(_guard);
     assert_eq!(emptied.purged_count, 1);
     assert_eq!(emptied.skipped_held_count, 2);
@@ -1824,7 +1841,7 @@ async fn empty_trash_returns_a_partial_outcome_when_a_read_fails_after_purging()
         .build()
         .unwrap();
     let guarded = service(pool.clone(), hooks);
-    let emptied = guarded.empty_trash(&me, 500).await.unwrap();
+    let emptied = guarded.empty_trash(&me, 500, None).await.unwrap();
     assert_eq!(emptied.purged_count, 100, "the first page purged");
     assert_eq!(emptied.failed_count, 0);
     assert!(emptied.has_more, "the unread remainder is reported");
