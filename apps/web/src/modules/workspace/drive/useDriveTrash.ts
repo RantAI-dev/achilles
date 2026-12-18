@@ -36,6 +36,7 @@ export function useDriveTrash(spacesById: ReadonlyMap<string, SpaceResponse>) {
           onClick: () => {
             void restoreAsset
               .mutateAsync(asset.id)
+              .then(() => toast.success(`Restored “${asset.title}”.`))
               .catch((err) => showToast('Could not restore file', formatMutationError(err), 'info'));
           },
         },

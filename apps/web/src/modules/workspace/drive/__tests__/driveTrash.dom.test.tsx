@@ -314,6 +314,18 @@ describe('the Trash view', () => {
     await waitFor(() => expect(screen.queryAllByText(/is in Trash\./)).toHaveLength(0));
   });
 
+  it('Back to Trash returns to the Trash list', async () => {
+    await createTrashedDoc('Back target');
+    mountDrive(driveRuntime([]));
+    await screen.findByRole('table');
+    await openTrash();
+    await userEvent.click(await screen.findByText('Back target'));
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Trash' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
+    expect(await screen.findByText('Back target')).toBeTruthy();
+  });
+
   it('a Space editor who is not a manager sees no Restore on a trashed Space doc; the manager does', async () => {
     const created = await apiPost('/v1/workspace/assets', {
       kind: 'doc',
@@ -565,6 +577,7 @@ describe('Move to Trash', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Trash from menu')).toBeTruthy();
+    expect(await screen.findByText('Restored “Trash from menu”.')).toBeTruthy();
   });
 
   it('trashes from the grid menu', async () => {

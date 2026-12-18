@@ -293,7 +293,11 @@ export const WorkspaceModule: React.FC = () => {
             asset={openedQuery.data}
             currentUserId={currentUser.id}
             spacesById={spacesById}
-            onBack={() => setActiveAssetId(null)}
+            onBack={() => {
+              setDriveSection('trash');
+              setSelectedSpaceId(null);
+              setActiveAssetId(null);
+            }}
           />
         </div>
       );

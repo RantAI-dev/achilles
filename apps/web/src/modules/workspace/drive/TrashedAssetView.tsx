@@ -68,7 +68,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
       </div>
       <div className="flex items-center gap-2">
         <Button type="button" variant="outline" size="md" onClick={onBack}>
-          Back to Drive
+          Back to Trash
         </Button>
         {canRestore && (
           <Button type="button" variant="default" size="md" disabled={restore.isPending} onClick={handleRestore}>
