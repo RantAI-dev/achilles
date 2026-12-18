@@ -276,9 +276,13 @@ impl WorkspaceService {
     ) -> Result<PurgeOutcome, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         lock_organization_shared(&mut tx, caller.org_id).await?;
-        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
+        // A row gone since the listing is Gone, not an error: Empty Trash counts it
+        // nowhere, and the single purge still maps Gone to 404 not_found.
+        let Some(row) =
+            fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update).await?
+        else {
+            return Ok(PurgeOutcome::Gone);
+        };
         if !self.may_trash_on(&mut tx, caller, &row).await? {
             return Err(WorkspaceError::PermissionDenied);
         }
