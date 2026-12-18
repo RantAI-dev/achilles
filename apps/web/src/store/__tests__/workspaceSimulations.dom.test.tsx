@@ -198,4 +198,36 @@ describe('agent knowledge scope over cached server rows', () => {
     expect(reply.content).toContain('Employee handbook');
     expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
   });
+
+  it('keeps existing bindings on update while Spaces are unavailable', () => {
+    mount();
+    seedCache();
+    let created: ReturnType<typeof ctx.createAgent>;
+    act(() => {
+      created = ctx.createAgent({
+        name: 'Bound Helper',
+        visibility: 'personal',
+        instructions: 'Answer from bound sources only.',
+        knowledgeSpaceIds: [HANDBOOK_SPACE],
+        knowledgeAssetIds: [HANDBOOK],
+      });
+    });
+    expect(created?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
+
+    // Spaces gone from the cache (loading, failed, or no workspace capability): a save that
+    // re-sends the same bindings plus new unlisted ids keeps the old ones, drops only the new.
+    act(() => client.removeQueries({ queryKey: workspaceKeys.all(epoch) }));
+    let saved = false;
+    act(() => {
+      saved = ctx.updateAgent(created!.id, {
+        name: 'Bound Helper Renamed',
+        knowledgeSpaceIds: [HANDBOOK_SPACE, 'brand-new-space'],
+        knowledgeAssetIds: [HANDBOOK, 'brand-new-asset'],
+      });
+    });
+    expect(saved).toBe(true);
+    const updated = ctx.agents.find((a) => a.id === created!.id);
+    expect(updated?.knowledgeSpaceIds).toEqual([HANDBOOK_SPACE]);
+    expect(updated?.knowledgeAssetIds).toEqual([HANDBOOK]);
+  });
 });
