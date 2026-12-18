@@ -897,4 +897,87 @@ mod tests {
             Some(HandlerViolation::Structural)
         );
     }
+
+    fn built_root_index() -> (u64, PlaceIndex) {
+        let src = Doc::new();
+        let client = src.client_id().get();
+        let fragment = src.get_or_insert_xml_fragment("default");
+        let base = {
+            let mut txn = src.transact_mut();
+            fragment.push_back(&mut txn, XmlElementPrelim::empty("heading"));
+            txn.encode_update_v1()
+        };
+        let doc = Doc::new();
+        doc.transact_mut()
+            .apply_update(Update::decode_v1(&base).expect("base decodes"))
+            .expect("base applies");
+        let state = {
+            let txn = doc.transact();
+            txn.encode_state_as_update_v1(&StateVector::default())
+        };
+        let (index, _) = resolve_build(&doc, &WireUpdate::decode(&state).expect("state decodes"))
+            .expect("state resolves");
+        (client, index)
+    }
+
+    #[test]
+    fn an_unresolvable_stored_root_name_fails_closed() {
+        let (client, mut index) = built_root_index();
+        assert!(matches!(
+            index.nominal_at(Wid::new(client, 0)),
+            Some(NominalPlace::Root { .. })
+        ));
+        // Commit only grows the root table, so corrupt the stored run directly: its
+        // root-name index now points at no entry the table holds.
+        let run = index
+            .runs
+            .get_mut(&client)
+            .expect("client run")
+            .first_mut()
+            .expect("first run");
+        assert!(matches!(run.place, StoredPlace::Root { .. }));
+        if let StoredPlace::Root { name, .. } = &mut run.place {
+            *name = u32::MAX;
+        }
+        assert_eq!(index.nominal_at(Wid::new(client, 0)), None);
+    }
+
+    #[test]
+    fn an_unresolvable_stored_child_key_fails_closed() {
+        let (client, mut index) = built_root_index();
+        assert!(matches!(
+            index.nominal_at(Wid::new(client, 0)),
+            Some(NominalPlace::Root { .. })
+        ));
+        index.commit(StagedPlaces {
+            ranges: vec![StagedRange {
+                client,
+                start: 1,
+                end: 2,
+                nominal: NominalPlace::child(
+                    Wid::new(client, 0),
+                    Some(std::sync::Arc::from("title")),
+                ),
+                depth: 2,
+            }],
+        });
+        assert!(matches!(
+            index.nominal_at(Wid::new(client, 1)),
+            Some(NominalPlace::Child { .. })
+        ));
+        // Commit only grows the key table, so corrupt the stored run directly: its
+        // key index now points at no entry the table holds.
+        let run = index
+            .runs
+            .get_mut(&client)
+            .expect("client run")
+            .iter_mut()
+            .find(|run| run.start == 1)
+            .expect("child run");
+        assert!(matches!(run.place, StoredPlace::Child { .. }));
+        if let StoredPlace::Child { key, .. } = &mut run.place {
+            *key = Some(u32::MAX);
+        }
+        assert_eq!(index.nominal_at(Wid::new(client, 1)), None);
+    }
 }
