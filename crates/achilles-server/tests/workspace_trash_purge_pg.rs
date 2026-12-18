@@ -992,15 +992,33 @@ async fn empty_trash_route_refuses_a_garbage_cursor() {
     db.finish().await;
 }
 
-/// The route purges at most 500 assets per call: 501 trashed assets make the first call stop
-/// at its attempt limit with a `nextCursor`, and the second call, resumed from it, reaches
-/// the end (`nextCursor` null, nothing left in Trash).
+/// The route purges at most 500 assets per call: 501 purgeable trashed assets make the
+/// first call stop at its attempt limit with a `nextCursor`, and the second call, resumed
+/// from it, reaches the end (`nextCursor` null). Three held assets sit newest, before that
+/// cursor: the first call skips them without spending an attempt and they survive both
+/// calls, so a second call that dropped the cursor and rescanned from the top would purge
+/// the same last asset but report the held rows again in `skippedHeldCount`, where the
+/// resumed call reports none.
 #[tokio::test]
 async fn empty_trash_route_pages_past_its_attempt_limit() {
     let db = TestDb::new().await;
     let pool = db.pool.clone();
     let auth = auth_service_for(&pool);
     let (org_id, owner, owner_cookie) = owner_session(&pool, &auth).await;
+    let held: Vec<Uuid> = (0..3).map(|_| Uuid::now_v7()).collect();
+    for id in &held {
+        sqlx::query(
+            "INSERT INTO workspace_assets \
+             (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+             VALUES ($1, $2, 'doc', 'Held', $3, now(), now() + interval '30 days')",
+        )
+        .bind(id)
+        .bind(org_id)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "INSERT INTO workspace_assets \
          (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
@@ -1012,7 +1030,13 @@ async fn empty_trash_route_pages_past_its_attempt_limit() {
     .execute(&pool)
     .await
     .unwrap();
-    let app = build_router_for_test(pool.clone(), Arc::clone(&auth), plain_hooks());
+    let hooks = WorkspaceHooks::builder()
+        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .with_duplicate_hook(Arc::new(DriveDuplicateHook))
+        .with_legal_hold_guard(Arc::new(HoldingGuard(held.iter().copied().collect())))
+        .build()
+        .unwrap();
+    let app = build_router_for_test(pool.clone(), Arc::clone(&auth), hooks);
 
     let (status, first) = request(
         &app,
@@ -1024,6 +1048,7 @@ async fn empty_trash_route_pages_past_its_attempt_limit() {
     .await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["purgedCount"], 500, "{first}");
+    assert_eq!(first["skippedHeldCount"], 3, "{first}");
     assert_eq!(first["skippedRefusedCount"], 0, "{first}");
     assert_eq!(first["hasMore"], true, "{first}");
     let cursor = first["nextCursor"]
@@ -1034,6 +1059,7 @@ async fn empty_trash_route_pages_past_its_attempt_limit() {
     let (status, second) = request(&app, &owner_cookie, "POST", &uri, None).await;
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(second["purgedCount"], 1, "{second}");
+    assert_eq!(second["skippedHeldCount"], 0, "{second}");
     assert_eq!(second["skippedRefusedCount"], 0, "{second}");
     assert_eq!(second["hasMore"], false, "{second}");
     assert!(second["nextCursor"].is_null(), "{second}");
@@ -1046,6 +1072,6 @@ async fn empty_trash_route_pages_past_its_attempt_limit() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(left, 0, "the resumed call emptied the Trash");
+    assert_eq!(left, 3, "only the held rows remain in the Trash");
     db.finish().await;
 }
