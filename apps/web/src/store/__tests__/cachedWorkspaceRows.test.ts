@@ -53,6 +53,16 @@ const space = (patch: Partial<WorkspaceSpace>): WorkspaceSpace => ({
   ...patch,
 });
 
+function stampQuery(
+  client: QueryClient,
+  key: readonly unknown[],
+  patch: Record<string, unknown>
+) {
+  const query = client.getQueryCache().find({ queryKey: key });
+  if (!query) throw new Error(`no cached query for ${JSON.stringify(key)}`);
+  query.setState({ ...query.state, ...patch });
+}
+
 const excluded: AiExcludedFolder[] = [
   { id: 'f-1', name: 'Legal & Contracts', department: 'Legal', itemCount: 1, excluded: true },
 ];
@@ -94,6 +104,78 @@ describe('readCachedWorkspaceRows', () => {
     ).rejects.toThrow('gone');
     expect(client.getQueryCache().find({ queryKey: key })?.state.status).toBe('error');
     expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
+  });
+
+  it('drops a listed asset whose later detail read was refused', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.assetList(EPOCH, { view: 'my_drive' });
+    client.setQueryData(listKey, {
+      pages: [{ data: [assetRow({})], nextCursor: null }],
+      pageParams: [null],
+    });
+    stampQuery(client, listKey, { dataUpdatedAt: 1000 });
+    const detailKey = workspaceKeys.asset(EPOCH, 'asset-1');
+    client.setQueryData(detailKey, assetRow({}));
+    stampQuery(client, detailKey, {
+      status: 'error',
+      error: new Error('gone'),
+      errorUpdatedAt: 2000,
+    });
+
+    expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
+  });
+
+  it('keeps an asset supplied again by a list refetched after its detail refusal', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.assetList(EPOCH, { view: 'my_drive' });
+    client.setQueryData(listKey, {
+      pages: [{ data: [assetRow({})], nextCursor: null }],
+      pageParams: [null],
+    });
+    stampQuery(client, listKey, { dataUpdatedAt: 1000 });
+    const detailKey = workspaceKeys.asset(EPOCH, 'asset-1');
+    client.setQueryData(detailKey, assetRow({}));
+    stampQuery(client, detailKey, {
+      status: 'error',
+      error: new Error('gone'),
+      errorUpdatedAt: 2000,
+    });
+    stampQuery(client, listKey, { dataUpdatedAt: 3000 });
+
+    expect(readCachedWorkspaceRows(client, EPOCH).assets.map((a) => a.id)).toEqual(['asset-1']);
+  });
+
+  it('drops a listed Space whose later detail read was refused', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.spaces(EPOCH);
+    client.setQueryData(listKey, [spaceRow({})]);
+    stampQuery(client, listKey, { dataUpdatedAt: 1000 });
+    const detailKey = workspaceKeys.space(EPOCH, 'space-1');
+    client.setQueryData(detailKey, spaceRow({}));
+    stampQuery(client, detailKey, {
+      status: 'error',
+      error: new Error('gone'),
+      errorUpdatedAt: 2000,
+    });
+
+    expect(readCachedWorkspaceRows(client, EPOCH).spaces).toEqual([]);
+  });
+
+  it('keeps a Space supplied again by a list refetched after its detail refusal', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const listKey = workspaceKeys.spaces(EPOCH);
+    client.setQueryData(listKey, [spaceRow({})]);
+    stampQuery(client, listKey, { dataUpdatedAt: 1000 });
+    const detailKey = workspaceKeys.space(EPOCH, 'space-1');
+    client.setQueryData(detailKey, spaceRow({}));
+    stampQuery(client, detailKey, {
+      status: 'error',
+      error: new Error('gone'),
+      errorUpdatedAt: 2000,
+    });
+    stampQuery(client, listKey, { dataUpdatedAt: 3000 });
+
+    expect(readCachedWorkspaceRows(client, EPOCH).spaces.map((s) => s.id)).toEqual(['space-1']);
   });
 
   it('excludes trashed assets', () => {
