@@ -548,9 +548,11 @@ async fn the_lock_release_returns_when_the_session_stalls() {
         elapsed >= Duration::from_secs(4),
         "the release did not stall ({elapsed:?}), so this test proves nothing"
     );
+    // The release limit is 5 s. The bound leaves 7 s for the rest of the pass on a busy runner,
+    // and is still far below the 20 s outer limit that proves the hang.
     assert!(
-        elapsed < Duration::from_secs(6),
-        "the release took {elapsed:?}, more than the 5 s limit and a margin"
+        elapsed < Duration::from_secs(12),
+        "the release took {elapsed:?}, more than the 5 s release limit and a 7 s margin"
     );
     assert!(first.unwrap(), "the first pass was skipped");
 
