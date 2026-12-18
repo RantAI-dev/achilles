@@ -1,6 +1,6 @@
 //! A small test-only v1 update encoder (W4-3). Hostile updates are built with this,
 //! never hand-pasted hex, so each case states the shape it means. Included by path from the
-//! achilles-crdt and achilles-docs test crates; it is not part of any release build.
+//! achilles-crdt tests in this PR; it is not part of any release build.
 
 /// Writes one lib0 varuint.
 pub fn write_var_u64(out: &mut Vec<u8>, mut value: u64) {
