@@ -148,6 +148,10 @@ impl Room {
             return;
         };
         let (_server_sv, sync) = if self.sizes.estimate > SYNC_BLOCKING_THRESHOLD {
+            #[cfg(feature = "test-support")]
+            if let Some(gate) = self.shared.join_pause() {
+                gate.park().await;
+            }
             let doc = doc.clone();
             let generation = self.generation;
             let role = access.role;
