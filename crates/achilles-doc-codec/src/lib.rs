@@ -377,7 +377,7 @@ mod url;
 mod validate;
 mod ytree;
 
-pub use crate::content_expr::allowed_map;
+pub use crate::content_expr::{allowed_map, allowed_map_cached};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::content_expr::{allowed_map_builds, reset_allowed_map_builds};
 pub use crate::extract::{blob_refs, blob_refs_y, checklist, mentions, plain_text};
