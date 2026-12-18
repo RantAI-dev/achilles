@@ -10,11 +10,11 @@ interface Entry {
 const entries = new Map<string, Entry>();
 
 /**
- * An object URL for media bytes. Refuses any type that is not `image/*` or `video/*`: a `blob:` URL runs
- * on the app's own origin, so only media may get one.
+ * An object URL for media bytes. Refuses any type that is not `image/*`, `video/*` or `audio/*`: a `blob:` URL
+ * runs on the app's own origin, so only media may get one.
  */
 export function createMediaObjectUrl(bytes: Blob, contentType: string): string {
-  if (!/^(image|video)\//.test(contentType)) {
+  if (!/^(image|video|audio)\//.test(contentType)) {
     throw new Error(`Refusing an object URL for ${contentType}.`);
   }
   return URL.createObjectURL(new Blob([bytes], { type: contentType }));

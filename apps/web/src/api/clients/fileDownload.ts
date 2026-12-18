@@ -1,11 +1,32 @@
 import { ApiError } from '../errors';
 import type { FetchLike } from '../http';
+import { createMediaObjectUrl, holdObjectUrl } from '../queries/objectUrls';
 
 /** The demo door's blob origin; presigned URLs there are fetched in process, never navigated to. */
 export const DEMO_BLOB_PREFIX = 'https://blobs.demo.invalid/';
 
 export function isDemoBlobUrl(url: string): boolean {
   return url.startsWith(DEMO_BLOB_PREFIX);
+}
+
+/**
+ * The `src` of a media element for a file's inline URL. A real presigned URL streams as it is (Range
+ * included); a demo URL is fetched through `externalFetch` into a held `blob:` URL, because an element
+ * cannot load the demo origin. `revoke` releases the hold.
+ */
+export async function resolveInlineMediaSrc(
+  externalFetch: FetchLike,
+  url: string,
+  contentType: string,
+  signal?: AbortSignal
+): Promise<{ src: string; revoke: () => void }> {
+  if (!isDemoBlobUrl(url)) return { src: url, revoke: () => {} };
+  const res = await externalFetch(url, { method: 'GET', signal });
+  if (!res.ok) {
+    throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the download.' });
+  }
+  const src = createMediaObjectUrl(await res.blob(), contentType);
+  return { src, revoke: holdObjectUrl(src) };
 }
 
 async function triggerDownload(
