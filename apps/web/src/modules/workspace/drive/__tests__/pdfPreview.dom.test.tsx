@@ -277,6 +277,21 @@ afterEach(() => {
 });
 
 describe('PdfPreview routing and load', () => {
+  it('unmounting while the lazy import is pending fetches nothing and loads nothing', async () => {
+    const fetchUrls: string[] = [];
+    const external: FetchLike = (url) => {
+      fetchUrls.push(String(url));
+      return Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
+    };
+    const { unmount } = mountPdf(recordingMint([]), external);
+    // First mount in this file, so the lazy import is cold; synchronous unmount leaves
+    // its continuation queued behind this tick.
+    unmount();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fetchUrls).toEqual([]);
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+
   it('a PDF routes to the canvas, minted once as attachment, with no-eval getDocument params', async () => {
     const dispositions: string[] = [];
     const { container } = mountPdf(recordingMint(dispositions));
@@ -616,19 +631,6 @@ async function attachedPdfAsset(bytes: Uint8Array): Promise<AssetResponse> {
 }
 
 describe('PdfPreview superseded loads', () => {
-  it('unmounting while the lazy import is pending fetches nothing and loads nothing', async () => {
-    const fetchUrls: string[] = [];
-    const external: FetchLike = (url) => {
-      fetchUrls.push(String(url));
-      return Promise.resolve(new Response(new Uint8Array(PDF_BYTES), { status: 200 }));
-    };
-    const { unmount } = mountPdf(recordingMint([]), external);
-    // Synchronous unmount: the import continuation is still queued behind this tick.
-    unmount();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(fetchUrls).toEqual([]);
-    expect(state.getDocumentCalls).toHaveLength(0);
-  });
 
   it('a load superseded while its document is loading never renders', async () => {
     state.deferLoadingCalls = new Set([1]);
