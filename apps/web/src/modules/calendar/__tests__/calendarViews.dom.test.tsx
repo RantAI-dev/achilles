@@ -9,6 +9,10 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { CalendarModule } from '../CalendarModule';
 import { pickCalendarView } from './pickCalendarView';
+import { openAllHours } from './openAllHours';
+
+// These tests read the full 24-hour grid.
+beforeEach(openAllHours);
 
 const AT = '2026-12-01T00:00:00.000Z';
 const GRACE_ID = '0193b2c4-0000-7000-8000-0000000000a1';
