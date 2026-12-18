@@ -86,19 +86,57 @@ describe('what a profile offers follows the capabilities', () => {
     expect(within(panel).getByRole('region', { name: 'Local time' })).toBeTruthy();
   }, 15000);
 
-  it('hides Call, Email, Calendar and the working hours without their capabilities', async () => {
-    mount({ capabilities: ['contacts', 'contacts.departments', 'chat'], calls: true });
+  // Each case turns exactly one capability off and keeps the rest on, so a missing gate shows up as a
+  // control that should be gone. Absence is checked as `x === null` (see #420: a failing toBeNull() on
+  // a DOM node can come back without throwing under bun).
+  it('hides Call when calls are not available, and nothing else', async () => {
+    mount({ capabilities: ALL, calls: false });
     const panel = await openProfile(/Jordan Lee/);
-    expect(within(panel).getByRole('button', { name: 'Message' })).toBeTruthy();
-    for (const name of ['Call', 'Email', 'Calendar']) {
-      expect(within(panel).queryByRole('button', { name })).toBeNull();
+    expect(within(panel).queryByRole('button', { name: 'Call' }) === null).toBe(true);
+    for (const name of ['Message', 'Email', 'Calendar']) {
+      expect(within(panel).getByRole('button', { name })).toBeTruthy();
     }
-    expect(within(panel).queryByRole('region', { name: 'Local time' })).toBeNull();
+    expect(within(panel).getByRole('region', { name: 'Local time' })).toBeTruthy();
+  }, 15000);
+
+  it('hides Email without the mail capability, and nothing else', async () => {
+    mount({ capabilities: ALL.filter((c) => c !== 'mail'), calls: true });
+    const panel = await openProfile(/Jordan Lee/);
+    expect(within(panel).queryByRole('button', { name: 'Email' }) === null).toBe(true);
+    for (const name of ['Message', 'Call', 'Calendar']) {
+      expect(within(panel).getByRole('button', { name })).toBeTruthy();
+    }
+    expect(within(panel).getByRole('region', { name: 'Local time' })).toBeTruthy();
+  }, 15000);
+
+  it('hides Calendar and the working hours without the calendar capability, and nothing else', async () => {
+    mount({ capabilities: ALL.filter((c) => c !== 'calendar'), calls: true });
+    const panel = await openProfile(/Jordan Lee/);
+    expect(within(panel).queryByRole('button', { name: 'Calendar' }) === null).toBe(true);
+    expect(within(panel).queryByRole('region', { name: 'Local time' }) === null).toBe(true);
+    for (const name of ['Message', 'Call', 'Email']) {
+      expect(within(panel).getByRole('button', { name })).toBeTruthy();
+    }
+  }, 15000);
+
+  it('hides Message without the chat capability, and nothing else', async () => {
+    mount({ capabilities: ALL.filter((c) => c !== 'chat'), calls: true });
+    const panel = await openProfile(/Jordan Lee/);
+    expect(within(panel).queryByRole('button', { name: 'Message' }) === null).toBe(true);
+    for (const name of ['Call', 'Email', 'Calendar']) {
+      expect(within(panel).getByRole('button', { name })).toBeTruthy();
+    }
   }, 15000);
 
   it('offers Call on a row only when calls are available', async () => {
-    mount({ capabilities: ALL, calls: true });
+    const view = mount({ capabilities: ALL, calls: true });
     expect(await screen.findByRole('button', { name: 'Call Jordan Lee' })).toBeTruthy();
+    view.unmount();
+
+    mount({ capabilities: ALL, calls: false });
+    await screen.findByText('Jordan Lee');
+    expect(screen.queryByRole('button', { name: 'Call Jordan Lee' }) === null).toBe(true);
+    expect(await screen.findByRole('button', { name: 'Email Jordan Lee' })).toBeTruthy();
   }, 15000);
 
   it('shows presence with the presence capability and not without', async () => {
@@ -115,7 +153,7 @@ describe('what a profile offers follows the capabilities', () => {
   it('gives a guest no New group chat', async () => {
     mount({ capabilities: ALL, role: 'guest' });
     await screen.findByRole('heading', { level: 1, name: 'Collaborators' });
-    expect(screen.queryByRole('button', { name: /New group chat/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New group chat/ }) === null).toBe(true);
   }, 15000);
 });
 
