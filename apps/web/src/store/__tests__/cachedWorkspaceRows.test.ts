@@ -78,6 +78,24 @@ describe('readCachedWorkspaceRows', () => {
     expect(rows.assets[0].ownerId).toBe('u-owner');
   });
 
+  it('ignores a detail query that resolved and then rejected on refetch', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = workspaceKeys.asset(EPOCH, 'asset-1');
+    client.setQueryData(key, assetRow({}));
+    expect(readCachedWorkspaceRows(client, EPOCH).assets.map((a) => a.id)).toEqual(['asset-1']);
+
+    await expect(
+      client.fetchQuery({
+        queryKey: key,
+        queryFn: async () => {
+          throw new Error('gone');
+        },
+      })
+    ).rejects.toThrow('gone');
+    expect(client.getQueryCache().find({ queryKey: key })?.state.status).toBe('error');
+    expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
+  });
+
   it('drops assets whose Space the server lists with no viewer standing', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(workspaceKeys.spaces(EPOCH), [
