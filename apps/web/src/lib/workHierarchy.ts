@@ -151,6 +151,7 @@ export function promoteStep(
     parentId: id,
     epicId: owner.issueType === 'epic' ? id : undefined,
     projectId: owner.projectId,
+    teamId: owner.teamId,
     assigneeId: owner.assigneeId,
     reporterId: owner.reporterId,
     priority: owner.priority,

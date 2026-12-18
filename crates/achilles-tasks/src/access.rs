@@ -85,7 +85,9 @@ pub async fn product(
 
 #[must_use]
 pub fn item_read() -> String {
-    format!("((w.project_id IS NULL AND (w.assignee_id=$2 OR w.reporter_id=$2 OR $3 OR (w.category='triage' AND NOT $4
+    format!("((w.project_id IS NULL AND (w.assignee_id=$2 OR w.reporter_id=$2 OR $3
+        OR (NOT $4 AND EXISTS(SELECT 1 FROM teams owned WHERE owned.org_id=$1 AND owned.id=w.team_id AND owned.lead_id=$2))
+        OR (w.category='triage' AND NOT $4
         AND EXISTS(SELECT 1 FROM teams q WHERE q.org_id=$1 AND q.lead_id=$2))))
        OR EXISTS(SELECT 1 FROM task_projects p WHERE p.org_id=$1 AND p.id=w.project_id AND {PROJECT_READ}))")
 }

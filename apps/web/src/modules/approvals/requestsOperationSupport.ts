@@ -198,6 +198,7 @@ export function ensureFulfillment(
   const target = fulfillmentTarget(host.users, host.teams);
   const title = record.title || approval.title;
   const taskId = host.addTask({
+    teamId: record.teamId ?? undefined,
     title,
     projectId: record.projectId ?? undefined,
     assigneeId: target.assignee?.id ?? host.actorId,

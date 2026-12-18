@@ -1142,6 +1142,7 @@ export const AchillesProvider: React.FC<{
       const prefix = targetProj ? targetProj.key + '-' : undefined;
       const item: TaskItem = {
         id,
+        teamId: input.teamId,
         workType: input.workType,
         publishDate: input.publishDate,
         acceptance: input.acceptance,
@@ -1170,6 +1171,7 @@ export const AchillesProvider: React.FC<{
         notes: input.notes,
       };
       const error = workChangeError(tasks, item, { parentId: item.parentId, title: item.title });
+      if (input.teamId && !teams.some((team) => team.id === input.teamId)) return '';
       if (error || (resolvedProjectId && (!targetProj || targetProj.status === 'archived' || !canViewProject(currentUser, targetProj, teams)))) {
         showToast('Cannot create work', error ?? 'Choose an active project you can access.', 'info');
         return '';
@@ -1192,10 +1194,9 @@ export const AchillesProvider: React.FC<{
         }
         return true;
       }
-      if (task.status === 'triage') {
-        return currentUser.orgRole !== 'guest';
-      }
       return (
+        (task.status === 'triage' && currentUser.orgRole !== 'guest' && canTriageProject(currentUser, undefined, teams)) ||
+        (currentUser.orgRole !== 'guest' && teams.some(t => t.id === task.teamId && isTeamLead(currentUser.id, t))) ||
         task.assigneeId === currentUser.id ||
         task.reporterId === currentUser.id ||
         isOrgAdmin(currentUser)

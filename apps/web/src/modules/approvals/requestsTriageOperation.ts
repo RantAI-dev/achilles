@@ -88,6 +88,7 @@ export function createTriageOperation(host: RequestsHost) {
         return result;
       }
       const taskId = host.addTask({
+        teamId: record.teamId ?? undefined,
         title: record.title,
         projectId: projectId ?? undefined,
         assigneeId: assignee.id,

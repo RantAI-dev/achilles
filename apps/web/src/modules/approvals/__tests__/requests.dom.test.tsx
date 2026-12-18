@@ -152,6 +152,7 @@ describe('Requests catalog, intake, and triage', () => {
     const tasks = shell.tasks.filter((t) => t.sourceEntityId === created.id);
     expect(tasks).toHaveLength(1);
     expect(tasks[0].reporterId).toBe(userId('Alex Morgan'));
+    expect(tasks[0].teamId).toBe(teamsFixture.find((t) => t.name === "Engineering")!.id);
     expect(tasks[0].priority).toBe('high');
     expect(tasks[0].status).toBe('todo');
 
