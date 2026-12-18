@@ -1,14 +1,16 @@
 //! Work endpoints share the directory session and request transaction boundaries.
+mod contexts;
 use super::{OrgCaller, OrgState};
 use achilles_tasks::{Result, invalid};
 use axum::{Router, http::HeaderMap};
+use utoipa::OpenApi;
 
 pub(super) fn router() -> Router<OrgState> {
-    Router::new()
+    contexts::router()
 }
 
 pub(super) fn openapi() -> utoipa::openapi::OpenApi {
-    utoipa::openapi::OpenApi::default()
+    contexts::ContextDoc::openapi()
 }
 
 pub(super) fn request_key(headers: &HeaderMap) -> Result<&str> {
