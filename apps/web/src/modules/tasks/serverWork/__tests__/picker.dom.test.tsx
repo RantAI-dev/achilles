@@ -27,15 +27,16 @@ it('uses live options only and scopes the team list to the selected product or p
     'GET /v1/work-teams?mine=true': empty,
     'GET /v1/work-teams?mine=true&productId=a': empty,
     'GET /v1/work-teams?mine=true&projectId=b': empty,
-  }, { migrated: ['tasks'] });
-  runtime.setCapabilities(['tasks']);
+  }, { migrated: ['tasks', 'approvals'] });
+  runtime.setCapabilities(['tasks', 'approvals']);
   render(<RuntimeProvider runtime={runtime}>
-    <AccessProvider config={API_ONLY} capabilities={['tasks']} migrated={['tasks']}>
+    <AccessProvider config={API_ONLY} capabilities={['tasks', 'approvals']} migrated={['tasks', 'approvals']}>
       <AchillesProvider dataSource={seedWorkspaceDataSource}>
         <TooltipProvider><ProjectScopeMenu /><TasksSidebarSection /><Focus /></TooltipProvider>
       </AchillesProvider>
     </AccessProvider>
   </RuntimeProvider>);
+  expect(screen.queryAllByRole('button', { name: 'Requests' }).length).toBe(0);
   fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
   const product = await screen.findByRole('button', { name: 'Focus on Live Product' });
   expect(screen.queryByRole('button', { name: 'Focus on Q4 Launch' })).toBeNull();

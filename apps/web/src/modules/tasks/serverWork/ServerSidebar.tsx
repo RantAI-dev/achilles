@@ -4,13 +4,11 @@ import { Inbox, Layers, LayoutDashboard, Users } from 'lucide-react';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { createWorkContextsClient } from '../../../api/clients/work/contexts';
 import { Select } from '../../../components/ui/select';
-import { useAccess } from '../../../api/AccessProvider';
 import { useServerNavigation, useWorkQueryClient } from './navigation';
 import { collectWorkPages } from './pages';
 
 export function ServerSidebar() {
   const { scope, state, open, productId, projectId } = useServerNavigation();
-  const access = useAccess();
   const [filter, setFilter] = useState('all');
   const client = createWorkContextsClient(useFeatureTransport('tasks'));
   const teams = useQuery({
@@ -29,9 +27,6 @@ export function ServerSidebar() {
       <button key={kind} className={button} aria-current={state.view.kind === kind ? 'page' : undefined}
         onClick={() => open({ kind })}><Icon size={16} />{title}</button>
     ))}
-    {access.canAccess('approvals') && <button className={button} onClick={() => open({ kind: 'requests' })}>
-      <Inbox size={16} />Requests
-    </button>}
     <div className="mt-4 flex items-center justify-between px-2 text-xs text-fg-3">
       My teams
       <Select variant="property" aria-label="Filter my teams" value={filter} onValueChange={setFilter}
