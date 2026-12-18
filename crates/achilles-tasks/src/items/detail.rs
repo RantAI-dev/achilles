@@ -310,7 +310,9 @@ pub async fn load_detail(
         can_edit: can_edit_base,
         can_move: internal_edit && base.parent_id.is_none() && !base.has_any_children,
         can_reparent: internal_edit && base.type_key != "epic",
-        can_transition: can_edit_base && base.type_key != "epic" && !base.is_blocked,
+        can_transition: can_edit_base
+            && !matches!(base.type_key.as_str(), "epic" | "approval")
+            && !base.is_blocked,
         can_manage_links: internal_edit,
         can_comment: can_edit_base,
         can_promote_checklist: can_have_children,

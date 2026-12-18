@@ -360,7 +360,10 @@ pub async fn transition_item(
     .await
     .map_err(db)?;
 
-    if is_archived || type_key == "epic" || version != input.expected_version {
+    if is_archived
+        || matches!(type_key.as_str(), "epic" | "approval")
+        || version != input.expected_version
+    {
         return Err(conflict());
     }
     if matches!(

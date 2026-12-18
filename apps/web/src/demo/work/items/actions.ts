@@ -238,7 +238,7 @@ export async function handleTransitionWorkItem(ctx: RequestContext): Promise<Res
   const itemRes = requireItemEdit(work, itemId.id);
   if (!itemRes.ok) return itemRes.response;
   const row = itemRes.item;
-  if (row.isArchived || row.typeKey === 'epic' || row.version !== parsed.value.expectedVersion) {
+  if (row.isArchived || row.typeKey === 'epic' || row.typeKey === 'approval' || row.version !== parsed.value.expectedVersion) {
     return conflict(ctx.requestId);
   }
   if (

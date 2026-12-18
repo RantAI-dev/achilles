@@ -36,6 +36,23 @@ type ItemDetail = {
 type ItemPage = { data: Array<{ id: string; key: string; dueOn: string | null; isArchived: boolean; isBlocked: boolean }>; nextCursor: string | null };
 
 describeContract('tasks', (target) => {
+  test('approval items cannot be decided via an ordinary work transition', async () => {
+    const actor = await person(target(), 'owner');
+    const api = workApi(target(), actor);
+    const item = await json<ItemDetail & { capabilities: { canTransition: boolean } }>(
+      await api('POST', '/work-items', { ...newItem(actor.userId), typeKey: 'approval' }), 201,
+    );
+    for (const category of ['done', 'declined', 'in_progress']) {
+      await expectErrorEnvelope(await api('POST', `/work-items/${item.id}/transition`, {
+        expectedVersion: item.version, category, reason: 'Attempted manual decision',
+      }), 'conflict');
+    }
+    expect(item.capabilities.canTransition).toBe(false);
+    expect(await json(await api('GET', `/work-items/${item.id}`), 200)).toMatchObject({
+      category: 'todo', version: item.version,
+    });
+  });
+
   test('C04 lifecycle: explicit null project, immutable key on move, deduplicated product attribution, and transition', async () => {
     const actor = await person(target(), 'owner');
     const otherOrg = await person(target(), 'owner');

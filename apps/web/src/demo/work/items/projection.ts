@@ -148,7 +148,7 @@ export function capabilitiesOf(work: WorkScope, row: WorkItem, isBlocked: boolea
     canEdit: canEditBase,
     canMove: internalEdit && (row.parentId ?? null) === null && !hasAnyChildren,
     canReparent: internalEdit && row.typeKey !== 'epic',
-    canTransition: canEditBase && row.typeKey !== 'epic' && !isBlocked,
+    canTransition: canEditBase && row.typeKey !== 'epic' && row.typeKey !== 'approval' && !isBlocked,
     canManageLinks: internalEdit,
     canComment: canEditBase,
     canPromoteChecklist: canHaveChildren,
