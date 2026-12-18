@@ -335,6 +335,41 @@ describe('the Trash view', () => {
     expect(screen.queryAllByRole('heading', { level: 1, name: 'Trash' })).toHaveLength(0);
   });
 
+  it("a Space manager sees no actions while the Spaces answer is held back, then Back to Trash and Restore", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const rewrite: DemoRewrite = async (req, body) => {
+      if (req.method === 'GET' && req.path.startsWith('/v1/workspace/spaces')) await gate;
+      return body;
+    };
+    const created = await apiPost('/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Manager pending doc',
+      spaceId: ENGINEERING_SPACE_ID,
+    });
+    const id = created.id as string;
+    await apiPost(`/v1/workspace/assets/${id}/trash`);
+    mountDrive(driveRuntime([], rewrite), { extra: <PersonaSwitcher /> });
+    await screen.findByRole('heading', { level: 1, name: 'Recent' });
+
+    // Jordan manages Engineering, but until the Spaces list answers the view cannot know it:
+    // no back button, no Restore, and not the only-owner line either.
+    act(() => switchToUser!(JORDAN_ID));
+    act(() => openWorkspaceAsset!(id));
+    expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Back to Drive' })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Back to Trash' })).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { name: 'Restore' })).toHaveLength(0);
+    expect(screen.queryAllByText('Only the owner or a Space manager can restore this file.')).toHaveLength(0);
+
+    release();
+    expect(await screen.findByRole('button', { name: 'Back to Trash' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Restore' })).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Back to Drive' })).toHaveLength(0);
+  });
+
   it('a Space editor who is not a manager sees no Restore on a trashed Space doc; the manager does', async () => {
     const created = await apiPost('/v1/workspace/assets', {
       kind: 'doc',

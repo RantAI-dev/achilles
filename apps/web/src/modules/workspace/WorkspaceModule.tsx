@@ -294,6 +294,7 @@ export const WorkspaceModule: React.FC = () => {
             asset={openedQuery.data}
             currentUserId={currentUser.id}
             spacesById={spacesById}
+            spacesPending={spacesQuery.isPending}
             onBack={() => {
               setDriveSection('trash');
               setSelectedSpaceId(null);
