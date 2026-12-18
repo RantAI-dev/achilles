@@ -13,6 +13,7 @@ import {
   type Page,
 } from "./org-fixtures.ts";
 import type { CalendarEvent } from "./calendar-events-fixtures.ts";
+import { workFixtures } from "./work-fixtures.ts";
 import { newItem, newProject, workApi, type WorkRow } from "./work-v7-fixtures.ts";
 
 setDefaultTimeout(30_000);
@@ -376,5 +377,14 @@ describeContract("tasks", (target) => {
     ]);
     const live = await allPages<CalendarEvent>(target(), owner.cookie, CALENDAR_WINDOW);
     expect(live.some((row) => row.id === created.eventId)).toBe(false);
+
+    // Only the server commits Calendar and Work in two separate transactions.
+    if (target().name === "server") {
+      await workFixtures(target).loseTimeBlockFinalization(orgId, owner.userId, key);
+      const path = `/work-items/${item.id}/time-blocks`;
+      await expectErrorEnvelope(await ownerApi("POST", path, { ...body, title: "New" }, key), "conflict");
+      await expectErrorEnvelope(await ownerApi("POST", path, body, key), "conflict");
+      expect((await json<Page<TimeBlock>>(await ownerApi("GET", path), 200)).data).toEqual([]);
+    }
   });
 });

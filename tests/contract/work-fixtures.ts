@@ -197,6 +197,19 @@ export function workFixtures(target: () => ContractTarget) {
     });
   }
 
-  return { seedTask, linkWorkFeature, unlinkWorkFeature, linkWorkProduct, unlinkWorkProduct,
+  // Simulate loss of the final Work transaction after Calendar committed the event.
+  async function loseTimeBlockFinalization(orgId: string, actorId: string, key: string) {
+    await sql().begin(async tx => {
+      await tx.unsafe("SELECT set_config('achilles.work_org', $1, true)", [orgId]);
+      const args = [orgId, actorId, key];
+      const deleted = await tx.unsafe(
+        'DELETE FROM work_command_receipts WHERE org_id=$1 AND actor_id=$2 AND request_key=$3 RETURNING id', args);
+      const updated = await tx.unsafe(
+        "UPDATE work_time_blocks SET status='pending' WHERE org_id=$1 AND organizer_id=$2 AND operation_key=$3 RETURNING id", args);
+      if (deleted.length !== 1 || updated.length !== 1) throw new Error('Missing block or receipt');
+    });
+  }
+
+  return { loseTimeBlockFinalization, seedTask, linkWorkFeature, unlinkWorkFeature, linkWorkProduct, unlinkWorkProduct,
     mutateTask, closeProject, setBudgetAccess, taskRowsForOrg, markTaskDone };
 }

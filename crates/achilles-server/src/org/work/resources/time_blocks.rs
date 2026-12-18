@@ -231,34 +231,22 @@ pub(super) async fn create_time_block(
     match start {
         TimeBlockStart::Replay(view) => Ok((StatusCode::CREATED, Json(*view))),
         TimeBlockStart::Proceed { event_id, status } => {
+            // A timeout can follow a committed Calendar write. Keep the operation hash for retry.
             let event =
-                match ensure_calendar_event(&service, &caller, event_id, &create, &status).await {
-                    Ok(event) => event,
-                    Err(err) => {
-                        let _ = time_blocks::discard_pending_time_block(
-                            state.pool(),
-                            &caller,
-                            item_uuid,
-                            key,
-                            &prepared.input,
-                        )
-                        .await;
-                        return Err(err);
-                    }
-                };
+                ensure_calendar_event(&service, &caller, event_id, &create, &status).await?;
             if event.id != event_id || event.organizer_id != caller.user_id {
                 return Err(missing());
             }
-            let snapshot = TimeBlockSnapshot {
-                event_id: event.id.to_string(),
-                organizer_id: event.organizer_id.to_string(),
-                title: event.title,
-                start_at: event.start_at,
-                end_at: event.end_at,
-                time_zone: event.time_zone.unwrap_or_default(),
-                cancelled_at: event.cancelled_at,
-                updated_at: event.updated_at,
-            };
+            if event.layer != "personal"
+                || event.visibility != "private"
+                || event.team_id.is_some()
+                || event.rrule.is_some()
+                || event.is_all_day
+                || event.attendees.iter().any(|a| a.user_id != caller.user_id)
+            {
+                return Err(achilles_tasks::conflict());
+            }
+            let snapshot = snapshot_from_event(&event);
             let view = time_blocks::finish_time_block(
                 state.pool(),
                 &caller,

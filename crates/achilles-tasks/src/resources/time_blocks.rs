@@ -282,35 +282,6 @@ pub async fn begin_time_block(
     })
 }
 
-/// Removes a pending reservation after Calendar refused the create, leaving no orphan link.
-pub async fn discard_pending_time_block(
-    pool: &PgPool,
-    caller: &Caller,
-    item_id: Uuid,
-    key: &str,
-    input: &NewTimeBlock,
-) -> Result<()> {
-    let route = format!("/work-items/{item_id}/time-blocks");
-    let _ = Receipt::new(caller, &route, key, input)?;
-    let hash = request_hash(input)?;
-    let mut tx = begin(pool, caller, true).await?;
-    sqlx::query(
-        "DELETE FROM work_time_blocks
-         WHERE org_id = $1 AND organizer_id = $2 AND item_id = $3
-           AND operation_key = $4 AND request_hash = $5 AND status = 'pending'",
-    )
-    .bind(caller.org_id)
-    .bind(caller.user_id)
-    .bind(item_id)
-    .bind(key)
-    .bind(&hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(db)?;
-    tx.commit().await.map_err(db)?;
-    Ok(())
-}
-
 /// Finalizes the block from the authoritative Calendar event and stores the first response.
 pub async fn finish_time_block(
     pool: &PgPool,
@@ -352,15 +323,16 @@ pub async fn finish_time_block(
         || row.event_id != snapshot.event_id
         || row.event_id != expected_event_id
         || snapshot.organizer_id != caller.user_id.to_string()
+        || snapshot.title != input.title
+        || snapshot.start_at != input.starts_at
+        || snapshot.end_at != input.ends_at
+        || snapshot.time_zone != input.time_zone
+        || snapshot.cancelled_at.is_some()
     {
         return Err(conflict());
     }
 
-    let target_status = if snapshot.cancelled_at.is_some() {
-        "cancelled"
-    } else {
-        "active"
-    };
+    let target_status = "active";
     let was_pending = row.status == "pending";
     let block_id = Uuid::parse_str(&row.id).map_err(|_| conflict())?;
     let updated: DbRow = if was_pending || row.status != target_status {
