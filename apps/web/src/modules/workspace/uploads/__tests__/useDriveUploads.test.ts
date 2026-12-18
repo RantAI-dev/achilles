@@ -243,6 +243,110 @@ describe('DriveUploadQueue', () => {
     expect(thumbnailCall?.rawBody?.contentType).toBe('image/webp');
   });
 
+  test('a stored thumbnail refreshes the asset reads once, after the attach refresh', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    const refreshed: string[] = [];
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onAttached: () => refreshed.push('attached'),
+      onThumbnailStored: () => refreshed.push('thumbnail'),
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(refreshed).toEqual(['attached', 'thumbnail']);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+  });
+
+  test('no refresh when no thumbnail was made', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(null),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(stored).toBe(0);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+  });
+
+  test('no refresh when storing the thumbnail failed', async () => {
+    const transport = new FakeTransport();
+    transport.failThumbnail = true;
+    const external = new FakeExternal();
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(stored).toBe(0);
+  });
+
+  test('no refresh when the queue was aborted while the thumbnail was made', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let releaseThumbnail: () => void = () => {};
+    const thumbnailGate = new Promise<Blob | null>((resolve) => {
+      releaseThumbnail = () => resolve(new Blob(['thumb'], { type: 'image/webp' }));
+    });
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => thumbnailGate,
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    for (let i = 0; i < 200; i += 1) {
+      if (queue.getSnapshot().find((u) => u.id === id)?.assetId === 'asset-1') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(queue.getSnapshot().find((u) => u.id === id)?.assetId).toBe('asset-1');
+
+    queue.cancelAll();
+    releaseThumbnail();
+    await waitFor(queue, id, 'done');
+    expect(stored).toBe(0);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+  });
+
+  test('a thumbnailStored throw after the store still settles done', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onThumbnailStored: () => {
+        throw new Error('refresh failed');
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+    expect(done.error).toBeNull();
+  });
+
   test('a failed PUT against an expired target cancels and starts again', async () => {
     const { transport, external, queue } = harness();
     transport.firstUploadExpired = true;
