@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
-import { API_ONLY, ME, scriptedRuntime, tick, type MeResponse, type Route } from '../../../auth/__tests__/fakeServer';
+import { API_ONLY, ME, envelope, scriptedRuntime, tick, type MeResponse, type Route } from '../../../auth/__tests__/fakeServer';
 import { SessionContext } from '../../../auth/SessionContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { AccessProvider } from '../../AccessProvider';
@@ -156,6 +156,36 @@ describe('useWorkspaceTrash', () => {
     expect(calls.map((c) => c.key)).toEqual(['POST /v1/workspace/trash/empty']);
     expect(queryClient.getQueryState(workspaceKeys.fileUrl(0, ASSET, 'v-1', null))).toBeUndefined();
     expect(invalidated(queryClient, workspaceKeys.storage(0))).toBe(true);
+    expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
+  });
+
+  it('restoring an already-restored asset (409 conflict) rereads the lists', async () => {
+    const { queryClient, wrapper } = harness({
+      [`POST /v1/workspace/assets/${ASSET}/restore`]: () => envelope(409, 'conflict'),
+    });
+    seedReads(queryClient);
+
+    const restore = renderHook(() => useRestoreAsset(), { wrapper });
+    await act(async () => {
+      await expect(restore.result.current.mutateAsync(ASSET)).rejects.toThrow();
+    });
+
+    expect(invalidated(queryClient, workspaceKeys.assetList(0, { view: 'my_drive' }))).toBe(true);
+    expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
+  });
+
+  it('purging an already-purged asset (404) rereads the lists', async () => {
+    const { queryClient, wrapper } = harness({
+      [`DELETE /v1/workspace/assets/${ASSET}`]: () => envelope(404, 'not_found'),
+    });
+    seedReads(queryClient);
+
+    const purge = renderHook(() => usePurgeAsset(), { wrapper });
+    await act(async () => {
+      await expect(purge.result.current.mutateAsync(ASSET)).rejects.toThrow();
+    });
+
+    expect(invalidated(queryClient, workspaceKeys.assetList(0, { view: 'my_drive' }))).toBe(true);
     expect(invalidated(queryClient, workspaceKeys.asset(0, ASSET))).toBe(true);
   });
 });
