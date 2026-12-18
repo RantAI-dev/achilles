@@ -3449,7 +3449,7 @@ export const AchillesProvider: React.FC<{
           const extraDetail =
             targetAsset.type === 'base'
               ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === targetAsset.id).length} initiatives** across Backlog, In Progress, Review, and Done.`
-              : targetAsset.type === 'sheet' && /budget/i.test(targetAsset.title)
+              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget'
                 ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
                 : targetAsset.type === 'doc' && targetAsset.embeddedBaseId
                   ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
@@ -3511,12 +3511,9 @@ export const AchillesProvider: React.FC<{
       }
 
       if (!reply && hasBudgetTopic && !lower.includes('launch update')) {
-        const budgetAsset = scopedAssets.find(
-          (a) => a.type === 'sheet' && /budget/i.test(a.title)
-        );
-        const roadmapBase = accessibleScopedAssets.find(
-          (a) => a.type === 'base' && /roadmap/i.test(a.title)
-        );
+        const budgetAsset = scopedAssets.find((a) => a.type === 'sheet' && a.templateKind === 'budget')
+          ?? scopedAssets.find((a) => a.type === 'sheet' && /budget/i.test(a.title));
+        const roadmapBase = accessibleScopedAssets.find((a) => a.type === 'base' && /roadmap/i.test(a.title));
         if (!scopedProject || budgetAsset) {
           const budgetCheck = budgetAsset
             ? serverRetrievalCheck(budgetAsset, cachedSpaces, aiExcludedFolders)

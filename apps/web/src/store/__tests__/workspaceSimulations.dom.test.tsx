@@ -18,6 +18,8 @@ const HANDBOOK = '7a1e0000-0000-4000-8000-000000000003';
 const STRATEGY_NOTES = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
 const SEEDED_DOC = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
 const SECRET_DRAFT = '7a1e0000-0000-4000-8000-000000000007';
+const ASSUMPTIONS = '7a1e0000-0000-4000-8000-000000000004';
+const Q4_BUDGET = '461c34b1-cc61-5594-941f-bcff5bc1d770';
 const RELEASE_BASE = 'release-base';
 const OPS_BASE = 'ops-base';
 
@@ -214,6 +216,30 @@ describe('Copilot over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(STRATEGY_NOTES);
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(SECRET_DRAFT);
+  });
+
+  it('answers a budget question from the budget-template sheet, not the first budget title', () => {
+    mount();
+    seedCache();
+    act(() => {
+      client.setQueryData(workspaceKeys.assetList(epoch, { view: 'my_drive' }), {
+        pages: [
+          {
+            data: [
+              assetRow({ id: ASSUMPTIONS, kind: 'sheet', title: '2026 budget assumptions' }),
+              assetRow({ id: Q4_BUDGET, kind: 'sheet', title: 'Q4 Marketing Budget' }),
+            ],
+            nextCursor: null,
+          },
+        ],
+        pageParams: [null],
+      });
+    });
+    act(() => ctx.sendCopilotPrompt('What is our budget status?'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Q4 Marketing Budget');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(Q4_BUDGET);
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(ASSUMPTIONS);
   });
 });
 

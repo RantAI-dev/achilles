@@ -19,7 +19,7 @@ import { getAssetContent } from './assetContent';
  * shapes the Copilot and agent simulations read. The server listed these rows for this person,
  * so listing is the authorization: a file or Space the server did not list is simply absent.
  * Fields the server has no counterpart for default to the least revealing value (`linkAccess`
- * private, no `templateKind`); prototype content (description, folder, project links and the
+ * private); prototype content (description, folder, project links, `templateKind` and the
  * per-file AI exclusion) still comes from the demo content layer when present.
  */
 export interface CachedWorkspaceRows {
@@ -64,6 +64,7 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     backingBaseId: content?.backingBaseId,
     projectIds: content?.projectIds ? [...content.projectIds] : undefined,
     sheetCells: content?.sheetCells,
+    templateKind: content?.templateKind,
   };
 }
 
