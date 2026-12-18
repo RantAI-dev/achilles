@@ -682,10 +682,20 @@ fn fifty_thousand_clients_look_up_without_scanning() {
         .map(|client| (client, vec![(0, 1)]))
         .collect();
     let update = UpdateSpec { clients, deletes };
+    let started = std::time::Instant::now();
     let decoded = WireUpdate::decode(&update.encode()).unwrap();
     assert_eq!(decoded.clients.len(), 50_000);
     assert_eq!(decoded.delete_set.len(), 50_000);
     for client in 1..=50_000_u64 {
+        // Deadline checked inside the loop, so a scan regression fails here in about
+        // 10 s instead of running the quadratic loop to completion first.
+        if client % 1024 == 0 {
+            assert!(
+                started.elapsed() <= std::time::Duration::from_secs(10),
+                "lookups took {:?} by client {client}: a scan replaced an index",
+                started.elapsed()
+            );
+        }
         let index = (client - 1) as usize;
         assert_eq!(
             decoded.block_loc(Wid::new(client, 0)),
@@ -710,6 +720,11 @@ fn fifty_thousand_clients_look_up_without_scanning() {
             "range past deleted end {client}"
         );
     }
+    assert!(
+        started.elapsed() <= std::time::Duration::from_secs(10),
+        "lookups took {:?}",
+        started.elapsed()
+    );
 }
 
 // --- yrs parity (W4-3): the same bytes through both decoders -------------------
