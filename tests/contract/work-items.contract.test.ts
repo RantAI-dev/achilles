@@ -36,6 +36,28 @@ type ItemDetail = {
 type ItemPage = { data: Array<{ id: string; key: string; dueOn: string | null; isArchived: boolean; isBlocked: boolean }>; nextCursor: string | null };
 
 describeContract('tasks', (target) => {
+  test('an open child blocks the parent consistently in list, detail and transitions', async () => {
+    const actor = await person(target(), 'owner');
+    const api = workApi(target(), actor);
+    const base = newItem(actor.userId);
+    const parent = await json<ItemDetail>(await api('POST', '/work-items', base), 201);
+    const child = await json<ItemDetail>(await api('POST', '/work-items', { ...base, parentId: parent.id }), 201);
+    const path = `/work-items/${parent.id}`;
+    const current = await json<ItemDetail>(await api('GET', path), 200);
+    expect(current.isBlocked).toBe(true);
+    const blocked = await json<ItemPage>(await api('GET', '/work-items?isBlocked=true'), 200);
+    expect(blocked.data.map(row => row.id)).toEqual([parent.id]);
+    await expectErrorEnvelope(await api('POST', path + '/transition', {
+      expectedVersion: current.version, category: 'done',
+    }), 'conflict');
+    await json(await api('POST', `/work-items/${child.id}/transition`, {
+      expectedVersion: child.version, category: 'done',
+    }), 200);
+    const ready = await json<ItemDetail>(await api('GET', path), 200);
+    expect(ready.isBlocked).toBe(false);
+    await json(await api('POST', path + '/transition', { expectedVersion: ready.version, category: 'done' }), 200);
+  });
+
   test('approval items cannot be decided via an ordinary work transition', async () => {
     const actor = await person(target(), 'owner');
     const api = workApi(target(), actor);

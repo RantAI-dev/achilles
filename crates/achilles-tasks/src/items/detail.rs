@@ -1,5 +1,6 @@
 //! Full detail loader for a single authorized work item, including links, checklist,
 //! product contributions, and effective caller capabilities.
+use super::ACTIVE_BLOCKER;
 use std::collections::BTreeMap;
 
 use crate::{
@@ -79,12 +80,7 @@ pub async fn load_detail(
             to_char(w.publish_on, 'YYYY-MM-DD') AS publish_on,
             to_char(w.published_at AT TIME ZONE 'UTC', '{TS_FMT}') AS published_at,
             w.labels, w.field_values, w.is_archived,
-            EXISTS (
-                SELECT 1 FROM work_relations r
-                JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
-                WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'
-                  AND NOT t.is_archived AND t.category NOT IN ('done', 'declined')
-            ) AS is_blocked,
+            {ACTIVE_BLOCKER} AS is_blocked,
             EXISTS (
                 SELECT 1 FROM work_relations r
                 JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id

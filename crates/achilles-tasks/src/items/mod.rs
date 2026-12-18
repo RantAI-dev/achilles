@@ -549,28 +549,29 @@ pub async fn record_history(
     Ok(())
 }
 
-/// Returns true if the item has any active blocker (`requires` target not done/declined/archived).
+// Readiness is independent of the viewer's permission to inspect each prerequisite.
+const ACTIVE_BLOCKER: &str = "(EXISTS (
+    SELECT 1 FROM work_relations r
+    JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
+    WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'
+      AND NOT t.is_archived AND t.category NOT IN ('done', 'declined')
+) OR EXISTS (
+    SELECT 1 FROM tasks c WHERE c.org_id = w.org_id AND c.parent_id = w.id
+      AND NOT c.is_archived AND c.category NOT IN ('done', 'declined')
+))";
+
 pub async fn has_active_blocker(
     conn: &mut PgConnection,
     org_id: Uuid,
     item_id: Uuid,
 ) -> Result<bool> {
-    sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM work_relations r
-            JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
-            WHERE r.org_id = $1
-              AND r.source_id = $2
-              AND r.kind = 'requires'
-              AND NOT t.is_archived
-              AND t.category NOT IN ('done', 'declined')
-        )",
-    )
-    .bind(org_id)
-    .bind(item_id)
-    .fetch_one(conn)
-    .await
-    .map_err(db)
+    let sql = format!("SELECT {ACTIVE_BLOCKER} FROM tasks w WHERE w.org_id = $1 AND w.id = $2");
+    sqlx::query_scalar(AssertSqlSafe(sql.as_str()))
+        .bind(org_id)
+        .bind(item_id)
+        .fetch_one(conn)
+        .await
+        .map_err(db)
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 //! Read and query operations for work items: filtered keyset-paginated listing.
+use super::ACTIVE_BLOCKER;
 pub use crate::items::detail::{get_item, load_detail};
 use crate::{
     Caller, Page, Result, access, begin, db, invalid,
@@ -314,12 +315,7 @@ pub async fn list_items(
             to_char(w.publish_on, 'YYYY-MM-DD') AS publish_on,
             to_char(w.published_at AT TIME ZONE 'UTC', '{TS_FMT}') AS published_at,
             w.labels, w.is_archived,
-            EXISTS (
-                SELECT 1 FROM work_relations r
-                JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
-                WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'
-                  AND NOT t.is_archived AND t.category NOT IN ('done', 'declined')
-            ) AS is_blocked,
+            {ACTIVE_BLOCKER} AS is_blocked,
             EXISTS (
                 SELECT 1 FROM work_relations r
                 JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
@@ -500,14 +496,7 @@ pub async fn list_items(
 
     if let Some(blocked) = filter.is_blocked {
         let not = if blocked { "" } else { "NOT " };
-        qb.push(&format!(
-            " AND {not}EXISTS (
-                SELECT 1 FROM work_relations r
-                JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
-                WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'
-                  AND NOT t.is_archived AND t.category NOT IN ('done', 'declined')
-            )"
-        ));
+        qb.push(&format!(" AND {not}{ACTIVE_BLOCKER}"));
     }
 
     if let Some((cursor_id, cursor_key)) = cursor {
@@ -644,12 +633,7 @@ pub async fn load_summaries_by_ids(
             to_char(w.publish_on, 'YYYY-MM-DD') AS publish_on,
             to_char(w.published_at AT TIME ZONE 'UTC', '{TS_FMT}') AS published_at,
             w.labels, w.is_archived,
-            EXISTS (
-                SELECT 1 FROM work_relations r
-                JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id
-                WHERE r.org_id = w.org_id AND r.source_id = w.id AND r.kind = 'requires'
-                  AND NOT t.is_archived AND t.category NOT IN ('done', 'declined')
-            ) AS is_blocked,
+            {ACTIVE_BLOCKER} AS is_blocked,
             EXISTS (
                 SELECT 1 FROM work_relations r
                 JOIN tasks t ON t.org_id = r.org_id AND t.id = r.target_id

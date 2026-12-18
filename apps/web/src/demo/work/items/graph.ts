@@ -89,6 +89,10 @@ export function activeBlockers(state: WorkState, item: WorkItem): WorkItem[] {
       blockers.push(target);
     }
   }
+  for (const child of state.items.values()) {
+    if (child.parentId === item.id && !child.isArchived && child.category !== 'done' &&
+        child.category !== 'declined' && !item.blockedByIds.includes(child.id)) blockers.push(child);
+  }
   return blockers;
 }
 
