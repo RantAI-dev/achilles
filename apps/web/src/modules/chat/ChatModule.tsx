@@ -10,6 +10,7 @@ import type { UserProfile } from '../../types/achilles';
 import { AddMembersDialog } from './AddMembersDialog';
 import { ArchivedComposerNotice, ArchivedRoomBanner, RoomArchivedProvider } from './ArchivedRoom';
 import { ChatNotice } from './ChatNotice';
+import { ChatWorkProvider } from './ChatWorkBridge';
 import { Composer } from './Composer';
 import { ConversationHeader } from './ConversationHeader';
 import { EmptyRoomPane } from './EmptyRoomPane';
@@ -58,13 +59,11 @@ function isOverlayOrComposerMenuOpen(target: EventTarget | null): boolean {
   }
   return false;
 }
-
 export const ChatModule: React.FC = () => {
   const { currentUser, users, setActiveModule, setAppMode } = useAchilles();
   const { canAccess } = useAccess();
   const isGuest = currentUser.orgRole === 'guest';
   const canAccessContacts = canAccess('contacts');
-
   const { activeConversationId, dialog, openThreadRootId, pinsOpen, groupInfoOpen } = useChatNav();
   // Below 1024 px the dock covers the room, so the room behind it must not take focus or taps.
   const dockBeside = useMediaQuery('(min-width: 1024px)');
@@ -72,7 +71,6 @@ export const ChatModule: React.FC = () => {
   const conversationsQuery = useConversations();
   const conversations = conversationsQuery.data ?? [];
   const chatActions = useChatActions();
-
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
     [conversations, activeConversationId]
@@ -334,6 +332,7 @@ export const ChatModule: React.FC = () => {
         )
       ) : (
         <RoomArchivedProvider archived={isArchived}>
+          <ChatWorkProvider conversation={activeConversation}>
           <div className="relative flex flex-1 min-h-0 overflow-hidden">
             <div inert={roomCovered} data-composer-scope className="group/room flex flex-1 min-w-0 flex-col">
               <ConversationHeader
@@ -424,6 +423,7 @@ export const ChatModule: React.FC = () => {
             />
             {roomBuzz.dialog}
           </div>
+          </ChatWorkProvider>
 
           <AddMembersDialog
             open={dialog?.kind === 'members' && !isArchived}

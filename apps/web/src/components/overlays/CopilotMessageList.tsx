@@ -17,6 +17,7 @@ import type {
 import { AgentAvatar } from '../ui/AgentAvatar';
 import { Button } from '../ui/button';
 import { cn } from '../../lib/cn';
+import { WorkCommandList } from '../../modules/tasks/workCommands/WorkCommandList';
 
 interface CopilotMessageListProps {
   messages: CopilotMessage[];
@@ -232,6 +233,7 @@ export const CopilotMessageList: React.FC<CopilotMessageListProps> = ({
           </div>
         );
       })}
+      <WorkCommandList surface={variant === 'inline' ? 'inline' : 'drawer'} variant={variant} onNavigate={onNavigate} />
       {scrollEndRef && <div ref={scrollEndRef} />}
     </div>
   );

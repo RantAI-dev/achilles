@@ -10,6 +10,7 @@ import { useRecentWorkspaceAssets } from '../../api/queries/useRecentWorkspaceAs
 import { Tooltip } from '../ui/tooltip';
 import { SidePanelDock } from '../layout/SidePanelDock';
 import { CopilotMessageList } from './CopilotMessageList';
+import { useWorkCommands } from '../../modules/tasks/workCommands/useWorkCommands';
 
 const iconBtnClass =
   'size-8 rounded-lg text-fg-2 hover:bg-hover hover:text-foreground inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
@@ -37,6 +38,7 @@ export const CopilotDrawer: React.FC = () => {
     navigateToEntity,
   } = useAchilles();
   const { canAccess } = useAccess();
+  const workCommands = useWorkCommands('drawer');
 
   const [input, setInput] = useState('');
   const expandedInputRef = useRef<HTMLInputElement>(null);
@@ -137,11 +139,18 @@ export const CopilotDrawer: React.FC = () => {
                 : 'Schedule a 45m team sync',
             ];
 
+  const sendPrompt = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    if (workCommands.submit(trimmed)) return;
+    if (!copilotOpen) setCopilotOpen(true);
+    sendCopilotPrompt(trimmed);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
-    if (!copilotOpen) setCopilotOpen(true);
-    sendCopilotPrompt(input);
+    sendPrompt(input);
     setInput('');
   };
 
@@ -237,7 +246,7 @@ export const CopilotDrawer: React.FC = () => {
 
   const renderMessages = () => (
     <div className="flex-1 min-h-0 overflow-y-auto scroll-fade-y px-4 pt-1 pb-4">
-      {copilotMessages.length === 0 ? (
+      {copilotMessages.length === 0 && workCommands.entries.length === 0 ? (
         <div className="py-6 text-center space-y-3">
           <div className="mx-auto h-10 w-10 rounded-xl bg-ai-soft text-ai flex items-center justify-center">
             <Sparkles className="h-4 w-4" />
@@ -257,7 +266,7 @@ export const CopilotDrawer: React.FC = () => {
               <button
                 key={p}
                 type="button"
-                onClick={() => sendCopilotPrompt(p)}
+                onClick={() => sendPrompt(p)}
                 className="h-8 rounded-lg bg-muted px-3 text-[13px] font-medium text-foreground hover:bg-brand-soft hover:text-brand-text transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.97] cursor-pointer"
               >
                 {p}

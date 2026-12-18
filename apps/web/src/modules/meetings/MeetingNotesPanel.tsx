@@ -1,16 +1,15 @@
 import React, { useState } from 'react';
-import { Check, CheckCircle2, PlusCircle, Sparkles } from 'lucide-react';
-import { Button } from '../../components/ui/button';
+import { CheckCircle2, Sparkles } from 'lucide-react';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
 import { UserAvatar } from '../../components/ui/UserAvatar';
-import { formatTaskDueDate } from '../../lib/taskDates';
 import type { UserProfile } from '../../types/achilles';
 import {
   isMeetingActionPushed,
+  markMeetingActionPushed,
   usePushedMeetingActions,
-  usePushMeetingActionToTasks,
   type MeetingNotes,
 } from './state/meetingNotes';
+import { MeetingActionWork } from './MeetingWorkControls';
 
 interface MeetingNotesPanelProps {
   meetingId: string;
@@ -31,7 +30,6 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
 }) => {
   const [tab, setTab] = useState<'minutes' | 'transcript'>('minutes');
   const pushedActions = usePushedMeetingActions();
-  const pushActionToTasks = usePushMeetingActionToTasks();
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
@@ -98,7 +96,6 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
               ) : (
                 <div className="space-y-2.5">
                   {notes.actionItems.map((item) => {
-                    const pic = getUserById(item.assigneeId);
                     const pushed = isMeetingActionPushed(pushedActions, meetingId, item.id);
                     return (
                       <div
@@ -108,33 +105,16 @@ export const MeetingNotesPanel: React.FC<MeetingNotesPanelProps> = ({
                         <p className="text-sm font-medium text-foreground leading-snug">
                           {item.title}
                         </p>
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 text-xs text-muted-foreground tabular-nums">
-                            <UserAvatar user={pic} size="xs" />
-                            <span>{pic.name.split(' ')[0]}</span>
-                            <span>·</span>
-                            <span>{formatTaskDueDate(item.dueDate)}</span>
-                          </div>
-                          {!isGuest && (
-                            <Button
-                              variant={pushed ? 'outline' : 'default'}
-                              size="sm"
-                              onClick={() => pushActionToTasks(meetingId, meetingTitle, item.id)}
-                              className={
-                                pushed
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/15'
-                                  : ''
-                              }
-                            >
-                              {pushed ? (
-                                <Check className="h-3.5 w-3.5" />
-                              ) : (
-                                <PlusCircle className="h-3.5 w-3.5" />
-                              )}
-                              {pushed ? 'Pushed to Tasks' : 'Push to Tasks'}
-                            </Button>
-                          )}
-                        </div>
+                        <MeetingActionWork
+                          meetingId={meetingId}
+                          meetingTitle={meetingTitle}
+                          projectId={notes.projectId}
+                          action={item}
+                          isGuest={isGuest}
+                          pushed={pushed}
+                          onPushed={() => markMeetingActionPushed(meetingId, item.id)}
+                          getUserById={getUserById}
+                        />
                       </div>
                     );
                   })}

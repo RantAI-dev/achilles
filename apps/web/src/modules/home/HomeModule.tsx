@@ -18,6 +18,7 @@ import {
 import { useAccess } from '../../api/AccessProvider';
 import { creatableKinds } from '../workspace/createKinds';
 import { useCreateFile } from '../workspace/useCreateFile';
+import { useWorkCommands } from '../tasks/workCommands/useWorkCommands';
 import {
   flattenNotificationPages,
   newestLoadedOccurredAt,
@@ -69,10 +70,8 @@ import {
   isTaskDueToday,
   isTaskOverdue,
 } from '../../lib/taskDates';
-
 type RailTab = 'inbox' | 'today' | 'files';
 type InboxSubFilter = 'all' | 'mentions' | 'approvals';
-
 const iconBtnClass =
   'size-8 rounded-md text-muted-foreground hover:bg-accent hover:text-foreground inline-flex items-center justify-center transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.97] cursor-pointer';
 
@@ -113,6 +112,7 @@ export const HomeModule: React.FC = () => {
   } = useAchilles();
   const { createFile } = useCreateFile();
   const { canAccess } = useAccess();
+  const workCommands = useWorkCommands('inline');
   const canNotifications = canAccess('notifications');
   const notificationsQuery = useNotificationsList({ enabled: canNotifications });
   const unreadQuery = useUnreadNotificationCount({ enabled: canNotifications });
@@ -321,7 +321,7 @@ export const HomeModule: React.FC = () => {
         surface: 'home',
       });
     } else {
-      sendCopilotPrompt(query, scopeOverride ?? copilotScope);
+      if (!workCommands.submit(query)) sendCopilotPrompt(query, scopeOverride ?? copilotScope);
     }
     if (!text) {
       setPromptInput('');
@@ -341,7 +341,7 @@ export const HomeModule: React.FC = () => {
 
   const handleHandoffToCopilot = (prompt: string, scope: CopilotScope = 'all') => {
     setCopilotScope(scope);
-    sendCopilotPrompt(prompt, scope);
+    if (!workCommands.submit(prompt)) sendCopilotPrompt(prompt, scope);
     setInConversation(true);
     requestAnimationFrame(() => {
       composerRef.current?.focus();
@@ -349,7 +349,7 @@ export const HomeModule: React.FC = () => {
   };
 
   const handleNewChat = () => {
-    startNewCopilotSession();
+    startNewCopilotSession(); workCommands.clear();
     setInConversation(false);
     requestAnimationFrame(() => {
       composerRef.current?.focus();
@@ -681,7 +681,7 @@ export const HomeModule: React.FC = () => {
         {/* Inline Conversation Canvas */}
         <div className="flex-1 min-h-0 overflow-y-auto px-6 py-6">
           <div className="max-w-2xl mx-auto">
-            {copilotMessages.length === 0 ? (
+            {copilotMessages.length === 0 && workCommands.entries.length === 0 ? (
               <div className="py-10 space-y-4 text-center">
                 <p className="text-sm text-muted-foreground">
                   Ask Copilot anything, or return to Home overview.
