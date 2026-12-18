@@ -165,6 +165,8 @@ describe('Copilot over cached server rows', () => {
     act(() => ctx.sendCopilotPrompt('executive board packet confidential strategy update'));
     const reply = lastAssistant();
     expect(reply.content).not.toContain('Access Restricted');
+    // The executive branch must not answer from this file as if it were secret either.
+    expect(reply.content).not.toContain('Shared only with');
     expect(reply.citations?.map((c) => c.entityId)).toContain(STRATEGY_NOTES);
   });
 });

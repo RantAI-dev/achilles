@@ -96,6 +96,15 @@ describe('readCachedWorkspaceRows', () => {
     expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
   });
 
+  it('excludes trashed assets', () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(
+      workspaceKeys.asset(EPOCH, 'asset-1'),
+      assetRow({ trashedAt: '2026-01-03T00:00:00.000Z' })
+    );
+    expect(readCachedWorkspaceRows(client, EPOCH).assets).toEqual([]);
+  });
+
   it('drops assets whose Space the server lists with no viewer standing', () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(workspaceKeys.spaces(EPOCH), [
