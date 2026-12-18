@@ -370,4 +370,57 @@ describeContract("workspace-trash", (target) => {
     const actions = await target().fixtures.auditActions(org.orgId);
     expect(actions.filter((action) => action === "workspace.trash_emptied")).toHaveLength(2);
   });
+
+  // The server's answer: an org admin is a manager of every company Space (the
+  // `manager org#admin` tuple in crates/achilles-workspace/src/tuples.rs), so
+  // `may_trash_on` (assets/trash.rs) lets the admin trash, restore, purge and
+  // Empty-Trash a member's asset there. A private Space the admin is not a
+  // member of gives no such tuple, and the viewer check that runs first
+  // (assets/trash.rs, assets/purge.rs) answers `not_found`.
+  test("an org admin manages a member's company Space asset in Trash, but not a private Space asset", async () => {
+    const org = await freshOrg(target());
+    const space = await createSpaceAs(target(), org.owner, { name: "Company", visibility: "company", defaultAccess: "edit" });
+    const asset = await createAssetAs(target(), org.member, { kind: "doc", title: "Member's", spaceId: space.id });
+
+    const trashed = await trash(org.admin, asset.id);
+    expect(trashed.trashedAt).not.toBeNull();
+    expect((await list(org.admin, "view=trash")).data.map((a) => a.id)).toContain(asset.id);
+    const restored = await restore(org.admin, asset.id);
+    expect(restored.trashedAt).toBeNull();
+    await trash(org.admin, asset.id);
+    expect((await api(target(), "DELETE", assetPath(asset.id), { cookie: org.admin.cookie })).status).toBe(204);
+    await expectErrorEnvelope(await api(target(), "GET", assetPath(asset.id), { cookie: org.member.cookie }), "not_found");
+
+    // Empty Trash by the admin purges the member's trashed asset too: the candidate set is
+    // the caller's own assets plus every Space they manage (assets/purge.rs empty_trash).
+    const second = await createAssetAs(target(), org.member, { kind: "doc", title: "Member's second", spaceId: space.id });
+    await trash(org.member, second.id);
+    const emptied = await json<{ purgedCount: number; skippedHeldCount: number; failedCount: number; hasMore: boolean }>(
+      await api(target(), "POST", "/v1/workspace/trash/empty", { cookie: org.admin.cookie }),
+      200,
+    );
+    expect(emptied).toEqual({ purgedCount: 1, skippedHeldCount: 0, failedCount: 0, hasMore: false });
+    await expectErrorEnvelope(await api(target(), "GET", assetPath(second.id), { cookie: org.member.cookie }), "not_found");
+
+    const closed = await createSpaceAs(target(), org.owner, {
+      name: "Closed",
+      visibility: "private",
+      managerIds: [org.owner.userId],
+      memberIds: [org.member.userId],
+    });
+    const closedAsset = await createAssetAs(target(), org.owner, { kind: "doc", title: "Closed doc", spaceId: closed.id });
+    await trash(org.owner, closedAsset.id);
+    await expectErrorEnvelope(
+      await api(target(), "POST", assetPath(closedAsset.id, "/trash"), { cookie: org.admin.cookie }),
+      "not_found",
+    );
+    await expectErrorEnvelope(
+      await api(target(), "POST", assetPath(closedAsset.id, "/restore"), { cookie: org.admin.cookie }),
+      "not_found",
+    );
+    await expectErrorEnvelope(
+      await api(target(), "DELETE", assetPath(closedAsset.id), { cookie: org.admin.cookie }),
+      "not_found",
+    );
+  });
 });
