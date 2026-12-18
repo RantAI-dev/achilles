@@ -3,6 +3,7 @@ mod catalog;
 mod contexts;
 mod delivery;
 mod items;
+mod resources;
 mod rosters;
 use super::{OrgCaller, OrgState};
 use achilles_tasks::{Result, invalid};
@@ -15,6 +16,7 @@ pub(super) fn router() -> Router<OrgState> {
         .merge(items::router())
         .merge(catalog::router())
         .merge(rosters::router())
+        .merge(resources::router())
 }
 
 pub(super) fn openapi() -> utoipa::openapi::OpenApi {
@@ -23,6 +25,7 @@ pub(super) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(items::openapi());
     doc.merge(catalog::openapi());
     doc.merge(rosters::openapi());
+    doc.merge(resources::openapi());
     doc
 }
 

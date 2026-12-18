@@ -301,14 +301,6 @@ pub async fn list_items(
             next_cursor: None,
         });
     }
-    if !filter.sources.is_empty() {
-        // No work_sources table in R1 items slice; any source filter yields empty until populated.
-        return Ok(Page {
-            data: Vec::new(),
-            next_cursor: None,
-        });
-    }
-
     let item_read = access::item_read();
     let mut qb = DynamicSql::new_with_acl(caller)?;
     let prio_expr = priority_case("w");
@@ -351,6 +343,52 @@ pub async fn list_items(
          FROM tasks w
          WHERE w.org_id = $1 AND ($3::boolean IS NOT NULL) AND {item_read}"
     ));
+
+    if !filter.sources.is_empty() {
+        let (modules, include_personal, include_base_asset) =
+            crate::resources::links::source_filter_terms(&filter.sources);
+        let mut origin_parts = Vec::new();
+        if !modules.is_empty() {
+            let p = qb.bind(modules)?;
+            origin_parts.push(format!(
+                "l.source_module = ANY({p}) OR l.resource_type = ANY({p})"
+            ));
+        }
+        if include_base_asset {
+            origin_parts
+                .push("(l.source_module = 'workspace' AND l.resource_type = 'base')".to_owned());
+        }
+        let mut parts: Vec<String> = Vec::new();
+        if !origin_parts.is_empty() {
+            parts.push(format!(
+                "EXISTS (
+                    SELECT 1 FROM work_resource_links l
+                    WHERE l.org_id = $1 AND l.item_id = w.id AND l.removed_at IS NULL
+                      AND l.relation = 'origin' AND ({})
+                )",
+                origin_parts.join(" OR ")
+            ));
+        }
+        if include_personal {
+            parts.push(
+                "NOT EXISTS (
+                    SELECT 1 FROM work_resource_links l
+                    WHERE l.org_id = $1 AND l.item_id = w.id AND l.removed_at IS NULL
+                      AND l.relation = 'origin'
+                )"
+                .to_owned(),
+            );
+        }
+        if parts.is_empty() {
+            return Ok(Page {
+                data: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        qb.push(" AND (");
+        qb.push(&parts.join(" OR "));
+        qb.push(")");
+    }
 
     match filter.archive {
         ArchiveFilter::Exclude => qb.push(" AND NOT w.is_archived"),

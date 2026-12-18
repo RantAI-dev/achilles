@@ -5,6 +5,7 @@ pub mod contexts;
 pub mod delivery;
 pub mod items;
 pub mod receipt;
+pub mod resources;
 pub mod rosters;
 
 pub use achilles_contacts::Caller;
