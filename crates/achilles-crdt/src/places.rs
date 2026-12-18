@@ -14,6 +14,12 @@ use yrs::{Doc, ReadTxn, Transact};
 use crate::handler::HandlerViolation;
 use crate::wire::{Wid, WireBlock, WireBlockKind, WireContent, WireItem, WireParent, WireUpdate};
 
+mod intern;
+
+use intern::InternTable;
+#[cfg(any(test, feature = "test-support"))]
+pub use intern::{intern_comparisons, reset_intern_comparisons};
+
 /// The depth above which a type created by one update is refused: yrs deletes and collects
 /// nested types recursively while applying, so a long chain in one update would overflow
 /// its stack even though each level is small.
@@ -50,6 +56,9 @@ fn arc_eq(left: &Arc<str>, right: &Arc<str>) -> bool {
     Arc::ptr_eq(left, right) || (left.len() == right.len() && left.as_ref() == right.as_ref())
 }
 
+/// Compares two claims, not a table lookup, so this equality is outside the
+/// intern comparison counter: the counter covers only name comparisons
+/// inside the intern tables (see `intern`).
 impl PartialEq for NominalPlace {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
@@ -123,67 +132,9 @@ struct PlaceRun {
 /// branch is live is read from the document at check time, never stored.
 #[derive(Debug, Clone, Default)]
 pub struct PlaceIndex {
-    roots: Vec<InternKey>,
-    root_ids: HashMap<InternKey, u32>,
-    keys: Vec<InternKey>,
-    key_ids: HashMap<InternKey, u32>,
+    roots: InternTable,
+    keys: InternTable,
     runs: BTreeMap<u64, Vec<PlaceRun>>,
-}
-
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static INTERN_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// Name comparisons intern performed on this thread, for the cost tests. Every comparison
-/// goes through `InternKey`, so a scan in place of the hash map counts each element it reads.
-#[cfg(any(test, feature = "test-support"))]
-pub fn intern_comparisons() -> usize {
-    INTERN_COMPARISONS.with(std::cell::Cell::get)
-}
-
-/// Zeroes this thread's intern probe count. Test support only.
-#[cfg(any(test, feature = "test-support"))]
-pub fn reset_intern_comparisons() {
-    INTERN_COMPARISONS.with(|count| count.set(0));
-}
-
-fn count_intern_comparison() {
-    #[cfg(any(test, feature = "test-support"))]
-    INTERN_COMPARISONS.with(|count| count.set(count.get() + 1));
-}
-
-/// Interns `name` by hash, never by scanning: the index lives for the whole room, so a
-/// scan would make every later distinct name pay for all the ones before it.
-fn intern_in(list: &mut Vec<InternKey>, ids: &mut HashMap<InternKey, u32>, name: &Arc<str>) -> u32 {
-    let key = InternKey(name.clone());
-    if let Some(index) = ids.get(&key) {
-        return *index;
-    }
-    let index = u32::try_from(list.len()).unwrap_or(u32::MAX);
-    list.push(key.clone());
-    ids.insert(key, index);
-    index
-}
-
-/// An interned root name or key. Its equality is the only way names are compared in the
-/// index, so the cost tests see every comparison.
-#[derive(Debug, Clone)]
-struct InternKey(Arc<str>);
-
-impl PartialEq for InternKey {
-    fn eq(&self, other: &Self) -> bool {
-        count_intern_comparison();
-        arc_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for InternKey {}
-
-impl std::hash::Hash for InternKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-    }
 }
 
 impl PlaceIndex {
@@ -195,12 +146,10 @@ impl PlaceIndex {
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
-            StoredPlace::Root(index) => Some(NominalPlace::Root(
-                self.roots.get(*index as usize)?.0.clone(),
-            )),
+            StoredPlace::Root(index) => Some(NominalPlace::Root(self.roots.shared_at(*index)?)),
             StoredPlace::Child { parent, key } => Some(NominalPlace::child(
                 *parent,
-                key.and_then(|index| self.keys.get(index as usize).map(|key| key.0.clone())),
+                key.and_then(|index| self.keys.shared_at(index)),
             )),
             StoredPlace::Collected => Some(NominalPlace::Collected),
         }
@@ -230,12 +179,10 @@ impl PlaceIndex {
     pub fn commit(&mut self, staged: StagedPlaces) {
         for range in staged.ranges {
             let place = match range.nominal {
-                NominalPlace::Root(name) => {
-                    StoredPlace::Root(intern_in(&mut self.roots, &mut self.root_ids, &name))
-                }
+                NominalPlace::Root(name) => StoredPlace::Root(self.roots.intern_arc(name)),
                 NominalPlace::Child { parent, key, .. } => StoredPlace::Child {
                     parent,
-                    key: key.map(|name| intern_in(&mut self.keys, &mut self.key_ids, &name)),
+                    key: key.map(|name| self.keys.intern_arc(name)),
                 },
                 NominalPlace::Collected => StoredPlace::Collected,
             };
@@ -382,7 +329,7 @@ struct Ctx<'a> {
     wire: &'a WireUpdate,
     client_offsets: Vec<usize>,
     parent_live: HashMap<Wid, bool>,
-    shared_names: HashMap<Arc<str>, Arc<str>>,
+    shared_names: InternTable,
     resolved: Vec<Option<ResolvedBlock>>,
 }
 
@@ -414,14 +361,11 @@ impl<'a> Ctx<'a> {
     }
 
     /// The one shared `Arc` for a root name or attribute key in this update, so claims
-    /// from different neighbours compare by pointer instead of by content.
+    /// from different neighbours compare by pointer instead of by content. Goes through
+    /// the same counted intern table as the index, so resolve counts too; a hit hashes
+    /// the borrowed name and allocates nothing.
     fn intern_name(&mut self, name: &str) -> Arc<str> {
-        if let Some(shared) = self.shared_names.get(name) {
-            return shared.clone();
-        }
-        let shared: Arc<str> = Arc::from(name);
-        self.shared_names.insert(shared.clone(), shared.clone());
-        shared
+        self.shared_names.intern_str(name)
     }
 
     fn branch_live(&mut self, parent: Wid) -> bool {
@@ -678,7 +622,7 @@ fn resolve_inner(
         wire,
         client_offsets: client_offsets.clone(),
         parent_live: HashMap::new(),
-        shared_names: HashMap::new(),
+        shared_names: InternTable::new(),
         resolved: (0..count).map(|_| None).collect(),
     };
     ctx.precheck()?;
