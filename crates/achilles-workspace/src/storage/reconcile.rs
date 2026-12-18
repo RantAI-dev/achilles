@@ -399,8 +399,9 @@ pub async fn run_storage_reconcile_loop_with_page_size(
     }
     loop {
         // Racing the shutdown against the pass lets a mid-pass signal cancel it: cancelling drops
-        // the pass's detached lock connection, closing its TCP session, so PostgreSQL releases the
-        // advisory lock at once instead of waiting for the whole pass.
+        // the pass's detached lock connection, closing its TCP session. PostgreSQL frees the
+        // advisory lock once it sees the close, which on a half-open connection waits for TCP
+        // keepalive.
         let mut failed = false;
         tokio::select! {
             biased;
