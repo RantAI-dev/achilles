@@ -632,7 +632,8 @@ fn other_type_refs_are_reported_and_weak_refs_refused() {
             WireContent::Type(WireTypeRef::Other(tag))
         );
     }
-    // XmlHook (5), Doc (9) and undefined (15) cannot be read back by Yjs: refused here.
+    // XmlHook (5) is refused because Yjs reads a hook-name key after it and yrs reads
+    // no payload; Doc (9) and undefined (15) have no Yjs reader. Refused here.
     for tag in [5_u8, 9, 15] {
         let update = UpdateSpec::one_client(
             42,
