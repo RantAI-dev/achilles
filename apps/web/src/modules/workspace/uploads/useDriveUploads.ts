@@ -134,13 +134,19 @@ export class DriveUploadQueue {
   }
 
   cancel(id: string): void {
+    this.cancelItem(id, false);
+  }
+
+  private cancelItem(id: string, abortAttached: boolean): void {
     const item = this.items.get(id);
     if (!item || item.view.status === 'done' || item.view.status === 'cancelled') return;
-    // Once the file is attached it is in the Drive: cancelling cannot take it back.
-    if (item.view.assetId !== null) return;
+    // Once the file is attached it is in the Drive: cancelling cannot take it back. A queue-wide
+    // abort (unmount, epoch change) still aborts its controller so in-flight thumbnail work
+    // stops; the row keeps its status and settles done from the attach that already landed.
+    if (item.view.assetId !== null && !abortAttached) return;
     item.cancelled = true;
     item.controller.abort();
-    if (item.blobId !== null) {
+    if (item.view.assetId === null && item.blobId !== null) {
       // Best effort: a pending blob's reservation is released; a ready one answers 409, ignored.
       void cancelBlob(this.deps.transport, item.blobId).catch(() => undefined);
     }
@@ -180,7 +186,7 @@ export class DriveUploadQueue {
 
   /** Cancels every queued and running item (a session switch or unmount ends the queue). */
   cancelAll(): void {
-    for (const id of [...this.order]) this.cancel(id);
+    for (const id of [...this.order]) this.cancelItem(id, true);
   }
 
   dismiss(id: string): void {
@@ -366,6 +372,8 @@ export class DriveUploadQueue {
         ((source: UploadSource) => makeDriveThumbnail(source as unknown as Blob));
       const thumbnail = await make(item.source);
       if (!thumbnail) return;
+      // The queue may have ended (unmount, epoch change) while the thumbnail was made.
+      if (item.controller.signal.aborted) return;
       await setAssetThumbnail(this.deps.transport, assetId, thumbnail, item.controller.signal);
     } catch {
       // The file is attached either way; a missing thumbnail only loses the preview copy.
