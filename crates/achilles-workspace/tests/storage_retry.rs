@@ -8,10 +8,11 @@
 )]
 // The fixtures are shared with the `storage` target, which uses the rest of them.
 #![allow(dead_code, reason = "shared storage fixtures, only some are used here")]
-//! The daily storage repair after a failure that happens past the organization list: a pass whose
-//! organization failed is a failed pass, so the loop retries it after the retry delay (15 minutes
-//! in production) instead of waiting out the daily interval, and releasing the pass's advisory
-//! lock carries a time limit of its own. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
+//! The daily storage repair after a failure past the organization list. A retryable failure of one
+//! organization fails the pass, so the loop retries it after the retry delay (15 minutes in
+//! production) instead of waiting out the daily interval. A permanent failure keeps the daily
+//! schedule. Releasing the pass's advisory lock carries a time limit of its own. Needs
+//! `--features pg-tests` and `TEST_DATABASE_URL`.
 //!
 //! The `storage` acceptance target beside this file is protected (`tests/storage/` in
 //! `.agents/protected-paths`), so these tests live in their own target and reuse its fixtures by
@@ -24,7 +25,7 @@ mod pg;
 mod support;
 
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use achilles_workspace::storage::{
@@ -76,13 +77,14 @@ async fn drifted_org(pool: &PgPool) -> Uuid {
     org
 }
 
-/// Makes every insert of `org`'s ledger row raise, so only its reconcile fails. The injected
-/// failure the storage acceptance tests use for one failing org.
-async fn fail_org_ledger_inserts(pool: &PgPool, org: Uuid) {
-    sqlx::raw_sql(
+/// Makes every insert of `org`'s ledger row raise with `sqlstate`, so only its reconcile fails.
+/// A retryable code (40001, a serialization failure) models a conflict that clears. A constraint
+/// code (23514) models a failure that stays until someone fixes the data.
+async fn fail_org_ledger_inserts(pool: &PgPool, org: Uuid, sqlstate: &str) {
+    sqlx::raw_sql(AssertSqlSafe(format!(
         "CREATE FUNCTION fail_org_ledger() RETURNS trigger LANGUAGE plpgsql AS \
-         $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$",
-    )
+         $$ BEGIN RAISE EXCEPTION 'injected failure' USING ERRCODE = '{sqlstate}'; END $$"
+    )))
     .execute(pool)
     .await
     .unwrap();
@@ -121,28 +123,36 @@ impl Recorded {
     }
 }
 
-/// The events recorded after [`Events::install`] ran.
-#[derive(Clone, Default)]
+/// The events the process logged, copied by [`Recorder`].
+#[derive(Default)]
 struct Events(Arc<Mutex<Vec<Recorded>>>);
 
-impl Events {
-    /// Records events as the process-wide default subscriber. A thread-local default is not
-    /// enough here: the per-organization failure callsite may already have been cached as
-    /// disabled by a sibling test that ran its pass without a subscriber, and a thread-local
-    /// install does not rebuild that cache. The global default does.
-    fn install(&self) {
-        let recorder = Recorder(Arc::clone(&self.0));
-        let subscriber = tracing_subscriber::registry().with(recorder);
-        // One loop test per process installs it; a second install simply keeps the first.
+/// The process-wide event log. It becomes the global subscriber on first use: a thread-local
+/// default is not enough, because a callsite a sibling test has cached as disabled would never
+/// record. The loop tests share it, so each one filters by its own organization.
+fn event_log() -> &'static Events {
+    static EVENTS: OnceLock<Events> = OnceLock::new();
+    EVENTS.get_or_init(|| {
+        let events = Events::default();
+        let subscriber = tracing_subscriber::registry().with(Recorder(Arc::clone(&events.0)));
+        // Set once per process; a subscriber set earlier by another test keeps the global default.
         let _ = tracing::subscriber::set_global_default(subscriber);
-    }
+        events
+    })
+}
 
-    /// Whether `org`'s reconcile has failed and been logged yet.
-    fn org_failed(&self, org: Uuid) -> bool {
-        self.0.lock().unwrap().iter().any(|event| {
-            event.field("org_id").as_deref() == Some(org.to_string().as_str())
-                && event.field("error").is_some()
-        })
+impl Events {
+    /// How many times `org`'s reconcile has failed and been logged.
+    fn org_failures(&self, org: Uuid) -> usize {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|event| {
+                event.field("org_id").as_deref() == Some(org.to_string().as_str())
+                    && event.field("error").is_some()
+            })
+            .count()
     }
 
     /// Whether a whole pass has failed and been logged by the loop (an `error` with no org).
@@ -204,7 +214,8 @@ async fn a_pass_with_a_failing_org_is_a_failed_pass() {
     // The failing org reads first (created first, so the smaller id in the pass's order).
     let failing = drifted_org(pool).await;
     let healthy = drifted_org(pool).await;
-    fail_org_ledger_inserts(pool, failing).await;
+    // A serialization failure is a conflict that the next pass clears, so the pass counts as failed.
+    fail_org_ledger_inserts(pool, failing, "40001").await;
 
     let result = tokio::time::timeout(Duration::from_secs(10), run_storage_reconcile_once(pool))
         .await
@@ -212,8 +223,33 @@ async fn a_pass_with_a_failing_org_is_a_failed_pass() {
 
     assert!(
         result.is_err(),
-        "a pass whose organization failed after the list was read is a failed pass, \
+        "a pass whose organization failed with a retryable error is a failed pass, \
          so the loop schedules the retry delay instead of the daily interval"
+    );
+    assert_eq!(
+        support::ledger(pool, healthy).await,
+        (40, 0, 0),
+        "the pass still repairs the other organizations"
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_permanently_failing_org_keeps_the_pass_a_success() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let failing = drifted_org(pool).await;
+    let healthy = drifted_org(pool).await;
+    // A constraint violation stays until someone fixes the data, so the pass is not retried soon.
+    fail_org_ledger_inserts(pool, failing, "23514").await;
+
+    let result = tokio::time::timeout(Duration::from_secs(10), run_storage_reconcile_once(pool))
+        .await
+        .expect("one pass finishes within the limit");
+
+    assert!(
+        result.unwrap(),
+        "a permanent organization failure keeps the pass a success, so the daily schedule holds"
     );
     assert_eq!(
         support::ledger(pool, healthy).await,
@@ -228,9 +264,8 @@ async fn the_loop_retries_soon_after_an_org_fails_mid_pass() {
     let db = TestDb::new().await;
     let pool = db.pool.clone();
     let org = drifted_org(&pool).await;
-    fail_org_ledger_inserts(&pool, org).await;
-    let events = Events::default();
-    events.install();
+    fail_org_ledger_inserts(&pool, org, "40001").await;
+    let events = event_log();
     let (stop, shutdown) = watch::channel(false);
     let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
         pool.clone(),
@@ -241,7 +276,7 @@ async fn the_loop_retries_soon_after_an_org_fails_mid_pass() {
         shutdown,
     ));
 
-    wait_until(|| events.org_failed(org) || events.pass_failed()).await;
+    wait_until(|| events.pass_failed()).await;
     stop_failing_org_ledger_inserts(&pool).await;
     // The repair can only happen on the next pass. Within 20 s it must be the retry (250 ms
     // here), not the hour-long interval: a pass that swallowed the org failure would sleep
@@ -258,6 +293,36 @@ async fn the_loop_retries_soon_after_an_org_fails_mid_pass() {
     assert!(
         repaired.is_ok(),
         "the next pass runs after the retry delay and repairs the org"
+    );
+    stop.send(true).unwrap();
+    join_within(task).await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_loop_keeps_the_daily_schedule_after_a_permanent_org_failure() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = drifted_org(&pool).await;
+    fail_org_ledger_inserts(&pool, org, "23514").await;
+    let events = event_log();
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(run_storage_reconcile_loop_with_page_size(
+        pool.clone(),
+        Duration::ZERO,
+        HOUR,
+        100,
+        RETRY,
+        shutdown,
+    ));
+
+    wait_until(|| events.org_failures(org) > 0).await;
+    // A failed pass would run again after RETRY (250 ms here). The daily schedule waits an hour.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        events.org_failures(org),
+        1,
+        "the pass kept its daily schedule: no retry ran"
     );
     stop.send(true).unwrap();
     join_within(task).await;

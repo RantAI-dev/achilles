@@ -20,7 +20,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use super::failure::invariant;
+use super::failure::{invariant, is_retryable_sqlstate};
 use super::ledger::{OrgStorage, lock_row};
 use super::prune::prune_expired;
 use crate::error::WorkspaceError;
@@ -357,8 +357,9 @@ fn elapsed_ms(started: Instant) -> u64 {
 
 /// Runs [`reconcile_org`] for every organization on a timer until `shutdown` signals. The first
 /// pass waits `first_delay`, then a pass runs every `interval`. A failing organization is logged,
-/// the other organizations still run, and the pass counts as failed. A failed pass waits
-/// [`STORAGE_RECONCILE_RETRY_DELAY`] (or the interval, when that is shorter) instead.
+/// and the other organizations still run. A pass counts as failed only when an organization fails
+/// with a retryable error. A failed pass waits [`STORAGE_RECONCILE_RETRY_DELAY`] (or the interval,
+/// when that is shorter) instead of the interval.
 pub async fn run_storage_reconcile_loop(
     pool: PgPool,
     first_delay: Duration,
@@ -421,8 +422,8 @@ pub async fn run_storage_reconcile_loop_with_page_size(
 
 /// Runs one pass over every organization under a session advisory lock, and returns whether the
 /// pass ran. When another server holds the lock the pass is skipped and `false` is returned. A
-/// failure to list the organizations, or to reconcile one of them, is returned as an error after
-/// the lock is released.
+/// failure to list the organizations, or a retryable failure to reconcile one of them, is returned
+/// as an error after the lock is released.
 pub async fn run_storage_reconcile_once(pool: &PgPool) -> Result<bool, WorkspaceError> {
     run_storage_reconcile_once_with_page_size(pool, RECONCILE_PAGE_SIZE).await
 }
@@ -477,14 +478,28 @@ async fn run_storage_reconcile_once_with_page_size(
     Ok(true)
 }
 
+/// Whether a failed organization is worth a fast retry. A storage invariant that does not hold
+/// stays broken, so it keeps the daily schedule. A deadlock, a serialization failure, a lock
+/// timeout and a lost connection clear on their own, so they retry soon.
+fn is_retryable(err: &WorkspaceError) -> bool {
+    match err {
+        WorkspaceError::Hook(cause) => cause.is_retryable,
+        WorkspaceError::Database(sqlx::Error::Database(db)) => {
+            db.code().is_some_and(|code| is_retryable_sqlstate(&code))
+        }
+        _ => true,
+    }
+}
+
 /// One pass over every organization, in id order, `page_size` organizations at a time. A failure
 /// to list the organizations fails the pass at once. A failing organization is logged and skipped
-/// so the rest still run, and the first failure is returned at the end, so a pass that failed
-/// past the list counts as failed and the loop retries it soon instead of a day later.
+/// so the rest still run. The first retryable failure is returned at the end, so a pass that hit
+/// one counts as failed and the loop retries it soon. A permanent failure is logged and the pass
+/// keeps its daily schedule.
 async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) -> Result<(), WorkspaceError> {
     let limit = i64::try_from(page_size).unwrap_or(i64::MAX);
     let mut after = Uuid::nil();
-    let mut first_failure: Option<WorkspaceError> = None;
+    let mut first_retryable: Option<WorkspaceError> = None;
     loop {
         let page: Vec<Uuid> =
             sqlx::query_scalar("SELECT id FROM organizations WHERE id > $1 ORDER BY id LIMIT $2")
@@ -497,9 +512,21 @@ async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) -> Result<(), Works
         };
         for org_id in &page {
             if let Err(err) = reconcile_org(pool, *org_id).await {
-                tracing::warn!(%org_id, error = %err, "storage reconcile failed for an organization");
-                if first_failure.is_none() {
-                    first_failure = Some(err);
+                if is_retryable(&err) {
+                    tracing::warn!(
+                        %org_id,
+                        error = %err,
+                        "storage reconcile failed for an organization"
+                    );
+                    if first_retryable.is_none() {
+                        first_retryable = Some(err);
+                    }
+                } else {
+                    tracing::error!(
+                        %org_id,
+                        error = %err,
+                        "storage reconcile failed for an organization permanently; the next daily pass retries it"
+                    );
                 }
             }
         }
@@ -508,7 +535,7 @@ async fn reconcile_all_orgs(pool: &PgPool, page_size: usize) -> Result<(), Works
         }
         after = last;
     }
-    match first_failure {
+    match first_retryable {
         Some(err) => Err(err),
         None => Ok(()),
     }
