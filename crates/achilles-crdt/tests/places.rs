@@ -734,12 +734,8 @@ fn a_resent_deleted_block_over_alternating_runs_resolves_by_its_tail() {
     );
 }
 
-#[test]
-fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
-    // One map parent, 20,000 items each under its own distinct key, committed into the
-    // index: interning by hash keeps this linear. The comparison counter proves it without
-    // wall time.
-    reset_intern_comparisons();
+/// One map parent, then 20,000 items under the keys `names(i)`, from clock 0 of `client`.
+fn keyed_update(client: u64, names: impl Fn(u32) -> String) -> UpdateSpec {
     let mut blocks = vec![RawBlock::item(BlockSpec::root(
         ContentSpec::TypeXmlElement("paragraph".into()),
         "default",
@@ -747,22 +743,36 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
     for i in 0..20_000_u32 {
         blocks.push(RawBlock::item(
             BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(i64::from(i))]))
-                .with_parent_sub(&format!("key{i}")),
+                .with_parent_sub(&names(i)),
         ));
     }
-    let update = UpdateSpec::one_client(42, 0, blocks);
-    let doc = Doc::new();
-    let mut resolution = resolve_update(&doc, &PlaceIndex::empty(), &wire(&update)).unwrap();
+    UpdateSpec::one_client(client, 0, blocks)
+}
+
+/// The index after committing 20,000 distinct keys under client 42.
+fn index_with_distinct_keys(doc: &Doc) -> PlaceIndex {
+    let mut resolution = resolve_update(
+        doc,
+        &PlaceIndex::empty(),
+        &wire(&keyed_update(42, |i| format!("key{i}"))),
+    )
+    .unwrap();
     assert_eq!(resolution.blocks().len(), 20_001);
     let mut index = PlaceIndex::empty();
     index.commit(resolution.take_staged());
     assert_eq!(index.known_clock(42), 20_001);
-    // A hash lookup compares a name only on a tag match (here the full hash
-    // must match before any name is compared, which is stricter); a scan
-    // would compare about 200 million times for these 20,001 distinct keys
-    // in each table. The bound sits far above the counted tag matches a
-    // hash lookup makes (0 over 20 measured runs, the hasher being
-    // randomly seeded each time) and far below any scan.
+    index
+}
+
+#[test]
+fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
+    // Interning by hash keeps this linear; the comparison counter proves it without wall
+    // time. A name is compared only on a full-hash match, so new names compare about never
+    // (0 over 20 measured runs, the hasher being randomly seeded each time), while a scan
+    // would compare about 200 million times for these 20,001 distinct keys in each table.
+    reset_intern_comparisons();
+    let doc = Doc::new();
+    let index = index_with_distinct_keys(&doc);
     assert!(
         intern_comparisons() <= 1_000,
         "{} comparisons",
@@ -778,23 +788,19 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
         )],
     );
     assert!(resolve_update(&doc, &index, &wire(&resent)).is_ok());
-    // Committing the same names a second time (under a new client, so the
-    // ranges stage again) is all hits: each hit costs at least one counted
-    // comparison, so a scan that bypasses the counter reads 0 here.
-    let mut second_blocks = vec![RawBlock::item(BlockSpec::root(
-        ContentSpec::TypeXmlElement("paragraph".into()),
-        "default",
-    ))];
-    for i in 0..20_000_u32 {
-        second_blocks.push(RawBlock::item(
-            BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(i64::from(i))]))
-                .with_parent_sub(&format!("key{i}")),
-        ));
-    }
+}
+
+#[test]
+fn committing_twenty_thousand_known_keys_again_counts_each_hit() {
+    // The same names under a new client stage again and are all hits in the index's table:
+    // each hit costs at least one counted comparison, so a scan that bypasses the counter
+    // reads 0 here.
+    let doc = Doc::new();
+    let mut index = index_with_distinct_keys(&doc);
     let mut second = resolve_update(
         &doc,
         &index,
-        &wire(&UpdateSpec::one_client(43, 0, second_blocks)),
+        &wire(&keyed_update(43, |i| format!("key{i}"))),
     )
     .unwrap();
     reset_intern_comparisons();
@@ -804,25 +810,21 @@ fn twenty_thousand_distinct_keys_resolve_and_commit_without_scanning() {
         "{} comparisons on the second commit",
         intern_comparisons()
     );
-    // Resolve counts too: 20,000 items under one repeated key in a single
-    // update are hits in the per-resolve shared-name table after the first,
-    // so a scan there that bypasses the counter reads near 0.
-    let mut repeated_blocks = vec![RawBlock::item(BlockSpec::root(
-        ContentSpec::TypeXmlElement("paragraph".into()),
-        "default",
-    ))];
-    for i in 0..20_000_i64 {
-        repeated_blocks.push(RawBlock::item(
-            BlockSpec::child((42, 0), ContentSpec::Any(vec![AnySpec::Int(i)]))
-                .with_parent_sub("key0"),
-        ));
-    }
+}
+
+#[test]
+fn resolving_one_key_twenty_thousand_times_counts_each_hit() {
+    // Items under one repeated key in a single update are hits in the per-resolve
+    // shared-name table after the first, so a scan there that bypasses the counter reads
+    // near 0.
+    let doc = Doc::new();
+    let index = index_with_distinct_keys(&doc);
     reset_intern_comparisons();
     assert!(
         resolve_update(
             &doc,
             &index,
-            &wire(&UpdateSpec::one_client(44, 0, repeated_blocks)),
+            &wire(&keyed_update(44, |_| "key0".to_owned()))
         )
         .is_ok()
     );
