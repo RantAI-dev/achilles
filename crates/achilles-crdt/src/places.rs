@@ -20,9 +20,10 @@ use intern::InternTable;
 #[cfg(any(test, feature = "test-support"))]
 pub use intern::{intern_comparisons, reset_intern_comparisons};
 
-/// The depth above which a type created by one update is refused: yrs deletes and collects
-/// nested types recursively while applying, so a long chain in one update would overflow
-/// its stack even though each level is small.
+/// The total depth above which a newly created type is refused, stored ancestors
+/// included: yrs deletes and collects nested types recursively, so a chain stacked
+/// sixty-four levels per update would overflow its stack on one delete even though
+/// each update stayed shallow on its own.
 pub const MAX_NEW_TYPE_DEPTH: u32 = 64;
 
 /// The longest `parent_sub` key an update may name: yrs hashes the parent map for every later item, so one huge key makes a whole update quadratic.
@@ -119,8 +120,9 @@ impl PartialEq for NominalPlace {
 pub struct ResolvedBlock {
     pub nominal: NominalPlace,
     pub exact: ExactPlace,
-    /// Depth of this block's type when it creates one, counted from a stored parent as 0.
-    /// Meaningless for blocks that create no type.
+    /// Depth of this block's type when it creates one, counted from the root: a stored
+    /// parent contributes the depth the index stored for it, so the total is the depth
+    /// yrs recurses over. Meaningless for blocks that create no type.
     pub depth: u32,
 }
 
@@ -131,6 +133,9 @@ pub struct StagedRange {
     pub start: u32,
     pub end: u32,
     pub nominal: NominalPlace,
+    /// The resolved total depth of the block's place, stored with the run so a later
+    /// update counts its stored ancestors instead of restarting at zero.
+    pub depth: u32,
 }
 
 /// The ranges a successful check staged. Dropped uncommitted at the next check when the
@@ -154,6 +159,7 @@ struct PlaceRun {
     start: u32,
     end: u32,
     place: StoredPlace,
+    depth: u32,
 }
 
 /// Per client, a run-length map from clock ranges to places. Whether a stored parent
@@ -196,6 +202,11 @@ impl PlaceIndex {
         if id.clock < run.end { Some(run) } else { None }
     }
 
+    /// The total depth stored for one clock, if the index knows it.
+    pub fn depth_at(&self, id: Wid) -> Option<u32> {
+        self.run_at(id).map(|run| run.depth)
+    }
+
     /// The first clock after this client's stored ranges, 0 for an unseen client.
     pub fn known_clock(&self, client: u64) -> u32 {
         self.runs
@@ -222,13 +233,18 @@ impl PlaceIndex {
             };
             let runs = self.runs.entry(range.client).or_default();
             match runs.last_mut() {
-                Some(last) if last.end == range.start && last.place == place => {
+                Some(last)
+                    if last.end == range.start
+                        && last.place == place
+                        && last.depth == range.depth =>
+                {
                     last.end = range.end;
                 }
                 _ => runs.push(PlaceRun {
                     start: range.start,
                     end: range.end,
                     place,
+                    depth: range.depth,
                 }),
             }
         }
@@ -609,7 +625,9 @@ impl<'a> Ctx<'a> {
             NominalPlace::Root { .. } | NominalPlace::Collected => 1,
             NominalPlace::Child { parent, .. } => {
                 let parent_depth = if self.stored_shortcut(*parent) {
-                    0
+                    self.index
+                        .and_then(|index| index.depth_at(*parent))
+                        .ok_or(HandlerViolation::Structural)?
                 } else {
                     match self.wire_flat(*parent) {
                         Some(flat) => self
@@ -747,6 +765,7 @@ fn resolve_inner(
                 start: new_start,
                 end: block.end_clock(),
                 nominal: resolved.nominal.clone(),
+                depth: resolved.depth,
             });
         }
         let is_type = matches!(
