@@ -268,6 +268,33 @@ describe('DriveUploadQueue', () => {
     expect(done.assetId).toBe('asset-1');
   });
 
+  test('cancelAll while a thumbnail is being made sends no thumbnail PUT', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let releaseThumbnail: () => void = () => {};
+    const thumbnailGate = new Promise<Blob | null>((resolve) => {
+      releaseThumbnail = () => resolve(new Blob(['thumb'], { type: 'image/webp' }));
+    });
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      makeThumbnail: () => thumbnailGate,
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    for (let i = 0; i < 200; i += 1) {
+      if (queue.getSnapshot().find((u) => u.id === id)?.assetId === 'asset-1') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(queue.getSnapshot().find((u) => u.id === id)?.assetId).toBe('asset-1');
+
+    queue.cancelAll();
+    releaseThumbnail();
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+    expect(transport.deletes).toEqual([]);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+  });
+
   test('cancelAll aborts running uploads and cancels queued ones without a PUT', async () => {
     const { external, queue } = harness();
     external.hangPuts = true;
