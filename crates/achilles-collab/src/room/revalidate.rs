@@ -449,6 +449,8 @@ mod tests {
             access_epoch: std::sync::atomic::AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             serve_pause: Mutex::new(None),
+            #[cfg(feature = "test-support")]
+            join_pause: Mutex::new(None),
         });
         let outbox = Outbox::new(1024);
         let (check_tx, check_rx) = tokio::sync::mpsc::unbounded_channel();
