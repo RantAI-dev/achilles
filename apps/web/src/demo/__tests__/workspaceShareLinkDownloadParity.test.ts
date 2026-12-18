@@ -95,6 +95,8 @@ function useRows(store: DemoStore, linkId: string): number {
   return store.workspace.shareLinkUses.filter((use) => use.linkId === linkId).length;
 }
 
+const ownerOf = (store: DemoStore, email: string): string => [...store.users.values()].find((u) => u.email === email)!.id;
+
 function issuedForLink(store: DemoStore, linkId: string): number {
   return store.auditLogs.filter(
     (row) => row.action === 'blob.download_issued' && row.metadata?.shareLinkId === linkId
@@ -258,6 +260,94 @@ describe('POST /v1/workspace/share-links/download (copies workspace-downloads sh
     expect(res.status).toBe(404);
     expect(await codeOf(res)).toBe('share_link_revoked');
     expect(issuedForLink(store, link.id)).toBe(1);
+  });
+
+  test('a linkId download adds exactly one issued row carrying the shareLinkId, and no use row', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const assetId = await attachedFile(fetch, alex, textFile());
+    const link = await makeLink(fetch, alex, assetId);
+
+    const opened = await linkDownload(fetch, jordan, { token: link.token });
+    expect(opened.status).toBe(200);
+    await opened.text();
+    expect(issuedForLink(store, link.id)).toBe(1);
+    expect(useRows(store, link.id)).toBe(1);
+    // A linkId open records no use (link_access_by_id), so the row's last use keeps this sentinel.
+    const use = store.workspace.shareLinkUses.find((u) => u.linkId === link.id)!;
+    use.lastUsedAt = '2000-01-01T00:00:00.000Z';
+
+    const byId = await linkDownload(fetch, jordan, { linkId: link.id });
+    expect(byId.status).toBe(200);
+    await byId.text();
+    expect(issuedForLink(store, link.id)).toBe(2);
+    expect(useRows(store, link.id)).toBe(1);
+    expect(use.lastUsedAt).toBe('2000-01-01T00:00:00.000Z');
+  });
+
+  test('a link whose creator was deactivated is 404 share_link_revoked with no use or issued row', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const assetId = await attachedFile(fetch, alex, textFile());
+    const link = await makeLink(fetch, alex, assetId);
+
+    const membership = store.findMembership(store.workspace.assets.get(assetId)!.orgId, ownerOf(store, 'alex@rantai.test'))!;
+    membership.deactivatedAt = new Date().toISOString();
+    const res = await linkDownload(fetch, jordan, { token: link.token });
+    expect(res.status).toBe(404);
+    expect(await codeOf(res)).toBe('share_link_revoked');
+    expect(useRows(store, link.id)).toBe(0);
+    expect(issuedForLink(store, link.id)).toBe(0);
+  });
+
+  test('after an earlier open, linkId is 404 share_link_expired once expired and 404 not_found once trashed, with no new issued rows', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+
+    const expiredAsset = await attachedFile(fetch, alex, textFile());
+    const expiredLink = await makeLink(fetch, alex, expiredAsset);
+    const openedExpired = await linkDownload(fetch, jordan, { token: expiredLink.token });
+    expect(openedExpired.status).toBe(200);
+    await openedExpired.text();
+    store.workspace.shareLinks.find((l) => l.id === expiredLink.id)!.expiresAt = new Date(Date.now() - 1000).toISOString();
+    const expiredRes = await linkDownload(fetch, jordan, { linkId: expiredLink.id });
+    expect(expiredRes.status).toBe(404);
+    expect(await codeOf(expiredRes)).toBe('share_link_expired');
+    expect(issuedForLink(store, expiredLink.id)).toBe(1);
+
+    const trashedAsset = await attachedFile(fetch, alex, textFile());
+    const trashedLink = await makeLink(fetch, alex, trashedAsset);
+    const openedTrashed = await linkDownload(fetch, jordan, { token: trashedLink.token });
+    expect(openedTrashed.status).toBe(200);
+    await openedTrashed.text();
+    store.workspace.assets.get(trashedAsset)!.trashedAt = new Date().toISOString();
+    const trashedRes = await linkDownload(fetch, jordan, { linkId: trashedLink.id });
+    expect(trashedRes.status).toBe(404);
+    expect(await codeOf(trashedRes)).toBe('not_found');
+    expect(issuedForLink(store, trashedLink.id)).toBe(1);
+  });
+
+  test('no session is 401 on both download routes', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const assetId = await attachedFile(fetch, alex, textFile());
+    const link = await makeLink(fetch, alex, assetId);
+
+    // A session cookie the store does not know is no session (a bare fetch falls back to a persona).
+    const none = 'achilles_session=not-a-session';
+    const byAsset = await fetch(`/v1/workspace/assets/${assetId}/download`, { headers: { cookie: none } });
+    expect(byAsset.status).toBe(401);
+    expect(await codeOf(byAsset)).toBe('unauthenticated');
+    const byLink = await fetch('/v1/workspace/share-links/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', cookie: none },
+      body: JSON.stringify({ token: link.token }),
+    });
+    expect(byLink.status).toBe(401);
+    expect(await codeOf(byLink)).toBe('unauthenticated');
   });
 
   test('a guest downloads through a members-and-guests link', async () => {
