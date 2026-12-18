@@ -509,6 +509,8 @@ export const WorkspaceModule: React.FC = () => {
                 currentUserId={currentUser.id}
                 spacesById={spacesById}
                 onOpen={setActiveAssetId}
+                hasFilters={hasFilters}
+                onClearFilters={clearFilters}
                 hasMore={hasNextPage}
                 isFetchingNextPage={listQuery.isFetchingNextPage}
                 onShowMore={() => void listQuery.fetchNextPage()}
