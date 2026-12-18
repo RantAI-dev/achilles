@@ -42,26 +42,51 @@ interface CalendarHeaderProps {
 
 const VIEW_KEYS: Record<CalendarViewMode, string> = { day: 'D', week: 'W', month: 'M', rooms: 'R' };
 
-/** D, W, M and R switch the view, T jumps to today; never while typing or with a modifier held. */
-function useViewShortcuts(options: SegmentedControlOption<CalendarViewMode>[], onView: (m: CalendarViewMode) => void, onToday: () => void) {
+/** Any open dialog, popover, menu or list box; Base UI marks none of them `aria-modal`. */
+const OPEN_LAYER = '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]';
+
+/**
+ * D, W, M and R switch the view, T jumps to today: never while typing, with a modifier held, or
+ * while a dialog, popover, menu or list is open, so a letter typed there stays there.
+ */
+export function useViewShortcuts(
+  options: SegmentedControlOption<CalendarViewMode>[],
+  onView: (m: CalendarViewMode) => void,
+  onToday: () => void
+) {
+  const latest = React.useRef({ options, onView, onToday });
+  latest.current = { options, onView, onToday };
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (document.querySelector('[role="dialog"][aria-modal="true"], [role="menu"]')) return;
+      if (t?.closest?.(OPEN_LAYER) || document.querySelector(OPEN_LAYER)) return;
+      const { options: opts, onView: view, onToday: today } = latest.current;
       const key = e.key.toUpperCase();
       if (key === 'T') {
-        onToday();
+        today();
         return;
       }
-      const hit = options.find((o) => VIEW_KEYS[o.value] === key);
-      if (hit) onView(hit.value);
+      const hit = opts.find((o) => VIEW_KEYS[o.value] === key);
+      if (hit) view(hit.value);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [options, onView, onToday]);
+  }, []);
 }
+
+/** Moves focus to the checked view when the menu opens, so arrows start from where you are. */
+const FocusChecked: React.FC = () => {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  React.useEffect(() => {
+    const id = requestAnimationFrame(() => {
+      ref.current?.closest('[role="menu"]')?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    });
+    return () => cancelAnimationFrame(id);
+  }, []);
+  return <span ref={ref} hidden />;
+};
 
 const ICON_BTN =
   'grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
@@ -92,11 +117,13 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
       <>
         <span className="tabular-nums">{headerTitle}</span>
         {weekNumber !== undefined && (
-          <span className="ml-2.5 text-[13px] font-normal tracking-normal text-fg-3 tabular-nums max-xl:hidden">Week {weekNumber}</span>
+          <span className="ml-2.5 text-[13px] font-normal tracking-normal text-fg-3 tabular-nums @max-[46rem]/cal:hidden">Week {weekNumber}</span>
         )}
       </>
     }
-    className="border-b border-border max-md:gap-1 max-md:px-3 max-md:[&_h1]:text-base"
+    // The header is its own container: below 30rem the title takes its own row and the controls
+    // wrap under it, so the title is never squeezed out by the buttons.
+    className="@container/cal h-auto min-h-14 flex-wrap gap-y-0 border-b border-border max-md:gap-x-1 max-md:px-3 max-md:[&_h1]:text-base @max-[30rem]/cal:[&>div:first-child]:basis-full @max-[30rem]/cal:[&>div:first-child]:pt-2.5 @max-[30rem]/cal:[&>div:last-child]:pb-2 @max-[30rem]/cal:[&>div:last-child]:pt-1.5 @max-[30rem]/cal:[&>div:last-child]:w-full @max-[30rem]/cal:[&>div:nth-child(2)]:hidden"
   >
     <Tooltip content="Today · T" side="bottom">
       <Button variant="ghost" size="sm" onClick={onToday} className="text-[13px] text-foreground">
@@ -123,35 +150,43 @@ export const CalendarHeader: React.FC<CalendarHeaderProps> = ({
         <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
       </MenuTrigger>
       <MenuContent side="bottom" align="end" sideOffset={6} className="min-w-40" aria-label="Calendar view">
+        <FocusChecked />
         <MenuRadioGroup value={effectiveViewMode} onValueChange={(v) => onViewModeChange(v as CalendarViewMode)}>
           {viewModeOptions.map((o) => (
             <MenuRadioItem key={o.value} value={o.value} closeOnClick>
               <span className="flex-1">{o.label}</span>
-              <kbd className="font-sans text-xs text-fg-3">{VIEW_KEYS[o.value]}</kbd>
+              <kbd aria-hidden="true" className="font-sans text-xs text-fg-3">
+                {VIEW_KEYS[o.value]}
+              </kbd>
             </MenuRadioItem>
           ))}
         </MenuRadioGroup>
       </MenuContent>
     </MenuRoot>
 
+    <Tooltip content={smartScheduledLabel ? `Booked ${smartScheduledLabel}` : 'Find a free slot this week'} side="bottom">
     <Button
       variant="ghost"
       size="sm"
       disabled={Boolean(smartScheduledLabel)}
       onClick={onSmartSchedule}
-      className="ml-1 text-[13px] text-foreground disabled:opacity-100 disabled:text-muted-foreground max-md:hidden"
+      aria-label={smartScheduledLabel ? `Booked ${smartScheduledLabel}` : 'Smart schedule'}
+      className="ml-1 text-[13px] text-foreground disabled:opacity-100 disabled:text-muted-foreground @max-[54rem]/cal:w-8 @max-[54rem]/cal:px-0 @max-[30rem]/cal:ml-auto"
     >
       {smartScheduledLabel ? (
         <Check className="h-4 w-4 shrink-0 text-[var(--ce-bar)] cal-tone-green" />
       ) : (
         <Sparkles className="h-4 w-4 shrink-0 text-ai" />
       )}
-      <span className="max-xl:sr-only">{smartScheduledLabel ? `Booked ${smartScheduledLabel}` : 'Smart schedule'}</span>
+      <span aria-hidden="true" className="@max-[54rem]/cal:hidden">
+        {smartScheduledLabel ? `Booked ${smartScheduledLabel}` : 'Smart schedule'}
+      </span>
     </Button>
+    </Tooltip>
 
     <Button variant="default" size="sm" onClick={onNewEvent} className="text-[13px]">
       <Plus className="h-4 w-4" />
-      <span className="max-sm:sr-only">New event</span>
+      <span className="@max-[40rem]/cal:sr-only">New event</span>
     </Button>
   </PageHeader>
   {viewedUser && (

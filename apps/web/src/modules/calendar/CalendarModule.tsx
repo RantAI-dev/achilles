@@ -34,7 +34,7 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarViewMode, CompanyHoliday } from '../../types/achilles';
 import { CalendarDayView } from './CalendarDayView';
 import { CalendarHeader } from './CalendarHeader';
-import { calendarTitle, isoWeekNumber } from './calendarTitle';
+import { calendarTitle, shownWeekNumber } from './calendarTitle';
 import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
@@ -437,7 +437,7 @@ export const CalendarModule: React.FC = () => {
     <div className="h-full flex flex-col bg-background">
       <CalendarHeader
         headerTitle={headerTitle}
-        weekNumber={effectiveViewMode === 'week' ? isoWeekNumber(selectedDate) : undefined}
+        weekNumber={effectiveViewMode === 'week' ? shownWeekNumber(fullWeekDates, selectedDate) : undefined}
         todayIso={todayIso}
         effectiveViewMode={effectiveViewMode}
         viewModeOptions={viewModeOptions}
