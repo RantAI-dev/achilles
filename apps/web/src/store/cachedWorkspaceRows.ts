@@ -12,7 +12,7 @@ import type {
   WorkspaceAssetType,
   WorkspaceSpace,
 } from '../types/achilles';
-import { getAssetContent } from './assetContent';
+import { getAssetContent, getSeededAssetContent } from './assetContent';
 
 /**
  * The Workspace rows the query client already holds for this person, mapped to the prototype
@@ -42,6 +42,7 @@ export function mapSpace(row: SpaceResponse): WorkspaceSpace {
 
 export function mapAsset(row: AssetResponse): WorkspaceAsset {
   const content = getAssetContent(row.id);
+  const seeded = getSeededAssetContent(row.id);
   const spaceId = row.space?.id;
   return {
     id: row.id,
@@ -54,8 +55,10 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     ownerId: row.owner.id,
     updatedAt: row.updatedAt,
     starred: row.isStarred,
-    // The server has no per-file AI flag: a content entry decides, and no entry means exclusion unknown, so excluded.
-    aiExcluded: content ? content.aiExcluded === true : true,
+    // The server has no per-file AI flag: only the seeded fixture decides, so a runtime entry
+    // (create/link) never makes a file allowed and a runtime patch never clears a seeded
+    // exclusion. No seeded entry means exclusion unknown, so excluded.
+    aiExcluded: seeded ? seeded.aiExcluded === true : true,
     linkAccess: 'private',
     disableDownload: true,
     guests: [],

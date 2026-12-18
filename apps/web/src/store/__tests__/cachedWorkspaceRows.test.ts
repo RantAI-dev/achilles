@@ -3,6 +3,7 @@ import { QueryClient } from '@tanstack/react-query';
 import type { AssetResponse, SpaceResponse } from '../../api/clients/workspace';
 import { workspaceKeys } from '../../api/queries/workspaceKeys';
 import type { AiExcludedFolder, WorkspaceSpace } from '../../types/achilles';
+import { resetAssetContent, setAssetContent } from '../assetContent';
 import {
   mapAsset,
   readCachedWorkspaceRows,
@@ -281,6 +282,58 @@ describe('mapAsset least-revealing defaults', () => {
       assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', title: 'Team Onboarding Guide' })
     );
     expect(serverRetrievalCheck(plain, [space({})], [])).toEqual({ allowed: true });
+  });
+
+  it('keeps a file with no seeded entry excluded after a runtime content entry is written', () => {
+    try {
+      // Link-to-project and create-file write entries like these for server files.
+      setAssetContent('server-only-file', { projectIds: ['p1'] });
+      const linked = mapAsset(assetRow({ id: 'server-only-file', title: 'Blank document' }));
+      expect(linked.projectIds).toEqual(['p1']);
+      expect(linked.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(linked, [space({})], [])).toEqual({
+        allowed: false,
+        reason: 'confidential_excluded',
+      });
+
+      setAssetContent('server-only-file', { description: 'Blank document' });
+      const described = mapAsset(assetRow({ id: 'server-only-file', title: 'Blank document' }));
+      expect(described.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(described, [space({})], [])).toEqual({
+        allowed: false,
+        reason: 'confidential_excluded',
+      });
+    } finally {
+      resetAssetContent();
+    }
+  });
+
+  it('decides AI exclusion from the seeded fixture alone, never a runtime patch', () => {
+    const hrId = '8c8ec940-719b-5212-a287-45babe110307';
+    const seededId = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
+    try {
+      setAssetContent(hrId, { projectIds: [] });
+      expect(mapAsset(assetRow({ id: hrId })).aiExcluded).toBe(true);
+      setAssetContent(hrId, { aiExcluded: false });
+      const hr = mapAsset(assetRow({ id: hrId, title: 'HR Compensation Guidelines' }));
+      expect(hr.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(hr, [space({})], [])).toEqual({
+        allowed: false,
+        reason: 'confidential_excluded',
+      });
+
+      // A seeded allowed file stays retrievable whatever runtime writes to its entry.
+      setAssetContent(seededId, { description: 'Patched at runtime.' });
+      const plain = mapAsset(assetRow({ id: seededId, title: 'Team Onboarding Guide' }));
+      expect(plain.aiExcluded).toBe(false);
+      expect(serverRetrievalCheck(plain, [space({})], [])).toEqual({ allowed: true });
+      setAssetContent(seededId, { aiExcluded: true });
+      expect(
+        serverRetrievalCheck(mapAsset(assetRow({ id: seededId })), [space({})], [])
+      ).toEqual({ allowed: true });
+    } finally {
+      resetAssetContent();
+    }
   });
 });
 

@@ -9,6 +9,7 @@ import { API_ONLY, scriptedRuntime, tick } from '../../auth/__tests__/fakeServer
 import { clearPersistedWorkspace } from '../../data/persistence';
 import { seedWorkspaceDataSource } from '../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../AchillesContext';
+import { resetAssetContent, setAssetContent } from '../assetContent';
 import { resetAllStores } from '../resetRegistry';
 
 const AT = '2026-01-01T00:00:00.000Z';
@@ -159,6 +160,23 @@ describe('Copilot over cached server rows', () => {
     const reply = lastAssistant();
     expect(reply.content).toContain('Access Restricted');
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
+  });
+
+  it('still refuses that file after a runtime content entry is written for it', () => {
+    mount();
+    seedCache();
+    act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
+    expect(lastAssistant().content).toContain('Access Restricted');
+    try {
+      // The link-to-project writer creates exactly this entry, with no AI-exclusion flag.
+      act(() => setAssetContent(HANDBOOK, { projectIds: [] }));
+      act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
+      const reply = lastAssistant();
+      expect(reply.content).toContain('Access Restricted');
+      expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain(HANDBOOK);
+    } finally {
+      resetAssetContent();
+    }
   });
 
   it('does not cite a file whose read was refused on refetch', async () => {

@@ -13,7 +13,10 @@ function seedContent(): AssetContentMap {
   return demoRuntime?.workspaceContent ? { ...demoRuntime.workspaceContent } : {};
 }
 
-let content: AssetContentMap = seedContent();
+// The fixture as loaded at start, kept apart from runtime writes: a later patch must never
+// change what the fixture decided, least of all its per-file AI exclusion.
+const seededContent: AssetContentMap = seedContent();
+let content: AssetContentMap = { ...seededContent };
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -32,6 +35,11 @@ function subscribe(listener: () => void): () => void {
 /** One file's prototype content, or undefined when the server file has none. */
 export function getAssetContent(assetId: string): WorkspaceAssetContent | undefined {
   return content[assetId];
+}
+
+/** One file's seeded fixture content, untouched by runtime writes; undefined when never seeded. */
+export function getSeededAssetContent(assetId: string): WorkspaceAssetContent | undefined {
+  return seededContent[assetId];
 }
 
 /** Every file's prototype content, as one stable snapshot reference. */
