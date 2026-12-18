@@ -122,7 +122,8 @@ describeContract('tasks', (target) => {
     );
 
     // Archived projects deny recording even for the metric owner and lead.
-    await json(await leadApi('POST', `/projects/${project.id}/archive`, { expectedVersion: 1 }), 200);
+    await closeProject(orgId, project.id);
+    await json(await leadApi('POST', `/projects/${project.id}/archive`, { expectedVersion: 2 }), 200);
     await expectErrorEnvelope(
       await memberApi('POST', `/metrics/${metric.id}/observations`, {
         value: 7,
