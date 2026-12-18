@@ -176,19 +176,31 @@ impl PlaceIndex {
         Self::default()
     }
 
-    /// The stored place of one clock, before liveness is read.
+    /// The stored place of one clock, before liveness is read. `None` when the clock is
+    /// unseen or a stored key does not resolve, so the caller refuses the update instead of
+    /// seating its item under no key.
     pub fn nominal_at(&self, id: Wid) -> Option<NominalPlace> {
         let run = self.run_at(id)?;
         match &run.place {
             StoredPlace::Root { name, key } => Some(NominalPlace::root(
                 self.roots.shared_at(*name)?,
-                key.and_then(|index| self.keys.shared_at(index)),
+                self.stored_key(*key)?,
             )),
-            StoredPlace::Child { parent, key } => Some(NominalPlace::child(
-                *parent,
-                key.and_then(|index| self.keys.shared_at(index)),
-            )),
+            StoredPlace::Child { parent, key } => {
+                Some(NominalPlace::child(*parent, self.stored_key(*key)?))
+            }
             StoredPlace::Collected => Some(NominalPlace::Collected),
+        }
+    }
+
+    /// The shared key for a stored key index: `Some(None)` for an item with no key, `None`
+    /// when the index does not resolve. Commit interns every key it stores and the table only
+    /// grows, so a committed index always resolves; the `None` branch is unreachable through
+    /// the public API and exists so a corrupt index fails closed.
+    fn stored_key(&self, key: Option<u32>) -> Option<Option<Arc<str>>> {
+        match key {
+            None => Some(None),
+            Some(index) => self.keys.shared_at(index).map(Some),
         }
     }
 
