@@ -1,3 +1,4 @@
+import { isGifBytes } from '../demo/handlers/gifMagic';
 import { detectMediaType } from './mediaSniff';
 import {
   createThumbnailCanvas,
@@ -32,12 +33,8 @@ export function driveThumbnailSize(width: number, height: number): DriveThumbnai
 export function isRasterImage(bytes: Uint8Array): boolean {
   const detected = detectMediaType(bytes);
   if (detected === 'image/jpeg' || detected === 'image/png' || detected === 'image/webp') return true;
-  // `detectMediaType` names no GIF; its magic is the same check the server's sniff makes.
-  return (
-    bytes.length >= 6 &&
-    bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38 &&
-    (bytes[4] === 0x37 || bytes[4] === 0x39) && bytes[5] === 0x61
-  );
+  // `detectMediaType` names no GIF; the shared magic check is the server sniff's.
+  return isGifBytes(bytes);
 }
 
 /**
