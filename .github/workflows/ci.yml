@@ -18,9 +18,9 @@ run-name: "${{ github.event_name == 'pull_request' && github.event.action == 'ed
 # required check from the latest check suite for this workflow on the head, so the edit run's suite is
 # the one evaluated and skipping alone would let an edit after a red run turn it green. ci-required
 # also re-checks the live PR body on every pull_request run, so an edit made while a full run is in
-# flight fails there even if that full run ends green. After a description edit, re-running the full
-# run does not change the gate; re-run the edit run's ci-required job (or push) instead. A base change
-# is also an edited event, and it keeps the full run.
+# flight fails there even if that full run ends green. A red edit run stays red until its own
+# ci-required job is re-run (or a push); whether a later re-run of the full run changes the gate is
+# not relied on. A base change is also an edited event, and it keeps the full run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
