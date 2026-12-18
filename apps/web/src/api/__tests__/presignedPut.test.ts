@@ -102,6 +102,37 @@ describe('putBytesWithProgress', () => {
     expect((failure as ApiError).code).toBe('upstream_failed');
   });
 
+  it('refuses a same-origin upload URL without opening an XHR, and allows a cross-origin one', async () => {
+    (globalThis as { XMLHttpRequest: unknown }).XMLHttpRequest = FakeXhr;
+    const realLocation = (globalThis as { location?: unknown }).location;
+    (globalThis as { location?: unknown }).location = {
+      origin: 'https://app.example.com',
+      href: 'https://app.example.com/drive',
+    };
+    try {
+      FakeXhr.last = null;
+      for (const url of ['https://app.example.com/put', '/put']) {
+        const failure = await putBytesWithProgress(
+          () => Promise.reject(new Error('unused')),
+          uploadFor(url),
+          new ArrayBuffer(1)
+        ).catch((err: unknown) => err);
+        expect(failure).toBeInstanceOf(ApiError);
+        expect((failure as ApiError).code).toBe('upstream_failed');
+      }
+      expect(FakeXhr.last).toBeNull();
+
+      await putBytesWithProgress(
+        () => Promise.reject(new Error('unused')),
+        uploadFor('https://s3.example.com/put'),
+        new ArrayBuffer(1)
+      );
+      expect(FakeXhr.last?.opened.url).toBe('https://s3.example.com/put');
+    } finally {
+      (globalThis as { location?: unknown }).location = realLocation;
+    }
+  });
+
   it('sends a demo URL through external and reports 0 then 1', async () => {
     const seen: { url: string; init: RequestInit | undefined }[] = [];
     const external: FetchLike = (url, init) => {

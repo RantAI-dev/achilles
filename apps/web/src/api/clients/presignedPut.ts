@@ -11,11 +11,23 @@ export interface PutBytesOptions {
 
 
 
+/** Whether `url` resolves on this origin, where an XHR would send the session cookies. */
+function isSameOriginUrl(url: string): boolean {
+  const loc = (globalThis as { location?: { origin?: string; href?: string } }).location;
+  if (!loc?.origin || loc.origin === 'null' || !loc.href) return false;
+  try {
+    return new URL(url, loc.href).origin === loc.origin;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * PUTs bytes to a presigned upload URL with exactly the signed headers, reporting progress.
- * A real URL goes by XMLHttpRequest (fetch cannot report upload progress; no cookies are sent).
- * A demo URL is answered in process by `external` and reports 0 then 1: this URL test is the one
- * place that knows the demo origin, so no component branches on the door.
+ * A real URL goes by XMLHttpRequest (fetch cannot report upload progress): a same-origin target
+ * is refused because XHR sends cookies there, while a cross-origin upload without credentials
+ * sends none. A demo URL is answered in process by `external` and reports 0 then 1: this URL
+ * test is the one place that knows the demo origin, so no component branches on the door.
  */
 export async function putBytesWithProgress(
   external: FetchLike,
@@ -34,6 +46,10 @@ export async function putBytesWithProgress(
     await putUploadedBytes(external, upload, bytes, signal);
     onProgress?.(1);
     return;
+  }
+
+  if (isSameOriginUrl(upload.url)) {
+    throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the upload.' });
   }
 
   let lastFraction = -1;
