@@ -57,8 +57,6 @@ export const ApprovalsModule: React.FC = () => {
     getUserById,
     navigateToEntity,
     openWorkspaceAsset,
-    assets,
-    spaces,
     teams,
   } = useAchilles();
   const { data: conversations = [] } = useConversations();
@@ -117,8 +115,6 @@ export const ApprovalsModule: React.FC = () => {
       category: reqCategory,
       users,
       teams,
-      assets,
-      spaces,
     });
     return route.chain.map((step, idx) => ({
       user: getUserById(step.approverId),
@@ -132,7 +128,7 @@ export const ApprovalsModule: React.FC = () => {
               ? '2nd Approver'
               : `Step ${idx}`,
     }));
-  }, [currentUser, reqCategory, users, teams, assets, spaces, getUserById]);
+  }, [currentUser, reqCategory, users, teams, getUserById]);
 
   const handleOpenCreate = () => {
     setCreateApprovalModalOpen(true);

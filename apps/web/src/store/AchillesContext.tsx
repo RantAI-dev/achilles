@@ -3386,13 +3386,17 @@ export const AchillesProvider: React.FC<{
       const trimmedSummary = input.summary.trim() || trimmedTitle;
       const trimmedAmount = input.amount?.trim() || undefined;
 
+      // The archive Base is a cached server row (the first Base listed for this person), or none.
+      const archiveBaseId =
+        readCachedWorkspaceRows(workspaceQueryClient, workspaceEpoch).assets.find(
+          (a) => a.type === 'base'
+        )?.id ?? null;
       const route = resolveApprovalRoute({
         requester: currentUser,
         category: input.category,
         users,
         teams,
-        assets,
-        spaces,
+        archiveBaseId,
       });
 
       const chain: ApprovalRequest['chain'] = route.chain.map((step, idx) =>
@@ -3460,8 +3464,8 @@ export const AchillesProvider: React.FC<{
       currentUser,
       users,
       teams,
-      assets,
-      spaces,
+      workspaceQueryClient,
+      workspaceEpoch,
       approvals,
       baseRecords,
       appendAudit,
