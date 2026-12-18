@@ -239,6 +239,12 @@ describe('PdfPreview routing and load', () => {
     expect(params.enableXfa).toBe(false);
     expect(params.maxImageSize).toBe(16_000_000);
     expect(params.canvasMaxAreaInBytes).toBe(64 * 1024 * 1024);
+    expect(params.wasmUrl).toMatch(/\/pdfjs\/wasm\/$/);
+    expect(params.useWasm).toBe(true);
+    expect(String(params.cMapUrl).endsWith('pdfjs/cmaps/')).toBe(true);
+    expect(params.cMapPacked).toBe(true);
+    expect(String(params.standardFontDataUrl).endsWith('pdfjs/standard_fonts/')).toBe(true);
+    expect(String(params.iccUrl).endsWith('pdfjs/iccs/')).toBe(true);
     expect(Array.from(params.data as Uint8Array)).toEqual(Array.from(PDF_BYTES));
     expect(state.renderCalls[0]).toEqual({ page: 1, viewportWidth: 120, annotationMode: 0 });
   });

@@ -4,6 +4,7 @@ import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { readApiMode, readHybridFlag } from './src/api/config';
+import { pdfjsAssetsPlugin } from './vite/pdfjsAssets';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 
@@ -48,7 +49,7 @@ function demoBoundary(includeDemo: boolean): Plugin {
   const hybridFlag = readHybridFlag(env.VITE_HYBRID_DEMO);
   const includeDemo = apiMode === 'demo' || hybridFlag;
     return {
-    plugins: [demoBoundary(includeDemo), react(), tailwindcss()],
+    plugins: [demoBoundary(includeDemo), react(), tailwindcss(), pdfjsAssetsPlugin()],
     // `@/` mirrors the tsconfig path so components added by the shadcn CLI resolve.
     resolve: { alias: { '@': path.join(root, 'src') } },
     server: {
