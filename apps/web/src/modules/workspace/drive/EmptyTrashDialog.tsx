@@ -18,37 +18,41 @@ interface EmptyTrashDialogProps {
 }
 
 /** The plain total Empty Trash reports after its last call: purged always, held and missed when not 0. */
-export function emptyTrashToast(purged: number, skippedHeld: number, failed: number): string {
+export function emptyTrashToast(purged: number, skippedHeld: number, failed: number, more = false): string {
   const deleted = `Deleted ${purged} ${purged === 1 ? 'file' : 'files'} forever.`;
   const held = skippedHeld > 0 ? ` ${skippedHeld} kept because of a legal hold.` : '';
   const missed = failed > 0 ? ` ${failed} could not be deleted.` : '';
-  return `${deleted}${held}${missed}`;
+  const remaining = more ? ' Some files are still in Trash.' : '';
+  return `${deleted}${held}${missed}${remaining}`;
 }
 
 /** Most calls one Empty Trash confirm makes, however much `hasMore` keeps answering. */
 export const MAX_EMPTY_TRASH_CALLS = 50;
 
-/** What one draining of Trash purged, held and missed, and the error that stopped it, if any. */
+/** What one draining of Trash purged, held and missed, whether more remain, and the error that stopped it, if any. */
 export interface EmptyTrashTotals {
   purged: number;
   skippedHeld: number;
   failed: number;
+  /** True when the drain stopped while the server still answered `hasMore`. */
+  more: boolean;
   error: unknown;
 }
 
 /**
  * Repeats one Empty Trash call while the server says `hasMore`, passing its `nextCursor` so the
- * next call starts after the rows already examined. A call that purges nothing with no cursor
- * stops the drain: it would start again from the top, where the server lists the same failed
- * rows first, so `hasMore` could answer true forever. A throwing call stops it too, with the
- * totals already gathered kept beside the error. Refused rows count as missed.
+ * next call starts after the rows already examined. A call that purges nothing with no cursor, or
+ * with the cursor it was sent, stops the drain: the next call would examine the same rows again,
+ * so `hasMore` could answer true forever. A throwing call stops it too, with the totals already
+ * gathered kept beside the error. Refused rows count as missed.
  */
 export async function drainEmptyTrash(
   emptyOnce: (cursor: string | null) => Promise<EmptyTrashResponse>
 ): Promise<EmptyTrashTotals> {
-  const totals: EmptyTrashTotals = { purged: 0, skippedHeld: 0, failed: 0, error: null };
+  const totals: EmptyTrashTotals = { purged: 0, skippedHeld: 0, failed: 0, more: false, error: null };
   try {
     let calls = 0;
+    let sentCursor: string | null = null;
     let outcome = await emptyOnce(null);
     calls += 1;
     for (;;) {
@@ -56,7 +60,12 @@ export async function drainEmptyTrash(
       totals.skippedHeld += outcome.skippedHeldCount;
       totals.failed += outcome.failedCount + outcome.skippedRefusedCount;
       const cursor = outcome.nextCursor ?? null;
-      if (!outcome.hasMore || (outcome.purgedCount === 0 && cursor === null) || calls >= MAX_EMPTY_TRASH_CALLS) break;
+      const stuck = outcome.purgedCount === 0 && (cursor === null || cursor === sentCursor);
+      if (!outcome.hasMore || stuck || calls >= MAX_EMPTY_TRASH_CALLS) {
+        totals.more = outcome.hasMore && (stuck || calls >= MAX_EMPTY_TRASH_CALLS);
+        break;
+      }
+      sentCursor = cursor;
       outcome = await emptyOnce(cursor);
       calls += 1;
     }
@@ -79,21 +88,21 @@ export const EmptyTrashDialog: React.FC<EmptyTrashDialogProps> = ({ open, onClos
   const handleConfirm = async () => {
     if (pending) return;
     setError(null);
-    const { purged, skippedHeld, failed, error: drainError } = await drainEmptyTrash((cursor) =>
+    const { purged, skippedHeld, failed, more, error: drainError } = await drainEmptyTrash((cursor) =>
       emptyTrash.mutateAsync(cursor)
     );
     if (drainError) {
       const message = formatMutationError(drainError);
       if (purged + skippedHeld + failed > 0) {
         onClose();
-        toast.error(`${emptyTrashToast(purged, skippedHeld, failed)} ${message}`);
+        toast.error(`${emptyTrashToast(purged, skippedHeld, failed, more)} ${message}`);
       } else {
         setError(message);
       }
       return;
     }
     onClose();
-    toast.success(emptyTrashToast(purged, skippedHeld, failed));
+    toast.success(emptyTrashToast(purged, skippedHeld, failed, more));
   };
 
   return (

@@ -553,6 +553,7 @@ describe('the Trash view', () => {
 
     expect(await screen.findByText(/5 could not be deleted\./)).toBeTruthy();
     expect(screen.getByText(/Deleted 0 files forever\./)).toBeTruthy();
+    expect(screen.getByText(/Some files are still in Trash\./)).toBeTruthy();
     expect(calls).toBe(1);
   });
 
@@ -595,7 +596,7 @@ describe('the Trash view', () => {
         : { purgedCount: 3, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: false, nextCursor: null };
     });
     expect(cursors).toEqual([null, 'after-5']);
-    expect(totals).toEqual({ purged: 3, skippedHeld: 0, failed: 5, error: null });
+    expect(totals).toEqual({ purged: 3, skippedHeld: 0, failed: 5, more: false, error: null });
   });
 
   it('draining stops at the call cap however long hasMore stays true', async () => {
@@ -605,7 +606,19 @@ describe('the Trash view', () => {
       return { purgedCount: 1, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: true, nextCursor: null };
     });
     expect(calls).toBe(MAX_EMPTY_TRASH_CALLS);
-    expect(totals).toEqual({ purged: MAX_EMPTY_TRASH_CALLS, skippedHeld: 0, failed: 0, error: null });
+    expect(totals).toEqual({ purged: MAX_EMPTY_TRASH_CALLS, skippedHeld: 0, failed: 0, more: true, error: null });
+  });
+
+  it('draining stops when a call purges nothing and returns the cursor it was sent', async () => {
+    const cursors: (string | null)[] = [];
+    const totals = await drainEmptyTrash(async (cursor) => {
+      cursors.push(cursor);
+      return cursor === null
+        ? { purgedCount: 2, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore: true, nextCursor: 'after-2' }
+        : { purgedCount: 0, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 3, hasMore: true, nextCursor: 'after-2' };
+    });
+    expect(cursors).toEqual([null, 'after-2']);
+    expect(totals).toEqual({ purged: 2, skippedHeld: 0, failed: 3, more: true, error: null });
   });
 });
 
