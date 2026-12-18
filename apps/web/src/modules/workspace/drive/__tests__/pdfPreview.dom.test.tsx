@@ -530,6 +530,14 @@ describe('PdfPreview failures', () => {
     expect(dispositions).toEqual(['attachment']);
   });
 
+  it('actual bytes over 25 MiB are download-only even when the declared size is null', async () => {
+    const bigFetch: FetchLike = () =>
+      Promise.resolve(new Response(new Uint8Array(25 * 1024 * 1024 + 1), { status: 200 }));
+    mountPdf(recordingMint([]), bigFetch, null, null);
+    expect(await screen.findByText('This PDF is too large to preview here. Download it to read it.')).toBeTruthy();
+    expect(state.getDocumentCalls).toHaveLength(0);
+  });
+
   it('over 25 MiB is download-only saying why, with no mint and no load', async () => {
     const dispositions: string[] = [];
     mountPdf(recordingMint(dispositions), pdfFetch, null, 26 * 1024 * 1024);
