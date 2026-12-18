@@ -813,8 +813,8 @@ fn fifty_thousand_clients_look_up_without_scanning() {
     // One item per client, 50,000 clients, and every client deleted at clock 0. The loop
     // looks up every client through all four index-backed lookups, so replacing either
     // hash index with a scan of every client entry makes the loop quadratic (about
-    // n^2 / 2 entry comparisons per lookup kind) and the test does not finish, while
-    // the indexed version finishes in well under a second.
+    // n^2 / 2 entry comparisons per lookup kind); the test fails when the lookups
+    // exceed 3 s, while the indexed version finishes in well under a second.
     let clients: Vec<ClientSpec> = (1..=50_000_u64)
         .map(|client| ClientSpec {
             client,
@@ -834,11 +834,11 @@ fn fifty_thousand_clients_look_up_without_scanning() {
     assert_eq!(decoded.clients.len(), 50_000);
     assert_eq!(decoded.delete_set.len(), 50_000);
     for client in 1..=50_000_u64 {
-        // Deadline checked inside the loop, so a scan regression fails here in about
-        // 10 s instead of running the quadratic loop to completion first.
+        // Deadline checked inside the loop, so a scan regression fails here past
+        // 3 s instead of running the quadratic loop to completion first.
         if client % 1024 == 0 {
             assert!(
-                started.elapsed() <= std::time::Duration::from_secs(10),
+                started.elapsed() <= std::time::Duration::from_secs(3),
                 "lookups took {:?} by client {client}: a scan replaced an index",
                 started.elapsed()
             );
@@ -868,7 +868,7 @@ fn fifty_thousand_clients_look_up_without_scanning() {
         );
     }
     assert!(
-        started.elapsed() <= std::time::Duration::from_secs(10),
+        started.elapsed() <= std::time::Duration::from_secs(3),
         "lookups took {:?}",
         started.elapsed()
     );
