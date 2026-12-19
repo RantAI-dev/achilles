@@ -368,3 +368,363 @@ async fn empty_trash_merges_owned_and_managed_space_rows_across_pages() {
     pool.close().await;
     db.finish().await;
 }
+
+/// EXPLAIN ANALYZE of the prepared merged-page probe on `conn`.
+async fn explain_space_probe(
+    conn: &mut sqlx::PgConnection,
+    org_id: Uuid,
+    owner: Uuid,
+    space_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<sqlx::Postgres, String>(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (ANALYZE, BUFFERS) EXECUTE trash_space_probe('{org_id}', '{owner}', \
+         ARRAY['{space_id}']::uuid[], '+infinity', \
+         '00000000-0000-0000-0000-000000000000', 100)"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// Every `Rows Removed by Filter: N` count in an EXPLAIN text.
+fn rows_removed(plan: &str) -> Vec<i64> {
+    let mut found = Vec::new();
+    for line in plan.lines() {
+        if let Some(pos) = line.find("Rows Removed by Filter:") {
+            let rest = &line[pos + "Rows Removed by Filter:".len()..];
+            let number: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|ch| ch.is_ascii_digit())
+                .collect();
+            if let Ok(value) = number.parse::<i64>() {
+                found.push(value);
+            }
+        }
+    }
+    found
+}
+
+/// The managed-Space branch under a generic plan reads per-Space through the
+/// partial Space index: with the managed Space empty of others' rows, and with
+/// its rows older than 200,000 newer trashed rows of others, no branch filters
+/// out more than the caller's own rows in that Space.
+#[tokio::test]
+async fn empty_trash_space_branch_reads_per_space_under_a_generic_plan() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+
+    let mut others = Vec::new();
+    for _ in 0..100 {
+        others.push(member(&pool, org_id, "member", OrgRole::Member).await);
+    }
+    // 200,000 newer trashed rows of 100 other people, in no managed Space.
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         SELECT gen_random_uuid(), $1, 'doc', 'OtherTrash', $2[(g % 100) + 1], \
+                now() - ((g / 10) || ' minutes')::interval, \
+                now() - ((g / 10) || ' minutes')::interval + interval '30 days' \
+         FROM generate_series(1, 200000) AS g",
+    )
+    .bind(org_id)
+    .bind(&others)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let space_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_spaces (id, org_id, name, visibility, default_access, icon, created_by) \
+         VALUES ($1, $2, 'Managed', 'company', 'view', 'book', $3)",
+    )
+    .bind(space_id)
+    .bind(org_id)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The caller's own three trashed rows sit in the managed Space, older than
+    // all 200,000 others; the Space holds no row of anyone else yet.
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, trashed_at, purge_at) \
+         SELECT gen_random_uuid(), $1, 'doc', 'MineInSpace', $2, $3, \
+                now() - interval '40000 minutes' - (g || ' minutes')::interval, \
+                now() - interval '40000 minutes' - (g || ' minutes')::interval + interval '30 days' \
+         FROM generate_series(1, 3) AS g",
+    )
+    .bind(org_id)
+    .bind(owner)
+    .bind(space_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // The managed Space also holds 50,000 live rows: a plan through the
+    // (org_id, space_id) index would visit every one and filter them out,
+    // while the partial trashed index reads none of them.
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id) \
+         SELECT gen_random_uuid(), $1, 'doc', 'LiveInSpace', $2[(g % 100) + 1], $3 \
+         FROM generate_series(1, 50000) AS g",
+    )
+    .bind(org_id)
+    .bind(&others)
+    .bind(space_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE workspace_assets")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PREPARE trash_space_probe(uuid, uuid, uuid[], text, uuid, bigint) \
+         AS {EMPTY_TRASH_PAGE_SPACES_SQL}"
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    sqlx::query("SET plan_cache_mode = force_generic_plan")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let plan = explain_space_probe(&mut conn, org_id, owner, space_id)
+        .await
+        .unwrap()
+        .join("\n");
+    assert!(
+        plan.contains("idx_workspace_assets_org_space_trashed_at"),
+        "the generic plan does not read the Space branch per-Space through the Space index:\n{plan}"
+    );
+    let removed = rows_removed(&plan);
+    assert!(
+        removed.iter().all(|value| *value <= 3),
+        "the generic plan filters out more than the caller's own three Space rows: {removed:?}\n{plan}"
+    );
+
+    // Now the managed Space holds five rows of another person, all older than
+    // the 200,000: still no branch filters out anyone else's rows.
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, trashed_at, purge_at) \
+         SELECT gen_random_uuid(), $1, 'doc', 'OldSpaceTrash', $2, $3, \
+                now() - interval '50000 minutes' - (g || ' minutes')::interval, \
+                now() - interval '50000 minutes' - (g || ' minutes')::interval + interval '30 days' \
+         FROM generate_series(1, 5) AS g",
+    )
+    .bind(org_id)
+    .bind(others[0])
+    .bind(space_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("ANALYZE workspace_assets")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let plan = explain_space_probe(&mut conn, org_id, owner, space_id)
+        .await
+        .unwrap()
+        .join("\n");
+    assert!(
+        plan.contains("idx_workspace_assets_org_space_trashed_at"),
+        "the generic plan does not read the Space branch per-Space through the Space index:\n{plan}"
+    );
+    let removed = rows_removed(&plan);
+    assert!(
+        removed.iter().all(|value| *value <= 3),
+        "the old-rows generic plan filters out more than the caller's own three Space rows: {removed:?}\n{plan}"
+    );
+    drop(conn);
+
+    let (space_index_bytes, owner_index_bytes): (i64, i64) = sqlx::query_as(
+        "SELECT pg_relation_size('idx_workspace_assets_org_space_trashed_at'), \
+                pg_relation_size('idx_workspace_assets_org_owner_trashed_at')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    eprintln!(
+        "index sizes on the 200,008-row seed: space={space_index_bytes} owner={owner_index_bytes}"
+    );
+    let started = std::time::Instant::now();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, trashed_at, purge_at) \
+         SELECT gen_random_uuid(), $1, 'doc', 'WriteCost', $2, $3, now(), now() + interval '30 days' \
+         FROM generate_series(1, 10000) AS g",
+    )
+    .bind(org_id)
+    .bind(others[0])
+    .bind(space_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    eprintln!(
+        "10,000-row trashed insert into the managed Space with both indexes: {:?}",
+        started.elapsed()
+    );
+    sqlx::query("DROP INDEX idx_workspace_assets_org_space_trashed_at")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let started = std::time::Instant::now();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, trashed_at, purge_at) \
+         SELECT gen_random_uuid(), $1, 'doc', 'WriteCostNoSpaceIndex', $2, $3, now(), now() + interval '30 days' \
+         FROM generate_series(1, 10000) AS g",
+    )
+    .bind(org_id)
+    .bind(others[0])
+    .bind(space_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    eprintln!(
+        "10,000-row trashed insert into the managed Space without the space index: {:?}",
+        started.elapsed()
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Keyset paging of the merged owner/Space query returns every candidate
+/// exactly once, in order, at page sizes 1, 7 and 100 — with many rows sharing
+/// one `trashed_at`, so the id tiebreak carries the walk.
+#[tokio::test]
+async fn empty_trash_merged_pages_return_each_row_once_at_sizes_1_7_100() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let other = member(&pool, org_id, "member", OrgRole::Member).await;
+
+    let space_a = Uuid::now_v7();
+    let space_b = Uuid::now_v7();
+    for space_id in [space_a, space_b] {
+        sqlx::query(
+            "INSERT INTO workspace_spaces (id, org_id, name, visibility, default_access, icon, created_by) \
+             VALUES ($1, $2, 'Managed', 'company', 'view', 'book', $3)",
+        )
+        .bind(space_id)
+        .bind(org_id)
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    // (owner, space, trashed_at): both branches, two managed Spaces, heavy ties.
+    let tied = "2026-01-01T00:00:00Z";
+    let newer = "2026-01-02T00:00:00Z";
+    let older = "2025-12-31T00:00:00Z";
+    let mut seed: Vec<(Uuid, Option<Uuid>, &str)> = Vec::new();
+    for _ in 0..8 {
+        seed.push((owner, None, tied));
+    }
+    for _ in 0..7 {
+        seed.push((other, Some(space_a), tied));
+    }
+    for _ in 0..6 {
+        seed.push((owner, Some(space_a), tied));
+    }
+    for _ in 0..5 {
+        seed.push((other, Some(space_b), tied));
+    }
+    for _ in 0..3 {
+        seed.push((other, Some(space_b), newer));
+    }
+    for _ in 0..3 {
+        seed.push((owner, None, older));
+    }
+    let ids: Vec<Uuid> = seed.iter().map(|_| Uuid::now_v7()).collect();
+    let owners: Vec<Uuid> = seed.iter().map(|row| row.0).collect();
+    let spaces: Vec<Option<Uuid>> = seed.iter().map(|row| row.1).collect();
+    let stamps: Vec<&str> = seed.iter().map(|row| row.2).collect();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, trashed_at, purge_at) \
+         SELECT u.id, $1, 'doc', 'Paged', u.owner, u.space, \
+                u.stamp::timestamptz, u.stamp::timestamptz + interval '30 days' \
+         FROM unnest($2::uuid[], $3::uuid[], $4::uuid[], $5::text[]) \
+              AS u(id, owner, space, stamp)",
+    )
+    .bind(org_id)
+    .bind(&ids)
+    .bind(&owners)
+    .bind(&spaces)
+    .bind(&stamps)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Another person's own Trash and another Space's rows are never candidates.
+    let outsider = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, trashed_at, purge_at) \
+         VALUES ($1, $2, 'doc', 'Outsider', $3, '2026-01-03T00:00:00Z', \
+                 '2026-01-03T00:00:00Z'::timestamptz + interval '30 days')",
+    )
+    .bind(outsider)
+    .bind(org_id)
+    .bind(other)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Expected order: trashed_at DESC, id DESC.
+    let mut expected: Vec<(Uuid, String)> = seed
+        .iter()
+        .zip(&ids)
+        .map(|(row, id)| (*id, row.2.to_owned()))
+        .collect();
+    expected.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+
+    let manageable = vec![space_a, space_b];
+    for page_size in [1_i64, 7, 100] {
+        let mut seen: Vec<(Uuid, String)> = Vec::new();
+        let mut cursor: Option<(String, Uuid)> = None;
+        loop {
+            let (after_at, after_id) = match &cursor {
+                Some((at, id)) => (at.clone(), *id),
+                None => ("+infinity".to_owned(), Uuid::nil()),
+            };
+            let rows: Vec<(Uuid, String)> = sqlx::query_as(EMPTY_TRASH_PAGE_SPACES_SQL)
+                .bind(org_id)
+                .bind(owner)
+                .bind(&manageable)
+                .bind(after_at)
+                .bind(after_id)
+                .bind(page_size)
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+            if rows.is_empty() {
+                break;
+            }
+            seen.extend(rows.iter().cloned());
+            let last = rows.last().unwrap();
+            cursor = Some((last.1.clone(), last.0));
+            assert!(
+                seen.len() <= expected.len(),
+                "page size {page_size} overruns"
+            );
+        }
+        assert_eq!(
+            seen.len(),
+            expected.len(),
+            "page size {page_size} returns every candidate"
+        );
+        assert_eq!(
+            seen.iter().map(|row| row.0).collect::<Vec<_>>(),
+            expected.iter().map(|row| row.0).collect::<Vec<_>>(),
+            "page size {page_size} returns each row once, in keyset order"
+        );
+    }
+    assert_eq!(
+        asset_rows(&pool, org_id, outsider).await,
+        1,
+        "another person's own Trash is not a candidate"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}

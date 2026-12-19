@@ -20,8 +20,7 @@ use crate::WorkspaceService;
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::trash::asset_blob_refs;
 use crate::assets::trash_summary::{
-    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_JOB_DELAY_MS, epoch_ms_now,
-    record_trash_summary_if_absent,
+    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_JOB_DELAY_MS, database_now_ms, record_walk_summary,
 };
 use crate::assets::view::AccessContext;
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
@@ -92,19 +91,30 @@ const EMPTY_TRASH_PAGE: usize = 100;
 const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 
 /// The total time one Empty Trash call may spend before its deadline, managed-Space read,
-/// walk and `hasMore` probe included, checked between units of work: at the deadline the
-/// walk and the probe stop with a partial outcome, and no purge retry starts.
+/// walk and `hasMore` probe included, checked between units of work (after the page read
+/// and after the holds read included): at the deadline the walk and the probe stop with a
+/// partial outcome, and no purge retry starts.
 ///
 /// No response-time limit is set in front of the server (Caddy's `response_header_timeout`
 /// is unset there, the server sets no request timeout, and the web client sets no abort
 /// timeout); the smallest explicit duration on the `/v1` proxy path in deploy/ is
 /// `lb_try_duration 20s`, the upstream-selection wait. The budget stays below it with room
-/// for the units that run after the deadline: one purge attempt already in flight, whose
-/// lock waits end at the request transaction's 5 s `lock_timeout` (the storage purge hook
-/// runs statements on that same transaction, so its waits end there too), one probe page,
-/// and the audit transaction. Their statements are indexed single-row work, so the room is
-/// for the lock wait, not for a scan.
+/// for the units that run after the deadline. The worst sum past the deadline, each term
+/// derived from the code: one purge attempt already in flight — its walk-local
+/// `lock_timeout` caps each lock acquisition at 2 s, and one attempt acquires the
+/// organization row, the asset row, the purge-hook rows and the org-storage row (repeat
+/// acquisitions of rows the same transaction already holds do not wait), then one
+/// blob-ref row per distinct blob of the asset; one probe page (a page read and a holds
+/// read on request transactions, each wait capped at their 5 s `lock_timeout`); and the
+/// schedule and summary transactions (each wait capped at 5 s). Their statements are
+/// indexed single-row work, so the room is for the lock waits, not for a scan.
 const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(10);
+
+/// The per-acquisition lock-wait cap one walk attempt sets on its own transaction,
+/// replacing the request transaction's 5 s: a started attempt may wait on several
+/// locks in canonical order, and 5 s each would let one attempt overrun the budget
+/// by the sum of every wait.
+const EMPTY_TRASH_ATTEMPT_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '2s'";
 
 /// One page of the caller's own Empty Trash candidates in `(trashed_at, id)` keyset
 /// order, newest first, for a caller who manages no Space. The cursor bound is a plain
@@ -124,13 +134,18 @@ pub const EMPTY_TRASH_PAGE_SQL: &str = "SELECT a.id, \
      ORDER BY a.trashed_at DESC, a.id DESC LIMIT $5";
 
 /// One page of Empty Trash candidates for a caller who manages Spaces: the owner's own
-/// branch on the owner index, unioned with the managed-Space branch (`owner_id <> $2`
-/// keeps the branches disjoint, so no row is read twice), each branch keyset-bounded and
-/// limited to one page, merged newest first. The merge needs at most one page from each
-/// branch, because the merged page is one page; a merged short page therefore means both
-/// branches ran out. The Space branch reads through
-/// `idx_workspace_assets_org_id_space_id`: it visits the managed Spaces' rows, live and
-/// trashed, per page — bounded by those Spaces, not by the org's whole Trash.
+/// branch on the owner index, unioned with a per-Space lateral branch over the managed
+/// Spaces (`owner_id <> $2` keeps the branches disjoint, so no row is read twice), each
+/// branch keyset-bounded and limited to one page, merged newest first. The merge needs
+/// at most one page from each branch — and at most one page from any one Space, because
+/// the merged page is one page — so a merged short page means every branch ran out. The
+/// lateral reads each Space through the partial
+/// `idx_workspace_assets_org_space_trashed_at` index with its own keyset bound and
+/// limit: a managed Space with no trashed rows (or only old ones) costs one index
+/// descent, instead of the whole-org scan a single `space_id = ANY(...)` branch walks
+/// when the managed Spaces' rows sit behind the org's Trash in keyset order. The
+/// `owner_id <> $2` filter can only remove the caller's own rows in those Spaces,
+/// which the owner branch already returned.
 pub const EMPTY_TRASH_PAGE_SPACES_SQL: &str = "SELECT id, \
      to_char(trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      FROM ( \
@@ -139,11 +154,14 @@ pub const EMPTY_TRASH_PAGE_SPACES_SQL: &str = "SELECT id, \
           AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
         ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) \
        UNION ALL \
-       (SELECT a.id, a.trashed_at FROM workspace_assets a \
-        WHERE a.org_id = $1 AND a.space_id = ANY($3) AND a.owner_id <> $2 \
-          AND a.trashed_at IS NOT NULL \
-          AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
-        ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) \
+       (SELECT s.id AS id, s.trashed_at AS trashed_at \
+        FROM unnest($3::uuid[]) AS sp(space_id) \
+        CROSS JOIN LATERAL ( \
+          SELECT a.id, a.trashed_at FROM workspace_assets a \
+          WHERE a.org_id = $1 AND a.space_id = sp.space_id AND a.owner_id <> $2 \
+            AND a.trashed_at IS NOT NULL \
+            AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
+          ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) s) \
      ) merged ORDER BY trashed_at DESC, id DESC LIMIT $6";
 
 /// The audit actor a hook actor records as: the user or guest, or the system for a job.
@@ -365,7 +383,10 @@ struct TrashWalk<'a> {
     deadline: tokio::time::Instant,
     manageable: &'a [Uuid],
     call_id: Uuid,
-    started_at_ms: i64,
+    /// The database-clock start the summary windows read from, set by the
+    /// schedule transaction once it runs; `None` until then (and forever on a
+    /// call that never schedules, which purged nothing).
+    started_at_ms: Option<i64>,
 }
 
 impl WorkspaceService {
@@ -386,7 +407,7 @@ impl WorkspaceService {
             return Err(WorkspaceError::NotFound);
         }
         let outcome = retry_retryable(|| async move {
-            self.purge_once_for(caller, asset_id, PurgeReason::Manual, None)
+            self.purge_once_for(caller, asset_id, PurgeReason::Manual, None, false)
                 .await
         })
         .await?;
@@ -411,8 +432,18 @@ impl WorkspaceService {
         asset_id: Uuid,
         reason: PurgeReason,
         empty_trash_call_id: Option<Uuid>,
+        walk_attempt: bool,
     ) -> Result<PurgeOutcome, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        if walk_attempt {
+            // One started walk attempt may wait on several locks in canonical
+            // order; cap each acquisition at 2 s instead of the request
+            // transaction's 5 s, so the attempt's overrun past the call
+            // deadline is the number of its waits times 2 s, not times 5 s.
+            sqlx::query(EMPTY_TRASH_ATTEMPT_LOCK_TIMEOUT)
+                .execute(&mut *tx)
+                .await?;
+        }
         lock_organization_shared(&mut tx, caller.org_id).await?;
         // A row gone since the listing is Gone, not an error: Empty Trash counts it
         // nowhere, and the single purge still maps Gone to 404 not_found.
@@ -435,7 +466,10 @@ impl WorkspaceService {
             empty_trash_call_id,
         )
         .await?;
-        tx.commit().await?;
+        match &self.purge_commit_seam {
+            Some(seam) => seam(tx).await?,
+            None => tx.commit().await?,
+        }
         Ok(outcome)
     }
 
@@ -460,7 +494,8 @@ impl WorkspaceService {
     /// more held rows than one call may scan is reached by the next call, never rescanned
     /// from the top forever. The whole call is bounded by `EMPTY_TRASH_TIME_BUDGET`,
     /// measured from before the managed-Space read and checked between page reads,
-    /// between assets, before each purge retry and between probe pages; at the deadline
+    /// again after each page read and holds read, between assets, before each purge
+    /// retry and between probe pages; at the deadline
     /// it stops the same way, with the partial outcome audited and `next_cursor` set to
     /// resume from — except a budget spent before the first row with no incoming cursor,
     /// which leaves `next_cursor` `None` beside `has_more` true: then `None` means start
@@ -471,7 +506,10 @@ impl WorkspaceService {
     /// connection drops after purges committed but before the summary lands (or
     /// during its COMMIT, reply lost), that job records the count from the
     /// per-asset audit rows under this call's id, exactly once — see
-    /// `TrashSummaryJob`.
+    /// `TrashSummaryJob`. The walk's own summary recounts those rows in its
+    /// transaction and records the higher of the recount and its counter, so a
+    /// purge whose COMMIT landed but whose reply was lost (retried as `Gone`)
+    /// is counted in the summary and in this response alike.
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
@@ -499,7 +537,6 @@ impl WorkspaceService {
         let cursor = trash_cursor(cursor)?;
         let started = tokio::time::Instant::now();
         let deadline = started + budget;
-        let started_at_ms = epoch_ms_now();
         let manageable = self.manageable_space_ids(caller).await?;
         let call_id = Uuid::now_v7();
         self.empty_trash_walk(TrashWalk {
@@ -511,7 +548,7 @@ impl WorkspaceService {
             deadline,
             manageable: &manageable,
             call_id,
-            started_at_ms,
+            started_at_ms: None,
         })
         .await
     }
@@ -534,7 +571,7 @@ impl WorkspaceService {
             deadline,
             manageable,
             call_id,
-            started_at_ms,
+            mut started_at_ms,
         } = walk;
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
@@ -560,9 +597,15 @@ impl WorkspaceService {
                 }
                 Err(err) => return Err(err),
             };
+            // Checked again after the page read, before scheduling and before
+            // the first purge of the page: a read that itself crossed the
+            // deadline (a lock wait on the assets table) starts neither.
+            if started.elapsed() >= budget {
+                timed_out = true;
+                break;
+            }
             if !page.is_empty() && !summary_job_scheduled {
-                self.schedule_trash_summary_job(caller, call_id, started_at_ms)
-                    .await?;
+                started_at_ms = Some(self.schedule_trash_summary_job(caller, call_id).await?);
                 summary_job_scheduled = true;
             }
             let take = page.len().min(EMPTY_TRASH_MAX_SCANNED - scanned);
@@ -576,6 +619,12 @@ impl WorkspaceService {
                 }
                 Err(err) => return Err(err),
             };
+            // And again after the holds read, before the first purge of the
+            // page: the per-asset check below then only guards later rows.
+            if started.elapsed() >= budget {
+                timed_out = true;
+                break;
+            }
             for (asset_id, trashed_at) in rows {
                 if attempted >= limit {
                     break 'walk;
@@ -601,6 +650,7 @@ impl WorkspaceService {
                             asset_id,
                             PurgeReason::EmptyTrash,
                             Some(call_id),
+                            true,
                         )
                         .await
                     },
@@ -674,7 +724,14 @@ impl WorkspaceService {
             };
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let event = AuditEvent {
+        // A call that never scheduled purged nothing, so its window start is
+        // only the summary transaction's own database time; a scheduled call
+        // reads its purges from the schedule transaction's start.
+        let started_at_ms = match started_at_ms {
+            Some(started_at_ms) => started_at_ms,
+            None => database_now_ms(&mut tx).await?,
+        };
+        let mut event = AuditEvent {
             org_id: Some(caller.org_id),
             actor: caller.actor()?,
             request_id: caller.request_id.clone(),
@@ -691,9 +748,20 @@ impl WorkspaceService {
                 "emptyTrashCallId": call_id,
             }),
         };
-        record_trash_summary_if_absent(&mut tx, caller.org_id, call_id, started_at_ms, &event)
-            .await?;
+        // The recount inside corrects the counter for a purge whose COMMIT
+        // landed but whose reply was lost (retried here as `Gone`); the
+        // response reports the same corrected number.
+        let effective = record_walk_summary(
+            &mut tx,
+            caller.org_id,
+            call_id,
+            started_at_ms,
+            i64::try_from(outcome.purged_count).unwrap_or(i64::MAX),
+            &mut event,
+        )
+        .await?;
         tx.commit().await?;
+        outcome.purged_count = usize::try_from(effective).unwrap_or(usize::MAX);
         Ok(outcome)
     }
 
@@ -703,20 +771,25 @@ impl WorkspaceService {
     /// by the job however the walk ends (future dropped, connection cut, COMMIT
     /// reply lost). No dedupe key: each call schedules exactly one row, and a
     /// duplicate schedule would still be harmless because the writers recheck.
+    /// Both the payload's `startedAtMs` and the job's `run_at` come from the
+    /// database clock read in this transaction, because the job compares them
+    /// with database timestamps; the returned start is the walk's summary
+    /// window. Reads above this transaction (the page, the managed Spaces)
+    /// precede it, as the job's window opens here, before the first purge.
     async fn schedule_trash_summary_job(
         &self,
         caller: &WorkspaceCaller,
         call_id: Uuid,
-        started_at_ms: i64,
-    ) -> Result<(), WorkspaceError> {
+    ) -> Result<i64, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let started_at_ms = database_now_ms(&mut tx).await?;
         schedule_job(
             &mut tx,
             &NewScheduledJob {
                 id: Uuid::now_v7(),
                 org_id: caller.org_id,
                 kind: EMPTY_TRASH_SUMMARY_JOB_KIND.to_owned(),
-                run_at_ms: epoch_ms_now().saturating_add(TRASH_SUMMARY_JOB_DELAY_MS),
+                run_at_ms: started_at_ms.saturating_add(TRASH_SUMMARY_JOB_DELAY_MS),
                 payload: json!({
                     "callId": call_id,
                     "actorType": if caller.is_guest() { "guest" } else { "user" },
@@ -729,7 +802,7 @@ impl WorkspaceService {
         )
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(started_at_ms)
     }
 
     /// The Spaces the caller manages, read in its own committed transaction, so
