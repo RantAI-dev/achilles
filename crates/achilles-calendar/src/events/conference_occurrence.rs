@@ -29,7 +29,7 @@ use super::recurrence::{
     parse_row_instance_key, parse_row_rule, series_start_from_row,
     shift_existing_values_to_occurrence,
 };
-use super::retry::{commit_failed, with_tx_retry};
+use super::retry::{commit_failed, is_retryable_tx_error, with_tx_retry};
 use super::rrule::Occurrence;
 use super::series_meetings::{MeetingSync, compare, read_family, sync_meeting_after_commit};
 use super::service::EventService;
@@ -162,7 +162,12 @@ impl EventService {
         master_id: Uuid,
         instance_start: Option<&str>,
     ) -> Result<CalendarEvent, CalendarError> {
-        with_tx_retry(|| self.add_occurrence_once(caller, master_id, instance_start)).await
+        // The occurrence row id is chosen once per request, outside every retry: the
+        // provisioner deduplicates its meeting (and cleanup job) by this id, so a
+        // rerun after a failed store reuses the one meeting instead of making another.
+        let occurrence_id = Uuid::now_v7();
+        with_tx_retry(|| self.add_occurrence_once(caller, master_id, instance_start, occurrence_id))
+            .await
     }
 }
 
@@ -642,6 +647,7 @@ impl EventService {
         caller: &Caller,
         master_id: Uuid,
         instance_start: Option<&str>,
+        occurrence_id: Uuid,
     ) -> Result<CalendarEvent, CalendarError> {
         // The loop repeats when the locked re-read learned what the first read could not
         // see: the master lost its Achilles link, so the next pass provisions instead, or
@@ -652,7 +658,10 @@ impl EventService {
                 Phase0::Adopt(ev) => return Ok(ev),
                 Phase0::Work(read) => read,
             };
-            let chosen_id = read.exception.as_ref().map_or_else(Uuid::now_v7, |e| e.id);
+            // A stored exception keeps its row id (a racing edit may have stored it
+            // under another id than this request chose); a new row uses the id chosen
+            // once per request, in every retry pass.
+            let chosen_id = read.exception.as_ref().map_or(occurrence_id, |e| e.id);
 
             if read.master_has_achilles {
                 match self
@@ -756,20 +765,27 @@ impl EventService {
                     continue;
                 }
                 Err(err) => {
-                    self.settle_provisioned_meeting(
-                        caller.org_id,
-                        master_id,
-                        chosen_id,
-                        link.meeting_id,
-                    )
-                    .await;
-                    return Err(match err {
+                    let cal: CalendarError = match err {
                         StoreError::Cal(cal) => cal,
                         StoreError::Restart | StoreError::GuardFailed => {
                             ContactsError::Conflict("Event conference was modified concurrently.")
                                 .into()
                         }
-                    });
+                    };
+                    // A retryable store failure reruns this whole operation: leave
+                    // the provisioned meeting for the rerun to reuse (same chosen
+                    // id, deduplicated by the provisioner). Settling it here would
+                    // end it as not-stored and the rerun would provision a second.
+                    if !is_retryable_tx_error(&cal) {
+                        self.settle_provisioned_meeting(
+                            caller.org_id,
+                            master_id,
+                            chosen_id,
+                            link.meeting_id,
+                        )
+                        .await;
+                    }
+                    return Err(cal);
                 }
             }
         }
