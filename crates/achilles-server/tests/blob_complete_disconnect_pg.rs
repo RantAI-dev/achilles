@@ -29,9 +29,11 @@ use achilles_server::{
     AppState, AuthState, OrgState, PendingTasks, ProbeError, ReadinessProbe, build_app_with_org,
 };
 use achilles_workspace::storage::PgBlobQuotaGuard;
+use axum::Router;
 use axum::body::Body;
 use axum::http::Request;
 use bytes::Bytes;
+use http_body_util::BodyExt;
 use sha2_011::{Digest, Sha256};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -99,6 +101,8 @@ struct PausingStore {
     inner: Arc<S3ObjectStore>,
     entered: Arc<AtomicUsize>,
     release: Arc<tokio::sync::watch::Sender<bool>>,
+    // Kept alive so `release_all` lands even after this store outlives its constructor.
+    _release_open: tokio::sync::watch::Receiver<bool>,
 }
 
 impl PausingStore {
@@ -219,11 +223,12 @@ async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(pool.clone()));
     let inner = Arc::new(S3ObjectStore::new(&config).unwrap());
-    let (release_tx, _release_rx) = tokio::sync::watch::channel(false);
+    let (release_tx, release_rx) = tokio::sync::watch::channel(false);
     let store = Arc::new(PausingStore {
         inner: inner.clone(),
         entered: Arc::new(AtomicUsize::new(0)),
         release: Arc::new(release_tx),
+        _release_open: release_rx,
     });
     let quota_guard = Arc::new(PgBlobQuotaGuard::new(
         1_000_000_000,
@@ -411,7 +416,7 @@ async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn shutdown_waits_for_a_running_completion() {
+async fn shutdown_waits_for_each_count() {
     let Some(config) = real_s3_config() else {
         return;
     };
@@ -422,11 +427,12 @@ async fn shutdown_waits_for_a_running_completion() {
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(pool.clone()));
     let inner = Arc::new(S3ObjectStore::new(&config).unwrap());
-    let (release_tx, _release_rx) = tokio::sync::watch::channel(false);
+    let (release_tx, release_rx) = tokio::sync::watch::channel(false);
     let store = Arc::new(PausingStore {
         inner: inner.clone(),
         entered: Arc::new(AtomicUsize::new(0)),
         release: Arc::new(release_tx),
+        _release_open: release_rx,
     });
     let quota_guard = Arc::new(PgBlobQuotaGuard::new(
         1_000_000_000,
@@ -485,10 +491,12 @@ async fn shutdown_waits_for_a_running_completion() {
         true,
         Duration::from_secs(3600),
     );
-    // The count boot passes to both states and waits on itself at shutdown.
-    let pending_tasks = PendingTasks::default();
-    let org_state =
-        OrgState::new(auth, pool.clone(), perm).with_pending_tasks(pending_tasks.clone());
+    // The counts boot passes to both states and waits on itself at shutdown.
+    let complete_tasks = PendingTasks::with_limit(256);
+    let thumbnail_tasks = PendingTasks::default();
+    let org_state = OrgState::new(auth, pool.clone(), perm)
+        .with_thumbnail_tasks(thumbnail_tasks.clone())
+        .with_complete_tasks(complete_tasks.clone());
     let app = build_app_with_org(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
         org_state,
@@ -514,15 +522,34 @@ async fn shutdown_waits_for_a_running_completion() {
     request_handle.abort();
     let _ = request_handle.await;
 
-    // Shutdown must not finish while the detached completion is still running.
+    // Shutdown must not finish while either count still has work running.
+    let thumbnail_holder = thumbnail_tasks.start().unwrap();
     let waiting = {
-        let pending_tasks = pending_tasks.clone();
-        tokio::spawn(async move { pending_tasks.wait().await })
+        let complete_tasks = complete_tasks.clone();
+        tokio::spawn(async move { complete_tasks.wait().await })
+    };
+    let thumbnail_waiting = {
+        let thumbnail_tasks = thumbnail_tasks.clone();
+        tokio::spawn(async move { thumbnail_tasks.wait().await })
     };
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(
         !waiting.is_finished(),
         "shutdown finished under a running completion"
+    );
+    assert!(
+        !thumbnail_waiting.is_finished(),
+        "shutdown finished under a thumbnail"
+    );
+
+    drop(thumbnail_holder);
+    tokio::time::timeout(Duration::from_secs(5), thumbnail_waiting)
+        .await
+        .expect("the thumbnail wait ends with its holder")
+        .unwrap();
+    assert!(
+        !waiting.is_finished(),
+        "the completion wait must outlive the thumbnail wait"
     );
 
     store.release_all();
@@ -541,4 +568,210 @@ async fn shutdown_waits_for_a_running_completion() {
     assert_eq!(status, "ready");
 
     db.finish().await;
+}
+
+/// Router, database and storage for the limit tests, with both detached-task counts
+/// wired exactly as boot wires them.
+struct LimitFixture {
+    db: pg::TestDb,
+    pool: PgPool,
+    org_id: Uuid,
+    cookie: String,
+    caller: Caller,
+    blobs: Arc<BlobService>,
+    inner: Arc<S3ObjectStore>,
+    store: Arc<PausingStore>,
+    app: Router,
+}
+
+impl LimitFixture {
+    async fn new(thumbnail_tasks: PendingTasks, complete_tasks: PendingTasks) -> Option<Self> {
+        let config = real_s3_config()?;
+        let db = pg::TestDb::new().await;
+        let pool = db.pool.clone();
+        let (org_id, user_id, cookie) = owner_session(&pool).await;
+        let perm: Arc<dyn achilles_perm::PermissionService> =
+            Arc::new(PgPermissionService::new(pool.clone()));
+        let inner = Arc::new(S3ObjectStore::new(&config).unwrap());
+        let (release_tx, release_rx) = tokio::sync::watch::channel(false);
+        let store = Arc::new(PausingStore {
+            inner: inner.clone(),
+            entered: Arc::new(AtomicUsize::new(0)),
+            release: Arc::new(release_tx),
+            _release_open: release_rx,
+        });
+        let quota_guard = Arc::new(PgBlobQuotaGuard::new(
+            1_000_000_000,
+            achilles_server::storage_boot::quota_contributors(),
+        ));
+        let blobs = Arc::new(
+            BlobService::new(pool.clone(), perm.clone(), store.clone(), config)
+                .with_quota_guard(quota_guard),
+        );
+        let auth_svc = Arc::new(AuthService::new(
+            pool.clone(),
+            Arc::new(LogOnly),
+            AuthSettings {
+                web_origin: WEB_ORIGIN.to_owned(),
+                session_ttl: Duration::from_secs(3600),
+                session_idle_timeout: Duration::from_secs(1800),
+            },
+        ));
+        let auth = AuthState::new(
+            auth_svc,
+            WebConfig {
+                cors_allowed_origins: Vec::new(),
+                web_origin: WEB_ORIGIN.to_owned(),
+                trusted_proxies: Vec::new(),
+            },
+            true,
+            Duration::from_secs(3600),
+        );
+        let org_state = OrgState::new(auth, pool.clone(), perm)
+            .with_thumbnail_tasks(thumbnail_tasks)
+            .with_complete_tasks(complete_tasks);
+        let app = build_app_with_org(
+            AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
+            org_state,
+            Some(blobs.clone()),
+        );
+        Some(Self {
+            db,
+            pool,
+            org_id,
+            cookie,
+            caller: Caller {
+                org_id,
+                user_id,
+                is_guest: false,
+                request_id: None,
+            },
+            blobs,
+            inner,
+            store,
+            app,
+        })
+    }
+
+    async fn new_blob(&self, filename: &str, bytes: &[u8]) -> Uuid {
+        let created = self
+            .blobs
+            .create_with_quota(
+                &self.caller,
+                NewBlob {
+                    filename: filename.to_owned(),
+                    content_type: "text/plain".to_owned(),
+                    size_bytes: i64::try_from(bytes.len()).unwrap(),
+                    sha256: hex::encode(Sha256::digest(bytes)),
+                },
+            )
+            .await
+            .unwrap();
+        self.inner
+            .put_with_content_disposition(
+                &staging_key(self.org_id, created.blob.id),
+                Bytes::copy_from_slice(bytes),
+                "text/plain",
+                Some(&content_disposition(filename)),
+            )
+            .await
+            .unwrap();
+        created.blob.id
+    }
+
+    fn complete_request(&self, id: Uuid) -> Request<Body> {
+        Request::builder()
+            .method("POST")
+            .uri(format!("/v1/blobs/{id}/complete"))
+            .header("Origin", WEB_ORIGIN)
+            .header("Cookie", self.cookie.clone())
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    async fn blob_status(&self, id: Uuid) -> String {
+        sqlx::query_scalar("SELECT status FROM blobs WHERE id = $1 AND org_id = $2")
+            .bind(id)
+            .bind(self.org_id)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn complete_runs_while_the_thumbnail_limit_is_full() {
+    let thumbnail_tasks = PendingTasks::default();
+    let complete_tasks = PendingTasks::with_limit(256);
+    let Some(f) = LimitFixture::new(thumbnail_tasks.clone(), complete_tasks.clone()).await else {
+        return;
+    };
+    let _held_thumbnails: Vec<_> = (0..64).map(|_| thumbnail_tasks.start().unwrap()).collect();
+    assert!(
+        thumbnail_tasks.start().is_none(),
+        "the thumbnail limit is full"
+    );
+    drop(complete_tasks.start().unwrap());
+
+    let id = f.new_blob("isolated.txt", b"isolation payload").await;
+    let request_handle = {
+        let app = f.app.clone();
+        let request = f.complete_request(id);
+        tokio::spawn(async move { app.oneshot(request).await })
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while f.store.entered_count() < 1 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the completion never paused"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    request_handle.abort();
+    let _ = request_handle.await;
+    f.store.release_all();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while f.blob_status(id).await != "ready" {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "a complete under full thumbnails never landed"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    f.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn complete_past_its_limit_gets_503_and_a_later_complete_succeeds() {
+    let thumbnail_tasks = PendingTasks::default();
+    let complete_tasks = PendingTasks::with_limit(256);
+    let Some(f) = LimitFixture::new(thumbnail_tasks.clone(), complete_tasks.clone()).await else {
+        return;
+    };
+    let mut held_completions: Vec<_> = (0..256).map(|_| complete_tasks.start().unwrap()).collect();
+    assert!(
+        complete_tasks.start().is_none(),
+        "the completion limit is full"
+    );
+    drop(thumbnail_tasks.start().unwrap());
+
+    let id = f.new_blob("saturated.txt", b"saturation payload").await;
+    let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(response.headers().get("Retry-After").unwrap(), "5");
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "unavailable");
+    assert_eq!(f.blob_status(id).await, "pending");
+
+    held_completions.pop();
+    f.store.release_all();
+    let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    assert_eq!(f.blob_status(id).await, "ready");
+    f.db.finish().await;
 }
