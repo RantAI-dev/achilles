@@ -2191,8 +2191,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Changes a link's role or expiry. Lowering the role or moving the expiry earlier revokes the
-         *     link's open tabs.
+         * Changes a link's role or expiry. `expiresAt: null` takes the end date off; a field left out
+         *     keeps its value. Lowering the role or moving the expiry earlier revokes the link's open tabs.
          */
         patch: operations["update_share_link"];
         trace?: never;
@@ -3759,7 +3759,10 @@ export interface components {
             name?: string | null;
             notes?: string | null;
         };
-        /** @description Request body to change a link. A field left out keeps its value. */
+        /**
+         * @description Request body to change a link. A field left out keeps its value; an explicit `null`
+         *     `expiresAt` takes the end date off the link.
+         */
         PatchShareLinkRequest: {
             expiresAt?: string | null;
             role?: string | null;

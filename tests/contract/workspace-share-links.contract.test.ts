@@ -214,6 +214,61 @@ describeContract("workspace-share-links", (target) => {
     expect((await api(target(), "DELETE", linkPath, { cookie: org.owner.cookie })).status).toBe(204);
   });
 
+  test("Behaviour 35: PATCH expiresAt null takes the end date off; absent leaves it; an expired link comes back and a revoked one stays a conflict", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const doc = await createAsset(org.owner, "Q3 plan");
+    const expiring = await json<CreatedLink>(
+      await postLink(org.owner, doc.id, { role: "viewer", expiresAt: new Date(Date.now() + 30 * DAY_MS).toISOString() }),
+      201,
+    );
+    expect(expiring.expiresAt).not.toBeNull();
+    const path = linksPath(doc.id, `/${expiring.id}`);
+
+    // Absent leaves the date.
+    const roleOnly = await json<LinkRow>(await api(target(), "PATCH", path, { cookie: org.owner.cookie, body: { role: "commenter" } }), 200);
+    expect(roleOnly.expiresAt).toBe(expiring.expiresAt);
+
+    // Null takes it off.
+    const cleared = await json<LinkRow>(await api(target(), "PATCH", path, { cookie: org.owner.cookie, body: { expiresAt: null } }), 200);
+    expect(cleared.expiresAt).toBeNull();
+    expect(cleared.status).toBe("live");
+
+    // Expire it in the database, then take the date off: the same address opens again.
+    await setShareLinkExpiresAt(target(), expiring.id, -3600);
+    await expectErrorEnvelope(await openLink(expiring.token, org.member), "share_link_expired");
+    await api(target(), "PATCH", path, { cookie: org.owner.cookie, body: { expiresAt: null } });
+    const reopened = await json<OpenedLink>(await openLink(expiring.token, org.member), 200);
+    expect(reopened.link.id).toBe(expiring.id);
+    expect(reopened.link.expiresAt).toBeNull();
+
+    // A revoked link stays revoked.
+    expect((await api(target(), "DELETE", path, { cookie: org.owner.cookie })).status).toBe(204);
+    await expectErrorEnvelope(
+      await api(target(), "PATCH", path, { cookie: org.owner.cookie, body: { expiresAt: null } }),
+      "conflict",
+    );
+
+    // A guest takes no date off.
+    const live = await makeLink(org.owner, doc.id, "viewer");
+    await expectErrorEnvelope(
+      await api(target(), "PATCH", linksPath(doc.id, `/${live.id}`), { cookie: org.guest.cookie, body: { expiresAt: null } }),
+      "permission_denied",
+    );
+
+    // A trashed asset refuses the change.
+    const trashedDoc = await createAsset(org.owner, "Old plan");
+    const trashedLink = await json<CreatedLink>(
+      await postLink(org.owner, trashedDoc.id, { role: "viewer", expiresAt: new Date(Date.now() + 30 * DAY_MS).toISOString() }),
+      201,
+    );
+    await trashAsset(target(), trashedDoc.id);
+    await expectErrorEnvelope(
+      await api(target(), "PATCH", linksPath(trashedDoc.id, `/${trashedLink.id}`), { cookie: org.owner.cookie, body: { expiresAt: null } }),
+      "asset_trashed",
+    );
+  });
+
   test("Behaviour 18: open is 401 without a session, and with one answers the asset view and the link", async () => {
     const org = await orgWithRoles(target());
     const member = await person(target(), "member", org.orgId);

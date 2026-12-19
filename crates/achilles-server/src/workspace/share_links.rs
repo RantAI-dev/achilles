@@ -74,14 +74,16 @@ pub(crate) struct CreateShareLinkRequest {
     pub expires_at: Option<String>,
 }
 
-/// Request body to change a link. A field left out keeps its value.
+/// Request body to change a link. A field left out keeps its value; an explicit `null`
+/// `expiresAt` takes the end date off the link.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchShareLinkRequest {
     #[serde(default)]
     pub role: Option<String>,
-    #[serde(default)]
-    pub expires_at: Option<String>,
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub expires_at: Option<Option<String>>,
 }
 
 /// Request body to open a link by its token.
@@ -300,8 +302,8 @@ pub(crate) async fn list_share_links(
     }
 }
 
-/// Changes a link's role or expiry. Lowering the role or moving the expiry earlier revokes the
-/// link's open tabs.
+/// Changes a link's role or expiry. `expiresAt: null` takes the end date off; a field left out
+/// keeps its value. Lowering the role or moving the expiry earlier revokes the link's open tabs.
 #[utoipa::path(
     patch,
     path = "/v1/workspace/assets/{assetId}/share-links/{linkId}",
