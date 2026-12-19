@@ -187,7 +187,10 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         if (effectiveLeadId !== team.leadId) patch.leadId = effectiveLeadId;
         if (pickedSpaceId !== null) {
           const nextSpaceId = pickedSpaceId === '__none__' ? null : pickedSpaceId;
-          if (nextSpaceId !== (team.defaultSpaceId ?? null)) patch.defaultSpaceId = nextSpaceId;
+          if (nextSpaceId !== (team.defaultSpaceId ?? null)) {
+            patch.defaultSpaceId = nextSpaceId;
+            if (nextSpaceId === null) patch.autoSpace = false; // server refuses null alone while autoSpace is on
+          }
         }
         if (Object.keys(patch).length > 0) {
           await updateTeamMutation.mutateAsync({ teamId: team.id, patch });
@@ -409,6 +412,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                         Only organization owners and admins can change the default Space.
                       </p>
                     )}
+                    {pickedSpaceId === '__none__' && (
+                      <p className="text-[11px] text-muted-foreground">Choosing None also turns the automatic Space off.</p>
+                    )}
                   </div>
                 )}
               </div>
@@ -511,7 +517,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       Delete &ldquo;{team.name}&rdquo;?
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Projects and Spaces will remain intact. Team Spaces will become Company-visible. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes.
+                      Projects and Spaces will remain intact. Team Spaces stay intact but lose team access and their team link. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes.
                     </p>
                   </div>
                   <div className="flex items-center justify-end gap-2">

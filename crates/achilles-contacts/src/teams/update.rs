@@ -33,6 +33,16 @@ const MAX_TX_ATTEMPTS: u32 = 3;
 /// began, the same bound the team-delete loop uses.
 const UPDATE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// Whether a Space row may be a team's default: a company Space, or this team's own
+/// team Space. Missing and every other Space refuse the same way.
+fn link_allowed(row: Option<&(String, Option<Uuid>)>, team_id: Uuid) -> bool {
+    matches!(
+        row,
+        Some((visibility, space_team))
+            if visibility == "company" || (visibility == "team" && *space_team == Some(team_id))
+    )
+}
+
 /// Whether a failed PATCH transaction may run again on a fresh one, apart from the time
 /// limit: this crate's own statements follow the shared retry rule
 /// (`achilles_db::is_retryable_error`), and a port failure (the Space provisioner, a
@@ -83,6 +93,27 @@ impl TeamService {
         }
         if !errors.is_empty() {
             return Err(ContactsError::Invalid(errors));
+        }
+
+        // Refuse a named Space this unlocked read can already judge, before any lock is
+        // taken: a hidden Space answers at once instead of waiting on its row lock (and
+        // answering differently from a missing id). The locked read in `update_once`
+        // judges again, so a Space changed meanwhile is still seen as it now is.
+        if let Some(Some(new_id)) = parsed.default_space_id {
+            let row = sqlx::query_as::<_, (String, Option<Uuid>)>(
+                "SELECT visibility, team_id FROM workspace_spaces WHERE org_id = $1 AND id = $2",
+            )
+            .bind(caller.org_id)
+            .bind(new_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            if !link_allowed(row.as_ref(), team_id) {
+                return Err(ContactsError::field(
+                    "/defaultSpaceId",
+                    "invalid",
+                    DEFAULT_SPACE_MESSAGE,
+                ));
+            }
         }
 
         let started = (self.clock)();
@@ -178,12 +209,8 @@ impl TeamService {
                 spaces.insert(id, row);
             }
             if let Some(Some(new_id)) = parsed.default_space_id {
-                let allowed = matches!(
-                    spaces.get(&new_id),
-                    Some(Some((visibility, space_team)))
-                        if visibility == "company"
-                            || (visibility == "team" && *space_team == Some(team_id))
-                );
+                let allowed =
+                    link_allowed(spaces.get(&new_id).and_then(|row| row.as_ref()), team_id);
                 if !allowed {
                     return Err(ContactsError::field(
                         "/defaultSpaceId",
@@ -224,7 +251,7 @@ impl TeamService {
             let team = fetch_team(&mut tx, caller.org_id, team_id)
                 .await?
                 .ok_or(ContactsError::NotFound)?;
-            commit_team_update(tx, team_id).await?;
+            self.commit_team_update(tx, team_id).await?;
             return Ok(team);
         }
 
@@ -346,7 +373,7 @@ impl TeamService {
         let team = fetch_team(&mut tx, caller.org_id, team_id)
             .await?
             .ok_or(ContactsError::NotFound)?;
-        commit_team_update(tx, team_id).await?;
+        self.commit_team_update(tx, team_id).await?;
         if new_lead_id != old_lead_id {
             self.wake_outbox();
         }
@@ -354,16 +381,24 @@ impl TeamService {
     }
 }
 
-/// Commits a PATCH transaction; a connection lost during COMMIT leaves the outcome
-/// unknown, so it answers `CommitUnknown` (503) and is never rerun by the loop above.
-async fn commit_team_update(
-    tx: sqlx::Transaction<'_, sqlx::Postgres>,
-    team_id: Uuid,
-) -> Result<(), ContactsError> {
-    tx.commit().await.map_err(|err| {
-        tracing::warn!(team_id = %team_id, error = %err, "team update commit outcome unknown");
-        ContactsError::CommitUnknown(err.to_string())
-    })
+impl TeamService {
+    /// Commits a PATCH transaction (through the test seam when one is installed); a
+    /// connection lost during COMMIT leaves the outcome unknown, so it answers
+    /// `CommitUnknown` (503) and is never rerun by the loop above.
+    async fn commit_team_update(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Postgres>,
+        team_id: Uuid,
+    ) -> Result<(), ContactsError> {
+        let result = match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
+        };
+        result.map_err(|err| {
+            tracing::warn!(team_id = %team_id, error = %err, "team update commit outcome unknown");
+            ContactsError::CommitUnknown(err.to_string())
+        })
+    }
 }
 
 #[cfg(test)]

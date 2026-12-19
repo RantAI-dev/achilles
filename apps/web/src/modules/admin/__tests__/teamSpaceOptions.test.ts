@@ -36,9 +36,9 @@ describe('buildTeamSpaceOptions', () => {
     expect(options.map((o) => o.value)).toEqual(['__none__', 'company-1', 'ours-1']);
   });
 
-  it('names a link nobody can see and offers no None beside it', () => {
+  it('names a link nobody can see and still offers None beside it', () => {
     const options = buildTeamSpaceOptions(spaces, TEAM, 'hidden-1');
-    expect(options[0]).toEqual({ value: 'hidden-1', label: 'A Space you cannot see' });
-    expect(options.some((o) => o.value === '__none__')).toBe(false);
+    expect(options.map((o) => o.value)).toEqual(['__none__', 'hidden-1', 'company-1', 'ours-1']);
+    expect(options[1]).toEqual({ value: 'hidden-1', label: 'A Space you cannot see' });
   });
 });

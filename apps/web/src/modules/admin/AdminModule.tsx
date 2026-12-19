@@ -374,10 +374,9 @@ export const AdminModule: React.FC = () => {
                     <tbody className="divide-y divide-border">
                       {teams.map((team) => {
                         const lead = getUserById(team.leadId);
-                        const linkedSpace =
-                          (team.defaultSpaceId
-                            ? visibleSpaces.find((s) => s.id === team.defaultSpaceId)
-                            : undefined) ?? visibleSpaces.find((s) => s.teamId === team.id);
+                        const linkedSpace = team.defaultSpaceId
+                          ? visibleSpaces.find((s) => s.id === team.defaultSpaceId)
+                          : undefined;
                         const visibleMembers = team.memberIds.slice(0, 4).map((id) => getUserById(id));
                         const overflowCount = Math.max(0, team.memberIds.length - visibleMembers.length);
 

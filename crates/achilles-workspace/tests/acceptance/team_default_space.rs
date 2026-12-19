@@ -604,77 +604,234 @@ async fn linking_waits_for_the_space_lock_and_then_refuses_the_new_visibility() 
     env.finish().await;
 }
 
-/// Arms a one-shot trigger that notifies at COMMIT (notifications are delivered
-/// only when the transaction commits); a listener then ends the committing
-/// backend, so the connection is cut exactly at COMMIT, ack or no ack. The guard
-/// is a sequence, whose increment survives a rollback, so a repeat never re-fires.
-async fn arm_commit_kill(pool: &PgPool, slug: &str) {
-    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "CREATE SEQUENCE kill_seq_{slug};
-         CREATE FUNCTION kill_commit_{slug}() RETURNS trigger AS $fn$
-         BEGIN
-             IF nextval('kill_seq_{slug}') = 1 THEN
-                 PERFORM pg_notify('w42c_team28_kill', pg_backend_pid()::text);
-             END IF;
-             RETURN NEW;
-         END $fn$ LANGUAGE plpgsql;
-         CREATE TRIGGER kill_{slug} AFTER INSERT ON audit_logs \
-         FOR EACH ROW \
-         WHEN (NEW.action = 'team.updated') EXECUTE FUNCTION kill_commit_{slug}()"
-    )))
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
+/// A hidden Space is refused from an unlocked read first: another connection holding
+/// the private Space's row lock must not make the PATCH wait, or answer differently.
 #[tokio::test]
-async fn a_connection_cut_at_commit_never_makes_a_second_automatic_space_on_repeat() {
+async fn a_hidden_space_is_refused_without_waiting_for_its_lock() {
     let env = Env::new().await;
     let owner = env.person(OrgRole::Owner).await;
     let lead = env.person(OrgRole::Member).await;
     let team = create_team(&env, &owner, &lead, &[], false).await;
-    arm_commit_kill(env.pool(), "defspace").await;
+    let private = create_space(
+        &env,
+        &owner,
+        new_space("Mine", achilles_workspace::spaces::SpaceVisibility::Private),
+    )
+    .await;
 
-    let pool = env.pool().clone();
-    let mut listener = sqlx::postgres::PgListener::connect_with(env.pool())
+    let mut holder = env.pool().begin().await.unwrap();
+    sqlx::query("SELECT id FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(env.org)
+        .bind(private.id)
+        .execute(&mut *holder)
         .await
         .unwrap();
-    listener.listen("w42c_team28_kill").await.unwrap();
-    let killer = tokio::spawn(async move {
-        if let Ok(note) = listener.recv().await {
-            let pid: i32 = note.payload().trim().parse().unwrap_or(0);
-            if pid > 0 {
-                let _ = sqlx::query("SELECT pg_terminate_backend($1, 1000)")
-                    .bind(pid)
-                    .execute(&pool)
-                    .await;
-            }
+
+    let service = env.team_service();
+    let caller = env.contacts_caller(&owner);
+    let space_id = private.id.to_string();
+    let started = std::time::Instant::now();
+    let answer = tokio::time::timeout(
+        Duration::from_secs(5),
+        service.update(&caller, team.id, patch_default(Some(space_id))),
+    )
+    .await
+    .expect("the refusal must not wait for the held Space lock");
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "answered at once, took {:?}",
+        started.elapsed()
+    );
+    assert_hidden_space_error(answer.unwrap_err());
+    holder.rollback().await.unwrap();
+    env.finish().await;
+}
+
+/// A Space update that names a team takes that team row (KEY SHARE) before the Space
+/// lock, the canonical teams-before-Spaces order, so it cannot deadlock against a
+/// transaction holding the team lock and reaching for the Space (the team PATCH).
+#[tokio::test]
+async fn moving_a_space_to_a_team_never_deadlocks_against_the_team_lock() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let lead = env.person(OrgRole::Member).await;
+    for round in 0..20 {
+        let from = create_team(&env, &owner, &lead, &[], false).await;
+        let to = create_team(&env, &owner, &lead, &[], false).await;
+        let mut input = new_space("Mover", achilles_workspace::spaces::SpaceVisibility::Team);
+        input.team_id = Some(from.id);
+        let space = create_space(&env, &owner, input).await;
+
+        let mut holder = env.pool().begin().await.unwrap();
+        sqlx::query("SELECT id FROM teams WHERE org_id = $1 AND id = $2 FOR UPDATE")
+            .bind(env.org)
+            .bind(to.id)
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+
+        let ws = env.ws.clone();
+        let caller = env.caller(&owner);
+        let mut moving = tokio::spawn(async move {
+            ws.update_space(
+                &caller,
+                space.id,
+                achilles_workspace::spaces::UpdateSpace {
+                    team_id: Some(Some(to.id)),
+                    ..Default::default()
+                },
+            )
+            .await
+        });
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(
+            !moving.is_finished(),
+            "round {round}: the move waits behind the team lock, holding no Space lock"
+        );
+
+        // The holder now reaches for the Space: with the canonical order it gets it at
+        // once; reversed, the two wait on each other until PostgreSQL deadlocks one.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            sqlx::query(
+                "SELECT id FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE",
+            )
+            .bind(env.org)
+            .bind(space.id)
+            .execute(&mut *holder),
+        )
+        .await
+        .expect("round {round}: the team holder takes the Space without deadlock")
+        .unwrap();
+        holder.commit().await.unwrap();
+
+        let moved = tokio::time::timeout(Duration::from_secs(10), &mut moving)
+            .await
+            .expect("round {round}: the move finishes after the holder commits")
+            .unwrap()
+            .unwrap_or_else(|err| panic!("round {round}: the move failed: {err:?}"));
+        assert_eq!(moved.team_id, Some(to.id), "round {round}");
+    }
+    env.finish().await;
+}
+
+/// Naming a team that does not exist keeps the Space PATCH field error it has today.
+#[tokio::test]
+async fn naming_a_missing_team_keeps_the_space_field_error() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = create_team(&env, &owner, &lead, &[], false).await;
+    let mut input = new_space("Ours", achilles_workspace::spaces::SpaceVisibility::Team);
+    input.team_id = Some(team.id);
+    let ours = create_space(&env, &owner, input).await;
+
+    let err = env
+        .ws
+        .update_space(
+            &env.caller(&owner),
+            ours.id,
+            achilles_workspace::spaces::UpdateSpace {
+                team_id: Some(Some(Uuid::now_v7())),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    match err {
+        achilles_workspace::WorkspaceError::Invalid(errors) => {
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            assert_eq!(errors[0].field, "/teamId");
+            assert_eq!(errors[0].message, "That team does not exist.");
         }
-    });
+        other => panic!("expected the /teamId field error, got {other:?}"),
+    }
+    env.finish().await;
+}
+
+/// A COMMIT that lands but whose response is lost, deterministically, through the
+/// service's commit seam: the PATCH answers `CommitUnknown` at once, is never rerun,
+/// and leaves exactly one automatic Space and one `team.updated` audit row behind.
+#[tokio::test]
+async fn a_lost_commit_response_is_commit_unknown_and_the_request_is_never_rerun() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use achilles_contacts::teams::TeamService;
+    use achilles_workspace::team_space::PgTeamSpaceProvisioner;
+
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = create_team(&env, &owner, &lead, &[], false).await;
+
+    let commits = Arc::new(AtomicUsize::new(0));
+    let seam_commits = commits.clone();
+    let service = TeamService::new(env.pool().clone(), env.perm.clone())
+        .with_space_provisioner(Arc::new(PgTeamSpaceProvisioner::new()))
+        .with_commit_seam_for_test(Arc::new(move |tx| {
+            let seam_commits = seam_commits.clone();
+            Box::pin(async move {
+                seam_commits.fetch_add(1, Ordering::SeqCst);
+                tx.commit().await?;
+                Err(sqlx::Error::Io(std::io::Error::new(
+                    std::io::ErrorKind::BrokenPipe,
+                    "commit response lost",
+                )))
+            })
+        }));
 
     let request = UpdateTeam {
         auto_space: Some(Some(true)),
         ..UpdateTeam::default()
     };
-    // The first call may land, roll back, or answer commit-unknown; any of them is
-    // fine, because the repeat below must end in the same state either way.
-    let _ = env
-        .team_service()
+    let err = service
         .update(&env.contacts_caller(&owner), team.id, request.clone())
-        .await;
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, ContactsError::CommitUnknown(_)),
+        "a lost COMMIT answer is CommitUnknown, got {err:?}"
+    );
+    assert_eq!(
+        commits.load(Ordering::SeqCst),
+        1,
+        "the request ran once: a CommitUnknown is never rerun"
+    );
+
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'team.updated' AND object_id = $1",
+    )
+    .bind(team.id)
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        spaces_of_team(env.pool(), team.id).await,
+        1,
+        "one automatic Space"
+    );
+    assert_eq!(audits, 1, "one team.updated audit row");
+
+    // Repeating the same request finds the link already made and adds nothing.
     let repeated = env
         .team_service()
         .update(&env.contacts_caller(&owner), team.id, request)
         .await
         .unwrap();
-    killer.abort();
-
-    let default_id = repeated.default_space_id.expect("a default Space exists");
+    assert!(repeated.default_space_id.is_some());
     assert_eq!(
         spaces_of_team(env.pool(), team.id).await,
         1,
-        "exactly one automatic Space: the cut COMMIT made no second one"
+        "still one automatic Space"
     );
-    assert!(is_default(env.pool(), default_id).await);
+    let audits_after: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE action = 'team.updated' AND object_id = $1",
+    )
+    .bind(team.id)
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    assert_eq!(audits_after, 1, "still one audit row");
     env.finish().await;
 }

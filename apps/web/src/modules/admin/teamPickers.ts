@@ -8,8 +8,8 @@ import type { OrgRole, UserProfile } from '../../types/achilles';
 /**
  * The Spaces a team may pick as its default: company Spaces and this team's own team
  * Spaces, the same rule the server enforces. A current default the caller cannot see
- * (or that is no longer allowed) stays as one unnamed option, with no None beside it,
- * so saving never silently keeps or drops a link nobody can name.
+ * (or that is no longer allowed) stays as one unnamed option beside None: an untouched
+ * picker sends nothing, so the link is kept; picking None is the deliberate drop.
  */
 export function buildTeamSpaceOptions(
   spaces: readonly SpaceResponse[],
@@ -20,10 +20,11 @@ export function buildTeamSpaceOptions(
     (s) => s.visibility === 'company' || (s.visibility === 'team' && s.teamId === teamId)
   );
   const options = allowed.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
-  if (currentSpaceId && !allowed.some((s) => s.id === currentSpaceId)) {
-    return [{ value: currentSpaceId, label: 'A Space you cannot see' }, ...options];
-  }
-  return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
+  const hidden =
+    currentSpaceId && !allowed.some((s) => s.id === currentSpaceId)
+      ? [{ value: currentSpaceId, label: 'A Space you cannot see' }]
+      : [];
+  return [{ value: '__none__', label: 'None (No default Space)' }, ...hidden, ...options];
 }
 
 function computeInitials(displayName: string, email: string): string {

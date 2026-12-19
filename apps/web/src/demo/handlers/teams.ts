@@ -288,6 +288,11 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   }
 
   const oldLeadId = team.leadId;
+  const oldHandle = team.handle;
+  const oldName = team.name;
+  const oldDescription = team.description;
+  const oldAutoSpace = team.autoSpace;
+  const oldDefaultSpaceId = team.defaultSpaceId;
   const now = ctx.store.nowIso();
   team.handle = finalHandle;
   team.name = finalName;
@@ -299,6 +304,13 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   team.autoSpace = finalAutoSpace;
   team.defaultSpaceId = finalDefaultSpaceId;
   team.updatedAt = now;
+  // Linking or clearing moves the old and new Space's updatedAt, as on the server.
+  if (finalDefaultSpaceId !== oldDefaultSpaceId) {
+    for (const spaceId of [oldDefaultSpaceId, finalDefaultSpaceId]) {
+      const space = spaceId ? ctx.store.workspace.spaces.get(spaceId) : undefined;
+      if (space && space.orgId === auth.caller.orgId) space.updatedAt = now;
+    }
+  }
   if (turnedOn && finalDefaultSpaceId === null) provisionTeamSpace(ctx.store, team);
 
   if (finalLeadId !== oldLeadId) {
@@ -317,7 +329,17 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
     ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', team.id);
     ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', team.id);
   }
-  ctx.store.audit(auth.caller.orgId, 'team.updated', 'team', team.id);
+  // The audit names the changed fields, as on the server (`team.updated`).
+  ctx.store.audit(auth.caller.orgId, 'team.updated', 'team', team.id, {
+    fields: [
+      ...(finalHandle !== oldHandle ? ['handle'] : []),
+      ...(finalName !== oldName ? ['name'] : []),
+      ...(finalDescription !== oldDescription ? ['description'] : []),
+      ...(finalLeadId !== oldLeadId ? ['leadId'] : []),
+      ...(finalAutoSpace !== oldAutoSpace ? ['autoSpace'] : []),
+      ...(finalDefaultSpaceId !== oldDefaultSpaceId ? ['defaultSpaceId'] : []),
+    ],
+  });
 
   return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
 }
