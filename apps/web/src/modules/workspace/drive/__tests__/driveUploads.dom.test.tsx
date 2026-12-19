@@ -473,7 +473,7 @@ describe('the server upload limits in the panel', () => {
     const small = new File(['%PDF-1.7 '], 'small.pdf', { type: 'application/pdf' });
     await fireEvent.change(input!, { target: { files: [big, small] } });
 
-    expect(await screen.findByText(/over the 10 B limit/)).toBeTruthy();
+    expect(await screen.findByText(/larger than the 10 B limit/)).toBeTruthy();
     expect(screen.queryAllByRole('button', { name: 'Retry upload of big.pdf' }).length).toBe(0);
 
     const table = await screen.findByRole('table');
@@ -490,7 +490,7 @@ describe('the server upload limits in the panel', () => {
       uploadLimits: { maxBytes: null, storageConfigured: false },
     });
     await screen.findByRole('table');
-    expect(await screen.findByText(/storage is not configured/)).toBeTruthy();
+    expect(await screen.findByText(/turned off here/)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
     expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
     expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);

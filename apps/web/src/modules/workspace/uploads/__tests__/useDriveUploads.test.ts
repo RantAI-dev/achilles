@@ -700,6 +700,22 @@ describe('DriveUploadQueue with the server upload limits', () => {
     expect((init?.body as { filename: string }).filename).toBe('small.pdf');
   });
 
+  test('a file exactly at the limit still uploads', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      getUploadLimits: () => ({ maxBytes: PDF_BYTES.byteLength, storageConfigured: true }),
+    });
+    const [id] = queue.enqueue([source('exact.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    const done = await waitFor(queue, id, 'done');
+    expect(done.message ?? null).toBeNull();
+    expect(transport.inits).toBe(1);
+    expect(external.puts).toHaveLength(1);
+  });
+
   test('with storage off every file is refused before any request, with the reason', async () => {
     const transport = new FakeTransport();
     const external = new FakeExternal();
@@ -711,7 +727,9 @@ describe('DriveUploadQueue with the server upload limits', () => {
     const [id] = queue.enqueue([source('small.pdf', PDF_BYTES, 'application/pdf')], null);
 
     const refused = await waitFor(queue, id, 'failed');
-    expect(refused.message).toContain('storage is not configured');
+    expect(refused.message).toBe(
+      'Uploads are turned off here. Ask your administrator to set up file storage.'
+    );
     expect(refused.retryable).toBe(false);
     expect(transport.calls).toEqual([]);
     expect(external.puts).toEqual([]);
