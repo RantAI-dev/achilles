@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
+import { publishGrantRevoked } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
   errorResponse,
@@ -271,5 +272,6 @@ export function handleDeleteGrant(ctx: RequestContext): Response {
     subjectId: grant.subjectId,
     role: grant.role,
   });
+  publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
   return noContentResponse(ctx.requestId);
 }

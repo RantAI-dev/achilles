@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema.gen';
+import { publishMembershipRevoked } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
   errorResponse,
@@ -308,6 +309,9 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
+  const formerMembers = ctx.store.teamMembers
+    .filter((tm) => tm.orgId === auth.caller.orgId && tm.teamId === teamId)
+    .map((tm) => tm.userId);
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
     ctx.store.teams.delete(teamId);
     ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
@@ -315,6 +319,9 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
   });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);
+  for (const userId of formerMembers) {
+    publishMembershipRevoked(ctx.store, auth.caller.orgId, userId);
+  }
 
   return noContentResponse(ctx.requestId);
 }
@@ -460,6 +467,7 @@ export function handleRemoveTeamMember(ctx: RequestContext): Response {
   ctx.store.teamMembers.splice(index, 1);
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.member_removed', 'team', teamId);
+  publishMembershipRevoked(ctx.store, auth.caller.orgId, userId);
 
   return noContentResponse(ctx.requestId);
 }
