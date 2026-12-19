@@ -189,7 +189,7 @@ describe('order of checks on list, change and revoke', () => {
     expect((await call(fetch, alex, 'GET', `${linksPath(doc)}?limit=999`)).status).toBe(200);
   });
 
-  test('change reads the expiry before the link and refuses a revoked link with 409; null keeps the value', async () => {
+  test('change reads the expiry before the link and refuses a revoked link with 409; null role keeps the role, null expiresAt takes the date off', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
@@ -205,7 +205,7 @@ describe('order of checks on list, change and revoke', () => {
     expect(kept.status).toBe(200);
     const keptBody = (await kept.json()) as LinkBody;
     expect(keptBody.role).toBe('commenter');
-    expect(keptBody.expiresAt).toBe(link.expiresAt);
+    expect(keptBody.expiresAt).toBeNull();
 
     expect((await call(fetch, alex, 'DELETE', linksPath(doc, `/${link.id}`))).status).toBe(204);
     const revokedPatch = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { role: 'viewer' });

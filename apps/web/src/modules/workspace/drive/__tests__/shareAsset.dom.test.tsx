@@ -290,6 +290,20 @@ describe('the share dialog', () => {
     expect(days).toBeLessThan(8);
     expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
 
+    // Take the end date off again: null, and the row says No expiry.
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /^Expiry for link by Alex Morgan, / }));
+    await userEvent.click(await screen.findByRole('option', { name: 'No end date' }));
+    const cleared = await waitForRequest(
+      recorded,
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path.includes('/share-links/') &&
+        'expiresAt' in (r.body as Record<string, unknown>) &&
+        (r.body as { expiresAt: unknown }).expiresAt === null
+    );
+    expect(cleared.body).toEqual({ expiresAt: null });
+    expect(await within(dialog).findByText(/ · No expiry · /)).toBeTruthy();
+
     // Revoke, confirmed; a revoked link offers no controls.
     await userEvent.click(within(dialog).getByRole('button', { name: /^Revoke link by Alex Morgan, / }));
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Yes, revoke' }));
@@ -298,6 +312,38 @@ describe('the share dialog', () => {
       within(dialog).queryAllByRole('combobox', { name: /^Role for link by Alex Morgan, / })
     ).toHaveLength(0);
     await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/share-links/'));
+  });
+
+  it('6b: an expired link warns that a new expiry or No end date brings it back', async () => {
+    const recorded: RecordedRequest[] = [];
+    // The list answer shows the one link as expired; the store behind it is untouched.
+    const showExpired: DemoRewrite = (req, body) => {
+      if (req.method !== 'GET' || !req.path.includes('/share-links')) return body;
+      const page = body as { data: { status: string; expiresAt: string | null }[] };
+      page.data = page.data.map((l) => ({
+        ...l,
+        status: 'expired',
+        expiresAt: new Date(Date.now() - 86_400_000).toISOString(),
+      }));
+      return page;
+    };
+    mountDrive(driveRuntime(recorded, showExpired));
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create link' }));
+
+    expect(
+      await within(dialog).findByText(/This link has expired\. Setting a new expiry, or choosing No end date, will make it work again/)
+    ).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /^Expiry for link by Alex Morgan, / }));
+    await userEvent.click(await screen.findByRole('option', { name: 'No end date' }));
+    const cleared = await waitForRequest(
+      recorded,
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path.includes('/share-links/') &&
+        (r.body as { expiresAt?: unknown }).expiresAt === null
+    );
+    expect(cleared.body).toEqual({ expiresAt: null });
   });
 
   it('7: a new link is shown once; copy reports only after it worked, and nothing stays behind', async () => {

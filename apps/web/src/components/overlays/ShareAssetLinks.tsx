@@ -68,8 +68,9 @@ interface LinkRowProps {
 
 /**
  * One share link. The row owns its requests: a role or expiry change and a revoke run here
- * alone, and a refusal shows under this row. Role and expiry change on a live link only: in place
- * of one that opens nothing, a new link is made.
+ * alone, and a refusal shows under this row. The role changes on a live link only. The expiry
+ * also changes on an expired link, which brings it back: the row warns about that first, since
+ * anyone still holding the address gets in again. In place of a revoked link, a new one is made.
  */
 const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, creatorName }) => {
   const updateLink = useUpdateShareLink();
@@ -81,11 +82,12 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
   const [dateError, setDateError] = useState<string | null>(null);
 
   const live = link.status === 'live';
+  const expired = link.status === 'expired';
   const linkName = `link by ${creatorName}, ${dateLabel(link.createdAt, true)}`;
   const pending = updateLink.isPending || revokeLink.isPending;
   const error = dateError ?? updateLink.error ?? revokeLink.error;
 
-  const patch = (body: { role?: ShareRole; expiresAt?: string }, onSuccess?: () => void) => {
+  const patch = (body: { role?: ShareRole; expiresAt?: string | null }, onSuccess?: () => void) => {
     revokeLink.reset();
     setDateError(null);
     updateLink.mutate({ assetId, linkId: link.id, body }, { onSuccess });
@@ -113,7 +115,13 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
         {audienceLabel(link.audience, orgName)} · {expiryLabel(link)} · Created by{' '}
         {creatorName}, {dateLabel(link.createdAt, true)}
       </p>
-      {canRevoke(link) && (
+      {expired && (
+        <p className="text-[11px] text-muted-foreground">
+          This link has expired. Setting a new expiry, or choosing No end date, will make it work
+          again for anyone who still has its address.
+        </p>
+      )}
+      {(canRevoke(link) || expired) && (
         <div className="flex flex-wrap items-center gap-2">
           {live && !isAboveCeiling(link.role, ceiling) && (
             <Select
@@ -126,16 +134,18 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               size="sm"
             />
           )}
-          {live && (
+          {(live || expired) && (
             <Select
               value={expiryPick}
               disabled={pending}
               onValueChange={(value) => {
                 // Back to the placeholder after a pick: the row's text says when the link expires.
                 setExpiryPick(value === 'custom' ? value : '');
-                if (value !== 'custom') patch({ expiresAt: presetExpiry(Number(value)) });
+                if (value === 'none') patch({ expiresAt: null });
+                else if (value !== 'custom') patch({ expiresAt: presetExpiry(Number(value)) });
               }}
               options={[
+                ...(link.expiresAt ? [{ value: 'none', label: 'No end date' }] : []),
                 { value: '7', label: '7 days' },
                 { value: '30', label: '30 days' },
                 { value: '90', label: '90 days' },
@@ -147,7 +157,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               size="sm"
             />
           )}
-          {live && expiryPick === 'custom' && (
+          {(live || expired) && expiryPick === 'custom' && (
             <>
               <input
                 type="date"
@@ -169,17 +179,19 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
               </Button>
             </>
           )}
-          <Button
-            ref={revokeButton}
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={pending}
-            onClick={() => setConfirmingRevoke(true)}
-            aria-label={`Revoke ${linkName}`}
-          >
-            Revoke
-          </Button>
+          {canRevoke(link) && (
+            <Button
+              ref={revokeButton}
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={pending}
+              onClick={() => setConfirmingRevoke(true)}
+              aria-label={`Revoke ${linkName}`}
+            >
+              Revoke
+            </Button>
+          )}
         </div>
       )}
       {canRevoke(link) && confirmingRevoke && (
