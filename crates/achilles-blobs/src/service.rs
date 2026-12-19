@@ -447,8 +447,8 @@ impl BlobService {
         {
             Ok(outcome) => outcome,
             Err(_elapsed) => {
-                // Only a finished copy is sure to have left a final object; a copy cut off
-                // midway waits for the daily repair.
+                // Delete only after a finished copy. A copy cut off midway may still land in
+                // storage after a delete, so deleting here would not be reliable.
                 if copy_done.load(Ordering::SeqCst) {
                     self.best_effort_delete(&final_key).await;
                 }
