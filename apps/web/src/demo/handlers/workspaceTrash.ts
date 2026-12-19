@@ -32,7 +32,13 @@ function invalidAssetId(requestId: string): Response {
  * stars, share links and their uses. The blobs themselves stay in the chat blob store, as the
  * server's blob rows stay until the reclaim job runs; with the version gone they no longer count.
  */
-function purgeOne(ctx: RequestContext, caller: CallerContext, asset: AssetRecord, reason: 'manual' | 'empty_trash'): void {
+function purgeOne(
+  ctx: RequestContext,
+  caller: CallerContext,
+  asset: AssetRecord,
+  reason: 'manual' | 'empty_trash',
+  emptyTrashCallId?: string
+): void {
   const ws = ctx.store.workspace;
   const before = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.workspaceFiles.versionsByAsset.delete(asset.id);
@@ -51,6 +57,8 @@ function purgeOne(ctx: RequestContext, caller: CallerContext, asset: AssetRecord
     reason,
     // As the server counts it (assets/purge.rs): the counted active+trash bytes the purge drops.
     freedBytes: before.activeBytes + before.trashBytes - (after.activeBytes + after.trashBytes),
+    // As the server stamps it (assets/purge.rs): one call id per Empty Trash call.
+    ...(emptyTrashCallId !== undefined ? { emptyTrashCallId } : {}),
   });
 }
 
@@ -150,11 +158,15 @@ export function handleEmptyTrash(ctx: RequestContext): Response {
     (a) => after === null || (a.trashedAt as string) < after.k[0] || (a.trashedAt === after.k[0] && a.id < after.id)
   );
   const batch = candidates.slice(0, EMPTY_TRASH_LIMIT);
-  for (const asset of batch) purgeOne(ctx, caller, asset, 'empty_trash');
+  const emptyTrashCallId = crypto.randomUUID();
+  for (const asset of batch) purgeOne(ctx, caller, asset, 'empty_trash', emptyTrashCallId);
   const hasMore = candidates.length > batch.length;
   const last = batch[batch.length - 1];
   const outcome = { purgedCount: batch.length, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore };
-  ctx.store.audit(caller.orgId, 'workspace.trash_emptied', 'workspace_trash', caller.orgId, outcome);
+  ctx.store.audit(caller.orgId, 'workspace.trash_emptied', 'workspace_trash', caller.orgId, {
+    ...outcome,
+    emptyTrashCallId,
+  });
   const nextCursor = hasMore && last ? encodeWorkspaceCursor(EMPTY_TRASH_SCOPE, { k: [last.trashedAt as string], id: last.id }) : null;
   return jsonResponse({ ...outcome, nextCursor }, 200, ctx.requestId);
 }
