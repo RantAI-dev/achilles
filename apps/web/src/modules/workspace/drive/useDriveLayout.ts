@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 /** The Drive's two layouts; List is the default a person starts from. */
 export type DriveLayout = 'grid' | 'list';
@@ -21,7 +21,7 @@ function readLayout(userId: string): DriveLayout {
  */
 export function useDriveLayout(userId: string) {
   const [layout, setLayoutState] = useState<DriveLayout>(() => readLayout(userId));
-  useEffect(() => {
+  useLayoutEffect(() => {
     setLayoutState(readLayout(userId));
   }, [userId]);
 
