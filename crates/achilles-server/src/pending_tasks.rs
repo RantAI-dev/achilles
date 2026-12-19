@@ -403,6 +403,19 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_by_the_total_leaves_no_place_taken_for_the_organization() {
+        let tasks = ThumbnailTasks::with_limits(1, 1);
+        let held = tasks.start(Uuid::now_v7()).unwrap();
+        let refused = Uuid::now_v7();
+        assert!(tasks.start(refused).is_none(), "the total is full");
+        drop(held);
+        assert!(
+            tasks.start(refused).is_some(),
+            "the refused start gave back the organization's one place"
+        );
+    }
+
+    #[test]
     fn thumbnail_per_org_entries_leave_the_map_at_zero() {
         let tasks = ThumbnailTasks::with_limits(MAX_RUNNING, 1);
         let org = Uuid::now_v7();
