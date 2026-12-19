@@ -197,4 +197,72 @@ describeContract("workspace-access-revoked", (target) => {
       expect((await api(target(), "GET", `${ASSETS}/${doc.id}`, { cookie: org.member.cookie })).status).toBe(404);
     });
   });
+
+  test("a revoked grant still leaves the file open when access remains another way", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const space = await createPrivateSpace(org.owner, "Platform");
+    await addSpaceMember(org.owner, space.id, org.member.userId);
+    await addSpaceMember(org.owner, space.id, org.admin.userId);
+    const doc = await createAsset(org.owner, "Roadmap", space.id);
+    const created = await api(target(), "POST", `${ASSETS}/${doc.id}/grants`, {
+      cookie: org.owner.cookie,
+      body: { email: org.admin.email, role: "viewer" },
+    });
+    expect(created.status).toBe(201);
+
+    await withSockets([connect(target(), org.admin)], async ([adminSocket]) => {
+      const list = await json<{ data: { id: string; subject: { id: string } }[] }>(
+        await api(target(), "GET", `${ASSETS}/${doc.id}/grants`, { cookie: org.owner.cookie }),
+        200,
+      );
+      const grant = list.data.find((g) => g.subject.id === org.admin.userId);
+      expect(grant).toBeTruthy();
+      const res = await api(target(), "DELETE", `${ASSETS}/${doc.id}/grants/${grant!.id}`, {
+        cookie: org.owner.cookie,
+      });
+      expect(res.status).toBe(204);
+
+      // The hint arrives, and the read still answers: the web keeps the file open.
+      const event = await nextEvent(adminSocket, "permission.revoked");
+      expect(event.data).toEqual({ assetId: doc.id });
+      expect(
+        (await api(target(), "GET", `${ASSETS}/${doc.id}`, { cookie: org.admin.cookie })).status
+      ).toBe(200);
+    });
+  });
+
+  test("a missed frame is not replayed on reconnect; the next read refuses", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const doc = await createAsset(org.owner, "Q3 plan");
+    const created = await api(target(), "POST", `${ASSETS}/${doc.id}/grants`, {
+      cookie: org.owner.cookie,
+      body: { email: org.member.email, role: "viewer" },
+    });
+    expect(created.status).toBe(201);
+    const list = await json<{ data: { id: string; subject: { id: string } }[] }>(
+      await api(target(), "GET", `${ASSETS}/${doc.id}/grants`, { cookie: org.owner.cookie }),
+      200,
+    );
+    const grant = list.data.find((g) => g.subject.id === org.member.userId);
+    expect(grant).toBeTruthy();
+
+    // The member is offline when the grant is revoked, so the hint never reaches them.
+    const offline = await connect(target(), org.member);
+    offline.close();
+    const res = await api(target(), "DELETE", `${ASSETS}/${doc.id}/grants/${grant!.id}`, {
+      cookie: org.owner.cookie,
+    });
+    expect(res.status).toBe(204);
+    await settled(target(), doc.id);
+
+    await withSockets([connect(target(), org.member)], async ([memberSocket]) => {
+      await Bun.sleep(300);
+      expect(received(memberSocket, "permission.revoked")).toEqual([]);
+      expect(
+        (await api(target(), "GET", `${ASSETS}/${doc.id}`, { cookie: org.member.cookie })).status
+      ).toBe(404);
+    });
+  });
 });
