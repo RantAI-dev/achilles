@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
@@ -78,9 +79,9 @@ describe('ContextSidebar contacts section gating', () => {
     expect(active(/^Everyone/)).toBe(true);
     expect(screen.getByText('Teams')).toBeTruthy();
     expect(item(/^External/)).toBeTruthy();
-    expect(screen.queryByText('Groups')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^AI agents/ })).toBeNull();
-    expect(screen.queryByText('Departments')).toBeNull();
+    expectAbsent(screen.queryByText('Groups'));
+    expectAbsent(screen.queryByRole('button', { name: /^AI agents/ }));
+    expectAbsent(screen.queryByText('Departments'));
   });
 
   // Departments and groups come from the API, so their sections are covered behind the session gate in
@@ -94,10 +95,10 @@ describe('ContextSidebar contacts section gating', () => {
     mountSidebar({ capabilities: ALL_FEATURES, role: 'guest', tab: 'external' });
     expect(active(/^Collaborators/)).toBe(true);
     expect(item(/^AI agents/)).toBeTruthy();
-    expect(screen.queryByText('Teams')).toBeNull();
-    expect(screen.queryByText('Groups')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^External/ })).toBeNull();
-    expect(screen.queryByText('Departments')).toBeNull();
+    expectAbsent(screen.queryByText('Teams'));
+    expectAbsent(screen.queryByText('Groups'));
+    expectAbsent(screen.queryByRole('button', { name: /^External/ }));
+    expectAbsent(screen.queryByText('Departments'));
   });
 
   // The selected module-menu row is where the effective tab shows.

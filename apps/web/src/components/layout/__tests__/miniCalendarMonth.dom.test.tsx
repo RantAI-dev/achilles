@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -98,6 +99,6 @@ describe('ContextSidebar mini calendar month', () => {
     // Switching the view mode re-syncs the mini calendar to the selected date's month.
     act(() => useCalendarUiStore.getState().setViewMode('month'));
     expect(await screen.findByText('December 2026')).toBeTruthy();
-    expect(screen.queryByText('November 2026')).toBeNull();
+    expectAbsent(screen.queryByText('November 2026'));
   });
 });

@@ -1,6 +1,7 @@
 // Project UI follows the tasks door: the Project column and badges render only there, and a
 // project scope filters the loaded rows by the demo links — ignored entirely without tasks.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '../../../../api/errors';
@@ -45,7 +46,7 @@ describe('project UI and the tasks door', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Scope to Q4 Launch' }));
     await waitFor(() =>
-      expect(screen.queryByText('Personal Q1 Leadership Scratchpad')).toBeNull()
+      expectAbsent(screen.queryByText('Personal Q1 Leadership Scratchpad'))
     );
     const scoped = await listRows();
     expect(scoped.some((r) => (r.textContent ?? '').includes('Q4 Product Launch Plan'))).toBe(true);
@@ -57,9 +58,9 @@ describe('project UI and the tasks door', () => {
       extra: <ProjectScopeProbe />,
     });
     const rows = await listRows();
-    expect(screen.queryByRole('columnheader', { name: 'Project' })).toBeNull();
+    expectAbsent(screen.queryByRole('columnheader', { name: 'Project' }));
     const launch = rows.find((r) => (r.textContent ?? '').includes('Q4 Product Launch Plan'))!;
-    expect(within(launch).queryByText('Q4L')).toBeNull();
+    expectAbsent(within(launch).queryByText('Q4L'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Scope to Q4 Launch' }));
     // The scope changes nothing: the unlinked My Drive file is still listed in Recent.
@@ -84,7 +85,7 @@ describe('project UI and the tasks door', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Scope to Q4 Launch' }));
 
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.queryByRole('status', { name: 'Loading files' })).toBeNull();
+    expectAbsent(screen.queryByRole('status', { name: 'Loading files' }));
     const asked = () => recorded.filter((r) => r.path.includes('cursor=')).length;
     const before = asked();
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -93,7 +94,7 @@ describe('project UI and the tasks door', () => {
     refuse = false;
     await userEvent.click(retry);
     expect(await screen.findByText(/^No files linked to .+ yet\.$/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Try again' }));
   }, 30000);
 
   it('an opened file offers Link to Project only with tasks', async () => {
@@ -107,6 +108,6 @@ describe('project UI and the tasks door', () => {
     expect(await open()).toBeTruthy();
     cleanup();
     mountDrive(driveRuntime([]), { access: { capabilities: ['workspace'], migrated: ['workspace'] } });
-    expect(await open()).toBeNull();
+    expectAbsent(await open());
   });
 });

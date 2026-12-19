@@ -2,6 +2,7 @@
 // the landing section is Recent, merged on the server, and search and the type filter are
 // server queries (debounced), not browser filters.
 import { describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AchillesShell } from '../../../../components/layout/AchillesShell';
@@ -73,7 +74,7 @@ describe('Drive page on the demo door', () => {
     await listRows();
     await userEvent.type(screen.getByRole('textbox', { name: 'Search files...' }), 'no-such-file-xyz');
     expect(await screen.findByText('No files match your filters.')).toBeTruthy();
-    expect(screen.queryByRole('table')).toBeNull();
+    expectAbsent(screen.queryByRole('table'));
     await userEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect((await listRows()).length).toBe(RECENT_TITLES.length);
   });
@@ -99,7 +100,7 @@ describe('Drive page on the demo door', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Grid' }));
     expect(screen.getByRole('button', { name: 'Grid' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.queryByRole('table')).toBeNull();
+    expectAbsent(screen.queryByRole('table'));
     const cards = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
     expect(new Set(cards)).toEqual(new Set(RECENT_TITLES));
     expect(cards.length).toBe(RECENT_TITLES.length);

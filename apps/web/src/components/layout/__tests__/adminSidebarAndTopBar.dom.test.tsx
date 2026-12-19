@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen } from '@testing-library/react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { ApiConfig } from '../../../api/config';
@@ -22,7 +23,7 @@ describe('AdminSidebarSection gating', () => {
       </AccessProvider>
     );
     expect(screen.getByRole('button', { name: /Teams & Spaces/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Users' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Users' }));
     view.unmount();
 
     render(
@@ -33,6 +34,6 @@ describe('AdminSidebarSection gating', () => {
       </AccessProvider>
     );
     expect(screen.getByRole('button', { name: 'Users' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Teams & Spaces/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Teams & Spaces/ }));
   });
 });

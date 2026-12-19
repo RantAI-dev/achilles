@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -134,7 +135,7 @@ describe('TopBar NotificationCenter & Home DND wiring', () => {
       </RuntimeProvider>
     );
 
-    expect(screen.queryByRole('button', { name: /^Notifications/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /^Notifications/ }));
   });
 
   it('reads and writes /v1/notification-settings from the Home DND button', async () => {
