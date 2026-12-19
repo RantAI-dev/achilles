@@ -448,7 +448,12 @@ impl BlobService {
         .await
         {
             Ok(outcome) => outcome,
-            Err(_elapsed) => return Err(BlobError::Timeout),
+            Err(_elapsed) => {
+                // The copy may already have landed; this attempt's final key is
+                // unreferenced either way, so remove it like the other failures.
+                self.best_effort_delete(&final_key).await;
+                return Err(BlobError::Timeout);
+            }
         };
 
         let detected_type = match verification {

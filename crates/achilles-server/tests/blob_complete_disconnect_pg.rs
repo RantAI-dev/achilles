@@ -12,8 +12,8 @@ mod pg;
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly};
@@ -100,6 +100,7 @@ fn real_s3_config() -> Option<S3Config> {
 struct PausingStore {
     inner: Arc<S3ObjectStore>,
     entered: Arc<AtomicUsize>,
+    panic_read: bool,
     release: Arc<tokio::sync::watch::Sender<bool>>,
     // Kept alive so `release_all` lands even after this store outlives its constructor.
     _release_open: tokio::sync::watch::Receiver<bool>,
@@ -131,6 +132,9 @@ impl ObjectStore for PausingStore {
     ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
         Box::pin(async move {
             self.entered.fetch_add(1, Ordering::SeqCst);
+            if self.panic_read {
+                panic!("PANIC_MARKER_BLOB_COMPLETE");
+            }
             let mut released = self.release.subscribe();
             let _ = released.wait_for(|open| *open).await;
             self.inner.read_verified(key, max_bytes).await
@@ -227,6 +231,7 @@ async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation
     let store = Arc::new(PausingStore {
         inner: inner.clone(),
         entered: Arc::new(AtomicUsize::new(0)),
+        panic_read: false,
         release: Arc::new(release_tx),
         _release_open: release_rx,
     });
@@ -431,6 +436,7 @@ async fn shutdown_waits_for_each_count() {
     let store = Arc::new(PausingStore {
         inner: inner.clone(),
         entered: Arc::new(AtomicUsize::new(0)),
+        panic_read: false,
         release: Arc::new(release_tx),
         _release_open: release_rx,
     });
@@ -586,7 +592,23 @@ struct LimitFixture {
 
 impl LimitFixture {
     async fn new(thumbnail_tasks: PendingTasks, complete_tasks: PendingTasks) -> Option<Self> {
-        let config = real_s3_config()?;
+        Self::new_with_timeout(
+            thumbnail_tasks,
+            complete_tasks,
+            Duration::from_secs(30),
+            false,
+        )
+        .await
+    }
+
+    async fn new_with_timeout(
+        thumbnail_tasks: PendingTasks,
+        complete_tasks: PendingTasks,
+        timeout: Duration,
+        panic_read: bool,
+    ) -> Option<Self> {
+        let mut config = real_s3_config()?;
+        config.timeout = timeout;
         let db = pg::TestDb::new().await;
         let pool = db.pool.clone();
         let (org_id, user_id, cookie) = owner_session(&pool).await;
@@ -597,6 +619,7 @@ impl LimitFixture {
         let store = Arc::new(PausingStore {
             inner: inner.clone(),
             entered: Arc::new(AtomicUsize::new(0)),
+            panic_read,
             release: Arc::new(release_tx),
             _release_open: release_rx,
         });
@@ -773,5 +796,191 @@ async fn complete_past_its_limit_gets_503_and_a_later_complete_succeeds() {
     let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::OK);
     assert_eq!(f.blob_status(id).await, "ready");
+    f.db.finish().await;
+}
+
+/// Process-wide log capture, installed once; lines are picked out by request id.
+#[derive(Clone)]
+struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for CaptureWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for CaptureWriter {
+    type Writer = Self;
+
+    fn make_writer(&'a self) -> Self {
+        self.clone()
+    }
+}
+
+fn capture_sink() -> Arc<Mutex<Vec<u8>>> {
+    static CAPTURE: std::sync::OnceLock<Arc<Mutex<Vec<u8>>>> = std::sync::OnceLock::new();
+    CAPTURE
+        .get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+        .clone()
+}
+
+fn install_log_capture() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let sink = capture_sink();
+        let subscriber = achilles_server::logging::subscriber(
+            tracing::level_filters::LevelFilter::INFO,
+            move || CaptureWriter(sink.clone()),
+        );
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
+}
+
+fn failed_log_lines(request_id: &str) -> Vec<serde_json::Value> {
+    let sink = capture_sink();
+    let text = String::from_utf8(sink.lock().unwrap().clone()).unwrap();
+    text.lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter(|value| value["msg"] == "request failed" && value["request_id"] == request_id)
+        .collect()
+}
+
+async fn wait_failed_lines(request_id: &str, expected: usize) -> Vec<serde_json::Value> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let lines = failed_log_lines(request_id);
+        if lines.len() >= expected {
+            return lines;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {} failure lines for {request_id}",
+            lines.len()
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn final_object_count(f: &LimitFixture, id: Uuid) -> usize {
+    let mut count = 0;
+    let mut token: Option<String> = None;
+    loop {
+        let page = f
+            .inner
+            .list_prefix(&format!("blobs/{}/{id}/", f.org_id), token.as_deref())
+            .await
+            .unwrap();
+        count += page.objects.len();
+        token = page.next_continuation_token;
+        if token.is_none() {
+            break;
+        }
+    }
+    count
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
+    install_log_capture();
+    let Some(f) = LimitFixture::new_with_timeout(
+        PendingTasks::default(),
+        PendingTasks::with_limit(256),
+        Duration::from_millis(500),
+        false,
+    )
+    .await
+    else {
+        return;
+    };
+
+    // Connected client: the timeout answers 504 and the middleware logs it once.
+    let connected_id = f.new_blob("connected.txt", b"connected payload").await;
+    let connected_rid = format!("connected-timeout-{}", Uuid::now_v7());
+    let mut request = f.complete_request(connected_id);
+    request
+        .headers_mut()
+        .insert("x-request-id", connected_rid.parse().unwrap());
+    let response = f.app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
+    let lines = wait_failed_lines(&connected_rid, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(failed_log_lines(&connected_rid).len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["level"], "error");
+    assert_eq!(lines[0]["code"], "timeout");
+    assert_eq!(f.blob_status(connected_id).await, "pending");
+    assert_eq!(final_object_count(&f, connected_id).await, 0);
+
+    // Detached client: abort during the paused verification read. The storage timeout
+    // fires inside the task; the copied final object is removed, the blob stays
+    // pending, and the task logs the failure once itself.
+    let detached_id = f.new_blob("detached.txt", b"detached payload").await;
+    let detached_rid = format!("detached-timeout-{}", Uuid::now_v7());
+    let entered_before = f.store.entered_count();
+    let mut request = f.complete_request(detached_id);
+    request
+        .headers_mut()
+        .insert("x-request-id", detached_rid.parse().unwrap());
+    let app = f.app.clone();
+    let request_handle = tokio::spawn(async move { app.oneshot(request).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while f.store.entered_count() <= entered_before {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the completion never paused"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    request_handle.abort();
+    let _ = request_handle.await;
+
+    let lines = wait_failed_lines(&detached_rid, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(failed_log_lines(&detached_rid).len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["level"], "error");
+    assert_eq!(lines[0]["code"], "timeout");
+    assert_eq!(f.blob_status(detached_id).await, "pending");
+    assert_eq!(final_object_count(&f, detached_id).await, 0);
+    assert_eq!(
+        f.inner
+            .head(&staging_key(f.org_id, detached_id))
+            .await
+            .unwrap(),
+        Some(16)
+    );
+    f.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn panicking_store_answers_500_without_panic_text() {
+    let Some(f) = LimitFixture::new_with_timeout(
+        PendingTasks::default(),
+        PendingTasks::with_limit(256),
+        Duration::from_secs(30),
+        true,
+    )
+    .await
+    else {
+        return;
+    };
+    let id = f.new_blob("panic.txt", b"panic payload").await;
+    let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&body);
+    let parsed: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(parsed["error"]["code"], "internal");
+    assert!(
+        !text.contains("PANIC_MARKER_BLOB_COMPLETE"),
+        "panic text leaked into the response: {text}"
+    );
+    assert_eq!(f.blob_status(id).await, "pending");
     f.db.finish().await;
 }
