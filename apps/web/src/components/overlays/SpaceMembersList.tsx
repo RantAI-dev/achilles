@@ -141,7 +141,14 @@ export const SpaceMembersList: React.FC<{ spaceId: string; spaceName?: string }>
   const membersQuery = useSpaceMembers(spaceId);
   const directoryQuery = useDirectory({ enabled: canAccess('contacts') });
   const [search, setSearch] = useState('');
-  const [grantsTarget, setGrantsTarget] = useState<RemainingGrantsTarget | null>(null);
+  // Pending cleanups accumulate: a second removal before the first list answered must
+  // not replace (and lose) the first person.
+  const [grantsTargets, setGrantsTargets] = useState<RemainingGrantsTarget[]>([]);
+  const addGrantsTarget = (target: RemainingGrantsTarget) => {
+    setGrantsTargets((prev) =>
+      prev.some((t) => t.spaceId === target.spaceId && t.userId === target.userId) ? prev : [...prev, target],
+    );
+  };
 
   const members = membersQuery.data ?? [];
   const people = useMemo(
@@ -208,7 +215,7 @@ export const SpaceMembersList: React.FC<{ spaceId: string; spaceName?: string }>
                   isYou={member.userId === currentUser.id}
                   memberRole={member.role}
                   spaceName={spaceName}
-                  onRemovedByOther={setGrantsTarget}
+                  onRemovedByOther={addGrantsTarget}
                 />
               ))}
             </div>
@@ -248,10 +255,10 @@ export const SpaceMembersList: React.FC<{ spaceId: string; spaceName?: string }>
         </>
       )}
       <RemainingDirectGrantsDialog
-        open={grantsTarget !== null}
-        targets={grantsTarget ? [grantsTarget] : []}
+        open={grantsTargets.length > 0}
+        targets={grantsTargets}
         onOpenChange={(next) => {
-          if (!next) setGrantsTarget(null);
+          if (!next) setGrantsTargets([]);
         }}
       />
     </div>
