@@ -13,6 +13,9 @@
 #[path = "../../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[path = "../support/events.rs"]
+mod events;
+
 mod asset_guard;
 mod blob_guard;
 mod ledger;
