@@ -34,12 +34,17 @@ use uuid::Uuid;
 
 const LIMIT: u64 = 1_000_000;
 
+/// One stored object: bytes, stored content type, stored disposition.
+type StoredObject = (Vec<u8>, Option<String>, Option<String>);
+/// The verification gate: `(entered, release)` notifications.
+type ReadGate = (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>);
+
 /// In-memory object store; `read_pause` holds verification open for the disconnect race.
 #[derive(Clone, Default)]
 struct MemStore {
-    objects: Arc<Mutex<HashMap<String, (Vec<u8>, Option<String>, Option<String>)>>>,
+    objects: Arc<Mutex<HashMap<String, StoredObject>>>,
     deletes: Arc<Mutex<Vec<String>>>,
-    read_pause: Arc<Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>>,
+    read_pause: Arc<Mutex<Option<ReadGate>>>,
 }
 
 impl MemStore {
@@ -70,7 +75,7 @@ impl MemStore {
         self.deletes.lock().unwrap().clone()
     }
 
-    fn arm_read_pause(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+    fn arm_read_pause(&self) -> ReadGate {
         let entered = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
         *self.read_pause.lock().unwrap() = Some((entered.clone(), release.clone()));
