@@ -64,12 +64,14 @@ pub async fn link_access_by_id(
     ctx: &WorkspaceContext<'_>,
     link_id: Uuid,
 ) -> Result<LinkAccess, WorkspaceError> {
+    // The use row first, without touching the link row: a caller with none gets the same 404
+    // as an unknown id, at once, and never waits on a writer holding the link lock.
+    if !read::has_use(conn, ctx.caller.org_id, link_id, ctx.caller.user_id).await? {
+        return Err(WorkspaceError::NotFound);
+    }
     let link = read::by_id_shared(conn, ctx.caller.org_id, link_id)
         .await?
         .ok_or(WorkspaceError::NotFound)?;
-    if !read::has_use(conn, ctx.caller.org_id, link.id, ctx.caller.user_id).await? {
-        return Err(WorkspaceError::NotFound);
-    }
     admit(conn, ctx, &link).await
 }
 

@@ -380,6 +380,36 @@ describe('the share dialog', () => {
     ).toBe(listFetches);
   });
 
+  it('6d: a link ending more than 24.8 days out arms a capped timer and arms it again', async () => {
+    const MAX_TIMER_MS = 2_147_483_647;
+    const realSetTimeout = globalThis.setTimeout;
+    const armed: { ms: number; run: () => void }[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      armed.push({ ms: ms ?? 0, run: fn });
+      return realSetTimeout(fn, ms, ...(rest as []));
+    }) as typeof setTimeout;
+    try {
+      await linkViaApi(LAUNCH_PLAN_ID, {
+        role: 'viewer',
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      });
+      mountDrive(driveRuntime([]));
+      const dialog = await openShareFromRow(LAUNCH_PLAN);
+      expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
+      // The row timer is capped at the largest setTimeout delay, never beyond it.
+      expect(armed.every((t) => t.ms <= MAX_TIMER_MS)).toBe(true);
+      const capped = armed.find((t) => t.ms === MAX_TIMER_MS);
+      expect(capped).toBeTruthy();
+      // When that capped wait ends, the row arms the next wait instead of going quiet.
+      const count = armed.length;
+      act(() => capped!.run());
+      expect(armed.length).toBeGreaterThan(count);
+      expect(armed.slice(count).every((t) => t.ms <= MAX_TIMER_MS)).toBe(true);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  });
+
   it('7: a new link is shown once; copy reports only after it worked, and nothing stays behind', async () => {
     let createdUrl = '';
     const capture: DemoRewrite = (req, body) => {

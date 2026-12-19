@@ -42,15 +42,21 @@ impl WorkspaceService {
         caller.require_not_guest()?;
         self.require_viewable(caller, asset_id).await?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
         // Every lock before the access read: the link row next, then the share locks on the rows
         // whose removals replace access (`gate`). Nothing waits between the read and the write
         // below, so a removal either committed before the read or lands after this commits. The
-        // link's absence is only answered after the checks, as before: 403 and 400 still come
-        // ahead of the link's 404.
+        // gate also returns the caller's role as locked in the database, replacing the
+        // session's copy for every check below. The link's absence is only answered after the
+        // checks, as before: 403 and 400 still come ahead of the link's 404.
         let locked = read::by_id_locked(&mut tx, caller.org_id, asset_id, link_id).await?;
-        super::gate::lock_access_inputs(&mut tx, caller.org_id, caller.user_id, &row).await?;
+        let fresh_role =
+            super::gate::lock_access_inputs(&mut tx, caller.org_id, caller.user_id, &row).await?;
+        let fresh_caller = WorkspaceCaller {
+            role: fresh_role,
+            ..caller.clone()
+        };
+        let ctx = WorkspaceContext::new(&fresh_caller, self.perm.as_ref(), &self.hooks);
         let access = AccessContext::load(&mut tx, &ctx).await?;
         let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         let ceiling = grant_ceiling(&access, &row, &view)?;
@@ -108,7 +114,7 @@ impl WorkspaceService {
         let updated = read::by_id(&mut tx, caller.org_id, asset_id, link_id)
             .await?
             .ok_or_else(missing_row)?;
-        caller
+        fresh_caller
             .audit(
                 &mut tx,
                 "workspace.share_link_changed",

@@ -398,11 +398,12 @@ export async function handleOpenShareLink(ctx: RequestContext): Promise<Response
   if (hasToken) {
     link = shareLinkByTokenHash(ctx.store, caller.orgId, hashShareLinkToken(token));
   } else {
-    if (!rawLinkId || !parseUuid(rawLinkId)) {
+    const linkId = rawLinkId ? parseUuid(rawLinkId) : null;
+    if (!linkId) {
       return invalid(ctx.requestId, [fieldError('/linkId', 'invalid', 'Use a valid UUID.')]);
     }
     const found = ctx.store.workspace.shareLinks.find(
-      (l) => l.orgId === caller.orgId && l.id === rawLinkId,
+      (l) => l.orgId === caller.orgId && l.id === linkId,
     );
     const used =
       found !== undefined &&
