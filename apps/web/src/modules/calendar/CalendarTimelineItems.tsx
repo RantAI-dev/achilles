@@ -241,6 +241,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                 left: leftStyle,
                 width: widthStyle,
                 scrollMarginTop: 'var(--cal-sticky-header-height, 64px)',
+                // On a phone the tab bar floats over the bottom of the grid.
+                scrollMarginBottom: 'var(--phone-tab-clear, 0px)',
               }}
               onClick={(e) => e.stopPropagation()}
               className={`@container absolute z-10 rounded-[5px] pl-2.5 pr-2 text-left transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.985] overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:z-20 ${
