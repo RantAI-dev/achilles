@@ -59,7 +59,9 @@ pub use reconcile::{
     run_storage_reconcile_loop, run_storage_reconcile_loop_with_page_size,
     run_storage_reconcile_once,
 };
-pub use retry::{IsRetryable, IsStorageLimit, retry_after_prune, retry_retryable};
+pub use retry::{
+    IsRetryable, IsStorageLimit, retry_after_prune, retry_once_before, retry_retryable,
+};
 
 /// The storage quota contributors registered at boot, shared by every guard and the reconciler.
 pub type Contributors = Arc<[Arc<dyn StorageQuotaContributor<PgConnection>>]>;

@@ -90,6 +90,10 @@ impl IsRetryable for WorkspaceError {
         match self {
             WorkspaceError::Hook(cause) => cause.is_retryable,
             WorkspaceError::Database(cause) => achilles_db::is_retryable_error(cause),
+            // Tuple and audit writes carry the shared classification computed where their
+            // database error was known; a fresh transaction is their retry too.
+            WorkspaceError::Perm(err) => err.is_retryable(),
+            WorkspaceError::Audit(err) => err.is_retryable(),
             _ => false,
         }
     }
@@ -169,6 +173,28 @@ where
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+/// Runs `op` once, then once more when its error is retryable ([`IsRetryable`]) and
+/// `deadline` has not passed: one fresh transaction, no backoff, and no retry starts
+/// after the caller's deadline. [`retry_retryable`] is the multi-retry form for callers
+/// whose budget runs from the first failure; a caller with an absolute deadline (one
+/// request serving many transactions) needs this form so the deadline, not the failure,
+/// bounds the retries.
+pub async fn retry_once_before<T, E, F, Fut>(
+    deadline: tokio::time::Instant,
+    mut op: F,
+) -> Result<T, E>
+where
+    E: IsRetryable,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    match op().await {
+        Ok(value) => Ok(value),
+        Err(err) if err.is_retryable() && tokio::time::Instant::now() < deadline => op().await,
+        Err(err) => Err(err),
     }
 }
 
