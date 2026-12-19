@@ -10,6 +10,7 @@ use std::time::Duration;
 use achilles_audit::{Actor, ActorType, AuditEvent, Outcome};
 use achilles_core::request_id::RequestId;
 use achilles_core::workspace_hooks::HookActor;
+use achilles_db::jobs::{NewScheduledJob, schedule_job};
 use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -18,6 +19,10 @@ use crate::WorkspaceHooks;
 use crate::WorkspaceService;
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::trash::asset_blob_refs;
+use crate::assets::trash_summary::{
+    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_JOB_DELAY_MS, epoch_ms_now,
+    record_trash_summary_if_absent,
+};
 use crate::assets::view::AccessContext;
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
@@ -360,59 +365,7 @@ struct TrashWalk<'a> {
     deadline: tokio::time::Instant,
     manageable: &'a [Uuid],
     call_id: Uuid,
-}
-
-/// The advisory-lock key one Empty Trash call holds: the call id's high half, whose
-/// collision with another live call would only delay that call's recovery.
-fn trash_call_lock_key(call_id: Uuid) -> i64 {
-    i64::try_from(call_id.as_u128() >> 64).unwrap_or(0)
-}
-
-/// The session advisory lock one Empty Trash call holds on a dedicated pooled
-/// connection from before its walk until its summary lands. It keeps
-/// [`WorkspaceService::recover_orphaned_trash_summaries`] from summarizing a call
-/// that is still walking: recovery only proceeds by trying the transaction form of
-/// the same lock, which fails while a session holds it. The connection is held for
-/// the walk, so the pool needs a second connection for the walk's own transactions
-/// (the default pool is ten); if none is free the call fails before any purge
-/// rather than walk unlocked. A connection cut mid-walk ends the session and
-/// releases the lock with it, which is exactly the orphaned case recovery handles.
-struct TrashCallLock {
-    conn: Option<sqlx::pool::PoolConnection<sqlx::Postgres>>,
-    key: i64,
-}
-
-impl TrashCallLock {
-    async fn acquire(pool: &PgPool, call_id: Uuid) -> Result<Self, WorkspaceError> {
-        let key = trash_call_lock_key(call_id);
-        let mut conn = pool.acquire().await?;
-        sqlx::query("SELECT pg_advisory_lock($1)")
-            .bind(key)
-            .execute(&mut *conn)
-            .await?;
-        Ok(Self {
-            conn: Some(conn),
-            key,
-        })
-    }
-
-    async fn release(mut self) {
-        let Some(mut conn) = self.conn.take() else {
-            return;
-        };
-        // A failed unlock would leave the session lock held on a pooled connection
-        // returned for reuse: close the connection instead of pooling it locked.
-        match sqlx::query("SELECT pg_advisory_unlock($1)")
-            .bind(self.key)
-            .execute(&mut *conn)
-            .await
-        {
-            Ok(_) => drop(conn),
-            Err(_) => {
-                let _ = conn.close().await;
-            }
-        }
-    }
+    started_at_ms: i64,
 }
 
 impl WorkspaceService {
@@ -513,11 +466,12 @@ impl WorkspaceService {
     /// which leaves `next_cursor` `None` beside `has_more` true: then `None` means start
     /// again from the top. The audit transaction always runs after the deadline: it is
     /// the record the partial outcome needs, and one attempt already in flight finishes
-    /// its commit rather than being cut halfway through. If the connection drops
-    /// after purges committed but before that summary lands (or during its COMMIT),
-    /// the next Empty Trash call in the org records the count from the per-asset
-    /// audit rows under this call's id — see
-    /// [`WorkspaceService::recover_orphaned_trash_summaries`].
+    /// its commit rather than being cut halfway through. The first page with a row
+    /// also schedules the `workspace.trash_summary` job a few minutes out: if the
+    /// connection drops after purges committed but before the summary lands (or
+    /// during its COMMIT, reply lost), that job records the count from the
+    /// per-asset audit rows under this call's id, exactly once — see
+    /// `TrashSummaryJob`.
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
@@ -545,29 +499,28 @@ impl WorkspaceService {
         let cursor = trash_cursor(cursor)?;
         let started = tokio::time::Instant::now();
         let deadline = started + budget;
-        self.recover_orphaned_trash_summaries(caller.org_id).await;
+        let started_at_ms = epoch_ms_now();
         let manageable = self.manageable_space_ids(caller).await?;
         let call_id = Uuid::now_v7();
-        let lock = TrashCallLock::acquire(&self.pool, call_id).await?;
-        let result = self
-            .empty_trash_walk(TrashWalk {
-                caller,
-                limit,
-                cursor,
-                started,
-                budget,
-                deadline,
-                manageable: &manageable,
-                call_id,
-            })
-            .await;
-        lock.release().await;
-        result
+        self.empty_trash_walk(TrashWalk {
+            caller,
+            limit,
+            cursor,
+            started,
+            budget,
+            deadline,
+            manageable: &manageable,
+            call_id,
+            started_at_ms,
+        })
+        .await
     }
 
-    /// The walk and summary of one Empty Trash call under its call lock (see
-    /// [`WorkspaceService::empty_trash_within`]): every purge carries `call_id`, and
-    /// the summary recorded at the end carries it too.
+    /// The walk and summary of one Empty Trash call (see
+    /// [`WorkspaceService::empty_trash_within`]): every purge carries `call_id`, the
+    /// summary recorded at the end carries it too, and the first page schedules the
+    /// `workspace.trash_summary` job that records the same summary if this walk
+    /// never lands it.
     async fn empty_trash_walk(
         &self,
         walk: TrashWalk<'_>,
@@ -581,6 +534,7 @@ impl WorkspaceService {
             deadline,
             manageable,
             call_id,
+            started_at_ms,
         } = walk;
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
@@ -588,6 +542,7 @@ impl WorkspaceService {
         let mut exhausted = false;
         let mut read_failed = false;
         let mut timed_out = false;
+        let mut summary_job_scheduled = false;
         'walk: loop {
             if attempted >= limit || scanned >= EMPTY_TRASH_MAX_SCANNED {
                 break;
@@ -605,6 +560,11 @@ impl WorkspaceService {
                 }
                 Err(err) => return Err(err),
             };
+            if !page.is_empty() && !summary_job_scheduled {
+                self.schedule_trash_summary_job(caller, call_id, started_at_ms)
+                    .await?;
+                summary_job_scheduled = true;
+            }
             let take = page.len().min(EMPTY_TRASH_MAX_SCANNED - scanned);
             let rows = page.get(..take).unwrap_or(&[]);
             let held_ids = match self.held_asset_ids(caller.org_id, rows).await {
@@ -714,172 +674,60 @@ impl WorkspaceService {
             };
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        caller
-            .audit(
-                &mut tx,
-                "workspace.trash_emptied",
-                "workspace_trash",
-                caller.org_id,
-                json!({
-                    "purgedCount": outcome.purged_count,
-                    "skippedHeldCount": outcome.skipped_held_count,
-                    "skippedRefusedCount": outcome.skipped_refused_count,
-                    "failedCount": outcome.failed_count,
-                    "hasMore": outcome.has_more,
-                    "emptyTrashCallId": call_id,
-                }),
-            )
+        let event = AuditEvent {
+            org_id: Some(caller.org_id),
+            actor: caller.actor()?,
+            request_id: caller.request_id.clone(),
+            action: "workspace.trash_emptied".to_owned(),
+            object_type: Some("workspace_trash".to_owned()),
+            object_id: Some(caller.org_id),
+            outcome: Outcome::Succeeded,
+            metadata: json!({
+                "purgedCount": outcome.purged_count,
+                "skippedHeldCount": outcome.skipped_held_count,
+                "skippedRefusedCount": outcome.skipped_refused_count,
+                "failedCount": outcome.failed_count,
+                "hasMore": outcome.has_more,
+                "emptyTrashCallId": call_id,
+            }),
+        };
+        record_trash_summary_if_absent(&mut tx, caller.org_id, call_id, started_at_ms, &event)
             .await?;
         tx.commit().await?;
         Ok(outcome)
     }
 
-    /// Records the summary of any Empty Trash call in this org whose purges committed
-    /// but whose summary never landed — the connection dropped between the purges and
-    /// the audit, or the audit's COMMIT itself was cut and its reply lost. Each such
-    /// call's per-asset audit rows, written in the purge transactions themselves,
-    /// carry its call id, actor and request id, so the count is rebuilt from them
-    /// under the person who called. Exactly once: the summary insert runs only under
-    /// the call's advisory lock (a live call holds the session form, so recovery
-    /// skips it) with a recheck that no summary for the call id exists yet, and a
-    /// COMMIT whose reply is lost is settled by that same recheck on the next call —
-    /// landed means present, rolled back means still orphaned. Skipped-held,
-    /// skipped-refused and failed counts were never written per asset, so a recovered
-    /// summary reports them as zero beside `recovered: true`; the purged count, the
-    /// count auditors sum, is exact. Best effort at the head of every Empty Trash
-    /// call in the org: a failure is logged and the call proceeds, and the next call
-    /// tries again. At most ten orphaned calls are recovered per call, oldest first.
-    async fn recover_orphaned_trash_summaries(&self, org_id: Uuid) {
-        if let Err(err) = self.recover_orphaned_summaries_inner(org_id).await {
-            tracing::warn!(
-                metric = "workspace_trash_summary_recovery_failed",
-                org_id = %org_id,
-                error = %err,
-                "orphaned trash summary recovery failed"
-            );
-        }
-    }
-
-    async fn recover_orphaned_summaries_inner(&self, org_id: Uuid) -> Result<(), WorkspaceError> {
-        type OrphanCandidate = (String, String, Option<Uuid>, Option<String>, i64);
-        let candidates: Vec<OrphanCandidate> = sqlx::query_as(
-            "SELECT a.metadata->>'emptyTrashCallId', a.actor_type, a.actor_id, \
-                        a.request_id, count(*)::bigint \
-                 FROM audit_logs a \
-                 WHERE a.org_id = $1 AND a.action = 'workspace.asset_purged' \
-                   AND a.metadata->>'reason' = 'empty_trash' \
-                   AND a.metadata->>'emptyTrashCallId' IS NOT NULL \
-                   AND NOT EXISTS (SELECT 1 FROM audit_logs s \
-                                   WHERE s.org_id = $1 \
-                                     AND s.action = 'workspace.trash_emptied' \
-                                     AND s.metadata->>'emptyTrashCallId' \
-                                         = a.metadata->>'emptyTrashCallId') \
-                 GROUP BY 1, 2, 3, 4 ORDER BY min(a.created_at) LIMIT 10",
-        )
-        .bind(org_id)
-        .fetch_all(&self.pool)
-        .await?;
-        for (call_text, actor_type, actor_id, request_id, _count) in candidates {
-            let Some(call_id) = Uuid::parse_str(&call_text).ok() else {
-                continue;
-            };
-            let Some(actor_id) = actor_id else {
-                continue;
-            };
-            let kind = match actor_type.as_str() {
-                "user" => ActorType::User,
-                "guest" => ActorType::Guest,
-                _ => continue,
-            };
-            let Ok(actor) = Actor::new(kind, actor_id) else {
-                continue;
-            };
-            let request_id = request_id.as_deref().and_then(|stored| {
-                let parsed = RequestId::from_header(Some(stored));
-                if parsed.as_str() == stored {
-                    Some(parsed)
-                } else {
-                    None
-                }
-            });
-            if let Err(err) = self
-                .recover_one_summary(org_id, call_id, actor, request_id)
-                .await
-            {
-                tracing::warn!(
-                    metric = "workspace_trash_summary_recovery_failed",
-                    org_id = %org_id,
-                    error = %err,
-                    "orphaned trash summary recovery failed for a call"
-                );
-            }
-        }
-        Ok(())
-    }
-
-    /// Records one orphaned call's summary under its call lock, or leaves it when the
-    /// call is still walking (lock held), already summarized, or its purges committed
-    /// none. A commit whose reply is lost returns its error here; the summary may
-    /// still have landed, and the next call's recheck settles which.
-    async fn recover_one_summary(
+    /// Schedules this call's summary job in its own short transaction, before any
+    /// purge of the call: if this transaction cannot commit, the call fails with
+    /// nothing purged and the client retries; once it commits, the summary is owed
+    /// by the job however the walk ends (future dropped, connection cut, COMMIT
+    /// reply lost). No dedupe key: each call schedules exactly one row, and a
+    /// duplicate schedule would still be harmless because the writers recheck.
+    async fn schedule_trash_summary_job(
         &self,
-        org_id: Uuid,
+        caller: &WorkspaceCaller,
         call_id: Uuid,
-        actor: Actor,
-        request_id: Option<RequestId>,
+        started_at_ms: i64,
     ) -> Result<(), WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-            .bind(trash_call_lock_key(call_id))
-            .fetch_one(&mut *tx)
-            .await?;
-        if !locked {
-            return Ok(());
-        }
-        let summarized: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM audit_logs \
-             WHERE org_id = $1 AND action = 'workspace.trash_emptied' \
-               AND metadata->>'emptyTrashCallId' = $2)",
+        schedule_job(
+            &mut tx,
+            &NewScheduledJob {
+                id: Uuid::now_v7(),
+                org_id: caller.org_id,
+                kind: EMPTY_TRASH_SUMMARY_JOB_KIND.to_owned(),
+                run_at_ms: epoch_ms_now().saturating_add(TRASH_SUMMARY_JOB_DELAY_MS),
+                payload: json!({
+                    "callId": call_id,
+                    "actorType": if caller.is_guest() { "guest" } else { "user" },
+                    "actorId": caller.user_id,
+                    "requestId": caller.request_id.as_ref().map(RequestId::as_str),
+                    "startedAtMs": started_at_ms,
+                }),
+                dedupe_key: None,
+            },
         )
-        .bind(org_id)
-        .bind(call_id.to_string())
-        .fetch_one(&mut *tx)
         .await?;
-        if summarized {
-            return Ok(());
-        }
-        let purged: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM audit_logs \
-             WHERE org_id = $1 AND action = 'workspace.asset_purged' \
-               AND metadata->>'reason' = 'empty_trash' \
-               AND metadata->>'emptyTrashCallId' = $2",
-        )
-        .bind(org_id)
-        .bind(call_id.to_string())
-        .fetch_one(&mut *tx)
-        .await?;
-        if purged == 0 {
-            return Ok(());
-        }
-        let event = AuditEvent {
-            org_id: Some(org_id),
-            actor,
-            request_id,
-            action: "workspace.trash_emptied".to_owned(),
-            object_type: Some("workspace_trash".to_owned()),
-            object_id: Some(org_id),
-            outcome: Outcome::Succeeded,
-            metadata: json!({
-                "purgedCount": purged,
-                "skippedHeldCount": 0,
-                "skippedRefusedCount": 0,
-                "failedCount": 0,
-                "hasMore": false,
-                "emptyTrashCallId": call_id,
-                "recovered": true,
-            }),
-        };
-        achilles_audit::record(&mut tx, &event).await?;
         tx.commit().await?;
         Ok(())
     }
