@@ -81,8 +81,22 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
   const [customDate, setCustomDate] = useState('');
   const [dateError, setDateError] = useState<string | null>(null);
 
-  const live = link.status === 'live';
-  const expired = link.status === 'expired';
+  // The fetched status goes stale while the dialog stays open: a link whose end date passes
+  // here turns expired on its own, warning and all, without waiting for a refetch.
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!link.expiresAt) return;
+    const end = Date.parse(link.expiresAt);
+    if (Number.isNaN(end)) return;
+    const delay = end - Date.now();
+    if (delay <= 0) return;
+    const timer = setTimeout(() => setNowMs(Date.now()), delay + 25);
+    return () => clearTimeout(timer);
+  }, [link.expiresAt]);
+  const expired =
+    link.status === 'expired' ||
+    (link.expiresAt != null && Date.parse(link.expiresAt) <= nowMs);
+  const live = link.status === 'live' && !expired;
   const linkName = `link by ${creatorName}, ${dateLabel(link.createdAt, true)}`;
   const pending = updateLink.isPending || revokeLink.isPending;
   const error = dateError ?? updateLink.error ?? revokeLink.error;
