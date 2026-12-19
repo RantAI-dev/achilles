@@ -1,5 +1,6 @@
-//! Whether a database error refuses the data it came from. The outbox and the storage repair
-//! both need the same answer, so the list of refusing SQLSTATE classes lives here once.
+//! Whether a database error refuses the data it came from, and whether a fresh transaction may
+//! clear it. The outbox and the storage repair both need the same answers, so the lists of
+//! refusing SQLSTATE classes and of undecodable errors live here once.
 
 /// Whether `err` is a refusal of the row itself: the database raised an error for the row's
 /// write with a SQLSTATE in class 22 (data exception), 23 (integrity constraint violation), 27
@@ -16,5 +17,106 @@ pub fn refuses_row(err: &sqlx::Error) -> bool {
             Some("22" | "23" | "27" | "P0")
         ),
         _ => false,
+    }
+}
+
+/// Whether a retry of the same work can clear `err`. A refusal of the data stays the same on every
+/// retry: a database error of class 22, 23, 27 or P0 (see [`refuses_row`]), or a value
+/// the code cannot decode. Everything else may clear: a deadlock, a timeout, a failover or
+/// shutdown, a lost connection, an exhausted pool, a worker that stopped.
+pub fn is_retryable_error(err: &sqlx::Error) -> bool {
+    !(refuses_row(err)
+        || matches!(
+            err,
+            sqlx::Error::ColumnDecode { .. }
+                | sqlx::Error::Decode(_)
+                | sqlx::Error::TypeNotFound { .. }
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+    use std::fmt;
+
+    use super::is_retryable_error;
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn an_error_is_retryable_unless_the_data_is_refused_or_undecodable() {
+        for code in [
+            "40P01", "40001", "55P03", "57P01", "57014", "53300", "53200", "08006", "08003",
+            "25P02",
+        ] {
+            assert!(
+                is_retryable_error(&database_error(code)),
+                "{code} clears on a fresh transaction"
+            );
+        }
+        for code in ["23514", "23503", "22001", "27000", "P0001"] {
+            assert!(
+                !is_retryable_error(&database_error(code)),
+                "{code} refuses the data"
+            );
+        }
+        assert!(
+            is_retryable_error(&sqlx::Error::PoolTimedOut),
+            "a pool timeout clears on a fresh transaction"
+        );
+        assert!(
+            is_retryable_error(&sqlx::Error::Io(std::io::Error::other("connection reset"))),
+            "a lost connection clears on a fresh transaction"
+        );
+        assert!(
+            !is_retryable_error(&sqlx::Error::Decode("bad value".into())),
+            "a value the code cannot decode stays the same on a retry"
+        );
+        assert!(
+            !is_retryable_error(&sqlx::Error::TypeNotFound {
+                type_name: "uuid".into()
+            }),
+            "a type the code does not know stays the same on a retry"
+        );
     }
 }

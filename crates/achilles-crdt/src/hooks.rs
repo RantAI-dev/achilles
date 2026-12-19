@@ -118,13 +118,10 @@ async fn purge(conn: &mut PgConnection, org_id: Uuid, asset_id: Uuid) -> Result<
     Ok(())
 }
 
-/// Maps a database error of a hook to the hook's error. A deadlock, a serialization failure or a
-/// lock timeout is retryable, so the caller may run the transaction again.
+/// Maps a database error of a hook to the hook's error, using the shared retry rule
+/// ([`achilles_db::is_retryable_error`]) the doc on `StorageHookError.is_retryable` states.
 pub(crate) fn hook_failure(err: sqlx::Error) -> StorageHookError {
-    let is_retryable = err
-        .as_database_error()
-        .and_then(|db| db.code())
-        .is_some_and(|code| matches!(code.as_ref(), "40P01" | "40001" | "55P03"));
+    let is_retryable = achilles_db::is_retryable_error(&err);
     StorageHookError {
         hook: HOOK,
         message: err.to_string(),
@@ -148,7 +145,63 @@ pub(crate) fn hook_error(err: CrdtError) -> StorageHookError {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+    use std::fmt;
+
     use super::*;
+
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn a_failover_is_retryable_and_a_data_refusal_is_final() {
+        assert!(
+            hook_failure(database_error("57P01")).is_retryable,
+            "57P01 (admin shutdown / failover) clears on a fresh transaction"
+        );
+        assert!(
+            !hook_failure(database_error("23514")).is_retryable,
+            "23514 (check violation) refuses the data on every retry"
+        );
+    }
 
     #[test]
     fn a_crdt_error_is_final_and_names_the_hook() {
@@ -173,9 +226,12 @@ mod tests {
     }
 
     #[test]
-    fn a_database_error_without_a_sql_state_is_final() {
+    fn a_database_error_without_a_sql_state_is_retryable() {
         let err = hook_error(CrdtError::Db(sqlx::Error::PoolTimedOut));
         assert_eq!(err.hook, "crdt");
-        assert!(!err.is_retryable);
+        assert!(
+            err.is_retryable,
+            "an exhausted pool clears on a fresh transaction"
+        );
     }
 }

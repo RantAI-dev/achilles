@@ -6,7 +6,7 @@ mod refusal;
 mod request_tx;
 mod retry;
 
-pub use refusal::refuses_row;
+pub use refusal::{is_retryable_error, refuses_row};
 pub use request_tx::begin_request;
 
 use std::future::Future;
