@@ -339,24 +339,30 @@ export async function joinDoc(
   const ws = new WebSocket(wsUrl.toString(), wsOpts as unknown as string[]);
   const client = new DocClient(ws, events);
   Y.applyUpdate(client.doc, state.update);
-  const opened = new Promise<void>((resolve, reject) => {
-    ws.addEventListener("open", () => resolve(), { once: true });
-    ws.addEventListener("error", () => reject(new Refused("connect_error")), { once: true });
-  });
-  await Promise.race([
-    opened,
-    Bun.sleep(10_000).then(() => {
-      throw new Refused("connect_timeout");
-    }),
-  ]);
-  ws.send(JSON.stringify({ type: "auth", ticket }));
-  ws.send(concat(Uint8Array.of(TAG.HELLO), encodeVaruint(state.generation), Y.encodeStateVector(client.doc)));
-  const sync = await client.awaitSync(10_000);
-  Y.applyUpdate(client.doc, sync.diff, "remote");
-  client.generation = sync.generation;
-  client.role = sync.role;
-  client.startHeartbeat();
-  return { client, shared: state };
+  try {
+    const opened = new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve(), { once: true });
+      ws.addEventListener("error", () => reject(new Refused("connect_error")), { once: true });
+    });
+    await Promise.race([
+      opened,
+      Bun.sleep(10_000).then(() => {
+        throw new Refused("connect_timeout");
+      }),
+    ]);
+    ws.send(JSON.stringify({ type: "auth", ticket }));
+    ws.send(concat(Uint8Array.of(TAG.HELLO), encodeVaruint(state.generation), Y.encodeStateVector(client.doc)));
+    const sync = await client.awaitSync(10_000);
+    Y.applyUpdate(client.doc, sync.diff, "remote");
+    client.generation = sync.generation;
+    client.role = sync.role;
+    client.startHeartbeat();
+    return { client, shared: state };
+  } catch (err) {
+    // An abandoned socket keeps one of the person's slots until the idle timeout.
+    client.close();
+    throw err;
+  }
 }
 
 export const SENTENCES = [

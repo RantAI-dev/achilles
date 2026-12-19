@@ -141,7 +141,8 @@ small text edits at a steady rate, ACK and first-peer-arrival latency per edit, 
 check at the end of each step. This section lives here rather than in the staging runbook because
 the limits it ends at are protocol constants defined above; the runbook stays procedure.
 
-On staging (4 CPUs, about 8 GiB RAM; the server idles at 124 MiB and never restarted): the first
+On staging (4 CPUs, about 8 GiB RAM; the server idles at 124 MiB and never restarted), with the
+loader on another machine in the same network: the first
 step as planned, 10 documents with 5 editors each, opened only 24 sockets and refused 26. The
 binding limit is per person: 12 document sockets (`max_document_sockets_per_user`), answered
 after the auth frame with an `ERROR` frame (`rate_limited`) and close `4429`, before HELLO or
@@ -176,23 +177,32 @@ never binds. Three minutes per step, same stop rules, memory stop at 2.5 GiB:
 | 200 x 5 | 1000 | 696 MiB | 56 ms | 90 ms |
 | 400 x 2 | 800 | 811 MiB | 59 ms | 121 ms |
 
+All steps ran one after another in the same server process, which keeps memory after rooms close,
+so "Memory max" is the highest value so far and not the cost of that step.
+
 No stop rule fired: no refusals, no unexpected closes, every document converged, `/ready` ok,
 and memory stayed far under 2.5 GiB. The process limits were not reached either: peak rooms
 400 of `max_rooms` 1000, and the byte budget below was nowhere near binding for documents of
-about 20 KB. Latency is the first pressure the ladder does show, rising with socket count;
-CPU peaks sampled 92 to 95% in `docker stats`, where 100% is one CPU, so about one of the four,
-at every step including the smallest: brief peaks around sign-ins and joins, not steady edit load. For scale against
-the server's own estimate (`crates/achilles-collab/src/config.rs`: `byte_cap` 1 GiB counted at
-`memory_multiple` 8, one organization at most `org_share_percent` 50, i.e. 64 MiB of document
-bytes per organization): at the ladder top, 800 sockets and 400 rooms held about 1 MiB of
-memory per socket, dominated by socket and room overhead rather than document bytes, so the
-byte estimate binds only for large documents, while `max_rooms` binds first for many small
-ones. Per person the limits are 12 document sockets and 10 gateway sockets; per process they
-are 1000 rooms, 1000 pre-auth sockets (20 per IP, answered 429 at upgrade), and per-socket
-frame and byte rates (60 frames/s burst 120, 2 MiB/s).
+about 20 KB. Latency is the first pressure the ladder does show, rising with socket count. The
+loader ran on the same machine and its own delay was not measured, so these latencies include it
+and the server alone is at least this fast. CPU peaks sampled 92 to 95% in `docker stats`, where
+100% is one CPU, so about one of the four, at every step including the smallest: brief peaks
+around sign-ins and joins, not steady edit load.
+
+Within one step memory grew by about 0.2 MiB per socket (213 MiB for 1000 sockets, 179 MiB for
+800). The whole process at the top, divided by its open sockets, is about 1 MiB per socket, which
+is the safe figure to plan with. For scale against the server's own estimate
+(`crates/achilles-collab/src/config.rs`: `byte_cap` 1 GiB counted at `memory_multiple` 8, one
+organization at most `org_share_percent` 50, i.e. 64 MiB of document bytes per organization): the
+byte estimate binds only for large documents, while `max_rooms` binds first for many small ones.
+Per person the limits are 12 document sockets and 10 gateway sockets; per process they are 1000
+rooms, 1000 pre-auth sockets (20 per IP, answered 429 at upgrade), and per-socket frame and byte
+rates (60 frames/s burst 120, 2 MiB/s).
 
 Not measured: the pre-auth 429 admission refusal (joins were paced; the observed refusal is
 the post-auth 4429 above, and some clients surface it only as close 1006 with the
 `rate_limited` error frame); memory returning to the OS after rooms close (only the retained
-plateau above was observed); more than one server process; and document-store latency beyond
-the grow step's ACK p95 of 42 ms (documents store through PostgreSQL, not object storage).
+plateau above was observed); more than one server process; reconnects (the loader opens each
+socket once, and none closed unexpectedly); and how long the document store itself takes. The
+grow step's ACK p95 of 42 ms is not that: the server sends peers the update before the ACK, and
+peers had it within 5 ms (p95), so the rest arose after the store, on the network or in the loader.
