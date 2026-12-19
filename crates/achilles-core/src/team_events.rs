@@ -1,16 +1,17 @@
 //! The port a team delete calls so the team's calendar events are locked,
 //! removed and turned into meeting notices inside the delete transaction
 //! (`achilles-contacts`). Generic over the connection so this crate keeps
-//! no sqlx; the implementation marks deadlock and serialization failures
-//! retryable.
+//! no sqlx; the implementation marks a failure retryable when a fresh
+//! transaction may clear it (the shared retry rule of `achilles-db`).
 
 use uuid::Uuid;
 
 use crate::meetings::BoxFuture;
 
 /// Why one team-event removal step failed. The message is for the server
-/// log only; `is_retryable` marks a deadlock (`40P01`) or serialization
-/// (`40001`) failure the caller may retry on a fresh transaction.
+/// log only; `is_retryable` marks a failure a fresh transaction may clear:
+/// anything except a refusal of the data (SQLSTATE class 22, 23, 27 or P0)
+/// or a value that cannot be decoded.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("team event removal failed: {message}")]
 pub struct TeamEventsError {
