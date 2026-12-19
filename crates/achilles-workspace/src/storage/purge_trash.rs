@@ -145,9 +145,12 @@ async fn purge_due_assets(
             {
                 Ok(PurgeOutcome::Purged { .. }) => report.purged += 1,
                 Ok(PurgeOutcome::Held) => report.held += 1,
-                // AlreadySummarized cannot occur here: the sweep carries no call id.
+                // The last two cannot occur here: the sweep belongs to no Empty Trash call.
                 Ok(
-                    PurgeOutcome::NotTrashed | PurgeOutcome::Gone | PurgeOutcome::AlreadySummarized,
+                    PurgeOutcome::NotTrashed
+                    | PurgeOutcome::Gone
+                    | PurgeOutcome::AlreadySummarized
+                    | PurgeOutcome::PastDeadline,
                 ) => {}
                 Err(err) => {
                     report.failed += 1;

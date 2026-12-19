@@ -72,8 +72,8 @@ pub const TRASH_SUMMARY_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM audit_l
        AND created_at >= to_timestamp($6::float8 / 1000.0))";
 
 /// The transaction advisory-lock key one Empty Trash call's purge attempts and
-/// summary writers take: the call id's high half. A collision with another
-/// call's key only serializes the two calls.
+/// summary writers take: the call id's low half. The high half of a UUIDv7 is
+/// its millisecond, so calls from the same moment would share one lock.
 ///
 /// Lock order, checked against every other order in this path: a purge attempt
 /// of the call takes this lock in SHARED mode as its first statement, before
@@ -87,7 +87,8 @@ pub const TRASH_SUMMARY_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM audit_l
 /// inserts do not block a reader under MVCC — so the exclusive lock is only
 /// ever waited on by a transaction holding nothing the shared holder needs.
 pub(crate) fn trash_call_lock_key(call_id: Uuid) -> i64 {
-    i64::try_from(call_id.as_u128() >> 64).unwrap_or(0)
+    let [.., a, b, c, d, e, f, g, h] = call_id.into_bytes();
+    i64::from_be_bytes([a, b, c, d, e, f, g, h])
 }
 
 /// Takes the call's advisory lock SHARED in the caller's transaction: the
@@ -493,5 +494,20 @@ impl ScheduledJobHandler for TrashSummaryJob {
                 .map_err(|err| JobError::Retry(err.to_string()))?;
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use uuid::Uuid;
+
+    use super::trash_call_lock_key;
+
+    #[test]
+    fn calls_from_the_same_millisecond_take_different_locks() {
+        let moment = 0x0197_0000_0000_7000;
+        let first = Uuid::from_u64_pair(moment, 0x8000_0000_0000_0001);
+        let second = Uuid::from_u64_pair(moment, 0xbfff_0000_0000_0002);
+        assert_ne!(trash_call_lock_key(first), trash_call_lock_key(second));
     }
 }

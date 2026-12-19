@@ -11,6 +11,8 @@
 //! walk without an extra empty-page read. Needs `--features pg-tests` and
 //! `TEST_DATABASE_URL`.
 
+#[path = "trash_purge_budget_pg/late_start.rs"]
+mod late_start;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
