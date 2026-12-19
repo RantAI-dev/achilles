@@ -1,5 +1,6 @@
 //! HTTP router, middleware, health, readiness and `/v1/auth/*` for the achilles-server binary.
 
+pub mod access_frames;
 pub mod auth;
 pub mod blobs;
 pub(crate) mod body_limit;

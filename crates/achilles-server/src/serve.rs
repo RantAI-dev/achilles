@@ -637,9 +637,12 @@ pub(crate) fn server_capabilities(
 fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
     let router = achilles_message::register_outbox_handlers(OutboxRouter::new())?;
     let router = achilles_meetings::register_outbox_handlers(router)?;
-    router.register(Arc::new(
-        achilles_workspace::share_links::ShareLinkOutboxHandler,
-    ))
+    router
+        .register(Arc::new(
+            achilles_workspace::share_links::ShareLinkOutboxHandler,
+        ))?
+        .register(Arc::new(crate::access_frames::PermissionRevokedHandler))?
+        .register(Arc::new(crate::access_frames::AssetTrashedHandler))
 }
 
 #[cfg(test)]
@@ -653,6 +656,8 @@ mod tests {
         assert!(router.handler("conversation").is_some());
         assert!(router.handler("meeting").is_some());
         assert!(router.handler("workspace_share_link").is_some());
+        assert!(router.handler("permission_tuple").is_some());
+        assert!(router.handler("asset_access").is_some());
     }
 
     #[tokio::test]
