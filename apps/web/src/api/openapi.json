@@ -14591,6 +14591,191 @@
         }
       }
     },
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the named person's remaining direct grants on the Space's live assets. Only a\nSpace manager may call it; inside the page only grants they may remove appear.",
+        "operationId": "list_remaining_direct_grants",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, maximum 100)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of remaining direct grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemainingDirectGrantPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ids, limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Space managers list remaining grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all": {
+      "post": {
+        "tags": [],
+        "summary": "Removes a bounded batch of the named person's remaining direct grants on the Space,\neach through the single-removal path. Pass `nextCursor` back to continue; repeating a\nfinished call removes nothing and audits nothing twice.",
+        "operationId": "remove_all_remaining_direct_grants",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous call",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Grants removed by this call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveAllRemainingGrantsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ids or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Space managers remove remaining grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/storage": {
       "get": {
         "tags": [],
@@ -20043,6 +20228,80 @@
           "ready",
           "failed"
         ]
+      },
+      "RemainingDirectGrantPageResponse": {
+        "type": "object",
+        "description": "A page of remaining direct grants, by asset title.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemainingDirectGrantResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RemainingDirectGrantResponse": {
+        "type": "object",
+        "description": "One direct grant the named person still holds on one live asset of the Space.",
+        "required": [
+          "grantId",
+          "assetId",
+          "assetTitle",
+          "role",
+          "createdAt"
+        ],
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "assetTitle": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "grantId": {
+            "type": "string"
+          },
+          "grantedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
+      "RemoveAllRemainingGrantsResponse": {
+        "type": "object",
+        "description": "One bounded remove-all call: how many grants it removed, and where to continue.",
+        "required": [
+          "removedCount"
+        ],
+        "properties": {
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removedCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
       },
       "ReorderMediaRequest": {
         "type": "object",

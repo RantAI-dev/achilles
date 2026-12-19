@@ -125,3 +125,36 @@ export function buildTeamPickerCandidates(
 
   return { leadCandidates, memberCandidates };
 }
+
+/** The lead picker's option labels: name, plus the person's role line when they have one. */
+export function leadSelectOptions(
+  candidates: readonly UserProfile[],
+): { value: string; label: string }[] {
+  return candidates.map((u) => ({
+    value: u.id,
+    label: u.role ? `${u.name} · ${u.role}` : u.name,
+  }));
+}
+
+/** The default Space picker's options, before the Spaces have loaded and after. */
+export function defaultSpaceSelectOptions(
+  spaces: readonly SpaceResponse[] | undefined,
+  loadFailed: boolean,
+  teamId: string | undefined,
+  currentId: string | null | undefined,
+): SelectOption<string>[] {
+  if (spaces) return buildTeamSpaceOptions(spaces, teamId, currentId);
+  return [{ value: currentId ?? '__none__', label: loadFailed ? 'Spaces could not be loaded' : 'Loading Spaces…' }];
+}
+
+/** A team handle as typed: lowercase slug characters only, at most 24 of them. */
+export function normalizeHandleInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 24);
+}
