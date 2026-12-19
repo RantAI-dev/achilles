@@ -100,19 +100,45 @@ const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 /// for the lock wait, not for a scan.
 const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(10);
 
-/// One page of Empty Trash candidates in `(trashed_at, id)` keyset order, newest first.
-/// The cursor bound is a plain row comparison with no `IS NULL` alternative: wrapped in
-/// an `OR`, the planner keeps it out of the index condition under a generic plan and
-/// filters rows the index scan walks past on every page. The first page binds
-/// `+infinity` and the nil uuid, so the bound admits every trashed row and stays an
-/// index condition from the start.
+/// One page of the caller's own Empty Trash candidates in `(trashed_at, id)` keyset
+/// order, newest first, for a caller who manages no Space. The cursor bound is a plain
+/// row comparison with no `IS NULL` alternative: wrapped in an `OR`, the planner keeps
+/// it out of the index condition under a generic plan and filters rows the index scan
+/// walks past on every page. The first page binds `+infinity` and the nil uuid, so the
+/// bound admits every trashed row and stays an index condition from the start. The
+/// owner predicate is part of the index condition on
+/// `idx_workspace_assets_org_owner_trashed_at`, so under a generic plan the scan reads
+/// only this owner's index entries instead of walking the org's whole Trash behind
+/// `idx_workspace_assets_org_trashed_at` and filtering everyone else's rows out.
 pub const EMPTY_TRASH_PAGE_SQL: &str = "SELECT a.id, \
      to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      FROM workspace_assets a \
-     WHERE a.org_id = $1 AND a.trashed_at IS NOT NULL \
-       AND (a.owner_id = $2 OR a.space_id = ANY($3)) \
-       AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
-     ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6";
+     WHERE a.org_id = $1 AND a.owner_id = $2 AND a.trashed_at IS NOT NULL \
+       AND (a.trashed_at, a.id) < ($3::timestamptz, $4::uuid) \
+     ORDER BY a.trashed_at DESC, a.id DESC LIMIT $5";
+
+/// One page of Empty Trash candidates for a caller who manages Spaces: the owner's own
+/// branch on the owner index, unioned with the managed-Space branch (`owner_id <> $2`
+/// keeps the branches disjoint, so no row is read twice), each branch keyset-bounded and
+/// limited to one page, merged newest first. The merge needs at most one page from each
+/// branch, because the merged page is one page; a merged short page therefore means both
+/// branches ran out. The Space branch reads through
+/// `idx_workspace_assets_org_id_space_id`: it visits the managed Spaces' rows, live and
+/// trashed, per page — bounded by those Spaces, not by the org's whole Trash.
+pub const EMPTY_TRASH_PAGE_SPACES_SQL: &str = "SELECT id, \
+     to_char(trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+     FROM ( \
+       (SELECT a.id AS id, a.trashed_at AS trashed_at FROM workspace_assets a \
+        WHERE a.org_id = $1 AND a.owner_id = $2 AND a.trashed_at IS NOT NULL \
+          AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
+        ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) \
+       UNION ALL \
+       (SELECT a.id, a.trashed_at FROM workspace_assets a \
+        WHERE a.org_id = $1 AND a.space_id = ANY($3) AND a.owner_id <> $2 \
+          AND a.trashed_at IS NOT NULL \
+          AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
+        ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) \
+     ) merged ORDER BY trashed_at DESC, id DESC LIMIT $6";
 
 /// The audit actor a hook actor records as: the user or guest, or the system for a job.
 fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
@@ -609,15 +635,24 @@ impl WorkspaceService {
             None => ("+infinity".to_owned(), Uuid::nil()),
         };
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let rows: Vec<(Uuid, String)> = sqlx::query_as(EMPTY_TRASH_PAGE_SQL)
-            .bind(caller.org_id)
-            .bind(caller.user_id)
-            .bind(manageable)
-            .bind(after_at)
-            .bind(after_id)
-            .bind(i64::try_from(EMPTY_TRASH_PAGE).unwrap_or(i64::MAX))
-            .fetch_all(&mut *tx)
-            .await?;
+        let limit = i64::try_from(EMPTY_TRASH_PAGE).unwrap_or(i64::MAX);
+        let query = if manageable.is_empty() {
+            sqlx::query_as::<_, (Uuid, String)>(EMPTY_TRASH_PAGE_SQL)
+                .bind(caller.org_id)
+                .bind(caller.user_id)
+                .bind(after_at)
+                .bind(after_id)
+                .bind(limit)
+        } else {
+            sqlx::query_as::<_, (Uuid, String)>(EMPTY_TRASH_PAGE_SPACES_SQL)
+                .bind(caller.org_id)
+                .bind(caller.user_id)
+                .bind(manageable)
+                .bind(after_at)
+                .bind(after_id)
+                .bind(limit)
+        };
+        let rows: Vec<(Uuid, String)> = query.fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(rows)
     }
