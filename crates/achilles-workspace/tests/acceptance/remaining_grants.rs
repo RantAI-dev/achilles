@@ -577,3 +577,144 @@ async fn the_list_query_uses_an_index_under_a_generic_plan() {
     drop(conn);
     env.finish().await;
 }
+
+/// A service over the env's pool with the outbox wake and commit seam the test installs.
+fn seamed_service(
+    env: &Env,
+    wake: std::sync::Arc<tokio::sync::Notify>,
+    seam: achilles_workspace::CommitSeam,
+) -> achilles_workspace::WorkspaceService {
+    achilles_workspace::WorkspaceService::new(
+        env.pool().clone(),
+        env.perm.clone(),
+        achilles_workspace::WorkspaceHooks::default(),
+    )
+    .with_outbox_wake(wake)
+    .with_commit_seam_for_test(seam)
+}
+
+fn io_error() -> sqlx::Error {
+    sqlx::Error::Io(std::io::Error::new(
+        std::io::ErrorKind::ConnectionReset,
+        "connection reset by peer",
+    ))
+}
+
+#[tokio::test]
+async fn a_failed_batch_still_wakes_the_outbox_for_grants_it_already_committed() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    for title in ["Alpha", "Bravo"] {
+        let doc = new_doc(&env, &admin, title, Some(space.id)).await;
+        share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    }
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let commits = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seam: achilles_workspace::CommitSeam = {
+        let commits = commits.clone();
+        std::sync::Arc::new(move |tx| {
+            let commits = commits.clone();
+            Box::pin(async move {
+                if commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    tx.commit().await
+                } else {
+                    drop(tx);
+                    Err(io_error())
+                }
+            })
+        })
+    };
+    let ws = seamed_service(&env, wake.clone(), seam);
+    let notified = wake.notified();
+    tokio::pin!(notified);
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await;
+    assert!(outcome.is_err(), "the second grant's failure must surface");
+    // The first grant committed before the failure: its revoke frame must not wait
+    // for the dispatcher's poll, so the wake fired on the error path too.
+    tokio::time::timeout(std::time::Duration::from_secs(5), &mut notified)
+        .await
+        .expect("the outbox was woken for the committed grant");
+    assert_eq!(stored_grants(&env, target.id).await, 1);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_commit_whose_reply_was_lost_still_counts_as_removed() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let doc = new_doc(&env, &admin, "Budget plan", Some(space.id)).await;
+    share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    let seam: achilles_workspace::CommitSeam = std::sync::Arc::new(|tx| {
+        Box::pin(async move {
+            // The commit lands; only its reply is lost.
+            let _ = tx.commit().await;
+            Err(io_error())
+        })
+    });
+    let ws = seamed_service(&env, std::sync::Arc::new(tokio::sync::Notify::new()), seam);
+    let audits_before = unshared_audits(&env).await;
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome.removed_count, 1);
+    assert_eq!(stored_grants(&env, target.id).await, 0);
+    assert_eq!(unshared_audits(&env).await, audits_before + 1);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn remove_all_stops_at_ten_seconds_and_continues_from_the_cursor() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, _) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    seed_grants(&env, &admin, space.id, &target, "Seeded ", 30).await;
+    // Each commit takes 400 ms: a 200-grant batch cannot finish inside the 10 s budget.
+    let seam: achilles_workspace::CommitSeam = std::sync::Arc::new(|tx| {
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            tx.commit().await
+        })
+    });
+    let ws = seamed_service(&env, std::sync::Arc::new(tokio::sync::Notify::new()), seam);
+    let audits_before = unshared_audits(&env).await;
+    let first = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await
+        .unwrap();
+    assert!(
+        first.removed_count < 30,
+        "the budget must cut the batch short"
+    );
+    let mut cursor = first
+        .next_cursor
+        .expect("the spent budget returns a cursor");
+    let mut total = first.removed_count;
+    for _ in 0..10 {
+        let next = ws
+            .remove_all_remaining_direct_grants(
+                &env.caller(&admin),
+                space.id,
+                target.id,
+                Some(&cursor),
+            )
+            .await
+            .unwrap();
+        total += next.removed_count;
+        match next.next_cursor {
+            Some(c) => cursor = c,
+            None => break,
+        }
+    }
+    assert_eq!(total, 30);
+    assert_eq!(stored_grants(&env, target.id).await, 0);
+    assert_eq!(unshared_audits(&env).await, audits_before + 30);
+    env.finish().await;
+}

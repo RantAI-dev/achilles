@@ -60,7 +60,8 @@ pub use reconcile::{
     run_storage_reconcile_once,
 };
 pub use retry::{
-    IsRetryable, IsStorageLimit, retry_after_prune, retry_retryable, retry_retryable_within,
+    IsRetryable, IsStorageLimit, retry_after_prune, retry_once_before, retry_retryable,
+    retry_retryable_within,
 };
 
 /// The storage quota contributors registered at boot, shared by every guard and the reconciler.
