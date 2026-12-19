@@ -62,6 +62,11 @@ use crate::types::{ObjectType, Relation, Subject, Tuple, TupleSubject};
 /// `parent`, `manager`, `member`, `lead`, `admin`, `host`, `participant`, etc.) fail closed.
 pub(crate) const INHERITED_RELATIONS: &[&str] = &["viewer", "commenter", "editor"];
 
+/// Space relations whose holders can read the Space's assets: `viewer` directly, `commenter`
+/// and `editor` through the Space ladder, and `member`/`manager` through it as well. One list,
+/// shared by the policy checks and by whoever must name the people of a Space.
+pub const SPACE_READ_RELATIONS: &[&str] = &["viewer", "commenter", "editor", "manager", "member"];
+
 /// Maximum graph edge depth (direct principal grants sit at depth 0).
 pub(crate) const MAX_DEPTH: usize = 16;
 
