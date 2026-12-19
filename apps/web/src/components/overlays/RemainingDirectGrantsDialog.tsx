@@ -102,6 +102,8 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   onOpenChangeRef.current = onOpenChange;
   const onLoadingChangeRef = useRef(onLoadingChange);
   onLoadingChangeRef.current = onLoadingChange;
+  const openRef = useRef(open);
+  openRef.current = open;
   // Loads are sequenced: only the newest load may change groups, visibility, or close the
   // dialog. A target added (or the dialog closed) meanwhile supersedes the older load.
   const loadSeqRef = useRef(0);
@@ -185,6 +187,18 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     if (phase === 'done') closeRef.current?.focus();
   }, [phase]);
 
+  // Reloads the targets as they are now, not as they were when the removal started:
+  // a person added while it ran must stay listed (and removable), not be hidden by
+  // the reload that answers the first person's removal. A load superseded by the
+  // newer-targets load simply runs again against the freshest targets.
+  const reloadLatest = async (): Promise<GroupState[] | null> => {
+    for (;;) {
+      const reloaded = await loadAll(targetsRef.current);
+      if (reloaded !== null) return reloaded;
+      if (!openRef.current) return null;
+    }
+  };
+
   const handleRemoveAll = async () => {
     setPhase('removing');
     setRemoveError(null);
@@ -213,7 +227,7 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
         if (stuck) break;
       }
       setRemovedTotal(removed);
-      const reloaded = await loadAll(targets);
+      const reloaded = await reloadLatest();
       if (reloaded === null) return;
       if (stuck) {
         setRemoveError('Some direct grants could not be removed.');
@@ -235,7 +249,7 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     } catch (err) {
       setRemoveError(formatMutationError(err));
       // Reload so the counts on the button match what the server still holds.
-      const reloaded = await loadAll(targets);
+      const reloaded = await reloadLatest();
       if (reloaded !== null) setPhase('list');
     }
   };
