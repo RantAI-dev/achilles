@@ -520,8 +520,10 @@ impl BlobService {
     /// transaction and its staged object best-effort after commit. A `ready` blob nothing
     /// references is not deleted here: the transaction releases its reservation once (the space
     /// is back at once) and schedules `blob.reclaim`, which deletes the row and object after its
-    /// grace period; a repeat cancel is the same success. A `ready` blob anything references is
-    /// `Conflict` and nothing changes. Locks run in the canonical order
+    /// grace period; a repeat cancel is the same success and writes nothing (no second job, no
+    /// second audit row) while a reclaim for the blob already waits, whoever scheduled it. A
+    /// `ready` blob anything references is `Conflict` and nothing changes. Locks run in the
+    /// canonical order
     /// (`workspace_org_storage`, then `workspace_upload_reservations`, then `blobs`), and the
     /// status is judged under the blob row lock, so a concurrent attach or completion commits
     /// first or waits: exactly one of them takes effect on the row.
@@ -560,6 +562,7 @@ impl BlobService {
         };
 
         let was_pending = status == "pending";
+        let mut write_audit = true;
         if was_pending {
             let deleted = sqlx::query_scalar::<_, Uuid>(
                 "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
@@ -593,23 +596,32 @@ impl BlobService {
             if crate::reclaim::blob_still_referenced(&mut tx, caller.org_id, id).await? {
                 return Err(BlobError::Conflict);
             }
-            crate::reclaim::schedule_blob_reclaim(&mut tx, caller.org_id, id).await?;
+            // Under the blob row lock, so a concurrent first cancel has already committed its
+            // job when this read runs. A waiting reclaim owns the grace period; a repeat
+            // cancel writes no second job and no second audit row.
+            if crate::reclaim::blob_reclaim_waiting(&mut tx, caller.org_id, id).await? {
+                write_audit = false;
+            } else {
+                crate::reclaim::schedule_blob_reclaim(&mut tx, caller.org_id, id).await?;
+            }
         }
 
-        achilles_audit::record(
-            &mut tx,
-            &AuditEvent {
-                org_id: Some(caller.org_id),
-                actor,
-                request_id: caller.request_id.clone(),
-                action: "blob.cancelled".to_owned(),
-                object_type: Some("blob".to_owned()),
-                object_id: Some(id),
-                outcome: Outcome::Succeeded,
-                metadata: json!({}),
-            },
-        )
-        .await?;
+        if write_audit {
+            achilles_audit::record(
+                &mut tx,
+                &AuditEvent {
+                    org_id: Some(caller.org_id),
+                    actor,
+                    request_id: caller.request_id.clone(),
+                    action: "blob.cancelled".to_owned(),
+                    object_type: Some("blob".to_owned()),
+                    object_id: Some(id),
+                    outcome: Outcome::Succeeded,
+                    metadata: json!({}),
+                },
+            )
+            .await?;
+        }
 
         // The test seam may report a lost commit response while the transaction settles late;
         // nothing after the commit (the wake, the staging delete) may run on an unknown outcome,

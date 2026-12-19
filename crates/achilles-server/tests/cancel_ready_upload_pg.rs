@@ -373,6 +373,52 @@ async fn run_reclaim(f: &Fixture, org_id: Uuid, blob_id: Uuid) {
     tx.commit().await.unwrap();
 }
 
+/// Pending `blob.reclaim` job ids for the blob, earliest `run_at` first.
+async fn pending_reclaim_job_ids(pool: &PgPool, org_id: Uuid, blob_id: Uuid) -> Vec<Uuid> {
+    sqlx::query_scalar(
+        "SELECT id FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2 \
+           AND status = 'pending' \
+         ORDER BY run_at ASC, id ASC",
+    )
+    .bind(org_id)
+    .bind(blob_id.to_string())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Runs the handler for one real pending job row, so its superseded-by-a-later-job check sees
+/// the row it belongs to.
+async fn run_reclaim_job(f: &Fixture, job_id: Uuid) {
+    let row: (Uuid, serde_json::Value, i64) = sqlx::query_as(
+        "SELECT org_id, payload, trunc(extract(epoch FROM run_at) * 1000)::bigint \
+         FROM scheduled_jobs WHERE id = $1",
+    )
+    .bind(job_id)
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap();
+    let contributors: Contributors = Arc::from(Vec::new());
+    let guard = Arc::new(PgBlobQuotaGuard::new(LIMIT, contributors));
+    let handler = BlobReclaimHandler::new(f.store.clone()).with_quota_guard(guard);
+    let job = DueJob {
+        id: job_id,
+        org_id: row.0,
+        kind: BLOB_RECLAIM_JOB.to_owned(),
+        dedupe_key: None,
+        payload: row.1,
+        run_at_ms: row.2,
+        attempts: 0,
+    };
+    let mut tx = f.db.pool.begin().await.unwrap();
+    handler
+        .run(&mut tx, &job, &JobContext { now_ms: 0 })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+}
+
 #[tokio::test]
 async fn ready_cancel_releases_reservation_once_and_reclaim_deletes_the_object() {
     let f = Fixture::new().await;
@@ -412,8 +458,11 @@ async fn ready_cancel_releases_reservation_once_and_reclaim_deletes_the_object()
 
     // Idempotent: the same success, and reserved_bytes does not move twice.
     f.service.cancel(&me, blob_id).await.unwrap();
+    f.service.cancel(&me, blob_id).await.unwrap();
     assert_eq!(storage_row(pool, org_id).await, (0, 0, 0));
     assert_eq!(reservation_count(pool, org_id, blob_id).await, 0);
+    assert_eq!(reclaim_jobs(pool, org_id, blob_id).await, 1);
+    assert_eq!(cancelled_audits(pool, blob_id).await, 1);
 
     run_reclaim(&f, org_id, blob_id).await;
     assert_eq!(blob_row(pool, org_id, blob_id).await, None);
@@ -466,6 +515,60 @@ async fn attached_blob_cancel_conflicts_and_keeps_the_file_bytes() {
         .unwrap(),
         1
     );
+    f.finish().await;
+}
+
+/// Cancel, attach, detach, cancel again: the second cancel writes nothing (the detach already
+/// scheduled the waiting reclaim), and the bytes survive the first job's grace boundary, deleted
+/// only by the job the last detach scheduled.
+#[tokio::test]
+async fn cancel_attach_detach_cancel_reclaims_only_after_the_last_detach() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id);
+    let ws = workspace_caller(org_id, user_id);
+    let pool = &f.db.pool;
+
+    let (blob_id, _size, key) = make_ready_reserved(&f, &me, "reattach.txt").await;
+    f.service.cancel(&me, blob_id).await.unwrap();
+    assert_eq!(
+        pending_reclaim_job_ids(pool, org_id, blob_id).await.len(),
+        1
+    );
+    assert_eq!(cancelled_audits(pool, blob_id).await, 1);
+
+    let asset = f
+        .workspace
+        .attach_file(&ws, blob_id, None, None)
+        .await
+        .unwrap();
+    assert!(matches!(
+        f.service.cancel(&me, blob_id).await,
+        Err(BlobError::Conflict)
+    ));
+    f.workspace.trash_asset(&ws, asset.id).await.unwrap();
+    f.workspace.purge_asset(&ws, asset.id).await.unwrap();
+    let jobs = pending_reclaim_job_ids(pool, org_id, blob_id).await;
+    assert_eq!(jobs.len(), 2, "the detach scheduled its own reclaim");
+
+    f.service.cancel(&me, blob_id).await.unwrap();
+    assert_eq!(
+        pending_reclaim_job_ids(pool, org_id, blob_id).await,
+        jobs,
+        "the repeat cancel writes no job while one waits"
+    );
+    assert_eq!(cancelled_audits(pool, blob_id).await, 1);
+
+    // The first job's grace boundary passes: superseded by the detach job, bytes stay.
+    run_reclaim_job(&f, jobs[0]).await;
+    assert!(blob_row(pool, org_id, blob_id).await.is_some());
+    assert!(f.store.has(&key));
+
+    // The detach job's boundary: row and object go.
+    run_reclaim_job(&f, jobs[1]).await;
+    assert_eq!(blob_row(pool, org_id, blob_id).await, None);
+    assert!(!f.store.has(&key));
     f.finish().await;
 }
 
@@ -596,6 +699,12 @@ async fn two_cancels_at_once_both_succeed_and_release_once() {
             "round {round}"
         );
         assert_eq!(storage_row(pool, org_id).await, (0, 0, 0), "round {round}");
+        assert_eq!(
+            reclaim_jobs(pool, org_id, blob_id).await,
+            1,
+            "round {round}"
+        );
+        assert_eq!(cancelled_audits(pool, blob_id).await, 1, "round {round}");
     }
     f.finish().await;
 }

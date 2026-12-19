@@ -7,7 +7,7 @@
 
 use std::sync::Arc;
 
-use achilles_blobs::{BlobQuotaGuard, BlobService};
+use achilles_blobs::{BlobQuotaGuard, BlobService, schedule_blob_reclaim};
 use achilles_core::s3_config::S3Config;
 use sqlx::PgConnection;
 
@@ -161,7 +161,81 @@ async fn ready_unattached_cancel_releases_once_keeps_row_and_object_and_is_idemp
     service.cancel(&me, id).await.unwrap();
     assert_eq!(blob_status(&f, org_id, id).await.as_deref(), Some("ready"));
     assert_eq!(f.store.deletes().len(), deletes_before);
-    assert!(reclaim_jobs(&f, org_id, id).await >= 1);
+    assert_eq!(reclaim_jobs(&f, org_id, id).await, 1);
+    assert_eq!(cancelled_audits(&f, id).await, 1);
+    f.finish().await;
+}
+
+/// A repeat cancel writes nothing while its reclaim already waits: three cancels (a Chat-style
+/// blob, never any reservation) leave exactly one pending job and one audit row.
+#[tokio::test]
+async fn ready_cancel_three_times_writes_one_job_and_one_audit() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let service = guarded_service(&f, CountingGuard::default());
+
+    let id = make_ready(&f, &service, &me, "chat-orphan.txt").await;
+    for _ in 0..3 {
+        service.cancel(&me, id).await.unwrap();
+    }
+    assert_eq!(reclaim_jobs(&f, org_id, id).await, 1);
+    assert_eq!(cancelled_audits(&f, id).await, 1);
+    f.finish().await;
+}
+
+/// A reclaim another path scheduled (prune, room media removal) is the waiting job a cancel
+/// repeats against: the cancel still answers success and writes no job and no audit row.
+#[tokio::test]
+async fn ready_cancel_after_other_path_scheduled_reclaim_writes_nothing() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let service = guarded_service(&f, CountingGuard::default());
+
+    let id = make_ready(&f, &service, &me, "pruned.txt").await;
+    let mut conn = f.db.pool.acquire().await.unwrap();
+    schedule_blob_reclaim(&mut conn, org_id, id).await.unwrap();
+    drop(conn);
+
+    service.cancel(&me, id).await.unwrap();
+    service.cancel(&me, id).await.unwrap();
+    assert_eq!(reclaim_jobs(&f, org_id, id).await, 1);
+    assert_eq!(cancelled_audits(&f, id).await, 0);
+    f.finish().await;
+}
+
+/// Two cancels at the same moment, 20 rounds on fresh blobs: the blob row lock orders them, so
+/// exactly one job and one audit row land.
+#[tokio::test]
+async fn two_concurrent_ready_cancels_write_one_job_and_one_audit() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let guard = CountingGuard::default();
+    let first_service = Arc::new(guarded_service(&f, guard.clone()));
+    let second_service = Arc::new(guarded_service(&f, guard));
+
+    for round in 0..20 {
+        let id = make_ready(&f, &first_service, &me, &format!("race{round}.txt")).await;
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let spawn_cancel = |service: Arc<BlobService>, barrier: Arc<tokio::sync::Barrier>| {
+            let me = me.clone();
+            tokio::spawn(async move {
+                barrier.wait().await;
+                service.cancel(&me, id).await
+            })
+        };
+        let first = spawn_cancel(first_service.clone(), barrier.clone());
+        let second = spawn_cancel(second_service.clone(), barrier);
+        first.await.unwrap().unwrap();
+        second.await.unwrap().unwrap();
+        assert_eq!(reclaim_jobs(&f, org_id, id).await, 1, "round {round}");
+        assert_eq!(cancelled_audits(&f, id).await, 1, "round {round}");
+    }
     f.finish().await;
 }
 

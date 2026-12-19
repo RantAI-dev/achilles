@@ -66,6 +66,31 @@ pub async fn schedule_blob_reclaim(
     Ok(())
 }
 
+/// Whether a `pending` reclaim for this blob already waits, from any scheduler (an earlier
+/// cancel, the prune, a last-reference removal). A plain read: it takes no lock and never waits
+/// on a row a runner holds, which would deadlock against the caller's locks (see
+/// [`schedule_blob_reclaim`]). Served by `idx_scheduled_jobs_org_id_pending_run_at` on
+/// `(org_id, run_at, id) WHERE status = 'pending'`; `kind` and the payload filter within the
+/// org's pending rows.
+pub(crate) async fn blob_reclaim_waiting(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM scheduled_jobs \
+             WHERE org_id = $1 AND kind = $2 AND status = 'pending' \
+               AND payload->>'blobId' = $3 \
+         )",
+    )
+    .bind(org_id)
+    .bind(BLOB_RECLAIM_JOB)
+    .bind(blob_id.to_string())
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// Registers [`BlobReclaimHandler`] on `registry`, deleting objects from `store`, with no quota
 /// guard. A real [`BlobQuotaGuard`] must be registered with
 /// [`register_job_handlers_with_quota_guard`] instead.

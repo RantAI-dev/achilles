@@ -401,6 +401,11 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
       return errorResponse('conflict', ctx.requestId);
     }
     ctx.store.workspaceFiles.reservations.delete(id);
+    // A repeat cancel writes nothing while its reclaim already waits (whoever scheduled it):
+    // no second reclaim record and no second audit row, mirroring the server.
+    if (ctx.store.workspaceFiles.reclaimCount(blob.orgId, id) > 0) {
+      return noContentResponse(ctx.requestId);
+    }
     ctx.store.workspaceFiles.recordReclaim(blob.orgId, id);
     ctx.store.audit(auth.caller.orgId, 'blob.cancelled', 'blob', id);
     return noContentResponse(ctx.requestId);
@@ -415,7 +420,6 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
   ctx.store.audit(auth.caller.orgId, 'blob.cancelled', 'blob', id);
   return noContentResponse(ctx.requestId);
 }
-
 
 export async function handleCompleteBlob(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);

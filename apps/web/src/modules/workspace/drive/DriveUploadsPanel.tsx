@@ -77,13 +77,47 @@ interface UploadRowProps {
 const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onDismiss }) => {
   const settled = u.status === 'done' || u.status === 'failed' || u.status === 'cancelled';
   const percent = Math.round(u.progress * 100);
+  // Settling takes Cancel/Retry out of the DOM: without this, keyboard focus falls to the page
+  // body. While focus is in the row, a cancel moves it to Dismiss, a cancel that failed (the
+  // row returns as failed) moves it back to Retry, and a retry that runs moves it to Cancel
+  // and then to Dismiss when the file lands.
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const dismissRef = React.useRef<HTMLButtonElement>(null);
+  const retryRef = React.useRef<HTMLButtonElement>(null);
+  const rowHadFocusRef = React.useRef(false);
+  const prevStatusRef = React.useRef(u.status);
+  React.useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = u.status;
+    if (!rowHadFocusRef.current) return;
+    if (prev === 'failed' && u.status === 'cancelled') dismissRef.current?.focus();
+    if (prev === 'cancelled' && u.status === 'failed') retryRef.current?.focus();
+    if (prev === 'failed' && u.status === 'attaching') cancelRef.current?.focus();
+    if (prev === 'attaching' && u.status === 'done') dismissRef.current?.focus();
+  }, [u.status]);
   return (
-    <li className="rounded-lg border border-border bg-card px-4 py-3">
+    <li
+      className="rounded-lg border border-border bg-card px-4 py-3"
+      onFocus={() => {
+        rowHadFocusRef.current = true;
+      }}
+      onBlur={(event) => {
+        // A null relatedTarget here is the focused button unmounting, not focus leaving the
+        // row: keep the flag so the settle effect above can still move focus inside the row.
+        if (
+          event.relatedTarget instanceof Node &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          rowHadFocusRef.current = false;
+        }
+      }}
+    >
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 truncate text-sm font-medium text-foreground">{u.name}</p>
         <div className="flex shrink-0 items-center gap-2">
           {((!settled && u.assetId === null) || u.status === 'failed') && (
             <Button
+              ref={cancelRef}
               type="button"
               variant="outline"
               size="sm"
@@ -95,6 +129,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
           )}
           {u.status === 'failed' && u.retryable && (
             <Button
+              ref={retryRef}
               type="button"
               variant="outline"
               size="sm"
@@ -106,6 +141,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
           )}
           {settled && (
             <Button
+              ref={dismissRef}
               type="button"
               variant="ghost"
               size="sm"
