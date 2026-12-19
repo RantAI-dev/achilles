@@ -79,7 +79,7 @@ where
 }
 
 /// Whether a fresh transaction may clear an error: the retryable-error rule of
-/// [`super::failure::is_retryable_error`] for database errors, and the hook's own
+/// [`achilles_db::is_retryable_error`] for database errors, and the hook's own
 /// `is_retryable` flag for storage hook errors.
 pub trait IsRetryable {
     fn is_retryable(&self) -> bool;
@@ -89,7 +89,7 @@ impl IsRetryable for WorkspaceError {
     fn is_retryable(&self) -> bool {
         match self {
             WorkspaceError::Hook(cause) => cause.is_retryable,
-            WorkspaceError::Database(cause) => super::failure::is_retryable_error(cause),
+            WorkspaceError::Database(cause) => achilles_db::is_retryable_error(cause),
             _ => false,
         }
     }

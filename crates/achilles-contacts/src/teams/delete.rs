@@ -19,14 +19,20 @@ const MAX_TX_ATTEMPTS: u32 = 3;
 
 /// Whether a failed delete transaction may run again on a fresh one: a
 /// deadlock (`40P01`) or serialization failure (`40001`) from this crate's
-/// own statements, or a retryable failure reported by the event port.
+/// own statements, or a retryable failure reported by the event port (which
+/// marks only those two). A team Space failure is not retried here even when
+/// it is retryable: detach follows the shared rule, so its lock timeout
+/// (`55P03`, 5 s per wait) would rerun this loop three times at once — up to
+/// about 60 s holding a connection (three lock waits just succeeding under
+/// 5 s, then the detach wait timing out, per attempt), against the 5 s
+/// per-wait budget `begin_request` is built on. It answers at once instead.
 fn is_retryable_delete_error(err: &ContactsError) -> bool {
     match err {
         ContactsError::Database(sqlx::Error::Database(db)) => {
             matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
         }
         ContactsError::TeamEvents(cause) => cause.is_retryable,
-        ContactsError::TeamSpace(cause) => cause.is_retryable,
+        ContactsError::TeamSpace(_) => false,
         _ => false,
     }
 }
@@ -132,5 +138,38 @@ impl TeamService {
         tx.commit().await?;
         self.wake_outbox();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use achilles_core::team_events::TeamEventsError;
+    use achilles_core::team_space::TeamSpaceError;
+
+    use super::is_retryable_delete_error;
+    use crate::error::ContactsError;
+
+    #[test]
+    fn a_team_space_failure_is_never_retried_by_the_delete_loop() {
+        let retryable_space = ContactsError::TeamSpace(TeamSpaceError {
+            message: "lock timeout".to_owned(),
+            is_retryable: true,
+        });
+        assert!(
+            !is_retryable_delete_error(&retryable_space),
+            "a retryable detach failure answers at once instead of rerunning the delete"
+        );
+        let retryable_events = ContactsError::TeamEvents(TeamEventsError {
+            message: "deadlock".to_owned(),
+            is_retryable: true,
+        });
+        assert!(
+            is_retryable_delete_error(&retryable_events),
+            "the event port marks only deadlock and serialization retryable"
+        );
+        assert!(
+            !is_retryable_delete_error(&ContactsError::Database(sqlx::Error::PoolTimedOut)),
+            "only a deadlock or serialization code from this crate's own statements retries"
+        );
     }
 }

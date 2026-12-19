@@ -20,7 +20,7 @@ use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use super::failure::{invariant, is_retryable_error};
+use super::failure::invariant;
 use super::ledger::{OrgStorage, lock_row};
 use super::prune::prune_expired;
 use crate::error::WorkspaceError;
@@ -491,7 +491,7 @@ async fn run_storage_reconcile_once_with_page_size(
 fn is_retryable(err: &WorkspaceError) -> bool {
     match err {
         WorkspaceError::Hook(cause) => cause.is_retryable,
-        WorkspaceError::Database(cause) => is_retryable_error(cause),
+        WorkspaceError::Database(cause) => achilles_db::is_retryable_error(cause),
         _ => true,
     }
 }
