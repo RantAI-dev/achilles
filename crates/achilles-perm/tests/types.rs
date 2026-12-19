@@ -99,8 +99,35 @@ fn subject_types_have_stable_names() {
 fn errors_map_to_registry_codes_without_leaking_storage_text() {
     let secret =
         "connection to 10.0.0.5:5432 failed: password authentication failed for user achilles";
-    let storage = ApiError::from(PermError::Storage(secret.to_owned()));
+    let storage = ApiError::from(PermError::Storage {
+        cause: secret.to_owned(),
+        is_retryable: false,
+    });
     assert_eq!(storage.code(), ErrorCode::Internal);
+    let retryable = ApiError::from(PermError::Storage {
+        cause: secret.to_owned(),
+        is_retryable: true,
+    });
+    assert_eq!(
+        retryable.code(),
+        ErrorCode::Unavailable,
+        "a retryable storage failure answers 503, not 500"
+    );
+    assert!(
+        !retryable.public_message().contains("10.0.0.5"),
+        "{}",
+        retryable.public_message()
+    );
+    let lock_timeout = ApiError::from(PermError::Storage {
+        cause: "error returned from database: canceling statement due to lock timeout".to_owned(),
+        is_retryable: true,
+    });
+    assert_eq!(lock_timeout.code(), ErrorCode::Unavailable);
+    assert_eq!(
+        lock_timeout.retry_after(),
+        Some(5),
+        "a lock timeout keeps its Retry-After: 5"
+    );
     assert!(
         !storage.public_message().contains("10.0.0.5"),
         "{}",

@@ -286,7 +286,7 @@ async fn run_check(
         .bind(subject.id())
         .fetch_one(&mut *conn)
         .await
-        .map_err(|err| PermError::Storage(err.to_string()))?;
+        .map_err(|err| PermError::storage(&err))?;
     if direct {
         return Ok(true);
     }
@@ -307,7 +307,7 @@ async fn run_check(
                 .bind(policy::MAX_DEPTH_I32)
                 .fetch_one(&mut *conn)
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))
+                .map_err(|err| PermError::storage(&err))
         }
         ReadPath::Recursive => sqlx::query_scalar(CHECK_RECURSIVE_SQL)
             .bind(org.as_uuid())
@@ -320,7 +320,7 @@ async fn run_check(
             .bind(policy::MAX_DEPTH_I32)
             .fetch_one(&mut *conn)
             .await
-            .map_err(|err| PermError::Storage(err.to_string())),
+            .map_err(|err| PermError::storage(&err)),
     }
 }
 
@@ -347,7 +347,7 @@ async fn run_list_objects(
                     .bind(subject.id())
                     .fetch_all(&mut *conn)
                     .await
-                    .map_err(|err| PermError::Storage(err.to_string()))
+                    .map_err(|err| PermError::storage(&err))
             } else {
                 sqlx::query_scalar(LIST_GUEST_PARENT_SQL)
                     .bind(org.as_uuid())
@@ -358,7 +358,7 @@ async fn run_list_objects(
                     .bind(policy::MAX_DEPTH_I32)
                     .fetch_all(&mut *conn)
                     .await
-                    .map_err(|err| PermError::Storage(err.to_string()))
+                    .map_err(|err| PermError::storage(&err))
             }
         }
         ReadPath::Recursive => sqlx::query_scalar(LIST_RECURSIVE_SQL)
@@ -371,7 +371,7 @@ async fn run_list_objects(
             .bind(policy::MAX_DEPTH_I32)
             .fetch_all(&mut *conn)
             .await
-            .map_err(|err| PermError::Storage(err.to_string())),
+            .map_err(|err| PermError::storage(&err)),
     }
 }
 
@@ -398,7 +398,7 @@ async fn run_list_objects_shallow(
                     .bind(subject.id())
                     .fetch_all(&mut *conn)
                     .await
-                    .map_err(|err| PermError::Storage(err.to_string()))
+                    .map_err(|err| PermError::storage(&err))
             } else {
                 sqlx::query_scalar(LIST_GUEST_PARENT_SHALLOW_SQL)
                     .bind(org.as_uuid())
@@ -409,7 +409,7 @@ async fn run_list_objects_shallow(
                     .bind(policy::MAX_DEPTH_I32)
                     .fetch_all(&mut *conn)
                     .await
-                    .map_err(|err| PermError::Storage(err.to_string()))
+                    .map_err(|err| PermError::storage(&err))
             }
         }
         ReadPath::Recursive => sqlx::query_scalar(LIST_RECURSIVE_SHALLOW_SQL)
@@ -422,7 +422,7 @@ async fn run_list_objects_shallow(
             .bind(policy::MAX_DEPTH_I32)
             .fetch_all(&mut *conn)
             .await
-            .map_err(|err| PermError::Storage(err.to_string())),
+            .map_err(|err| PermError::storage(&err)),
     }
 }
 
@@ -440,7 +440,7 @@ impl PermissionService for PgPermissionService {
                 .pool
                 .acquire()
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             run_check(&mut conn, org, subject, relation, object).await
         })
     }
@@ -474,7 +474,7 @@ impl PermissionService for PgPermissionService {
                 .pool
                 .acquire()
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             run_list_objects(&mut conn, org, subject, relation, object_type).await
         })
     }
@@ -503,7 +503,7 @@ impl PermissionService for PgPermissionService {
                 .pool
                 .acquire()
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             run_list_objects_shallow(&mut conn, org, subject, relation, object_type).await
         })
     }

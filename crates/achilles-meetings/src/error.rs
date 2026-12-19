@@ -174,7 +174,7 @@ impl From<PermError> for MeetingError {
             PermError::Denied => Self::NotFound,
             PermError::GuestNotAllowed => Self::PermissionDenied,
             PermError::InvalidInput(msg) => Self::Internal(msg.to_owned()),
-            PermError::Storage(msg) => Self::Internal(msg),
+            PermError::Storage { cause, .. } => Self::Internal(cause),
         }
     }
 }

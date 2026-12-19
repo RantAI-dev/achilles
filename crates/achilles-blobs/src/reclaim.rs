@@ -427,6 +427,6 @@ fn retry(err: sqlx::Error) -> JobError {
 fn audit_error(err: AuditError) -> JobError {
     match err {
         AuditError::InvalidInput(rule) => JobError::Permanent(rule.to_owned()),
-        AuditError::Storage(cause) => JobError::Retry(cause),
+        AuditError::Storage { cause, .. } => JobError::Retry(cause),
     }
 }
