@@ -1,0 +1,375 @@
+//! PostgreSQL tests of the revocation frame handlers: who receives a `permission.revoked` or
+//! `asset.trashed` hint, with what data, and nobody else. Needs `--features pg-tests` and
+//! `TEST_DATABASE_URL`.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+#![allow(clippy::too_many_arguments, reason = "tests")]
+
+use std::collections::BTreeSet;
+
+use achilles_db::outbox::{ClaimedOutboxRow, Delivery, DeliveryMode, OutboxAggregateHandler};
+use achilles_server::access_frames::{AssetTrashedHandler, PermissionRevokedHandler};
+use serde_json::json;
+use sqlx::PgPool;
+use uuid::Uuid;
+
+#[path = "../../achilles-perm/tests/support/pg.rs"]
+mod pg;
+
+use pg::TestDb;
+
+struct World {
+    pool: PgPool,
+    org: Uuid,
+    owner: Uuid,
+    member_a: Uuid,
+    member_b: Uuid,
+    stranger: Uuid,
+    space: Uuid,
+    team: Uuid,
+    group: Uuid,
+    asset: Uuid,
+}
+
+async fn insert_user(pool: &PgPool, org: Uuid, name: &str) -> Uuid {
+    let user_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO users (id, display_name, password_hash, status) \
+         VALUES ($1, $2, 'hash', 'active')",
+    )
+    .bind(user_id)
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO org_members (id, org_id, user_id, role) VALUES ($1, $2, $3, 'member')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(user_id)
+    .execute(pool)
+    .await
+    .unwrap();
+    user_id
+}
+
+async fn tuple(
+    pool: &PgPool,
+    org: Uuid,
+    object_type: &str,
+    object_id: Uuid,
+    relation: &str,
+    subject_type: &str,
+    subject_id: Uuid,
+    subject_relation: Option<&str>,
+) {
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+         (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
+         ON CONFLICT ON CONSTRAINT uq_permission_tuples_tuple DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(object_type)
+    .bind(object_id)
+    .bind(relation)
+    .bind(subject_type)
+    .bind(subject_id)
+    .bind(subject_relation)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A world where A reaches the asset directly and as a Space member, B only through the team,
+/// and the stranger has nothing.
+async fn world() -> (TestDb, World) {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Org')")
+        .bind(org)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let owner = insert_user(&pool, org, "Owner").await;
+    let member_a = insert_user(&pool, org, "A").await;
+    let member_b = insert_user(&pool, org, "B").await;
+    let stranger = insert_user(&pool, org, "Stranger").await;
+    let space = Uuid::now_v7();
+    let team = Uuid::now_v7();
+    let group = Uuid::now_v7();
+    let asset = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_spaces (id, org_id, name, visibility, default_access, icon, created_by) \
+         VALUES ($1, $2, 'Platform', 'private', 'view', 'users', $3)",
+    )
+    .bind(space)
+    .bind(org)
+    .bind(owner)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id) \
+         VALUES ($1, $2, 'doc', 'Roadmap', $3, $4)",
+    )
+    .bind(asset)
+    .bind(org)
+    .bind(owner)
+    .bind(space)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Space membership: A directly, B through team#member.
+    tuple(&pool, org, "space", space, "member", "user", member_a, None).await;
+    tuple(
+        &pool,
+        org,
+        "space",
+        space,
+        "member",
+        "team",
+        team,
+        Some("member"),
+    )
+    .await;
+    tuple(&pool, org, "team", team, "member", "user", member_b, None).await;
+    // The asset sits in the Space and A also holds a direct viewer grant.
+    tuple(&pool, org, "asset", asset, "parent", "space", space, None).await;
+    tuple(&pool, org, "asset", asset, "viewer", "user", member_a, None).await;
+    tuple(&pool, org, "asset", asset, "owner", "user", owner, None).await;
+    // The group holds A and B, for the userset-grant case.
+    tuple(&pool, org, "group", group, "member", "user", member_a, None).await;
+    tuple(&pool, org, "group", group, "member", "user", member_b, None).await;
+    (
+        db,
+        World {
+            pool,
+            org,
+            owner,
+            member_a,
+            member_b,
+            stranger,
+            space,
+            team,
+            group,
+            asset,
+        },
+    )
+}
+
+fn row(
+    org: Uuid,
+    aggregate_type: &str,
+    aggregate_id: Uuid,
+    payload: serde_json::Value,
+) -> ClaimedOutboxRow {
+    ClaimedOutboxRow {
+        id: Uuid::now_v7(),
+        org_id: Some(org),
+        event_type: String::new(),
+        aggregate_type: aggregate_type.to_owned(),
+        aggregate_id,
+        delivery_mode: DeliveryMode::Aggregate,
+        target: None,
+        payload,
+        attempts: 0,
+        created_at_ms: 0,
+        thread_seq: None,
+        quoted_thread_seq: None,
+    }
+}
+
+async fn deliveries(pool: &PgPool, claimed: &ClaimedOutboxRow) -> Vec<Delivery> {
+    let mut conn = pool.begin().await.unwrap();
+    let handler: &dyn OutboxAggregateHandler = if claimed.aggregate_type == "asset_access" {
+        &AssetTrashedHandler
+    } else {
+        &PermissionRevokedHandler
+    };
+    handler.deliveries(&mut conn, claimed).await.unwrap()
+}
+
+fn recipients(deliveries: &[Delivery]) -> BTreeSet<Uuid> {
+    deliveries.iter().map(|d| d.user_id).collect()
+}
+
+fn payload(
+    w: &World,
+    subject_kind: &str,
+    object_type: &str,
+    object_id: Uuid,
+    subject_type: &str,
+    subject_id: Uuid,
+    subject_relation: Option<&str>,
+) -> serde_json::Value {
+    json!({
+        "orgId": w.org.to_string(),
+        "objectType": object_type,
+        "objectId": object_id.to_string(),
+        "relation": "viewer",
+        "subjectKind": subject_kind,
+        "subjectType": subject_type,
+        "subjectId": subject_id.to_string(),
+        "subjectRelation": subject_relation,
+    })
+}
+
+#[tokio::test]
+async fn a_revoked_asset_grant_frames_only_that_person_with_the_asset_id() {
+    let (db, w) = world().await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            w.org,
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(&w, "principal", "asset", w.asset, "user", w.member_a, None),
+        ),
+    )
+    .await;
+    assert_eq!(recipients(&got), BTreeSet::from([w.member_a]));
+    assert_eq!(got[0].data, json!({ "assetId": w.asset.to_string() }));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_revoked_space_membership_frames_only_that_person_with_the_space_id() {
+    let (db, w) = world().await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            w.org,
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(&w, "principal", "space", w.space, "user", w.member_a, None),
+        ),
+    )
+    .await;
+    assert_eq!(recipients(&got), BTreeSet::from([w.member_a]));
+    assert_eq!(got[0].data, json!({ "spaceId": w.space.to_string() }));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_revoked_group_grant_frames_every_group_member_and_nobody_else() {
+    let (db, w) = world().await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            w.org,
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(
+                &w,
+                "userset",
+                "asset",
+                w.asset,
+                "group",
+                w.group,
+                Some("member"),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
+    assert!(
+        got.iter()
+            .all(|d| d.data == json!({ "assetId": w.asset.to_string() }))
+    );
+    assert!(!recipients(&got).contains(&w.stranger));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_removed_parent_frames_the_old_space_people() {
+    let (db, w) = world().await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            w.org,
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(&w, "object", "asset", w.asset, "space", w.space, None),
+        ),
+    )
+    .await;
+    // A directly, B through the team userset; the owner is no Space member here.
+    assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
+    assert!(
+        got.iter()
+            .all(|d| d.data == json!({ "assetId": w.asset.to_string() }))
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_trashed_asset_frames_everyone_with_access_once() {
+    let (db, w) = world().await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            w.org,
+            "asset_access",
+            w.asset,
+            json!({ "assetId": w.asset.to_string(), "spaceId": w.space.to_string() }),
+        ),
+    )
+    .await;
+    assert_eq!(got.len(), 3, "owner, A and B, each once: {got:?}");
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.owner, w.member_a, w.member_b])
+    );
+    assert!(
+        got.iter()
+            .all(|d| d.data == json!({ "assetId": w.asset.to_string() }))
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_large_userset_revocation_frames_each_person_once() {
+    let (db, w) = world().await;
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "INSERT INTO users (id, display_name, password_hash, status) \
+         SELECT gen_random_uuid(), 'Bulk' || g, 'hash', 'active' FROM generate_series(1, 500) g \
+         RETURNING id",
+    )
+    .fetch_all(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(ids.len(), 500);
+    for id in &ids {
+        tuple(&w.pool, w.org, "team", w.team, "member", "user", *id, None).await;
+    }
+    // The team loses the Space: one userset revocation, one frame per team member.
+    let got = deliveries(
+        &w.pool,
+        &row(
+            w.org,
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(
+                &w,
+                "userset",
+                "space",
+                w.space,
+                "team",
+                w.team,
+                Some("member"),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(got.len(), 501, "500 bulk members plus B, each once");
+    assert_eq!(recipients(&got).len(), 501);
+    assert!(
+        got.iter()
+            .all(|d| d.data == json!({ "spaceId": w.space.to_string() }))
+    );
+    db.finish().await;
+}
