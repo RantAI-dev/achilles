@@ -668,7 +668,12 @@ impl EventService {
         };
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         achilles_audit::record(&mut tx, &event).await?;
-        tx.commit().await?;
+        // As on main this failure replaces the room-conflict answer (callers `await?`
+        // it); an ambiguous commit must still stop the retry loop from running the
+        // whole save again and writing a second audit row.
+        tx.commit()
+            .await
+            .map_err(|err| ContactsError::CommitUnknown(err.to_string()))?;
         Ok(())
     }
 }
