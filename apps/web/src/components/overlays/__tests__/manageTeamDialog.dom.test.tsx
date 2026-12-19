@@ -775,4 +775,39 @@ describe('ManageTeamDialog', () => {
     expect(alert.textContent).toContain('could not be checked');
     expectAbsent(screen.queryByText('Direct grants still held'));
   });
+
+  it('keeps a failed removal on screen when the caller manages none of the team Spaces', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () => Response.json({ data: [], nextCursor: null }),
+      extra: {
+        [`GET /v1/teams/${team.id}/members?limit=200`]: () =>
+          Response.json({
+            data: [
+              { userId: team.leadId, displayName: 'Lead', email: 'lead@test', isLead: true, addedAt: AT },
+              { userId: GRACE.id, displayName: GRACE.displayName, email: GRACE.email, isLead: false, addedAt: AT },
+              { userId: INVITED.id, displayName: INVITED.displayName, email: INVITED.email, isLead: false, addedAt: AT },
+            ],
+            nextCursor: null,
+          }),
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+        [`DELETE /v1/teams/${team.id}/members/${INVITED.id}`]: () => envelope(500, 'internal', { message: 'boom' }),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Invited Member/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${INVITED.id}`)).toBe(true),
+    );
+    const open = await screen.findByRole('dialog', { name: 'Manage Team' });
+    expect((await within(open).findByRole('alert')).textContent).toContain('boom');
+  });
 });

@@ -234,7 +234,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
           setError(check.message);
           return;
         }
-      } else if (failureText) {
+      }
+      if (failureText) {
         setError(failureText);
         return;
       }
