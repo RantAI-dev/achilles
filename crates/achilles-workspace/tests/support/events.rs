@@ -50,9 +50,9 @@ fn event_log() -> &'static EventLog {
             sinks: Mutex::new(HashMap::new()),
         });
         let recorder = Recorder(Arc::clone(&log));
-        // Set once per process; a global set earlier by another test keeps it.
-        let _ =
-            tracing::subscriber::set_global_default(tracing_subscriber::registry().with(recorder));
+        // Another global subscriber would leave every recording empty, so fail here instead.
+        tracing::subscriber::set_global_default(tracing_subscriber::registry().with(recorder))
+            .expect("the event recorder is the only global subscriber of this test binary");
         log
     })
 }
@@ -105,13 +105,13 @@ struct Recorder(Arc<EventLog>);
 
 impl<S: Subscriber> Layer<S> for Recorder {
     fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
-        let mut collected = Collected(Vec::new());
-        event.record(&mut collected);
         let sink = {
             let sinks = self.0.sinks.lock().unwrap();
             sinks.get(&std::thread::current().id()).cloned()
         };
         if let Some(sink) = sink {
+            let mut collected = Collected(Vec::new());
+            event.record(&mut collected);
             sink.lock().unwrap().push(Recorded {
                 level: *event.metadata().level(),
                 fields: collected.0,
