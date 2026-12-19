@@ -161,16 +161,38 @@ async fn world() -> (TestDb, World) {
     )
 }
 
-fn row(
+/// Inserts the revocation row for real, so its `created_at` is the moment the revocation
+/// landed — the cutoff the handler counts memberships against — and returns the claimed row.
+async fn row(
+    pool: &PgPool,
     org: Uuid,
+    event_type: &str,
     aggregate_type: &str,
     aggregate_id: Uuid,
     payload: serde_json::Value,
 ) -> ClaimedOutboxRow {
+    let id = Uuid::now_v7();
+    let mut tx = pool.begin().await.unwrap();
+    achilles_db::outbox::insert_outbox_event(
+        &mut tx,
+        &achilles_db::outbox::NewOutboxEvent {
+            id,
+            org_id: Some(org),
+            event_type: event_type.to_owned(),
+            aggregate_type: aggregate_type.to_owned(),
+            aggregate_id,
+            delivery_mode: DeliveryMode::Aggregate,
+            target: None,
+            payload: payload.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
     ClaimedOutboxRow {
-        id: Uuid::now_v7(),
+        id,
         org_id: Some(org),
-        event_type: String::new(),
+        event_type: event_type.to_owned(),
         aggregate_type: aggregate_type.to_owned(),
         aggregate_id,
         delivery_mode: DeliveryMode::Aggregate,
@@ -224,11 +246,14 @@ async fn a_revoked_asset_grant_frames_only_that_person_with_the_asset_id() {
     let got = deliveries(
         &w.pool,
         &row(
+            &w.pool,
             w.org,
+            "permission.revoked",
             "permission_tuple",
             Uuid::now_v7(),
             payload(&w, "principal", "asset", w.asset, "user", w.member_a, None),
-        ),
+        )
+        .await,
     )
     .await;
     assert_eq!(recipients(&got), BTreeSet::from([w.member_a]));
@@ -242,11 +267,14 @@ async fn a_revoked_space_membership_frames_only_that_person_with_the_space_id() 
     let got = deliveries(
         &w.pool,
         &row(
+            &w.pool,
             w.org,
+            "permission.revoked",
             "permission_tuple",
             Uuid::now_v7(),
             payload(&w, "principal", "space", w.space, "user", w.member_a, None),
-        ),
+        )
+        .await,
     )
     .await;
     assert_eq!(recipients(&got), BTreeSet::from([w.member_a]));
@@ -260,7 +288,9 @@ async fn a_revoked_group_grant_frames_every_group_member_and_nobody_else() {
     let got = deliveries(
         &w.pool,
         &row(
+            &w.pool,
             w.org,
+            "permission.revoked",
             "permission_tuple",
             Uuid::now_v7(),
             payload(
@@ -272,7 +302,8 @@ async fn a_revoked_group_grant_frames_every_group_member_and_nobody_else() {
                 w.group,
                 Some("member"),
             ),
-        ),
+        )
+        .await,
     )
     .await;
     assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
@@ -290,11 +321,14 @@ async fn a_removed_parent_frames_the_old_space_people() {
     let got = deliveries(
         &w.pool,
         &row(
+            &w.pool,
             w.org,
+            "permission.revoked",
             "permission_tuple",
             Uuid::now_v7(),
             payload(&w, "object", "asset", w.asset, "space", w.space, None),
-        ),
+        )
+        .await,
     )
     .await;
     // A directly, B through the team userset; the owner is no Space member here.
@@ -312,11 +346,14 @@ async fn a_trashed_asset_frames_everyone_with_access_once() {
     let got = deliveries(
         &w.pool,
         &row(
+            &w.pool,
             w.org,
+            "asset.trashed",
             "asset_access",
             w.asset,
             json!({ "assetId": w.asset.to_string(), "spaceId": w.space.to_string() }),
-        ),
+        )
+        .await,
     )
     .await;
     assert_eq!(got.len(), 3, "owner, A and B, each once: {got:?}");
@@ -350,7 +387,9 @@ async fn a_large_userset_revocation_frames_each_person_once() {
     let got = deliveries(
         &w.pool,
         &row(
+            &w.pool,
             w.org,
+            "permission.revoked",
             "permission_tuple",
             Uuid::now_v7(),
             payload(
@@ -362,7 +401,8 @@ async fn a_large_userset_revocation_frames_each_person_once() {
                 w.team,
                 Some("member"),
             ),
-        ),
+        )
+        .await,
     )
     .await;
     assert_eq!(got.len(), 501, "500 bulk members plus B, each once");
@@ -371,5 +411,97 @@ async fn a_large_userset_revocation_frames_each_person_once() {
         got.iter()
             .all(|d| d.data == json!({ "spaceId": w.space.to_string() }))
     );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_member_who_joins_the_group_after_the_revocation_gets_no_frame() {
+    let (db, w) = world().await;
+    let late = insert_user(&w.pool, w.org, "Late").await;
+    // The grant revocation lands first; only then does the late member join the group.
+    let claimed = row(
+        &w.pool,
+        w.org,
+        "permission.revoked",
+        "permission_tuple",
+        Uuid::now_v7(),
+        payload(
+            &w,
+            "userset",
+            "asset",
+            w.asset,
+            "group",
+            w.group,
+            Some("member"),
+        ),
+    )
+    .await;
+    tuple(
+        &w.pool, w.org, "group", w.group, "member", "user", late, None,
+    )
+    .await;
+    let got = deliveries(&w.pool, &claimed).await;
+    assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_member_who_joins_the_old_space_after_the_move_gets_no_frame() {
+    let (db, w) = world().await;
+    let late = insert_user(&w.pool, w.org, "Late").await;
+    let claimed = row(
+        &w.pool,
+        w.org,
+        "permission.revoked",
+        "permission_tuple",
+        Uuid::now_v7(),
+        payload(&w, "object", "asset", w.asset, "space", w.space, None),
+    )
+    .await;
+    tuple(
+        &w.pool, w.org, "space", w.space, "member", "user", late, None,
+    )
+    .await;
+    let got = deliveries(&w.pool, &claimed).await;
+    assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_guest_space_viewer_is_framed_on_move_and_trash() {
+    let (db, w) = world().await;
+    let guest = insert_user(&w.pool, w.org, "Guest").await;
+    tuple(
+        &w.pool, w.org, "space", w.space, "viewer", "guest", guest, None,
+    )
+    .await;
+    let moved = deliveries(
+        &w.pool,
+        &row(
+            &w.pool,
+            w.org,
+            "permission.revoked",
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(&w, "object", "asset", w.asset, "space", w.space, None),
+        )
+        .await,
+    )
+    .await;
+    assert!(recipients(&moved).contains(&guest), "move: {moved:?}");
+    let trashed = deliveries(
+        &w.pool,
+        &row(
+            &w.pool,
+            w.org,
+            "asset.trashed",
+            "asset_access",
+            w.asset,
+            json!({ "assetId": w.asset.to_string(), "spaceId": w.space.to_string() }),
+        )
+        .await,
+    )
+    .await;
+    assert!(recipients(&trashed).contains(&guest), "trash: {trashed:?}");
     db.finish().await;
 }
