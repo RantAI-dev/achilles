@@ -15,6 +15,7 @@ use achilles_auth::OrgRole;
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_workspace::WorkspaceHooks;
 use achilles_workspace::WorkspaceService;
+use achilles_workspace::spaces::SpaceAccessRole;
 use achilles_workspace::spaces::SpaceVisibility;
 use achilles_workspace::spaces::UpdateSpace;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -111,6 +112,11 @@ async fn twenty_concurrent_team_changes_succeed_on_the_default_pool() {
             Ok(Ok(space)) => {
                 assert_eq!(space.visibility, SpaceVisibility::Team, "space {index}");
                 assert_eq!(space.team_id, Some(team.id), "space {index}");
+                assert_eq!(
+                    space.access.role,
+                    SpaceAccessRole::Manager,
+                    "the team lead manages space {index}"
+                );
             }
             Ok(Err(err)) => failures.push(format!("update {index}: {err:?}")),
             Err(err) => failures.push(format!("update {index} task: {err}")),
