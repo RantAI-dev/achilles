@@ -27,7 +27,7 @@ use crate::mime_policy;
 use crate::rate_limit::ExportLimiter;
 use crate::sigv4::{self, Credentials};
 use crate::sniff;
-use crate::store::{ObjectStore, StoreError};
+use crate::store::{BoxFuture, ObjectStore, StoreError};
 use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
 
 #[path = "service/complete_work.rs"]
@@ -191,7 +191,19 @@ pub struct BlobService {
     quota_guard: Arc<dyn BlobQuotaGuard>,
     scan_hook: Arc<dyn BlobScanHook>,
     export_limiter: Arc<ExportLimiter>,
+    commit_seam: Option<CommitSeam>,
 }
+
+/// Test seam around the completion transaction's commit: replaces `tx.commit()` so a
+/// test can lose the commit response while the transaction settles late (or rolls back).
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(
+            sqlx::Transaction<'static, sqlx::Postgres>,
+        ) -> BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
 
 impl std::fmt::Debug for BlobService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -232,7 +244,17 @@ impl BlobService {
             quota_guard: Arc::new(NoQuota),
             scan_hook: Arc::new(NoScan),
             export_limiter: Arc::new(ExportLimiter::new()),
+            commit_seam: None,
         }
+    }
+
+    /// Installs the commit seam used by the commit-outcome tests. Hidden: production
+    /// wiring never sets it, and the real commit runs when it is absent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
+        self
     }
 
     /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.

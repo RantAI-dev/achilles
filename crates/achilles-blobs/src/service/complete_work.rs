@@ -134,9 +134,15 @@ impl BlobService {
                 self.best_effort_delete(final_key).await;
                 return Err(BlobError::from(err));
             }
-            if let Err(err) = tx.commit().await {
+            let commit_result = match &self.commit_seam {
+                Some(seam) => seam(tx).await,
+                None => tx.commit().await,
+            };
+            if let Err(err) = commit_result {
                 // The commit may have landed before the connection broke. Only delete
-                // this attempt's object when the row does not name it.
+                // this attempt's object when a locking re-read says the row does not
+                // name it; the failed commit consumed its transaction, so nothing of
+                // ours still holds that connection or lock while the re-read waits.
                 match commit_error_action(self.final_key_naming(caller.org_id, id, final_key).await)
                 {
                     CommitErrorAction::Succeed => {}
@@ -147,7 +153,7 @@ impl BlobService {
                     CommitErrorAction::KeepAndFail => {
                         tracing::warn!(
                             blob_id = %id,
-                            "blob commit outcome unknown; keeping final object for repair"
+                            "blob commit outcome unknown; keeping final object until planned cleanup"
                         );
                         return Err(BlobError::from(err));
                     }
@@ -164,18 +170,32 @@ impl BlobService {
         }
     }
 
-    /// Whether the blob row names `final_key` right now: `Named` only for this attempt's
-    /// key, `Unknown` when the row cannot be read.
+    /// Whether the blob row names `final_key`, read under a share lock in a fresh
+    /// transaction: the locking read waits until a still-running original transaction
+    /// settles instead of seeing its uncommitted row. `Named` only for this attempt's
+    /// key; a lock timeout or any error is `Unknown`.
     async fn final_key_naming(&self, org_id: Uuid, id: Uuid, final_key: &str) -> FinalKeyNaming {
-        match self.load_row(org_id, id).await {
-            Ok(row) if row.storage_key.as_deref() == Some(final_key) => FinalKeyNaming::Named,
+        let mut tx = match achilles_db::begin_request(&self.pool).await {
+            Ok(tx) => tx,
+            Err(_) => return FinalKeyNaming::Unknown,
+        };
+        let named = sqlx::query_scalar::<_, Option<String>>(
+            "SELECT storage_key FROM blobs WHERE id = $1 AND org_id = $2 FOR SHARE",
+        )
+        .bind(id)
+        .bind(org_id)
+        .fetch_optional(&mut *tx)
+        .await;
+        // Dropping tx rolls this read transaction back, releasing the share lock.
+        match named {
+            Ok(Some(Some(key))) if key == final_key => FinalKeyNaming::Named,
             Ok(_) => FinalKeyNaming::Unnamed,
             Err(_) => FinalKeyNaming::Unknown,
         }
     }
 
     /// Removes this attempt's final object unless the row names it (or cannot be read,
-    /// in which case the daily repair owns the object).
+    /// in which case the object stays until the planned cleanup of objects without a row, W4-56).
     pub(super) async fn delete_final_unless_named(&self, org_id: Uuid, id: Uuid, final_key: &str) {
         if matches!(
             self.final_key_naming(org_id, id, final_key).await,
@@ -201,7 +221,7 @@ enum CommitErrorAction {
     Succeed,
     /// The row does not name this key: delete the attempt's object and fail.
     DeleteAndFail,
-    /// The row could not be read: keep the object for the repair and fail.
+    /// The row could not be read: keep the object for the planned cleanup (W4-56) and fail.
     KeepAndFail,
 }
 
