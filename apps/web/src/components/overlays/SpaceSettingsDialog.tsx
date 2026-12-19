@@ -415,7 +415,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                 </form>
 
                 {/* Outside the form: Enter in the people filter must not save the settings. */}
-                <SpaceMembersList spaceId={space.id} />
+                <SpaceMembersList spaceId={space.id} spaceName={space.name} />
               </div>
 
               <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">

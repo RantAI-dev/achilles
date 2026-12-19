@@ -1,0 +1,332 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useFeatureTransport } from '../../api/RuntimeProvider';
+import {
+  listRemainingDirectGrantsPage,
+  removeAllRemainingDirectGrants,
+  type RemainingDirectGrantResponse,
+} from '../../api/clients/workspace';
+import { formatMutationError } from '../../api/errors';
+import { Button } from '../ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from '../ui/dialog';
+
+/** One person in one Space whose direct grants may remain after a membership removal. */
+export interface RemainingGrantsTarget {
+  spaceId: string;
+  spaceName: string;
+  userId: string;
+  displayName: string;
+}
+
+/** A Space row as the target builder reads it (a `SpaceResponse` fits). */
+export interface RemainingGrantsSpace {
+  id: string;
+  name: string;
+  teamId?: string | null;
+  visibility: string;
+  access: { canManage: boolean };
+}
+
+/**
+ * The cleanup targets after team members were removed: every removed person in every
+ * team Space of this team the caller manages. `null` when none applies, so the caller
+ * closes without a list and without an error.
+ */
+export function remainingGrantsTargetsForTeam(
+  teamId: string,
+  removedUserIds: readonly string[],
+  spaces: readonly RemainingGrantsSpace[],
+  nameOf: (userId: string) => string | undefined,
+): RemainingGrantsTarget[] | null {
+  const managed = spaces.filter(
+    (s) => s.visibility === 'team' && s.teamId === teamId && s.access.canManage,
+  );
+  if (removedUserIds.length === 0 || managed.length === 0) return null;
+  return removedUserIds.flatMap((userId) =>
+    managed.map((s) => ({
+      spaceId: s.id,
+      spaceName: s.name,
+      userId,
+      displayName: nameOf(userId) ?? 'This person',
+    })),
+  );
+}
+
+interface RemainingDirectGrantsDialogProps {
+  open: boolean;
+  targets: RemainingGrantsTarget[];
+  onOpenChange: (open: boolean) => void;
+}
+
+interface GroupState {
+  target: RemainingGrantsTarget;
+  status: 'loading' | 'error' | 'done';
+  grants: RemainingDirectGrantResponse[];
+  error: string | null;
+}
+
+type Phase = 'list' | 'removing' | 'done';
+
+/** The one sentence every state keeps: what removing these grants does not decide. */
+const STILL_ACCESS =
+  'Removing these direct grants does not remove access through a group or team, the Space or company default, a share link, or files the person owns.';
+
+const PAGE_SIZE = 100;
+
+function roleLabel(role: string): string {
+  return role.charAt(0).toUpperCase() + role.slice(1);
+}
+
+export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogProps> = ({
+  open,
+  targets,
+  onOpenChange,
+}) => {
+  const transport = useFeatureTransport('workspace');
+  const [groups, setGroups] = useState<GroupState[]>([]);
+  const [phase, setPhase] = useState<Phase>('list');
+  const [removedTotal, setRemovedTotal] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  const headingRef = useRef<HTMLSpanElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const removedOnce = useRef(false);
+  // Parents rebuild the targets array on their own renders; the load keys on its content,
+  // and the transport is read through a ref, so a parent render never reloads the dialog.
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
+  const targetsRef = useRef(targets);
+  targetsRef.current = targets;
+  const targetsKey = targets.map((target) => `${target.spaceId}:${target.userId}`).join('\n');
+
+  const loadGroup = useCallback(async (target: RemainingGrantsTarget): Promise<GroupState> => {
+    try {
+      const grants: RemainingDirectGrantResponse[] = [];
+      let cursor: string | null = null;
+      let page = await listRemainingDirectGrantsPage(transportRef.current, target.spaceId, target.userId, cursor, PAGE_SIZE);
+      grants.push(...page.data);
+      while ((page.nextCursor ?? null) !== null) {
+        cursor = page.nextCursor ?? null;
+        page = await listRemainingDirectGrantsPage(transportRef.current, target.spaceId, target.userId, cursor, PAGE_SIZE);
+        grants.push(...page.data);
+      }
+      return { target, status: 'done', grants, error: null };
+    } catch (err) {
+      return { target, status: 'error', grants: [], error: formatMutationError(err) };
+    }
+  }, []);
+
+  const loadAll = useCallback(
+    async (list: RemainingGrantsTarget[]) => {
+      setGroups(list.map((target) => ({ target, status: 'loading' as const, grants: [], error: null })));
+      const loaded = await Promise.all(list.map((target) => loadGroup(target)));
+      setGroups(loaded);
+      return loaded;
+    },
+    [loadGroup],
+  );
+
+  // A fresh opening loads every target; a target list that is empty never shows a dialog.
+  useEffect(() => {
+    if (!open) return;
+    removedOnce.current = false;
+    setPhase('list');
+    setRemovedTotal(0);
+    setNotice(null);
+    setRemoveError(null);
+    void loadAll(targetsRef.current);
+    const frame = requestAnimationFrame(() => headingRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open, targetsKey, loadAll]);
+
+  const totalGrants = groups.reduce((sum, group) => sum + group.grants.length, 0);
+  const allDone = groups.length > 0 && groups.every((group) => group.status === 'done');
+
+  // Nothing remains and nothing was removed here: the dialog has nothing to show.
+  useEffect(() => {
+    if (open && phase === 'list' && allDone && totalGrants === 0 && !removedOnce.current) {
+      onOpenChange(false);
+    }
+  }, [open, phase, allDone, totalGrants, onOpenChange]);
+
+  useEffect(() => {
+    if (phase === 'done') closeRef.current?.focus();
+  }, [phase]);
+
+  const handleRemoveAll = async () => {
+    setPhase('removing');
+    setRemoveError(null);
+    setNotice(null);
+    try {
+      let removed = 0;
+      for (const target of targets) {
+        let cursor: string | null = null;
+        let outcome = await removeAllRemainingDirectGrants(transport, target.spaceId, target.userId, cursor);
+        removed += outcome.removedCount;
+        while ((outcome.nextCursor ?? null) !== null) {
+          cursor = outcome.nextCursor ?? null;
+          outcome = await removeAllRemainingDirectGrants(transport, target.spaceId, target.userId, cursor);
+          removed += outcome.removedCount;
+        }
+      }
+      removedOnce.current = true;
+      setRemovedTotal(removed);
+      const reloaded = await loadAll(targets);
+      const remaining = reloaded.reduce((sum, group) => sum + group.grants.length, 0);
+      if (remaining === 0) {
+        setPhase('done');
+      } else {
+        setNotice(
+          `Removed ${removed} direct ${removed === 1 ? 'grant' : 'grants'}. ${remaining} still ${remaining === 1 ? 'remains' : 'remain'}.`,
+        );
+        setPhase('list');
+      }
+    } catch (err) {
+      setRemoveError(formatMutationError(err));
+      setPhase('list');
+    }
+  };
+
+  const retryGroup = (target: RemainingGrantsTarget) => {
+    setGroups((prev) =>
+      prev.map((group) =>
+        group.target === target ? { ...group, status: 'loading' as const, error: null } : group,
+      ),
+    );
+    void loadGroup(target).then((loaded) => {
+      setGroups((prev) => prev.map((group) => (group.target === target ? loaded : group)));
+    });
+  };
+
+  const requestClose = (next: boolean) => {
+    if (!next && phase === 'removing') return;
+    onOpenChange(next);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={requestClose}>
+      <DialogContent className="max-w-md p-0 overflow-hidden max-h-[88vh] flex flex-col" showCloseButton={false}>
+        <div className="flex flex-col min-h-0 max-h-[88vh]">
+          <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
+            <div className="min-w-0">
+              <DialogTitle className="truncate">
+                <span ref={headingRef} tabIndex={-1} className="outline-none">
+                  {phase === 'done' ? 'Direct grants removed' : 'Direct grants still held'}
+                </span>
+              </DialogTitle>
+              <DialogDescription className="mt-0.5">
+                {phase === 'done'
+                  ? `Removed ${removedTotal} direct ${removedTotal === 1 ? 'grant' : 'grants'}. ${STILL_ACCESS}`
+                  : STILL_ACCESS}
+              </DialogDescription>
+            </div>
+            <DialogClose disabled={phase === 'removing'} />
+          </div>
+
+          {phase === 'done' ? (
+            <div className="p-5 flex items-center justify-end gap-2 shrink-0">
+              <Button ref={closeRef} type="button" variant="default" size="sm" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+            </div>
+          ) : (
+            <>
+              <div className="p-5 space-y-4 overflow-y-auto flex-1 min-h-0">
+                {notice && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    {notice}
+                  </p>
+                )}
+                {removeError && (
+                  <div className="space-y-1">
+                    <p role="alert" className="text-xs text-destructive font-medium">
+                      {removeError}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveAll()}
+                      className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                    >
+                      Try removing again
+                    </button>
+                  </div>
+                )}
+                {groups.map((group) => (
+                  <div key={`${group.target.spaceId}:${group.target.userId}`} className="space-y-1.5">
+                    <p className="text-xs font-medium text-foreground truncate" title={`${group.target.displayName} — ${group.target.spaceName}`}>
+                      {group.target.displayName} — {group.target.spaceName}
+                    </p>
+                    {group.status === 'loading' && (
+                      <p role="status" className="text-xs text-muted-foreground">
+                        Loading direct grants…
+                      </p>
+                    )}
+                    {group.status === 'error' && (
+                      <div className="space-y-1">
+                        <p role="alert" className="text-xs text-destructive font-medium">
+                          {group.error}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => retryGroup(group.target)}
+                          className="text-xs font-medium text-primary hover:underline cursor-pointer"
+                        >
+                          Try again
+                        </button>
+                      </div>
+                    )}
+                    {group.status === 'done' && group.grants.length > 0 && (
+                      <ul className="rounded-lg border border-border divide-y divide-border max-h-56 overflow-y-auto">
+                        {group.grants.map((grant) => (
+                          <li key={grant.grantId} className="flex items-center gap-2 px-3 py-2 min-w-0">
+                            <span className="text-sm text-foreground truncate flex-1 min-w-0" title={grant.assetTitle}>
+                              {grant.assetTitle}
+                            </span>
+                            <span className="rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
+                              {roleLabel(grant.role)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+                {phase === 'removing' && (
+                  <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
+                    Removing direct grants…
+                  </p>
+                )}
+              </div>
+
+              <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={phase === 'removing'}
+                  onClick={() => onOpenChange(false)}
+                >
+                  Keep
+                </Button>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  disabled={phase === 'removing' || !allDone || totalGrants === 0}
+                  onClick={() => void handleRemoveAll()}
+                >
+                  {phase === 'removing' ? 'Removing…' : `Remove all (${totalGrants})`}
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+};
