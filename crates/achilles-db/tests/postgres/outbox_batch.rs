@@ -67,6 +67,36 @@ impl OutboxAggregateHandler for SubxactProbe {
     }
 }
 
+/// Runs a real (failing) query on the marked row, like a handler that touched SQL where it
+/// must not: without a savepoint the error aborts the batch transaction after the rows before
+/// it were already published, so the retry publishes them again.
+struct RealSqlErrorHandler;
+
+impl OutboxAggregateHandler for RealSqlErrorHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "sqlerror_widget"
+    }
+
+    fn in_savepoint(&self) -> bool {
+        false
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            if row.payload["sql_error"] == json!(true) {
+                sqlx::query("SELECT * FROM table_that_does_not_exist")
+                    .execute(&mut *conn)
+                    .await?;
+            }
+            Ok(Vec::new())
+        })
+    }
+}
+
 /// Sends its backend pid, then never finishes: the dispatcher is stuck mid-batch until the test
 /// kills the session, as a crash of the server process would.
 struct StallingHandler(Mutex<Option<mpsc::Sender<i32>>>);
@@ -227,6 +257,45 @@ async fn a_failing_row_mid_batch_is_retried_alone_and_the_rest_of_the_batch_comm
         ("pending".to_owned(), 1, "aggregate".to_owned(), true)
     );
     assert_eq!(distinct_published_at(&db.pool).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_sql_error_mid_batch_publishes_the_ordinary_rows_once_each() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let before = targeted(org, user, stream, 0);
+    insert(&db.pool, &before).await;
+    let failing = event(
+        DeliveryMode::Aggregate,
+        "sqlerror_widget",
+        org,
+        None,
+        json!({ "sql_error": true }),
+    );
+    insert(&db.pool, &failing).await;
+    let after = targeted(org, user, stream, 2);
+    insert(&db.pool, &after).await;
+    let router = OutboxRouter::new()
+        .register(Arc::new(RealSqlErrorHandler))
+        .unwrap();
+    let fanout = RecordingFanout::default();
+
+    // Two attempts: the first meets the SQL error, the ordinary rows must still go out once.
+    for _ in 0..2 {
+        process_outbox_batch(&db.pool, &router, &fanout, 100)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
+    assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
+    assert_eq!(
+        retry_state(&db.pool, failing.id).await,
+        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+    );
     db.finish().await;
 }
 
