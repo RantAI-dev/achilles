@@ -573,6 +573,11 @@ describe('rules a removal must break (copies workspace-files and workspace-downl
 
     const repeated = await call(fetch, alex, 'DELETE', `/v1/blobs/${blobId}`);
     expect(repeated.status).toBe(204);
+    // A repeat cancel writes nothing while its reclaim already waits: one reclaim, one audit row.
+    expect(store.workspaceFiles.reclaimCount(ORG, blobId)).toBe(1);
+    expect(
+      store.auditLogs.filter((row) => row.action === 'blob.cancelled' && row.objectId === blobId).length
+    ).toBe(1);
 
     const again = await initUpload(fetch, alex, { filename: 'two.pdf', contentType: 'application/pdf', bytes });
     expect(again.status).toBe(201);
