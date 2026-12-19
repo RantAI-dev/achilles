@@ -33,6 +33,7 @@ import {
   LAUNCH_PLAN_ID,
   closeDialog,
   grantViaApi,
+  linkViaApi,
   mountAs,
   openShareFromRow,
 } from './shareHarness';
@@ -344,6 +345,25 @@ describe('the share dialog', () => {
         (r.body as { expiresAt?: unknown }).expiresAt === null
     );
     expect(cleared.body).toEqual({ expiresAt: null });
+  });
+
+  it('6c: a dialog left open past the end date turns the row expired without a refetch', async () => {
+    await linkViaApi(LAUNCH_PLAN_ID, {
+      role: 'viewer',
+      expiresAt: new Date(Date.now() + 700).toISOString(),
+    });
+    mountDrive(driveRuntime([]));
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    expect(await within(dialog).findByText(/ · Expires \\w+ \\d+, \\d{4} · /)).toBeTruthy();
+    expect(within(dialog).queryAllByText(/This link has expired\./)).toHaveLength(0);
+
+    // The end date passes while the dialog stays open: the row itself turns expired and warns.
+    expect(
+      await within(dialog).findByText(/This link has expired\. Setting a new expiry/, undefined, {
+        timeout: 4000,
+      })
+    ).toBeTruthy();
+    expect(within(dialog).queryAllByRole('combobox', { name: /^Role for link/ })).toHaveLength(0);
   });
 
   it('7: a new link is shown once; copy reports only after it worked, and nothing stays behind', async () => {
