@@ -88,6 +88,12 @@ name = "trash_purge_budget_pg"
 path = "tests/trash_purge_budget_pg.rs"
 required-features = ["pg-tests"]
 
+# Empty Trash page reads through the owner index, against PostgreSQL.
+[[test]]
+name = "trash_purge_owner_pg"
+path = "tests/trash_purge_owner_pg.rs"
+required-features = ["pg-tests"]
+
 # List keyset predicates under a generic plan, against PostgreSQL.
 [[test]]
 name = "lists_keyset_pg"

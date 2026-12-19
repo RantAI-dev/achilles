@@ -1,3 +1,4 @@
+import { randomUuid } from '../../lib/randomUuid';
 import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
 import { assetRelation, spaceOf, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor } from '../workspaceLists';
@@ -158,7 +159,7 @@ export function handleEmptyTrash(ctx: RequestContext): Response {
     (a) => after === null || (a.trashedAt as string) < after.k[0] || (a.trashedAt === after.k[0] && a.id < after.id)
   );
   const batch = candidates.slice(0, EMPTY_TRASH_LIMIT);
-  const emptyTrashCallId = crypto.randomUUID();
+  const emptyTrashCallId = randomUuid();
   for (const asset of batch) purgeOne(ctx, caller, asset, 'empty_trash', emptyTrashCallId);
   const hasMore = candidates.length > batch.length;
   const last = batch[batch.length - 1];
