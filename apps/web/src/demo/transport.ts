@@ -29,6 +29,7 @@ import {
   handleDemoBlobUpload,
   handleDownloadBlob,
   handleGetBlob,
+  MAX_SIZE_BYTES,
 } from './handlers/blobs';
 import {
   handleCreateEvent,
@@ -402,6 +403,9 @@ export function buildDemoMe(user: FixtureUser, capabilities: readonly string[] =
       role: user.orgRole as OrgRole,
     },
     capabilities: [...capabilities],
+    // The demo door always has storage; its handlers enforce this same limit (handlers/blobs).
+    maxUploadBytes: MAX_SIZE_BYTES,
+    isStorageConfigured: true,
   };
 }
 

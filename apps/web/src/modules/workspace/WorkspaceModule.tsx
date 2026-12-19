@@ -34,7 +34,7 @@ import {
   type DriveTypeFilter,
   type LinkAssetTarget,
 } from './drive/driveTypes';
-import { DriveUploadsFeedback } from './drive/DriveUploadsPanel';
+import { DriveStorageUnavailableNote, DriveUploadsFeedback } from './drive/DriveUploadsPanel';
 import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
@@ -69,7 +69,7 @@ export const WorkspaceModule: React.FC = () => {
     openBaseTemplateModal,
     showToast,
   } = useAchilles();
-  const { canAccess, route } = useAccess();
+  const { canAccess, route, uploadLimits } = useAccess();
 
   const [layout, setLayout] = useDriveLayout(currentUser.id);
   const [searchQuery, setSearchQuery] = useState('');
@@ -135,8 +135,10 @@ export const WorkspaceModule: React.FC = () => {
   // Upload follows creating, except a guest into My Drive (the server answers 403 there);
   // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
   // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
-  const canUpload =
+  // Without object storage the server cannot take a file, so Upload is not offered there.
+  const canUploadAsToday =
     canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
+  const canUpload = canUploadAsToday && uploadLimits.storageConfigured;
   const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
@@ -467,6 +469,7 @@ export const WorkspaceModule: React.FC = () => {
 
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
+        {!uploadLimits.storageConfigured && canUploadAsToday && <DriveStorageUnavailableNote />}
         <DriveUploadsFeedback driveUploads={driveUploads} onOpenTrash={driveTrash.openTrash} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">

@@ -86,7 +86,16 @@ async function signedIn(target: ContractTarget): Promise<{ cookie: string; userI
 }
 
 function expectMe(body: MeResponse, userId: string, orgId: string): void {
-  expect(Object.keys(body).sort()).toEqual(["capabilities", "organization", "user"]);
+  expect(Object.keys(body).sort()).toEqual([
+    "capabilities",
+    "isStorageConfigured",
+    "maxUploadBytes",
+    "organization",
+    "user",
+  ]);
+  // Both doors name the same upload facts here: storage configured, the default blob limit.
+  expect(body.isStorageConfigured).toBe(true);
+  expect(body.maxUploadBytes).toBe(26_214_400);
   expect(body.user.id).toBe(userId);
   expect(typeof body.user.email).toBe("string");
   expect(typeof body.user.displayName).toBe("string");

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AchillesLoader } from '../components/ui/AchillesLoader';
 import { AccessProvider } from '../api/AccessProvider';
+import { uploadLimitsFromMe } from '../api/uploadLimits';
 import { isApiError } from '../api/errors';
 import { RuntimeProvider } from '../api/RuntimeProvider';
 import type { AppRuntime } from '../api/runtime';
@@ -113,7 +114,11 @@ export function SessionGate({
   return (
     <SessionProvider me={me} runtime={runtime} navigate={navigate}>
       <RuntimeProvider runtime={runtime}>
-        <AccessProvider config={runtime.config} capabilities={me.capabilities}>
+        <AccessProvider
+          config={runtime.config}
+          capabilities={me.capabilities}
+          uploadLimits={uploadLimitsFromMe(me)}
+        >
           <AchillesProvider dataSource={dataSourceRef.current.source}>
             <DirectorySyncBridge />
             {children}

@@ -3375,10 +3375,15 @@ export interface components {
         };
         /**
          * @description The body of sign-in, invite acceptance and `/me`: the person, their organization and the
-         *     modules the server backs.
+         *     modules the server backs. `maxUploadBytes` is the blob size limit the server enforces
+         *     (`null` when object storage is not configured) and `isStorageConfigured` says whether
+         *     uploads can reach storage at all; no storage detail beyond that.
          */
         MeResponse: {
             capabilities: string[];
+            isStorageConfigured: boolean;
+            /** Format: int64 */
+            maxUploadBytes?: number | null;
             organization: components["schemas"]["MeOrganization"];
             user: components["schemas"]["MeUser"];
         };

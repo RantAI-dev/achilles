@@ -4,11 +4,13 @@ import { routeFeature, type Access, type FeatureKey } from './access';
 import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import { MIGRATED_MODULES } from './migratedModules';
+import { UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from './uploadLimits';
 
 function buildAccess(
   config: Pick<ApiConfig, 'mode' | 'hybrid'>,
   capabilities: readonly string[],
-  migrated: readonly string[]
+  migrated: readonly string[],
+  uploadLimits: UploadLimits = UNKNOWN_UPLOAD_LIMITS
 ): Access {
   const expanded = expandCapabilities(capabilities);
   const ctx = { mode: config.mode, hybrid: config.hybrid, capabilities: expanded, migrated };
@@ -17,6 +19,7 @@ function buildAccess(
   return {
     route,
     canAccess,
+    uploadLimits,
     visibleModules: VALID_MODULES.filter((id) => canAccess(id)),
     canSwitchPersona: config.mode === 'demo',
     canResetDemo: config.mode === 'demo' || config.hybrid,
@@ -33,18 +36,21 @@ export function AccessProvider({
   config,
   capabilities,
   migrated = MIGRATED_MODULES,
+  uploadLimits = UNKNOWN_UPLOAD_LIMITS,
   children,
 }: {
   config: Pick<ApiConfig, 'mode' | 'hybrid'>;
   capabilities: readonly string[];
   /** The web's migrated-module list; a prop only so tests can show a partly backed shell. */
   migrated?: readonly string[];
+  /** The session's upload limits from `/me`; a prop only so tests can mount storage-off doors. */
+  uploadLimits?: UploadLimits;
   children: ReactNode;
 }) {
   const { mode, hybrid } = config;
   const value = useMemo(
-    () => buildAccess({ mode, hybrid }, capabilities, migrated),
-    [mode, hybrid, capabilities, migrated]
+    () => buildAccess({ mode, hybrid }, capabilities, migrated, uploadLimits),
+    [mode, hybrid, capabilities, migrated, uploadLimits]
   );
   return <AccessContext.Provider value={value}>{children}</AccessContext.Provider>;
 }

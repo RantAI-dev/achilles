@@ -669,3 +669,51 @@ describe('DriveUploadQueue', () => {
     await waitFor(queue, ids[0], 'cancelled');
   });
 });
+
+describe('DriveUploadQueue with the server upload limits', () => {
+  test('a file over the limit is refused before any request and the rest of the selection still uploads', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      getUploadLimits: () => ({ maxBytes: 1024, storageConfigured: true }),
+    });
+    const big = source('big.zip', PDF_BYTES, 'application/zip');
+    const oversized: UploadSource = { ...big, size: 2048 };
+    const [bigId, smallId] = queue.enqueue(
+      [oversized, source('small.pdf', PDF_BYTES, 'application/pdf')],
+      null
+    );
+
+    const refused = await waitFor(queue, bigId, 'failed');
+    expect(refused.message).toContain('big.zip');
+    expect(refused.message).toContain('1 KB');
+    expect(refused.retryable).toBe(false);
+    expect(refused.error).toBeNull();
+
+    await waitFor(queue, smallId, 'done');
+    // Only the small file reached the server: one init, carrying its name and real size.
+    expect(transport.inits).toBe(1);
+    expect(external.puts).toHaveLength(1);
+    const init = transport.calls.find((c) => c.path === '/v1/workspace/uploads');
+    expect((init?.body as { filename: string }).filename).toBe('small.pdf');
+  });
+
+  test('with storage off every file is refused before any request, with the reason', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      getUploadLimits: () => ({ maxBytes: null, storageConfigured: false }),
+    });
+    const [id] = queue.enqueue([source('small.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    const refused = await waitFor(queue, id, 'failed');
+    expect(refused.message).toContain('storage is not configured');
+    expect(refused.retryable).toBe(false);
+    expect(transport.calls).toEqual([]);
+    expect(external.puts).toEqual([]);
+  });
+});

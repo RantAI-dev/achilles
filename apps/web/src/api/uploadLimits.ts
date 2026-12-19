@@ -1,0 +1,41 @@
+import { formatBytes } from '../lib/formatBytes';
+import type { components } from './schema.gen';
+
+type MeResponse = components['schemas']['MeResponse'];
+
+/**
+ * What the signed-in session knows about uploads: the largest file the server accepts, in
+ * bytes (`null` when none is known), and whether object storage is configured at all. An
+ * older server that sends neither field behaves as it always did: storage assumed on, the
+ * limit learned only from a refused upload.
+ */
+export interface UploadLimits {
+  maxBytes: number | null;
+  storageConfigured: boolean;
+}
+
+/** The limits of a session that has not named any: storage on, no known size limit. */
+export const UNKNOWN_UPLOAD_LIMITS: UploadLimits = { maxBytes: null, storageConfigured: true };
+
+/** Reads the limits off a `/me` answer; a server without the fields leaves them unknown. */
+export function uploadLimitsFromMe(
+  me: Pick<MeResponse, 'maxUploadBytes' | 'isStorageConfigured'> | null | undefined
+): UploadLimits {
+  if (!me || me.isStorageConfigured === undefined) return UNKNOWN_UPLOAD_LIMITS;
+  return { maxBytes: me.maxUploadBytes ?? null, storageConfigured: me.isStorageConfigured };
+}
+
+/**
+ * Why one file must not be uploaded, in words for the person picking it, or `null` when it
+ * may go. The refusal is checked before any request; the server still answers `413`/`503`
+ * for a limit that changed while the page was open.
+ */
+export function uploadRefusal(file: { name: string; size: number }, limits: UploadLimits): string | null {
+  if (!limits.storageConfigured) {
+    return 'Uploads are unavailable because file storage is not configured on this server.';
+  }
+  if (limits.maxBytes !== null && file.size > limits.maxBytes) {
+    return `"${file.name}" is ${formatBytes(file.size)}, over the ${formatBytes(limits.maxBytes)} limit for one file.`;
+  }
+  return null;
+}
