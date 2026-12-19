@@ -26,5 +26,14 @@ function canvasToBlob(canvas: ThumbnailCanvas, type: string): Promise<Blob | nul
 export async function encodeThumbnailCanvas(canvas: ThumbnailCanvas): Promise<Blob | null> {
   const webp = await canvasToBlob(canvas, 'image/webp');
   if (webp && webp.type === 'image/webp') return webp;
+  // JPEG has no transparency, so a transparent picture encoded straight to JPEG comes out
+  // black. Paint white behind what is drawn first, so transparency becomes white here;
+  // the WebP path above keeps its alpha untouched.
+  const context = canvas.getContext('2d');
+  if (context) {
+    context.globalCompositeOperation = 'destination-over';
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+  }
   return canvasToBlob(canvas, 'image/jpeg');
 }
