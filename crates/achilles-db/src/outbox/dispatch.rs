@@ -712,7 +712,7 @@ async fn deliver(
             } else {
                 // Read-only handler: skip the per-row savepoint (two round trips). A SQL error
                 // here aborts the batch transaction; the caller abandons and retries the batch.
-                match handler.deliveries(&mut **tx, row).await {
+                match handler.deliveries(tx, row).await {
                     Ok(deliveries) => deliveries,
                     Err(err) => return Err(DeliverError::Row(err)),
                 }

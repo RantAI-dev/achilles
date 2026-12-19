@@ -554,7 +554,7 @@ async fn the_dispatcher_publishes_a_revocation_frame_from_the_real_handler() {
         .unwrap();
     assert_eq!(outcome.claimed, 1);
     assert!(outcome.progressed());
-    let frames = capture.0.lock().unwrap();
+    let frames = capture.0.into_inner().unwrap();
     assert_eq!(frames.len(), 1, "{frames:?}");
     let (org_id, user_id, event_type, data) = &frames[0];
     assert_eq!(*org_id, w.org);
