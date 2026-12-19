@@ -27,11 +27,14 @@ describeContract("chat", (target) => {
     }
   });
 
-  test("C2: a ready blob cannot be cancelled", async () => {
+  test("C2: a ready blob nothing references cancels at once, keeps its row, and repeats as success (W4-41)", async () => {
     const org = await orgWithRoles(target());
     const blob = await readyBlob(target(), org.member);
-    await expectErrorEnvelope(await cancel(org.member, blob.id), "conflict");
-    expect((await api(target(), "GET", `/v1/blobs/${blob.id}`, { cookie: org.member.cookie })).status).toBe(200);
+    expect((await cancel(org.member, blob.id)).status).toBe(204);
+    const got = await api(target(), "GET", `/v1/blobs/${blob.id}`, { cookie: org.member.cookie });
+    expect(got.status).toBe(200);
+    expect(((await got.json()) as { blob: { status: string } }).blob.status).toBe("ready");
+    expect((await cancel(org.member, blob.id)).status).toBe(204);
   });
 
   test("C3: same org without the owner grant is 403, another org and an unknown id are 404", async () => {
@@ -44,6 +47,12 @@ describeContract("chat", (target) => {
     await expectErrorEnvelope(await cancel(stranger, id), "not_found");
     await expectErrorEnvelope(await cancel(org.member, Bun.randomUUIDv7()), "not_found");
     expect((await cancel(org.member, id)).status).toBe(204);
+
+    // The same answers hold for a ready blob (W4-41).
+    const ready = await readyBlob(target(), org.member);
+    await expectErrorEnvelope(await cancel(org.owner, ready.id), "permission_denied");
+    await expectErrorEnvelope(await cancel(stranger, ready.id), "not_found");
+    expect((await cancel(org.member, ready.id)).status).toBe(204);
   });
 
   test("C4: a bad Origin is 403 and a malformed id is 400", async () => {
