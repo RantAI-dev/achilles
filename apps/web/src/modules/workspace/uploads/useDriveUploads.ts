@@ -15,6 +15,7 @@ import { invalidateAssetReads, invalidateStorageReads, useWorkspaceQueryClient }
 import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { isRasterImage, makeDriveThumbnail } from '../../../lib/driveThumbnail';
 import { randomUuid } from '../../../lib/randomUuid';
+import { RefreshScheduler } from './refreshScheduler';
 
 /** One step of an upload, in order. A failed item names the step it failed at. */
 export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'attaching';
@@ -398,62 +399,62 @@ export class DriveUploadQueue {
 }
 
 /**
- * The Drive's upload queue on the workspace door. Attaches and stored thumbnails only mark the
- * asset reads dirty; the refresh itself runs once the queue empties (every row settled), so a
- * batch merges into one list read per busy period instead of one per file. A thumbnail is
- * stored before its row settles, so the merged read already sees it, the last one included.
- * The queue belongs to one session epoch: a persona switch cancels it and starts a fresh one,
- * unmount cancels it, and the refresh reads the epoch current when it runs.
+ * The Drive's upload queue on the workspace door. Attaches and stored thumbnails ask a
+ * scheduler to refresh the asset reads: the first landing after an idle period refreshes at
+ * once, later landings while busy share at most one refresh per window, and emptying the
+ * queue (or unmounting) flushes a pending refresh at once. A row settles only after its
+ * thumbnail store answered, so the settle flush already sees the last thumbnail. The queue
+ * and its scheduler belong to one session epoch and refresh that epoch only, so a discarded
+ * queue never refreshes the next persona's reads; a persona switch cancels both and starts
+ * fresh ones, and unmount cancels the queue after flushing.
  */
 export function useDriveUploads() {
   const transport = useFeatureTransport('workspace');
   const external = useRuntime().router.external('workspace');
   const queryClient = useWorkspaceQueryClient();
   const epoch = useSessionEpoch();
-  const epochRef = useRef(epoch);
-  epochRef.current = epoch;
   const queueStateRef = useRef<{
     epoch: number;
     queue: DriveUploadQueue;
-    refreshPending: { current: boolean };
+    scheduler: RefreshScheduler;
   } | null>(null);
   if (queueStateRef.current === null || queueStateRef.current.epoch !== epoch) {
     queueStateRef.current?.queue.cancelAll();
-    const refreshPending = { current: false };
+    queueStateRef.current?.scheduler.dispose(false);
+    const scheduler = new RefreshScheduler(() => {
+      void invalidateAssetReads(queryClient, epoch);
+      void invalidateStorageReads(queryClient, epoch);
+    });
     queueStateRef.current = {
       epoch,
-      refreshPending,
+      scheduler,
       queue: new DriveUploadQueue({
         transport,
         external,
-        onAttached: () => {
-          refreshPending.current = true;
-        },
-        onThumbnailStored: () => {
-          refreshPending.current = true;
-        },
+        onAttached: () => scheduler.request(),
+        onThumbnailStored: () => scheduler.request(),
       }),
     };
   }
   const queue = queueStateRef.current.queue;
-  useEffect(
-    () => () => {
-      queueStateRef.current?.queue.cancelAll();
-    },
-    []
-  );
-  const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
-  // The merged refresh: one asset+storage read per busy period, taken when the last row
-  // settles. A row settles only after its thumbnail store answered, so no stored thumbnail
-  // (the last one's included) can land after the read that should show it.
   useEffect(() => {
-    const state = queueStateRef.current;
-    if (!state?.refreshPending.current) return;
-    if (!uploads.every((u) => u.status === 'done' || u.status === 'failed' || u.status === 'cancelled')) return;
-    state.refreshPending.current = false;
-    void invalidateAssetReads(queryClient, epochRef.current);
-    void invalidateStorageReads(queryClient, epochRef.current);
-  }, [uploads, queryClient]);
+    queueStateRef.current?.scheduler.activate();
+    return () => {
+      const state = queueStateRef.current;
+      // Flush the pending refresh before cancelling: an attach landing after this still
+      // requests on the disposed scheduler and refreshes at once, as an unmerged callback did.
+      state?.scheduler.dispose();
+      state?.queue.cancelAll();
+    };
+  }, []);
+  const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
+  // The queue emptied (every row settled): a pending refresh runs now instead of waiting
+  // out its window, and the next batch's first landing leads again.
+  useEffect(() => {
+    if (uploads.every((u) => u.status === 'done' || u.status === 'failed' || u.status === 'cancelled')) {
+      queueStateRef.current?.scheduler.settle();
+    }
+  }, [uploads]);
   // Dismissal is per failed row: enqueueing more files never brings the banner back for a row
   // already dismissed, while a new storage-limit failure raises it again.
   const [dismissedQuotaRows, setDismissedQuotaRows] = useState<ReadonlySet<string>>(new Set());
