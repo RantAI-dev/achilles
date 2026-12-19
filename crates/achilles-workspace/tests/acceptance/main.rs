@@ -23,5 +23,6 @@ mod share_links;
 mod sharing;
 mod sharing_notify;
 mod spaces;
+mod spaces_pool;
 mod support;
 mod team_space;

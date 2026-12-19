@@ -4,6 +4,7 @@
 use achilles_auth::OrgRole;
 use achilles_perm::{ObjectType, Relation};
 use serde_json::json;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::WorkspaceService;
@@ -99,6 +100,23 @@ impl WorkspaceService {
         Ok(!listed.is_empty())
     }
 
+    /// Whether the caller leads any team, listed on the caller's own transaction
+    /// connection instead of the pool: choose this inside a transaction that already
+    /// holds a pool connection, so the listing never waits for a second one.
+    pub(crate) async fn leads_a_team_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+    ) -> Result<bool, WorkspaceError> {
+        let lead = Relation::new("lead")?;
+        let team = ObjectType::new("team")?;
+        let listed = self
+            .perm
+            .list_objects_on(conn, caller.org()?, &caller.subject()?, &lead, &team)
+            .await?;
+        Ok(!listed.is_empty())
+    }
+
     /// Whether `caller` may create a Space under `policy`.
     pub(crate) async fn caller_can_create(
         &self,
@@ -111,6 +129,24 @@ impl WorkspaceService {
         let leads = policy == SpaceCreationPolicy::AdminsAndLeads
             && !caller.is_org_admin()
             && self.leads_a_team(caller).await?;
+        Ok(can_create_space(policy, caller.role, leads))
+    }
+
+    /// Whether `caller` may create a Space under `policy`, deciding the team-lead
+    /// question on the caller's own transaction connection instead of the pool, for a
+    /// caller already holding a transaction (see [`Self::leads_a_team_on`]).
+    pub(crate) async fn caller_can_create_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        policy: SpaceCreationPolicy,
+    ) -> Result<bool, WorkspaceError> {
+        if caller.is_guest() {
+            return Ok(false);
+        }
+        let leads = policy == SpaceCreationPolicy::AdminsAndLeads
+            && !caller.is_org_admin()
+            && self.leads_a_team_on(conn, caller).await?;
         Ok(can_create_space(policy, caller.role, leads))
     }
 

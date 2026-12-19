@@ -49,6 +49,23 @@ pub trait PermissionService: Send + Sync {
         object_type: &'a ObjectType,
     ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>>;
 
+    /// Like [`PermissionService::list_objects`], but reading through `conn` instead of the
+    /// service's own pool: a caller already holding a transaction connection lists on that
+    /// connection, so it never waits for a second pool connection while holding the first.
+    /// The default calls `list_objects`, which is right where there is no pool to spare (the
+    /// in-memory service); the PostgreSQL service overrides it and shares one body with
+    /// `list_objects`, on the same SQL.
+    fn list_objects_on<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object_type: &'a ObjectType,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
+        self.list_objects(org, subject, relation, object_type)
+    }
+
     /// Like `list_objects`, except a `parent` step never leaves a node of `object_type`. Equal to
     /// `list_objects` when objects of that type never have a `parent` child of the same type, which
     /// holds for Spaces (flat).
