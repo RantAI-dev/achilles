@@ -301,7 +301,11 @@ async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation
         true,
         Duration::from_secs(3600),
     );
-    let org_state = OrgState::new(auth, pool.clone(), perm);
+    // The bound under test here is the abort, not the per-person cap (its own tests
+    // cover that), so this count allows all 30 for one person.
+    let complete_tasks = CompleteTasks::with_limits(256, 64);
+    let org_state =
+        OrgState::new(auth, pool.clone(), perm).with_complete_tasks(complete_tasks.clone());
     let app = build_app_with_org(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
         org_state,
@@ -337,6 +341,12 @@ async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation
         let _ = request.await;
     }
     store.release_all();
+
+    // The ready commit becomes visible before the staging delete ends, so wait for the
+    // completion count itself to reach zero before looking at storage.
+    tokio::time::timeout(Duration::from_secs(30), complete_tasks.wait())
+        .await
+        .expect("all detached completions end");
 
     // The detached work lands every completion without any client left to answer.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
