@@ -17769,7 +17769,7 @@
       },
       "FileSummaryResponse": {
         "type": "object",
-        "description": "The file facts on an asset row (list rows and single reads): size, content type and\nwhether a thumbnail exists. `null` for every non-file asset.",
+        "description": "The file facts on an asset row (list rows and single reads): the current version's\nid, its size and content type, and whether a thumbnail exists. `null` for every\nnon-file asset. The id is always set when the summary is present; it stays optional\nin the schema so a reader keeps working against a server that predates it.",
         "required": [
           "sizeBytes",
           "contentType",
@@ -17778,6 +17778,12 @@
         "properties": {
           "contentType": {
             "type": "string"
+          },
+          "currentVersionId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "hasThumbnail": {
             "type": "boolean"

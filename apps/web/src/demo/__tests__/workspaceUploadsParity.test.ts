@@ -515,13 +515,17 @@ describe('currentVersion (copies workspace-files: GET carries the version and li
 
     const list = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=my_drive&limit=100');
     expect(list.status).toBe(200);
-    const rows = ((await list.json()) as { data: { id: string; currentVersion: unknown }[] }).data;
+    const rows = ((await list.json()) as {
+      data: { id: string; currentVersion: unknown; fileSummary: { currentVersionId?: string } | null }[];
+    }).data;
     expect(rows.find((r) => r.id === asset.id)?.currentVersion).toBeNull();
 
     const single = await call(fetch, alex, 'GET', `/v1/workspace/assets/${asset.id}`);
     expect(single.status).toBe(200);
-    const body = (await single.json()) as { currentVersion: { versionNumber: number; filename: string } | null };
+    const body = (await single.json()) as { currentVersion: { id: string; versionNumber: number; filename: string } | null };
     expect(body.currentVersion).toMatchObject({ versionNumber: 1, filename: 'versioned.pdf' });
+    // The list row's file summary names the same current version the single read carries.
+    expect(rows.find((r) => r.id === asset.id)?.fileSummary?.currentVersionId).toBe(body.currentVersion?.id);
   });
 });
 

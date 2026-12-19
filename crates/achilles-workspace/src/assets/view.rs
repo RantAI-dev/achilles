@@ -231,10 +231,11 @@ pub struct CurrentVersionView {
 }
 
 /// The file facts a list row carries so the Drive grid needs no GET per file: the same
-/// size, content type and thumbnail flag as [`CurrentVersionView`], without its id,
-/// version number or filename.
+/// size, content type and thumbnail flag as [`CurrentVersionView`], and its id, without
+/// its version number or filename. The id names the version a cached thumbnail belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileSummaryView {
+    pub current_version_id: Uuid,
     pub size_bytes: i64,
     pub content_type: String,
     pub has_thumbnail: bool,
@@ -447,6 +448,7 @@ pub(crate) async fn load_view_with_access(
             .current_version
             .as_ref()
             .map(|version| FileSummaryView {
+                current_version_id: version.id,
                 size_bytes: version.size_bytes,
                 content_type: version.content_type.clone(),
                 has_thumbnail: version.has_thumbnail,

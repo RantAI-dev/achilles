@@ -235,6 +235,7 @@ export function toAssetResponse(
     fileSummary:
       asset.kind === 'file' && version
         ? {
+            currentVersionId: version.id,
             sizeBytes: versionBlob?.sizeBytes ?? 0,
             contentType: versionBlob?.contentType ?? '',
             hasThumbnail: version.thumbnailBlobId !== null,

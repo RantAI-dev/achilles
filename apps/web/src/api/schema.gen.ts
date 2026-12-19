@@ -3258,11 +3258,14 @@ export interface components {
             url: string;
         };
         /**
-         * @description The file facts on an asset row (list rows and single reads): size, content type and
-         *     whether a thumbnail exists. `null` for every non-file asset.
+         * @description The file facts on an asset row (list rows and single reads): the current version's
+         *     id, its size and content type, and whether a thumbnail exists. `null` for every
+         *     non-file asset. The id is always set when the summary is present; it stays optional
+         *     in the schema so a reader keeps working against a server that predates it.
          */
         FileSummaryResponse: {
             contentType: string;
+            currentVersionId?: string | null;
             hasThumbnail: boolean;
             /** Format: int64 */
             sizeBytes: number;
