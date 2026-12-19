@@ -28,6 +28,13 @@ fn from_database(err: &sqlx::Error) -> TeamSpaceError {
     failure("team Space provisioning failed", retryable)
 }
 
+/// An audit failure, classified by the flag `achilles_audit::record` computed from the
+/// database error it wrapped, so a failover during the audit insert retries like every
+/// other statement of this transaction and a data refusal stays final.
+fn from_audit(err: &achilles_audit::AuditError, message: &str) -> TeamSpaceError {
+    failure(message, err.is_retryable())
+}
+
 fn audit_context(actor: &HookActor) -> Result<AuditContext, TeamSpaceError> {
     let resolved = match actor.user_id {
         Some(user_id) => {
@@ -152,7 +159,7 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
             let ctx = audit_context(req.actor)?;
             PgTupleWriter::write(&mut *conn, org, &ctx, &space_tuples(&state))
                 .await
-                .map_err(|_| failure("writing the Space tuples failed", false))?;
+                .map_err(|err| failure("writing the Space tuples failed", err.is_retryable()))?;
             // The request carries no source, so the actor says it: a scheduled backfill
             // runs as the system, a team write runs as the person who made it.
             let source = if req.actor.user_id.is_none() {
@@ -171,7 +178,7 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
                 ),
             )
             .await
-            .map_err(|_| failure("auditing the Space create failed", false))?;
+            .map_err(|err| from_audit(&err, "auditing the Space create failed"))?;
             Ok(Some(space_id))
         })
     }
@@ -207,7 +214,9 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
                 ];
                 PgTupleWriter::delete(&mut *conn, org, &ctx, &tuples)
                     .await
-                    .map_err(|_| failure("deleting the Space tuples failed", false))?;
+                    .map_err(|err| {
+                        failure("deleting the Space tuples failed", err.is_retryable())
+                    })?;
                 sqlx::query(
                     "UPDATE workspace_spaces SET is_team_default = false, updated_at = now() \
                      WHERE org_id = $1 AND id = $2",
@@ -228,7 +237,7 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
                     ),
                 )
                 .await
-                .map_err(|_| failure("auditing the Space detach failed", false))?;
+                .map_err(|err| from_audit(&err, "auditing the Space detach failed"))?;
             }
             Ok(())
         })
@@ -240,7 +249,7 @@ mod tests {
     use std::borrow::Cow;
     use std::fmt;
 
-    use super::from_database;
+    use super::{from_audit, from_database};
 
     #[derive(Debug)]
     struct CodeError(&'static str);
@@ -292,6 +301,37 @@ mod tests {
         assert!(
             !from_database(&database_error("23514")).is_retryable,
             "23514 (check violation) refuses the data on every retry"
+        );
+    }
+
+    #[test]
+    fn tuple_and_audit_failures_keep_the_shared_classification() {
+        use achilles_audit::AuditError;
+        use achilles_perm::PermError;
+
+        assert!(
+            PermError::storage(&database_error("57P01")).is_retryable(),
+            "a failover during a tuple write clears on a fresh transaction"
+        );
+        assert!(
+            !PermError::storage(&database_error("23514")).is_retryable(),
+            "a check violation during a tuple write refuses the data on every retry"
+        );
+        assert!(
+            from_audit(
+                &AuditError::storage(&database_error("57P01")),
+                "auditing the Space create failed"
+            )
+            .is_retryable,
+            "a failover during the audit insert clears on a fresh transaction"
+        );
+        assert!(
+            !from_audit(
+                &AuditError::storage(&database_error("23514")),
+                "auditing the Space create failed"
+            )
+            .is_retryable,
+            "a check violation during the audit insert refuses the data on every retry"
         );
     }
 }
