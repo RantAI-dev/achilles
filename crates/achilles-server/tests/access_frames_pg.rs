@@ -1,10 +1,14 @@
 //! PostgreSQL tests of the revocation frame handlers: who receives a `permission.revoked` or
 //! `asset.trashed` hint, with what data, and nobody else. Needs `--features pg-tests` and
-//! `TEST_DATABASE_URL`; included by `access_frames.rs` as its `pg_tests` module.
+//! `TEST_DATABASE_URL`.
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+#![allow(clippy::too_many_arguments, reason = "tests")]
 
 use std::collections::BTreeSet;
 
-use achilles_db::outbox::{ClaimedOutboxRow, DeliveryMode};
+use achilles_db::outbox::{ClaimedOutboxRow, Delivery, DeliveryMode, OutboxAggregateHandler};
+use achilles_server::access_frames::{AssetTrashedHandler, PermissionRevokedHandler};
 use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -12,7 +16,6 @@ use uuid::Uuid;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
-use super::*;
 use pg::TestDb;
 
 struct World {
