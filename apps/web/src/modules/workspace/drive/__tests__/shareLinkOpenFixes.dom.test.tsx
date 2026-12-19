@@ -263,6 +263,128 @@ describe('opening a share link: the review fixes', () => {
           (r.body as { linkId?: string })?.linkId === linkId
       )
     ).toBe(true);
+    expect(
+      recorded.filter(
+        (r) =>
+          r.method === 'POST' &&
+          r.path.endsWith('/share-links/open') &&
+          (r.body as { linkId?: string })?.linkId === linkId
+      )
+    ).toHaveLength(1);
+  });
+
+  it('6: a slow re-ask answer sends one request and arms no tight-loop timers', async () => {
+    const { linkId, token } = await createLinkedDoc('viewer', 'members', {
+      expiresAt: new Date(Date.now() + 1200).toISOString(),
+    });
+    let releaseGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    // Only the re-ask by link id is slow; the first open by token answers at once.
+    const rewrite: DemoRewrite = async (req, body) => {
+      if ((req.body as { linkId?: string } | undefined)?.linkId) await gate;
+      return body;
+    };
+    const recorded: RecordedRequest[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    let nearZeroTimers = 0;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if ((ms ?? 0) <= 1) nearZeroTimers += 1;
+      return realSetTimeout(fn, ms, ...(rest as []));
+    }) as typeof setTimeout;
+    try {
+      mountShareLink(JORDAN_ID, token, recorded, rewrite);
+      expect((await findDocHeadings()).length).toBeGreaterThan(0);
+      nearZeroTimers = 0;
+      // Past the end date, with the answer still on its way: one ask goes out, and behind it
+      // no zero-delay timer is armed while the answer is outstanding.
+      await act(async () => {
+        await new Promise((resolve) => realSetTimeout(resolve, 1800));
+      });
+      expect(nearZeroTimers).toBe(0);
+      expect(
+        recorded.filter(
+          (r) =>
+            r.method === 'POST' &&
+            r.path.endsWith('/share-links/open') &&
+            (r.body as { linkId?: string })?.linkId === linkId
+        )
+      ).toHaveLength(1);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    // The answer lands: the stored end has passed on the server too, so the view ends.
+    await act(async () => {
+      releaseGate();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await screen.findByText('This share link has expired.')).toBeTruthy();
+  });
+
+  it('6: an answer whose end this browser already counts as past ends the view, asking once', async () => {
+    // The stored link never ends; the answers carry the dates. The first open says the end is
+    // near, the re-ask says an end this browser's clock already counts as past (its clock runs
+    // ahead of the server's): the view ends as expired, and no second ask follows.
+    const { token } = await createLinkedDoc('viewer', 'members', {});
+    const rewrite: DemoRewrite = (req, body) => {
+      const answer = body as { link: { linkId: string; expiresAt: string | null } };
+      const askedById = (req.body as { linkId?: string } | undefined)?.linkId;
+      const expiresAt = askedById
+        ? new Date(Date.now() - 1000).toISOString()
+        : new Date(Date.now() + 1200).toISOString();
+      return { ...answer, link: { ...answer.link, expiresAt } };
+    };
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded, rewrite);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+    });
+    expect(await screen.findByText('This share link has expired.')).toBeTruthy();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+    const asks = recorded.filter(
+      (r) =>
+        r.method === 'POST' &&
+        r.path.endsWith('/share-links/open') &&
+        (r.body as { linkId?: string })?.linkId !== undefined
+    );
+    expect(asks).toHaveLength(1);
+  });
+
+  it('6: a link whose end date moved later stays open at the old end, asking once', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer', 'members', {
+      expiresAt: new Date(Date.now() + 1200).toISOString(),
+    });
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    demoRuntime!.fetch.setActingUser(ALEX_ID);
+    const patched = await demoRuntime!.fetch(
+      `/v1/workspace/assets/${assetId}/share-links/${linkId}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expiresAt: new Date(Date.now() + 3_600_000).toISOString() }),
+      }
+    );
+    expect(patched.status).toBe(200);
+    demoRuntime!.fetch.setActingUser(JORDAN_ID);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+    });
+    expect(screen.queryAllByText('This share link has expired.')).toHaveLength(0);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    expect(
+      recorded.filter(
+        (r) =>
+          r.method === 'POST' &&
+          r.path.endsWith('/share-links/open') &&
+          (r.body as { linkId?: string })?.linkId === linkId
+      )
+    ).toHaveLength(1);
   });
 
   it('6: the end is measured again after the computer slept, and a far end is waited out in steps', async () => {

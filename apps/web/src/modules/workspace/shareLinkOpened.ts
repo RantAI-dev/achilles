@@ -46,7 +46,10 @@ export const SHARE_LINK_CONNECTION_LOST_MESSAGE =
   'The connection was lost. Open the share link again to see the file.';
 
 // A timeout longer than this wraps to firing at once, so a far-off end is waited out in steps.
-const MAX_TIMER_MS = 2_147_483_647;
+export const MAX_TIMER_MS = 2_147_483_647;
+
+/** The end date last asked about, per open tab: one ask per reached end date, never a loop. */
+let askedEndKey: string | null = null;
 let generation = 0;
 let leaves = 0;
 
@@ -90,6 +93,7 @@ function endOpenedShareLink(message: string): void {
 }
 
 export function setOpenedShareLink(opened: OpenedShareLink): void {
+  askedEndKey = null;
   state = { opened, ended: null };
   emit();
 }
@@ -115,6 +119,7 @@ export function shareLinkGeneration(): number {
 
 export function resetShareLinkSession(): void {
   generation += 1;
+  askedEndKey = null;
   if (state === NOTHING) return;
   state = NOTHING;
   emit();
@@ -216,6 +221,11 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
     const check = () => {
       const current = state.opened;
       if (!current || !isExpired(current) || asking) return;
+      // One ask per reached end date: an answer carrying this same date again (this browser's
+      // clock runs ahead of the server's) must not restart the asking without end.
+      const endKey = `${current.linkId}|${current.epoch}|${current.userId}|${current.expiresAt}`;
+      if (askedEndKey === endKey) return;
+      askedEndKey = endKey;
       asking = true;
       const askedGeneration = generation;
       const sameTab = () =>
@@ -226,6 +236,14 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
       openShareLink(transport, { linkId: current.linkId })
         .then((answer) => {
           if (!sameTab() || !state.opened) return;
+          // The server's new end date is one this browser already counts as past (its clock
+          // runs ahead): end the view as expired, as before the re-ask existed, instead of
+          // asking again at once.
+          const answerEnd = answer.link.expiresAt ? Date.parse(answer.link.expiresAt) : NaN;
+          if (!Number.isNaN(answerEnd) && answerEnd <= Date.now()) {
+            endOpenedShareLink(SHARE_LINK_EXPIRED_MESSAGE);
+            return;
+          }
           state = {
             opened: {
               ...state.opened,
@@ -250,6 +268,9 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
         });
     };
     const schedule = () => {
+      // While an ask is outstanding, arm nothing: its answer restarts this effect (or ends
+      // the view), and a zero-delay timer here would only spin until then.
+      if (asking) return;
       clearTimeout(timer);
       const expires = state.opened ? expiryMs(state.opened) : null;
       if (expires === null) return;

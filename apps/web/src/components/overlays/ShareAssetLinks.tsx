@@ -8,6 +8,7 @@ import {
   useRevokeShareLink,
   useUpdateShareLink,
 } from '../../api/queries/useWorkspaceShareLinks';
+import { MAX_TIMER_MS } from '../../modules/workspace/shareLinkOpened';
 import { useAchilles } from '../../store/AchillesContext';
 import { Button } from '../ui/button';
 import { Select } from '../ui/select';
@@ -88,9 +89,18 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
     if (!link.expiresAt) return;
     const end = Date.parse(link.expiresAt);
     if (Number.isNaN(end)) return;
-    const delay = end - Date.now();
-    if (delay <= 0) return;
-    const timer = setTimeout(() => setNowMs(Date.now()), delay + 25);
+    // A wait past the largest setTimeout delay would fire at once and never run again, so
+    // cap each arm and arm the next when it ends, until the end date is reached.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      const delay = end - Date.now();
+      if (delay <= 0) {
+        setNowMs(Date.now());
+        return;
+      }
+      timer = setTimeout(arm, Math.min(delay + 25, MAX_TIMER_MS));
+    };
+    arm();
     // Timers stand still while the computer sleeps: on return, measure the time again.
     const onReturn = () => setNowMs(Date.now());
     document.addEventListener('visibilitychange', onReturn);

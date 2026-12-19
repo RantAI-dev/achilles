@@ -509,6 +509,20 @@ describe('open: audience, order and use recording', () => {
     expect(use.lastUsedAt > earlier).toBe(true);
   });
 
+  test('an open by link id parses the id, so an uppercase UUID opens as on the server', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Uppercase draft');
+    const link = await makeLink(fetch, alex, doc);
+    expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
+
+    const upper = await call(fetch, jordan, 'POST', OPEN_PATH, {
+      linkId: link.id.toUpperCase(),
+    });
+    expect(upper.status).toBe(200);
+  });
+
   test('a change is audited with the expiry as sent, null when left out', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
