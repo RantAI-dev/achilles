@@ -48,10 +48,11 @@ export function completeBlob(t: Transport, id: string, signal?: AbortSignal): Pr
   });
 }
 
-export function cancelBlob(t: Transport, id: string): Promise<void> {
+export function cancelBlob(t: Transport, id: string, signal?: AbortSignal): Promise<void> {
   return t.request<void>({
     method: 'DELETE',
     path: `/v1/blobs/${encodeURIComponent(id)}`,
+    signal,
   });
 }
 

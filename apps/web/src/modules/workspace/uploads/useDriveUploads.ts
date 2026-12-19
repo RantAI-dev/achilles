@@ -196,7 +196,8 @@ export class DriveUploadQueue {
     // row comes back as failed and Retry still attaches the same ready blob. A running row
     // settles from its own abort instead and never restores.
     const wasFailed = item.view.status === 'failed' && !item.running;
-    const wasAttaching = item.view.status === 'attaching';
+    // A failed row keeps its step, so a Cancel on a failed attach counts as attaching too.
+    const wasAttaching = item.view.step === 'attaching';
     const priorRetryable = item.view.retryable;
     item.cancelled = true;
     item.controller.abort();
@@ -218,8 +219,8 @@ export class DriveUploadQueue {
         (err) => {
           // Already reclaimed, or cancelled from another tab: nothing is left to cancel.
           if (isApiError(err) && err.status === 404) return onGone();
-          // A 409 while attaching means the server already committed the attach this abort
-          // raced: the file is in the Drive, so the row ends done and the list refreshes.
+          // A 409 at the attach step means the server already committed the attach: the file
+          // is in the Drive, so the row ends done and the list refreshes.
           // The asset id is unknown (its answer was lost); the panel's done wording needs
           // none and offers no open action for it.
           if (wasAttaching && isApiError(err) && err.status === 409) {
@@ -270,18 +271,20 @@ export class DriveUploadQueue {
    * 404 ends cancelled, a 409 means the attach landed after all (done, and the list
    * refreshes), and any other failure brings the row back as failed so Retry or Cancel
    * works again. Runs even when the row was dismissed meanwhile: the pending cancel is
-   * not lost with the row.
+   * not lost with the row. The DELETE has the same bound as the attach wait, because the
+   * run holds an upload slot; the row stays `cancelPending` until the run settles.
    */
   private async finishAttachCancel(item: InternalItem): Promise<void> {
-    this.clearAttachCancelWait(item);
     if (item.blobId === null || item.cancelDeleteSent) {
       this.setStatus(item, 'cancelled');
       this.releasePayload(item);
       return;
     }
     item.cancelDeleteSent = true;
+    // Its own timer: dismiss and cancelAll clear the attach wait, and must not lift this bound.
+    const bound = AbortSignal.timeout(this.deps.attachCancelWaitMs ?? ATTACH_CANCEL_WAIT_MS);
     try {
-      await cancelBlob(this.deps.transport, item.blobId);
+      await cancelBlob(this.deps.transport, item.blobId, bound);
     } catch (err) {
       if (isApiError(err) && err.status === 404) {
         // Already gone: nothing is left to cancel, as a landed DELETE.
