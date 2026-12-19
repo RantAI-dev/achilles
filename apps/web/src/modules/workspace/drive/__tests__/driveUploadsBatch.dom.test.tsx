@@ -185,7 +185,7 @@ beforeEach(() => {
       public height = 0
     ) {}
     getContext() {
-      return { drawImage: () => {} };
+      return { drawImage: () => {}, fillRect: () => {} };
     }
     async convertToBlob() {
       const jpeg = new Uint8Array([
