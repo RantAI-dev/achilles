@@ -188,10 +188,15 @@ describe('Contacts on a phone', () => {
 
   it('has no floating button on AI agents', async () => {
     const features = ['contacts', 'contacts.departments', 'chat', 'agents'];
-    const { runtime } = scriptedRuntime({
-      ...directoryRoutes(),
-      'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
-    });
+    const { runtime, calls } = scriptedRuntime(
+      {
+        ...directoryRoutes(),
+        'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
+      },
+      { migrated: features }
+    );
+    // No session gate here: the routes answer only once the runtime holds the capabilities.
+    runtime.setCapabilities(features);
     const dataSource: WorkspaceDataSource = {
       id: 'contacts-phone-agents',
       mode: 'api',
@@ -216,6 +221,9 @@ describe('Contacts on a phone', () => {
       </QueryClientProvider>
     );
     await screen.findByRole('heading', { level: 1, name: 'AI agents' });
+    // Departments are loaded, so only the AI agents list can be what hides the Org chart button.
+    await waitFor(() => expect(calls.some((c) => c.key.startsWith('GET /v1/departments'))).toBe(true));
+    await tick(50);
     expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
     expect(screen.queryByRole('button', { name: 'Add contact' }) === null).toBe(true);
     expect(screen.queryByRole('button', { name: 'Org chart' }) === null).toBe(true);
