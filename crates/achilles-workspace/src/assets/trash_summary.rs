@@ -70,8 +70,9 @@ fn trash_call_lock_key(call_id: Uuid) -> i64 {
 /// transaction: summary windows are compared with `audit_logs.created_at`
 /// database timestamps, so they must never come from the server's clock, whose
 /// skew against the database would move the window off the call's rows.
+/// Rounded down: a plain cast rounds to nearest, which may land after the real time.
 pub(crate) async fn database_now_ms(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+    sqlx::query_scalar("SELECT floor(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
         .fetch_one(&mut *conn)
         .await
 }
@@ -256,7 +257,7 @@ impl ScheduledJobHandler for TrashSummaryJob {
             // call-id predicate is exact; the later bound alone would lose the
             // summary when the payload runs ahead of the database.
             let job_created_ms: Option<i64> = sqlx::query_scalar(
-                "SELECT (EXTRACT(EPOCH FROM created_at) * 1000)::bigint \
+                "SELECT floor(EXTRACT(EPOCH FROM created_at) * 1000)::bigint \
                  FROM scheduled_jobs WHERE id = $1",
             )
             .bind(job.id)
