@@ -183,6 +183,12 @@ async fn only_a_space_manager_may_list_or_remove_all() {
     // A caller of another organization cannot see the Space at all.
     let outsider_id = Uuid::now_v7();
     let outsider_org = Uuid::now_v7();
+    sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, $2)")
+        .bind(outsider_org)
+        .bind("Other Org")
+        .execute(env.pool())
+        .await
+        .unwrap();
     insert_member_with_email(
         env.pool(),
         outsider_org,
@@ -567,5 +573,7 @@ async fn the_list_query_uses_an_index_under_a_generic_plan() {
         !plan.contains("Seq Scan on workspace_asset_grants"),
         "{plan}"
     );
+    // The acquired connection must return to the pool before finish drops the database.
+    drop(conn);
     env.finish().await;
 }
