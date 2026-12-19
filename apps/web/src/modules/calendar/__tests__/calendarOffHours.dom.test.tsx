@@ -8,6 +8,7 @@ import {
   installLayoutStubs,
   mountView,
   restoreLayoutStubs,
+  scroller,
   settingsHandler,
   timedEvent,
 } from './calendarFullDay.harness';
@@ -65,6 +66,34 @@ describe('folded off-hours', () => {
 
     await user.click(screen.getByRole('button', { name: 'Fold 00:00–09:00' }));
     await waitFor(() => expect(screen.queryByText('Early gym') === null).toBe(true));
+  });
+
+  it('keeps the scroll position when opening a run shrinks the stretched hours', async () => {
+    const user = userEvent.setup();
+    const savedObserver = globalThis.ResizeObserver;
+    const savedClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!;
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+    // Taller than nine 72 px hours, so the folded grid stretches and Show changes the hour height.
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, get: () => 1000 });
+    try {
+      await mountView('day', '2026-12-15', {
+        events: [standup],
+        handlers: { 'GET /v1/calendar/settings': settingsHandler('09:00', '18:00') },
+      });
+      await screen.findByText('Standup');
+      const stretched = screen.getByText('Standup').closest('button')!.style.top;
+      await user.click(screen.getAllByRole('button', { name: 'Show 00:00–09:00' })[0]);
+      await screen.findByRole('button', { name: 'Fold 00:00–09:00' });
+      expect(stretched).not.toBe(`${32 + 72 + 2}px`);
+      expect(scroller('day').scrollTop).toBe(0);
+    } finally {
+      globalThis.ResizeObserver = savedObserver;
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', savedClientHeight);
+    }
   });
 
   it('moves the Day view keyboard through the hours of an opened run', async () => {
