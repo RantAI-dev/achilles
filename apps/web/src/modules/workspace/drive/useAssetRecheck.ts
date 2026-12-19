@@ -26,17 +26,50 @@ export function invalidateAssetRead(
  * and the re-read itself decides whether the file stays open. A frame naming another asset
  * cannot affect this one, so it is ignored.
  */
-export function frameAsksAssetRecheck(frame: unknown, assetId: string): boolean {
+/** The longest delay before a frame naming this very asset triggers its re-read. */
+export const ASSET_FRAME_MAX_DELAY_MS = 250;
+/** The longest delay before a frame that can reach many people triggers its re-read. */
+export const BROAD_FRAME_MAX_DELAY_MS = 2000;
+
+type AccessFrameKind = 'asset' | 'broad';
+
+/**
+ * Which kind of re-read one frame asks for, or `null` when it cannot affect this file. A frame
+ * naming this asset is `asset`; a Space frame, a frameless hint and every `asset.trashed` are
+ * `broad`, because each can reach many people at once.
+ */
+function accessFrameKind(frame: unknown, assetId: string): AccessFrameKind | null {
   const obj = asRecord(frame);
-  if (obj?.type !== 'event') return false;
+  if (obj?.type !== 'event') return null;
   const event = asRecord(obj.event);
   if (!event || (event.type !== 'permission.revoked' && event.type !== 'asset.trashed')) {
-    return false;
+    return null;
   }
   const data = asRecord(event.data);
-  if (!data) return true;
-  const frameAssetId = typeof data.assetId === 'string' ? data.assetId : null;
-  return frameAssetId === null || frameAssetId === assetId;
+  const frameAssetId = data && typeof data.assetId === 'string' ? data.assetId : null;
+  if (frameAssetId !== null && frameAssetId !== assetId) return null;
+  if (event.type === 'permission.revoked' && frameAssetId === assetId) return 'asset';
+  return 'broad';
+}
+
+export function frameAsksAssetRecheck(frame: unknown, assetId: string): boolean {
+  return accessFrameKind(frame, assetId) !== null;
+}
+
+/**
+ * How long to wait before re-reading for one frame, spread uniformly over its kind's window:
+ * 0–250 ms for a frame naming this asset (one person lost a grant), 0–2 s for a broad frame
+ * (500 people re-reading inside a quarter second would stampede the server). `null` when the
+ * frame does not ask for a re-read.
+ */
+export function accessFrameDelayMs(
+  frame: unknown,
+  assetId: string,
+  random: () => number
+): number | null {
+  const kind = accessFrameKind(frame, assetId);
+  if (kind === null) return null;
+  return random() * (kind === 'asset' ? ASSET_FRAME_MAX_DELAY_MS : BROAD_FRAME_MAX_DELAY_MS);
 }
 
 /**
@@ -61,19 +94,27 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
 
   useConnectionRestored(recheck);
 
-  // A revocation frame for this file (or its Space) re-reads it at once, after a short random
-  // delay, so a burst of frames — a Space with many files changing at once — coalesces into one
-  // read of the one open file instead of a read per frame.
+  // A revocation frame for this file (or its Space) re-reads it after a spread random delay
+  // (see `accessFrameDelayMs`), so a burst of frames — a Space with many files changing at
+  // once — coalesces into one read of the one open file instead of a read per frame. A frame
+  // that lands while a timer runs never pushes the read later; when the two kinds meet, the
+  // earlier time wins.
   useEffect(() => {
     if (!ws || !assetId) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let firesAt = Number.POSITIVE_INFINITY;
     const offFrame = ws.onFrame((frame) => {
-      if (!frameAsksAssetRecheck(frame, assetId)) return;
-      if (timer !== undefined) return;
+      const delay = accessFrameDelayMs(frame, assetId, Math.random);
+      if (delay === null) return;
+      const at = Date.now() + delay;
+      if (timer !== undefined && at >= firesAt) return;
+      if (timer !== undefined) clearTimeout(timer);
+      firesAt = at;
       timer = setTimeout(() => {
         timer = undefined;
+        firesAt = Number.POSITIVE_INFINITY;
         recheck();
-      }, Math.random() * 250);
+      }, delay);
     });
     return () => {
       offFrame();
