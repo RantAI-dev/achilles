@@ -430,29 +430,25 @@ impl BlobService {
         let staging = staging_key(caller.org_id, id);
         let attempt_id = Uuid::now_v7();
         let final_key = final_key(caller.org_id, id, attempt_id);
-        let expected_size = u64::try_from(row.size_bytes)
-            .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?;
-        let expected_disposition = content_disposition(&row.filename);
-        let expected_storage_type = mime_policy::storage_content_type(&row.content_type).to_owned();
+        let expected = ExpectedObject {
+            size: u64::try_from(row.size_bytes)
+                .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?,
+            sha256: row.sha256_bytes,
+            content_type: mime_policy::storage_content_type(&row.content_type).to_owned(),
+            disposition: content_disposition(&row.filename),
+        };
 
-        let copy_done = Arc::new(AtomicBool::new(false));
+        let copy_done = AtomicBool::new(false);
         let verification = match tokio::time::timeout(
             self.config.timeout,
-            self.verify_and_copy(
-                &staging,
-                &final_key,
-                expected_size,
-                &row.sha256_bytes,
-                &expected_storage_type,
-                &expected_disposition,
-                Arc::clone(&copy_done),
-            ),
+            self.verify_and_copy(&staging, &final_key, &expected, &copy_done),
         )
         .await
         {
             Ok(outcome) => outcome,
             Err(_elapsed) => {
-                // Only a finished copy can have left this attempt's final object; a copy cut off midway waits for the daily repair.
+                // Only a finished copy is sure to have left a final object; a copy cut off
+                // midway waits for the daily repair.
                 if copy_done.load(Ordering::SeqCst) {
                     self.best_effort_delete(&final_key).await;
                 }
@@ -763,15 +759,12 @@ impl BlobService {
         &self,
         staging: &str,
         final_key: &str,
-        expected_size: u64,
-        expected_sha256: &[u8; 32],
-        expected_content_type: &str,
-        expected_disposition: &str,
-        copy_done: Arc<AtomicBool>,
+        expected: &ExpectedObject,
+        copy_done: &AtomicBool,
     ) -> VerifyOutcome {
         match self.store.head(staging).await {
             Ok(Some(len)) => {
-                if len != expected_size {
+                if len != expected.size {
                     return VerifyOutcome::Failed {
                         err: BlobError::Conflict,
                         delete_final_key: false,
@@ -810,12 +803,13 @@ impl BlobService {
             }
         }
 
-        match self.store.read_verified(final_key, expected_size).await {
+        match self.store.read_verified(final_key, expected.size).await {
             Ok(verified) => {
-                let matches = verified.length == expected_size
-                    && verified.sha256 == *expected_sha256
-                    && verified.content_type.as_deref() == Some(expected_content_type)
-                    && verified.content_disposition.as_deref() == Some(expected_disposition);
+                let matches = verified.length == expected.size
+                    && verified.sha256 == expected.sha256
+                    && verified.content_type.as_deref() == Some(expected.content_type.as_str())
+                    && verified.content_disposition.as_deref()
+                        == Some(expected.disposition.as_str());
                 if matches {
                     VerifyOutcome::Ready {
                         detected_type: sniff::detect_upload(&verified.prefix),
@@ -858,6 +852,14 @@ impl BlobService {
     fn s3_path(&self, key: &str) -> String {
         format!("/{}/{}", self.config.bucket, key.trim_start_matches('/'))
     }
+}
+
+/// What the uploaded object must be, taken from its blob row.
+struct ExpectedObject {
+    size: u64,
+    sha256: [u8; 32],
+    content_type: String,
+    disposition: String,
 }
 
 enum VerifyOutcome {
