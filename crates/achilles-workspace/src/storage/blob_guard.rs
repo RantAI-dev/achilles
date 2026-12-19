@@ -87,6 +87,17 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
         })
     }
 
+    fn lock_org_storage<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+    ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            lock_row(conn, org_id).await.map_err(internal)?;
+            Ok(())
+        })
+    }
+
     fn release<'a>(
         &'a self,
         conn: &'a mut PgConnection,
