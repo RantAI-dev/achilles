@@ -2,6 +2,7 @@
 
 pub mod create;
 pub mod members;
+pub mod remaining_grants;
 pub mod update;
 
 use achilles_perm::{ObjectRef, ObjectType, PgTupleWriter, Relation, Tuple};

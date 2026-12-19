@@ -2,6 +2,7 @@
 
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceError;
+use achilles_workspace::spaces::remaining_grants::RemainingDirectGrant;
 use achilles_workspace::spaces::{
     CreateSpace, DefaultAccess, SpaceIcon, SpaceMemberRole, SpaceVisibility, UpdateSpace,
 };
@@ -11,6 +12,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::Deserialize;
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::{
@@ -31,6 +33,8 @@ use crate::org::{OrgCaller, OrgState};
         list_space_members,
         set_space_member,
         remove_space_member,
+        list_remaining_direct_grants,
+        remove_all_remaining_direct_grants,
     ),
     components(schemas(
         CreateSpaceRequest,
@@ -41,6 +45,9 @@ use crate::org::{OrgCaller, OrgState};
         SpaceAccessResponse,
         SpaceMemberResponse,
         SpaceMemberPageResponse,
+        RemainingDirectGrantResponse,
+        RemainingDirectGrantPageResponse,
+        RemoveAllRemainingGrantsResponse,
     ))
 )]
 pub(super) struct SpacesDoc;
@@ -63,6 +70,55 @@ pub(super) fn router() -> Router<OrgState> {
             "/v1/workspace/spaces/{spaceId}/members/{userId}",
             axum::routing::put(set_space_member).delete(remove_space_member),
         )
+        .route(
+            "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants",
+            axum::routing::get(list_remaining_direct_grants),
+        )
+        .route(
+            "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all",
+            axum::routing::post(remove_all_remaining_direct_grants),
+        )
+}
+
+/// One direct grant the named person still holds on one live asset of the Space.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemainingDirectGrantResponse {
+    pub grant_id: String,
+    pub asset_id: String,
+    pub asset_title: String,
+    pub role: String,
+    pub granted_by: Option<String>,
+    pub created_at: String,
+}
+
+impl From<RemainingDirectGrant> for RemainingDirectGrantResponse {
+    fn from(grant: RemainingDirectGrant) -> Self {
+        Self {
+            grant_id: grant.grant_id.to_string(),
+            asset_id: grant.asset_id.to_string(),
+            asset_title: grant.asset_title,
+            role: grant.role.as_str().to_owned(),
+            granted_by: grant.granted_by.map(|id| id.to_string()),
+            created_at: grant.created_at,
+        }
+    }
+}
+
+/// A page of remaining direct grants, by asset title.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemainingDirectGrantPageResponse {
+    pub data: Vec<RemainingDirectGrantResponse>,
+    pub next_cursor: Option<String>,
+}
+
+/// One bounded remove-all call: how many grants it removed, and where to continue.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoveAllRemainingGrantsResponse {
+    pub removed_count: i64,
+    pub next_cursor: Option<String>,
 }
 
 /// Request body to create a Space. Values stay strings so a bad one names its field.
@@ -538,6 +594,121 @@ pub(crate) async fn remove_space_member(
         .await
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Lists the named person's remaining direct grants on the Space's live assets. Only a
+/// Space manager may call it; inside the page only grants they may remove appear.
+#[utoipa::path(
+    get,
+    path = "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants",
+    params(
+        ("spaceId" = String, Path, description = "Space id"),
+        ("userId" = String, Path, description = "User id"),
+        ("limit" = Option<String>, Query, description = "Page size (default 50, maximum 100)"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous page"),
+    ),
+    responses(
+        (status = 200, description = "Page of remaining direct grants", body = RemainingDirectGrantPageResponse),
+        (status = 400, description = "Invalid ids, limit or cursor", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Only Space managers list remaining grants", body = ErrorEnvelope),
+        (status = 404, description = "Space not found or not viewable", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn list_remaining_direct_grants(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path((raw_space_id, raw_user_id)): Path<(String, String)>,
+    uri: Uri,
+) -> Response {
+    let space_id = match parse_uuid("/spaceId", &raw_space_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let user_id = match parse_uuid("/userId", &raw_user_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let limit = query_value(&uri, "limit");
+    let cursor = query_value(&uri, "cursor");
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .list_remaining_direct_grants(
+            &caller,
+            space_id,
+            user_id,
+            limit.as_deref(),
+            cursor.as_deref(),
+        )
+        .await
+    {
+        Ok(page) => (
+            StatusCode::OK,
+            Json(RemainingDirectGrantPageResponse {
+                data: page
+                    .data
+                    .into_iter()
+                    .map(RemainingDirectGrantResponse::from)
+                    .collect(),
+                next_cursor: page.next_cursor,
+            }),
+        )
+            .into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Removes a bounded batch of the named person's remaining direct grants on the Space,
+/// each through the single-removal path. Pass `nextCursor` back to continue; repeating a
+/// finished call removes nothing and audits nothing twice.
+#[utoipa::path(
+    post,
+    path = "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all",
+    params(
+        ("spaceId" = String, Path, description = "Space id"),
+        ("userId" = String, Path, description = "User id"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous call"),
+    ),
+    responses(
+        (status = 200, description = "Grants removed by this call", body = RemoveAllRemainingGrantsResponse),
+        (status = 400, description = "Invalid ids or cursor", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Only Space managers remove remaining grants", body = ErrorEnvelope),
+        (status = 404, description = "Space not found or not viewable", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn remove_all_remaining_direct_grants(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path((raw_space_id, raw_user_id)): Path<(String, String)>,
+    uri: Uri,
+) -> Response {
+    let space_id = match parse_uuid("/spaceId", &raw_space_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let user_id = match parse_uuid("/userId", &raw_user_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let cursor = query_value(&uri, "cursor");
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .remove_all_remaining_direct_grants(&caller, space_id, user_id, cursor.as_deref())
+        .await
+    {
+        Ok(outcome) => (
+            StatusCode::OK,
+            Json(RemoveAllRemainingGrantsResponse {
+                removed_count: outcome.removed_count,
+                next_cursor: outcome.next_cursor,
+            }),
+        )
+            .into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
