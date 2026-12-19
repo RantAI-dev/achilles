@@ -38,6 +38,9 @@ class FakeTransport implements Transport {
   initGate: Promise<void> | null = null;
   completeGate: Promise<void> | null = null;
   realUploadUrl = false;
+  /** When set, an abort during the held attach means the server committed it: the DELETE then conflicts. */
+  attachCommitsOnAbort = false;
+  committedAttach = false;
 
   async request<T>(req: TransportRequest): Promise<T> {
     this.calls.push({
@@ -79,11 +82,26 @@ class FakeTransport implements Transport {
         this.attachFailures -= 1;
         throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
       }
-      if (this.attachGate) await this.attachGate;
+      if (this.attachGate && this.attachCommitsOnAbort) {
+        const aborted = new Promise<never>((_resolve, reject) => {
+          req.signal?.addEventListener('abort', () => {
+            this.committedAttach = true;
+            const err = new Error('Aborted');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        });
+        await Promise.race([this.attachGate, aborted]);
+      } else if (this.attachGate) {
+        await this.attachGate;
+      }
       return { id: 'asset-1', kind: 'file', currentVersion: { versionNumber: 1 } } as T;
     }
     if (req.method === 'DELETE' && req.path.startsWith('/v1/blobs/')) {
       this.deletes.push(req.path.split('/')[3]);
+      if (this.committedAttach) {
+        throw new ApiError({ status: 409, code: 'conflict', message: 'attached' });
+      }
       if (this.deleteFailures > 0) {
         this.deleteFailures -= 1;
         throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
@@ -852,5 +870,63 @@ describe('DriveUploadQueue with the server upload limits', () => {
     queue.retry(id);
     await waitFor(queue, id, 'done');
     expect(transport.attachAttempts).toEqual(['blob-1', 'blob-1']);
+  });
+
+  test('cancel while the attach is in flight but already committed ends done and refreshes', async () => {
+    const transport = new FakeTransport();
+    transport.attachCommitsOnAbort = true;
+    transport.attachGate = new Promise<void>(() => {});
+    const external = new FakeExternal();
+    const refreshed: string[] = [];
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      onAttached: () => refreshed.push('attached'),
+    });
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    for (let i = 0; i < 200 && transport.attachAttempts.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(transport.attachAttempts).toEqual(['blob-1']);
+
+    queue.cancel(id);
+    queue.cancel(id);
+    let done: UploadItem | undefined;
+    for (let i = 0; i < 200; i += 1) {
+      done = queue.getSnapshot().find((u) => u.id === id);
+      if (done?.status === 'done') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(done?.status).toBe('done');
+    // The attach answer was lost to the abort, so no asset id is known; the panel's done
+    // wording needs none, and no wrong open action is offered for it.
+    expect(done?.assetId).toBeNull();
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(refreshed).toEqual(['attached']);
+  });
+
+  test('a failed cancel of a failed upload says the cancel failed', async () => {
+    const { transport, queue } = harness();
+    transport.attachFailures = 1;
+    transport.deleteFailures = 1;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    const failed = await waitFor(queue, id, 'failed');
+    expect(failed.step).toBe('attaching');
+    expect(failed.message ?? null).toBeNull();
+
+    queue.cancel(id);
+    let restored: UploadItem | undefined;
+    for (let i = 0; i < 200; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      restored = queue.getSnapshot().find((u) => u.id === id);
+      if (restored?.status === 'failed' && restored.message) break;
+    }
+    expect(restored?.status).toBe('failed');
+    expect(restored?.message).toBe('Could not cancel this upload. Try again.');
+    expect(restored?.retryable).toBe(true);
+
+    queue.retry(id);
+    const done = await waitFor(queue, id, 'done');
+    expect(done.message ?? null).toBeNull();
   });
 });
