@@ -25,6 +25,8 @@ pub(super) const REASON_REVOKED: &str = "revoked";
 pub(super) const REASON_ROLE_LOWERED: &str = "role_lowered";
 /// A change that moved the expiry earlier, or gave a link without one an expiry.
 pub(super) const REASON_EXPIRY_SHORTENED: &str = "expiry_shortened";
+/// The asset behind the link was trashed: open tabs end, the link itself stays live.
+pub(crate) const REASON_ASSET_TRASHED: &str = "asset_trashed";
 
 /// Writes one `share_link.revoked` row on `conn`, the caller's transaction. The caller wakes the
 /// dispatcher after its commit.
@@ -57,6 +59,32 @@ pub(super) async fn write_revoked(
         OutboxError::Db(db) => WorkspaceError::Database(db),
         other => WorkspaceError::Database(sqlx::Error::Protocol(other.to_string())),
     })
+}
+
+/// Writes one `share_link.revoked` row per live link of the asset, on the caller's
+/// transaction (the trash). A person who opened the file only through a link keeps that
+/// view after a trash unless this ends it: the token is not kept web-side, so nothing can
+/// be re-asked for. The link rows stay untouched, so a restored file's links work again.
+/// No row for a revoked or expired link: no tab can be open through one.
+pub(crate) async fn write_revoked_for_trash(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    asset_id: Uuid,
+) -> Result<(), WorkspaceError> {
+    let links: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM workspace_share_links \
+         WHERE org_id = $1 AND asset_id = $2 AND revoked_at IS NULL \
+           AND (expires_at IS NULL OR expires_at > now()) ORDER BY id",
+    )
+    .bind(org_id)
+    .bind(asset_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(WorkspaceError::Database)?;
+    for link_id in links {
+        write_revoked(conn, org_id, asset_id, link_id, REASON_ASSET_TRASHED).await?;
+    }
+    Ok(())
 }
 
 /// Routes the `workspace_share_link` aggregate rows to the users who opened the link.
