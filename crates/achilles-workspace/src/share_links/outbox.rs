@@ -112,13 +112,23 @@ async fn recipients(
     let org_id = row.org_id.ok_or(OutboxError::InvalidEvent(
         "a share link event names its organization",
     ))?;
+    // A trash row claimed after the restore reaches no one: the link works again, and the frame
+    // would end a view opened since. Any other reason holds whatever the asset's state.
+    let for_trash = row
+        .payload
+        .get("reason")
+        .is_some_and(|reason| reason == REASON_ASSET_TRASHED);
     // The row's org is part of the match: a row claimed for another org finds no use row of this link.
     let users: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM workspace_share_link_uses \
-         WHERE org_id = $1 AND link_id = $2 ORDER BY user_id",
+        "SELECT u.user_id FROM workspace_share_link_uses u \
+         JOIN workspace_share_links l ON l.org_id = u.org_id AND l.id = u.link_id \
+         JOIN workspace_assets a ON a.org_id = l.org_id AND a.id = l.asset_id \
+         WHERE u.org_id = $1 AND u.link_id = $2 AND (NOT $3 OR a.trashed_at IS NOT NULL) \
+         ORDER BY u.user_id",
     )
     .bind(org_id)
     .bind(row.aggregate_id)
+    .bind(for_trash)
     .fetch_all(&mut *conn)
     .await?;
     Ok(users

@@ -1295,6 +1295,67 @@ async fn b22_a_revoke_reaches_exactly_the_users_with_a_use_row() {
 }
 
 #[tokio::test]
+async fn b22_a_late_trash_event_leaves_a_restored_file_open() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let ben = env.person(OrgRole::Member).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    let made = link(&env, &owner, asset.id, AssetRole::Viewer).await;
+    open(&env, &ben, &made.token).await.unwrap();
+    env.ws
+        .trash_asset(&env.caller(&owner), asset.id)
+        .await
+        .unwrap();
+
+    let (event_id, payload): (Uuid, serde_json::Value) = sqlx::query_as(
+        "SELECT id, payload FROM outbox_events \
+         WHERE event_type = 'share_link.revoked' AND aggregate_id = $1",
+    )
+    .bind(made.link.id)
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    let row = ClaimedOutboxRow {
+        id: event_id,
+        org_id: Some(env.org),
+        event_type: "share_link.revoked".to_owned(),
+        aggregate_type: "workspace_share_link".to_owned(),
+        aggregate_id: made.link.id,
+        delivery_mode: DeliveryMode::Aggregate,
+        target: None,
+        payload,
+        attempts: 0,
+        created_at_ms: 0,
+        thread_seq: None,
+        quoted_thread_seq: None,
+    };
+
+    let mut conn = env.pool().acquire().await.unwrap();
+    let in_trash = ShareLinkOutboxHandler
+        .deliveries(&mut conn, &row)
+        .await
+        .unwrap();
+    assert_eq!(in_trash.len(), 1, "in Trash, the opener's view ends");
+
+    env.ws
+        .restore_asset(&env.caller(&owner), asset.id)
+        .await
+        .unwrap();
+    open(&env, &ben, &made.token).await.unwrap();
+    let restored = ShareLinkOutboxHandler
+        .deliveries(&mut conn, &row)
+        .await
+        .unwrap();
+    assert!(
+        restored.is_empty(),
+        "the link works again, so the late event must not end the view"
+    );
+    // Pool::close waits for every checked-out connection, so release it first.
+    drop(conn);
+    env.finish().await;
+}
+
+#[tokio::test]
 async fn b22_a_use_row_is_read_only_through_its_own_org() {
     let env = Env::new().await;
     let owner = env.person(OrgRole::Owner).await;
