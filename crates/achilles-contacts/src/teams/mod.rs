@@ -97,6 +97,7 @@ pub struct TeamService {
     perm: Arc<dyn PermissionService>,
     outbox_wake: Option<Arc<Notify>>,
     space_provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
+    clock: Arc<dyn Fn() -> tokio::time::Instant + Send + Sync>,
 }
 
 impl TeamService {
@@ -107,7 +108,19 @@ impl TeamService {
             perm,
             outbox_wake: None,
             space_provisioner: Arc::new(achilles_core::team_space::NoopTeamSpaceProvisioner),
+            clock: Arc::new(tokio::time::Instant::now),
         }
+    }
+
+    /// Binds the clock the team-delete retry loop reads its start from, so a test can move
+    /// time without waiting. Production keeps the default `tokio::time::Instant::now`.
+    #[must_use]
+    pub fn with_clock(
+        mut self,
+        clock: Arc<dyn Fn() -> tokio::time::Instant + Send + Sync>,
+    ) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Binds the Workspace Space provisioner called inside team create and PATCH transactions.
