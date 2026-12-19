@@ -64,23 +64,25 @@ const MemberRow: React.FC<MemberRowProps> = ({
   };
   const remove = () => {
     setMember.reset();
-    removeMember.mutate(
-      { spaceId, userId },
-      {
-        // The member is gone first; only then does the cleanup dialog check what direct
-        // grants remain. Leaving yourself never opens it: you no longer manage the Space.
-        onSuccess: () => {
-          if (!isYou) {
-            onRemovedByOther?.({
-              spaceId,
-              spaceName: spaceName ?? 'this Space',
-              userId,
-              displayName: name,
-            });
-          }
-        },
-      },
-    );
+    // Awaited here, not a mutate() callback: the removal's own invalidation refetches the
+    // member list and unmounts this row, and a callback owned by an unmounted row may
+    // never fire. The continuation runs either way and opens the dialog from the parent.
+    // Leaving yourself never opens it: you no longer manage the Space.
+    void (async () => {
+      try {
+        await removeMember.mutateAsync({ spaceId, userId });
+      } catch {
+        return;
+      }
+      if (!isYou) {
+        onRemovedByOther?.({
+          spaceId,
+          spaceName: spaceName ?? 'this Space',
+          userId,
+          displayName: name,
+        });
+      }
+    })();
   };
 
   return (
