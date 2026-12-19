@@ -104,11 +104,13 @@ pub struct CreateShareLink {
     pub expires_at: Option<String>,
 }
 
-/// Input to change one link. `None` leaves the field as it is.
+/// Input to change one link. `role: None` leaves the role as it is. `expires_at` is the same
+/// three-way choice the HTTP body makes: the outer `None` leaves the date as it is,
+/// `Some(None)` takes the end date off, and `Some(Some(raw))` sets the date to `raw`.
 #[derive(Clone, Debug, Default)]
 pub struct UpdateShareLink {
     pub role: Option<AssetRole>,
-    pub expires_at: Option<String>,
+    pub expires_at: Option<Option<String>>,
 }
 
 /// One page of the links on one asset, newest first.
