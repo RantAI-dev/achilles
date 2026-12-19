@@ -31,6 +31,13 @@ function setup() {
     return { userId, orgId: await orgId(), cookie: `achilles_session=${token}` };
   }
 
+  async function personWithRole(role: string): Promise<Person> {
+    const { userId } = await fixtures.createUser({ orgId: await orgId(), role });
+    const token = `session-${userId}`;
+    store.createSession(token, userId, await orgId());
+    return { userId, orgId: await orgId(), cookie: `achilles_session=${token}` };
+  }
+
   function call(who: Person, method: string, path: string, body?: unknown): Promise<Response> {
     return demoFetch(path, {
       method,
@@ -99,7 +106,7 @@ function setup() {
     return spaceId;
   }
 
-  return { store, person, call, listen, framesOf, makeAsset, makeSpace };
+  return { store, person, personWithRole, call, listen, framesOf, makeAsset, makeSpace };
 }
 
 describe('demo revocation frames', () => {
@@ -209,5 +216,104 @@ describe('demo revocation frames', () => {
       { type: 'permission.revoked', data: { spaceId } },
     ]);
     expect(framesOf(ownerFrames, 'permission.revoked')).toEqual([]);
+  });
+
+  it('a guest is not framed for a company Space file', async () => {
+    const { person, personWithRole, call, listen, framesOf, makeAsset, makeSpace } = setup();
+    const owner = await person();
+    const guest = await personWithRole('guest');
+    const member = await person();
+    const spaceId = makeSpace(owner, [], 'company');
+    const assetId = await makeAsset(owner, spaceId);
+    const guestFrames = listen(guest);
+    const memberFrames = listen(member);
+
+    const res = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/trash`);
+    expect(res.status).toBe(200);
+    // A guest reads a company Space only through explicit guest tuples, never its
+    // visibility: framing them would name a file that answers 404 to them.
+    expect(framesOf(guestFrames, 'asset.trashed')).toEqual([]);
+    expect(framesOf(memberFrames, 'asset.trashed')).toEqual([
+      { type: 'asset.trashed', data: { assetId, broad: true } },
+    ]);
+  });
+
+  it('an org admin outside the team is framed for a team Space trash', async () => {
+    const { store, person, personWithRole, call, listen, framesOf, makeAsset, makeSpace } = setup();
+    const owner = await person();
+    const admin = await personWithRole('admin');
+    const teammate = await person();
+    const teamId = randomUuid();
+    const now = store.nowIso();
+    store.teams.set(teamId, {
+      id: teamId,
+      orgId: owner.orgId,
+      handle: 'crew',
+      name: 'Crew',
+      description: '',
+      leadId: owner.userId,
+      autoSpace: false,
+      defaultSpaceId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    store.teamMembers.push({
+      id: randomUuid(),
+      orgId: owner.orgId,
+      teamId,
+      userId: teammate.userId,
+      addedAt: now,
+    });
+    const spaceId = makeSpace(owner, []);
+    const space = store.workspace.spaces.get(spaceId);
+    if (!space) throw new Error('space missing');
+    space.visibility = 'team';
+    space.teamId = teamId;
+    const assetId = await makeAsset(owner, spaceId);
+    const adminFrames = listen(admin);
+    const teammateFrames = listen(teammate);
+
+    const res = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/trash`);
+    expect(res.status).toBe(200);
+    // Org admins read a team Space without membership, as the access check decides.
+    expect(framesOf(adminFrames, 'asset.trashed')).toEqual([
+      { type: 'asset.trashed', data: { assetId, broad: true } },
+    ]);
+    expect(framesOf(teammateFrames, 'asset.trashed')).toEqual([
+      { type: 'asset.trashed', data: { assetId, broad: true } },
+    ]);
+  });
+
+  it('a share link viewer is told when the file is trashed', async () => {
+    const { store, person, call, listen, framesOf, makeAsset } = setup();
+    const owner = await person();
+    const linkViewer = await person();
+    const assetId = await makeAsset(owner);
+    const linkRes = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/share-links`, {
+      role: 'viewer',
+      audience: 'members',
+    });
+    expect(linkRes.status).toBe(201);
+    const linkId = ((await linkRes.json()) as { id: string }).id;
+    const now = store.nowIso();
+    store.workspace.shareLinkUses.push({
+      orgId: owner.orgId,
+      linkId,
+      userId: linkViewer.userId,
+      firstUsedAt: now,
+      lastUsedAt: now,
+    });
+    const viewerFrames = listen(linkViewer);
+    const ownerFrames = listen(owner);
+
+    const res = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/trash`);
+    expect(res.status).toBe(200);
+    expect(framesOf(viewerFrames, 'share_link.revoked')).toEqual([
+      {
+        type: 'share_link.revoked',
+        data: { shareLinkId: linkId, assetId, reason: 'asset_trashed' },
+      },
+    ]);
+    expect(framesOf(ownerFrames, 'share_link.revoked')).toEqual([]);
   });
 });
