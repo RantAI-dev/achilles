@@ -62,6 +62,12 @@ pub enum ContactsError {
     /// The cause is for the server log only.
     #[error("database error: {0}")]
     Database(#[from] sqlx::Error),
+    /// The connection broke while committing, so whether the transaction landed is
+    /// unknown: a repeat could double-apply or turn a finished write into a refusal.
+    /// Callers must not retry it as a fresh transaction; it answers 503 so the person
+    /// can look and try again. The cause is for the server log only.
+    #[error("commit outcome unknown: {0}")]
+    CommitUnknown(String),
 }
 
 impl ContactsError {
@@ -93,14 +99,16 @@ impl From<ContactsError> for ApiError {
             ContactsError::Auth(err) => Self::from(err),
             ContactsError::Perm(err) => Self::from(err),
             // 5xx responses always show the registry message; the cause is for the server log.
-            ContactsError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            // A retryable storage failure is a busy server, not a bug: 503 so the caller
+            // tries again, by the shared retry rule.
+            ContactsError::Audit(cause) => storage_error(cause.is_retryable(), cause),
             ContactsError::ContactPairHook(cause) => {
                 Self::new(ErrorCode::Internal).with_cause(cause)
             }
             ContactsError::MembershipHook(cause) => {
                 Self::new(ErrorCode::Internal).with_cause(cause)
             }
-            ContactsError::TeamEvents(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            ContactsError::TeamEvents(cause) => storage_error(cause.is_retryable, cause),
             ContactsError::TeamSpace(cause) => {
                 let code = if cause.is_retryable {
                     ErrorCode::Unavailable
@@ -109,19 +117,87 @@ impl From<ContactsError> for ApiError {
                 };
                 Self::new(code).with_cause(cause)
             }
-            ContactsError::Database(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            ContactsError::Database(cause) => {
+                storage_error(achilles_db::is_retryable_error(&cause), cause)
+            }
+            ContactsError::CommitUnknown(cause) => {
+                Self::new(ErrorCode::Unavailable).with_cause(cause)
+            }
         }
     }
+}
+
+/// A storage failure's envelope: `503 unavailable` when a fresh transaction may clear
+/// it, else `500 internal`. A lock or pool timeout — the busy-server texts the core
+/// cause helper recognises — also carries `Retry-After: 5`, as it did when these arms
+/// reached the same answer through `with_cause` alone.
+fn storage_error(retryable: bool, cause: impl std::fmt::Display) -> ApiError {
+    use achilles_core::error::{is_lock_timeout, is_pool_timeout};
+
+    let text = cause.to_string();
+    let busy = is_lock_timeout(&text) || is_pool_timeout(&text);
+    let code = if retryable || busy {
+        ErrorCode::Unavailable
+    } else {
+        ErrorCode::Internal
+    };
+    let api = ApiError::new(code).with_cause(text);
+    if busy { api.with_retry_after(5) } else { api }
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
+    use std::borrow::Cow;
+    use std::fmt;
+
     use super::*;
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> ContactsError {
+        ContactsError::Database(sqlx::Error::Database(Box::new(CodeError(code))))
+    }
 
     #[test]
     fn statuses_and_codes() {
-        let cases: [(ContactsError, ErrorCode); 8] = [
+        let cases: [(ContactsError, ErrorCode); 14] = [
             (ContactsError::Unauthenticated, ErrorCode::Unauthenticated),
             (ContactsError::PermissionDenied, ErrorCode::PermissionDenied),
             (ContactsError::NotFound, ErrorCode::NotFound),
@@ -139,8 +215,29 @@ mod tests {
                 ErrorCode::PermissionDenied,
             ),
             (
-                ContactsError::Database(sqlx::Error::ColumnNotFound("x".to_owned())),
+                ContactsError::Database(sqlx::Error::Decode("bad value".to_owned().into())),
                 ErrorCode::Internal,
+            ),
+            (
+                ContactsError::Database(sqlx::Error::PoolTimedOut),
+                ErrorCode::Unavailable,
+            ),
+            (database_error("57P01"), ErrorCode::Unavailable),
+            (database_error("23514"), ErrorCode::Internal),
+            (
+                ContactsError::CommitUnknown("connection lost during commit".to_owned()),
+                ErrorCode::Unavailable,
+            ),
+            (
+                ContactsError::TeamEvents(TeamEventsError {
+                    message: "failover".to_owned(),
+                    is_retryable: true,
+                }),
+                ErrorCode::Unavailable,
+            ),
+            (
+                ContactsError::Audit(AuditError::storage(&sqlx::Error::PoolTimedOut)),
+                ErrorCode::Unavailable,
             ),
         ];
         for (err, code) in cases {
@@ -150,8 +247,8 @@ mod tests {
 
     #[test]
     fn internal_errors_never_show_their_cause() {
-        let api = ApiError::from(ContactsError::Database(sqlx::Error::ColumnNotFound(
-            "secret_column".to_owned(),
+        let api = ApiError::from(ContactsError::Database(sqlx::Error::Decode(
+            "secret_column".to_owned().into(),
         )));
         assert!(!api.public_message().contains("secret_column"));
 

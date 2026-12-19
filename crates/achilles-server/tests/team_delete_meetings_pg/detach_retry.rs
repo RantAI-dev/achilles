@@ -3,7 +3,7 @@
 //! the size limit.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use achilles_core::team_space::{TeamSpaceError, TeamSpaceProvisioner, TeamSpaceRequest};
 
@@ -135,5 +135,102 @@ async fn a_detach_failure_after_the_retry_limit_is_not_retried() {
         "a failure landing at the 5 s limit earns no second attempt"
     );
     assert!(team_exists(&db.pool, w.org, team).await);
+    db.finish().await;
+}
+
+/// An event port that, on its first lock, ends every other backend of this
+/// test's database with `pg_terminate_backend` (a failover killing the
+/// delete transaction's connection) and then delegates to the real port, so
+/// the next statement on the dead connection fails for real.
+struct TerminatingEvents {
+    admin_pool: PgPool,
+    inner: PgTeamEventsRemoval,
+    fired: AtomicBool,
+    lock_calls: AtomicUsize,
+}
+
+impl TeamEventsRemoval<PgConnection> for TerminatingEvents {
+    fn lock_team_events<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        team_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), TeamEventsError>> {
+        Box::pin(async move {
+            self.lock_calls.fetch_add(1, Ordering::SeqCst);
+            if !self.fired.swap(true, Ordering::SeqCst) {
+                let mut admin = self
+                    .admin_pool
+                    .acquire()
+                    .await
+                    .map_err(|err| TeamEventsError {
+                        message: err.to_string(),
+                        is_retryable: false,
+                    })?;
+                sqlx::query(
+                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND pid <> pg_backend_pid() \
+                       AND backend_type = 'client backend'",
+                )
+                .execute(&mut *admin)
+                .await
+                .map_err(|err| TeamEventsError {
+                    message: err.to_string(),
+                    is_retryable: false,
+                })?;
+            }
+            self.inner.lock_team_events(conn, org_id, team_id).await
+        })
+    }
+
+    fn remove_team_events<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        team_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), TeamEventsError>> {
+        Box::pin(async move { self.inner.remove_team_events(conn, org_id, team_id).await })
+    }
+}
+
+#[tokio::test]
+async fn a_delete_whose_connection_is_terminated_mid_transaction_retries_and_succeeds() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "detachkill", &[&w.attendee]).await;
+    let events = TerminatingEvents {
+        admin_pool: db.pool.clone(),
+        inner: PgTeamEventsRemoval::new(),
+        fired: AtomicBool::new(false),
+        lock_calls: AtomicUsize::new(0),
+    };
+    team_svc(&db.pool)
+        .delete(&w.admin, team, &events)
+        .await
+        .unwrap();
+    assert!(
+        events.lock_calls.load(Ordering::SeqCst) >= 2,
+        "the terminated first attempt ran a second attempt on a fresh connection"
+    );
+    // The pool may still hold a connection the terminator killed; a fresh
+    // query can need one retry of its own before it answers.
+    let mut exists = true;
+    for _ in 0..20 {
+        match sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM teams WHERE org_id = $1 AND id = $2",
+        )
+        .bind(w.org)
+        .bind(team)
+        .fetch_one(&db.pool)
+        .await
+        {
+            Ok(n) => {
+                exists = n == 1;
+                break;
+            }
+            Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+        }
+    }
+    assert!(!exists, "the retried delete removed the team exactly once");
     db.finish().await;
 }
