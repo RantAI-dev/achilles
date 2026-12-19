@@ -153,6 +153,28 @@ async fn linking_this_teams_own_team_space_is_allowed_and_absent_leaves_it() {
     assert_eq!(updated.default_space_id, Some(ours.id));
     assert!(is_default(env.pool(), ours.id).await);
 
+    // A rename that repeats the link it already has leaves the Space's own row alone.
+    let updated_at = |id: Uuid| {
+        sqlx::query_scalar::<_, String>(
+            "SELECT updated_at::text FROM workspace_spaces WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(env.pool())
+    };
+    let before = updated_at(ours.id).await.unwrap();
+    env.team_service()
+        .update(
+            &env.contacts_caller(&owner),
+            team.id,
+            UpdateTeam {
+                name: Some(Some("Same link".to_owned())),
+                ..patch_default(Some(ours.id.to_string()))
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated_at(ours.id).await.unwrap(), before);
+
     // Absent leaves it: a rename does not touch the link.
     let renamed = env
         .team_service()
@@ -812,6 +834,19 @@ async fn a_lost_commit_response_is_commit_unknown_and_the_request_is_never_rerun
         "one automatic Space"
     );
     assert_eq!(audits, 1, "one team.updated audit row");
+
+    let fields: serde_json::Value = sqlx::query_scalar(
+        "SELECT metadata FROM audit_logs WHERE action = 'team.updated' AND object_id = $1",
+    )
+    .bind(team.id)
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        fields["fields"],
+        serde_json::json!(["autoSpace", "defaultSpaceId"]),
+        "the audit names the link the automatic Space made"
+    );
 
     // Repeating the same request finds the link already made and adds nothing.
     let repeated = env

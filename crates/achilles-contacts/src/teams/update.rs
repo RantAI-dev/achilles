@@ -287,11 +287,10 @@ impl TeamService {
         // the old and the new Space are set again from that fact, never just cleared:
         // another team may still point at the old one. Only the Spaces locked above
         // (a link or unlink in this call) are touched.
+        // A call that repeats the link it already has changes neither Space.
+        let relinked = new_default_space_id != old_default_space_id;
         for (&space_id, row) in &spaces {
-            if row.is_none()
-                || !(Some(space_id) == old_default_space_id
-                    || Some(space_id) == new_default_space_id)
-            {
+            if !relinked || row.is_none() {
                 continue;
             }
             sqlx::query(
@@ -349,7 +348,7 @@ impl TeamService {
                 is_guest: caller.is_guest(),
                 request_id: caller.request_id.clone(),
             };
-            auto_space::provision_team_space(
+            let provisioned = auto_space::provision_team_space(
                 &mut tx,
                 &*self.space_provisioner,
                 caller.org_id,
@@ -358,6 +357,9 @@ impl TeamService {
                 &actor,
             )
             .await?;
+            if provisioned.is_some() {
+                changed_fields.push("defaultSpaceId");
+            }
         }
 
         caller

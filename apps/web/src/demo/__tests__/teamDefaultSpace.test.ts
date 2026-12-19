@@ -99,11 +99,37 @@ describe('PATCH team defaultSpaceId on the demo door', () => {
     expect(teamBody.autoSpace).toBe(true);
     expect(teamBody.defaultSpaceId).toBe(company);
 
+    // Repeating the link beside a rename leaves the Space alone, and the Space's own PATCH may not name a team.
     spaceRecord.updatedAt = '2000-01-01T00:00:00.000Z';
+    expect((await patch(alex, { name: 'Renamed', defaultSpaceId: company })).status).toBe(200);
+    expect(spaceRecord.updatedAt).toBe('2000-01-01T00:00:00.000Z');
+    const moved = await call(fetch, alex, 'PATCH', `/v1/workspace/spaces/${company}`, { teamId: team });
+    expect(moved.status).toBe(409);
+    expect(((await moved.json()) as { error: { code: string } }).error.code).toBe('conflict');
+
     const cleared = await patch(alex, { autoSpace: false, defaultSpaceId: null });
     expect(cleared.status).toBe(200);
     expect(((await cleared.json()) as { defaultSpaceId: string | null }).defaultSpaceId).toBeNull();
     // Clearing moves the old Space's updatedAt too.
     expect(spaceRecord.updatedAt).not.toBe('2000-01-01T00:00:00.000Z');
+  });
+
+  test('the automatic Space is named in the audit, and deleting a team moves its linked company Space', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const auto = await createTeam(fetch, alex, 'auto-audit-team');
+    store.teams.get(auto)!.autoSpace = false;
+    store.teams.get(auto)!.defaultSpaceId = null;
+    expect((await call(fetch, alex, 'PATCH', `/v1/teams/${auto}`, { autoSpace: true })).status).toBe(200);
+    const audit = store.auditLogs.filter((r) => r.action === 'team.updated' && r.objectId === auto).at(-1);
+    expect(audit?.metadata).toEqual({ fields: ['autoSpace', 'defaultSpaceId'] });
+
+    const linked = await createTeam(fetch, alex, 'deleted-link-team');
+    const company = await createSpace(fetch, alex, { name: 'Shared', visibility: 'company' });
+    expect((await call(fetch, alex, 'PATCH', `/v1/teams/${linked}`, { defaultSpaceId: company })).status).toBe(200);
+    const record = store.workspace.spaces.get(company)!;
+    record.updatedAt = '2000-01-01T00:00:00.000Z';
+    expect((await call(fetch, alex, 'DELETE', `/v1/teams/${linked}`)).status).toBe(204);
+    expect(record.updatedAt).not.toBe('2000-01-01T00:00:00.000Z');
   });
 });
