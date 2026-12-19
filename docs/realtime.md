@@ -133,3 +133,66 @@ Viewers and commenters join and sync but their UPDATEs close with `4403`; nobody
 uncommitted update. Presence is per document socket: awareness you send reaches the other
 members under your session's identity, and a member who leaves (or clears with an empty payload)
 reaches you with `state: null`.
+
+## Load check, 2026-12-19
+
+Measured with `scripts/crdt-load.ts`: real document sockets (ticket, state, auth, HELLO, SYNC),
+small text edits at a steady rate, ACK and first-peer-arrival latency per edit, and a convergence
+check at the end of each step. This section lives here rather than in the staging runbook because
+the limits it ends at are protocol constants defined above; the runbook stays procedure.
+
+On staging (4 CPUs, about 8 GiB RAM; the server idles at 124 MiB and never restarted): the first
+step as planned, 10 documents with 5 editors each, opened only 24 sockets and refused 26. The
+binding limit is per person: 12 document sockets (`max_document_sockets_per_user`), answered
+after the auth frame with an `ERROR` frame (`rate_limited`) and close `4429`, before HELLO or
+room admission. Two staging accounts therefore cap at 24 sockets, so the larger socket steps
+were not run there. Held for 3 minutes at that ceiling (4,157 edits, two documents at
+10 edits/s): ACK p50 5 ms, p95 6 ms; peer arrival p95 6 ms; every member converged; server
+memory 129 to 145 MiB, CPU peak sampled 9%, load average at most 1.1, `/ready` always ok.
+
+With the same 24 sockets spread one per document (12 documents per account) and then moved
+window by window through all 401 documents created for the check: 401 joins, 0 refusals, ACK
+p95 between 7 and 40 ms per window (median about 9 ms). Server memory rose from 177 MiB to a
+255 MiB plateau while rooms cycled and was still about 256 to 282 MiB afterwards; it did not
+return to the 124 MiB baseline within the observed window. That is retained process memory
+after rooms close, not live rooms. One document grown to 2.0 MB of text with 5 editors
+(2,913 ACKed edits in 67 s): ACK p50 4 ms, p95 42 ms; peer p95 5 ms; memory plateau 177 MiB.
+Revocation with 12 sockets per account: removing the second account from the Space closed all
+12 of its sockets with `4403` within 540 to 545 ms, while the owner's 12 stayed open and an
+edit was still ACKed. No `warn` or `error` log lines appeared during the runs. All 401
+documents were trashed and permanently deleted by id and verified gone; the Space itself has
+no delete route (`DELETE` answers 405) and remains, empty.
+
+The socket ladder was then run in a local container, not on staging: the staging server image
+of the day in a container capped at 4 CPUs and 3 GiB (staging's CPU count), its own PostgreSQL
+and storage, and 90 seeded accounts holding at most 12 sockets each, so the per-person cap
+never binds. Three minutes per step, same stop rules, memory stop at 2.5 GiB:
+
+| Documents x editors | Sockets | Memory max | ACK p50 | ACK p95 |
+| --- | --- | --- | --- | --- |
+| 10 x 5 | 50 | 239 MiB | 3 ms | 4 ms |
+| 50 x 5 | 250 | 392 MiB | 6 ms | 12 ms |
+| 100 x 5 | 500 | 494 MiB | 15 ms | 37 ms |
+| 200 x 5 | 1000 | 696 MiB | 56 ms | 90 ms |
+| 400 x 2 | 800 | 811 MiB | 59 ms | 121 ms |
+
+No stop rule fired: no refusals, no unexpected closes, every document converged, `/ready` ok,
+and memory stayed far under 2.5 GiB. The process limits were not reached either: peak rooms
+400 of `max_rooms` 1000, and the byte budget below was nowhere near binding for documents of
+about 20 KB. Latency is the first pressure the ladder does show, rising with socket count;
+CPU peaks sampled 92 to 95% of the container allowance at every step including the smallest,
+which reads as brief peaks around joins rather than steady edit load. For scale against
+the server's own estimate (`crates/achilles-collab/src/config.rs`: `byte_cap` 1 GiB counted at
+`memory_multiple` 8, one organization at most `org_share_percent` 50, i.e. 64 MiB of document
+bytes per organization): at the ladder top, 800 sockets and 400 rooms held about 1 MiB of
+memory per socket, dominated by socket and room overhead rather than document bytes, so the
+byte estimate binds only for large documents, while `max_rooms` binds first for many small
+ones. Per person the limits are 12 document sockets and 10 gateway sockets; per process they
+are 1000 rooms, 1000 pre-auth sockets (20 per IP, answered 429 at upgrade), and per-socket
+frame and byte rates (60 frames/s burst 120, 2 MiB/s).
+
+Not measured: the pre-auth 429 admission refusal (joins were paced; the observed refusal is
+the post-auth 4429 above, and some clients surface it only as close 1006 with the
+`rate_limited` error frame); memory returning to the OS after rooms close (only the retained
+plateau above was observed); more than one server process; and document-store latency beyond
+the grow step's ACK p95 of 42 ms (documents store through PostgreSQL, not object storage).
