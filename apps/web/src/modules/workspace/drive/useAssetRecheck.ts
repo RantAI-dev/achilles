@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
@@ -108,11 +108,18 @@ export function useAssetRecheck(
     }
   }, [assetId, epoch, queryClient]);
   // A frame's re-read must not accept a read that started before the frame arrived: that read
-  // can answer 200 from before the revocation and look fresh. Cancel it and read again.
+  // can answer 200 from before the revocation and look fresh. Cancel it and read again. The
+  // cancel must come first: invalidating with `cancelRefetch` joins a fetch that is still
+  // pending (a file's first read) instead of replacing it, so the stale answer would land as
+  // the re-read. Cancelling reverts to the data already on screen, so a person who keeps
+  // access another way sees no flicker while the fresh read runs.
   const recheckAfterFrame = useCallback(() => {
-    if (assetId) {
-      void invalidateAssetRead(queryClient, epoch, assetId, { cancelRefetch: true });
-    }
+    if (!assetId) return;
+    const key = workspaceKeys.asset(epoch, assetId);
+    void (async () => {
+      await queryClient.cancelQueries({ queryKey: key });
+      await queryClient.refetchQueries({ queryKey: key, type: 'active' });
+    })();
   }, [assetId, epoch, queryClient]);
 
   useConnectionRestored(recheck);
@@ -122,28 +129,49 @@ export function useAssetRecheck(
   // once — coalesces into one read of the one open file instead of a read per frame. A frame
   // that lands while a timer runs never pushes the read later; when the two kinds meet, the
   // earlier time wins.
+  // The Space of the open file and the frame re-read, read through refs so neither restarting
+  // this effect drops a timer that is already waiting: the Space id becomes known exactly
+  // when a first read lands, which is when a frame-timer must survive.
+  const assetSpaceIdRef = useRef(assetSpaceId);
+  assetSpaceIdRef.current = assetSpaceId;
+  const assetIdRef = useRef(assetId);
+  assetIdRef.current = assetId;
+  const recheckAfterFrameRef = useRef(recheckAfterFrame);
+  recheckAfterFrameRef.current = recheckAfterFrame;
+  const pendingFrameRef = useRef<{
+    timer: ReturnType<typeof setTimeout>;
+    firesAt: number;
+    assetId: string;
+  } | null>(null);
+
   useEffect(() => {
     if (!ws || !assetId) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let firesAt = Number.POSITIVE_INFINITY;
     const offFrame = ws.onFrame((frame) => {
-      const delay = accessFrameDelayMs(frame, assetId, Math.random, assetSpaceId);
+      const delay = accessFrameDelayMs(frame, assetId, Math.random, assetSpaceIdRef.current);
       if (delay === null) return;
       const at = Date.now() + delay;
-      if (timer !== undefined && at >= firesAt) return;
-      if (timer !== undefined) clearTimeout(timer);
-      firesAt = at;
-      timer = setTimeout(() => {
-        timer = undefined;
-        firesAt = Number.POSITIVE_INFINITY;
-        recheckAfterFrame();
+      const pending = pendingFrameRef.current;
+      if (pending?.assetId === assetId && at >= pending.firesAt) return;
+      if (pending) clearTimeout(pending.timer);
+      const timer = setTimeout(() => {
+        if (pendingFrameRef.current?.timer === timer) pendingFrameRef.current = null;
+        if (assetIdRef.current === assetId) recheckAfterFrameRef.current();
       }, delay);
+      pendingFrameRef.current = { timer, firesAt: at, assetId };
     });
-    return () => {
-      offFrame();
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [ws, assetId, assetSpaceId, recheckAfterFrame]);
+    // The waiting timer is not cleared here: it lives in the ref, so the Space id becoming
+    // known cannot lose the frame's re-read. The callback checks the asset id (a timer for a
+    // file since closed does nothing), and the unmount effect clears what is left.
+    return offFrame;
+  }, [ws, assetId]);
+
+  useEffect(
+    () => () => {
+      if (pendingFrameRef.current) clearTimeout(pendingFrameRef.current.timer);
+      pendingFrameRef.current = null;
+    },
+    []
+  );
 
   useEffect(() => {
     if (!assetId) return;
