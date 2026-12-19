@@ -172,7 +172,7 @@ describe('uploading through the panel', () => {
         public height = 0
       ) {}
       getContext() {
-        return { drawImage: () => {} };
+        return { drawImage: () => {}, fillRect: () => {} };
       }
       async convertToBlob() {
         // A minimal real JPEG (SOI, APP0, SOF0 300x200, EOI): the demo door sniffs the
