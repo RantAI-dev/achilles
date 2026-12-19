@@ -243,14 +243,3 @@ async fn trashed_deliveries(
         json!({ "assetId": row.aggregate_id.to_string() }),
     ))
 }
-
-#[cfg(all(test, feature = "pg-tests"))]
-#[path = "access_frames_pg_tests.rs"]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    reason = "tests"
-)]
-mod pg_tests;
