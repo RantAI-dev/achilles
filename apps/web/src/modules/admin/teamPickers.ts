@@ -101,3 +101,41 @@ export function buildTeamPickerCandidates(
 
   return { leadCandidates, memberCandidates };
 }
+
+/** The lead picker's option labels: name, plus the person's role line when they have one. */
+export function leadSelectOptions(
+  candidates: readonly UserProfile[],
+): { value: string; label: string }[] {
+  return candidates.map((u) => ({
+    value: u.id,
+    label: u.role ? `${u.name} · ${u.role}` : u.name,
+  }));
+}
+
+/** The linked-default-Space picker's options, before it has loaded and after. */
+export function defaultSpaceSelectOptions(
+  spaces: readonly { id: string; name: string; visibility: string }[] | undefined,
+  loadFailed: boolean,
+  currentId: string | null,
+): { value: string; label: string }[] {
+  if (!spaces) {
+    return [{ value: currentId ?? '__none__', label: loadFailed ? 'Spaces could not be loaded' : 'Loading Spaces…' }];
+  }
+  const options = spaces.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
+  if (currentId && !spaces.some((s) => s.id === currentId)) {
+    return [{ value: currentId, label: 'A Space you cannot see' }, ...options];
+  }
+  return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
+}
+
+/** A team handle as typed: lowercase slug characters only, at most 24 of them. */
+export function normalizeHandleInput(raw: string): string {
+  return raw
+    .toLowerCase()
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+/, '')
+    .slice(0, 24);
+}

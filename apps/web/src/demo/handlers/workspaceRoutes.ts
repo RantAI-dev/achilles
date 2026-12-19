@@ -18,6 +18,10 @@ import {
 } from './workspaceShareLinks';
 import { handleGetWorkspaceSettings, handlePatchWorkspaceSettings } from './workspaceSettings';
 import {
+  handleListRemainingDirectGrants,
+  handleRemoveAllRemainingDirectGrants,
+} from './workspaceRemainingGrants';
+import {
   handleListSpaceMembers,
   handleRemoveSpaceMember,
   handleSetSpaceMember,
@@ -49,6 +53,16 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
     '/v1/workspace/spaces/:spaceId/members/:userId',
     true,
     { PUT: handleSetSpaceMember, DELETE: handleRemoveSpaceMember },
+  ],
+  [
+    '/v1/workspace/spaces/:spaceId/members/:userId/remaining-direct-grants',
+    true,
+    { GET: handleListRemainingDirectGrants },
+  ],
+  [
+    '/v1/workspace/spaces/:spaceId/members/:userId/remaining-direct-grants/remove-all',
+    true,
+    { POST: handleRemoveAllRemainingDirectGrants },
   ],
   ['/v1/workspace/settings', true, { GET: handleGetWorkspaceSettings, PATCH: handlePatchWorkspaceSettings }],
   ['/v1/workspace/assets', true, { GET: handleListAssets, POST: handleCreateAsset }],
