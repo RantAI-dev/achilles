@@ -81,8 +81,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   useEffect(() => {
     if (!open || !team) {
       syncedApiRef.current = null;
-      // Closing also cancels a grants load still running: without this the grants
-      // dialog (keyed on grantsTargets) opens over the closed team dialog.
+      // A grants load still running must not open its dialog over the closed team dialog.
       setGrantsTargets(null);
       setCheckingGrants(false);
       return;
@@ -119,10 +118,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     [directoryQuery.data, users, teamMembersQuery.data, leadId, team?.leadId]
   );
 
-  const userOptions = useMemo<SelectOption<string>[]>(
-    () => leadSelectOptions(leadCandidates),
-    [leadCandidates]
-  );
+  const userOptions = useMemo(() => leadSelectOptions(leadCandidates), [leadCandidates]);
 
   const spaceOptions = useMemo<SelectOption<string>[]>(
     () => defaultSpaceSelectOptions(spacesQuery.data, spacesQuery.isError, team?.id, team?.defaultSpaceId),
@@ -144,8 +140,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const membersPending = canContacts && Boolean(team) && teamMembersQuery.isPending;
   const membersError =
     canContacts && teamMembersQuery.isError ? formatMutationError(teamMembersQuery.error) : null;
-  // While the grants check runs (its dialog is still invisible), Save stays held: the
-  // dialog is open but not yet usable, and a second Save would repeat the removals.
+  // Held during the invisible grants check too: a second Save would repeat the removals.
   const submitting =
     checkingGrants ||
     updateTeamMutation.isPending ||
@@ -220,10 +215,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
 
-      // Members are removed first; then the cleanup dialog checks the team Spaces this
-      // caller manages. The Spaces are read again after the mutations (their own
-      // refresh may still be landing), not from the snapshot taken when Save was
-      // pressed, so a team Space gained meanwhile is included.
+      // The cleanup dialog checks the team Spaces this caller manages, read again after the
+      // removals, so a team Space gained since Save was pressed is included.
       if (removedIds.length > 0) {
         const freshSpaces = (await spacesQuery.refetch()).data;
         if (!openRef.current) return;
@@ -241,15 +234,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
           setGrantsTargets(check.targets);
           return;
         }
-        if (check.kind === 'unchecked') {
-          setError(check.message);
-          return;
-        }
+        if (check.kind === 'unchecked') return setError(check.message);
       }
-      if (failureText) {
-        setError(failureText);
-        return;
-      }
+      if (failureText) return setError(failureText);
 
       onOpenChange(false);
     } catch (err) {
