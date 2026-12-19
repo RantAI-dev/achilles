@@ -290,6 +290,34 @@ describe('remaining direct grants dialog', () => {
     expect(await screen.findByText('Invoice draft')).toBeTruthy();
   });
 
+  it('a second person added while the first removal runs stays listed and removable', async () => {
+    const gate = deferredBody<{ removedCount: number; nextCursor: null }>();
+    let removed = false;
+    const calls = mountOverlap({
+      [LIST_KEY]: () =>
+        Response.json({ data: removed ? [] : [grant('01', 'Budget plan', 'viewer')], nextCursor: null }),
+      [LIST2_KEY]: () => Response.json({ data: [grant('07', 'Invoice draft', 'viewer')], nextCursor: null }),
+      [REMOVE_KEY]: () => {
+        removed = true;
+        return gate.promise.then((body) => Response.json(body));
+      },
+    });
+
+    fireEvent.click(screen.getByText('Open dialog'));
+    expect(await screen.findByText('Budget plan')).toBeTruthy();
+    fireEvent.click(screen.getByText('Remove all (1)'));
+    // The first person's removal is in flight when a second person is added.
+    fireEvent.click(screen.getByText('Add second target'));
+    gate.resolve({ removedCount: 1, nextCursor: null });
+
+    // The answer must not hide the second person behind the done state.
+    expect(await screen.findByText('Invoice draft')).toBeTruthy();
+    expect(screen.getByText('Direct grants still held')).toBeTruthy();
+    expectAbsent(screen.queryByText('Direct grants removed'));
+    expect(screen.getByText('Remove all (1)')).toBeTruthy();
+    expect(calls.some((call) => call.key === LIST2_KEY)).toBe(true);
+  });
+
   it('a load answered after an external close does not reopen the dialog', async () => {
     const gateA = deferredBody<{ data: unknown[]; nextCursor: null }>();
     mountOverlap({
