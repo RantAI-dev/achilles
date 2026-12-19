@@ -88,6 +88,12 @@ name = "trash_purge_budget_pg"
 path = "tests/trash_purge_budget_pg.rs"
 required-features = ["pg-tests"]
 
+# List keyset predicates under a generic plan, against PostgreSQL.
+[[test]]
+name = "lists_keyset_pg"
+path = "tests/lists_keyset_pg.rs"
+required-features = ["pg-tests"]
+
 # A permanent purge racing a CRDT compaction of the same document.
 [[test]]
 name = "purge_compaction_race_pg"
