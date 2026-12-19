@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
+import { publishAssetMovedFrom } from '../accessRevokedEvents';
 import {
   charLength,
   collectUnknownFields,
@@ -355,5 +356,6 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   asset.spaceId = toSpaceId;
   asset.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'workspace.asset_moved', 'asset', asset.id, { fromSpaceId, toSpaceId });
+  publishAssetMovedFrom(ctx.store, caller.orgId, asset.id, fromSpaceId);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
 }

@@ -43,7 +43,7 @@ export const OpenedAssetStatus: React.FC<OpenedAssetStatusProps> = ({
         </p>
       )}
       <div className="flex items-center gap-2">
-        <Button variant="outline" size="md" onClick={onBack}>
+        <Button variant="outline" size="md" onClick={onBack} autoFocus>
           Back to Drive
         </Button>
       </div>
