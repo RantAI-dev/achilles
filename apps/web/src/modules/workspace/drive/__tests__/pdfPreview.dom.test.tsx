@@ -3,6 +3,7 @@
 // gets no-eval params. Page turns re-render with the old task cancelled; unmount aborts and
 // destroys; password, render and fetch failures are the download-only card without pdf.js words.
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -780,7 +781,7 @@ describe('PdfPreview URL pinning', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
 
     expect(screen.getByText('Page 1 of 2')).toBeTruthy();
-    expect(screen.queryByText('This PDF could not be shown here. Download it to read it.')).toBeNull();
+    expectAbsent(screen.queryByText('This PDF could not be shown here. Download it to read it.'));
   });
 });
 

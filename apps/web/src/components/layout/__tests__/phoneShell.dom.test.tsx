@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -52,8 +53,8 @@ describe('phone shell', () => {
   it('swaps the rail, breadcrumb and top bar icons for a slim title bar and a tab bar led by Home', () => {
     setPhone(true);
     mountShell('/calendar');
-    expect(screen.queryByLabelText(/^(Show|Hide) module menu$/)).toBeNull();
-    expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+    expectAbsent(screen.queryByLabelText(/^(Show|Hide) module menu$/));
+    expectAbsent(screen.queryByRole('navigation', { name: 'Breadcrumb' }));
     const tabs = within(tabBar() as HTMLElement).getAllByRole('button');
     expect(tabs[0].getAttribute('aria-label')).toBe('Home');
     // Every app fits a bar of five, and Search sits at the top right, not on the bar.
@@ -69,7 +70,7 @@ describe('phone shell', () => {
     mountShell('/calendar');
     expect(screen.getByLabelText('Hide module menu')).toBeTruthy();
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toBeTruthy();
-    expect(screen.queryByLabelText('More apps')).toBeNull();
+    expectAbsent(screen.queryByLabelText('More apps'));
   });
 
   it('opens a side drawer from the menu button with the profile and the app menu, settings behind your name', async () => {
@@ -106,7 +107,7 @@ describe('phone shell', () => {
       fireEvent.touchEnd(page, { changedTouches: [{ clientX: x2, clientY: y2 }] });
     };
     swipe(90, 500);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
     swipe(220, 310);
     expect(await screen.findByRole('dialog')).toBeTruthy();
   });
@@ -119,7 +120,7 @@ describe('phone shell', () => {
     const sheet = await screen.findByRole('dialog');
     expect(within(sheet).getByRole('button', { name: /^Tasks/ })).toBeTruthy();
     for (const name of ['Home', 'Calendar', 'Chat', 'Mail']) {
-      expect(within(sheet).queryByRole('button', { name: new RegExp(`^${name}`) })).toBeNull();
+      expectAbsent(within(sheet).queryByRole('button', { name: new RegExp(`^${name}`) }));
     }
   });
 
@@ -296,7 +297,7 @@ describe('phone shell', () => {
     setPhone(true);
     mountShell('/chat');
     expect(screen.getByRole('group', { name: 'Filter conversations' })).toBeTruthy();
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
   });
 
   it('hides the tab bar while a text field has focus, so the keyboard and composer have the room', async () => {
@@ -307,7 +308,7 @@ describe('phone shell', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search chats' }));
     const search = screen.getByRole('textbox', { name: 'Search chats' });
     expect(document.activeElement).toBe(search);
-    await waitFor(() => expect(tabBar()).toBeNull());
+    await waitFor(() => expectAbsent(tabBar()));
     act(() => search.blur());
     fireEvent.focusOut(search);
     await waitFor(() => expect(tabBar()).not.toBeNull());

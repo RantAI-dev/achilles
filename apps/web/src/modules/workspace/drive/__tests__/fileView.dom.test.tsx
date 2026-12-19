@@ -3,6 +3,7 @@
 // file, and the link-end line when the link has ended. The minter and the byte fetch are
 // injected; the shell-level share-link cases live in shareLinkOpen*.dom.test.tsx.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { API_ONLY } from '../../../../auth/__tests__/fakeServer';
@@ -117,7 +118,7 @@ describe('FileView image preview', () => {
     expect(
       await screen.findByText('This share link has expired. Ask the person who sent it for a new link.')
     ).toBeTruthy();
-    expect(screen.queryByAltText('photo.png')).toBeNull();
+    expectAbsent(screen.queryByAltText('photo.png'));
   });
 });
 
@@ -146,8 +147,8 @@ describe('FileView text preview', () => {
     const { container } = mount(fileAsset(), mint, external);
     const pre = await screen.findByText((_, el) => el?.tagName === 'PRE' && el.textContent === payload);
     expect(pre.textContent).toBe(payload);
-    expect(container.querySelector('script')).toBeNull();
-    expect(container.querySelector('b')).toBeNull();
+    expectAbsent(container.querySelector('script'));
+    expectAbsent(container.querySelector('b'));
   });
 
   it('aborts the byte fetch on unmount', async () => {
@@ -177,7 +178,7 @@ describe('FileView Office and download-only cards', () => {
     );
     expect(await screen.findByText(/Office file has no preview here/)).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Download' }).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Import/)).toBeNull();
+    expectAbsent(screen.queryByText(/Import/));
   });
 
   it('an oversized text file is download-only saying why, and so is a PDF over 25 MiB', async () => {

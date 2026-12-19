@@ -1,6 +1,7 @@
 // The opened file on the demo door. The server's record decides what the open view shows: the rights
 // come from its `access`, the prototype content from the demo's workspace-content fixture.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -166,8 +167,8 @@ describe('opened file on the demo door', () => {
     mountDrive(servedWith(EMPLOYEE_HANDBOOK, (record) => ({ ...record, kind: 'file' })));
     await userEvent.click(await screen.findByText('Employee handbook'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Employee handbook' })).toBeTruthy();
-    expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
-    expect(screen.queryByText('This type of file cannot be opened here yet.')).toBeNull();
+    expectAbsent(screen.queryByText(NOT_AVAILABLE));
+    expectAbsent(screen.queryByText('This type of file cannot be opened here yet.'));
   });
 
   it('a Base from a template is created on the server, opens, and is starred there', async () => {
@@ -209,7 +210,7 @@ describe('opened file on the demo door', () => {
     );
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     expect(await screen.findByText(/^Only On The Server · Updated/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Move to Space' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Move to Space' }));
   });
 
   it('starring from the opened header goes to the server, and the header shows the server record', async () => {
@@ -418,7 +419,7 @@ describe('form backing Base', () => {
       </AchillesProvider>
     );
     expect(await screen.findByPlaceholderText('Edit permission on linked Base required to submit responses')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /\(Base\)$/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Open in Base →' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /\(Base\)$/ }));
+    expectAbsent(screen.queryByRole('button', { name: 'Open in Base →' }));
   });
 });
