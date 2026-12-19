@@ -14,7 +14,7 @@ import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProv
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { useConnectionRestored } from '../../connectionRestored';
 import { resetAllStores } from '../../../../store/resetRegistry';
-import { resetShareLinkSession } from '../../shareLinkOpened';
+import { markOpenedShareLinkUnstarred, resetShareLinkSession } from '../../shareLinkOpened';
 import { ALEX_ID, JORDAN_ID, navigateToEntity, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 import {
   LINK_DOC,
@@ -274,17 +274,22 @@ describe('opening a share link: the review fixes', () => {
   });
 
   it('6: a slow re-ask answer sends one request and arms no tight-loop timers', async () => {
-    const { linkId, token } = await createLinkedDoc('viewer', 'members', {
-      expiresAt: new Date(Date.now() + 1200).toISOString(),
-    });
+    const { assetId, linkId, token } = await createLinkedDoc('viewer', 'members', {});
+    const grantId = await grantJordan(assetId, 'viewer');
+    await starAsJordan(assetId);
+    await removeJordanGrant(assetId, grantId);
     let releaseGate: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       releaseGate = resolve;
     });
-    // Only the re-ask by link id is slow; the first open by token answers at once.
+    // The stored link never ends, so the re-ask is not refused at once: the first open by token
+    // names a near end, and only the re-ask by link id is held.
+    const end = new Date(Date.now() + 1200).toISOString();
     const rewrite: DemoRewrite = async (req, body) => {
-      if ((req.body as { linkId?: string } | undefined)?.linkId) await gate;
-      return body;
+      if (!req.path.endsWith('/share-links/open')) return body;
+      if ((req.body as { linkId?: string }).linkId) await gate;
+      const answer = body as { link: object };
+      return { ...answer, link: { ...answer.link, expiresAt: end } };
     };
     const recorded: RecordedRequest[] = [];
     const realSetTimeout = globalThis.setTimeout;
@@ -303,6 +308,12 @@ describe('opening a share link: the review fixes', () => {
         await new Promise((resolve) => realSetTimeout(resolve, 1800));
       });
       expect(nearZeroTimers).toBe(0);
+      // Something else changes the opened file meanwhile, so the effect runs again: still no loop.
+      await act(async () => {
+        markOpenedShareLinkUnstarred(assetId);
+        await new Promise((resolve) => realSetTimeout(resolve, 200));
+      });
+      expect(nearZeroTimers).toBeLessThan(5);
       expect(
         recorded.filter(
           (r) =>
@@ -314,7 +325,7 @@ describe('opening a share link: the review fixes', () => {
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
-    // The answer lands: the stored end has passed on the server too, so the view ends.
+    // The answer lands with an end that has passed: the view ends.
     await act(async () => {
       releaseGate();
       await new Promise((resolve) => setTimeout(resolve, 300));
