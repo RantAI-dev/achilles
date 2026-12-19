@@ -2321,7 +2321,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Opens a link by its token for a signed-in caller. The token is in the body, never in the URL. */
+        /**
+         * Opens a link by its token, or by id for a caller who opened it before. The token is in the
+         *     body, never in the URL.
+         */
         post: operations["open_share_link"];
         delete?: never;
         options?: never;
@@ -3643,8 +3646,12 @@ export interface components {
             parentId: string | null;
             type: string;
         };
-        /** @description Request body to open a link by its token. */
+        /**
+         * @description Request body to open a link: by its token, or by id for a caller who opened it before.
+         *     Exactly one of the two.
+         */
         OpenShareLinkRequest: {
+            linkId?: string | null;
             token?: string | null;
         };
         /** @description The link an open answers with. */
@@ -15392,7 +15399,7 @@ export interface operations {
                     "application/json": components["schemas"]["OpenedShareLinkResponse"];
                 };
             };
-            /** @description Missing token */
+            /** @description Missing token and linkId, both given, or an invalid linkId */
             400: {
                 headers: {
                     [name: string]: unknown;

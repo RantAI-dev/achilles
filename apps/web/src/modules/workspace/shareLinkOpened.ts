@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react';
-import type { AssetResponse } from '../../api/clients/workspace';
-import { useRuntime } from '../../api/RuntimeProvider';
+import { openShareLink, type AssetResponse } from '../../api/clients/workspace';
+import { isApiError } from '../../api/errors';
+import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { asRecord } from '../../lib/frameRecord';
 import { registerStoreReset } from '../../store/resetRegistry';
 import { useConnectionRestored } from './connectionRestored';
@@ -187,6 +188,7 @@ function endShareLink(frame: unknown): void {
  */
 export function useShareLinkEnds(activeAssetId: string | null): void {
   const ws = useRuntime().ws;
+  const transport = useFeatureTransport('workspace');
   const opened = useSyncExternalStore(subscribe, () => state.opened, () => state.opened);
   const ended = useSyncExternalStore(subscribe, () => state.ended, () => state.ended);
 
@@ -206,10 +208,46 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
   useEffect(() => {
     if (!opened?.expiresAt) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let asking = false;
+    // The stored end date may be stale: the link may have been extended, or had its date taken
+    // off, since it opened. So at the end, ask again by id before closing. Still open means
+    // stay and take the new date; refused or unreachable means close, as before. No polling:
+    // this runs only when the timer, a wake, or a focus says the end was reached.
     const check = () => {
-      if (state.opened && isExpired(state.opened)) {
-        endOpenedShareLink(SHARE_LINK_EXPIRED_MESSAGE);
-      }
+      const current = state.opened;
+      if (!current || !isExpired(current) || asking) return;
+      asking = true;
+      const askedGeneration = generation;
+      const sameTab = () =>
+        generation === askedGeneration &&
+        state.opened?.linkId === current.linkId &&
+        state.opened?.epoch === current.epoch &&
+        state.opened?.userId === current.userId;
+      openShareLink(transport, { linkId: current.linkId })
+        .then((answer) => {
+          if (!sameTab() || !state.opened) return;
+          state = {
+            opened: {
+              ...state.opened,
+              asset: answer.asset,
+              linkRole: answer.link.role,
+              expiresAt: answer.link.expiresAt ?? null,
+            },
+            ended: state.ended,
+          };
+          emit();
+        })
+        .catch((err: unknown) => {
+          if (!sameTab()) return;
+          endOpenedShareLink(
+            isApiError(err, 'share_link_revoked')
+              ? 'This share link was revoked.'
+              : SHARE_LINK_EXPIRED_MESSAGE
+          );
+        })
+        .finally(() => {
+          asking = false;
+        });
     };
     const schedule = () => {
       clearTimeout(timer);
@@ -236,5 +274,5 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
       document.removeEventListener('visibilitychange', onReturn);
       window.removeEventListener('focus', onReturn);
     };
-  }, [opened]);
+  }, [opened, transport]);
 }

@@ -14005,7 +14005,7 @@
     "/v1/workspace/share-links/open": {
       "post": {
         "tags": [],
-        "summary": "Opens a link by its token for a signed-in caller. The token is in the body, never in the URL.",
+        "summary": "Opens a link by its token, or by id for a caller who opened it before. The token is in the\nbody, never in the URL.",
         "operationId": "open_share_link",
         "requestBody": {
           "content": {
@@ -14029,7 +14029,7 @@
             }
           },
           "400": {
-            "description": "Missing token",
+            "description": "Missing token and linkId, both given, or an invalid linkId",
             "content": {
               "application/json": {
                 "schema": {
@@ -19180,8 +19180,14 @@
       },
       "OpenShareLinkRequest": {
         "type": "object",
-        "description": "Request body to open a link by its token.",
+        "description": "Request body to open a link: by its token, or by id for a caller who opened it before.\nExactly one of the two.",
         "properties": {
+          "linkId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "token": {
             "type": [
               "string",

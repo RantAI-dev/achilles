@@ -269,6 +269,40 @@ describeContract("workspace-share-links", (target) => {
     );
   });
 
+  test("Behaviour 35: open by link id needs an earlier token open; both or neither is 400; a cleared link opens by id again", async () => {
+    const org = await orgWithRoles(target());
+    const stranger = await person(target(), "member", org.orgId);
+    await syncOrgTuples(target(), org.orgId);
+    const doc = await createAsset(org.owner, "Q3 plan");
+    const link = await json<CreatedLink>(
+      await postLink(org.owner, doc.id, { role: "viewer", expiresAt: new Date(Date.now() + 30 * DAY_MS).toISOString() }),
+      201,
+    );
+    const byId = (person_: Person, body: Record<string, unknown>) =>
+      api(target(), "POST", OPEN, { cookie: person_.cookie, body });
+
+    // No use row yet for this member: a plain 404, like an unknown link.
+    await expectErrorEnvelope(await byId(org.member, { linkId: link.id }), "not_found");
+    // Both at once is a 400 on linkId.
+    const both = await byId(org.member, { token: link.token, linkId: link.id });
+    expect(both.status).toBe(400);
+    expect(fieldsOf(await expectErrorEnvelope(both, "invalid_request"))).toContain("/linkId");
+
+    await json<OpenedLink>(await openLink(link.token, org.member), 200);
+    const again = await json<OpenedLink>(await byId(org.member, { linkId: link.id }), 200);
+    expect(again.link.expiresAt).toBe(link.expiresAt);
+
+    // Expired by the clock, then the date taken off: by id refuses, then opens again.
+    await setShareLinkExpiresAt(target(), link.id, -3600);
+    await expectErrorEnvelope(await byId(org.member, { linkId: link.id }), "share_link_expired");
+    await api(target(), "PATCH", linksPath(doc.id, `/${link.id}`), { cookie: org.owner.cookie, body: { expiresAt: null } });
+    const revived = await json<OpenedLink>(await byId(org.member, { linkId: link.id }), 200);
+    expect(revived.link.expiresAt).toBeNull();
+
+    // A member who never opened by token still gets the plain 404.
+    await expectErrorEnvelope(await byId(stranger, { linkId: link.id }), "not_found");
+  });
+
   test("Behaviour 18: open is 401 without a session, and with one answers the asset view and the link", async () => {
     const org = await orgWithRoles(target());
     const member = await person(target(), "member", org.orgId);
