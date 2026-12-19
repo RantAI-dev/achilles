@@ -14,7 +14,13 @@ import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProv
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { useConnectionRestored } from '../../connectionRestored';
 import { resetAllStores } from '../../../../store/resetRegistry';
-import { markOpenedShareLinkUnstarred, resetShareLinkSession } from '../../shareLinkOpened';
+import {
+  getOpenedShareLink,
+  markOpenedShareLinkUnstarred,
+  resetShareLinkSession,
+  setOpenedShareLink,
+  type OpenedShareLink,
+} from '../../shareLinkOpened';
 import { ALEX_ID, JORDAN_ID, navigateToEntity, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 import {
   LINK_DOC,
@@ -36,6 +42,55 @@ import {
 const CONNECTION_LOST = 'The connection was lost. Open the share link again to see the file.';
 const opensOf = (recorded: RecordedRequest[]) =>
   recorded.filter((r) => r.method === 'POST' && r.path.endsWith('/share-links/open'));
+
+/** What the store holds for Jordan, whatever epoch the mounted session is at. */
+function openedForJordan(): OpenedShareLink | null {
+  for (let epoch = 0; epoch < 200; epoch += 1) {
+    const opened = getOpenedShareLink(epoch, JORDAN_ID);
+    if (opened) return opened;
+  }
+  return null;
+}
+
+/**
+ * Jordan opens a starred file by a link that ends shortly; the question sent at that end is held
+ * until `release`, then answered: `refused`, or still open with no end date.
+ */
+async function heldReAsk(answerAs: 'open' | 'refused') {
+  const { assetId, token } = await createLinkedDoc('viewer', 'members', {});
+  const grantId = await grantJordan(assetId, 'viewer');
+  await starAsJordan(assetId);
+  await removeJordanGrant(assetId, grantId);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const end = new Date(Date.now() + 1200).toISOString();
+  const rewrite: DemoRewrite = async (req, body) => {
+    if (!req.path.endsWith('/share-links/open')) return body;
+    const answer = body as { link: object };
+    if (!(req.body as { linkId?: string }).linkId) {
+      return { ...answer, link: { ...answer.link, expiresAt: end } };
+    }
+    await gate;
+    if (answerAs === 'refused') {
+      throw new ApiError({ status: 410, code: 'share_link_expired', message: 'Expired.' });
+    }
+    return { ...answer, link: { ...answer.link, expiresAt: null } };
+  };
+  const recorded: RecordedRequest[] = [];
+  mountShareLink(JORDAN_ID, token, recorded, rewrite);
+  expect((await findDocHeadings()).length).toBeGreaterThan(0);
+  const opened = openedForJordan();
+  if (!opened) throw new Error('the link did not open');
+  await waitFor(() => expect(opensOf(recorded)).toHaveLength(2), { timeout: 3000 });
+  const settle = () =>
+    act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+  return { assetId, opened, settle };
+}
 
 /** A mounted `useConnectionRestored` subscriber counting reconnects, on a hand-driven socket. */
 function RestoredProbe({ onRestored }: { onRestored: () => void }) {
@@ -331,6 +386,23 @@ describe('opening a share link: the review fixes', () => {
       await new Promise((resolve) => setTimeout(resolve, 300));
     });
     expect(await screen.findByText('This share link has expired.')).toBeTruthy();
+  });
+
+  it('6: a star taken off while the end date is asked about stays off', async () => {
+    const { assetId, settle } = await heldReAsk('open');
+    act(() => markOpenedShareLinkUnstarred(assetId));
+    await settle();
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    expect(openedForJordan()?.asset.isStarred).toBe(false);
+    expect(screen.queryAllByRole('button', { name: 'Unstar file' })).toHaveLength(0);
+  });
+
+  it('6: a refusal asked for by an earlier open does not end the link opened again since', async () => {
+    const { opened, settle } = await heldReAsk('refused');
+    act(() => setOpenedShareLink({ ...opened, expiresAt: null }));
+    await settle();
+    expect(openedForJordan()?.linkId).toBe(opened.linkId);
+    expect(screen.queryAllByText('This share link has expired.')).toHaveLength(0);
   });
 
   it('6: an answer whose end this browser already counts as past ends the view, asking once', async () => {

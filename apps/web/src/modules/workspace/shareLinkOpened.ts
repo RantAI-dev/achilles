@@ -51,6 +51,8 @@ export const MAX_TIMER_MS = 2_147_483_647;
 /** The end date an ask is under way for: one ask per reached end date, never a loop. */
 let askedEndKey: string | null = null;
 let generation = 0;
+/** Counts opens, so an answer asked for by an earlier open cannot touch or end a later one. */
+let opens = 0;
 let leaves = 0;
 
 function emit(): void {
@@ -99,6 +101,7 @@ function endOpenedShareLink(message: string): void {
 
 export function setOpenedShareLink(opened: OpenedShareLink): void {
   askedEndKey = null;
+  opens += 1;
   state = { opened, ended: null };
   emit();
 }
@@ -229,8 +232,10 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
       if (askedEndKey === endKey) return;
       askedEndKey = endKey;
       const askedGeneration = generation;
+      const askedOpens = opens;
       const sameTab = () =>
         generation === askedGeneration &&
+        opens === askedOpens &&
         state.opened?.linkId === current.linkId &&
         state.opened?.epoch === current.epoch &&
         state.opened?.userId === current.userId;
@@ -246,10 +251,12 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
             return;
           }
           askedEndKey = null;
+          // A star taken off while the question was out is newer than the answer.
+          const unstarred = current.asset.isStarred && !state.opened.asset.isStarred;
           state = {
             opened: {
               ...state.opened,
-              asset: answer.asset,
+              asset: unstarred ? { ...answer.asset, isStarred: false } : answer.asset,
               linkRole: answer.link.role,
               expiresAt: answer.link.expiresAt ?? null,
             },
