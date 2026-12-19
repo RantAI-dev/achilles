@@ -304,6 +304,7 @@ export const WorkspaceModule: React.FC = () => {
               setActiveAssetId(null);
             }}
             onBackToDrive={() => setActiveAssetId(null)}
+            autoFocusBack={driveSection !== 'trash'}
           />
         </div>
       );
