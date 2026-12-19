@@ -65,8 +65,8 @@ pub struct OrgState {
     workspace_hooks: WorkspaceHooks,
     /// Creates a team's default Space inside team transactions; the production provisioner by default.
     team_space_provisioner: Arc<dyn TeamSpaceProvisioner<PgConnection>>,
-    /// Counts the detached thumbnail tasks, so shutdown can wait for them.
-    thumbnail_tasks: crate::PendingTasks,
+    /// Counts the detached tasks (thumbnails and blob completions), so shutdown waits for them.
+    pending_tasks: crate::PendingTasks,
 }
 
 impl OrgState {
@@ -87,7 +87,7 @@ impl OrgState {
             blobs: None,
             workspace_hooks: WorkspaceHooks::default(),
             team_space_provisioner: Arc::new(PgTeamSpaceProvisioner::new()),
-            thumbnail_tasks: crate::PendingTasks::default(),
+            pending_tasks: crate::PendingTasks::default(),
         }
     }
 
@@ -106,13 +106,13 @@ impl OrgState {
     /// Attaches the detached-task count graceful shutdown waits for. Boot passes the same
     /// one it waits on itself; every other construction keeps its own.
     #[must_use]
-    pub fn with_thumbnail_tasks(mut self, thumbnail_tasks: crate::PendingTasks) -> Self {
-        self.thumbnail_tasks = thumbnail_tasks;
+    pub fn with_pending_tasks(mut self, pending_tasks: crate::PendingTasks) -> Self {
+        self.pending_tasks = pending_tasks;
         self
     }
 
-    pub(crate) fn thumbnail_tasks(&self) -> &crate::PendingTasks {
-        &self.thumbnail_tasks
+    pub(crate) fn pending_tasks(&self) -> &crate::PendingTasks {
+        &self.pending_tasks
     }
 
     /// Attaches the realtime gateway so deactivation disconnects the user's sockets in this org.

@@ -3,13 +3,16 @@
 use achilles_auth::{OrgRole, SessionContext};
 use achilles_blobs::{Blob, BlobDownload, Caller, CreatedBlob, NewBlob};
 use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
 use axum::Json;
-use axum::extract::Extension;
+use axum::extract::{Extension, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 
+use super::BlobState;
 use crate::auth::Session;
 use crate::blobs::extract::{BlobId, ReadyBlobService};
 use crate::middleware::ErrorEnvelope;
@@ -306,21 +309,48 @@ pub(crate) async fn cancel_blob(
     )
 )]
 pub(crate) async fn complete_blob(
+    State(state): State<BlobState>,
     session: Session,
     ReadyBlobService(service): ReadyBlobService,
     BlobId(id): BlobId,
     request_id: Option<Extension<RequestId>>,
 ) -> Response {
     let caller = caller_from(&session.ctx, request_id.map(|Extension(id)| id));
-    match service.complete(&caller, id).await {
-        Ok(blob) => (
+    // The copy in storage and the commit after it run in one spawned task, under the
+    // request span: a client that disconnects drops this handler, and without the spawn
+    // the copied object would stay with no row pointing at it and no reservation extended.
+    // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
+    // detaches the task, which still commits or compensates. Graceful shutdown waits for
+    // every task counted here, within the existing shutdown timeout.
+    let Some(running) = state.pending_tasks().start() else {
+        return ApiError::new(ErrorCode::Unavailable)
+            .with_retry_after(5)
+            .with_cause("too many blob completions are running")
+            .into_response();
+    };
+    let span = tracing::Span::current();
+    let task = tokio::spawn(
+        async move {
+            let _running = running;
+            service.complete(&caller, id).await
+        }
+        .instrument(span),
+    );
+    match task.await {
+        Ok(Ok(blob)) => (
             StatusCode::OK,
             Json(BlobResponse {
                 blob: BlobResource::from(blob),
             }),
         )
             .into_response(),
-        Err(err) => ApiError::from(err).into_response(),
+        Ok(Err(err)) => ApiError::from(err).into_response(),
+        Err(err) => {
+            tracing::error!(error = %err, "blob completion task failed");
+            ApiError::new(ErrorCode::Internal)
+                .with_cause("the blob completion task failed")
+                .into_response()
+        }
     }
 }
 
