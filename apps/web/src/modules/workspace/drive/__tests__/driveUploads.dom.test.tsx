@@ -496,6 +496,16 @@ describe('the server upload limits in the panel', () => {
     expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
     expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
   });
+
+  it('with storage off Trash carries no upload notice, because it never offers Upload', async () => {
+    mountDrive(driveRuntime([]), {
+      uploadLimits: { maxBytes: null, storageConfigured: false },
+    });
+    expect(await screen.findByText(/turned off here/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Trash' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
+    expect(screen.queryAllByText(/turned off here/).length).toBe(0);
+  });
 });
 
 describe('the uploads panel rows', () => {
