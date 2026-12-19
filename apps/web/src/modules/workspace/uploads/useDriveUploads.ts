@@ -204,16 +204,19 @@ export class DriveUploadQueue {
       // pending blob's row goes; a ready unattached one's reservation is released and its
       // bytes are reclaimed in the background.
       item.cancelDeleteSent = true;
+      const onGone = () => {
+        this.deps.onBlobCancelled?.();
+        const current = this.items.get(id);
+        if (current && wasFailed && current.view.status === 'cancelled') {
+          this.releasePayload(current);
+          this.emit();
+        }
+      };
       void cancelBlob(this.deps.transport, item.blobId).then(
-        () => {
-          this.deps.onBlobCancelled?.();
-          const current = this.items.get(id);
-          if (current && wasFailed && current.view.status === 'cancelled') {
-            this.releasePayload(current);
-            this.emit();
-          }
-        },
+        onGone,
         (err) => {
+          // Already reclaimed, or cancelled from another tab: nothing is left to cancel.
+          if (isApiError(err) && err.status === 404) return onGone();
           // A 409 while attaching means the server already committed the attach this abort
           // raced: the file is in the Drive, so the row ends done and the list refreshes.
           // The asset id is unknown (its answer was lost); the panel's done wording needs

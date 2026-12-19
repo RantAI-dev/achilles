@@ -32,6 +32,7 @@ class FakeTransport implements Transport {
   completeFailures = 0;
   failThumbnail = false;
   deleteFailures = 0;
+  deleteMissing = false;
   thumbnailGate: Promise<void> | null = null;
   firstUploadExpired = false;
   attachGate: Promise<void> | null = null;
@@ -101,6 +102,9 @@ class FakeTransport implements Transport {
       this.deletes.push(req.path.split('/')[3]);
       if (this.committedAttach) {
         throw new ApiError({ status: 409, code: 'conflict', message: 'attached' });
+      }
+      if (this.deleteMissing) {
+        throw new ApiError({ status: 404, code: 'not_found', message: 'gone' });
       }
       if (this.deleteFailures > 0) {
         this.deleteFailures -= 1;
@@ -903,6 +907,22 @@ describe('DriveUploadQueue with the server upload limits', () => {
     expect(done?.assetId).toBeNull();
     expect(transport.deletes).toEqual(['blob-1']);
     expect(refreshed).toEqual(['attached']);
+  });
+
+  test('cancelling a failed upload whose blob is already gone stays cancelled', async () => {
+    const { transport, queue, blobCancelled } = harness();
+    transport.attachFailures = 1;
+    transport.deleteMissing = true;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    await waitFor(queue, id, 'failed');
+
+    queue.cancel(id);
+    await waitFor(queue, id, 'cancelled');
+    for (let i = 0; i < 200 && blobCancelled.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(blobCancelled).toHaveLength(1);
+    expect(queue.getSnapshot().find((u) => u.id === id)?.status).toBe('cancelled');
   });
 
   test('a failed cancel of a failed upload says the cancel failed', async () => {
