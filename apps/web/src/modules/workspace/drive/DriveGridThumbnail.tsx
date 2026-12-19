@@ -13,17 +13,19 @@ import { INLINE_URL_GC_MS, INLINE_URL_STALE_MS } from './useInlineFileUrl';
 
 /**
  * One grid card's thumbnail URL, minted only once the card is near the viewport and cached under
- * the thumbnail variant, so it never collides with the full-size inline URL. A refused mint is
- * final here: unlike the open file's previews, a grid card must not re-read its asset when its
- * thumbnail is refused, or every refused card would re-read at once.
+ * the thumbnail variant and the file version the list row names, so a replaced file mints a new
+ * picture instead of keeping the old version's cached URL (a server that names no version keeps
+ * today's unversioned key). A refused mint is final here: unlike the open file's previews, a grid
+ * card must not re-read its asset when its thumbnail is refused, or every refused card would
+ * re-read at once.
  */
-function useThumbnailDownload(assetId: string, enabled: boolean) {
+function useThumbnailDownload(assetId: string, versionId: string | null, enabled: boolean) {
   const transport = useFeatureTransport('workspace');
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
   return useQuery<FileDownloadResponse>(
     {
-      queryKey: workspaceKeys.fileUrl(epoch, assetId, null, null, 'inline', 'thumbnail'),
+      queryKey: workspaceKeys.fileUrl(epoch, assetId, versionId, null, 'inline', 'thumbnail'),
       queryFn: () => getAssetDownload(transport, assetId, { variant: 'thumbnail', disposition: 'inline' }),
       enabled,
       retry: workspaceReadRetry(queryClient),
@@ -38,6 +40,8 @@ function useThumbnailDownload(assetId: string, enabled: boolean) {
 
 interface DriveGridThumbnailProps {
   assetId: string;
+  /** The current file version the list row names, or null when the server names none. */
+  versionId: string | null;
   /** The file's declared type, the media type when the mint's answer carries none better. */
   contentType: string;
   /** Shown until the thumbnail loads, and for good when it cannot: the card's type icon. */
@@ -50,18 +54,18 @@ interface DriveGridThumbnailProps {
  * file name is already on the card, so the image is decorative. An image that fails to load
  * (an expired signed URL) re-mints exactly once; a second failure shows the type icon.
  */
-export const DriveGridThumbnail: React.FC<DriveGridThumbnailProps> = ({ assetId, contentType, fallback }) => {
+export const DriveGridThumbnail: React.FC<DriveGridThumbnailProps> = ({ assetId, versionId, contentType, fallback }) => {
   // Mints start slightly ahead of the viewport, as the voice waveform's download does, so a card
   // scrolling in usually shows its thumbnail at once; cards far below never mint at all.
   const { ref, near } = useNearViewport<HTMLDivElement>('240px');
-  const mint = useThumbnailDownload(assetId, near);
+  const mint = useThumbnailDownload(assetId, versionId, near);
   const [failed, setFailed] = useState(false);
   const retriedRef = useRef(false);
 
   useEffect(() => {
     retriedRef.current = false;
     setFailed(false);
-  }, [assetId]);
+  }, [assetId, versionId]);
 
   const handleLoadFailure = () => {
     if (retriedRef.current) {

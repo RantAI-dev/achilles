@@ -49,7 +49,7 @@ const access = { role: 'owner', canRename: true, canMove: true, canShare: true, 
 function fileAsset(
   id: string,
   title: string,
-  summary: { contentType: string; sizeBytes: number; hasThumbnail: boolean },
+  summary: { contentType: string; sizeBytes: number; hasThumbnail: boolean; currentVersionId?: string },
 ): AssetResponse {
   return {
     id,
@@ -94,8 +94,8 @@ const actions: DriveAssetActions = {
   trash: () => {},
 };
 
-function mountGrid(assets: AssetResponse[], routes: Record<string, Route>, extra?: ReactNode) {
-  return scriptedMount(
+function gridElement(assets: AssetResponse[], extra?: ReactNode) {
+  return (
     <TooltipProvider>
       {extra}
       <DriveFileGrid
@@ -108,9 +108,12 @@ function mountGrid(assets: AssetResponse[], routes: Record<string, Route>, extra
         usersById={new Map()}
         currentUserId="user-1"
       />
-    </TooltipProvider>,
-    routes,
+    </TooltipProvider>
   );
+}
+
+function mountGrid(assets: AssetResponse[], routes: Record<string, Route>, extra?: ReactNode) {
+  return scriptedMount(gridElement(assets, extra), routes);
 }
 
 /** The thumbnail mints the scripted server has answered, for one asset. */
@@ -360,5 +363,39 @@ describe('Drive grid thumbnail refusals and file facts', () => {
     mountGrid([dotty], {});
     const meta = await screen.findByText('File · 1.5 KB');
     expect(meta.className).toContain('truncate');
+  });
+
+  it('mints a new thumbnail when the list row names a new current version', async () => {
+    const counter = { n: 0 };
+    const summary = { contentType: 'image/png', sizeBytes: 1536, hasThumbnail: true };
+    const mounted = mountGrid([fileAsset('asset-versioned', 'versioned.png', { ...summary, currentVersionId: 'version-1' })], {
+      [downloadKey('asset-versioned')]: thumbnailRoute('asset-versioned', counter),
+    });
+    await screen.findByText('versioned.png');
+    showNear('asset-versioned');
+    const stage = document.querySelector('[data-drive-thumbnail="asset-versioned"]');
+    await waitFor(() => expect(stage?.querySelector('img')?.getAttribute('src')).toContain('asset-versioned-1'));
+    expect(thumbnailMints(mounted.calls, 'asset-versioned')).toHaveLength(1);
+
+    // The same file, replaced: the list answer now names version 2, so the card must
+    // mint again instead of keeping version 1's picture from the cache.
+    mounted.rerender(gridElement([fileAsset('asset-versioned', 'versioned.png', { ...summary, currentVersionId: 'version-2' })]));
+    await waitFor(() => expect(thumbnailMints(mounted.calls, 'asset-versioned')).toHaveLength(2));
+    await waitFor(() => expect(stage?.querySelector('img')?.getAttribute('src')).toContain('asset-versioned-2'));
+  });
+
+  it('still mints for a row from an older server that carries no version id', async () => {
+    const counter = { n: 0 };
+    const asset = fileAsset('asset-older', 'older.png', {
+      contentType: 'image/png',
+      sizeBytes: 1536,
+      hasThumbnail: true,
+    });
+    const { calls } = mountGrid([asset], { [downloadKey('asset-older')]: thumbnailRoute('asset-older', counter) });
+    await screen.findByText('older.png');
+    showNear('asset-older');
+    const stage = document.querySelector('[data-drive-thumbnail="asset-older"]');
+    await waitFor(() => expect(stage?.querySelector('img')?.getAttribute('src')).toContain('asset-older-1'));
+    expect(thumbnailMints(calls, 'asset-older')).toHaveLength(1);
   });
 });
