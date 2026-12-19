@@ -211,20 +211,21 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
 
       // On the local (demo) door the context is the record; on the API door the PATCH
       // above already saved it and the refreshed team reads follow.
-      if (!failureText && spaceEditable && route('contacts') !== 'api' && pickedSpaceId !== null) {
+      if (spaceEditable && route('contacts') !== 'api' && pickedSpaceId !== null) {
         setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
 
       // The cleanup dialog checks the team Spaces this caller manages, read again after the
       // removals, so a team Space gained since Save was pressed is included.
       if (removedIds.length > 0) {
-        const freshSpaces = (await spacesQuery.refetch()).data;
-        if (!openRef.current) return;
+        setCheckingGrants(true);
         const check = await checkRemainingGrantsAfterTeamSave({
           teamId: team.id,
           removedUserIds: removedIds,
-          spaces: freshSpaces ?? spacesQuery.data,
-          refetchSpaces: () => spacesQuery.refetch(),
+          readSpaces: async () => {
+            const read = await spacesQuery.refetch();
+            return read.isError ? undefined : read.data; // a failed read still carries old data
+          },
           nameOf: (id) => getUserById(id)?.name,
           failureText,
         });
@@ -234,6 +235,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
           setGrantsTargets(check.targets);
           return;
         }
+        setCheckingGrants(false);
         if (check.kind === 'unchecked') return setError(check.message);
       }
       if (failureText) return setError(failureText);

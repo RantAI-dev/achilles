@@ -36,22 +36,17 @@ const UNCHECKED_MESSAGE =
 
 /**
  * After team members were removed: build the grants-cleanup targets from the team
- * Spaces the caller manages. When the Spaces have not loaded (or failed), refetch
- * once instead of silently skipping the check, and say so when it still cannot
- * answer. Managing none of the team Spaces is `none`: no list and no error.
+ * Spaces the caller manages, read fresh. When they cannot be read, say so instead of
+ * judging from an old list. Managing none of the team Spaces is `none`: no list and no error.
  */
 export async function checkRemainingGrantsAfterTeamSave(args: {
   teamId: string;
   removedUserIds: readonly string[];
-  spaces: readonly RemainingGrantsSpace[] | undefined;
-  refetchSpaces: () => Promise<{ data: readonly RemainingGrantsSpace[] | undefined }>;
+  readSpaces: () => Promise<readonly RemainingGrantsSpace[] | undefined>;
   nameOf: (userId: string) => string | undefined;
   failureText: string | null;
 }): Promise<TeamGrantsCheck> {
-  let spaces = args.spaces;
-  if (!spaces) {
-    spaces = (await args.refetchSpaces()).data;
-  }
+  const spaces = await args.readSpaces();
   if (!spaces) {
     return {
       kind: 'unchecked',

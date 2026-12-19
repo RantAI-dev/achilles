@@ -80,6 +80,10 @@ const STILL_ACCESS =
 
 const PAGE_SIZE = 100;
 
+function keyOfTargets(targets: readonly RemainingGrantsTarget[]): string {
+  return targets.map((target) => `${target.spaceId}:${target.userId}`).join('\n');
+}
+
 function roleLabel(role: string): string {
   return role.charAt(0).toUpperCase() + role.slice(1);
 }
@@ -102,8 +106,6 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   onOpenChangeRef.current = onOpenChange;
   const onLoadingChangeRef = useRef(onLoadingChange);
   onLoadingChangeRef.current = onLoadingChange;
-  const openRef = useRef(open);
-  openRef.current = open;
   // Loads are sequenced: only the newest load may change groups, visibility, or close the
   // dialog. A target added (or the dialog closed) meanwhile supersedes the older load.
   const loadSeqRef = useRef(0);
@@ -114,7 +116,10 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   transportRef.current = transport;
   const targetsRef = useRef(targets);
   targetsRef.current = targets;
-  const targetsKey = targets.map((target) => `${target.spaceId}:${target.userId}`).join('\n');
+  const targetsKey = keyOfTargets(targets);
+  // While a removal runs it is the only loader: people added meanwhile are picked up by its
+  // own reload. Two loaders would supersede each other without end. A close ends the run.
+  const removalRef = useRef<object | null>(null);
 
   const loadGroup = useCallback(async (target: RemainingGrantsTarget): Promise<GroupState> => {
     try {
@@ -151,11 +156,13 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (!open) {
+      removalRef.current = null;
       loadSeqRef.current += 1;
       setVisible(false);
       onLoadingChangeRef.current?.(false);
       return;
     }
+    if (removalRef.current) return;
     setPhase('list');
     setRemovedTotal(0);
     setNotice(null);
@@ -187,19 +194,25 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     if (phase === 'done') closeRef.current?.focus();
   }, [phase]);
 
-  // Reloads the targets as they are now, not as they were when the removal started:
-  // a person added while it ran must stay listed (and removable), not be hidden by
-  // the reload that answers the first person's removal. A load superseded by the
-  // newer-targets load simply runs again against the freshest targets.
-  const reloadLatest = async (): Promise<GroupState[] | null> => {
-    for (;;) {
-      const reloaded = await loadAll(targetsRef.current);
-      if (reloaded !== null) return reloaded;
-      if (!openRef.current) return null;
+  // Ends a removal with a reload of the targets as they are now, again when someone was
+  // added while it loaded. Null when the dialog closed, so nothing of this run is shown.
+  const reloadAndEnd = async (run: object): Promise<GroupState[] | null> => {
+    while (removalRef.current === run) {
+      const list = targetsRef.current;
+      const reloaded = await loadAll(list);
+      if (reloaded === null || removalRef.current !== run) return null;
+      if (keyOfTargets(targetsRef.current) === keyOfTargets(list)) {
+        removalRef.current = null;
+        return reloaded;
+      }
     }
+    return null;
   };
 
   const handleRemoveAll = async () => {
+    if (removalRef.current) return;
+    const run = {};
+    removalRef.current = run;
     setPhase('removing');
     setRemoveError(null);
     setNotice(null);
@@ -226,9 +239,9 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
         }
         if (stuck) break;
       }
-      setRemovedTotal(removed);
-      const reloaded = await reloadLatest();
+      const reloaded = await reloadAndEnd(run);
       if (reloaded === null) return;
+      setRemovedTotal(removed);
       if (stuck) {
         setRemoveError('Some direct grants could not be removed.');
         setPhase('list');
@@ -247,10 +260,11 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
         setPhase('list');
       }
     } catch (err) {
-      setRemoveError(formatMutationError(err));
       // Reload so the counts on the button match what the server still holds.
-      const reloaded = await reloadLatest();
-      if (reloaded !== null) setPhase('list');
+      const reloaded = await reloadAndEnd(run);
+      if (reloaded === null) return;
+      setRemoveError(formatMutationError(err));
+      setPhase('list');
     }
   };
 
