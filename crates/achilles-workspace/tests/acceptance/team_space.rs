@@ -211,6 +211,211 @@ async fn a11_auto_space_does_not_adopt_a_hand_made_team_space() {
     env.finish().await;
 }
 
+/// Arms a one-shot trigger that ends the caller's backend (`57P01`) when the guarded
+/// statement runs, so the statement under test fails on a dead connection for real.
+/// The marker row is consumed by the first firing, so a retry runs clean.
+async fn arm_backend_kill(pool: &PgPool, slug: &str, trigger_sql: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE TABLE kill_marker_{slug} (x int);
+         INSERT INTO kill_marker_{slug} VALUES (1);
+         CREATE FUNCTION kill_once_{slug}() RETURNS trigger AS $fn$
+         BEGIN
+             IF EXISTS (SELECT 1 FROM kill_marker_{slug}) THEN
+                 DELETE FROM kill_marker_{slug};
+                 PERFORM pg_terminate_backend(pg_backend_pid(), 5000);
+             END IF;
+             IF TG_OP = 'DELETE' THEN
+                 RETURN OLD;
+             END IF;
+             RETURN NEW;
+         END $fn$ LANGUAGE plpgsql;
+         {trigger_sql}"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn hook_actor(user_id: Uuid) -> HookActor {
+    HookActor {
+        user_id: Some(user_id),
+        is_guest: false,
+        request_id: None,
+    }
+}
+
+/// Creates one team Space through the real provisioner in a committed transaction,
+/// returning the Space id.
+async fn provisioned_space(env: &Env, team: Uuid, actor: &HookActor) -> Uuid {
+    let provisioner = achilles_workspace::team_space::PgTeamSpaceProvisioner::new();
+    let mut tx = env.pool().begin().await.unwrap();
+    let space_id = provisioner
+        .create_team_space(
+            &mut tx,
+            &TeamSpaceRequest {
+                org_id: env.org,
+                team_id: team,
+                team_name: "Team",
+                actor,
+            },
+        )
+        .await
+        .unwrap()
+        .expect("the provisioner creates the Space");
+    tx.commit().await.unwrap();
+    space_id
+}
+
+#[tokio::test]
+async fn a_failover_during_the_create_tuple_write_is_retryable_through_the_real_path() {
+    let env = Env::new().await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = legacy_team(&env, lead.id).await;
+    arm_backend_kill(
+        env.pool(),
+        "create_tuples",
+        "CREATE TRIGGER kill_create_tuples AFTER INSERT ON permission_tuples \
+         FOR EACH ROW \
+         WHEN (NEW.object_type = 'space') EXECUTE FUNCTION kill_once_create_tuples()",
+    )
+    .await;
+
+    let provisioner = achilles_workspace::team_space::PgTeamSpaceProvisioner::new();
+    let actor = hook_actor(lead.id);
+    let mut tx = env.pool().begin().await.unwrap();
+    let err = provisioner
+        .create_team_space(
+            &mut tx,
+            &TeamSpaceRequest {
+                org_id: env.org,
+                team_id: team,
+                team_name: "Team",
+                actor: &actor,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.is_retryable,
+        "a failover during the tuple write is retryable: {err:?}"
+    );
+    assert_eq!(
+        err.message, "writing the Space tuples failed",
+        "the classification came from the tuple write site, not a neighbouring statement"
+    );
+    drop(tx);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_failover_during_the_create_audit_write_is_retryable_through_the_real_path() {
+    let env = Env::new().await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = legacy_team(&env, lead.id).await;
+    arm_backend_kill(
+        env.pool(),
+        "create_audit",
+        "CREATE TRIGGER kill_create_audit AFTER INSERT ON audit_logs \
+         FOR EACH ROW \
+         WHEN (NEW.action = 'workspace.space_created') EXECUTE FUNCTION kill_once_create_audit()",
+    )
+    .await;
+
+    let provisioner = achilles_workspace::team_space::PgTeamSpaceProvisioner::new();
+    let actor = hook_actor(lead.id);
+    let mut tx = env.pool().begin().await.unwrap();
+    let err = provisioner
+        .create_team_space(
+            &mut tx,
+            &TeamSpaceRequest {
+                org_id: env.org,
+                team_id: team,
+                team_name: "Team",
+                actor: &actor,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.is_retryable,
+        "a failover during the audit write is retryable: {err:?}"
+    );
+    assert_eq!(
+        err.message, "auditing the Space create failed",
+        "the classification came from the audit write site, not a neighbouring statement"
+    );
+    drop(tx);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_failover_during_the_detach_tuple_delete_is_retryable_through_the_real_path() {
+    let env = Env::new().await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = legacy_team(&env, lead.id).await;
+    let actor = hook_actor(lead.id);
+    provisioned_space(&env, team, &actor).await;
+    arm_backend_kill(
+        env.pool(),
+        "detach_tuples",
+        "CREATE TRIGGER kill_detach_tuples AFTER DELETE ON permission_tuples \
+         FOR EACH ROW \
+         WHEN (OLD.object_type = 'space') EXECUTE FUNCTION kill_once_detach_tuples()",
+    )
+    .await;
+
+    let provisioner = achilles_workspace::team_space::PgTeamSpaceProvisioner::new();
+    let mut tx = env.pool().begin().await.unwrap();
+    let err = provisioner
+        .detach_team_space(&mut tx, env.org, team, &actor)
+        .await
+        .unwrap_err();
+    assert!(
+        err.is_retryable,
+        "a failover during the tuple delete is retryable: {err:?}"
+    );
+    assert_eq!(
+        err.message, "deleting the Space tuples failed",
+        "the classification came from the tuple delete site, not a neighbouring statement"
+    );
+    drop(tx);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_failover_during_the_detach_audit_write_is_retryable_through_the_real_path() {
+    let env = Env::new().await;
+    let lead = env.person(OrgRole::Member).await;
+    let team = legacy_team(&env, lead.id).await;
+    let actor = hook_actor(lead.id);
+    provisioned_space(&env, team, &actor).await;
+    arm_backend_kill(
+        env.pool(),
+        "detach_audit",
+        "CREATE TRIGGER kill_detach_audit AFTER INSERT ON audit_logs \
+         FOR EACH ROW \
+         WHEN (NEW.action = 'workspace.space_team_detached') EXECUTE FUNCTION kill_once_detach_audit()",
+    )
+    .await;
+
+    let provisioner = achilles_workspace::team_space::PgTeamSpaceProvisioner::new();
+    let mut tx = env.pool().begin().await.unwrap();
+    let err = provisioner
+        .detach_team_space(&mut tx, env.org, team, &actor)
+        .await
+        .unwrap_err();
+    assert!(
+        err.is_retryable,
+        "a failover during the audit write is retryable: {err:?}"
+    );
+    assert_eq!(
+        err.message, "auditing the Space detach failed",
+        "the classification came from the audit write site, not a neighbouring statement"
+    );
+    drop(tx);
+    env.finish().await;
+}
+
 #[tokio::test]
 async fn a12_the_backfill_gives_each_legacy_team_one_space_and_a_second_run_creates_none() {
     let env = Env::new().await;
