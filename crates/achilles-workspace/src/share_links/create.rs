@@ -29,6 +29,9 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        // Same gate as a change: share locks on the rows whose removals replace access, taken
+        // before access is read, so a removal cannot land between the check and the insert.
+        super::gate::lock_access_inputs(&mut tx, caller.org_id, caller.user_id, &row).await?;
         let access = AccessContext::load(&mut tx, &ctx).await?;
         let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         let ceiling = grant_ceiling(&access, &row, &view)?;

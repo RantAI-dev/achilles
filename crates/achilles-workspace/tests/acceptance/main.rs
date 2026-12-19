@@ -19,6 +19,7 @@ mod crdt_duplicate;
 mod crdt_duplicate_quota;
 mod lists;
 mod org_tuples;
+mod share_link_expiry;
 mod share_links;
 mod sharing;
 mod sharing_notify;
