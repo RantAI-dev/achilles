@@ -14,6 +14,9 @@ export interface UploadLimits {
   storageConfigured: boolean;
 }
 
+/** The one sentence every storage-off surface shares: the refusal, and the Drive note. */
+export const STORAGE_OFF_MESSAGE = 'Uploads are turned off here. Ask your administrator to set up file storage.';
+
 /** The limits of a session that has not named any: storage on, no known size limit. */
 export const UNKNOWN_UPLOAD_LIMITS: UploadLimits = { maxBytes: null, storageConfigured: true };
 
@@ -32,10 +35,10 @@ export function uploadLimitsFromMe(
  */
 export function uploadRefusal(file: { name: string; size: number }, limits: UploadLimits): string | null {
   if (!limits.storageConfigured) {
-    return 'Uploads are unavailable because file storage is not configured on this server.';
+    return STORAGE_OFF_MESSAGE;
   }
   if (limits.maxBytes !== null && file.size > limits.maxBytes) {
-    return `"${file.name}" is ${formatBytes(file.size)}, over the ${formatBytes(limits.maxBytes)} limit for one file.`;
+    return `"${file.name}" is larger than the ${formatBytes(limits.maxBytes)} limit for one file.`;
   }
   return null;
 }

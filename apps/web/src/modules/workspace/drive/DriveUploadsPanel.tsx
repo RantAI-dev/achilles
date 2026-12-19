@@ -1,6 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { ERROR_CODES } from '../../../api/error-codes.gen';
+import { STORAGE_OFF_MESSAGE } from '../../../api/uploadLimits';
 import { formatMutationError, isApiError } from '../../../api/errors';
 import { Button } from '../../../components/ui/button';
 import type { DriveUploadsHandle, UploadItem } from '../uploads/useDriveUploads';
@@ -176,9 +177,7 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
 
 /** Why Upload is not offered at all: the server has no object storage configured. */
 export const DriveStorageUnavailableNote: React.FC = () => (
-  <p className="mb-3 text-sm text-muted-foreground">
-    Uploads are unavailable because file storage is not configured on this server.
-  </p>
+  <p className="mb-3 text-sm text-muted-foreground">{STORAGE_OFF_MESSAGE}</p>
 );
 
 /** The banner and the uploads panel sit above the file list while any upload is in flight or failed. */
