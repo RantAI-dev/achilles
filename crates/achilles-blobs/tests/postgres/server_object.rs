@@ -360,7 +360,7 @@ async fn server_object_has_no_tuples_and_refuses_general_blob_methods_for_all_ro
             Err(BlobError::Denied)
         ));
         assert!(matches!(
-            f.service.cancel_pending(&who, blob.id).await,
+            f.service.cancel(&who, blob.id).await,
             Err(BlobError::Denied)
         ));
         assert!(matches!(

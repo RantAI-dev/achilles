@@ -516,9 +516,16 @@ impl BlobService {
         })
     }
 
-    /// Cancels a `pending` upload owned by `caller`, deleting its row and tuples atomically and
-    /// removing any staged S3 object best-effort after commit. Expired pending blobs still cancel.
-    pub async fn cancel_pending(&self, caller: &Caller, id: Uuid) -> Result<(), BlobError> {
+    /// Cancels an upload owned by `caller`. A `pending` blob loses its row and tuples in the
+    /// transaction and its staged object best-effort after commit. A `ready` blob nothing
+    /// references is not deleted here: the transaction releases its reservation once (the space
+    /// is back at once) and schedules `blob.reclaim`, which deletes the row and object after its
+    /// grace period; a repeat cancel is the same success. A `ready` blob anything references is
+    /// `Conflict` and nothing changes. Locks run in the canonical order
+    /// (`workspace_org_storage`, then `workspace_upload_reservations`, then `blobs`), and the
+    /// status is judged under the blob row lock, so a concurrent attach or completion commits
+    /// first or waits: exactly one of them takes effect on the row.
+    pub async fn cancel(&self, caller: &Caller, id: Uuid) -> Result<(), BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
         let actor = caller.actor()?;
@@ -526,52 +533,68 @@ impl BlobService {
         let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
         let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
 
-        let row = self.load_row(caller.org_id, id).await?;
+        // Existence and ownership first, as before: another org and an unknown id are 404, a
+        // same-org caller without the owner tuple is 403, under either branch below.
+        self.load_row(caller.org_id, id).await?;
         // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref).await?;
 
-        if row.status == BlobStatus::Ready {
-            return Err(BlobError::Conflict);
-        }
-
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        self.quota_guard
+            .lock_org_storage(&mut tx, caller.org_id)
+            .await?;
         self.quota_guard.release(&mut tx, caller.org_id, id).await?;
-        let deleted = sqlx::query_scalar::<_, Uuid>(
-            "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
+
+        let locked: Option<(String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT status, uploaded_by FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
         )
-        .bind(id)
         .bind(caller.org_id)
+        .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
+        let Some((status, uploaded_by)) = locked else {
+            // A concurrent pending cancel deleted the row first; cancelling it again is 404,
+            // exactly as a pending cancel has always answered.
+            return Err(BlobError::NotFound);
+        };
 
-        if deleted.is_none() {
-            let status = sqlx::query_scalar::<_, String>(
-                "SELECT status FROM blobs WHERE id = $1 AND org_id = $2",
+        let was_pending = status == "pending";
+        if was_pending {
+            let deleted = sqlx::query_scalar::<_, Uuid>(
+                "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
             )
             .bind(id)
             .bind(caller.org_id)
             .fetch_optional(&mut *tx)
             .await?;
-            return match status.as_deref() {
-                Some("ready") => Err(BlobError::Conflict),
-                _ => Err(BlobError::NotFound),
-            };
+            if deleted.is_none() {
+                return Err(BlobError::NotFound);
+            }
+            let tuples = [
+                Tuple {
+                    object: blob_ref.clone(),
+                    relation: owner_rel,
+                    subject: TupleSubject::Subject(subject),
+                },
+                Tuple {
+                    object: blob_ref,
+                    relation: viewer_rel,
+                    subject: TupleSubject::Subject(subject),
+                },
+            ];
+            PgTupleWriter::delete(&mut tx, org, &audit_ctx, &tuples).await?;
+        } else {
+            // The uploader check again under the lock, on the column attach judges by: another
+            // person's blob reads as unknown here too.
+            if uploaded_by != Some(caller.user_id) {
+                return Err(BlobError::NotFound);
+            }
+            if crate::reclaim::blob_still_referenced(&mut tx, caller.org_id, id).await? {
+                return Err(BlobError::Conflict);
+            }
+            crate::reclaim::schedule_blob_reclaim(&mut tx, caller.org_id, id).await?;
         }
-
-        let tuples = [
-            Tuple {
-                object: blob_ref.clone(),
-                relation: owner_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-            Tuple {
-                object: blob_ref,
-                relation: viewer_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-        ];
-        PgTupleWriter::delete(&mut tx, org, &audit_ctx, &tuples).await?;
 
         achilles_audit::record(
             &mut tx,
@@ -588,12 +611,21 @@ impl BlobService {
         )
         .await?;
 
-        tx.commit().await?;
+        // The test seam may report a lost commit response while the transaction settles late;
+        // nothing after the commit (the wake, the staging delete) may run on an unknown outcome,
+        // because a rolled-back pending cancel must keep its staged object for a retry.
+        let commit_result = match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
+        };
+        commit_result?;
         if let Some(wake) = &self.outbox_wake {
             wake.notify_one();
         }
-        self.best_effort_delete(&staging_key(caller.org_id, id))
-            .await;
+        if was_pending {
+            self.best_effort_delete(&staging_key(caller.org_id, id))
+                .await;
+        }
         Ok(())
     }
 

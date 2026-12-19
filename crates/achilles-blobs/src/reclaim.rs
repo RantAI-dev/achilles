@@ -327,6 +327,46 @@ pub(crate) async fn delete_row_unless_referenced(
     }
 }
 
+/// Whether any foreign key still references the blob, checked exactly as the reclaim delete
+/// checks it: a trial delete inside a savepoint, always rolled back, so the row itself never
+/// changes. The caller holds the blob row lock, so no new reference can land during the probe:
+/// every attach path takes a conflicting share lock on the row (or the org row) first. Any
+/// current or future `ON DELETE NO ACTION`/`RESTRICT` key to `blobs` counts, which is the whole
+/// list `blob.reclaim` would be kept by.
+pub(crate) async fn blob_still_referenced(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::raw_sql("SAVEPOINT blob_cancel_probe")
+        .execute(&mut *conn)
+        .await?;
+    let deleted = sqlx::query("DELETE FROM blobs WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(blob_id)
+        .execute(&mut *conn)
+        .await;
+    let rollback = async {
+        sqlx::raw_sql("ROLLBACK TO SAVEPOINT blob_cancel_probe")
+            .execute(&mut *conn)
+            .await?;
+        sqlx::raw_sql("RELEASE SAVEPOINT blob_cancel_probe")
+            .execute(&mut *conn)
+            .await
+    };
+    match deleted {
+        Ok(_) => {
+            rollback.await?;
+            Ok(false)
+        }
+        Err(err) if is_foreign_key_violation(&err) => {
+            rollback.await?;
+            Ok(true)
+        }
+        Err(err) => Err(err),
+    }
+}
+
 enum BlobTuplesError {
     Db(sqlx::Error),
     Permanent(String),

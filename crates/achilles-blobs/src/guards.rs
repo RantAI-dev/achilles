@@ -100,6 +100,17 @@ pub trait BlobQuotaGuard: Send + Sync {
         blob_id: Uuid,
     ) -> BoxFuture<'a, Result<(), BlobError>>;
 
+    /// Locks the organization storage row in the caller's transaction, creating it when absent.
+    /// Ready-cancel takes it first, before `release` and the blob row, so a concurrent attach is
+    /// judged under the same lock it takes. The default is a no-op for a guard that never reserves.
+    fn lock_org_storage<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Whether `blob_id` still has a reservation, checked without locking the org row. The
     /// default is `false`: a guard that never reserves never defers a reclaim.
     fn has_reservation<'a>(
