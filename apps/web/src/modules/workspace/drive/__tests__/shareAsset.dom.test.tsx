@@ -348,22 +348,36 @@ describe('the share dialog', () => {
   });
 
   it('6c: a dialog left open past the end date turns the row expired without a refetch', async () => {
+    const HOUR = 3_600_000;
+    const realNow = Date.now;
     await linkViaApi(LAUNCH_PLAN_ID, {
       role: 'viewer',
-      expiresAt: new Date(Date.now() + 700).toISOString(),
+      expiresAt: new Date(realNow() + HOUR).toISOString(),
     });
-    mountDrive(driveRuntime([]));
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
     const dialog = await openShareFromRow(LAUNCH_PLAN);
-    expect(await within(dialog).findByText(/ · Expires \\w+ \\d+, \\d{4} · /)).toBeTruthy();
+    expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
     expect(within(dialog).queryAllByText(/This link has expired\./)).toHaveLength(0);
+    const listFetches = recorded.filter(
+      (r) => r.method === 'GET' && r.path.includes('/share-links')
+    ).length;
 
-    // The end date passes while the dialog stays open: the row itself turns expired and warns.
-    expect(
-      await within(dialog).findByText(/This link has expired\. Setting a new expiry/, undefined, {
-        timeout: 4000,
-      })
-    ).toBeTruthy();
+    // Two hours pass (the machine slept through the end date): back on the page, the row
+    // itself turns expired and warns, and the links were not fetched again to do it.
+    try {
+      Date.now = () => realNow() + 2 * HOUR;
+      act(() => void window.dispatchEvent(new Event('focus')));
+      expect(
+        await within(dialog).findByText(/This link has expired\. Setting a new expiry/)
+      ).toBeTruthy();
+    } finally {
+      Date.now = realNow;
+    }
     expect(within(dialog).queryAllByRole('combobox', { name: /^Role for link/ })).toHaveLength(0);
+    expect(
+      recorded.filter((r) => r.method === 'GET' && r.path.includes('/share-links')).length
+    ).toBe(listFetches);
   });
 
   it('7: a new link is shown once; copy reports only after it worked, and nothing stays behind', async () => {
