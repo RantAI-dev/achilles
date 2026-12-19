@@ -68,7 +68,12 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
             {preview ? (
               <AssetThumbnailPreview asset={preview.asset} baseRecords={baseRecords} />
             ) : summary?.hasThumbnail ? (
-              <DriveGridThumbnail assetId={a.id} contentType={summary.contentType} fallback={typeIcon} />
+              <DriveGridThumbnail
+                assetId={a.id}
+                versionId={summary.currentVersionId ?? null}
+                contentType={summary.contentType}
+                fallback={typeIcon}
+              />
             ) : (
               typeIcon
             )}
