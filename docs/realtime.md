@@ -199,16 +199,22 @@ Per person the limits are 32 document sockets and 10 gateway sockets; per proces
 rooms, 1000 pre-auth sockets (64 per IP, answered 429 at upgrade), and per-socket frame and byte
 rates (60 frames/s burst 120, 2 MiB/s).
 
-After this check the per-person document limit was raised from 12 to 32 (W4-54). The ladder above
-bounds the cost: planning at the whole-process figure of about 1 MiB per socket, 32 sockets are at
-most about 32 MiB per person, and the process total is unchanged because `max_rooms` still caps
-distinct open documents at 1000. That cap binds first for many small documents: the 1001st distinct
-document to open gets an already-open room or, when 1000 rooms are open, a refusal answered with
-close `1013` (`unavailable`); rooms already open keep working, and a room frees its place shortly
-after its last member leaves. The room count has no per-organization share (the 50% share limits
+After this check the per-person document limit was raised from 12 to 32 (W4-54). What that costs
+is not bounded by the room cap: about 1 MiB per socket is only the planning figure from the ladder
+above (the whole process at its top divided by its open sockets; within one step the growth was
+about 0.2 MiB per socket), and `max_rooms` caps distinct open documents, not sockets. A person
+joining a document that is already open takes no room place but still takes a socket, and every
+socket has its own outbound queue of up to 4 MiB (`outbound_queue_bytes`) on top of the room's
+memory, so the process total grows with people times sockets however many rooms there are. The
+room cap binds first for many small, newly opened documents: at 1000 rooms, opening a document
+that is not open yet is refused with close `1013` (`unavailable`), while joining a document whose
+room is already open still works, and rooms already open keep working. A room with no members
+keeps its place for the 5-second grace period before it closes, so places in use can briefly count
+rooms nobody is in: someone who closes 32 documents and opens others at once can hold more than
+32 places for those seconds. The room count has no per-organization share (the 50% share limits
 counted bytes, not rooms), so one organization with many small documents can occupy all 1000 room
 places and other organizations' new documents then answer `1013` until a room empties; one person
-alone can take at most 32 of the 1000. `max_rooms` stays 1000 for staging: in the ladder, 1000
+alone can take at most 32 places at a time. `max_rooms` stays 1000 for staging: in the ladder, 1000
 sockets stayed far under the memory stop and latency, not memory, was the first pressure. The
 per-IP pre-auth limit rose from 20 to 64 at the same time, so one person opening 32 documents at
 once (for example a restored browser session) is not answered `429` at the upgrade before any of
