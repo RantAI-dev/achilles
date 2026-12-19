@@ -31,7 +31,7 @@ use achilles_blobs::{
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::StorageQuotaContributor;
 use achilles_crdt::test_support::MapBlobsExtractor;
-use achilles_crdt::{CompactKind, CompactOutcome, CrdtError, CrdtPurgeHook, CrdtStore};
+use achilles_crdt::{CompactKind, CompactOutcome, CrdtPurgeHook, CrdtStore};
 use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceHooks;
@@ -507,80 +507,122 @@ async fn compaction_first_then_purge_leaves_nothing_for_prune_to_free() {
     db.finish().await;
 }
 
+/// Polls until at least `waiting` backends of this test's database are waiting
+/// on a lock, so both contenders are provably queued before the holder releases.
+async fn wait_until_waiting(pool: &PgPool, waiting: i64) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() \
+               AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if count >= waiting {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "only {count} backend(s) waiting on a lock, wanted {waiting}"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// Both operations really overlap: the test holds the asset row `FOR UPDATE`,
+/// each contender's first blocking lock is that row (compaction takes it
+/// `FOR SHARE` in `lock_asset`, purge `FOR UPDATE`; both take only the
+/// organizations row `FOR KEY SHARE` before it, which the holder does not
+/// take). Polling `pg_stat_activity` proves each contender is queued before
+/// the second starts, and releasing grants the lock in queue order, so the
+/// expected outcome is certain in every round.
 #[tokio::test]
-async fn purge_and_compaction_running_together_leave_only_the_lease_for_prune() {
+async fn purge_and_compaction_queued_on_the_asset_lock_settle_in_queue_order() {
     let db = TestDb::new().await;
     let pool = server_pool(&db).await;
     let svc = service(pool.clone());
     let store = Arc::new(store(pool.clone()));
-    let mut saw_compaction_first = false;
-    let mut saw_purge_first = false;
 
-    for round in 0..12 {
+    for (round, compaction_first) in [
+        (0, true),
+        (1, true),
+        (2, true),
+        (3, false),
+        (4, false),
+        (5, false),
+    ] {
         let objects = MemStore::default();
         let case = setup(&pool, &svc, &store, &objects).await;
-        let (compacting, purging) = if round % 2 == 0 {
-            let compacting = {
-                let store = Arc::clone(&store);
-                let asset = case.asset;
-                tokio::spawn(async move { store.compact(asset, CompactKind::Working).await })
-            };
-            let purging = {
-                let svc = svc.clone();
-                let me = case.me.clone();
-                let asset = case.asset;
-                tokio::spawn(async move { svc.purge_asset(&me, asset).await })
-            };
+        let prepared = store
+            .prepare_compaction(case.asset, CompactKind::Working)
+            .await
+            .unwrap();
+
+        let mut holder = pool.begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR UPDATE")
+            .bind(case.org_id)
+            .bind(case.asset)
+            .fetch_one(&mut *holder)
+            .await
+            .unwrap();
+
+        let spawn_compaction = |store: Arc<CrdtStore>, prepared| {
+            tokio::spawn(async move { store.commit_compaction(prepared).await })
+        };
+        let spawn_purge = |svc: WorkspaceService, me: WorkspaceCaller, asset| {
+            tokio::spawn(async move { svc.purge_asset(&me, asset).await })
+        };
+        let (compacting, purging) = if compaction_first {
+            let compacting = spawn_compaction(Arc::clone(&store), prepared);
+            wait_until_waiting(&pool, 1).await;
+            let purging = spawn_purge(svc.clone(), case.me.clone(), case.asset);
+            wait_until_waiting(&pool, 2).await;
             (compacting, purging)
         } else {
-            let purging = {
-                let svc = svc.clone();
-                let me = case.me.clone();
-                let asset = case.asset;
-                tokio::spawn(async move { svc.purge_asset(&me, asset).await })
-            };
-            let compacting = {
-                let store = Arc::clone(&store);
-                let asset = case.asset;
-                tokio::spawn(async move { store.compact(asset, CompactKind::Working).await })
-            };
+            let purging = spawn_purge(svc.clone(), case.me.clone(), case.asset);
+            wait_until_waiting(&pool, 1).await;
+            let compacting = spawn_compaction(Arc::clone(&store), prepared);
+            wait_until_waiting(&pool, 2).await;
             (compacting, purging)
         };
-        let compact_outcome = compacting.await.unwrap();
-        // A lock collision may fail the compaction with a database error; the
-        // settled state asserted below is what matters.
-        if let Err(err) = &compact_outcome {
+        holder.rollback().await.unwrap();
+
+        let outcome = compacting
+            .await
+            .unwrap()
+            .unwrap_or_else(|err| panic!("round {round}: compaction failed: {err:?}"));
+        purging.await.unwrap().unwrap();
+        if compaction_first {
             assert!(
-                matches!(err, CrdtError::Db(_)),
-                "round {round}: compaction failed unexpectedly: {err:?}"
+                matches!(outcome, CompactOutcome::Compacted { .. }),
+                "round {round}: queued first, compaction must commit first, got {outcome:?}"
+            );
+        } else {
+            assert_eq!(
+                outcome,
+                CompactOutcome::Gone,
+                "round {round}: queued first, purge must win and compaction must see Gone"
             );
         }
-        purging.await.unwrap().unwrap();
-
-        let booked = assert_before_prune(&pool, &case).await;
-        let compaction_first =
-            matches!(compact_outcome, Ok(CompactOutcome::Compacted { .. })) || booked == 0;
-        if compaction_first {
-            saw_compaction_first = true;
-        } else {
-            saw_purge_first = true;
-        }
         eprintln!(
-            "round {round}: {} (outcome: {compact_outcome:?})",
+            "round {round}: {} ({outcome:?})",
             if compaction_first {
                 "compaction-first"
             } else {
                 "purge-first"
             }
         );
+
+        let booked = assert_before_prune(&pool, &case).await;
+        assert_eq!(
+            booked,
+            if compaction_first { 0 } else { BLOB_SIZE },
+            "round {round}: booked reservations"
+        );
         expire_prune_and_reclaim(&pool, &case, &objects).await;
     }
-
-    assert!(
-        saw_compaction_first && saw_purge_first,
-        "both orders must really happen (compaction-first: {saw_compaction_first}, \
-         purge-first: {saw_purge_first})"
-    );
 
     pool.close().await;
     db.finish().await;
