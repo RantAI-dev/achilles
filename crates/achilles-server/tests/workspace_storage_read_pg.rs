@@ -452,6 +452,7 @@ async fn list_rows_carry_the_file_summary_and_keep_current_version_null() {
     assert_eq!(
         file["fileSummary"],
         serde_json::json!({
+            "currentVersionId": version_id.to_string(),
             "sizeBytes": 200,
             "contentType": "image/jpeg",
             "hasThumbnail": false,
@@ -488,6 +489,10 @@ async fn list_rows_carry_the_file_summary_and_keep_current_version_null() {
         .expect("the file row")
         .clone();
     assert_eq!(file["fileSummary"]["hasThumbnail"], true);
+    assert_eq!(
+        file["fileSummary"]["currentVersionId"],
+        version_id.to_string()
+    );
 
     drop(server);
     db.finish().await;

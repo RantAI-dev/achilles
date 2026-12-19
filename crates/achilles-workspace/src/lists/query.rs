@@ -162,6 +162,7 @@ struct RawListRow {
     file_size_bytes: Option<i64>,
     file_content_type: Option<String>,
     file_has_thumbnail: Option<bool>,
+    file_version_id: Option<Uuid>,
 }
 
 struct ListRow {
@@ -182,14 +183,20 @@ fn list_row_of(row: RawListRow) -> ListRow {
         row.file_size_bytes,
         row.file_content_type,
         row.file_has_thumbnail,
+        row.file_version_id,
     ) {
-        (AssetKind::File, Some(size_bytes), Some(content_type), Some(has_thumbnail)) => {
-            Some(FileSummaryView {
-                size_bytes,
-                content_type,
-                has_thumbnail,
-            })
-        }
+        (
+            AssetKind::File,
+            Some(size_bytes),
+            Some(content_type),
+            Some(has_thumbnail),
+            Some(current_version_id),
+        ) => Some(FileSummaryView {
+            current_version_id,
+            size_bytes,
+            content_type,
+            has_thumbnail,
+        }),
         _ => None,
     };
     ListRow {
@@ -408,7 +415,8 @@ pub(crate) async fn run_list(
            'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '') AS trashed_sort_key, \
          b.size AS file_size_bytes, b.content_type AS file_content_type, \
          CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
-           AS file_has_thumbnail \
+           AS file_has_thumbnail, \
+         fv.id AS file_version_id \
          FROM workspace_assets a \
          JOIN users u ON u.id = a.owner_id \
          LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \

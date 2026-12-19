@@ -269,6 +269,13 @@ async fn an_attached_file_counts_active_and_list_rows_carry_the_file_summary() {
     assert_eq!(file_summary.size_bytes, 200);
     assert_eq!(file_summary.content_type, "image/jpeg");
     assert!(!file_summary.has_thumbnail);
+    assert_eq!(
+        file_summary.current_version_id,
+        view.current_version
+            .as_ref()
+            .expect("the attach answer carries the current version")
+            .id
+    );
 
     let after = svc.get_storage(&who).await.unwrap();
     assert_eq!(after.active_bytes, 200);
@@ -311,6 +318,7 @@ async fn an_attached_file_counts_active_and_list_rows_carry_the_file_summary() {
     assert_eq!(
         file_row.file_summary,
         Some(achilles_workspace::assets::view::FileSummaryView {
+            current_version_id: file_summary.current_version_id,
             size_bytes: 200,
             content_type: "image/jpeg".to_owned(),
             has_thumbnail: false,
@@ -368,6 +376,15 @@ async fn an_attached_file_counts_active_and_list_rows_carry_the_file_summary() {
             .file_summary
             .as_ref()
             .is_some_and(|summary| summary.has_thumbnail)
+    );
+    assert_eq!(
+        file_row
+            .file_summary
+            .as_ref()
+            .expect("the list row still carries the summary")
+            .current_version_id,
+        file_summary.current_version_id,
+        "a thumbnail on the same version keeps the same version id"
     );
     db.finish().await;
 }
