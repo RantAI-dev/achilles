@@ -42,37 +42,24 @@ impl PermError {
 
 impl From<PermError> for ApiError {
     fn from(err: PermError) -> Self {
-        use achilles_core::error::{is_lock_timeout, is_pool_timeout};
-
-        // A retryable storage failure is a busy server, not a bug: it answers 503 so the
-        // caller tries again, exactly as a retryable TeamSpace failure does. A lock or
-        // pool timeout also carries `Retry-After: 5`, as it did when this arm reached
-        // the same answer through `with_cause` alone.
-        let (code, busy) = match &err {
-            PermError::InvalidInput(_) => (ErrorCode::InvalidRequest, false),
-            PermError::Denied | PermError::GuestNotAllowed => (ErrorCode::PermissionDenied, false),
-            PermError::Storage {
-                cause,
-                is_retryable,
-            } => {
-                let busy = is_lock_timeout(cause) || is_pool_timeout(cause);
-                (
-                    if *is_retryable || busy {
-                        ErrorCode::Unavailable
-                    } else {
-                        ErrorCode::Internal
-                    },
-                    busy,
-                )
+        // A retryable storage failure is a busy server, not a bug: it answers 503 with
+        // `Retry-After: 5` so the caller tries again (docs/conventions.md), exactly as a
+        // retryable TeamSpace failure does. The flag decides; the internal path keeps
+        // the core cause helper's lock/pool-timeout flip, unchanged.
+        match err {
+            PermError::InvalidInput(_) => Self::new(ErrorCode::InvalidRequest),
+            PermError::Denied | PermError::GuestNotAllowed => {
+                Self::new(ErrorCode::PermissionDenied)
             }
-        };
-        let api = match err {
-            PermError::InvalidInput(_) | PermError::Denied | PermError::GuestNotAllowed => {
-                Self::new(code)
+            storage @ PermError::Storage {
+                is_retryable: true, ..
+            } => Self::new(ErrorCode::Unavailable)
+                .with_cause(storage)
+                .with_retry_after(5),
+            storage @ PermError::Storage { .. } => {
+                Self::new(ErrorCode::Internal).with_cause(storage)
             }
-            storage @ PermError::Storage { .. } => Self::new(code).with_cause(storage),
-        };
-        if busy { api.with_retry_after(5) } else { api }
+        }
     }
 }
 
