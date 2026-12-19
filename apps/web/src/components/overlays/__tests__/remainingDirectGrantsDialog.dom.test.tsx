@@ -318,6 +318,65 @@ describe('remaining direct grants dialog', () => {
     expect(calls.some((call) => call.key === LIST2_KEY)).toBe(true);
   });
 
+  it('people added during a removal are loaded by that removal alone, without a loop', async () => {
+    const gate = deferredBody<{ removedCount: number; nextCursor: null }>();
+    const slowSecond = deferredBody<{ data: unknown[]; nextCursor: null }>();
+    let removed = false;
+    const calls = mountOverlap({
+      [LIST_KEY]: () =>
+        Response.json({ data: removed ? [] : [grant('01', 'Budget plan', 'viewer')], nextCursor: null }),
+      [LIST2_KEY]: () => slowSecond.promise.then((body) => Response.json(body)),
+      [REMOVE_KEY]: () => {
+        removed = true;
+        return gate.promise.then((body) => Response.json(body));
+      },
+    });
+    const pause = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+    fireEvent.click(screen.getByText('Open dialog'));
+    expect(await screen.findByText('Budget plan')).toBeTruthy();
+    fireEvent.click(screen.getByText('Remove all (1)'));
+    fireEvent.click(screen.getByText('Add second target'));
+    await pause(30);
+    // Still removing: nothing else loads, and no second removal can start.
+    expect(calls.filter((call) => call.key === LIST2_KEY)).toHaveLength(0);
+    expect((screen.getByText('Removing…') as HTMLButtonElement).disabled).toBe(true);
+
+    gate.resolve({ removedCount: 1, nextCursor: null });
+    await pause(30);
+    // The second person's list answers late: the dialog is still there and then shows it.
+    slowSecond.resolve({ data: [grant('07', 'Invoice draft', 'viewer')], nextCursor: null });
+    expect(await screen.findByText('Invoice draft')).toBeTruthy();
+    expect(screen.getByText('Remove all (1)')).toBeTruthy();
+    await pause(100);
+    expect(calls.filter((call) => call.key === REMOVE_KEY)).toHaveLength(1);
+    expect(calls.filter((call) => call.key === LIST2_KEY)).toHaveLength(1);
+  });
+
+  it('a person added while the removal reloads is loaded too', async () => {
+    const reload = deferredBody<{ data: unknown[]; nextCursor: null }>();
+    let removed = false;
+    mountOverlap({
+      [LIST_KEY]: () =>
+        removed
+          ? reload.promise.then((body) => Response.json(body))
+          : Response.json({ data: [grant('01', 'Budget plan', 'viewer')], nextCursor: null }),
+      [LIST2_KEY]: () => Response.json({ data: [grant('07', 'Invoice draft', 'viewer')], nextCursor: null }),
+      [REMOVE_KEY]: () => {
+        removed = true;
+        return Response.json({ removedCount: 1, nextCursor: null });
+      },
+    });
+    fireEvent.click(screen.getByText('Open dialog'));
+    expect(await screen.findByText('Budget plan')).toBeTruthy();
+    fireEvent.click(screen.getByText('Remove all (1)'));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 30)));
+    fireEvent.click(screen.getByText('Add second target'));
+    reload.resolve({ data: [], nextCursor: null });
+    expect(await screen.findByText('Invoice draft')).toBeTruthy();
+    expectAbsent(screen.queryByText('Direct grants removed'));
+  });
+
   it('a load answered after an external close does not reopen the dialog', async () => {
     const gateA = deferredBody<{ data: unknown[]; nextCursor: null }>();
     mountOverlap({
