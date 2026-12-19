@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { uploadLimitsFromMe, uploadRefusal } from '../uploadLimits';
+import { STORAGE_OFF_MESSAGE, uploadLimitsFromMe, uploadRefusal } from '../uploadLimits';
 
 describe('uploadLimitsFromMe', () => {
   test('reads the limit and storage flag the server sends', () => {
@@ -28,9 +28,16 @@ describe('uploadRefusal', () => {
   const on = { maxBytes: 1024, storageConfigured: true };
 
   test('a file over the limit is refused with a message naming the file and the limit', () => {
-    const refusal = uploadRefusal({ name: 'big.zip', size: 2048 }, on);
-    expect(refusal).toContain('big.zip');
-    expect(refusal).toContain('1 KB');
+    expect(uploadRefusal({ name: 'big.zip', size: 2048 }, on)).toBe(
+      '"big.zip" is larger than the 1 KB limit for one file.'
+    );
+  });
+
+  test('a file one byte over the limit is refused without claiming its own rounded size', () => {
+    // Both sizes round to "1 KB"; the words must not say the file is 1 KB and over 1 KB.
+    expect(uploadRefusal({ name: 'big.zip', size: 1025 }, on)).toBe(
+      '"big.zip" is larger than the 1 KB limit for one file.'
+    );
   });
 
   test('a file at or under the limit is accepted', () => {
@@ -42,8 +49,12 @@ describe('uploadRefusal', () => {
     expect(uploadRefusal({ name: 'huge.bin', size: 10_000_000 }, { maxBytes: null, storageConfigured: true })).toBeNull();
   });
 
-  test('storage off refuses every file with the reason, whatever its size', () => {
-    const refusal = uploadRefusal({ name: 'small.bin', size: 5 }, { maxBytes: null, storageConfigured: false });
-    expect(refusal).toContain('storage is not configured');
+  test('storage off refuses every file with the shared reason, whatever its size', () => {
+    expect(uploadRefusal({ name: 'small.bin', size: 5 }, { maxBytes: null, storageConfigured: false })).toBe(
+      STORAGE_OFF_MESSAGE
+    );
+    expect(STORAGE_OFF_MESSAGE).toBe(
+      'Uploads are turned off here. Ask your administrator to set up file storage.'
+    );
   });
 });
