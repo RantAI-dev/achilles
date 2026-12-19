@@ -194,7 +194,7 @@ impl WorkspaceService {
         )
         .await?
         .ok_or(WorkspaceError::NotFound)?;
-        let mut asset = load_view(&mut *tx, ctx, &row).await?;
+        let mut asset = load_view(&mut tx, ctx, &row).await?;
         asset.access.role = raise_role(asset.access.role, link.role);
         tx.commit().await?;
         Ok(OpenedShareLink { asset, link })
