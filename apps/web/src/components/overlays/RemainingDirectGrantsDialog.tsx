@@ -95,7 +95,8 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   const [removeError, setRemoveError] = useState<string | null>(null);
   const headingRef = useRef<HTMLSpanElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
-  const removedOnce = useRef(false);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
   // Parents rebuild the targets array on their own renders; the load keys on its content,
   // and the transport is read through a ref, so a parent render never reloads the dialog.
   const transportRef = useRef(transport);
@@ -131,28 +132,38 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     [loadGroup],
   );
 
-  // A fresh opening loads every target; a target list that is empty never shows a dialog.
+  // Load first, open second: the dialog only becomes visible once there is something to
+  // show (a grant, or a failed list to retry). With nothing remaining it never opens, so
+  // the common case has no flash and focus never leaves wherever the removal left it.
+  const [visible, setVisible] = useState(false);
   useEffect(() => {
-    if (!open) return;
-    removedOnce.current = false;
+    if (!open) {
+      setVisible(false);
+      return;
+    }
     setPhase('list');
     setRemovedTotal(0);
     setNotice(null);
     setRemoveError(null);
-    void loadAll(targetsRef.current);
-    const frame = requestAnimationFrame(() => headingRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
+    setVisible(false);
+    void loadAll(targetsRef.current).then((loaded) => {
+      const total = loaded.reduce((sum, group) => sum + group.grants.length, 0);
+      const anyError = loaded.some((group) => group.status === 'error');
+      if (total > 0 || anyError) {
+        setVisible(true);
+      } else {
+        onOpenChangeRef.current(false);
+      }
+    });
   }, [open, targetsKey, loadAll]);
 
-  const totalGrants = groups.reduce((sum, group) => sum + group.grants.length, 0);
-  const allDone = groups.length > 0 && groups.every((group) => group.status === 'done');
-
-  // Nothing remains and nothing was removed here: the dialog has nothing to show.
   useEffect(() => {
-    if (open && phase === 'list' && allDone && totalGrants === 0 && !removedOnce.current) {
-      onOpenChange(false);
-    }
-  }, [open, phase, allDone, totalGrants, onOpenChange]);
+    if (!visible) return;
+    const frame = requestAnimationFrame(() => headingRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [visible]);
+
+  const totalGrants = groups.reduce((sum, group) => sum + group.grants.length, 0);
 
   useEffect(() => {
     if (phase === 'done') closeRef.current?.focus();
@@ -164,7 +175,10 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     setNotice(null);
     try {
       let removed = 0;
-      for (const target of targets) {
+      // Only groups whose list loaded take part: a Space whose list failed keeps its
+      // grants (and its Retry) instead of blocking or silently joining the removal.
+      const loadedTargets = groups.filter((group) => group.status === 'done').map((group) => group.target);
+      for (const target of loadedTargets) {
         let cursor: string | null = null;
         let outcome = await removeAllRemainingDirectGrants(transport, target.spaceId, target.userId, cursor);
         removed += outcome.removedCount;
@@ -174,7 +188,6 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
           removed += outcome.removedCount;
         }
       }
-      removedOnce.current = true;
       setRemovedTotal(removed);
       const reloaded = await loadAll(targets);
       const remaining = reloaded.reduce((sum, group) => sum + group.grants.length, 0);
@@ -209,7 +222,7 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   };
 
   return (
-    <Dialog open={open} onOpenChange={requestClose}>
+    <Dialog open={open && visible} onOpenChange={requestClose}>
       <DialogContent className="max-w-md p-0 overflow-hidden max-h-[88vh] flex flex-col" showCloseButton={false}>
         <div className="flex flex-col min-h-0 max-h-[88vh]">
           <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
@@ -317,7 +330,7 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
                   type="button"
                   variant="default"
                   size="sm"
-                  disabled={phase === 'removing' || !allDone || totalGrants === 0}
+                  disabled={phase === 'removing' || totalGrants === 0}
                   onClick={() => void handleRemoveAll()}
                 >
                   {phase === 'removing' ? 'Removing…' : `Remove all (${totalGrants})`}

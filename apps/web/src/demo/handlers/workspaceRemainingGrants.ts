@@ -24,6 +24,9 @@ type RemainingDirectGrantResponse = components['schemas']['RemainingDirectGrantR
 /** Grants one remove-all call examines at most, as the server's batch. */
 const REMOVE_ALL_BATCH = 200;
 
+/** The one time budget of a remove-all call in milliseconds, as the server's. */
+const REMOVE_ALL_BUDGET_MS = 10_000;
+
 function invalid(requestId: string, errors: FieldError[]): Response {
   return errorResponse('invalid_request', requestId, { errors });
 }
@@ -133,9 +136,18 @@ export function handleRemoveAllRemainingDirectGrants(ctx: RequestContext): Respo
     after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
     if (after === null) return invalid(ctx.requestId, [fieldError('/cursor', 'invalid', 'Cursor is invalid.')]);
   }
-  const page = keysetPage(keyed(scan(ctx, caller, spaceId, userId)), false, after, REMOVE_ALL_BATCH);
+  const keyedRows = keyed(scan(ctx, caller, spaceId, userId));
+  const page = keysetPage(keyedRows, false, after, REMOVE_ALL_BATCH);
+  const deadline = Date.now() + REMOVE_ALL_BUDGET_MS;
   let removedCount = 0;
+  let lastCompleted: Scanned | null = null;
+  let stoppedEarly = false;
   for (const row of page.data) {
+    if (Date.now() >= deadline) {
+      stoppedEarly = true;
+      break;
+    }
+    lastCompleted = row;
     const asset = ctx.store.workspace.assets.get(row.assetId);
     if (!asset || asset.spaceId !== spaceId || asset.trashedAt !== null) continue;
     if (!mayRemove(ctx, caller, row)) continue;
@@ -149,6 +161,9 @@ export function handleRemoveAllRemainingDirectGrants(ctx: RequestContext): Respo
     });
     removedCount += 1;
   }
-  const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
+  const continueFrom =
+    (lastCompleted ? keyedRows.find((row) => row.item === lastCompleted) : undefined) ?? page.last;
+  const nextCursor =
+    (page.hasMore || stoppedEarly) && continueFrom ? encodeWorkspaceCursor(scope, continueFrom) : null;
   return jsonResponse({ removedCount, nextCursor }, 200, ctx.requestId);
 }
