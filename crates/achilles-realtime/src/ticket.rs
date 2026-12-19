@@ -37,7 +37,9 @@ impl Default for TicketSettings {
     fn default() -> Self {
         Self {
             ttl: Duration::from_secs(30),
-            per_session: 32,
+            // One session needs a ticket per live socket (32 documents, 10 gateway) plus retries;
+            // at 32 the next ticket evicts the oldest live one, whose socket then fails auth.
+            per_session: 64,
             capacity: 100_000,
         }
     }
