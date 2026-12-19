@@ -1,6 +1,7 @@
 //! Blob storage service: creation, S3 verification on complete, metadata read, and download URLs.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use achilles_audit::{Actor, ActorType, AuditContext, AuditEvent, Outcome};
@@ -434,6 +435,7 @@ impl BlobService {
         let expected_disposition = content_disposition(&row.filename);
         let expected_storage_type = mime_policy::storage_content_type(&row.content_type).to_owned();
 
+        let copy_done = Arc::new(AtomicBool::new(false));
         let verification = match tokio::time::timeout(
             self.config.timeout,
             self.verify_and_copy(
@@ -443,15 +445,17 @@ impl BlobService {
                 &row.sha256_bytes,
                 &expected_storage_type,
                 &expected_disposition,
+                Arc::clone(&copy_done),
             ),
         )
         .await
         {
             Ok(outcome) => outcome,
             Err(_elapsed) => {
-                // The copy may already have landed; this attempt's final key is
-                // unreferenced either way, so remove it like the other failures.
-                self.best_effort_delete(&final_key).await;
+                // Only a finished copy can have left this attempt's final object; a copy cut off midway waits for the daily repair.
+                if copy_done.load(Ordering::SeqCst) {
+                    self.best_effort_delete(&final_key).await;
+                }
                 return Err(BlobError::Timeout);
             }
         };
@@ -763,6 +767,7 @@ impl BlobService {
         expected_sha256: &[u8; 32],
         expected_content_type: &str,
         expected_disposition: &str,
+        copy_done: Arc<AtomicBool>,
     ) -> VerifyOutcome {
         match self.store.head(staging).await {
             Ok(Some(len)) => {
@@ -789,7 +794,7 @@ impl BlobService {
         }
 
         match self.store.copy(staging, final_key).await {
-            Ok(()) => {}
+            Ok(()) => copy_done.store(true, Ordering::SeqCst),
             Err(StoreError::Missing) => return VerifyOutcome::StagingMissing,
             Err(StoreError::Timeout) => {
                 return VerifyOutcome::Failed {
