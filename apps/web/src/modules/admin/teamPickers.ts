@@ -1,7 +1,30 @@
 import { getInitials } from '../../lib/initials';
 import type { DirectoryEntryResponse } from '../../api/clients/contacts';
 import type { TeamMemberResponse } from '../../api/clients/teams';
+import type { SpaceResponse } from '../../api/clients/workspace';
+import type { SelectOption } from '../../components/ui/select';
 import type { OrgRole, UserProfile } from '../../types/achilles';
+
+/**
+ * The Spaces a team may pick as its default: company Spaces and this team's own team
+ * Spaces, the same rule the server enforces. A current default the caller cannot see
+ * (or that is no longer allowed) stays as one unnamed option, with no None beside it,
+ * so saving never silently keeps or drops a link nobody can name.
+ */
+export function buildTeamSpaceOptions(
+  spaces: readonly SpaceResponse[],
+  teamId: string | undefined,
+  currentSpaceId: string | null | undefined
+): SelectOption<string>[] {
+  const allowed = spaces.filter(
+    (s) => s.visibility === 'company' || (s.visibility === 'team' && s.teamId === teamId)
+  );
+  const options = allowed.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
+  if (currentSpaceId && !allowed.some((s) => s.id === currentSpaceId)) {
+    return [{ value: currentSpaceId, label: 'A Space you cannot see' }, ...options];
+  }
+  return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
+}
 
 function computeInitials(displayName: string, email: string): string {
   return getInitials(displayName, (Array.from(email.trim())[0] ?? '?').toUpperCase());

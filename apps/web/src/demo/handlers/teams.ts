@@ -15,6 +15,7 @@ import {
 import { computeMembershipStatus, type DemoStore, type TeamMemberRecord, type TeamRecord } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
+  DEFAULT_SPACE_MESSAGE,
   isEligibleTeamMember,
   validateCreateTeamDomain,
   validateCreateTeamShape,
@@ -232,13 +233,44 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   const finalDescription = fields.description ?? team.description;
   const finalLeadId = fields.leadId ?? team.leadId;
   const finalAutoSpace = fields.autoSpace ?? team.autoSpace;
+  const finalDefaultSpaceId =
+    fields.defaultSpaceId !== undefined ? fields.defaultSpaceId : team.defaultSpaceId;
+
+  // Same rules as the server: clearing while the team keeps an automatic Space is
+  // refused, and only a company Space or this team's Space may be linked. Every
+  // other Space gets the one message, so a hidden Space is never revealed.
+  if (fields.defaultSpaceId === null && finalAutoSpace) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [
+        fieldError(
+          '/defaultSpaceId',
+          'invalid',
+          'The default Space cannot be cleared while the team gets an automatic Space.'
+        ),
+      ],
+    });
+  }
+  if (typeof fields.defaultSpaceId === 'string') {
+    const space = ctx.store.workspace.spaces.get(fields.defaultSpaceId);
+    const allowed =
+      space !== undefined &&
+      space.orgId === auth.caller.orgId &&
+      (space.visibility === 'company' ||
+        (space.visibility === 'team' && space.teamId === team.id));
+    if (!allowed) {
+      return errorResponse('invalid_request', ctx.requestId, {
+        errors: [fieldError('/defaultSpaceId', 'invalid', DEFAULT_SPACE_MESSAGE)],
+      });
+    }
+  }
 
   const changed =
     finalHandle !== team.handle ||
     finalName !== team.name ||
     finalDescription !== team.description ||
     finalLeadId !== team.leadId ||
-    finalAutoSpace !== team.autoSpace;
+    finalAutoSpace !== team.autoSpace ||
+    finalDefaultSpaceId !== team.defaultSpaceId;
 
   if (!changed) {
     return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
@@ -261,11 +293,13 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   team.name = finalName;
   team.description = finalDescription;
   team.leadId = finalLeadId;
-  // Turning autoSpace on gives the team its Space; turning it off keeps every Space it has.
+  // Turning autoSpace on gives the team its Space when it has none after this call;
+  // an id linked in the same call (or already linked) is kept instead.
   const turnedOn = finalAutoSpace && !team.autoSpace;
   team.autoSpace = finalAutoSpace;
+  team.defaultSpaceId = finalDefaultSpaceId;
   team.updatedAt = now;
-  if (turnedOn) provisionTeamSpace(ctx.store, team);
+  if (turnedOn && finalDefaultSpaceId === null) provisionTeamSpace(ctx.store, team);
 
   if (finalLeadId !== oldLeadId) {
     const alreadyMember = ctx.store.teamMembers.some(

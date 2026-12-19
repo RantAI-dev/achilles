@@ -69,7 +69,8 @@ pub(crate) struct CreateTeamRequest {
     pub auto_space: Option<bool>,
 }
 
-/// Request body to update a team. Explicit `null` on any field is rejected with `400`.
+/// Request body to update a team. Explicit `null` is rejected with `400` on every
+/// field except `defaultSpaceId`, where it clears the team's default Space.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchTeamRequest {
@@ -88,6 +89,9 @@ pub(crate) struct PatchTeamRequest {
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     #[schema(value_type = bool, required = false)]
     pub auto_space: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_field")]
+    #[schema(required = false)]
+    pub default_space_id: Option<Option<String>>,
 }
 
 /// Request body to add a member to a team.
@@ -297,6 +301,7 @@ pub(crate) async fn update_team(
         description: request.description,
         lead_id: request.lead_id,
         auto_space: request.auto_space,
+        default_space_id: request.default_space_id,
     };
     match service(&state).update(&caller, team_id, input).await {
         Ok(team) => (StatusCode::OK, Json(TeamResponse::from(team))).into_response(),

@@ -99,9 +99,13 @@ export function useUpdateTeam() {
     {
       mutationFn: ({ teamId, patch }: { teamId: string; patch: PatchTeamRequest }) =>
         updateTeam(transport, teamId, patch),
-      // A new lead changes who sees the team's Space; a new name does not.
+      // A new lead changes who sees the team's Space, and a new default Space changes
+      // which Space the team views show; a new name does neither.
       onSuccess: (_data, vars) =>
-        Promise.all([invalidate(vars.teamId), vars.patch.leadId ? invalidateSpaces() : undefined]),
+        Promise.all([
+          invalidate(vars.teamId),
+          vars.patch.leadId || 'defaultSpaceId' in vars.patch ? invalidateSpaces() : undefined,
+        ]),
     },
     queryClient
   );

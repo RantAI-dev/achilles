@@ -2,6 +2,7 @@
 
 pub mod auto_space;
 mod delete;
+mod update;
 pub(crate) mod validate;
 
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use crate::error::ContactsError;
 use crate::members::find as find_membership;
 use crate::page::{Page, PageRequest};
 
-use validate::{dedupe_roster, field_error, validate_create_fields, validate_update_fields};
+use validate::{dedupe_roster, field_error, validate_create_fields};
 pub use validate::{is_valid_handle, parse_path_uuid};
 
 const UQ_TEAM_HANDLE: &str = "uq_teams_org_id_handle";
@@ -80,7 +81,8 @@ pub struct CreateTeam {
     pub auto_space: bool,
 }
 
-/// Input to update a team. `Some(None)` represents an explicit `null` in PATCH JSON.
+/// Input to update a team. `Some(None)` represents an explicit `null` in PATCH JSON;
+/// for `default_space_id` alone that `null` clears the link instead of being refused.
 #[derive(Clone, Debug, Default)]
 pub struct UpdateTeam {
     pub handle: Option<Option<String>>,
@@ -88,6 +90,7 @@ pub struct UpdateTeam {
     pub description: Option<Option<String>>,
     pub lead_id: Option<Option<String>>,
     pub auto_space: Option<Option<bool>>,
+    pub default_space_id: Option<Option<String>>,
 }
 
 /// Teams, rosters, and their ReBAC tuples.
@@ -319,196 +322,6 @@ impl TeamService {
             .await?
             .ok_or(ContactsError::NotFound)?;
         tx.commit().await?;
-        Ok(team)
-    }
-
-    /// Updates a team's metadata or lead (behaviour 16). Only owner or admin.
-    pub async fn update(
-        &self,
-        caller: &Caller,
-        team_id: Uuid,
-        input: UpdateTeam,
-    ) -> Result<Team, ContactsError> {
-        caller.require_not_guest()?;
-        if !team_exists(&self.pool, caller.org_id, team_id).await? {
-            return Err(ContactsError::NotFound);
-        }
-        caller.require_org_admin()?;
-
-        let mut errors = Vec::new();
-        let parsed = validate_update_fields(
-            input.handle,
-            input.name,
-            input.description,
-            input.lead_id,
-            input.auto_space,
-            &mut errors,
-        );
-        if let Some(lid) = parsed.lead_id
-            && !is_eligible_member(&self.pool, caller.org_id, lid).await?
-        {
-            errors.push(field_error(
-                "/leadId",
-                "invalid",
-                "Lead must be an active or invited non-guest member of this organization.",
-            ));
-        }
-        if !errors.is_empty() {
-            return Err(ContactsError::Invalid(errors));
-        }
-
-        let org = caller.org()?;
-        let audit_ctx = caller.audit_context()?;
-        let obj = team_object(team_id)?;
-
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let existing = sqlx::query_as::<_, (String, String, String, Uuid, bool, Option<Uuid>)>(
-            "SELECT handle, name, description, lead_id, auto_space, default_space_id \
-                 FROM teams \
-                 WHERE id = $1 AND org_id = $2 \
-                 FOR UPDATE",
-        )
-        .bind(team_id)
-        .bind(caller.org_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ContactsError::NotFound)?;
-
-        let (
-            old_handle,
-            old_name,
-            old_description,
-            old_lead_id,
-            old_auto_space,
-            old_default_space_id,
-        ) = existing;
-        let new_handle = parsed.handle.unwrap_or_else(|| old_handle.clone());
-        let new_name = parsed.name.unwrap_or_else(|| old_name.clone());
-        let new_description = parsed
-            .description
-            .unwrap_or_else(|| old_description.clone());
-        let new_lead_id = parsed.lead_id.unwrap_or(old_lead_id);
-        let new_auto_space = parsed.auto_space.unwrap_or(old_auto_space);
-
-        let mut changed_fields = Vec::new();
-        if new_handle != old_handle {
-            changed_fields.push("handle");
-        }
-        if new_name != old_name {
-            changed_fields.push("name");
-        }
-        if new_description != old_description {
-            changed_fields.push("description");
-        }
-        if new_lead_id != old_lead_id {
-            changed_fields.push("leadId");
-        }
-        if new_auto_space != old_auto_space {
-            changed_fields.push("autoSpace");
-        }
-
-        if changed_fields.is_empty() {
-            let team = fetch_team(&mut tx, caller.org_id, team_id)
-                .await?
-                .ok_or(ContactsError::NotFound)?;
-            tx.commit().await?;
-            return Ok(team);
-        }
-
-        if new_lead_id != old_lead_id
-            && !is_eligible_member(&mut *tx, caller.org_id, new_lead_id).await?
-        {
-            return Err(ContactsError::field(
-                "/leadId",
-                "invalid",
-                "Lead must be an active or invited non-guest member of this organization.",
-            ));
-        }
-
-        sqlx::query(
-            "UPDATE teams \
-             SET handle = $1, name = $2, description = $3, lead_id = $4, auto_space = $5, updated_at = now() \
-             WHERE id = $6 AND org_id = $7",
-        )
-        .bind(&new_handle)
-        .bind(&new_name)
-        .bind(&new_description)
-        .bind(new_lead_id)
-        .bind(new_auto_space)
-        .bind(team_id)
-        .bind(caller.org_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_team_db_error)?;
-
-        if new_lead_id != old_lead_id {
-            sqlx::query(
-                "INSERT INTO team_members (id, org_id, team_id, user_id) \
-                 VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT ON CONSTRAINT uq_team_members_team_id_user_id DO NOTHING",
-            )
-            .bind(Uuid::now_v7())
-            .bind(caller.org_id)
-            .bind(team_id)
-            .bind(new_lead_id)
-            .execute(&mut *tx)
-            .await?;
-
-            PgTupleWriter::delete(
-                &mut tx,
-                org,
-                &audit_ctx,
-                &[team_tuple(&obj, "lead", old_lead_id)?],
-            )
-            .await?;
-            PgTupleWriter::write(
-                &mut tx,
-                org,
-                &audit_ctx,
-                &[
-                    team_tuple(&obj, "member", new_lead_id)?,
-                    team_tuple(&obj, "lead", new_lead_id)?,
-                ],
-            )
-            .await?;
-        }
-
-        // Turning autoSpace on gives the team its Space in this transaction; turning it
-        // off deletes nothing, because deleting content from a toggle is unsafe.
-        if !old_auto_space && new_auto_space && old_default_space_id.is_none() {
-            let actor = achilles_core::workspace_hooks::HookActor {
-                user_id: Some(caller.user_id),
-                is_guest: caller.is_guest(),
-                request_id: caller.request_id.clone(),
-            };
-            auto_space::provision_team_space(
-                &mut tx,
-                &*self.space_provisioner,
-                caller.org_id,
-                team_id,
-                &new_name,
-                &actor,
-            )
-            .await?;
-        }
-
-        caller
-            .audit(
-                &mut tx,
-                "team.updated",
-                "team",
-                team_id,
-                json!({ "fields": changed_fields }),
-            )
-            .await?;
-
-        let team = fetch_team(&mut tx, caller.org_id, team_id)
-            .await?
-            .ok_or(ContactsError::NotFound)?;
-        tx.commit().await?;
-        if new_lead_id != old_lead_id {
-            self.wake_outbox();
-        }
         Ok(team)
     }
 
