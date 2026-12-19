@@ -518,7 +518,7 @@ async fn an_aggregate_row_marked_failed_still_rechecks_its_asset() {
     let asset = Uuid::now_v7();
     let subject = Uuid::now_v7();
     let progress = RevocationProgress::boot(frontier_of(&pool).await);
-    let mut conn = pool.acquire().await.unwrap();
+    let mut tx = achilles_db::begin_request(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO outbox_events \
          (id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, status, payload) \
@@ -528,10 +528,10 @@ async fn an_aggregate_row_marked_failed_still_rechecks_its_asset() {
     .bind(org)
     .bind(Uuid::now_v7())
     .bind(revoked_payload(org, "principal", "asset", asset, subject))
-    .execute(&mut *conn)
+    .execute(&mut *tx)
     .await
     .unwrap();
-    drop(conn);
+    tx.commit().await.unwrap();
     let mut progress = progress;
     let acted = drive_poll(&pool, &mut progress).await;
     assert!(
