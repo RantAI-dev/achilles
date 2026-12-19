@@ -223,8 +223,7 @@ keeps its place for the 5-second grace period before it closes, so places in use
 rooms nobody is in: someone who closes 32 documents and opens others at once can hold more than
 32 places for those seconds. The room count has no per-organization share (the 50% share limits
 counted bytes, not rooms), so one organization with many small documents can occupy all 1000 room
-places and other organizations' new documents then answer `1013` until a room empties; one person
-alone can take at most 32 places at a time. `max_rooms` stays 1000 for staging: in the ladder, 1000
+places and other organizations' new documents then answer `1013` until a room empties. `max_rooms` stays 1000 for staging: in the ladder, 1000
 sockets stayed far under the memory stop and latency, not memory, was the first pressure. The
 per-IP pre-auth limit rose from 20 to 64 at the same time, so one person opening 32 documents at
 once (for example a restored browser session) is not answered `429` at the upgrade before any of
