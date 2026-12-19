@@ -25,7 +25,7 @@ use crate::assets::view::{AccessContext, load_view};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode};
-use crate::storage::{IsRetryable as _, retry_once_before, retry_retryable};
+use crate::storage::{IsRetryable as _, retry_once_before, retry_retryable_within};
 
 /// Grants one remove-all call examines at most; the caller continues from the returned
 /// cursor. One transaction per grant, so no call locks a whole Space.
@@ -406,7 +406,7 @@ impl WorkspaceService {
         deadline: tokio::time::Instant,
     ) -> Result<OneOutcome, WorkspaceError> {
         retry_once_before(deadline, || async move {
-            self.remove_one_once(caller, space_id, user_id, asset_id, grant_id)
+            self.remove_one_once(caller, space_id, user_id, asset_id, grant_id, deadline)
                 .await
         })
         .await
@@ -417,7 +417,8 @@ impl WorkspaceService {
     /// request transaction's 5 s `lock_timeout` bounds it) is what lets that commit land
     /// before the grant row is asked about. One short read, taken whatever the asset's
     /// Space or Trash state is now; the caller runs it after every failed COMMIT, also
-    /// past the call's deadline, because no retry remains then to settle the outcome.
+    /// past the call's deadline, because no retry remains then to settle the outcome. Only a
+    /// second read is bound by the deadline.
     async fn grant_gone_after_commit(
         &self,
         org_id: Uuid,
@@ -457,6 +458,7 @@ impl WorkspaceService {
         user_id: Uuid,
         asset_id: Uuid,
         grant_id: Uuid,
+        deadline: tokio::time::Instant,
     ) -> Result<OneOutcome, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
@@ -534,10 +536,12 @@ impl WorkspaceService {
                 // The commit may have landed with only its reply lost. Settle before
                 // any retry or stop rule sees the error: gone counts as removed, still
                 // there returns the commit error to the normal retry/stop handling. The
-                // read itself is retried, because what cut the COMMIT may cut it too.
-                match retry_retryable(|| {
-                    self.grant_gone_after_commit(caller.org_id, asset_id, grant_id)
-                })
+                // read itself is retried until the deadline, because what cut the COMMIT
+                // may cut it too.
+                match retry_retryable_within(
+                    || self.grant_gone_after_commit(caller.org_id, asset_id, grant_id),
+                    deadline,
+                )
                 .await
                 {
                     Ok(true) => Ok(OneOutcome::Removed),
