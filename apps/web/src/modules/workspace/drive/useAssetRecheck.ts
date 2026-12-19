@@ -38,7 +38,11 @@ type AccessFrameKind = 'asset' | 'broad';
  * naming this asset is `asset`; a Space frame, a frameless hint and every `asset.trashed` are
  * `broad`, because each can reach many people at once.
  */
-function accessFrameKind(frame: unknown, assetId: string): AccessFrameKind | null {
+function accessFrameKind(
+  frame: unknown,
+  assetId: string,
+  assetSpaceId: string | null | undefined
+): AccessFrameKind | null {
   const obj = asRecord(frame);
   if (obj?.type !== 'event') return null;
   const event = asRecord(obj.event);
@@ -48,12 +52,20 @@ function accessFrameKind(frame: unknown, assetId: string): AccessFrameKind | nul
   const data = asRecord(event.data);
   const frameAssetId = data && typeof data.assetId === 'string' ? data.assetId : null;
   if (frameAssetId !== null && frameAssetId !== assetId) return null;
-  if (event.type === 'permission.revoked' && frameAssetId === assetId) return 'asset';
+  const frameSpaceId = data && typeof data.spaceId === 'string' ? data.spaceId : null;
+  if (frameSpaceId !== null && assetSpaceId != null && frameSpaceId !== assetSpaceId) return null;
+  if (event.type === 'permission.revoked' && frameAssetId === assetId && data?.broad !== true) {
+    return 'asset';
+  }
   return 'broad';
 }
 
-export function frameAsksAssetRecheck(frame: unknown, assetId: string): boolean {
-  return accessFrameKind(frame, assetId) !== null;
+export function frameAsksAssetRecheck(
+  frame: unknown,
+  assetId: string,
+  assetSpaceId?: string | null
+): boolean {
+  return accessFrameKind(frame, assetId, assetSpaceId) !== null;
 }
 
 /**
@@ -65,9 +77,10 @@ export function frameAsksAssetRecheck(frame: unknown, assetId: string): boolean 
 export function accessFrameDelayMs(
   frame: unknown,
   assetId: string,
-  random: () => number
+  random: () => number,
+  assetSpaceId?: string | null
 ): number | null {
-  const kind = accessFrameKind(frame, assetId);
+  const kind = accessFrameKind(frame, assetId, assetSpaceId);
   if (kind === null) return null;
   return random() * (kind === 'asset' ? ASSET_FRAME_MAX_DELAY_MS : BROAD_FRAME_MAX_DELAY_MS);
 }
@@ -80,7 +93,10 @@ export function accessFrameDelayMs(
  * for here, on this one read only. Invalidating just the asset key is enough: a refused re-read
  * closes the view (see `useEditorAsset`), an answered one changes nothing on screen.
  */
-export function useAssetRecheck(assetId: string | null | undefined): void {
+export function useAssetRecheck(
+  assetId: string | null | undefined,
+  assetSpaceId?: string | null
+): void {
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
   const ws = useRuntime().ws;
@@ -89,6 +105,13 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
       // One return fires `visibilitychange`, `focus` and the client's own focus refetch, and
       // each invalidate would otherwise cancel and restart the read the others just started.
       void invalidateAssetRead(queryClient, epoch, assetId, { cancelRefetch: false });
+    }
+  }, [assetId, epoch, queryClient]);
+  // A frame's re-read must not accept a read that started before the frame arrived: that read
+  // can answer 200 from before the revocation and look fresh. Cancel it and read again.
+  const recheckAfterFrame = useCallback(() => {
+    if (assetId) {
+      void invalidateAssetRead(queryClient, epoch, assetId, { cancelRefetch: true });
     }
   }, [assetId, epoch, queryClient]);
 
@@ -104,7 +127,7 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let firesAt = Number.POSITIVE_INFINITY;
     const offFrame = ws.onFrame((frame) => {
-      const delay = accessFrameDelayMs(frame, assetId, Math.random);
+      const delay = accessFrameDelayMs(frame, assetId, Math.random, assetSpaceId);
       if (delay === null) return;
       const at = Date.now() + delay;
       if (timer !== undefined && at >= firesAt) return;
@@ -113,14 +136,14 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
       timer = setTimeout(() => {
         timer = undefined;
         firesAt = Number.POSITIVE_INFINITY;
-        recheck();
+        recheckAfterFrame();
       }, delay);
     });
     return () => {
       offFrame();
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [ws, assetId, recheck]);
+  }, [ws, assetId, assetSpaceId, recheckAfterFrame]);
 
   useEffect(() => {
     if (!assetId) return;

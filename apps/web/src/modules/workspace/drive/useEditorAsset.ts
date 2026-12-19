@@ -24,7 +24,7 @@ export function useEditorAsset(assetId: string | null | undefined) {
   const epoch = useSessionEpoch();
   const linkRecord = useOpenedShareLink(epoch, currentUser.id);
   const query = useWorkspaceAsset(assetId, { enabled: Boolean(assetId) });
-  useAssetRecheck(assetId);
+  useAssetRecheck(assetId, query.data?.space?.id ?? null);
   const data = query.data;
   // A refused refetch keeps the old `data`, so the refusal is checked first.
   const refused = isRefused(query.error);

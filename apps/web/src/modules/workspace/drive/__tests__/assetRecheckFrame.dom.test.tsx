@@ -91,6 +91,46 @@ async function withRandom(value: number, body: () => Promise<void>): Promise<voi
   }
 }
 
+/** The demo door, except the second read of the asset hangs until `release`, and later
+ *  reads are refused. The first read answers normally, so the file opens. */
+function heldSecondRead() {
+  const demo = demoRuntime!;
+  const demoTransport = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
+  let started = 0;
+  let releaseGate: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  const transport: Transport = {
+    async request<T>(req: TransportRequest): Promise<T> {
+      const body = await demoTransport.request<T>(req);
+      if (req.method === 'GET' && req.path === `/v1/workspace/assets/${PRODUCT_LAUNCH_PLAN}`) {
+        started += 1;
+        if (started === 2) await gate;
+        if (started >= 3) throw refused404();
+        return body;
+      }
+      return body;
+    },
+  };
+  const runtime: RuntimeHandle = {
+    router: { auth: transport, forFeature: () => transport, external: () => demo.fetch },
+    setActingUser: () => {},
+    resetDemo: () => {},
+  };
+  return {
+    runtime,
+    started: () => started,
+    release: () => releaseGate(),
+    untilStarted: async (n: number) => {
+      for (let i = 0; i < 100 && started < n; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(started).toBeGreaterThanOrEqual(n);
+    },
+  };
+}
+
 async function openPlan(runtime: RuntimeHandle) {
   const fake = fakeWsTransport();
   runtime.ws = fake.ws;
@@ -115,7 +155,51 @@ describe('a revocation frame for the open file', () => {
     expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
   });
 
-  it('closes the file when the re-read answers after a trash frame', async () => {
+  it('shows the trashed view, focused, when the re-read answers trashed', async () => {
+    let trashed = false;
+    const runtime = servedWith(PRODUCT_LAUNCH_PLAN, (record) =>
+      trashed
+        ? { ...record, trashedAt: '2026-12-19T08:30:00.000Z', purgeAt: '2027-01-18T08:30:00.000Z' }
+        : record
+    );
+    const fake = await openPlan(runtime);
+
+    trashed = true;
+    // A trash frame is broad and spreads over 0–2 s; pin the draw so the switch lands fast.
+    await withRandom(0.1, async () => {
+      act(() => fake.emit(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN })));
+      expect(await screen.findByText(/is in Trash\./)).toBeTruthy();
+      const back = await screen.findByRole('button', { name: /Back/ });
+      expect(document.activeElement).toBe(back);
+    });
+  });
+
+  it('a frame cancels a read started before it and reads again', async () => {
+    const held = heldSecondRead();
+    const fake = await openPlan(held.runtime);
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+
+    // A resync re-read starts and hangs; the editor keeps showing the old data meanwhile.
+    act(() => fake.emitResync());
+    await held.untilStarted(2);
+    expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+
+    // The frame must not accept that hung read as its answer when it finally returns 200:
+    // it cancels it and starts a fresh read, which is refused.
+    await withRandom(0, async () => {
+      act(() => fake.emit(frame('permission.revoked', { assetId: PRODUCT_LAUNCH_PLAN })));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(held.started()).toBeGreaterThanOrEqual(3);
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+
+    held.release();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
+    expect(screen.getByText(NOT_AVAILABLE)).toBeTruthy();
+  });
+
+  it('a broad-flagged asset frame waits out the long window', async () => {
     let refuse = false;
     const runtime = servedWith(PRODUCT_LAUNCH_PLAN, (record) => {
       if (refuse) throw refused404();
@@ -124,10 +208,14 @@ describe('a revocation frame for the open file', () => {
     const fake = await openPlan(runtime);
 
     refuse = true;
-    // A trash frame is broad and spreads over 0–2 s; pin the draw so the close lands fast.
-    await withRandom(0.1, async () => {
-      act(() => fake.emit(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN })));
-      expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    // Draw near the top: a broad frame fires its re-read after ~1980 ms, an asset frame
+    // after ~247 ms. Inside 600 ms the file must still be open.
+    await withRandom(0.99, async () => {
+      act(() =>
+        fake.emit(frame('permission.revoked', { assetId: PRODUCT_LAUNCH_PLAN, broad: true }))
+      );
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
     });
   });
 
@@ -264,6 +352,21 @@ describe('accessFrameDelayMs', () => {
     expect(
       accessFrameDelayMs(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN }), PRODUCT_LAUNCH_PLAN, half)
     ).toBe(BROAD_FRAME_MAX_DELAY_MS / 2);
+    // A broad-flagged asset frame (many recipients) takes the long window too.
+    expect(
+      accessFrameDelayMs(
+        frame('permission.revoked', { assetId: PRODUCT_LAUNCH_PLAN, broad: true }),
+        PRODUCT_LAUNCH_PLAN,
+        half
+      )
+    ).toBe(BROAD_FRAME_MAX_DELAY_MS / 2);
+    // A Space frame asks only when it names the open file's Space (when that is known).
+    expect(
+      accessFrameDelayMs(frame('permission.revoked', { spaceId: 'space-1' }), PRODUCT_LAUNCH_PLAN, half, 'space-1')
+    ).toBe(BROAD_FRAME_MAX_DELAY_MS / 2);
+    expect(
+      accessFrameDelayMs(frame('permission.revoked', { spaceId: 'space-1' }), PRODUCT_LAUNCH_PLAN, half, 'space-2') === null
+    ).toBe(true);
   });
 
   it('asks for no delay when the frame cannot affect this file', () => {
