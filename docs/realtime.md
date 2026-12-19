@@ -57,7 +57,7 @@ does not flicker.
 | 4400 | `invalid_request` | A malformed or unknown frame, a binary frame, a second `auth`, or a bad `presence.watch`. |
 | 4401 | `unauthenticated` | No valid `auth` frame in 5 seconds, a bad or used ticket, or the session ended (sign-out, deactivation, password reset, expiry). Get a new ticket and reconnect. |
 | 4408 | `timeout` | Nothing arrived from the client for 60 seconds. Browsers answer the server's Ping every 25 seconds on their own. |
-| 4429 | `rate_limited` | More than 30 frames in 10 seconds, or more than 10 sockets for one user. |
+| 4429 | `rate_limited` | More than 30 frames in 10 seconds, or more than 10 gateway sockets for one user. Document sockets have their own per-person limit of 32 (below). |
 | 1009 | `payload_too_large` | A text message over 16 KiB. |
 | 1013 | `unavailable` | A dependency is down. Reconnect later. |
 | 1001 | none | The server is shutting down. Reconnect later. |
@@ -195,9 +195,24 @@ is the safe figure to plan with. For scale against the server's own estimate
 (`crates/achilles-collab/src/config.rs`: `byte_cap` 1 GiB counted at `memory_multiple` 8, one
 organization at most `org_share_percent` 50, i.e. 64 MiB of document bytes per organization): the
 byte estimate binds only for large documents, while `max_rooms` binds first for many small ones.
-Per person the limits are 12 document sockets and 10 gateway sockets; per process they are 1000
-rooms, 1000 pre-auth sockets (20 per IP, answered 429 at upgrade), and per-socket frame and byte
+Per person the limits are 32 document sockets and 10 gateway sockets; per process they are 1000
+rooms, 1000 pre-auth sockets (64 per IP, answered 429 at upgrade), and per-socket frame and byte
 rates (60 frames/s burst 120, 2 MiB/s).
+
+After this check the per-person document limit was raised from 12 to 32 (W4-54). The ladder above
+bounds the cost: planning at the whole-process figure of about 1 MiB per socket, 32 sockets are at
+most about 32 MiB per person, and the process total is unchanged because `max_rooms` still caps
+distinct open documents at 1000. That cap binds first for many small documents: the 1001st distinct
+document to open gets an already-open room or, when 1000 rooms are open, a refusal answered with
+close `1013` (`unavailable`); rooms already open keep working, and a room frees its place shortly
+after its last member leaves. The room count has no per-organization share (the 50% share limits
+counted bytes, not rooms), so one organization with many small documents can occupy all 1000 room
+places and other organizations' new documents then answer `1013` until a room empties; one person
+alone can take at most 32 of the 1000. `max_rooms` stays 1000 for staging: in the ladder, 1000
+sockets stayed far under the memory stop and latency, not memory, was the first pressure. The
+per-IP pre-auth limit rose from 20 to 64 at the same time, so one person opening 32 documents at
+once (for example a restored browser session) is not answered `429` at the upgrade before any of
+them authenticates; the pre-auth place frees as soon as the socket authenticates.
 
 Not measured: the pre-auth 429 admission refusal (joins were paced; the observed refusal is
 the post-auth 4429 above, and some clients surface it only as close 1006 with the

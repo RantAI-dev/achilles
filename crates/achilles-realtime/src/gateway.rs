@@ -83,9 +83,11 @@ impl Default for GatewaySettings {
             close_budget: Duration::from_secs(1),
             offline_grace: Duration::from_secs(5),
             max_pending: 1_000,
-            max_pending_per_ip: 20,
+            // Above 32 so one person restoring 32 documents at once is not refused 429 at the
+            // upgrade before any of them authenticates; the slot frees at the auth frame.
+            max_pending_per_ip: 64,
             max_sockets_per_user: 10,
-            max_document_sockets_per_user: 12,
+            max_document_sockets_per_user: 32,
             queue_capacity: 128,
             rate_window: Duration::from_secs(10),
             rate_max_frames: 30,

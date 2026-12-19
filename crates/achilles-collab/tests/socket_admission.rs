@@ -80,17 +80,66 @@ async fn an_access_check_that_cannot_answer_closes_1013() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_thirteenth_document_socket_of_a_user_closes_4429() {
+async fn the_thirty_third_document_socket_of_a_user_closes_4429() {
     let h = Harness::new();
     let session = h.member(DocRole::Viewer, "Ada");
     let mut held = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..32 {
         let mut client = h.open(&session);
         client.expect_sync().await;
         held.push(client);
     }
-    let mut thirteenth = h.open(&session);
-    thirteenth.expect_close(4429).await;
+    let mut thirty_third = h.open(&session);
+    thirty_third.expect_close(4429).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closed_document_socket_frees_its_slot_for_a_reconnect() {
+    let h = Harness::new();
+    let session = h.member(DocRole::Editor, "Ada");
+    let mut held = Vec::new();
+    for _ in 0..32 {
+        let mut client = h.open(&session);
+        client.expect_sync().await;
+        held.push(client);
+    }
+    let mut refused = h.open(&session);
+    refused.expect_close(4429).await;
+    held[0].hang_up();
+    h.settle().await;
+    let mut reconnected = h.open(&session);
+    reconnected.expect_sync().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn two_users_at_the_limit_do_not_affect_each_other() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut adas = Vec::new();
+    for _ in 0..32 {
+        let mut client = h.open(&ada);
+        client.expect_sync().await;
+        adas.push(client);
+    }
+    let mut bobs = Vec::new();
+    for _ in 0..32 {
+        let mut client = h.open(&bob);
+        client.expect_sync().await;
+        bobs.push(client);
+    }
+    // Bob still edits live while both sit at the limit.
+    bobs[0].update(support::GENERATION, support::Peer::new(1).paragraph("bob"));
+    assert_eq!(bobs[0].expect_ack().await, 1);
+    // Ada's 33rd socket is refused without touching Bob's slots.
+    let mut adas_extra = h.open(&ada);
+    adas_extra.expect_close(4429).await;
+    bobs[0].hang_up();
+    h.settle().await;
+    let mut bob_reconnected = h.open(&bob);
+    bob_reconnected.expect_sync().await;
+    let mut adas_extra = h.open(&ada);
+    adas_extra.expect_close(4429).await;
 }
 
 #[tokio::test(start_paused = true)]
