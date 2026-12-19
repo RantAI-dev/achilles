@@ -94,7 +94,7 @@ async fn lists_only_the_targets_direct_grants_on_live_space_assets() {
     let env = Env::new().await;
     let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
     let (target, target_email) = named(&env, OrgRole::Member, "target").await;
-    let (other, other_email) = named(&env, OrgRole::Member, "other").await;
+    let (_other, other_email) = named(&env, OrgRole::Member, "other").await;
     let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
     let other_space = create_space(
         &env,
