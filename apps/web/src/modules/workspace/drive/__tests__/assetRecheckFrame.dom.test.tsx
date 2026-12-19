@@ -131,6 +131,47 @@ function heldSecondRead() {
   };
 }
 
+/** The demo door, except the FIRST read of the asset hangs until `release` answers it stale,
+ *  and every later read is refused. While the first read is pending the open file's Space is
+ *  still unknown, so a Space frame cannot be checked against it yet. */
+function heldFirstRead() {
+  const demo = demoRuntime!;
+  const demoTransport = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
+  let started = 0;
+  let releaseGate: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  const transport: Transport = {
+    async request<T>(req: TransportRequest): Promise<T> {
+      const body = await demoTransport.request<T>(req);
+      if (req.method === 'GET' && req.path === `/v1/workspace/assets/${PRODUCT_LAUNCH_PLAN}`) {
+        started += 1;
+        if (started === 1) await gate;
+        if (started >= 2) throw refused404();
+        return body;
+      }
+      return body;
+    },
+  };
+  const runtime: RuntimeHandle = {
+    router: { auth: transport, forFeature: () => transport, external: () => demo.fetch },
+    setActingUser: () => {},
+    resetDemo: () => {},
+  };
+  return {
+    runtime,
+    started: () => started,
+    release: () => releaseGate(),
+    untilStarted: async (n: number) => {
+      for (let i = 0; i < 100 && started < n; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(started).toBeGreaterThanOrEqual(n);
+    },
+  };
+}
+
 async function openPlan(runtime: RuntimeHandle) {
   const fake = fakeWsTransport();
   runtime.ws = fake.ws;
@@ -197,6 +238,49 @@ describe('a revocation frame for the open file', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
     expect(screen.getByText(NOT_AVAILABLE)).toBeTruthy();
+  });
+
+  it('a frame during the first read still re-reads after the stale answer lands (draw 0.85)', async () => {
+    const held = heldFirstRead();
+    const fake = fakeWsTransport();
+    held.runtime.ws = fake.ws;
+    mountDrive(held.runtime);
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    await held.untilStarted(1);
+
+    // The first read is still pending, so the file's Space is unknown: the Space frame asks
+    // for a re-read after the long window's draw (0.85 * 2 s). The waiting timer must survive
+    // the Space becoming known when the stale 200 lands 100 ms later.
+    await withRandom(0.85, async () => {
+      act(() => fake.emit(frame('permission.revoked', { spaceId: 'space-1' })));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      held.release();
+      expect(
+        await screen.findByText(NOT_AVAILABLE, undefined, { timeout: 4000 })
+      ).toBeTruthy();
+    });
+    expect(held.started()).toBeGreaterThanOrEqual(2);
+  });
+
+  it('a frame during the first read replaces the pending read (draw 0)', async () => {
+    const held = heldFirstRead();
+    const fake = fakeWsTransport();
+    held.runtime.ws = fake.ws;
+    mountDrive(held.runtime);
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    await held.untilStarted(1);
+
+    // Draw 0 fires the re-read at once, while the first read is still pending: it must cancel
+    // and replace that read, so the stale 200 released afterwards never opens the file.
+    await withRandom(0, async () => {
+      act(() => fake.emit(frame('permission.revoked', { spaceId: 'space-1' })));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      held.release();
+      expect(
+        await screen.findByText(NOT_AVAILABLE, undefined, { timeout: 4000 })
+      ).toBeTruthy();
+    });
+    expect(held.started()).toBeGreaterThanOrEqual(2);
   });
 
   it('a broad-flagged asset frame waits out the long window', async () => {
@@ -347,6 +431,10 @@ describe('accessFrameDelayMs', () => {
       accessFrameDelayMs(frame('permission.revoked', { spaceId: 'space-1' }), PRODUCT_LAUNCH_PLAN, half)
     ).toBe(BROAD_FRAME_MAX_DELAY_MS / 2);
     expect(accessFrameDelayMs(frame('permission.revoked', {}), PRODUCT_LAUNCH_PLAN, half)).toBe(
+      BROAD_FRAME_MAX_DELAY_MS / 2
+    );
+    // A bare `asset.trashed` (an uncertain recipient) is a broad hint for any open file too.
+    expect(accessFrameDelayMs(frame('asset.trashed', {}), PRODUCT_LAUNCH_PLAN, half)).toBe(
       BROAD_FRAME_MAX_DELAY_MS / 2
     );
     expect(
