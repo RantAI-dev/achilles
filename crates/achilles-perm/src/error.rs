@@ -13,11 +13,15 @@ pub enum PermError {
     /// A write would make a guest part of an `org` or a `team`.
     #[error("a guest cannot be granted a relation on an org or a team")]
     GuestNotAllowed,
-    /// The store failed; `cause` is for logs only, and `is_retryable` follows the shared
-    /// rule ([`achilles_db::is_retryable_error`]) so a caller retrying its whole
-    /// transaction can tell a failover from a refusal of the row.
+    /// The store failed; `cause` is for logs only, and `retry` is the shared
+    /// classification ([`achilles_db::retry_class`]) computed where the database
+    /// error was known, so a caller retrying its whole transaction can tell a
+    /// failover from a refusal of the row and from a wait already spent.
     #[error("permission storage failed: {cause}")]
-    Storage { cause: String, is_retryable: bool },
+    Storage {
+        cause: String,
+        retry: achilles_core::error::RetryClass,
+    },
 }
 
 impl PermError {
@@ -26,16 +30,27 @@ impl PermError {
     pub fn storage(err: &sqlx::Error) -> Self {
         Self::Storage {
             cause: err.to_string(),
-            is_retryable: achilles_db::is_retryable_error(err),
+            retry: achilles_db::retry_class(err),
         }
     }
 
-    /// Whether a fresh transaction may clear this failure.
+    /// Whether a bounded fresh transaction may clear this failure.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
         match self {
-            Self::Storage { is_retryable, .. } => *is_retryable,
+            Self::Storage { retry, .. } => retry.is_retryable(),
             Self::InvalidInput(_) | Self::Denied | Self::GuestNotAllowed => false,
+        }
+    }
+
+    /// How a fresh transaction may clear this failure.
+    #[must_use]
+    pub const fn retry_class(&self) -> achilles_core::error::RetryClass {
+        match self {
+            Self::Storage { retry, .. } => *retry,
+            Self::InvalidInput(_) | Self::Denied | Self::GuestNotAllowed => {
+                achilles_core::error::RetryClass::Refused
+            }
         }
     }
 }
@@ -51,11 +66,11 @@ impl From<PermError> for ApiError {
             PermError::Denied | PermError::GuestNotAllowed => {
                 Self::new(ErrorCode::PermissionDenied)
             }
-            storage @ PermError::Storage {
-                is_retryable: true, ..
-            } => Self::new(ErrorCode::Unavailable)
-                .with_cause(storage)
-                .with_retry_after(5),
+            storage @ PermError::Storage { retry, .. } if retry.is_retryable() => {
+                Self::new(ErrorCode::Unavailable)
+                    .with_cause(storage)
+                    .with_retry_after(5)
+            }
             storage @ PermError::Storage { .. } => {
                 Self::new(ErrorCode::Internal).with_cause(storage)
             }
@@ -67,13 +82,7 @@ impl From<achilles_audit::AuditError> for PermError {
     fn from(err: achilles_audit::AuditError) -> Self {
         match err {
             achilles_audit::AuditError::InvalidInput(rule) => Self::InvalidInput(rule),
-            achilles_audit::AuditError::Storage {
-                cause,
-                is_retryable,
-            } => Self::Storage {
-                cause,
-                is_retryable,
-            },
+            achilles_audit::AuditError::Storage { cause, retry } => Self::Storage { cause, retry },
         }
     }
 }
@@ -84,7 +93,7 @@ impl From<achilles_db::outbox::OutboxError> for PermError {
             achilles_db::outbox::OutboxError::Db(cause) => Self::storage(&cause),
             other => Self::Storage {
                 cause: other.to_string(),
-                is_retryable: false,
+                retry: achilles_core::error::RetryClass::Refused,
             },
         }
     }

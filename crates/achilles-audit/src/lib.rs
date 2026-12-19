@@ -116,11 +116,15 @@ pub struct AuditEvent {
 pub enum AuditError {
     #[error("invalid audit event: {0}")]
     InvalidInput(&'static str),
-    /// The insert failed; `cause` is for logs only, and `is_retryable` follows the shared
-    /// rule ([`achilles_db::is_retryable_error`]) so a caller retrying its whole
-    /// transaction can tell a failover from a refusal of the row.
+    /// The insert failed; `cause` is for logs only, and `retry` is the shared
+    /// classification ([`achilles_db::retry_class`]) computed where the database
+    /// error was known, so a caller retrying its whole transaction can tell a
+    /// failover from a refusal of the row and from a wait already spent.
     #[error("audit storage failed: {cause}")]
-    Storage { cause: String, is_retryable: bool },
+    Storage {
+        cause: String,
+        retry: achilles_core::error::RetryClass,
+    },
 }
 
 impl AuditError {
@@ -129,16 +133,25 @@ impl AuditError {
     pub fn storage(err: &sqlx::Error) -> Self {
         Self::Storage {
             cause: err.to_string(),
-            is_retryable: achilles_db::is_retryable_error(err),
+            retry: achilles_db::retry_class(err),
         }
     }
 
-    /// Whether a fresh transaction may clear this failure.
+    /// Whether a bounded fresh transaction may clear this failure.
     #[must_use]
     pub const fn is_retryable(&self) -> bool {
         match self {
-            Self::Storage { is_retryable, .. } => *is_retryable,
+            Self::Storage { retry, .. } => retry.is_retryable(),
             Self::InvalidInput(_) => false,
+        }
+    }
+
+    /// How a fresh transaction may clear this failure.
+    #[must_use]
+    pub const fn retry_class(&self) -> achilles_core::error::RetryClass {
+        match self {
+            Self::Storage { retry, .. } => *retry,
+            Self::InvalidInput(_) => achilles_core::error::RetryClass::Refused,
         }
     }
 }

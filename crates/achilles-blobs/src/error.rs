@@ -164,7 +164,7 @@ mod tests {
         assert!(matches!(
             BlobError::from(PermError::Storage {
                 cause: "db down".to_owned(),
-                is_retryable: false,
+                retry: achilles_core::error::RetryClass::Refused,
             }),
             BlobError::Internal(_)
         ));
