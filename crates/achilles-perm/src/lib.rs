@@ -19,6 +19,7 @@ mod writer;
 
 pub use error::PermError;
 pub use memory::MemoryPermissionService;
+pub use policy::SPACE_READ_RELATIONS;
 pub use postgres::PgPermissionService;
 #[doc(hidden)]
 pub use postgres::{LIST_GUEST_PARENT_SHALLOW_SQL, LIST_RECURSIVE_SHALLOW_SQL};

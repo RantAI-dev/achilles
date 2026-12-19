@@ -3,7 +3,11 @@
 //! open file and closes it on 403 or 404. Rows are claimed by the dispatcher after the deleting
 //! transaction commits, so every frame goes out only after the commit.
 //!
-//! Recipients come from the tuples that remain after the delete. A direct grant names its
+//! Recipients come from the tuples that remain after the delete, counting only memberships
+//! that already existed when the revocation landed (`created_at` strictly before the outbox
+//! row's own `created_at` — both are the deleting transaction's `now()`, so a tie is excluded:
+//! rather no id than an id to a stranger who joined between the revocation and the dispatch).
+//! A direct grant names its
 //! person in the payload. A userset grant (a group or team member list) and a removed `parent`
 //! tuple expand one level through the tuples still present: members of the named set, or people
 //! of the named Space directly or through a team/org userset on it. Deeper nesting is missed on
@@ -17,24 +21,30 @@ use serde_json::{Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-/// The people of one Space: direct `member`/`manager` principals, plus members of any userset
-/// granting `member`/`manager` on it (a team, the org, the Space itself), expanded one level.
+/// The people of one Space: direct principals at any relation in
+/// [`achilles_perm::SPACE_READ_RELATIONS`], plus members of any userset granting such a
+/// relation on it (a team, the org, the Space itself), expanded one level. Binds: org, space,
+/// relations, row id.
 const SPACE_PEOPLE_SQL: &str = "SELECT subject_id FROM permission_tuples \
      WHERE org_id = $1 AND object_type = 'space' AND object_id = $2 \
-       AND relation IN ('member', 'manager') AND subject_relation IS NULL \
+       AND relation = ANY($3) AND subject_relation IS NULL \
        AND subject_type IN ('user', 'guest') \
+       AND created_at < (SELECT created_at FROM outbox_events WHERE id = $4) \
      UNION \
      SELECT p2.subject_id FROM permission_tuples p1 \
      JOIN permission_tuples p2 ON p2.org_id = $1 AND p2.object_type = p1.subject_type \
        AND p2.object_id = p1.subject_id AND p2.relation = p1.subject_relation \
        AND p2.subject_relation IS NULL AND p2.subject_type IN ('user', 'guest') \
+       AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $4) \
      WHERE p1.org_id = $1 AND p1.object_type = 'space' AND p1.object_id = $2 \
-       AND p1.relation IN ('member', 'manager') AND p1.subject_relation IS NOT NULL";
+       AND p1.relation = ANY($3) AND p1.subject_relation IS NOT NULL \
+       AND p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $4)";
 
-/// The direct user/guest members of one userset object at one relation.
+/// The direct user/guest members of one userset object at one relation, as of the row's landing.
 const USERSET_MEMBERS_SQL: &str = "SELECT subject_id FROM permission_tuples \
      WHERE org_id = $1 AND object_type = $2 AND object_id = $3 AND relation = $4 \
-       AND subject_relation IS NULL AND subject_type IN ('user', 'guest')";
+       AND subject_relation IS NULL AND subject_type IN ('user', 'guest') \
+       AND created_at < (SELECT created_at FROM outbox_events WHERE id = $5)";
 
 /// Routes `permission.revoked` rows (`permission_tuple` aggregate) to the people the deleted
 /// tuple may have cut off.
@@ -97,6 +107,7 @@ fn framed(org: Uuid, users: Vec<Uuid>, data: Value) -> Vec<Delivery> {
 async fn userset_members(
     conn: &mut PgConnection,
     org: Uuid,
+    row_id: Uuid,
     set_type: &str,
     set_id: Uuid,
     set_relation: &str,
@@ -106,6 +117,7 @@ async fn userset_members(
         .bind(set_type)
         .bind(set_id)
         .bind(set_relation)
+        .bind(row_id)
         .fetch_all(&mut *conn)
         .await?)
 }
@@ -113,11 +125,14 @@ async fn userset_members(
 async fn space_people(
     conn: &mut PgConnection,
     org: Uuid,
+    row_id: Uuid,
     space_id: Uuid,
 ) -> Result<Vec<Uuid>, OutboxError> {
     Ok(sqlx::query_scalar(SPACE_PEOPLE_SQL)
         .bind(org)
         .bind(space_id)
+        .bind(achilles_perm::SPACE_READ_RELATIONS)
+        .bind(row_id)
         .fetch_all(&mut *conn)
         .await?)
 }
@@ -127,6 +142,7 @@ async fn space_people(
 async fn asset_people(
     conn: &mut PgConnection,
     org: Uuid,
+    row_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Vec<Uuid>, OutboxError> {
     let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
@@ -146,10 +162,12 @@ async fn asset_people(
         sqlx::query_scalar::<_, Uuid>(
             "SELECT subject_id FROM permission_tuples \
              WHERE org_id = $1 AND object_type = 'asset' AND object_id = $2 \
-               AND subject_relation IS NULL AND subject_type IN ('user', 'guest')",
+               AND subject_relation IS NULL AND subject_type IN ('user', 'guest') \
+               AND created_at < (SELECT created_at FROM outbox_events WHERE id = $3)",
         )
         .bind(org)
         .bind(asset_id)
+        .bind(row_id)
         .fetch_all(&mut *conn)
         .await?,
     );
@@ -159,16 +177,19 @@ async fn asset_people(
              JOIN permission_tuples p2 ON p2.org_id = $1 AND p2.object_type = p1.subject_type \
                AND p2.object_id = p1.subject_id AND p2.relation = p1.subject_relation \
                AND p2.subject_relation IS NULL AND p2.subject_type IN ('user', 'guest') \
+               AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $3) \
              WHERE p1.org_id = $1 AND p1.object_type = 'asset' AND p1.object_id = $2 \
-               AND p1.subject_relation IS NOT NULL",
+               AND p1.subject_relation IS NOT NULL \
+               AND p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $3)",
         )
         .bind(org)
         .bind(asset_id)
+        .bind(row_id)
         .fetch_all(&mut *conn)
         .await?,
     );
     if let Some(space_id) = space_id {
-        users.extend(space_people(conn, org, space_id).await?);
+        users.extend(space_people(conn, org, row_id, space_id).await?);
     }
     Ok(users)
 }
@@ -212,7 +233,7 @@ async fn revoked_deliveries(
             str_field(payload, "subjectRelation"),
         ) {
             (Some(set_type), Some(set_id), Some(set_relation)) => {
-                userset_members(conn, org, set_type, set_id, set_relation).await?
+                userset_members(conn, org, row.id, set_type, set_id, set_relation).await?
             }
             _ => Vec::new(),
         },
@@ -220,7 +241,7 @@ async fn revoked_deliveries(
             str_field(payload, "subjectType"),
             uuid_field(payload, "subjectId"),
         ) {
-            (Some("space"), Some(space_id)) => space_people(conn, org, space_id).await?,
+            (Some("space"), Some(space_id)) => space_people(conn, org, row.id, space_id).await?,
             _ => Vec::new(),
         },
         _ => Vec::new(),
@@ -236,7 +257,7 @@ async fn trashed_deliveries(
         tracing::warn!(outbox_id = %row.id, "asset.trashed row has no org; no frames");
         return Ok(Vec::new());
     };
-    let users = asset_people(conn, org, row.aggregate_id).await?;
+    let users = asset_people(conn, org, row.id, row.aggregate_id).await?;
     Ok(framed(
         org,
         users,
