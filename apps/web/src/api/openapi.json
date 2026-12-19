@@ -19674,10 +19674,16 @@
       },
       "PatchTeamRequest": {
         "type": "object",
-        "description": "Request body to update a team. Explicit `null` on any field is rejected with `400`.",
+        "description": "Request body to update a team. Explicit `null` is rejected with `400` on every\nfield except `defaultSpaceId`, where it clears the team's default Space.",
         "properties": {
           "autoSpace": {
             "type": "boolean"
+          },
+          "defaultSpaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
             "type": "string"

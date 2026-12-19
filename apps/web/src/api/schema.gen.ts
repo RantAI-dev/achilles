@@ -3790,9 +3790,13 @@ export interface components {
             teamId?: string | null;
             visibility?: string | null;
         };
-        /** @description Request body to update a team. Explicit `null` on any field is rejected with `400`. */
+        /**
+         * @description Request body to update a team. Explicit `null` is rejected with `400` on every
+         *     field except `defaultSpaceId`, where it clears the team's default Space.
+         */
         PatchTeamRequest: {
             autoSpace?: boolean;
+            defaultSpaceId?: string | null;
             description?: string;
             handle?: string;
             leadId?: string;
