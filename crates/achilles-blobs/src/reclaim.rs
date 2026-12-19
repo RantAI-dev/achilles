@@ -34,8 +34,10 @@ pub const BLOB_RECLAIM_GRACE_SECS: i64 = 86_400;
 /// Cancelled bytes no longer count toward the storage limit, so this bounds how many of them an
 /// upload and cancel loop can keep in the store.
 pub const CANCELLED_BLOB_RECLAIM_GRACE_SECS: i64 = 3_600;
-/// A runner can hold only a job that is due, and its result is invisible until it commits. A job
-/// due sooner than this may be running already, so it does not count as waiting.
+/// A waiting job must still lie ahead when the cancel that relies on it commits. A job that comes
+/// due while the cancel is open could run first, still see the reservation, defer for good and
+/// leave the blob without a reclaim. The lead is far longer than a request transaction may take;
+/// its only cost is a second job for a cancel repeated in the last minutes of the wait.
 const WAITING_RECLAIM_MIN_LEAD_SECS: i32 = 600;
 
 /// The whole run, including the database work. The S3 call below gets less, so a slow store
