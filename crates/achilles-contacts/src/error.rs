@@ -110,39 +110,40 @@ impl From<ContactsError> for ApiError {
             }
             ContactsError::TeamEvents(cause) => storage_error(cause.is_retryable, cause),
             ContactsError::TeamSpace(cause) => {
-                let code = if cause.is_retryable {
+                let retryable = cause.is_retryable;
+                let code = if retryable {
                     ErrorCode::Unavailable
                 } else {
                     ErrorCode::Internal
                 };
-                Self::new(code).with_cause(cause)
+                let api = Self::new(code).with_cause(cause);
+                if retryable {
+                    api.with_retry_after(5)
+                } else {
+                    api
+                }
             }
             ContactsError::Database(cause) => {
                 storage_error(achilles_db::is_retryable_error(&cause), cause)
             }
-            ContactsError::CommitUnknown(cause) => {
-                Self::new(ErrorCode::Unavailable).with_cause(cause)
-            }
+            ContactsError::CommitUnknown(cause) => Self::new(ErrorCode::Unavailable)
+                .with_cause(cause)
+                .with_retry_after(5),
         }
     }
 }
 
-/// A storage failure's envelope: `503 unavailable` when a fresh transaction may clear
-/// it, else `500 internal`. A lock or pool timeout — the busy-server texts the core
-/// cause helper recognises — also carries `Retry-After: 5`, as it did when these arms
-/// reached the same answer through `with_cause` alone.
+/// A storage failure's envelope: `503 unavailable` with `Retry-After: 5` when a fresh
+/// transaction may clear it (the flag decides, per docs/conventions.md on a dependency
+/// that is down), else `500 internal`. The internal path keeps the core cause helper's
+/// lock/pool-timeout flip, unchanged.
 fn storage_error(retryable: bool, cause: impl std::fmt::Display) -> ApiError {
-    use achilles_core::error::{is_lock_timeout, is_pool_timeout};
-
-    let text = cause.to_string();
-    let busy = is_lock_timeout(&text) || is_pool_timeout(&text);
-    let code = if retryable || busy {
-        ErrorCode::Unavailable
-    } else {
-        ErrorCode::Internal
-    };
-    let api = ApiError::new(code).with_cause(text);
-    if busy { api.with_retry_after(5) } else { api }
+    if retryable {
+        return ApiError::new(ErrorCode::Unavailable)
+            .with_cause(cause)
+            .with_retry_after(5);
+    }
+    ApiError::new(ErrorCode::Internal).with_cause(cause)
 }
 
 #[cfg(test)]
@@ -215,7 +216,7 @@ mod tests {
                 ErrorCode::PermissionDenied,
             ),
             (
-                ContactsError::Database(sqlx::Error::Decode("bad value".to_owned().into())),
+                ContactsError::Database(sqlx::Error::ColumnNotFound("x".to_owned())),
                 ErrorCode::Internal,
             ),
             (
@@ -246,9 +247,31 @@ mod tests {
     }
 
     #[test]
+    fn retryable_storage_answers_carry_retry_after_from_the_flag() {
+        let failover = ApiError::from(database_error("57P01"));
+        assert_eq!(failover.code(), ErrorCode::Unavailable);
+        assert_eq!(
+            failover.retry_after(),
+            Some(5),
+            "a failover answer carries Retry-After: 5 without reading the cause text"
+        );
+        let commit = ApiError::from(ContactsError::CommitUnknown(
+            "connection lost during commit".to_owned(),
+        ));
+        assert_eq!(commit.code(), ErrorCode::Unavailable);
+        assert_eq!(commit.retry_after(), Some(5));
+        let space = ApiError::from(ContactsError::TeamSpace(TeamSpaceError {
+            message: "failover".to_owned(),
+            is_retryable: true,
+        }));
+        assert_eq!(space.code(), ErrorCode::Unavailable);
+        assert_eq!(space.retry_after(), Some(5));
+    }
+
+    #[test]
     fn internal_errors_never_show_their_cause() {
-        let api = ApiError::from(ContactsError::Database(sqlx::Error::Decode(
-            "secret_column".to_owned().into(),
+        let api = ApiError::from(ContactsError::Database(sqlx::Error::ColumnNotFound(
+            "secret_column".to_owned(),
         )));
         assert!(!api.public_message().contains("secret_column"));
 

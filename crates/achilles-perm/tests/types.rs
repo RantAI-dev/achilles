@@ -113,6 +113,11 @@ fn errors_map_to_registry_codes_without_leaking_storage_text() {
         ErrorCode::Unavailable,
         "a retryable storage failure answers 503, not 500"
     );
+    assert_eq!(
+        retryable.retry_after(),
+        Some(5),
+        "a retryable storage failure carries Retry-After: 5 from the flag"
+    );
     assert!(
         !retryable.public_message().contains("10.0.0.5"),
         "{}",
