@@ -404,3 +404,213 @@ async fn a_connection_cut_during_the_meeting_open_check_retries_and_stores_one_m
     );
     db.finish().await;
 }
+
+/// Arms a one-shot trigger that ends the caller's backend when a meeting
+/// tuple is inserted, so the roster tuple write fails on a dead connection.
+/// The sequence guard survives the dying transaction's rollback.
+async fn arm_meeting_tuple_insert_kill(pool: &PgPool, slug: &str) {
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "CREATE SEQUENCE kill_seq_{slug};
+         CREATE FUNCTION kill_once_{slug}() RETURNS trigger AS $fn$
+         BEGIN
+             IF nextval('kill_seq_{slug}') = 1 THEN
+                 PERFORM pg_terminate_backend(pg_backend_pid(), 5000);
+             END IF;
+             RETURN NEW;
+         END $fn$ LANGUAGE plpgsql;
+         CREATE TRIGGER kill_{slug} AFTER INSERT ON permission_tuples \
+         FOR EACH ROW WHEN (NEW.object_type = 'meeting') \
+         EXECUTE FUNCTION kill_once_{slug}()"
+    )))
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_connection_cut_at_the_roster_tuple_insert_retries_and_links_one_meeting() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "tuplecut", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(
+            &w.host,
+            daily_series(Some("team"), Some(team), &[w.attendee.user_id]),
+        )
+        .await
+        .unwrap();
+    arm_meeting_tuple_insert_kill(&db.pool, "tuplecut").await;
+
+    let occurrence = w
+        .calendar
+        .add_occurrence_conference(&w.host, master.id, Some(KEY1))
+        .await
+        .unwrap();
+    let meeting_id = meeting_id_of(&occurrence.conference).expect("own meeting linked");
+
+    let meetings: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
+        .bind(w.org)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        meetings, 1,
+        "the cut tuple write and its retry left exactly one meeting"
+    );
+    let cleanup_jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND dedupe_key = $3",
+    )
+    .bind(w.org)
+    .bind(KIND_CALENDAR_NOTICE)
+    .bind(achilles_core::meetings::not_stored_dedupe_key(meeting_id))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cleanup_jobs, 1,
+        "exactly one not-stored cleanup job was scheduled"
+    );
+    db.finish().await;
+}
+
+/// A provisioner whose first reply is lost after its commit landed: the
+/// meeting and its cleanup job stand committed, the caller sees a retryable
+/// failure. A racing edit then stores the occurrence under another id.
+struct LostReplyProvisioner {
+    inner: Arc<dyn achilles_core::meetings::ConferenceProvisioner>,
+    race: EventService,
+    host: achilles_contacts::Caller,
+    master_id: Uuid,
+    fired: std::sync::atomic::AtomicBool,
+}
+
+impl achilles_core::meetings::ConferenceProvisioner for LostReplyProvisioner {
+    fn provision<'a>(
+        &'a self,
+        request: achilles_core::meetings::ProvisionConferenceRequest,
+    ) -> achilles_core::meetings::BoxFuture<
+        'a,
+        Result<achilles_core::meetings::ConferenceLink, achilles_core::meetings::ConferenceError>,
+    > {
+        Box::pin(async move {
+            let link = self.inner.provision(request).await?;
+            if !self.fired.swap(true, Ordering::SeqCst) {
+                self.race
+                    .add_occurrence_conference(&self.host, self.master_id, Some(KEY1))
+                    .await
+                    .map_err(|err| achilles_core::meetings::ConferenceError::Internal {
+                        message: err.to_string(),
+                        retry: achilles_core::error::RetryClass::Refused,
+                    })?;
+                return Err(achilles_core::meetings::ConferenceError::Internal {
+                    message: "connection closed during commit".to_owned(),
+                    retry: achilles_core::error::RetryClass::Retryable,
+                });
+            }
+            Ok(link)
+        })
+    }
+
+    fn deliver<'a>(
+        &'a self,
+        org_id: Uuid,
+        notice: achilles_core::meetings::CalendarNotice,
+    ) -> achilles_core::meetings::BoxFuture<'a, Result<(), achilles_core::meetings::ConferenceError>>
+    {
+        self.inner.deliver(org_id, notice)
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> achilles_core::meetings::BoxFuture<'a, Result<(), achilles_core::meetings::ConferenceError>>
+    {
+        self.inner.cancel(org_id, meeting_id)
+    }
+
+    fn event_cancelled<'a>(
+        &'a self,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> achilles_core::meetings::BoxFuture<'a, Result<(), achilles_core::meetings::ConferenceError>>
+    {
+        self.inner.event_cancelled(org_id, meeting_id)
+    }
+}
+
+#[tokio::test]
+async fn a_lost_provision_reply_raced_by_another_edit_leaves_one_open_linked_meeting_after_cleanup()
+{
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "lostreply", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(
+            &w.host,
+            daily_series(Some("team"), Some(team), &[w.attendee.user_id]),
+        )
+        .await
+        .unwrap();
+    let race = EventService::new(w.pool.clone())
+        .with_conference(real_provisioner(&w.pool))
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()));
+    let calendar = EventService::new(w.pool.clone())
+        .with_conference(Arc::new(LostReplyProvisioner {
+            inner: real_provisioner(&w.pool),
+            race,
+            host: w.host.clone(),
+            master_id: master.id,
+            fired: std::sync::atomic::AtomicBool::new(false),
+        }))
+        .with_meeting_open_check(Arc::new(PgMeetingOpenCheck::new()));
+
+    let occurrence = calendar
+        .add_occurrence_conference(&w.host, master.id, Some(KEY1))
+        .await
+        .unwrap();
+    let linked = meeting_id_of(&occurrence.conference).expect("own meeting linked");
+    let both: Vec<Uuid> =
+        sqlx::query_scalar("SELECT id FROM meetings WHERE org_id = $1 ORDER BY id")
+            .bind(w.org)
+            .fetch_all(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        both.len(),
+        2,
+        "the lost reply left its meeting beside the linked one"
+    );
+    let orphan = *both.iter().find(|id| **id != linked).unwrap();
+
+    // The cleanup job is scheduled a minute out; make it due, as time passing would.
+    sqlx::query("UPDATE scheduled_jobs SET run_at = now() - interval '1 second' WHERE org_id = $1 AND dedupe_key = $2")
+        .bind(w.org)
+        .bind(achilles_core::meetings::not_stored_dedupe_key(orphan))
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    run_notice_jobs(&w.pool, w.org).await;
+
+    assert_eq!(
+        meeting_row(&db.pool, orphan).await.status,
+        "ended",
+        "the cleanup job ended the orphaned meeting"
+    );
+    assert_ne!(
+        meeting_row(&db.pool, linked).await.status,
+        "ended",
+        "the linked meeting stays open"
+    );
+    let open: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1 AND status <> 'ended'")
+            .bind(w.org)
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(open, 1, "exactly one open meeting remains: the linked one");
+    db.finish().await;
+}

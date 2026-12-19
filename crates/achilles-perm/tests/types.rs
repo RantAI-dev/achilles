@@ -125,7 +125,7 @@ fn errors_map_to_registry_codes_without_leaking_storage_text() {
     );
     let lock_timeout = ApiError::from(PermError::Storage {
         cause: "error returned from database: canceling statement due to lock timeout".to_owned(),
-        retry: achilles_core::error::RetryClass::Retryable,
+        retry: achilles_core::error::RetryClass::TimedOut,
     });
     assert_eq!(lock_timeout.code(), ErrorCode::Unavailable);
     assert_eq!(
