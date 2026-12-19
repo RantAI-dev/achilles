@@ -21,7 +21,7 @@ use crate::assets::view::AccessContext;
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode, is_rfc3339};
-use crate::storage::{apply_ref_delta, lock_org_storage, retry_retryable};
+use crate::storage::{apply_ref_delta, lock_org_storage, retry_retryable, retry_retryable_within};
 
 /// Why a trashed asset is being purged permanently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,10 +85,20 @@ const EMPTY_TRASH_PAGE: usize = 100;
 /// all; at the bound the walk stops and `has_more` reports the rows left.
 const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 
-/// The total time one Empty Trash call may spend walking, purge attempts and their retry
-/// backoffs included: at the budget the walk stops with a partial outcome, so one HTTP
-/// call cannot run past its timeout however many assets contend.
-const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(20);
+/// The total time one Empty Trash call may spend before its deadline, managed-Space read,
+/// walk and `hasMore` probe included, checked between units of work: at the deadline the
+/// walk and the probe stop with a partial outcome, and no purge retry starts.
+///
+/// No response-time limit is set in front of the server (Caddy's `response_header_timeout`
+/// is unset there, the server sets no request timeout, and the web client sets no abort
+/// timeout); the smallest explicit duration on the `/v1` proxy path in deploy/ is
+/// `lb_try_duration 20s`, the upstream-selection wait. The budget stays below it with room
+/// for the units that run after the deadline: one purge attempt already in flight, whose
+/// lock waits end at the request transaction's 5 s `lock_timeout` (the storage purge hook
+/// runs statements on that same transaction, so its waits end there too), one probe page,
+/// and the audit transaction. Their statements are indexed single-row work, so the room is
+/// for the lock wait, not for a scan.
+const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(10);
 
 /// One page of Empty Trash candidates in `(trashed_at, id)` keyset order, newest first.
 /// The cursor bound is a plain row comparison with no `IS NULL` alternative: wrapped in
@@ -389,11 +399,15 @@ impl WorkspaceService {
     /// continues after the rows an earlier call already examined: the walk stops at the
     /// scan bound or the attempt limit with `next_cursor` set, so a purgeable asset behind
     /// more held rows than one call may scan is reached by the next call, never rescanned
-    /// from the top forever. The whole walk is bounded by `EMPTY_TRASH_TIME_BUDGET`;
-    /// at the budget it stops the same way, with the partial outcome audited and
-    /// `next_cursor` set to resume from — except a budget spent before the first row
-    /// with no incoming cursor, which leaves `next_cursor` `None` beside `has_more`
-    /// true: then `None` means start again from the top.
+    /// from the top forever. The whole call is bounded by `EMPTY_TRASH_TIME_BUDGET`,
+    /// measured from before the managed-Space read and checked between page reads,
+    /// between assets, before each purge retry and between probe pages; at the deadline
+    /// it stops the same way, with the partial outcome audited and `next_cursor` set to
+    /// resume from — except a budget spent before the first row with no incoming cursor,
+    /// which leaves `next_cursor` `None` beside `has_more` true: then `None` means start
+    /// again from the top. The audit transaction always runs after the deadline: it is
+    /// the record the partial outcome needs, and one attempt already in flight finishes
+    /// its commit rather than being cut halfway through.
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
@@ -419,8 +433,9 @@ impl WorkspaceService {
         budget: Duration,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
         let mut cursor = trash_cursor(cursor)?;
-        let manageable = self.manageable_space_ids(caller).await?;
         let started = tokio::time::Instant::now();
+        let deadline = started + budget;
+        let manageable = self.manageable_space_ids(caller).await?;
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
         let mut scanned = 0_usize;
@@ -473,10 +488,13 @@ impl WorkspaceService {
                     continue;
                 }
                 let asset_id = *asset_id;
-                let result = retry_retryable(|| async move {
-                    self.purge_once_for(caller, asset_id, PurgeReason::EmptyTrash)
-                        .await
-                })
+                let result = retry_retryable_within(
+                    || async move {
+                        self.purge_once_for(caller, asset_id, PurgeReason::EmptyTrash)
+                            .await
+                    },
+                    deadline,
+                )
                 .await;
                 match result {
                     Ok(asset_outcome) => {
@@ -523,7 +541,7 @@ impl WorkspaceService {
             outcome.has_more = true;
         } else if !exhausted {
             match self
-                .trash_has_more(caller, &manageable, cursor.as_ref())
+                .trash_has_more(caller, &manageable, cursor.as_ref(), deadline)
                 .await
             {
                 Ok(more) => outcome.has_more = more,
@@ -622,19 +640,21 @@ impl WorkspaceService {
     }
 
     /// Whether purgeable rows remain past `cursor`: probes pages forward, bounded like the
-    /// walk, until a row not under legal hold shows, the candidates run out, or the probe
-    /// bound cuts the answer short (reported as more left, since the holds are unknown).
+    /// walk and checked against `deadline` between pages, until a row not under legal hold
+    /// shows, the candidates run out, or a bound cuts the answer short (reported as more
+    /// left, since the holds are unknown).
     /// Permission is not probed: it is judged on each locked row at its purge.
     async fn trash_has_more(
         &self,
         caller: &WorkspaceCaller,
         manageable: &[Uuid],
         cursor: Option<&(String, Uuid)>,
+        deadline: tokio::time::Instant,
     ) -> Result<bool, WorkspaceError> {
         let mut cursor = cursor.cloned();
         let mut probed = 0_usize;
         loop {
-            if probed >= EMPTY_TRASH_MAX_SCANNED {
+            if probed >= EMPTY_TRASH_MAX_SCANNED || tokio::time::Instant::now() >= deadline {
                 return Ok(true);
             }
             let page = self.trash_page(caller, manageable, cursor.as_ref()).await?;
