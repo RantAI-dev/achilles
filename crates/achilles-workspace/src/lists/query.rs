@@ -231,6 +231,114 @@ const GRANT_EXISTS: &str = "EXISTS (SELECT 1 FROM workspace_asset_grants g \
 /// like My Drive and its name never reaches a cursor.
 const SPACE_KEY: &str = "CASE WHEN a.space_id = ANY($7) THEN s.name ELSE '' END";
 
+/// The exact SQL `run_list` executes for one view and sort, binds in the order
+/// `run_list` binds them: org, caller, space filter, search text, kinds, owner filter,
+/// viewable Spaces, principal types, principal ids, cursor key 1, cursor key 2, cursor
+/// id, limit + 1, manageable Spaces. Exported for generic-plan tests, as the Empty
+/// Trash page SQL is.
+pub fn list_sql(view: View, sort: AssetSort) -> String {
+    let join = if view == View::Starred {
+        "JOIN workspace_asset_stars st ON st.org_id = a.org_id \
+         AND st.asset_id = a.id AND st.user_id = $2 "
+    } else {
+        ""
+    };
+    let view_where = match view {
+        View::MyDrive => "a.owner_id = $2 AND a.space_id IS NULL".to_owned(),
+        View::Space => "a.space_id = $3".to_owned(),
+        View::SharedWithMe => format!("a.owner_id <> $2 AND {GRANT_EXISTS}"),
+        View::Starred => format!("(a.owner_id = $2 OR a.space_id = ANY($7) OR {GRANT_EXISTS})"),
+        // Only what the caller may restore: their own assets, plus any asset in a Space
+        // they manage (`$14`).
+        View::Trash => "a.owner_id = $2 OR a.space_id = ANY($14)".to_owned(),
+    };
+    let trash_filter = if view == View::Trash {
+        "a.trashed_at IS NOT NULL"
+    } else {
+        "a.trashed_at IS NULL"
+    };
+    let (cmp, dir) = if sort.descending {
+        ("<", "DESC")
+    } else {
+        (">", "ASC")
+    };
+    let (keyset, order) = match sort.key {
+        // The timestamp keysets bind a plain row comparison, never an `IS NULL OR`
+        // alternative: wrapped in an `OR`, the planner keeps the bound out of the
+        // index condition under a generic plan and the ordered index scan walks past
+        // every newer row on each page (W4-47's purge finding, checked for lists in
+        // lists_keyset_pg). `run_list` binds the +/-infinity sentinel and the nil
+        // uuid when no cursor came in, so the first page admits every row. The text
+        // sorts keep the `IS NULL OR` form: no index carries their order, so there
+        // is no index condition for the bound to leave.
+        AssetSortKey::UpdatedAt => (
+            format!("((a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"),
+            format!("a.updated_at {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Title => (
+            format!("($10::text IS NULL OR (a.title, a.id) {cmp} ($10::text, $12::uuid))"),
+            format!("a.title {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Owner => (
+            format!("($10::text IS NULL OR (u.display_name, a.id) {cmp} ($10::text, $12::uuid))"),
+            format!("u.display_name {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Kind => (
+            format!(
+                "($10::text IS NULL OR (a.kind, a.title, a.id) \
+                 {cmp} ($10::text, $11::text, $12::uuid))"
+            ),
+            format!("a.kind {dir}, a.title {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Space => (
+            format!("($10::text IS NULL OR ({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid))"),
+            format!("{SPACE_KEY} {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::TrashedAt => (
+            format!("((a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"),
+            format!("a.trashed_at {dir}, a.id {dir}"),
+        ),
+    };
+    let sql = format!(
+        "SELECT a.id AS id, a.org_id AS org_id, a.kind AS kind, a.title AS title, \
+         a.owner_id AS owner_id, \
+         u.display_name AS owner_display_name, a.space_id AS space_id, s.name AS space_name, \
+         to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS trashed_at, \
+         to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS purge_at, \
+         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS created_at, \
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS updated_at, \
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+           AS updated_sort_key, \
+         {SPACE_KEY} AS space_sort_key, \
+         coalesce(to_char(a.trashed_at AT TIME ZONE 'UTC', \
+           'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '') AS trashed_sort_key, \
+         b.size AS file_size_bytes, b.content_type AS file_content_type, \
+         CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
+           AS file_has_thumbnail, \
+         fv.id AS file_version_id \
+         FROM workspace_assets a \
+         JOIN users u ON u.id = a.owner_id \
+         LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
+         LEFT JOIN workspace_file_versions fv \
+           ON fv.org_id = a.org_id AND fv.asset_id = a.id AND fv.id = a.current_file_version_id \
+         LEFT JOIN blobs b ON b.org_id = fv.org_id AND b.id = fv.blob_id \
+         {join} \
+         WHERE a.org_id = $1 AND {trash_filter} AND ({view_where}) \
+           AND ($3::uuid IS NULL OR a.space_id = $3) \
+           AND ($4::text IS NULL OR a.title ILIKE '%' || $4 || '%' ESCAPE '\\') \
+           AND ($5::text[] = '{{}}'::text[] OR a.kind = ANY($5)) \
+           AND ($6::uuid IS NULL OR a.owner_id = $6) \
+           AND {keyset} \
+         ORDER BY {order} \
+         LIMIT $13"
+    );
+    sql
+}
+
 /// Runs one view: validates the space filter and the cursor binding, pages by keyset,
 /// and computes each row's view through `assets::view::asset_view`.
 pub(crate) async fn run_list(
@@ -319,6 +427,26 @@ pub(crate) async fn run_list(
                 (Some(decoded.k), None, Some(decoded.id))
             }
         };
+    // No incoming cursor on a timestamp sort binds the sentinel bound instead of a
+    // NULL alternative (see the keysets in `list_sql`), so the bound stays an index
+    // condition from the first page.
+    let (cursor_k1, cursor_id) = if cursor_k1.is_none()
+        && matches!(sort.key, AssetSortKey::UpdatedAt | AssetSortKey::TrashedAt)
+    {
+        (
+            Some(
+                if sort.descending {
+                    "+infinity"
+                } else {
+                    "-infinity"
+                }
+                .to_owned(),
+            ),
+            Some(Uuid::nil()),
+        )
+    } else {
+        (cursor_k1, cursor_id)
+    };
 
     let access = AccessContext::load(conn, ctx).await?;
     let viewable: Vec<Uuid> = access.viewer_space_ids.iter().copied().collect();
@@ -336,103 +464,9 @@ pub(crate) async fn run_list(
         .map(|p| p.subject_id())
         .collect();
 
-    let join = if view == View::Starred {
-        "JOIN workspace_asset_stars st ON st.org_id = a.org_id \
-         AND st.asset_id = a.id AND st.user_id = $2 "
-    } else {
-        ""
-    };
-    let view_where = match view {
-        View::MyDrive => "a.owner_id = $2 AND a.space_id IS NULL".to_owned(),
-        View::Space => "a.space_id = $3".to_owned(),
-        View::SharedWithMe => format!("a.owner_id <> $2 AND {GRANT_EXISTS}"),
-        View::Starred => format!("(a.owner_id = $2 OR a.space_id = ANY($7) OR {GRANT_EXISTS})"),
-        // Only what the caller may restore: their own assets, plus any asset in a Space
-        // they manage (`$14`).
-        View::Trash => "a.owner_id = $2 OR a.space_id = ANY($14)".to_owned(),
-    };
-    let trash_filter = if view == View::Trash {
-        "a.trashed_at IS NOT NULL"
-    } else {
-        "a.trashed_at IS NULL"
-    };
-    let (cmp, dir) = if sort.descending {
-        ("<", "DESC")
-    } else {
-        (">", "ASC")
-    };
-    let (keyset, order) = match sort.key {
-        AssetSortKey::UpdatedAt => (
-            format!(
-                "($10::text IS NULL OR (a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"
-            ),
-            format!("a.updated_at {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Title => (
-            format!("($10::text IS NULL OR (a.title, a.id) {cmp} ($10::text, $12::uuid))"),
-            format!("a.title {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Owner => (
-            format!("($10::text IS NULL OR (u.display_name, a.id) {cmp} ($10::text, $12::uuid))"),
-            format!("u.display_name {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Kind => (
-            format!(
-                "($10::text IS NULL OR (a.kind, a.title, a.id) \
-                 {cmp} ($10::text, $11::text, $12::uuid))"
-            ),
-            format!("a.kind {dir}, a.title {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Space => (
-            format!("($10::text IS NULL OR ({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid))"),
-            format!("{SPACE_KEY} {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::TrashedAt => (
-            format!(
-                "($10::text IS NULL OR (a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"
-            ),
-            format!("a.trashed_at {dir}, a.id {dir}"),
-        ),
-    };
     let kind_names: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
     let q_pattern = query.q.as_deref().map(escape_like);
-    let sql = format!(
-        "SELECT a.id AS id, a.org_id AS org_id, a.kind AS kind, a.title AS title, \
-         a.owner_id AS owner_id, \
-         u.display_name AS owner_display_name, a.space_id AS space_id, s.name AS space_name, \
-         to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS trashed_at, \
-         to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS purge_at, \
-         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS created_at, \
-         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS updated_at, \
-         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-           AS updated_sort_key, \
-         {SPACE_KEY} AS space_sort_key, \
-         coalesce(to_char(a.trashed_at AT TIME ZONE 'UTC', \
-           'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '') AS trashed_sort_key, \
-         b.size AS file_size_bytes, b.content_type AS file_content_type, \
-         CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
-           AS file_has_thumbnail, \
-         fv.id AS file_version_id \
-         FROM workspace_assets a \
-         JOIN users u ON u.id = a.owner_id \
-         LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
-         LEFT JOIN workspace_file_versions fv \
-           ON fv.org_id = a.org_id AND fv.asset_id = a.id AND fv.id = a.current_file_version_id \
-         LEFT JOIN blobs b ON b.org_id = fv.org_id AND b.id = fv.blob_id \
-         {join} \
-         WHERE a.org_id = $1 AND {trash_filter} AND ({view_where}) \
-           AND ($3::uuid IS NULL OR a.space_id = $3) \
-           AND ($4::text IS NULL OR a.title ILIKE '%' || $4 || '%' ESCAPE '\\') \
-           AND ($5::text[] = '{{}}'::text[] OR a.kind = ANY($5)) \
-           AND ($6::uuid IS NULL OR a.owner_id = $6) \
-           AND {keyset} \
-         ORDER BY {order} \
-         LIMIT $13"
-    );
+    let sql = list_sql(view, sort);
     let rows: Vec<RawListRow> = sqlx::query_as::<_, RawListRow>(sqlx::AssertSqlSafe(sql))
         .bind(caller.org_id)
         .bind(caller.user_id)
