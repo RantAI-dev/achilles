@@ -166,6 +166,18 @@ impl WorkspaceService {
         };
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // Canonical order is teams before workspace_spaces: when the input names a
+        // team, take KEY SHARE on that team row before the Space lock below, so this
+        // PATCH cannot deadlock against a team write holding the team and reaching
+        // for the Space. A missing team reads nothing here and the UPDATE's foreign
+        // key answers exactly as before.
+        if let Some(Some(team_id)) = input.team_id {
+            sqlx::query("SELECT id FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
+                .bind(caller.org_id)
+                .bind(team_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
             .await?
             .ok_or(WorkspaceError::NotFound)?;

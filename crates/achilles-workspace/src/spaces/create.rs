@@ -133,6 +133,16 @@ impl WorkspaceService {
         };
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // Same canonical order as the Space PATCH: a named team is KEY SHAREd before
+        // the INSERT's own foreign-key check would take it. A missing team reads
+        // nothing here and the INSERT answers exactly as before.
+        if let Some(team_id) = input.team_id {
+            sqlx::query("SELECT id FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
+                .bind(caller.org_id)
+                .bind(team_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         sqlx::query(
             "INSERT INTO workspace_spaces \
              (id, org_id, name, description, visibility, default_access, team_id, \

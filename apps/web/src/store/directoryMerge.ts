@@ -63,13 +63,14 @@ export function mergeDirectoryTeams(
         memberSet.add(entry.id);
       }
     }
-    // The linked-space fallback is only for a team the context has not seen; a known team keeps its
-    // own value, including a cleared (undefined) default space.
+    // An explicit null is the server's answer (the link was cleared), so it wins over every
+    // fallback. Only an absent field falls back: to a known team's own value, else to the first
+    // context space linked to a team the context has not seen.
     const known = prevById.get(team.id);
     const defaultSpaceId =
-      team.defaultSpaceId ??
-      (known ? known.defaultSpaceId : spaces.find((s) => s.teamId === team.id)?.id) ??
-      undefined;
+      team.defaultSpaceId === undefined
+        ? ((known ? known.defaultSpaceId : spaces.find((s) => s.teamId === team.id)?.id) ?? undefined)
+        : (team.defaultSpaceId ?? undefined);
 
     return {
       id: team.id,

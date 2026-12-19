@@ -397,7 +397,7 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Delete Team' }));
     expect(
       within(dialog2).getByText(
-        "Projects and Spaces will remain intact. Team Spaces will become Company-visible. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
+        "Projects and Spaces will remain intact. Team Spaces stay intact but lose team access and their team link. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
       )
     ).toBeTruthy();
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Confirm Delete' }));
@@ -425,7 +425,7 @@ describe('ManageTeamDialog', () => {
     );
   });
 
-  it('names a default Space outside the visible list and offers no None for it', async () => {
+  it('names a default Space outside the visible list and still offers None for it', async () => {
     mountSeededDialog({
       door: 'demo',
       asLead: false,
@@ -442,7 +442,7 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(spaceSelect);
     const options = await screen.findAllByRole('option');
     expect(options.some((o) => o.textContent?.trim() === 'A Space you cannot see')).toBe(true);
-    expect(options.some((o) => o.textContent?.includes('None'))).toBe(false);
+    expect(options.some((o) => o.textContent?.includes('None'))).toBe(true);
   });
 
   it('says that the Spaces load, or could not be loaded, instead of naming the Space unseen', async () => {
@@ -574,10 +574,15 @@ describe('ManageTeamDialog', () => {
     const { calls, team, dialog, spacesReads, before } = await openForWrites();
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Linked Default Space' }));
     await userEvent.click(await screen.findByRole('option', { name: /None/ }));
+    // Clearing also turns the automatic Space off, and the field says so.
+    expect(
+      within(dialog).getByText('Choosing None also turns the automatic Space off.')
+    ).toBeTruthy();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
     expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
       defaultSpaceId: null,
+      autoSpace: false,
     });
     await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
   });

@@ -52,7 +52,7 @@ async function createTeam(fetch: Fetch, cookie: string, handle: string): Promise
 
 describe('PATCH team defaultSpaceId on the demo door', () => {
   test('links a company Space, clears with null, and refuses hidden Spaces with one message', async () => {
-    const { fetch } = demo();
+    const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
     const team = await createTeam(fetch, alex, 'default-space-team');
@@ -69,9 +69,15 @@ describe('PATCH team defaultSpaceId on the demo door', () => {
     const denied = await patch(maya, { defaultSpaceId: company });
     expect(denied.status).toBe(403);
 
+    const spaceRecord = store.workspace.spaces.get(company)!;
+    spaceRecord.updatedAt = '2000-01-01T00:00:00.000Z';
     const linked = await patch(alex, { defaultSpaceId: company });
     expect(linked.status).toBe(200);
     expect(((await linked.json()) as { defaultSpaceId: string }).defaultSpaceId).toBe(company);
+    // Linking moves the Space's updatedAt, as on the server, and the audit names the field.
+    expect(spaceRecord.updatedAt).not.toBe('2000-01-01T00:00:00.000Z');
+    const linkAudit = store.auditLogs.filter((r) => r.action === 'team.updated' && r.objectId === team).at(-1);
+    expect(linkAudit?.metadata).toEqual({ fields: ['defaultSpaceId'] });
 
     const messages: string[] = [];
     for (const bad of ['not-a-uuid', priv, '94bcde57-5863-5a56-8dac-48bc39c90cef']) {
@@ -93,8 +99,11 @@ describe('PATCH team defaultSpaceId on the demo door', () => {
     expect(teamBody.autoSpace).toBe(true);
     expect(teamBody.defaultSpaceId).toBe(company);
 
+    spaceRecord.updatedAt = '2000-01-01T00:00:00.000Z';
     const cleared = await patch(alex, { autoSpace: false, defaultSpaceId: null });
     expect(cleared.status).toBe(200);
     expect(((await cleared.json()) as { defaultSpaceId: string | null }).defaultSpaceId).toBeNull();
+    // Clearing moves the old Space's updatedAt too.
+    expect(spaceRecord.updatedAt).not.toBe('2000-01-01T00:00:00.000Z');
   });
 });

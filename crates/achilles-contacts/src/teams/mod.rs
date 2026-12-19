@@ -8,8 +8,8 @@ pub(crate) mod validate;
 use std::sync::Arc;
 
 use achilles_perm::{
-    ObjectRef, ObjectType, PermissionService, PgTupleWriter, Relation, Subject, SubjectType, Tuple,
-    TupleSubject,
+    BoxFuture, ObjectRef, ObjectType, PermissionService, PgTupleWriter, Relation, Subject,
+    SubjectType, Tuple, TupleSubject,
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -93,6 +93,15 @@ pub struct UpdateTeam {
     pub default_space_id: Option<Option<String>>,
 }
 
+/// Test seam around the team PATCH transaction's commit: replaces `tx.commit()` so a
+/// test can lose the commit response deterministically while the transaction lands.
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(Transaction<'static, Postgres>) -> BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
+
 /// Teams, rosters, and their ReBAC tuples.
 #[derive(Clone)]
 pub struct TeamService {
@@ -101,6 +110,7 @@ pub struct TeamService {
     outbox_wake: Option<Arc<Notify>>,
     space_provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
     clock: Arc<dyn Fn() -> tokio::time::Instant + Send + Sync>,
+    commit_seam: Option<CommitSeam>,
 }
 
 impl TeamService {
@@ -112,6 +122,7 @@ impl TeamService {
             outbox_wake: None,
             space_provisioner: Arc::new(achilles_core::team_space::NoopTeamSpaceProvisioner),
             clock: Arc::new(tokio::time::Instant::now),
+            commit_seam: None,
         }
     }
 
@@ -133,6 +144,15 @@ impl TeamService {
         provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
     ) -> Self {
         self.space_provisioner = provisioner;
+        self
+    }
+
+    /// Installs the commit seam used by the lost-COMMIT acceptance test. Hidden:
+    /// production wiring never sets it, and the real commit runs when it is absent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
         self
     }
 
