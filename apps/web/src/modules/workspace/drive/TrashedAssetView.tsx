@@ -17,6 +17,8 @@ interface TrashedAssetViewProps {
   onBack: () => void;
   /** Back to the Drive section the person was in, closing the file; for a viewer who may not restore. */
   onBackToDrive?: () => void;
+  /** Focus the back button on mount, when this view replaces an open file (a trash frame). */
+  autoFocusBack?: boolean;
 }
 
 /**
@@ -31,6 +33,7 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
   spacesPending,
   onBack,
   onBackToDrive,
+  autoFocusBack,
 }) => {
   const restore = useRestoreAsset();
   const [error, setError] = useState<string | null>(null);
@@ -82,11 +85,11 @@ export const TrashedAssetView: React.FC<TrashedAssetViewProps> = ({
         {/* The Trash list holds exactly the files this person may restore, so only they are
             offered the way back to it; anyone else returns to the Drive section they were in. */}
         {canRestore || !onBackToDrive ? (
-          <Button type="button" variant="outline" size="md" onClick={onBack}>
+          <Button type="button" variant="outline" size="md" onClick={onBack} autoFocus={autoFocusBack}>
             Back to Trash
           </Button>
         ) : (
-          <Button type="button" variant="outline" size="md" onClick={onBackToDrive}>
+          <Button type="button" variant="outline" size="md" onClick={onBackToDrive} autoFocus={autoFocusBack}>
             Back to Drive
           </Button>
         )}
