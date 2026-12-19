@@ -301,7 +301,7 @@ pub(crate) async fn cancel_blob(
         (status = 502, description = "Object store error", body = ErrorEnvelope),
         (
             status = 503,
-            description = "Blob storage is not configured",
+            description = "Blob storage is not configured, or too many completions are running",
             body = ErrorEnvelope,
             headers(("Retry-After" = String, description = "Seconds to wait before retrying"))
         ),
@@ -329,14 +329,38 @@ pub(crate) async fn complete_blob(
             .into_response();
     };
     let span = tracing::Span::current();
-    let task = tokio::spawn(
+    // The result returns over a oneshot: when the client is still connected the handler
+    // renders it and the middleware logs a 5xx once, as for every route. When the client
+    // is gone the send fails and the task logs the failure itself, with the same fields
+    // and level, so a detached failure is never silent and never logged twice.
+    let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(
         async move {
             let _running = running;
-            service.complete(&caller, id).await
+            match service.complete(&caller, id).await {
+                Ok(blob) => {
+                    let _ = result_tx.send(Ok(blob));
+                }
+                Err(err) => {
+                    let api_error = ApiError::from(err);
+                    if result_tx.send(Err(api_error.clone())).is_err() && api_error.status() >= 500
+                    {
+                        let cause = api_error
+                            .cause()
+                            .unwrap_or_else(|| api_error.public_message());
+                        tracing::error!(
+                            request_id = %caller.request_id.as_ref().map_or("", |id| id.as_str()),
+                            code = api_error.code().as_str(),
+                            error = %cause,
+                            "request failed"
+                        );
+                    }
+                }
+            }
         }
         .instrument(span),
     );
-    match task.await {
+    match result_rx.await {
         Ok(Ok(blob)) => (
             StatusCode::OK,
             Json(BlobResponse {
@@ -344,7 +368,7 @@ pub(crate) async fn complete_blob(
             }),
         )
             .into_response(),
-        Ok(Err(err)) => ApiError::from(err).into_response(),
+        Ok(Err(api_error)) => api_error.into_response(),
         Err(err) => {
             tracing::error!(error = %err, "blob completion task failed");
             ApiError::new(ErrorCode::Internal)
