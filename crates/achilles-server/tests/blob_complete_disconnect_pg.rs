@@ -1195,9 +1195,10 @@ async fn seventeenth_complete_for_one_person_is_refused_and_slots_return() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn per_person_slot_returns_after_a_panic() {
+    // Limit one: a leaked permit would refuse the second complete with 503 instead.
     let Some(f) = LimitFixture::new_with_timeout(
         PendingTasks::default(),
-        CompleteTasks::default(),
+        CompleteTasks::with_limits(256, 1),
         Duration::from_secs(30),
         true,
     )
@@ -1212,6 +1213,52 @@ async fn per_person_slot_returns_after_a_panic() {
             response.status(),
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             "a panicked completion frees its per-person slot"
+        );
+    }
+    f.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn per_person_limit_one_frees_after_success_and_error() {
+    // Limit one: a leaked permit after success or error would refuse the next with 503.
+    let Some(f) = LimitFixture::new_with_timeout(
+        PendingTasks::default(),
+        CompleteTasks::with_limits(256, 1),
+        Duration::from_secs(30),
+        false,
+    )
+    .await
+    else {
+        return;
+    };
+    f.store.release_all();
+    let id = f.new_blob("limit-one.txt", b"limit one payload").await;
+    for _ in 0..2 {
+        let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::OK,
+            "a successful completion frees its per-person slot"
+        );
+    }
+    let missing_id = f
+        .new_blob("limit-one-missing.txt", b"missing payload")
+        .await;
+    f.inner
+        .delete(&staging_key(f.org_id, missing_id))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let response = f
+            .app
+            .clone()
+            .oneshot(f.complete_request(missing_id))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::CONFLICT,
+            "a failed completion frees its per-person slot"
         );
     }
     f.db.finish().await;
