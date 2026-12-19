@@ -171,5 +171,10 @@ required-features = ["pg-tests"]
 name = "crdt_router_pg"
 required-features = ["pg-tests"]
 
+# Thumbnail places shared fairly between organizations, through the route in-process.
+[[test]]
+name = "workspace_thumbnail_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
