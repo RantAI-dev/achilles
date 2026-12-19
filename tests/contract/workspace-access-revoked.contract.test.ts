@@ -52,7 +52,7 @@ async function settled(target: { name: string }, objectId: string): Promise<void
     const [row] = await rows<{ open: number }>(
       "SELECT count(*)::int AS open FROM outbox_events \
        WHERE event_type IN ('permission.revoked', 'asset.trashed') AND status <> 'published' \
-         AND (payload->>'objectId' = $1 OR payload->>'assetId' = $1 OR aggregate_id = $1)",
+         AND (payload->>'objectId' = $1 OR payload->>'assetId' = $1 OR aggregate_id = $1::uuid)",
       objectId,
     );
     if (row.open === 0) return;
