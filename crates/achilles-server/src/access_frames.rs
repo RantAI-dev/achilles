@@ -89,11 +89,21 @@ fn uuid_field(payload: &Value, field: &str) -> Option<Uuid> {
     str_field(payload, field).and_then(|text| Uuid::parse_str(text).ok())
 }
 
-/// One frame per person, sorted by user id so a large revocation is deterministic.
+/// One frame per person, sorted by user id so a large revocation is deterministic. When more
+/// than one person is framed, every frame carries `"broad": true` — a plain flag, no count and
+/// no names — so the web spreads its re-read over seconds instead of letting thousands of
+/// people read inside a quarter second.
 fn framed(org: Uuid, users: Vec<Uuid>, data: Value) -> Vec<Delivery> {
     let mut users: Vec<Uuid> = users.into_iter().collect();
     users.sort_unstable();
     users.dedup();
+    let data = if users.len() > 1 {
+        let mut object = data.as_object().cloned().unwrap_or_default();
+        object.insert("broad".to_owned(), Value::Bool(true));
+        Value::Object(object)
+    } else {
+        data
+    };
     users
         .into_iter()
         .map(|user_id| Delivery {
