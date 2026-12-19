@@ -61,7 +61,7 @@ pub fn build_app_with_blobs(
         state,
         auth,
         blobs,
-        crate::PendingTasks::default(),
+        crate::PendingTasks::with_limit(crate::pending_tasks::COMPLETE_MAX_RUNNING),
         Router::new(),
     )
 }
@@ -74,12 +74,12 @@ pub fn build_app_with_org(
 ) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let pending_tasks = org.pending_tasks().clone();
+    let complete_tasks = org.complete_tasks().clone();
     layered(
         state,
         auth,
         blobs,
-        pending_tasks,
+        complete_tasks,
         org::router().with_state(org),
     )
 }
@@ -94,11 +94,11 @@ pub fn build_app_with_realtime(
 ) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let pending_tasks = org.pending_tasks().clone();
+    let complete_tasks = org.complete_tasks().clone();
     let extra = Router::new()
         .merge(org::router().with_state(org))
         .merge(ws::router().with_state(ws));
-    layered(state, auth, blobs, pending_tasks, extra)
+    layered(state, auth, blobs, complete_tasks, extra)
 }
 
 /// The full application including W1-7 chat routes under `/v1/conversations*`.
@@ -111,12 +111,12 @@ pub fn build_app_with_chat(
 ) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let pending_tasks = org.pending_tasks().clone();
+    let complete_tasks = org.complete_tasks().clone();
     let extra = Router::new()
         .merge(org::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat));
-    layered(state, auth, blobs, pending_tasks, extra)
+    layered(state, auth, blobs, complete_tasks, extra)
 }
 
 /// The full application including W2-2 notification routes under `/v1/notifications*` and
@@ -159,9 +159,9 @@ pub fn build_app_for_env(
 ) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let pending_tasks = org.pending_tasks().clone();
+    let complete_tasks = org.complete_tasks().clone();
     let extra = module_routes(org, ws, chat, notifications, None, env, test_jobs, None);
-    layered(state, auth, blobs, pending_tasks, extra)
+    layered(state, auth, blobs, complete_tasks, extra)
 }
 
 /// The full application including W3-5 meetings routes and the `/internal/webhooks/livekit`
@@ -221,7 +221,7 @@ pub fn build_app_with_meetings_and_crdt(
 ) -> Router {
     let org = org.with_blobs(blobs.clone());
     let auth = org.auth.clone();
-    let pending_tasks = org.pending_tasks().clone();
+    let complete_tasks = org.complete_tasks().clone();
     let extra = module_routes(
         org,
         ws,
@@ -233,7 +233,7 @@ pub fn build_app_with_meetings_and_crdt(
         crdt,
     )
     .merge(meetings::router().with_state(meetings));
-    layered_with_webhook(state, auth, blobs, pending_tasks, extra, Some(webhook))
+    layered_with_webhook(state, auth, blobs, complete_tasks, extra, Some(webhook))
 }
 
 /// The module routes both app builders mount, so a module cannot be mounted in one and missed in
@@ -278,21 +278,21 @@ fn layered(
     state: AppState,
     auth: auth::AuthState,
     blobs: Option<Arc<BlobService>>,
-    pending_tasks: crate::PendingTasks,
+    complete_tasks: crate::PendingTasks,
     extra: Router,
 ) -> Router {
-    layered_with_webhook(state, auth, blobs, pending_tasks, extra, None)
+    layered_with_webhook(state, auth, blobs, complete_tasks, extra, None)
 }
 
 fn layered_with_webhook(
     state: AppState,
     auth: auth::AuthState,
     blobs: Option<Arc<BlobService>>,
-    pending_tasks: crate::PendingTasks,
+    complete_tasks: crate::PendingTasks,
     extra: Router,
     webhook: Option<LiveKitWebhookState>,
 ) -> Router {
-    let blob_state = blobs::BlobState::new(auth.clone(), blobs).with_pending_tasks(pending_tasks);
+    let blob_state = blobs::BlobState::new(auth.clone(), blobs).with_complete_tasks(complete_tasks);
     let routes = Router::new()
         .route("/health", get(ready::health))
         .route("/ready", get(ready::ready))

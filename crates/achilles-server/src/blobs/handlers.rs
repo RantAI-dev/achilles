@@ -322,7 +322,7 @@ pub(crate) async fn complete_blob(
     // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
     // detaches the task, which still commits or compensates. Graceful shutdown waits for
     // every task counted here, within the existing shutdown timeout.
-    let Some(running) = state.pending_tasks().start() else {
+    let Some(running) = state.complete_tasks().start() else {
         return ApiError::new(ErrorCode::Unavailable)
             .with_retry_after(5)
             .with_cause("too many blob completions are running")
