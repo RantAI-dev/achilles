@@ -30,6 +30,14 @@ pub(crate) const COMPLETE_MAX_RUNNING: usize = 256;
 /// single surface while one person repeating completes cannot take all 256 slots.
 pub(crate) const COMPLETE_PER_PERSON_MAX_RUNNING: usize = 16;
 
+/// How many thumbnails one organization may run at once, below the 64 server-wide. The only
+/// web caller, the Drive upload queue, runs at most 3 uploads (and so thumbnails) at once
+/// per client, so 16 lets five clients in one organization run at full speed while storage
+/// is slow, and four organizations can hold their full share at the same time. No per-person
+/// cap: one queue stays at 3, and a caller scripting the route can take at most its own
+/// organization's share, never another organization's places.
+pub(crate) const THUMBNAIL_PER_ORG_MAX_RUNNING: usize = 16;
+
 /// The number of detached tasks still running, shared by the handlers and the shutdown.
 /// One instance counts one kind of task: thumbnails and blob completions each have their
 /// own, so a burst of one kind cannot refuse the other.
@@ -81,20 +89,21 @@ impl PendingTasks {
     }
 }
 
-/// Running counts keyed by person, for the per-person completion bound.
+/// Running counts keyed by a task's owner: by person for the completion bound, by
+/// organization for the thumbnail bound.
 #[derive(Clone)]
-pub struct KeyedPendingTasks {
-    counts: Arc<Mutex<HashMap<(Uuid, Uuid), usize>>>,
+pub struct KeyedPendingTasks<K = (Uuid, Uuid)> {
+    counts: Arc<Mutex<HashMap<K, usize>>>,
     limit: usize,
 }
 
-impl Default for KeyedPendingTasks {
+impl Default for KeyedPendingTasks<(Uuid, Uuid)> {
     fn default() -> Self {
         Self::with_limit(COMPLETE_PER_PERSON_MAX_RUNNING)
     }
 }
 
-impl KeyedPendingTasks {
+impl<K: Clone + Eq + std::hash::Hash> KeyedPendingTasks<K> {
     /// Counts up to `limit` tasks per key.
     #[must_use]
     pub fn with_limit(limit: usize) -> Self {
@@ -106,9 +115,9 @@ impl KeyedPendingTasks {
 
     /// Counts one task for `key`, until the returned value is dropped; `None` when this
     /// key already runs `limit` tasks.
-    pub fn start(&self, key: (Uuid, Uuid)) -> Option<KeyedPendingTask> {
+    pub fn start(&self, key: K) -> Option<KeyedPendingTask<K>> {
         let mut counts = self.counts.lock().unwrap_or_else(|err| err.into_inner());
-        let entry = counts.entry(key).or_insert(0);
+        let entry = counts.entry(key.clone()).or_insert(0);
         if *entry >= self.limit {
             return None;
         }
@@ -121,12 +130,12 @@ impl KeyedPendingTasks {
 }
 
 /// One running keyed task. The task owns it, so the count falls when the task ends or panics.
-pub struct KeyedPendingTask {
-    counts: Arc<Mutex<HashMap<(Uuid, Uuid), usize>>>,
-    key: (Uuid, Uuid),
+pub struct KeyedPendingTask<K: Eq + std::hash::Hash> {
+    counts: Arc<Mutex<HashMap<K, usize>>>,
+    key: K,
 }
 
-impl Drop for KeyedPendingTask {
+impl<K: Eq + std::hash::Hash> Drop for KeyedPendingTask<K> {
     fn drop(&mut self) {
         let mut counts = self.counts.lock().unwrap_or_else(|err| err.into_inner());
         if let Some(entry) = counts.get_mut(&self.key) {
@@ -183,7 +192,55 @@ impl CompleteTasks {
 /// One running completion, holding a total slot and a per-person slot.
 pub struct CompleteTask {
     _total: PendingTask,
-    _per_person: KeyedPendingTask,
+    _per_person: KeyedPendingTask<(Uuid, Uuid)>,
+}
+
+/// The two bounds on detached thumbnail tasks: a server-wide total and a per-organization
+/// cap, acquired together so neither can be taken without the other.
+#[derive(Clone)]
+pub struct ThumbnailTasks {
+    total: PendingTasks,
+    per_org: KeyedPendingTasks<Uuid>,
+}
+
+impl Default for ThumbnailTasks {
+    fn default() -> Self {
+        Self::with_limits(MAX_RUNNING, THUMBNAIL_PER_ORG_MAX_RUNNING)
+    }
+}
+
+impl ThumbnailTasks {
+    /// Counts up to `total` thumbnails server-wide and `per_org` per organization.
+    #[must_use]
+    pub fn with_limits(total: usize, per_org: usize) -> Self {
+        Self {
+            total: PendingTasks::with_limit(total),
+            per_org: KeyedPendingTasks::with_limit(per_org),
+        }
+    }
+
+    /// Counts one thumbnail for `org_id` against both bounds, until the returned value
+    /// is dropped; `None` when either bound is full.
+    pub fn start(&self, org_id: Uuid) -> Option<ThumbnailTask> {
+        let per_org = self.per_org.start(org_id)?;
+        let total = self.total.start()?;
+        Some(ThumbnailTask {
+            _total: total,
+            _per_org: per_org,
+        })
+    }
+
+    /// Waits until no thumbnail is running (every per-organization holder also holds a
+    /// total slot, so the total reaching zero drains both).
+    pub async fn wait(&self) {
+        self.total.wait().await;
+    }
+}
+
+/// One running thumbnail, holding a total slot and a per-organization slot.
+pub struct ThumbnailTask {
+    _total: PendingTask,
+    _per_org: KeyedPendingTask<Uuid>,
 }
 
 #[cfg(test)]
@@ -200,7 +257,7 @@ mod tests {
 
     use super::{
         COMPLETE_MAX_RUNNING, COMPLETE_PER_PERSON_MAX_RUNNING, CompleteTasks, KeyedPendingTasks,
-        MAX_RUNNING, PendingTasks,
+        MAX_RUNNING, PendingTasks, THUMBNAIL_PER_ORG_MAX_RUNNING, ThumbnailTasks,
     };
 
     #[tokio::test]
@@ -304,5 +361,99 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), tasks.wait())
             .await
             .expect("a panicked task is no longer counted");
+    }
+
+    #[test]
+    fn thumbnail_tasks_refuse_past_the_per_org_share_only() {
+        let tasks = ThumbnailTasks::default();
+        let org = Uuid::now_v7();
+        let mut running: Vec<_> = (0..THUMBNAIL_PER_ORG_MAX_RUNNING)
+            .map(|_| tasks.start(org).unwrap())
+            .collect();
+        assert!(
+            tasks.start(org).is_none(),
+            "past the per-org share for this organization"
+        );
+        let other = Uuid::now_v7();
+        assert!(
+            tasks.start(other).is_some(),
+            "another organization still gets a place"
+        );
+        running.pop();
+        assert!(tasks.start(org).is_some(), "a dropped slot starts again");
+    }
+
+    #[test]
+    fn thumbnail_tasks_total_still_holds_across_organizations() {
+        let tasks = ThumbnailTasks::with_limits(4, 2);
+        let first = Uuid::now_v7();
+        let second = Uuid::now_v7();
+        let _held: Vec<_> = (0..2).map(|_| tasks.start(first).unwrap()).collect();
+        let mut held_second: Vec<_> = (0..2).map(|_| tasks.start(second).unwrap()).collect();
+        let third = Uuid::now_v7();
+        assert!(
+            tasks.start(third).is_none(),
+            "the server-wide total refuses a third organization"
+        );
+        held_second.pop();
+        assert!(
+            tasks.start(third).is_some(),
+            "a freed total slot starts again"
+        );
+    }
+
+    #[test]
+    fn thumbnail_per_org_entries_leave_the_map_at_zero() {
+        let tasks = ThumbnailTasks::with_limits(MAX_RUNNING, 1);
+        let org = Uuid::now_v7();
+        let held = tasks.start(org).unwrap();
+        assert_eq!(tasks.per_org.counts.lock().unwrap().len(), 1);
+        assert!(tasks.start(org).is_none(), "the one place is taken");
+        drop(held);
+        assert!(
+            tasks.per_org.counts.lock().unwrap().is_empty(),
+            "no entry of the organization stays in the map"
+        );
+        assert!(tasks.start(org).is_some());
+    }
+
+    #[tokio::test]
+    async fn thumbnail_places_return_after_panic_and_abort() {
+        // Limit one per organization: a leaked place would refuse the next start.
+        let tasks = ThumbnailTasks::with_limits(MAX_RUNNING, 1);
+        let org = Uuid::now_v7();
+        let panicking = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move {
+                let _running = tasks.start(org).unwrap();
+                panic!("thumbnail holder exploded");
+            })
+        };
+        assert!(panicking.await.is_err_and(|err| err.is_panic()));
+        tokio::time::timeout(Duration::from_secs(5), tasks.wait())
+            .await
+            .expect("a panicked thumbnail is no longer counted");
+        assert!(
+            tasks.per_org.counts.lock().unwrap().is_empty(),
+            "the panicked task leaves no entry behind"
+        );
+
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let aborting = {
+            let tasks = tasks.clone();
+            tokio::spawn(async move {
+                let _running = tasks.start(org).unwrap();
+                let _ = started_tx.send(());
+                std::future::pending::<()>().await;
+            })
+        };
+        started_rx.await.unwrap();
+        assert!(tasks.start(org).is_none(), "the one place is taken");
+        aborting.abort();
+        let _ = aborting.await;
+        assert!(
+            tasks.start(org).is_some(),
+            "an aborted thumbnail frees its place"
+        );
     }
 }

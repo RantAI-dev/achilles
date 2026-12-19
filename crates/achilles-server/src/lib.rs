@@ -35,7 +35,7 @@ pub use meetings::{LiveKitWebhookState, MeetingsState};
 pub use middleware::render_error;
 pub use notifications::NotificationsState;
 pub use org::OrgState;
-pub use pending_tasks::{CompleteTasks, PendingTasks};
+pub use pending_tasks::{CompleteTasks, PendingTasks, ThumbnailTasks};
 pub use ready::{AppState, ProbeError, ReadinessProbe};
 pub use router::{
     build_app, build_app_for_env, build_app_with_blobs, build_app_with_chat,
