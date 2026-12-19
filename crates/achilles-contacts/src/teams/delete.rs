@@ -1,8 +1,9 @@
 //! Team deletion with the calendar-event removal port. The event families
 //! are locked first, then the team row, then the events are removed under
 //! that lock, so a calendar write that entered the team meanwhile is seen
-//! and none can enter afterwards. A deadlock or serialization failure
-//! reruns the whole transaction, at most three times in all.
+//! and none can enter afterwards. A retryable failure reruns the whole
+//! transaction, at most three times in all and only within the retry time
+//! limit below.
 
 use achilles_core::team_events::TeamEventsRemoval;
 use achilles_perm::PgTupleWriter;
@@ -17,22 +18,25 @@ use super::{TeamService, lock_team_lead, team_exists, team_object, team_tuple};
 
 const MAX_TX_ATTEMPTS: u32 = 3;
 
-/// Whether a failed delete transaction may run again on a fresh one: a
-/// deadlock (`40P01`) or serialization failure (`40001`) from this crate's
-/// own statements, or a retryable failure reported by the event port (which
-/// marks only those two). A team Space failure is not retried here even when
-/// it is retryable: detach follows the shared rule, so its lock timeout
-/// (`55P03`, 5 s per wait) would rerun this loop three times at once — up to
-/// about 60 s holding a connection (three lock waits just succeeding under
-/// 5 s, then the detach wait timing out, per attempt), against the 5 s
-/// per-wait budget `begin_request` is built on. It answers at once instead.
+/// No retry of this request starts at or after this much time since the first attempt began,
+/// however retryable the error: the same total limit the Workspace storage retry uses. A lock
+/// timeout waits out the full 5 s per-wait budget of `begin_request`, so it never earns a
+/// second attempt; a deadlock is found in about a second, so it does. Without the limit,
+/// three attempts on lock timeouts would hold a connection for at least 15 s (three timed-out
+/// waits) and, with earlier waits just succeeding, up to about 60 s.
+const DELETE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether a failed delete transaction may run again on a fresh one, apart from the time
+/// limit in [`TeamService::delete`]: a deadlock (`40P01`) or serialization failure
+/// (`40001`) from this crate's own statements, or a retryable failure reported by a port
+/// (the event port marks only those two; the Space port follows the shared retry rule).
 fn is_retryable_delete_error(err: &ContactsError) -> bool {
     match err {
         ContactsError::Database(sqlx::Error::Database(db)) => {
             matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
         }
         ContactsError::TeamEvents(cause) => cause.is_retryable,
-        ContactsError::TeamSpace(_) => false,
+        ContactsError::TeamSpace(cause) => cause.is_retryable,
         _ => false,
     }
 }
@@ -57,6 +61,7 @@ impl TeamService {
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
 
+        let started = (self.clock)();
         let mut attempt = 0;
         loop {
             attempt += 1;
@@ -65,7 +70,12 @@ impl TeamService {
                 .await
             {
                 Ok(()) => return Ok(()),
-                Err(err) if attempt < MAX_TX_ATTEMPTS && is_retryable_delete_error(&err) => {}
+                Err(err)
+                    if attempt < MAX_TX_ATTEMPTS
+                        && (self.clock)()
+                            .checked_duration_since(started)
+                            .is_some_and(|elapsed| elapsed < DELETE_RETRY_LIMIT)
+                        && is_retryable_delete_error(&err) => {}
                 Err(err) => return Err(err),
             }
         }
@@ -150,14 +160,14 @@ mod tests {
     use crate::error::ContactsError;
 
     #[test]
-    fn a_team_space_failure_is_never_retried_by_the_delete_loop() {
+    fn a_retryable_team_space_failure_is_classified_for_the_delete_loop() {
         let retryable_space = ContactsError::TeamSpace(TeamSpaceError {
-            message: "lock timeout".to_owned(),
+            message: "deadlock".to_owned(),
             is_retryable: true,
         });
         assert!(
-            !is_retryable_delete_error(&retryable_space),
-            "a retryable detach failure answers at once instead of rerunning the delete"
+            is_retryable_delete_error(&retryable_space),
+            "the loop retries a retryable detach failure within its time limit"
         );
         let retryable_events = ContactsError::TeamEvents(TeamEventsError {
             message: "deadlock".to_owned(),
