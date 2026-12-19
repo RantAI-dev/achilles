@@ -47,6 +47,8 @@ interface InternalItem {
   source: UploadSource | null;
   controller: AbortController;
   cancelled: boolean;
+  cancelDeleteSent: boolean;
+  attachedAfterCancel: boolean;
   queued: boolean;
   running: boolean;
   bytes: ArrayBuffer | null;
@@ -162,6 +164,8 @@ export class DriveUploadQueue {
         source: refusal ? null : source,
         controller: new AbortController(),
         cancelled: false,
+        cancelDeleteSent: false,
+        attachedAfterCancel: false,
         queued: !refusal,
         running: false,
         bytes: null,
@@ -191,12 +195,15 @@ export class DriveUploadQueue {
     // row comes back as failed and Retry still attaches the same ready blob. A running row
     // settles from its own abort instead and never restores.
     const wasFailed = item.view.status === 'failed' && !item.running;
+    const wasAttaching = item.view.status === 'attaching';
     const priorRetryable = item.view.retryable;
     item.cancelled = true;
     item.controller.abort();
-    if (item.view.assetId === null && item.blobId !== null) {
-      // A pending blob's row goes; a ready unattached one's reservation is released and its
-      // bytes are reclaimed in the background (409 when it is attached by then, ignored here).
+    if (item.view.assetId === null && item.blobId !== null && !item.cancelDeleteSent) {
+      // One DELETE per cancel: a second Cancel while it is under way sends no second one. A
+      // pending blob's row goes; a ready unattached one's reservation is released and its
+      // bytes are reclaimed in the background.
+      item.cancelDeleteSent = true;
       void cancelBlob(this.deps.transport, item.blobId).then(
         () => {
           this.deps.onBlobCancelled?.();
@@ -206,12 +213,30 @@ export class DriveUploadQueue {
             this.emit();
           }
         },
-        () => {
+        (err) => {
+          // A 409 while attaching means the server already committed the attach this abort
+          // raced: the file is in the Drive, so the row ends done and the list refreshes.
+          // The asset id is unknown (its answer was lost); the panel's done wording needs
+          // none and offers no open action for it.
+          if (wasAttaching && isApiError(err) && err.status === 409) {
+            const current = this.items.get(id);
+            if (!current) return;
+            current.attachedAfterCancel = true;
+            current.view.error = null;
+            current.view.message = null;
+            this.setStatus(current, 'done');
+            this.releasePayload(current);
+            this.deps.onAttached?.();
+            this.emit();
+            return;
+          }
           if (!wasFailed) return;
           const current = this.items.get(id);
           if (!current || current.view.status !== 'cancelled') return;
           current.cancelled = false;
+          current.cancelDeleteSent = false;
           current.view.retryable = priorRetryable;
+          current.view.message = 'Could not cancel this upload. Try again.';
           this.setStatus(current, 'failed');
           this.emit();
         }
@@ -239,6 +264,8 @@ export class DriveUploadQueue {
     const item = this.items.get(id);
     if (!item || item.view.status !== 'failed' || !item.view.retryable) return;
     item.cancelled = false;
+    item.cancelDeleteSent = false;
+    item.attachedAfterCancel = false;
     item.controller = new AbortController();
     item.view.error = null;
     item.view.message = null;
@@ -313,7 +340,7 @@ export class DriveUploadQueue {
     try {
       await this.execute(item);
       // An attach that answered after a cancel still landed in the Drive: settle done, never stuck.
-      if (item.view.assetId !== null || (!item.cancelled && this.items.has(item.view.id))) {
+      if (item.view.assetId !== null || item.attachedAfterCancel || (!item.cancelled && this.items.has(item.view.id))) {
         this.setStatus(item, 'done');
         this.releasePayload(item);
       } else if (item.cancelled && this.items.has(item.view.id)) {
@@ -321,7 +348,7 @@ export class DriveUploadQueue {
         this.releasePayload(item);
       }
     } catch (err) {
-      if (item.view.assetId !== null) {
+      if (item.view.assetId !== null || item.attachedAfterCancel) {
         this.setStatus(item, 'done');
         this.releasePayload(item);
       } else if (item.cancelled || isAbortError(err)) {
