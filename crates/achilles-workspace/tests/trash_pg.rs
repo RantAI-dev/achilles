@@ -1434,11 +1434,19 @@ async fn trashing_writes_a_share_link_revoked_row_for_each_live_link_only() {
             CreateShareLink {
                 role: AssetRole::Viewer,
                 audience: LinkAudience::Members,
-                expires_at: Some("2000-01-01T00:00:00.000Z".to_owned()),
+                expires_at: None,
             },
         )
         .await
         .unwrap();
+    // Creation refuses a past expiry; backdate the row to make the link expired.
+    sqlx::query(
+        "UPDATE workspace_share_links SET expires_at = now() - interval '1 day' WHERE id = $1",
+    )
+    .bind(expired.link.id)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     svc.trash_asset(&who, asset).await.unwrap();
 
@@ -1448,7 +1456,7 @@ async fn trashing_writes_a_share_link_revoked_row_for_each_live_link_only() {
         "SELECT aggregate_id, payload, reason FROM ( \
              SELECT aggregate_id, payload, payload ->> 'reason' AS reason \
              FROM outbox_events WHERE org_id = $1 AND event_type = 'share_link.revoked' \
-         ) rows WHERE payload ->> 'assetId' = $2",
+         ) rows WHERE payload ->> 'assetId' = $2 AND payload ->> 'reason' = 'asset_trashed'",
     )
     .bind(org)
     .bind(asset.to_string())
