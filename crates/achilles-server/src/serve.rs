@@ -477,8 +477,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     recording_workers,
                 )
                 .await;
-                thumbnail_tasks.wait().await;
-                complete_tasks.wait().await;
+                wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
             };
             let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
@@ -505,8 +504,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                 // After the HTTP server, the detached tasks: thumbnail commits and
                 // blob completions must land (or lose to this timeout) before the
                 // process goes.
-                thumbnail_tasks.wait().await;
-                complete_tasks.wait().await;
+                wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
                 server_res
             };
             if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {
@@ -569,6 +567,16 @@ pub(crate) async fn drain_and_join_workers(
         leftover_repair_handle,
         recording_workers.join(),
     );
+}
+
+/// Waits for both detached-task counts to drain: thumbnail commits and blob
+/// completions. Both shutdown exit paths call this, so neither can lose a wait.
+async fn wait_for_detached_tasks(
+    thumbnail_tasks: &crate::PendingTasks,
+    complete_tasks: &crate::CompleteTasks,
+) {
+    thumbnail_tasks.wait().await;
+    complete_tasks.wait().await;
 }
 
 /// Runs one shutdown to completion, abandoning it when `timeout` elapses and logging
@@ -650,6 +658,34 @@ fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
 #[allow(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn shutdown_wait_waits_for_both_detached_counts() {
+        use uuid::Uuid;
+
+        let thumbnails = crate::PendingTasks::default();
+        let completions = crate::CompleteTasks::default();
+        let thumbnail_holder = thumbnails.start().unwrap();
+        let completion_holder = completions.start((Uuid::now_v7(), Uuid::now_v7())).unwrap();
+        let waiting = {
+            let thumbnails = thumbnails.clone();
+            let completions = completions.clone();
+            tokio::spawn(async move { wait_for_detached_tasks(&thumbnails, &completions).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "both counts still hold work");
+        drop(thumbnail_holder);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the completion wait is missing: shutdown finished under a running completion"
+        );
+        drop(completion_holder);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .expect("the shutdown wait ends when both counts drain")
+            .unwrap();
+    }
 
     #[test]
     fn outbox_router_registers_conversation_meeting_and_share_link_handlers() {
