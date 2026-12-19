@@ -65,7 +65,7 @@ function setup() {
     return ((await res.json()) as { id: string }).id;
   }
 
-  function makeSpace(owner: Person, memberIds: string[]): string {
+  function makeSpace(owner: Person, memberIds: string[], visibility: 'private' | 'company' = 'private'): string {
     const spaceId = randomUuid();
     const now = store.nowIso();
     store.workspace.spaces.set(spaceId, {
@@ -73,7 +73,7 @@ function setup() {
       orgId: owner.orgId,
       name: 'Platform',
       description: '',
-      visibility: 'private',
+      visibility,
       defaultAccess: 'view',
       teamId: null,
       icon: 'users',
@@ -165,11 +165,49 @@ describe('demo revocation frames', () => {
     const res = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/trash`);
     expect(res.status).toBe(200);
     expect(framesOf(ownerFrames, 'asset.trashed')).toEqual([
-      { type: 'asset.trashed', data: { assetId } },
+      { type: 'asset.trashed', data: { assetId, broad: true } },
     ]);
     expect(framesOf(memberFrames, 'asset.trashed')).toEqual([
-      { type: 'asset.trashed', data: { assetId } },
+      { type: 'asset.trashed', data: { assetId, broad: true } },
     ]);
     expect(framesOf(strangerFrames, 'asset.trashed')).toEqual([]);
+  });
+
+  it('an implicit company Space viewer is framed on trash', async () => {
+    const { person, call, listen, framesOf, makeAsset, makeSpace } = setup();
+    const owner = await person();
+    const member = await person();
+    // No member row: company Spaces reach every org member implicitly.
+    const spaceId = makeSpace(owner, [], 'company');
+    const assetId = await makeAsset(owner, spaceId);
+    const memberFrames = listen(member);
+
+    const res = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/trash`);
+    expect(res.status).toBe(200);
+    expect(framesOf(memberFrames, 'asset.trashed')).toEqual([
+      { type: 'asset.trashed', data: { assetId, broad: true } },
+    ]);
+  });
+
+  it('a visibility change frames the people who lose implicit access', async () => {
+    const { store, person, call, listen, framesOf, makeSpace } = setup();
+    const owner = await person();
+    const member = await person();
+    // Only an org owner/admin may move a Space into private.
+    const membership = store.memberships.find((m) => m.userId === owner.userId);
+    if (membership) membership.role = 'owner';
+    const spaceId = makeSpace(owner, [], 'company');
+    const memberFrames = listen(member);
+    const ownerFrames = listen(owner);
+
+    const res = await call(owner, 'PATCH', `/v1/workspace/spaces/${spaceId}`, {
+      visibility: 'private',
+    });
+    expect(res.status).toBe(200);
+    // Only the member loses implicit access here, so the frame is not broad.
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId } },
+    ]);
+    expect(framesOf(ownerFrames, 'permission.revoked')).toEqual([]);
   });
 });
