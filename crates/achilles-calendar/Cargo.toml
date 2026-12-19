@@ -27,6 +27,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 achilles-auth.workspace = true
+achilles-perm.workspace = true
 
 [[test]]
 name = "postgres"
