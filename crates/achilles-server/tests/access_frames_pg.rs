@@ -415,7 +415,7 @@ async fn a_large_userset_revocation_frames_each_person_once() {
 }
 
 #[tokio::test]
-async fn a_member_who_joins_the_group_after_the_revocation_gets_no_frame() {
+async fn a_member_who_joins_the_group_after_the_revocation_gets_a_bare_hint() {
     let (db, w) = world().await;
     let late = insert_user(&w.pool, w.org, "Late").await;
     // The grant revocation lands first; only then does the late member join the group.
@@ -441,12 +441,28 @@ async fn a_member_who_joins_the_group_after_the_revocation_gets_no_frame() {
     )
     .await;
     let got = deliveries(&w.pool, &claimed).await;
-    assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.member_a, w.member_b, late])
+    );
+    // The certain members get the asset id; the late joiner gets a bare hint: no id, so the
+    // frame never tells someone who joined after the revocation that the asset exists.
+    for d in &got {
+        if d.user_id == late {
+            assert_eq!(d.data, json!({}), "late joiner frame: {d:?}");
+        } else {
+            assert_eq!(
+                d.data,
+                json!({ "assetId": w.asset.to_string(), "broad": true }),
+                "certain frame: {d:?}"
+            );
+        }
+    }
     db.finish().await;
 }
 
 #[tokio::test]
-async fn a_member_who_joins_the_old_space_after_the_move_gets_no_frame() {
+async fn a_member_who_joins_the_old_space_after_the_move_gets_a_bare_hint() {
     let (db, w) = world().await;
     let late = insert_user(&w.pool, w.org, "Late").await;
     let claimed = row(
@@ -463,7 +479,210 @@ async fn a_member_who_joins_the_old_space_after_the_move_gets_no_frame() {
     )
     .await;
     let got = deliveries(&w.pool, &claimed).await;
-    assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.member_a, w.member_b, late])
+    );
+    for d in &got {
+        if d.user_id == late {
+            assert_eq!(d.data, json!({}), "late joiner frame: {d:?}");
+        } else {
+            assert_eq!(
+                d.data,
+                json!({ "assetId": w.asset.to_string(), "broad": true }),
+                "certain frame: {d:?}"
+            );
+        }
+    }
+    db.finish().await;
+}
+
+/// Begins a transaction, writes the outbox row inside it and keeps the transaction open, so a
+/// second connection can interleave a commit between this transaction's start and its commit.
+/// Returns the transaction and the claimed row as the dispatcher would see it after the commit.
+async fn open_revocation<'a>(
+    pool: &'a PgPool,
+    org: Uuid,
+    event_type: &str,
+    aggregate_type: &str,
+    aggregate_id: Uuid,
+    payload: serde_json::Value,
+) -> (sqlx::Transaction<'a, sqlx::Postgres>, ClaimedOutboxRow) {
+    let id = Uuid::now_v7();
+    let mut tx = pool.begin().await.unwrap();
+    achilles_db::outbox::insert_outbox_event(
+        &mut tx,
+        &achilles_db::outbox::NewOutboxEvent {
+            id,
+            org_id: Some(org),
+            event_type: event_type.to_owned(),
+            aggregate_type: aggregate_type.to_owned(),
+            aggregate_id,
+            delivery_mode: DeliveryMode::Aggregate,
+            target: None,
+            payload: payload.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    (
+        tx,
+        ClaimedOutboxRow {
+            id,
+            org_id: Some(org),
+            event_type: event_type.to_owned(),
+            aggregate_type: aggregate_type.to_owned(),
+            aggregate_id,
+            delivery_mode: DeliveryMode::Aggregate,
+            target: None,
+            payload,
+            attempts: 0,
+            created_at_ms: 0,
+            thread_seq: None,
+            quoted_thread_seq: None,
+        },
+    )
+}
+
+/// Inserts one membership tuple inside `tx` and commits it.
+async fn join_in(
+    mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+    org: Uuid,
+    object_type: &str,
+    object_id: Uuid,
+    user_id: Uuid,
+) {
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+         (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) \
+         VALUES ($1, $2, $3, $4, 'member', 'user', $5, NULL) \
+         ON CONFLICT ON CONSTRAINT uq_permission_tuples_tuple DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(object_type)
+    .bind(object_id)
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_joiner_who_commits_before_the_revocation_commits_gets_a_bare_hint() {
+    let (db, w) = world().await;
+    let joiner = insert_user(&w.pool, w.org, "Joiner").await;
+    // The revoking transaction starts first — its now() becomes the row's created_at — but the
+    // joiner's transaction starts after it and commits before it. The membership therefore
+    // existed when the revocation committed, yet its created_at is later than the row's:
+    // nobody is missed, and the joiner learns no asset id.
+    let (deleter, claimed) = open_revocation(
+        &w.pool,
+        w.org,
+        "permission.revoked",
+        "permission_tuple",
+        Uuid::now_v7(),
+        payload(
+            &w,
+            "userset",
+            "asset",
+            w.asset,
+            "group",
+            w.group,
+            Some("member"),
+        ),
+    )
+    .await;
+    let join_tx = w.pool.begin().await.unwrap();
+    join_in(join_tx, w.org, "group", w.group, joiner).await;
+    deleter.commit().await.unwrap();
+    let got = deliveries(&w.pool, &claimed).await;
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.member_a, w.member_b, joiner])
+    );
+    for d in &got {
+        if d.user_id == joiner {
+            assert_eq!(d.data, json!({}), "joiner frame: {d:?}");
+        } else {
+            assert_eq!(
+                d.data,
+                json!({ "assetId": w.asset.to_string(), "broad": true }),
+                "certain frame: {d:?}"
+            );
+        }
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_space_joiner_who_commits_before_the_move_commits_gets_a_bare_hint() {
+    let (db, w) = world().await;
+    let joiner = insert_user(&w.pool, w.org, "Joiner").await;
+    let (deleter, claimed) = open_revocation(
+        &w.pool,
+        w.org,
+        "permission.revoked",
+        "permission_tuple",
+        Uuid::now_v7(),
+        payload(&w, "object", "asset", w.asset, "space", w.space, None),
+    )
+    .await;
+    let join_tx = w.pool.begin().await.unwrap();
+    join_in(join_tx, w.org, "space", w.space, joiner).await;
+    deleter.commit().await.unwrap();
+    let got = deliveries(&w.pool, &claimed).await;
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.member_a, w.member_b, joiner])
+    );
+    for d in &got {
+        if d.user_id == joiner {
+            assert_eq!(d.data, json!({}), "joiner frame: {d:?}");
+        } else {
+            assert_eq!(
+                d.data,
+                json!({ "assetId": w.asset.to_string(), "broad": true }),
+                "certain frame: {d:?}"
+            );
+        }
+    }
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_space_joiner_who_commits_before_the_trash_commits_gets_a_bare_hint() {
+    let (db, w) = world().await;
+    let joiner = insert_user(&w.pool, w.org, "Joiner").await;
+    let (deleter, claimed) = open_revocation(
+        &w.pool,
+        w.org,
+        "asset.trashed",
+        "asset_access",
+        w.asset,
+        json!({ "assetId": w.asset.to_string(), "spaceId": w.space.to_string() }),
+    )
+    .await;
+    let join_tx = w.pool.begin().await.unwrap();
+    join_in(join_tx, w.org, "space", w.space, joiner).await;
+    deleter.commit().await.unwrap();
+    let got = deliveries(&w.pool, &claimed).await;
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.owner, w.member_a, w.member_b, joiner])
+    );
+    for d in &got {
+        if d.user_id == joiner {
+            assert_eq!(d.data, json!({}), "joiner frame: {d:?}");
+        } else {
+            assert_eq!(
+                d.data,
+                json!({ "assetId": w.asset.to_string(), "broad": true }),
+                "certain frame: {d:?}"
+            );
+        }
+    }
     db.finish().await;
 }
 
