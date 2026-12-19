@@ -58,6 +58,11 @@ impl OutboxAggregateHandler for PermissionRevokedHandler {
         "permission_tuple"
     }
 
+    // Read-only: only SELECTs over tuples that predate the row.
+    fn in_savepoint(&self) -> bool {
+        false
+    }
+
     fn deliveries<'a>(
         &'a self,
         conn: &'a mut PgConnection,
@@ -70,6 +75,11 @@ impl OutboxAggregateHandler for PermissionRevokedHandler {
 impl OutboxAggregateHandler for AssetTrashedHandler {
     fn aggregate_type(&self) -> &'static str {
         "asset_access"
+    }
+
+    // Read-only: only SELECTs over tuples that predate the row.
+    fn in_savepoint(&self) -> bool {
+        false
     }
 
     fn deliveries<'a>(
