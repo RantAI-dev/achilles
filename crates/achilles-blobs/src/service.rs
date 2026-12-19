@@ -519,8 +519,8 @@ impl BlobService {
     /// Cancels an upload owned by `caller`. A `pending` blob loses its row and tuples in the
     /// transaction and its staged object best-effort after commit. A `ready` blob nothing
     /// references is not deleted here: the transaction releases its reservation once (the space
-    /// is back at once) and schedules `blob.reclaim`, which deletes the row and object after its
-    /// grace period; a repeat cancel is the same success and writes nothing (no second job, no
+    /// is back at once) and schedules `blob.reclaim`, which deletes the row and object one hour
+    /// later; a repeat cancel is the same success and writes nothing (no second job, no
     /// second audit row) while a reclaim for the blob already waits, whoever scheduled it. A
     /// `ready` blob anything references is `Conflict` and nothing changes. Locks run in the
     /// canonical order
@@ -602,7 +602,7 @@ impl BlobService {
             if crate::reclaim::blob_reclaim_waiting(&mut tx, caller.org_id, id).await? {
                 write_audit = false;
             } else {
-                crate::reclaim::schedule_blob_reclaim(&mut tx, caller.org_id, id).await?;
+                crate::reclaim::schedule_cancelled_blob_reclaim(&mut tx, caller.org_id, id).await?;
             }
         }
 

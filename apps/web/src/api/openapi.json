@@ -1349,7 +1349,7 @@
         "tags": [
           "crate::blobs::handlers"
         ],
-        "summary": "Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready\nblob nothing references keeps its row: its reservation is released and `blob.reclaim` is\nscheduled to delete it, so a repeat cancel is the same success.",
+        "summary": "Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready\nblob nothing references keeps its row: its reservation is released and `blob.reclaim` is\nscheduled to delete it one hour later, so a repeat cancel is the same success.",
         "operationId": "cancel_blob",
         "parameters": [
           {
