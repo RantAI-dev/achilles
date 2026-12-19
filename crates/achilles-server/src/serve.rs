@@ -233,7 +233,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
     let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
     let purge_trash_hooks = Arc::new(workspace_hooks.clone());
-    let thumbnail_tasks = crate::PendingTasks::default();
+    let thumbnail_tasks = crate::ThumbnailTasks::default();
     let complete_tasks = crate::CompleteTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_thumbnail_tasks(thumbnail_tasks.clone())
@@ -573,7 +573,7 @@ pub(crate) async fn drain_and_join_workers(
 /// Waits for both detached-task counts to drain: thumbnail commits and blob
 /// completions. Both shutdown exit paths call this, so neither can lose a wait.
 async fn wait_for_detached_tasks(
-    thumbnail_tasks: &crate::PendingTasks,
+    thumbnail_tasks: &crate::ThumbnailTasks,
     complete_tasks: &crate::CompleteTasks,
 ) {
     thumbnail_tasks.wait().await;
@@ -664,9 +664,9 @@ mod tests {
     async fn shutdown_wait_waits_for_both_detached_counts() {
         use uuid::Uuid;
 
-        let thumbnails = crate::PendingTasks::default();
+        let thumbnails = crate::ThumbnailTasks::default();
         let completions = crate::CompleteTasks::default();
-        let thumbnail_holder = thumbnails.start().unwrap();
+        let thumbnail_holder = thumbnails.start(Uuid::now_v7()).unwrap();
         let completion_holder = completions.start((Uuid::now_v7(), Uuid::now_v7())).unwrap();
         let waiting = {
             let thumbnails = thumbnails.clone();
@@ -688,9 +688,9 @@ mod tests {
             .unwrap();
 
         // Reverse order: the completion ending first must not finish the wait either.
-        let thumbnails = crate::PendingTasks::default();
+        let thumbnails = crate::ThumbnailTasks::default();
         let completions = crate::CompleteTasks::default();
-        let thumbnail_holder = thumbnails.start().unwrap();
+        let thumbnail_holder = thumbnails.start(Uuid::now_v7()).unwrap();
         let completion_holder = completions.start((Uuid::now_v7(), Uuid::now_v7())).unwrap();
         let waiting = {
             let thumbnails = thumbnails.clone();
