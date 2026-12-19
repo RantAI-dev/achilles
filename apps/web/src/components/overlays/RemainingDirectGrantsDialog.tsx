@@ -61,6 +61,8 @@ interface RemainingDirectGrantsDialogProps {
   open: boolean;
   targets: RemainingGrantsTarget[];
   onOpenChange: (open: boolean) => void;
+  /** While the (invisible) first load runs, so a parent dialog can hold its own actions. */
+  onLoadingChange?: (loading: boolean) => void;
 }
 
 interface GroupState {
@@ -86,6 +88,7 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   open,
   targets,
   onOpenChange,
+  onLoadingChange,
 }) => {
   const transport = useFeatureTransport('workspace');
   const [groups, setGroups] = useState<GroupState[]>([]);
@@ -97,6 +100,12 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   const closeRef = useRef<HTMLButtonElement>(null);
   const onOpenChangeRef = useRef(onOpenChange);
   onOpenChangeRef.current = onOpenChange;
+  const onLoadingChangeRef = useRef(onLoadingChange);
+  onLoadingChangeRef.current = onLoadingChange;
+  // Loads are sequenced: only the newest load may change groups, visibility, or close the
+  // dialog. A target added (or the dialog closed) meanwhile supersedes the older load.
+  const loadSeqRef = useRef(0);
+  const groupSeqRef = useRef(new Map<string, number>());
   // Parents rebuild the targets array on their own renders; the load keys on its content,
   // and the transport is read through a ref, so a parent render never reloads the dialog.
   const transportRef = useRef(transport);
@@ -123,9 +132,11 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   }, []);
 
   const loadAll = useCallback(
-    async (list: RemainingGrantsTarget[]) => {
+    async (list: RemainingGrantsTarget[]): Promise<GroupState[] | null> => {
+      const seq = ++loadSeqRef.current;
       setGroups(list.map((target) => ({ target, status: 'loading' as const, grants: [], error: null })));
       const loaded = await Promise.all(list.map((target) => loadGroup(target)));
+      if (seq !== loadSeqRef.current) return null;
       setGroups(loaded);
       return loaded;
     },
@@ -138,7 +149,9 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
   const [visible, setVisible] = useState(false);
   useEffect(() => {
     if (!open) {
+      loadSeqRef.current += 1;
       setVisible(false);
+      onLoadingChangeRef.current?.(false);
       return;
     }
     setPhase('list');
@@ -146,7 +159,10 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     setNotice(null);
     setRemoveError(null);
     setVisible(false);
+    onLoadingChangeRef.current?.(true);
     void loadAll(targetsRef.current).then((loaded) => {
+      if (loaded === null) return;
+      onLoadingChangeRef.current?.(false);
       const total = loaded.reduce((sum, group) => sum + group.grants.length, 0);
       const anyError = loaded.some((group) => group.status === 'error');
       if (total > 0 || anyError) {
@@ -175,43 +191,67 @@ export const RemainingDirectGrantsDialog: React.FC<RemainingDirectGrantsDialogPr
     setNotice(null);
     try {
       let removed = 0;
+      let stuck = false;
       // Only groups whose list loaded take part: a Space whose list failed keeps its
       // grants (and its Retry) instead of blocking or silently joining the removal.
       const loadedTargets = groups.filter((group) => group.status === 'done').map((group) => group.target);
       for (const target of loadedTargets) {
         let cursor: string | null = null;
-        let outcome = await removeAllRemainingDirectGrants(transport, target.spaceId, target.userId, cursor);
-        removed += outcome.removedCount;
-        while ((outcome.nextCursor ?? null) !== null) {
-          cursor = outcome.nextCursor ?? null;
-          outcome = await removeAllRemainingDirectGrants(transport, target.spaceId, target.userId, cursor);
+        for (;;) {
+          const outcome = await removeAllRemainingDirectGrants(transport, target.spaceId, target.userId, cursor);
           removed += outcome.removedCount;
+          const next = outcome.nextCursor ?? null;
+          if (next === null) break;
+          // No progress: the budget returned the cursor it was given (a locked asset can
+          // do that forever). Stop and say so instead of calling again without end.
+          if (outcome.removedCount === 0 && next === cursor) {
+            stuck = true;
+            break;
+          }
+          cursor = next;
         }
+        if (stuck) break;
       }
       setRemovedTotal(removed);
       const reloaded = await loadAll(targets);
+      if (reloaded === null) return;
+      if (stuck) {
+        setRemoveError('Some direct grants could not be removed.');
+        setPhase('list');
+        return;
+      }
       const remaining = reloaded.reduce((sum, group) => sum + group.grants.length, 0);
-      if (remaining === 0) {
+      const allLoaded = reloaded.every((group) => group.status === 'done');
+      if (remaining === 0 && allLoaded) {
         setPhase('done');
       } else {
         setNotice(
-          `Removed ${removed} direct ${removed === 1 ? 'grant' : 'grants'}. ${remaining} still ${remaining === 1 ? 'remains' : 'remain'}.`,
+          remaining > 0
+            ? `Removed ${removed} direct ${removed === 1 ? 'grant' : 'grants'}. ${remaining} still ${remaining === 1 ? 'remains' : 'remain'}.`
+            : `Removed ${removed} direct ${removed === 1 ? 'grant' : 'grants'}.`,
         );
         setPhase('list');
       }
     } catch (err) {
       setRemoveError(formatMutationError(err));
-      setPhase('list');
+      // Reload so the counts on the button match what the server still holds.
+      const reloaded = await loadAll(targets);
+      if (reloaded !== null) setPhase('list');
     }
   };
 
   const retryGroup = (target: RemainingGrantsTarget) => {
+    const key = `${target.spaceId}:${target.userId}`;
+    const seq = (groupSeqRef.current.get(key) ?? 0) + 1;
+    groupSeqRef.current.set(key, seq);
+    const loadSeq = loadSeqRef.current;
     setGroups((prev) =>
       prev.map((group) =>
         group.target === target ? { ...group, status: 'loading' as const, error: null } : group,
       ),
     );
     void loadGroup(target).then((loaded) => {
+      if (groupSeqRef.current.get(key) !== seq || loadSeqRef.current !== loadSeq) return;
       setGroups((prev) => prev.map((group) => (group.target === target ? loaded : group)));
     });
   };
