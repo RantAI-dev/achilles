@@ -22,12 +22,12 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> String {
 
 /// Polls a boxed inner future, turning a panic escaping it into `Err(message)` instead of an
 /// unwind.
-pub(crate) struct CatchUnwind<'a, T> {
+pub struct CatchUnwind<'a, T> {
     inner: BoxFuture<'a, T>,
 }
 
 impl<'a, T> CatchUnwind<'a, T> {
-    pub(crate) fn wrap<F: Future<Output = T> + Send + 'a>(inner: F) -> Self {
+    pub fn wrap<F: Future<Output = T> + Send + 'a>(inner: F) -> Self {
         Self {
             inner: Box::pin(inner),
         }
