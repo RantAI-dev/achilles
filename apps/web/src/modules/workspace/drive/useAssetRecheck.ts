@@ -21,14 +21,6 @@ export function invalidateAssetRead(
 }
 
 /**
- * Re-reads the open file when the person comes back, the socket comes back, a revocation frame
- * arrives, or a download mint is refused: access lost while away or through a missed frame is
- * only seen on this re-read. The query client's own focus handling covers a tab return
- * (`visibilitychange`); a window `focus` alone does not reach it, so both returns are listened
- * for here, on this one read only. Invalidating just the asset key is enough: a refused re-read
- * closes the view (see `useEditorAsset`), an answered one changes nothing on screen.
- */
-/**
  * Whether one gateway frame asks for a re-read of the open file. `permission.revoked` and
  * `asset.trashed` are hints only: they name an asset or a Space (or nothing), never a title,
  * and the re-read itself decides whether the file stays open. A frame naming another asset
@@ -47,6 +39,14 @@ export function frameAsksAssetRecheck(frame: unknown, assetId: string): boolean 
   return frameAssetId === null || frameAssetId === assetId;
 }
 
+/**
+ * Re-reads the open file when the person comes back, the socket comes back, a revocation frame
+ * arrives, or a download mint is refused: access lost while away or through a missed frame is
+ * only seen on this re-read. The query client's own focus handling covers a tab return
+ * (`visibilitychange`); a window `focus` alone does not reach it, so both returns are listened
+ * for here, on this one read only. Invalidating just the asset key is enough: a refused re-read
+ * closes the view (see `useEditorAsset`), an answered one changes nothing on screen.
+ */
 export function useAssetRecheck(assetId: string | null | undefined): void {
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
