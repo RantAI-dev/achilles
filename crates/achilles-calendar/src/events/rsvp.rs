@@ -14,7 +14,7 @@ use super::recurrence::{
     fetch_addressed_series_id, fetch_series_exceptions_for_update, parse_row_instance_key,
     parse_row_rule, series_start_from_row,
 };
-use super::retry::with_tx_retry;
+use super::retry::{commit_failed, with_tx_retry};
 use super::rrule::index_of_instance_key;
 use super::rsvp_state::{EffectiveRsvp, OccurrenceRef, effective_rsvps};
 use super::service::EventService;
@@ -302,7 +302,7 @@ impl EventService {
             },
         };
 
-        tx.commit().await?;
+        tx.commit().await.map_err(commit_failed)?;
         Ok((resp, changed))
     }
 }

@@ -1,7 +1,10 @@
-//! Retry of create/update transactions on deadlock (`40P01`), serialization
-//! failure (`40001`), or a concurrent team deletion racing with a write into
+//! Retry of create/update transactions on any failure a fresh transaction may
+//! clear (the shared rule of `achilles-db`: a failover `57P01`, a deadlock, a
+//! lost connection), or a concurrent team deletion racing with a write into
 //! that team (`23503` on `fk_calendar_events_team`). A room exclusion
-//! violation (`23P01`) maps to `RoomBookingConflict` and is never retried.
+//! violation (`23P01`) maps to `RoomBookingConflict` and is never retried, and
+//! neither is a lock timeout (`55P03`): it already waited out the 5 s
+//! `lock_timeout`, and this loop has no time limit to stop a second long wait.
 
 use std::future::Future;
 
@@ -12,19 +15,40 @@ use super::error::CalendarError;
 pub(super) const MAX_TX_ATTEMPTS: u32 = 3;
 const FK_CALENDAR_EVENTS_TEAM: &str = "fk_calendar_events_team";
 
-/// Whether a failed create/update transaction hit a deadlock (`40P01`), a serialization
-/// failure (`40001`), or a foreign-key violation (`23503`) on `fk_calendar_events_team`
-/// (a concurrent team deletion committed before this write) and may safely run again on
-/// a fresh transaction. Other `23503` constraints and room exclusion violations (`23P01`)
-/// are never retryable.
+/// Whether a failed create/update transaction may safely run again on a fresh
+/// transaction: the shared retry rule ([`achilles_db::is_retryable_error`]), with two
+/// exclusions this loop's missing time limit and backoff cannot absorb — a lock
+/// timeout (`55P03`), which already waited out the 5 s `lock_timeout` of
+/// `begin_request`, and an exhausted pool, where an immediate retry only adds load.
+/// One named race stays retryable outside the shared rule: a foreign-key violation
+/// (`23503`) on `fk_calendar_events_team` means a concurrent team deletion committed
+/// before this write, and the rerun read finds the team gone cleanly. Other `23503`
+/// constraints and room exclusion violations (`23P01`) are never retryable. A failed
+/// COMMIT is [`ContactsError::CommitUnknown`], not a database error, so it never
+/// retries here either.
 pub(super) fn is_retryable_tx_error(err: &CalendarError) -> bool {
-    matches!(
-        err,
-        CalendarError::Contacts(ContactsError::Database(sqlx::Error::Database(db)))
-            if matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
-                || (db.code().as_deref() == Some("23503")
-                    && db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
-    )
+    let CalendarError::Contacts(ContactsError::Database(db_err)) = err else {
+        return false;
+    };
+    let code = match db_err {
+        sqlx::Error::Database(db) => db.code(),
+        _ => None,
+    };
+    if code.as_deref() == Some("23503")
+        && matches!(db_err, sqlx::Error::Database(db) if db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
+    {
+        return true;
+    }
+    achilles_db::is_retryable_error(db_err)
+        && code.as_deref() != Some("55P03")
+        && !matches!(db_err, sqlx::Error::PoolTimedOut)
+}
+
+/// A COMMIT whose connection broke may already have landed; rerunning the whole
+/// transaction could save the event twice or meet its own committed row as a
+/// conflict. Map it to the never-retried 503 marker instead of a database error.
+pub(super) fn commit_failed(err: sqlx::Error) -> CalendarError {
+    CalendarError::Contacts(ContactsError::CommitUnknown(err.to_string()))
 }
 
 /// Runs `run` until it succeeds, fails with a non-retryable error, or exhausts
@@ -123,6 +147,23 @@ mod tests {
     }
 
     #[test]
+    fn a_failover_is_retryable_and_a_data_refusal_and_a_lock_timeout_are_final() {
+        assert!(
+            is_retryable_tx_error(&db_err("57P01")),
+            "57P01 (admin shutdown / failover) clears on a fresh transaction"
+        );
+        assert!(
+            !is_retryable_tx_error(&db_err("23514")),
+            "23514 (check violation) refuses the data on every retry"
+        );
+        assert!(
+            !is_retryable_tx_error(&db_err("55P03")),
+            "55P03 already waited out the 5 s lock_timeout and this loop has no time limit, \
+             so retrying it would only wait again"
+        );
+    }
+
+    #[test]
     fn only_team_foreign_key_violation_is_retryable() {
         assert!(is_retryable_tx_error(&db_err_with_constraint(
             "23503",
@@ -144,6 +185,14 @@ mod tests {
     #[test]
     fn non_database_and_conflict_errors_are_not_retryable() {
         assert!(!is_retryable_tx_error(&CalendarError::RoomBookingConflict));
+        assert!(
+            !is_retryable_tx_error(&CalendarError::Contacts(
+                achilles_contacts::ContactsError::CommitUnknown(
+                    "connection lost during commit".to_owned()
+                )
+            )),
+            "a commit whose outcome is unknown is never rerun by this loop"
+        );
         let timeout = CalendarError::Contacts(achilles_contacts::ContactsError::Database(
             sqlx::Error::PoolTimedOut,
         ));
@@ -184,6 +233,25 @@ mod tests {
         .await;
         assert_eq!(result.unwrap(), 7);
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_failover_then_success_returns_ok_after_two_calls() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&calls);
+        let result = with_tx_retry(|| {
+            let counter = Arc::clone(&counter);
+            async move {
+                if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Err::<u32, CalendarError>(db_err("57P01"))
+                } else {
+                    Ok(7)
+                }
+            }
+        })
+        .await;
+        assert_eq!(result.unwrap(), 7);
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

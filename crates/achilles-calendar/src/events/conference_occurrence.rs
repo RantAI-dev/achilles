@@ -29,7 +29,7 @@ use super::recurrence::{
     parse_row_instance_key, parse_row_rule, series_start_from_row,
     shift_existing_values_to_occurrence,
 };
-use super::retry::with_tx_retry;
+use super::retry::{commit_failed, with_tx_retry};
 use super::rrule::Occurrence;
 use super::series_meetings::{MeetingSync, compare, read_family, sync_meeting_after_commit};
 use super::service::EventService;
@@ -419,7 +419,7 @@ impl EventService {
                 let ev = load_event_by_id(&mut tx, caller.org_id, ex.id, &caller_tz)
                     .await?
                     .ok_or(ContactsError::NotFound)?;
-                tx.commit().await?;
+                tx.commit().await.map_err(commit_failed)?;
                 return Ok(StoreOutcome::Adopted(ev));
             }
         } else {
@@ -461,7 +461,7 @@ impl EventService {
                 read.instance_ts,
                 &caller_tz,
             )?;
-            tx.commit().await?;
+            tx.commit().await.map_err(commit_failed)?;
             return Ok(StoreOutcome::Adopted(ev));
         }
         let (target, target_meeting_id, is_own) = match (&master_link, own) {
@@ -559,7 +559,7 @@ impl EventService {
         notices.push(PendingNotice::none(target_meeting_id, own_sync));
         insert_pending_notices(&mut tx, caller.org_id, &notices).await?;
         cancel_not_stored_notice(&mut tx, caller.org_id, target_meeting_id).await?;
-        tx.commit().await?;
+        tx.commit().await.map_err(commit_failed)?;
         Ok(StoreOutcome::Stored(StoredOutcome {
             event: ev,
             notices,

@@ -12,6 +12,7 @@ use super::super::conference::achilles_meeting_id;
 use super::super::conference_link::is_own_link;
 use super::super::error::CalendarError;
 use super::super::meeting_notice::{PendingNotice, insert_pending_notices, try_pending_notices};
+use super::super::retry::commit_failed;
 use super::super::rrule::{expand, index_of_instance_key};
 use super::super::series_meetings;
 use super::super::service::EventService;
@@ -45,7 +46,7 @@ async fn commit_series_follow_ups(
     let derived = series_meetings::compare(series_before, &series_after);
     insert_pending_notices(&mut tx, org_id, &derived.notices).await?;
     let hook_invoked = !derived.notices.is_empty();
-    tx.commit().await?;
+    tx.commit().await.map_err(commit_failed)?;
     series_meetings::run_series_follow_ups(svc, org_id, &derived).await;
     if hook_invoked {
         svc.wake_outbox();
@@ -277,7 +278,7 @@ pub(crate) async fn cancel_scoped_once(
             .last()
             .is_none_or(|last| instance_ts > last.instance_key())
         {
-            tx.commit().await?;
+            tx.commit().await.map_err(commit_failed)?;
             return Ok(());
         }
     }
@@ -315,7 +316,7 @@ pub(crate) async fn cancel_scoped_once(
             .find(|e| parse_row_instance_key(e).ok().flatten() == Some(instance_ts));
         if let Some(ex) = existing_ex {
             if ex.cancelled_at.is_some() {
-                tx.commit().await?;
+                tx.commit().await.map_err(commit_failed)?;
                 return Ok(());
             }
             sqlx::query(
