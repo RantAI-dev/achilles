@@ -7,8 +7,13 @@
 
 use std::sync::Arc;
 
-use achilles_blobs::{BlobQuotaGuard, BlobService, schedule_blob_reclaim};
+use achilles_blobs::{
+    BLOB_RECLAIM_JOB, BlobQuotaGuard, BlobService, register_job_handlers_with_quota_guard,
+    schedule_blob_reclaim,
+};
 use achilles_core::s3_config::S3Config;
+use achilles_db::jobs::{DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_job};
+use serde_json::json;
 use sqlx::PgConnection;
 
 use super::*;
@@ -649,5 +654,341 @@ async fn ready_cancel_conflicts_for_room_media_thumbnails_and_recordings() {
         .execute(&f.db.pool)
         .await
         .unwrap();
+    f.finish().await;
+}
+
+/// A guard that holds the reclaim handler at one point until the test lets it through: the
+/// second connection then commits its own work while the runner's transaction is still open,
+/// which is the exact interleaving the race fixes exist for.
+#[derive(Clone)]
+struct BlockingGuard {
+    entered: Arc<tokio::sync::Notify>,
+    gate: Arc<tokio::sync::Notify>,
+    block_on: &'static str,
+    reserved: bool,
+}
+
+impl BlockingGuard {
+    fn new(block_on: &'static str, reserved: bool) -> Self {
+        Self {
+            entered: Arc::new(tokio::sync::Notify::new()),
+            gate: Arc::new(tokio::sync::Notify::new()),
+            block_on,
+            reserved,
+        }
+    }
+
+    async fn hold(&self, point: &str) {
+        if self.block_on == point {
+            self.entered.notify_one();
+            self.gate.notified().await;
+        }
+    }
+}
+
+impl BlobQuotaGuard for BlockingGuard {
+    fn reserve<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+        _size_bytes: i64,
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            self.hold("release").await;
+            Ok(())
+        })
+    }
+
+    fn extend<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn has_reservation<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool, BlobError>> {
+        Box::pin(async move {
+            self.hold("has_reservation").await;
+            Ok(self.reserved)
+        })
+    }
+}
+
+/// Inserts a due pending reclaim for the blob and returns its job id.
+async fn insert_due_reclaim(f: &Fixture, org_id: Uuid, blob_id: Uuid) -> Uuid {
+    let job_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO scheduled_jobs (id, org_id, kind, payload, run_at) \
+         VALUES ($1, $2, $3, $4, now() - interval '1 minute')",
+    )
+    .bind(job_id)
+    .bind(org_id)
+    .bind(BLOB_RECLAIM_JOB)
+    .bind(json!({ "blobId": blob_id }))
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    job_id
+}
+
+async fn pending_reclaim_jobs(f: &Fixture, org_id: Uuid, blob_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND status = 'pending' \
+           AND payload->>'blobId' = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id.to_string())
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap()
+}
+
+/// The earliest pending reclaim's `run_at` in epoch milliseconds.
+async fn pending_reclaim_run_at_ms(f: &Fixture, org_id: Uuid, blob_id: Uuid) -> i64 {
+    sqlx::query_scalar(
+        "SELECT trunc(extract(epoch FROM run_at) * 1000)::bigint FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND status = 'pending' \
+           AND payload->>'blobId' = $2 ORDER BY run_at ASC LIMIT 1",
+    )
+    .bind(org_id)
+    .bind(blob_id.to_string())
+    .fetch_one(&f.db.pool)
+    .await
+    .unwrap()
+}
+
+fn spawn_reclaim_runner(
+    f: &Fixture,
+    guard: BlockingGuard,
+) -> tokio::task::JoinHandle<Result<Option<achilles_db::jobs::JobOutcome>, sqlx::Error>> {
+    let registry = register_job_handlers_with_quota_guard(
+        JobRegistry::new(),
+        f.store.clone(),
+        Arc::new(guard),
+    )
+    .unwrap();
+    let pool = f.db.pool.clone();
+    tokio::spawn(async move { run_due_job(&pool, &registry).await })
+}
+
+/// Fix 1: a due reclaim whose runner is held inside its deferred return has not committed, so
+/// a cancel on a second connection still reads that job as pending. The due job must not count
+/// as waiting: the cancel schedules its own job and writes its audit row. A repeat cancel right
+/// after still writes nothing.
+#[tokio::test]
+async fn cancel_schedules_while_due_reclaim_runner_holds_deferred_job() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let service = guarded_service(&f, CountingGuard::default());
+
+    let id = make_ready(&f, &service, &me, "deferred.txt").await;
+    insert_due_reclaim(&f, org_id, id).await;
+    let guard = BlockingGuard::new("has_reservation", true);
+    let runner = spawn_reclaim_runner(&f, guard.clone());
+    tokio::time::timeout(Duration::from_secs(20), guard.entered.notified())
+        .await
+        .expect("the runner reached the reservation check");
+
+    // The runner is held before its deferred return commits; the job still reads pending.
+    service.cancel(&me, id).await.unwrap();
+    guard.gate.notify_one();
+    runner.await.unwrap().unwrap();
+
+    assert_eq!(
+        pending_reclaim_jobs(&f, org_id, id).await,
+        1,
+        "the cancel's own job waits"
+    );
+    assert_eq!(cancelled_audits(&f, id).await, 1);
+    assert_eq!(blob_status(&f, org_id, id).await.as_deref(), Some("ready"));
+
+    service.cancel(&me, id).await.unwrap();
+    assert_eq!(
+        pending_reclaim_jobs(&f, org_id, id).await,
+        1,
+        "a repeat cancel writes nothing"
+    );
+    assert_eq!(cancelled_audits(&f, id).await, 1);
+    f.finish().await;
+}
+
+/// Fix 2: the reclaim run is held after its first superseded check; a detach then removes the
+/// last reference and commits its own job for tomorrow. The run must see that later job after
+/// its delete and roll back, so the row and object stay until the later job.
+#[tokio::test]
+async fn reclaim_keeps_blob_when_detach_commits_later_job_during_run() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let id = make_ready(&f, &f.service, &me, "detach-race.txt").await;
+    sqlx::query(
+        "INSERT INTO workspace_blob_refs (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
+         VALUES ($1, $2, 10, 1, 0)",
+    )
+    .bind(org_id)
+    .bind(id)
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    insert_due_reclaim(&f, org_id, id).await;
+    let guard = BlockingGuard::new("release", false);
+    let runner = spawn_reclaim_runner(&f, guard.clone());
+    tokio::time::timeout(Duration::from_secs(20), guard.entered.notified())
+        .await
+        .expect("the runner reached the quota release");
+
+    // A second connection removes the last reference and commits tomorrow's job.
+    let mut purge = f.db.pool.begin().await.unwrap();
+    sqlx::query("DELETE FROM workspace_blob_refs WHERE blob_id = $1")
+        .bind(id)
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+    schedule_blob_reclaim(&mut *purge, org_id, id)
+        .await
+        .unwrap();
+    purge.commit().await.unwrap();
+
+    guard.gate.notify_one();
+    runner.await.unwrap().unwrap();
+
+    assert_eq!(
+        blob_status(&f, org_id, id).await.as_deref(),
+        Some("ready"),
+        "the row stays for the detach's own job"
+    );
+    assert!(
+        f.store
+            .keys()
+            .iter()
+            .any(|key| key.contains(&id.to_string())),
+        "the object stays: {:?}",
+        f.store.keys()
+    );
+    assert_eq!(
+        pending_reclaim_jobs(&f, org_id, id).await,
+        1,
+        "only the detach job waits"
+    );
+    f.finish().await;
+}
+
+/// Fix 3: a cancel's reclaim is due in one hour, not 24. An attach inside that hour keeps the
+/// file at the reclaim run, and a later detach still schedules 24 hours from the detach.
+#[tokio::test]
+async fn cancel_reclaim_is_due_in_one_hour_and_detach_still_gets_24_hours() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let service = &f.service;
+
+    let id = make_ready(&f, service, &me, "hour.txt").await;
+    service.cancel(&me, id).await.unwrap();
+    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    let run_at_ms = pending_reclaim_run_at_ms(&f, org_id, id).await;
+    let grace_secs = (run_at_ms - now_ms) / 1000;
+    assert!(
+        (3540..=3660).contains(&grace_secs),
+        "a cancel's reclaim is due in about an hour, got {grace_secs}s"
+    );
+
+    // An attach inside the hour: the due reclaim run keeps row and object.
+    sqlx::query(
+        "INSERT INTO workspace_blob_refs (org_id, blob_id, size_bytes, live_ref_count, trashed_ref_count) \
+         VALUES ($1, $2, 10, 1, 0)",
+    )
+    .bind(org_id)
+    .bind(id)
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE scheduled_jobs SET run_at = now() - interval '1 second' \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2",
+    )
+    .bind(org_id)
+    .bind(id.to_string())
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let registry = register_job_handlers_with_quota_guard(
+        JobRegistry::new(),
+        f.store.clone(),
+        Arc::new(BlockingGuard::new("none", false)),
+    )
+    .unwrap();
+    let handler = registry.handler(BLOB_RECLAIM_JOB).unwrap().clone();
+    let job = DueJob {
+        id: Uuid::now_v7(),
+        org_id,
+        kind: BLOB_RECLAIM_JOB.to_owned(),
+        dedupe_key: None,
+        payload: json!({ "blobId": id }),
+        run_at_ms: 0,
+        attempts: 0,
+    };
+    let mut tx = f.db.pool.begin().await.unwrap();
+    handler
+        .run(&mut tx, &job, &JobContext { now_ms: 0 })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        blob_status(&f, org_id, id).await.as_deref(),
+        Some("ready"),
+        "attached inside the hour keeps the file"
+    );
+
+    // A later detach schedules a fresh 24 hours from the detach.
+    sqlx::query("DELETE FROM scheduled_jobs WHERE org_id = $1 AND payload->>'blobId' = $2")
+        .bind(org_id)
+        .bind(id.to_string())
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM workspace_blob_refs WHERE blob_id = $1")
+        .bind(id)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    let mut conn = f.db.pool.acquire().await.unwrap();
+    schedule_blob_reclaim(&mut conn, org_id, id).await.unwrap();
+    drop(conn);
+    let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    let detach_grace_secs = (pending_reclaim_run_at_ms(&f, org_id, id).await - now_ms) / 1000;
+    assert!(
+        (86_340..=86_460).contains(&detach_grace_secs),
+        "the detach reclaim is due in about 24 hours, got {detach_grace_secs}s"
+    );
     f.finish().await;
 }
