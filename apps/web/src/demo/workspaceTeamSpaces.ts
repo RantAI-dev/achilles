@@ -26,11 +26,18 @@ export function provisionTeamSpace(store: DemoStore, team: TeamRecord): void {
   store.audit(team.orgId, 'workspace.space_created', 'space', space.id);
 }
 
-/** A deleted team's Spaces survive with no team, so their members and assets are kept. */
-export function detachTeamSpaces(store: DemoStore, orgId: string, teamId: string): void {
+/**
+ * A deleted team's Spaces survive with no team, so their members and assets are kept. A company Space it only
+ * pointed at as its default stays as it is and moves its updatedAt, as on the server.
+ */
+export function detachTeamSpaces(store: DemoStore, orgId: string, teamId: string, defaultSpaceId: string | null): void {
   const now = store.nowIso();
   for (const space of store.workspace.spaces.values()) {
-    if (space.orgId !== orgId || space.teamId !== teamId) continue;
+    if (space.orgId !== orgId) continue;
+    if (space.teamId !== teamId) {
+      if (space.id === defaultSpaceId) space.updatedAt = now;
+      continue;
+    }
     space.teamId = null;
     space.updatedAt = now;
     store.audit(orgId, 'workspace.space_team_detached', 'space', space.id);

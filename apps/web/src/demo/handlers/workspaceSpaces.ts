@@ -218,7 +218,8 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
   const teamChanged = teamId !== space.teamId;
 
   // A team's default Space follows the team: its visibility and team are the team's to change.
-  if (isTeamDefault(ctx, space) && (visibilityChanged || teamChanged)) {
+  // Judged on the team asked for, also when the visibility would drop it, as on the server.
+  if (isTeamDefault(ctx, space) && (visibilityChanged || teamIdAsked !== space.teamId)) {
     return errorResponse('conflict', ctx.requestId, { message: 'This Space belongs to a team. Change it from the team.' });
   }
   if (visibility === 'team' && teamId === null) {

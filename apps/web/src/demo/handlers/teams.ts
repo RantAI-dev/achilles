@@ -337,7 +337,7 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
       ...(finalDescription !== oldDescription ? ['description'] : []),
       ...(finalLeadId !== oldLeadId ? ['leadId'] : []),
       ...(finalAutoSpace !== oldAutoSpace ? ['autoSpace'] : []),
-      ...(finalDefaultSpaceId !== oldDefaultSpaceId ? ['defaultSpaceId'] : []),
+      ...(team.defaultSpaceId !== oldDefaultSpaceId ? ['defaultSpaceId'] : []),
     ],
   });
 
@@ -371,7 +371,7 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
     ctx.store.teams.delete(teamId);
     ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
-    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId);
+    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId);
   });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);
