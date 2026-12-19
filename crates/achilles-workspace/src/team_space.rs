@@ -21,11 +21,17 @@ fn failure(message: &str, is_retryable: bool) -> TeamSpaceError {
     }
 }
 
-/// A database failure the caller may retry on a fresh transaction: a deadlock, a
-/// serialization failure, or a lock timeout.
+/// A database failure the caller may retry on a fresh transaction: anything except a refusal
+/// of the data ([`achilles_db::refuses_row`]: SQLSTATE class 22, 23, 27 or P0) or a value that
+/// cannot be decoded.
 fn from_database(err: &sqlx::Error) -> TeamSpaceError {
-    let retryable = matches!(err, sqlx::Error::Database(db)
-        if matches!(db.code().as_deref(), Some("40P01") | Some("40001") | Some("55P03")));
+    let retryable = !(achilles_db::refuses_row(err)
+        || matches!(
+            err,
+            sqlx::Error::ColumnDecode { .. }
+                | sqlx::Error::Decode(_)
+                | sqlx::Error::TypeNotFound { .. }
+        ));
     failure("team Space provisioning failed", retryable)
 }
 
@@ -233,5 +239,71 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
             }
             Ok(())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::borrow::Cow;
+    use std::fmt;
+
+    use super::from_database;
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn a_failover_is_retryable_and_a_data_refusal_is_final() {
+        assert!(
+            from_database(&database_error("57P01")).is_retryable,
+            "57P01 (admin shutdown / failover) clears on a fresh transaction"
+        );
+        assert!(
+            !from_database(&database_error("23514")).is_retryable,
+            "23514 (check violation) refuses the data on every retry"
+        );
+        assert!(
+            !from_database(&sqlx::Error::Decode("bad value".into())).is_retryable,
+            "a value the code cannot decode stays the same on a retry"
+        );
     }
 }
