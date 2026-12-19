@@ -3,17 +3,22 @@
 //! open file and closes it on 403 or 404. Rows are claimed by the dispatcher after the deleting
 //! transaction commits, so every frame goes out only after the commit.
 //!
-//! Recipients come from the tuples that remain after the delete, counting only memberships
-//! that already existed when the revocation landed (`created_at` strictly before the outbox
-//! row's own `created_at` — both are the deleting transaction's `now()`, so a tie is excluded:
-//! rather no id than an id to a stranger who joined between the revocation and the dispatch).
-//! A direct grant names its
-//! person in the payload. A userset grant (a group or team member list) and a removed `parent`
-//! tuple expand one level through the tuples still present: members of the named set, or people
-//! of the named Space directly or through a team/org userset on it. Deeper nesting is missed on
-//! purpose; the web's re-read on return, reconnect and `resync` is the backstop, and a missed
-//! frame only delays the close. Nobody outside those sets is framed, so a frame never tells a
-//! stranger that an asset or Space exists.
+//! Recipients come from the tuples that remain after the delete. `created_at` cannot say who
+//! was a member when the revocation landed, because `now()` is the start of a transaction: a
+//! member whose transaction started after the deleting one but committed before it is missed
+//! by a `created_at` cutoff, and one whose transaction started before it but committed after
+//! the dispatch would wrongly pass it. So every person found stays a recipient, split in two:
+//! those whose tuples on the path (all of them) were created before the outbox row are
+//! *certain* and get the frame with its asset or Space id as before; the *uncertain* rest —
+//! found only through a tuple created at or after the row — get a bare hint (`{}`, plus the
+//! broad flag when it applies) that leaks no id. A person found by both a certain and an
+//! uncertain path counts as certain. A direct grant names its person in the payload. A userset
+//! grant (a group or team member list) and a removed `parent` tuple expand one level through
+//! the tuples still present: members of the named set, or people of the named Space directly
+//! or through a team/org userset on it. Deeper nesting is missed on purpose; the web's re-read
+//! on return, reconnect and `resync` is the backstop, and a missed frame only delays the
+//! close. Nobody outside those sets is framed, so a frame never tells a stranger that an asset
+//! or Space exists.
 
 use achilles_db::BoxFuture;
 use achilles_db::outbox::{ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxError};
@@ -23,28 +28,33 @@ use uuid::Uuid;
 
 /// The people of one Space: direct principals at any relation in
 /// [`achilles_perm::SPACE_READ_RELATIONS`], plus members of any userset granting such a
-/// relation on it (a team, the org, the Space itself), expanded one level. Binds: org, space,
+/// relation on it (a team, the org, the Space itself), expanded one level. Each row carries
+/// whether every tuple on its path predates the outbox row (`certain`). Binds: org, space,
 /// relations, row id.
-const SPACE_PEOPLE_SQL: &str = "SELECT subject_id FROM permission_tuples \
+const SPACE_PEOPLE_SQL: &str = "SELECT subject_id, \
+       created_at < (SELECT created_at FROM outbox_events WHERE id = $4) AS certain \
+     FROM permission_tuples \
      WHERE org_id = $1 AND object_type = 'space' AND object_id = $2 \
        AND relation = ANY($3) AND subject_relation IS NULL \
        AND subject_type IN ('user', 'guest') \
-       AND created_at < (SELECT created_at FROM outbox_events WHERE id = $4) \
-     UNION \
-     SELECT p2.subject_id FROM permission_tuples p1 \
+     UNION ALL \
+     SELECT p2.subject_id, \
+       p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $4) \
+         AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $4) AS certain \
+     FROM permission_tuples p1 \
      JOIN permission_tuples p2 ON p2.org_id = $1 AND p2.object_type = p1.subject_type \
        AND p2.object_id = p1.subject_id AND p2.relation = p1.subject_relation \
        AND p2.subject_relation IS NULL AND p2.subject_type IN ('user', 'guest') \
-       AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $4) \
      WHERE p1.org_id = $1 AND p1.object_type = 'space' AND p1.object_id = $2 \
-       AND p1.relation = ANY($3) AND p1.subject_relation IS NOT NULL \
-       AND p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $4)";
+       AND p1.relation = ANY($3) AND p1.subject_relation IS NOT NULL";
 
-/// The direct user/guest members of one userset object at one relation, as of the row's landing.
-const USERSET_MEMBERS_SQL: &str = "SELECT subject_id FROM permission_tuples \
+/// The direct user/guest members of one userset object at one relation, each flagged certain
+/// when its tuple predates the outbox row.
+const USERSET_MEMBERS_SQL: &str = "SELECT subject_id, \
+       created_at < (SELECT created_at FROM outbox_events WHERE id = $5) AS certain \
+     FROM permission_tuples \
      WHERE org_id = $1 AND object_type = $2 AND object_id = $3 AND relation = $4 \
-       AND subject_relation IS NULL AND subject_type IN ('user', 'guest') \
-       AND created_at < (SELECT created_at FROM outbox_events WHERE id = $5)";
+       AND subject_relation IS NULL AND subject_type IN ('user', 'guest')";
 
 /// Routes `permission.revoked` rows (`permission_tuple` aggregate) to the people the deleted
 /// tuple may have cut off.
@@ -58,9 +68,11 @@ impl OutboxAggregateHandler for PermissionRevokedHandler {
         "permission_tuple"
     }
 
-    // Read-only: only SELECTs over tuples that predate the row.
-    fn in_savepoint(&self) -> bool {
-        false
+    // False only for a principal-subject row: that path parses the payload and runs no SQL
+    // (see `principal_deliveries`, which takes no connection), so it cannot abort the batch.
+    // Every expanded row queries and keeps the savepoint.
+    fn in_savepoint(&self, row: &ClaimedOutboxRow) -> bool {
+        !is_principal_revocation(row)
     }
 
     fn deliveries<'a>(
@@ -75,11 +87,6 @@ impl OutboxAggregateHandler for PermissionRevokedHandler {
 impl OutboxAggregateHandler for AssetTrashedHandler {
     fn aggregate_type(&self) -> &'static str {
         "asset_access"
-    }
-
-    // Read-only: only SELECTs over tuples that predate the row.
-    fn in_savepoint(&self) -> bool {
-        false
     }
 
     fn deliveries<'a>(
@@ -97,6 +104,39 @@ fn str_field<'a>(payload: &'a Value, field: &str) -> Option<&'a str> {
 
 fn uuid_field(payload: &Value, field: &str) -> Option<Uuid> {
     str_field(payload, field).and_then(|text| Uuid::parse_str(text).ok())
+}
+
+/// Whether a `permission.revoked` row names one principal in its payload. The one predicate
+/// both `in_savepoint` and the deliveries branch use, so the no-SQL path and the savepoint
+/// opt-out cannot drift apart.
+fn is_principal_revocation(row: &ClaimedOutboxRow) -> bool {
+    str_field(&row.payload, "subjectKind") == Some("principal")
+}
+
+/// Splits `(person, certain)` rows into the certain people and the uncertain rest. A person
+/// found by both a certain and an uncertain path counts as certain.
+fn partition(rows: Vec<(Uuid, bool)>) -> (Vec<Uuid>, Vec<Uuid>) {
+    let mut certain: Vec<Uuid> = Vec::new();
+    let mut uncertain: Vec<Uuid> = Vec::new();
+    for (user, is_certain) in rows {
+        if is_certain {
+            certain.push(user);
+        } else {
+            uncertain.push(user);
+        }
+    }
+    let certain_set: std::collections::HashSet<Uuid> = certain.iter().copied().collect();
+    uncertain.retain(|user| !certain_set.contains(user));
+    (certain, uncertain)
+}
+
+/// Frames the certain people with `data` and the uncertain rest with a bare hint (`{}`, plus
+/// the broad flag when that group is wide): nobody is missed, and no id reaches a person who
+/// may only have joined after the revocation.
+fn framed_split(org: Uuid, certain: Vec<Uuid>, uncertain: Vec<Uuid>, data: Value) -> Vec<Delivery> {
+    let mut deliveries = framed(org, certain, data);
+    deliveries.extend(framed(org, uncertain, json!({})));
+    deliveries
 }
 
 /// One frame per person, sorted by user id so a large revocation is deterministic. When more
@@ -131,8 +171,8 @@ async fn userset_members(
     set_type: &str,
     set_id: Uuid,
     set_relation: &str,
-) -> Result<Vec<Uuid>, OutboxError> {
-    Ok(sqlx::query_scalar(USERSET_MEMBERS_SQL)
+) -> Result<Vec<(Uuid, bool)>, OutboxError> {
+    Ok(sqlx::query_as(USERSET_MEMBERS_SQL)
         .bind(org)
         .bind(set_type)
         .bind(set_id)
@@ -147,8 +187,8 @@ async fn space_people(
     org: Uuid,
     row_id: Uuid,
     space_id: Uuid,
-) -> Result<Vec<Uuid>, OutboxError> {
-    Ok(sqlx::query_scalar(SPACE_PEOPLE_SQL)
+) -> Result<Vec<(Uuid, bool)>, OutboxError> {
+    Ok(sqlx::query_as(SPACE_PEOPLE_SQL)
         .bind(org)
         .bind(space_id)
         .bind(achilles_perm::SPACE_READ_RELATIONS)
@@ -158,13 +198,14 @@ async fn space_people(
 }
 
 /// Everyone with an access path to one asset: its owner, direct user/guest grantees, members of
-/// any userset granted on it, and the people of its Space. Each person appears once.
+/// any userset granted on it, and the people of its Space. Each row is flagged certain when
+/// every tuple on its path predates the outbox row; the owner has no tuple and is certain.
 async fn asset_people(
     conn: &mut PgConnection,
     org: Uuid,
     row_id: Uuid,
     asset_id: Uuid,
-) -> Result<Vec<Uuid>, OutboxError> {
+) -> Result<Vec<(Uuid, bool)>, OutboxError> {
     let row: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
         "SELECT owner_id, space_id FROM workspace_assets WHERE org_id = $1 AND id = $2",
     )
@@ -172,18 +213,19 @@ async fn asset_people(
     .bind(asset_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let mut users: Vec<Uuid> = Vec::new();
+    let mut users: Vec<(Uuid, bool)> = Vec::new();
     let mut space_id = None;
     if let Some((owner_id, asset_space)) = row {
-        users.push(owner_id);
+        users.push((owner_id, true));
         space_id = asset_space;
     }
     users.extend(
-        sqlx::query_scalar::<_, Uuid>(
-            "SELECT subject_id FROM permission_tuples \
+        sqlx::query_as::<_, (Uuid, bool)>(
+            "SELECT subject_id, \
+               created_at < (SELECT created_at FROM outbox_events WHERE id = $3) AS certain \
+             FROM permission_tuples \
              WHERE org_id = $1 AND object_type = 'asset' AND object_id = $2 \
-               AND subject_relation IS NULL AND subject_type IN ('user', 'guest') \
-               AND created_at < (SELECT created_at FROM outbox_events WHERE id = $3)",
+               AND subject_relation IS NULL AND subject_type IN ('user', 'guest')",
         )
         .bind(org)
         .bind(asset_id)
@@ -192,15 +234,17 @@ async fn asset_people(
         .await?,
     );
     users.extend(
-        sqlx::query_scalar::<_, Uuid>(
-            "SELECT p2.subject_id FROM permission_tuples p1 \
+        sqlx::query_as::<_, (Uuid, bool)>(
+            "SELECT p2.subject_id, \
+               p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $3) \
+                 AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $3) \
+                 AS certain \
+             FROM permission_tuples p1 \
              JOIN permission_tuples p2 ON p2.org_id = $1 AND p2.object_type = p1.subject_type \
                AND p2.object_id = p1.subject_id AND p2.relation = p1.subject_relation \
                AND p2.subject_relation IS NULL AND p2.subject_type IN ('user', 'guest') \
-               AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $3) \
              WHERE p1.org_id = $1 AND p1.object_type = 'asset' AND p1.object_id = $2 \
-               AND p1.subject_relation IS NOT NULL \
-               AND p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $3)",
+               AND p1.subject_relation IS NOT NULL",
         )
         .bind(org)
         .bind(asset_id)
@@ -227,6 +271,20 @@ fn frame_data(payload: &Value) -> Value {
     }
 }
 
+/// The principal path: the payload names the person, so this runs no SQL — it takes no
+/// connection at all, which keeps a later query from slipping into the one path the
+/// dispatcher runs without a savepoint (see `in_savepoint`).
+fn principal_deliveries(org: Uuid, payload: &Value) -> Vec<Delivery> {
+    let users = match (
+        str_field(payload, "subjectType"),
+        uuid_field(payload, "subjectId"),
+    ) {
+        (Some("user" | "guest"), Some(user_id)) => vec![user_id],
+        _ => Vec::new(),
+    };
+    framed(org, users, frame_data(payload))
+}
+
 async fn revoked_deliveries(
     conn: &mut PgConnection,
     row: &ClaimedOutboxRow,
@@ -236,17 +294,13 @@ async fn revoked_deliveries(
         tracing::warn!(outbox_id = %row.id, "permission.revoked row has no org; no frames");
         return Ok(Vec::new());
     };
-    let users = match (
+    if is_principal_revocation(row) {
+        return Ok(principal_deliveries(org, payload));
+    }
+    let rows = match (
         str_field(payload, "subjectKind"),
         str_field(payload, "objectType"),
     ) {
-        (Some("principal"), _) => match (
-            str_field(payload, "subjectType"),
-            uuid_field(payload, "subjectId"),
-        ) {
-            (Some("user" | "guest"), Some(user_id)) => vec![user_id],
-            _ => Vec::new(),
-        },
         (Some("userset"), _) => match (
             str_field(payload, "subjectType"),
             uuid_field(payload, "subjectId"),
@@ -266,7 +320,8 @@ async fn revoked_deliveries(
         },
         _ => Vec::new(),
     };
-    Ok(framed(org, users, frame_data(payload)))
+    let (certain, uncertain) = partition(rows);
+    Ok(framed_split(org, certain, uncertain, frame_data(payload)))
 }
 
 async fn trashed_deliveries(
@@ -277,10 +332,11 @@ async fn trashed_deliveries(
         tracing::warn!(outbox_id = %row.id, "asset.trashed row has no org; no frames");
         return Ok(Vec::new());
     };
-    let users = asset_people(conn, org, row.id, row.aggregate_id).await?;
-    Ok(framed(
+    let (certain, uncertain) = partition(asset_people(conn, org, row.id, row.aggregate_id).await?);
+    Ok(framed_split(
         org,
-        users,
+        certain,
+        uncertain,
         json!({ "assetId": row.aggregate_id.to_string() }),
     ))
 }

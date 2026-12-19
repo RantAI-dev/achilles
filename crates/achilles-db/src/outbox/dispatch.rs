@@ -689,7 +689,7 @@ async fn deliver(
             let handler = router.handler(&row.aggregate_type).ok_or_else(|| {
                 DeliverError::Row(OutboxError::UnknownAggregate(row.aggregate_type.clone()))
             })?;
-            if handler.in_savepoint() {
+            if handler.in_savepoint(row) {
                 let mut savepoint = (&mut **tx).begin().await.map_err(aborted)?;
                 match handler.deliveries(&mut savepoint, row).await {
                     Ok(deliveries) => {
@@ -710,7 +710,7 @@ async fn deliver(
                     }
                 }
             } else {
-                // Read-only handler: skip the per-row savepoint (two round trips). A SQL error
+                // No-SQL row (the handler opted out for this row): skip the per-row savepoint
                 // here aborts the batch transaction; the caller abandons and retries the batch.
                 match handler.deliveries(tx, row).await {
                     Ok(deliveries) => deliveries,

@@ -36,13 +36,18 @@ impl OutboxAggregateHandler for PanickingHandler {
     }
 }
 
-/// Read-only like the production handlers; on the row marked `probe` it records how many
-/// subtransaction ids its own session holds at that moment.
+/// Marks its rows `nosql` so the dispatcher skips their savepoints, as it does for a
+/// principal revocation; on the row marked `probe` it records how many subtransaction ids
+/// its own session holds at that moment.
 struct SubxactProbe(Arc<Mutex<Option<(i32, bool)>>>);
 
 impl OutboxAggregateHandler for SubxactProbe {
     fn aggregate_type(&self) -> &'static str {
         "probe_widget"
+    }
+
+    fn in_savepoint(&self, row: &ClaimedOutboxRow) -> bool {
+        row.payload["nosql"] != json!(true)
     }
 
     fn deliveries<'a>(
@@ -69,7 +74,9 @@ impl OutboxAggregateHandler for SubxactProbe {
 
 /// Runs a real (failing) query on the marked row, like a handler that touched SQL where it
 /// must not: without a savepoint the error aborts the batch transaction after the rows before
-/// it were already published, so the retry publishes them again.
+/// it were already published, so the retry publishes them again. Rows marked `nosql` opt out
+/// of the savepoint and run no SQL, as a principal revocation does; the SQL-error row is not
+/// marked, so it keeps the savepoint that contains its error.
 struct RealSqlErrorHandler;
 
 impl OutboxAggregateHandler for RealSqlErrorHandler {
@@ -77,8 +84,8 @@ impl OutboxAggregateHandler for RealSqlErrorHandler {
         "sqlerror_widget"
     }
 
-    fn in_savepoint(&self) -> bool {
-        false
+    fn in_savepoint(&self, row: &ClaimedOutboxRow) -> bool {
+        row.payload["nosql"] != json!(true)
     }
 
     fn deliveries<'a>(
@@ -91,8 +98,16 @@ impl OutboxAggregateHandler for RealSqlErrorHandler {
                 sqlx::query("SELECT * FROM table_that_does_not_exist")
                     .execute(&mut *conn)
                     .await?;
+                return Ok(Vec::new());
             }
-            Ok(Vec::new())
+            match row.payload.get("user") {
+                Some(user) => Ok(vec![Delivery {
+                    org_id: row.org_id.unwrap(),
+                    user_id: serde_json::from_value(user.clone()).unwrap(),
+                    data: row.payload.clone(),
+                }]),
+                None => Ok(Vec::new()),
+            }
         })
     }
 }
@@ -267,6 +282,15 @@ async fn a_sql_error_mid_batch_publishes_the_ordinary_rows_once_each() {
     let stream = Uuid::now_v7();
     let before = targeted(org, user, stream, 0);
     insert(&db.pool, &before).await;
+    // A no-SQL row of the same handler, ahead of the SQL error: published without a savepoint.
+    let middle = event(
+        DeliveryMode::Aggregate,
+        "sqlerror_widget",
+        org,
+        None,
+        json!({ "nosql": true, "user": user }),
+    );
+    insert(&db.pool, &middle).await;
     let failing = event(
         DeliveryMode::Aggregate,
         "sqlerror_widget",
@@ -275,7 +299,7 @@ async fn a_sql_error_mid_batch_publishes_the_ordinary_rows_once_each() {
         json!({ "sql_error": true }),
     );
     insert(&db.pool, &failing).await;
-    let after = targeted(org, user, stream, 2);
+    let after = targeted(org, user, stream, 3);
     insert(&db.pool, &after).await;
     let router = OutboxRouter::new()
         .register(Arc::new(RealSqlErrorHandler))
@@ -289,8 +313,9 @@ async fn a_sql_error_mid_batch_publishes_the_ordinary_rows_once_each() {
             .unwrap();
     }
 
-    assert_eq!(sent_ids(&fanout), vec![before.id, after.id]);
+    assert_eq!(sent_ids(&fanout), vec![before.id, middle.id, after.id]);
     assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, middle.id).await.0, "published");
     assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
     assert_eq!(
         retry_state(&db.pool, failing.id).await,
@@ -448,7 +473,7 @@ async fn a_batch_of_read_only_handlers_takes_no_subtransaction_ids() {
             "probe_widget",
             org,
             None,
-            json!({ "probe": seq == 99 }),
+            json!({ "probe": seq == 99, "nosql": true }),
         );
         insert(&db.pool, &ev).await;
     }
