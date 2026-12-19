@@ -96,6 +96,18 @@ describe('phone shell', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: /^Open menu/ }).getAttribute('aria-expanded')).toBe('false'));
   });
 
+  it('picking a list in the Contacts menu closes the drawer and switches the list', async () => {
+    setPhone(true);
+    mountShell('/contacts', [...MODULES, 'contacts']);
+    expect(screen.getByRole('heading', { level: 1, name: 'Contacts' })).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /^Open menu/ }));
+    const drawer = await screen.findByRole('dialog');
+    fireEvent.click(within(drawer).getByRole('button', { name: /^External/ }));
+    // The opener's state, not the dialog's node: vaul keeps the closing sheet mounted while it slides away.
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Open menu/ }).getAttribute('aria-expanded')).toBe('false'), { timeout: 5000 });
+    expect(await screen.findByRole('heading', { level: 1, name: 'External' }, { timeout: 5000 })).toBeTruthy();
+  }, 20000); // Mounts the shell and the directory; the 5 s default is too short under load.
+
   it('a rightward swipe across the page opens the drawer; a vertical drag does not', async () => {
     setPhone(true);
     mountShell('/tasks');

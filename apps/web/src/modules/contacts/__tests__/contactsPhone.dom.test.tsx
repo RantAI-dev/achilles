@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PHONE_QUERY } from '../../../lib/phone';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
-import { useEffect } from 'react';
+import { createRef, useEffect } from 'react';
+import { PhoneTitleBar } from '../../../components/layout/phone/PhoneTitleBar';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import { scriptedRuntime, tick } from '../../../auth/__tests__/fakeServer';
@@ -39,14 +40,13 @@ afterEach(() => {
 });
 
 describe('Contacts on a phone', () => {
-  it('switches lists from the pill sheet, and opens the profile as a page with a back button', async () => {
-    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Show list: Everyone' }));
-    const sheet = await screen.findByRole('dialog');
-    // A plain click: vaul reads computed transforms on pointer release, which happy-dom lacks.
-    fireEvent.click(within(sheet).getByRole('button', { name: /^Engineering/ }));
-    expect(await screen.findByRole('button', { name: 'Show list: Engineering' })).toBeTruthy();
-    expect(screen.queryByRole('dialog') === null).toBe(true);
+  it('switches lists from the Contacts menu, and opens the profile as a page with a back button', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], sidebar: true, titleBar: true });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Contacts' })).toBeTruthy();
+    // The lists live in the ☰ drawer's Contacts menu, so there is no list pill on the page.
+    expect(screen.queryByRole('button', { name: /^Show list/ }) === null).toBe(true);
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Contacts' })).getByRole('button', { name: /^Engineering/ }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Engineering' })).toBeTruthy();
 
     await userEvent.click(await screen.findByRole('button', { name: /Jordan Lee/, pressed: false }));
     expect(await screen.findByRole('complementary', { name: 'Jordan Lee profile' })).toBeTruthy();
@@ -79,11 +79,11 @@ describe('Contacts on a phone', () => {
     expect(copy.className).toContain('max-md:opacity-100');
   }, 15000);
 
-  it('takes focus into the group sheet and lets browser back close it', async () => {
-    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'] });
-    const pill = await screen.findByRole('button', { name: 'Show list: Everyone' });
+  it('takes focus into the Add contact sheet and lets browser back close it', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'external' });
+    const add = await screen.findByRole('button', { name: 'Add contact' });
     const entries = window.history.length;
-    fireEvent.click(pill);
+    fireEvent.click(add);
     const sheet = await screen.findByRole('dialog');
     await tick(50);
     // Opening the sheet pushes one history entry, so browser back has something to close.
@@ -98,24 +98,23 @@ describe('Contacts on a phone', () => {
 
   it('searches contacts from the Search button at the top, and Cancel closes the field', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
-    await screen.findByRole('button', { name: 'Show list: Everyone' });
+    await screen.findByRole('heading', { level: 1, name: 'Contacts' });
     expect(screen.queryByRole('button', { name: 'Search people' }) === null).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
     const field = await screen.findByRole('textbox', { name: 'Search people' });
-    expect(screen.queryByRole('button', { name: 'Show list: Everyone' }) === null).toBe(true);
     await userEvent.type(field, 'Jordan');
     expect(listedPeople().every((name) => name.includes('Jordan'))).toBe(true);
     expect(listedPeople().length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(await screen.findByRole('button', { name: 'Show list: Everyone' })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Search people' }) === null).toBe(true));
     expect(listedPeople().length).toBeGreaterThan(1);
   }, 15000);
 
   it('closes the search field on browser back', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
-    await screen.findByRole('button', { name: 'Show list: Everyone' });
+    await screen.findByRole('heading', { level: 1, name: 'Contacts' });
     fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
     await screen.findByRole('textbox', { name: 'Search people' });
     await tick(20);
@@ -130,7 +129,7 @@ describe('Contacts on a phone', () => {
 
   it('opens a search result as its profile, and Back returns to the results with the query kept', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
-    await screen.findByRole('button', { name: 'Show list: Everyone' });
+    await screen.findByRole('heading', { level: 1, name: 'Contacts' });
     fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
     await userEvent.type(await screen.findByRole('textbox', { name: 'Search people' }), 'Jordan');
     await userEvent.click(await screen.findByRole('button', { name: /Jordan Lee/, pressed: false }));
@@ -189,10 +188,15 @@ describe('Contacts on a phone', () => {
 
   it('has no floating button on AI agents', async () => {
     const features = ['contacts', 'contacts.departments', 'chat', 'agents'];
-    const { runtime } = scriptedRuntime({
-      ...directoryRoutes(),
-      'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
-    });
+    const { runtime, calls } = scriptedRuntime(
+      {
+        ...directoryRoutes(),
+        'GET /v1/contacts/external?limit=200': () => Response.json({ data: [], nextCursor: null }),
+      },
+      { migrated: features }
+    );
+    // No session gate here: the routes answer only once the runtime holds the capabilities.
+    runtime.setCapabilities(features);
     const dataSource: WorkspaceDataSource = {
       id: 'contacts-phone-agents',
       mode: 'api',
@@ -209,14 +213,56 @@ describe('Contacts on a phone', () => {
           <AccessProvider config={{ mode: 'api', hybrid: false }} capabilities={features} migrated={features}>
             <AchillesProvider dataSource={dataSource}>
               <OpenAgents />
+              <PhoneTitleBar module="contacts" drawerOpen={false} onOpenDrawer={() => {}} openerRef={createRef()} />
               <ContactsModule />
             </AchillesProvider>
           </AccessProvider>
         </RuntimeProvider>
       </QueryClientProvider>
     );
-    await screen.findByRole('button', { name: 'Show list: AI agents' });
+    await screen.findByRole('heading', { level: 1, name: 'AI agents' });
+    // Departments are loaded, so only the AI agents list can be what hides the Org chart button.
+    await waitFor(() => expect(calls.some((c) => c.key.startsWith('GET /v1/departments'))).toBe(true));
+    await tick(50);
     expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
     expect(screen.queryByRole('button', { name: 'Add contact' }) === null).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Org chart' }) === null).toBe(true);
+  }, 15000);
+
+  it('names the list in the title bar', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'external', titleBar: true });
+    expect(await screen.findByRole('heading', { level: 1, name: 'External' })).toBeTruthy();
+  }, 15000);
+
+  it('puts the Org chart button in the title bar, and it toggles the chart', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
+    const chart = await screen.findByRole('button', { name: 'Org chart' });
+    expect(chart.closest('header') !== null).toBe(true);
+    expect(chart.getAttribute('aria-pressed')).toBe('false');
+    // It sits left of Search.
+    const search = screen.getByRole('button', { name: 'Search contacts' });
+    expect(chart.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(chart);
+    expect(await screen.findByRole('heading', { level: 1, name: 'Org chart' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Org chart' }).getAttribute('aria-pressed')).toBe('true');
+    // The chart picks a department, so it offers no group chat.
+    expect(screen.queryByRole('button', { name: 'New group chat' }) === null).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Org chart' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Contacts' })).toBeTruthy();
+  }, 15000);
+
+  it('hides the title bar extras while the search is open', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], titleBar: true });
+    const chart = await screen.findByRole('button', { name: 'Org chart' });
+    fireEvent.click(screen.getByRole('button', { name: 'Search contacts' }));
+    await screen.findByRole('textbox', { name: 'Search people' });
+    expect(chart.parentElement?.className).toContain('invisible');
+  }, 15000);
+
+  it('has no Org chart button on External', async () => {
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments', 'chat'], tab: 'external', titleBar: true });
+    await screen.findByRole('heading', { level: 1, name: 'External' });
+    expect(screen.queryByRole('button', { name: 'Org chart' }) === null).toBe(true);
   }, 15000);
 });

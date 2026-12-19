@@ -32,14 +32,14 @@ export const PageHeader: React.FC<PageHeaderProps> = ({ title, count, leading, c
 );
 
 /** The ⋯ button of a page header and its menu. */
-export const PageMoreMenu: React.FC<{ children: React.ReactNode; label?: string }> = ({ children, label = 'More actions' }) => (
+export const PageMoreMenu: React.FC<{ children: React.ReactNode; label?: string; triggerClassName?: string }> = ({ children, label = 'More actions', triggerClassName }) => (
   <MenuRoot>
     <Tooltip content={label} side="bottom">
       <MenuTrigger
         aria-label={label}
-        className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground data-[popup-open]:bg-hover data-[popup-open]:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className={triggerClassName ?? 'grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition-colors duration-150 hover:bg-hover hover:text-foreground data-[popup-open]:bg-hover data-[popup-open]:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40'}
       >
-        <MoreHorizontal className="h-4 w-4" />
+        <MoreHorizontal className={triggerClassName ? 'h-5 w-5' : 'h-4 w-4'} />
       </MenuTrigger>
     </Tooltip>
     <MenuContent side="bottom" align="end" sideOffset={6}>

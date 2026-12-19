@@ -20,7 +20,9 @@ import { AddExternalContact } from './AddExternalContact';
 import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
 import { setContactsPageOpen } from './contactsPageState';
 import { ContactsFab } from './ContactsFab';
-import { ContactsPhoneHeader } from './ContactsPhoneHeader';
+import { createPortal } from 'react-dom';
+import { FLOAT_BUTTON } from '../../components/layout/phone/PhoneTitleBar';
+import { usePhoneBarSlot, usePhoneBarTitle } from '../../components/layout/phone/phoneBarSlot';
 import { CONTACTS_SEARCH_ID, setContactsSearchOpen, useContactsSearchOpen } from './contactsSearchState';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
@@ -159,9 +161,35 @@ export const ContactsModule: React.FC = () => {
   const searchLabel = tab === 'agents' ? 'Search AI agents' : tab === 'external' ? 'Search external contacts' : 'Search people';
   const canGroupChat = peopleTab && !isGuest && canAccess('chat');
 
-  const fab = !isPhone || phoneSearching || phoneProfile ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
-
   const team = scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
+  const orgChartShown = tab === 'org' && showDepartments && (departments.length > 0 || chartOpen);
+  // On a phone the page's extra actions are round buttons in the title bar, left of Search, and the bar names the list.
+  usePhoneBarTitle(isPhone ? (title === 'Everyone' || title === 'Collaborators' ? 'Contacts' : title) : null);
+  const barSlot = usePhoneBarSlot();
+  const barButtons =
+    isPhone && barSlot
+      ? createPortal(
+          <>
+            {orgChartShown && (
+              <button
+                type="button"
+                aria-label="Org chart"
+                aria-pressed={chartOpen}
+                onClick={() => setChartOpen(!chartOpen)}
+                className={cn(FLOAT_BUTTON, chartOpen ? 'bg-brand-soft text-brand-text' : 'text-foreground')}
+              >
+                <Network aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
+            {team && <TeamMenu team={team} float onManage={() => setManagingTeamId(team.id)} />}
+          </>,
+          barSlot
+        )
+      : null;
+
+  // The org chart picks a department rather than people, so it offers no group chat.
+  const fab = !isPhone || phoneSearching || phoneProfile || showChart ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
+
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
 
   let body: React.ReactNode;
@@ -234,27 +262,7 @@ export const ContactsModule: React.FC = () => {
                 Cancel
               </button>
             </div>
-          ) : (
-            <ContactsPhoneHeader title={title} count={count}>
-              {tab === 'org' && showDepartments && (departments.length > 0 || chartOpen) && (
-                <Tooltip content={chartOpen ? 'Show the list' : 'Org chart'} side="bottom">
-                  <button
-                    type="button"
-                    aria-label="Org chart"
-                    aria-pressed={chartOpen}
-                    onClick={() => setChartOpen(!chartOpen)}
-                    className={cn(
-                      'grid h-8 w-8 place-items-center rounded-md transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                      chartOpen ? 'bg-brand-soft text-brand-text' : 'text-muted-foreground hover:bg-hover hover:text-foreground'
-                    )}
-                  >
-                    <Network className="h-4 w-4" />
-                  </button>
-                </Tooltip>
-              )}
-              {team && <TeamMenu team={team} onManage={() => setManagingTeamId(team.id)} />}
-            </ContactsPhoneHeader>
-          )
+          ) : null
         ) : (
           <PageHeader title={title} count={count} className="border-b border-border">
             {!showChart && (
@@ -293,6 +301,8 @@ export const ContactsModule: React.FC = () => {
         )}
         <div className={cn('min-h-0 flex-1 overflow-y-auto scroll-fade-y', fab && 'max-md:pb-16')}>{body}</div>
       </div>
+
+      {barButtons}
 
       {/* The page's primary action on a phone, floating over the list as Compose does in Mail. */}
       {fab === 'group' && (
