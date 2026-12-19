@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   cancelBlob,
   completeBlob,
@@ -9,15 +8,12 @@ import {
 } from '../../../api/clients/blobs';
 import { putBytesWithProgress } from '../../../api/clients/presignedPut';
 import { attachWorkspaceFile, initWorkspaceUpload, setAssetThumbnail } from '../../../api/clients/workspaceFiles';
-import { useAccess } from '../../../api/AccessProvider';
 import { isApiError } from '../../../api/errors';
 import { uploadRefusal, UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from '../../../api/uploadLimits';
 import type { FetchLike, Transport } from '../../../api/http';
-import { invalidateAssetReads, invalidateStorageReads, useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
-import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { isRasterImage, makeDriveThumbnail } from '../../../lib/driveThumbnail';
 import { randomUuid } from '../../../lib/randomUuid';
-import { RefreshScheduler } from './refreshScheduler';
+import { isAbortError, isFinalError, UploadRefusedError } from './uploadErrors';
 
 /** One step of an upload, in order. A failed item names the step it failed at. */
 export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'attaching';
@@ -37,6 +33,8 @@ export interface UploadItem {
   message?: string | null;
   /** False only where retrying cannot help: the storage limit, or a file over the size limit. */
   retryable: boolean;
+  /** True while a cancel asked during `attaching` waits for the attach answer (the panel shows Cancelling…). */
+  cancelPending?: boolean;
   spaceId: string | null;
   assetId: string | null;
 }
@@ -49,6 +47,9 @@ interface InternalItem {
   cancelled: boolean;
   cancelDeleteSent: boolean;
   attachedAfterCancel: boolean;
+  /** A cancel asked during `attaching` waits here for the attach answer instead of aborting it. */
+  pendingAttachCancel: boolean;
+  attachCancelTimer: ReturnType<typeof setTimeout> | null;
   queued: boolean;
   running: boolean;
   bytes: ArrayBuffer | null;
@@ -68,41 +69,22 @@ export interface UploadQueueDeps {
   onBlobCancelled?: () => void;
   /** Called once after a thumbnail is stored, so reads cached before the store can refresh. */
   onThumbnailStored?: () => void;
+  /** How long a cancel during `attaching` waits for the attach answer before aborting (default 30 s). */
+  attachCancelWaitMs?: number;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
-}
-
-/** The session's limits refuse this file before its upload starts; `final` when no retry can help. */
-class UploadRefusedError extends Error {
-  constructor(
-    message: string,
-    readonly final: boolean
-  ) {
-    super(message);
-  }
 }
 
 /** At most three files upload at once; the rest wait their turn in the panel. */
 const MAX_CONCURRENT_UPLOADS = 3;
 
-function isAbortError(err: unknown): boolean {
-  return err instanceof Error && err.name === 'AbortError';
-}
-
-/**
- * The storage limit and an over-limit file are final: retrying them cannot succeed. An init
- * refused 403 or 404 is final too: the same init would be refused again.
- */
-function isFinalError(err: unknown, step: UploadStep | null): boolean {
-  if (isApiError(err) && (err.code === 'workspace_storage_limit_reached' || err.status === 413)) {
-    return true;
-  }
-  return step === 'starting' && isApiError(err) && (err.status === 403 || err.status === 404);
-}
+/** The transport sets no deadline, so a cancel during `attaching` bounds its wait itself. */
+const ATTACH_CANCEL_WAIT_MS = 30_000;
 
 /**
  * The Drive upload queue: hash, init, PUT with progress, complete, attach, then a best-effort
- * thumbnail. Cancel aborts and best-effort deletes a pending blob; retry resumes at the failed
- * step with the same blob (an expired PUT target is cancelled and started again instead).
+ * thumbnail. Cancel aborts and best-effort deletes a pending blob, except during `attaching`,
+ * where it waits for the attach answer first; retry resumes at the failed step with the same
+ * blob (an expired PUT target is cancelled and started again instead).
  */
 export class DriveUploadQueue {
   private items = new Map<string, InternalItem>();
@@ -166,6 +148,8 @@ export class DriveUploadQueue {
         cancelled: false,
         cancelDeleteSent: false,
         attachedAfterCancel: false,
+        pendingAttachCancel: false,
+        attachCancelTimer: null,
         queued: !refusal,
         running: false,
         bytes: null,
@@ -191,6 +175,23 @@ export class DriveUploadQueue {
     // abort (unmount, epoch change) still aborts its controller so in-flight thumbnail work
     // stops; the row keeps its status and settles done from the attach that already landed.
     if (item.view.assetId !== null && !abortAttached) return;
+    // A cancel asked while the attach is in flight waits for its answer: aborting now would race
+    // the server's commit (DELETE answers 204, then the attach lands, and the row would say
+    // cancelled for good). The run settles from the answer; a failed attach sends the DELETE
+    // then (finishAttachCancel). A queue-wide abort still aborts at once.
+    if (!abortAttached && item.running && item.view.status === 'attaching' && item.view.assetId === null) {
+      if (item.pendingAttachCancel) return;
+      item.pendingAttachCancel = true;
+      item.view.cancelPending = true;
+      item.attachCancelTimer = setTimeout(() => {
+        item.attachCancelTimer = null;
+        // No answer within the bound: abort, and let the run go on to the deferred DELETE.
+        if (item.pendingAttachCancel) item.controller.abort();
+      }, this.deps.attachCancelWaitMs ?? ATTACH_CANCEL_WAIT_MS);
+      this.emit();
+      return;
+    }
+    this.clearAttachCancelWait(item);
     // A settled-failed row keeps its payload for the cancel's answer: if the DELETE fails, the
     // row comes back as failed and Retry still attaches the same ready blob. A running row
     // settles from its own abort instead and never restores.
@@ -255,6 +256,61 @@ export class DriveUploadQueue {
     }
   }
 
+  private clearAttachCancelWait(item: InternalItem): void {
+    if (item.attachCancelTimer !== null) {
+      clearTimeout(item.attachCancelTimer);
+      item.attachCancelTimer = null;
+    }
+    item.pendingAttachCancel = false;
+    item.view.cancelPending = false;
+  }
+
+  /**
+   * The deferred cancel's DELETE, sent once the attach failed (or its wait ran out): 204 or
+   * 404 ends cancelled, a 409 means the attach landed after all (done, and the list
+   * refreshes), and any other failure brings the row back as failed so Retry or Cancel
+   * works again. Runs even when the row was dismissed meanwhile: the pending cancel is
+   * not lost with the row.
+   */
+  private async finishAttachCancel(item: InternalItem): Promise<void> {
+    this.clearAttachCancelWait(item);
+    if (item.blobId === null || item.cancelDeleteSent) {
+      this.setStatus(item, 'cancelled');
+      this.releasePayload(item);
+      return;
+    }
+    item.cancelDeleteSent = true;
+    try {
+      await cancelBlob(this.deps.transport, item.blobId);
+    } catch (err) {
+      if (isApiError(err) && err.status === 404) {
+        // Already gone: nothing is left to cancel, as a landed DELETE.
+      } else if (isApiError(err) && err.status === 409) {
+        item.attachedAfterCancel = true;
+        item.view.error = null;
+        item.view.message = null;
+        this.setStatus(item, 'done');
+        this.releasePayload(item);
+        this.deps.onAttached?.();
+        return;
+      } else if (item.cancelled) {
+        this.setStatus(item, 'cancelled');
+        this.releasePayload(item);
+        return;
+      } else {
+        item.cancelDeleteSent = false;
+        item.view.error = null;
+        item.view.message = 'Could not cancel this upload. Try again.';
+        item.view.retryable = true;
+        this.setStatus(item, 'failed');
+        return;
+      }
+    }
+    this.deps.onBlobCancelled?.();
+    this.setStatus(item, 'cancelled');
+    this.releasePayload(item);
+  }
+
   /** Best-effort blob delete for the queue's own recoveries; a landed delete frees space. */
   private cancelBlobQuietly(blobId: string): void {
     void cancelBlob(this.deps.transport, blobId).then(
@@ -269,6 +325,7 @@ export class DriveUploadQueue {
     item.cancelled = false;
     item.cancelDeleteSent = false;
     item.attachedAfterCancel = false;
+    this.clearAttachCancelWait(item);
     item.controller = new AbortController();
     item.view.error = null;
     item.view.message = null;
@@ -299,6 +356,16 @@ export class DriveUploadQueue {
   dismiss(id: string): void {
     if (!this.items.has(id)) return;
     this.cancel(id);
+    const item = this.items.get(id);
+    if (item?.pendingAttachCancel) {
+      // Dismiss gives up the wait, not the cancel: stop the timer and abort now, and the
+      // run still sends the deferred DELETE when the aborted attach fails.
+      if (item.attachCancelTimer !== null) {
+        clearTimeout(item.attachCancelTimer);
+        item.attachCancelTimer = null;
+      }
+      item.controller.abort();
+    }
     this.items.delete(id);
     this.order = this.order.filter((existing) => existing !== id);
     this.emit();
@@ -354,6 +421,9 @@ export class DriveUploadQueue {
       if (item.view.assetId !== null || item.attachedAfterCancel) {
         this.setStatus(item, 'done');
         this.releasePayload(item);
+      } else if (item.pendingAttachCancel && !item.cancelled) {
+        // The attach failed under a waiting cancel: only now does its DELETE go out.
+        await this.finishAttachCancel(item);
       } else if (item.cancelled || isAbortError(err)) {
         this.setStatus(item, 'cancelled');
         this.releasePayload(item);
@@ -367,6 +437,7 @@ export class DriveUploadQueue {
         if (!item.view.retryable) this.releasePayload(item);
       }
     } finally {
+      this.clearAttachCancelWait(item);
       item.running = false;
       this.activeCount -= 1;
       this.emit();
@@ -475,6 +546,7 @@ export class DriveUploadQueue {
           signal()
         );
         item.view.assetId = asset.id;
+        this.clearAttachCancelWait(item);
         this.emit();
         this.deps.onAttached?.();
         await this.tryThumbnail(item, asset.id);
@@ -507,93 +579,3 @@ export class DriveUploadQueue {
     }
   }
 }
-
-/**
- * The Drive's upload queue on the workspace door. Attaches and stored thumbnails ask a
- * scheduler to refresh the asset reads: the first landing after an idle period refreshes at
- * once, later landings while busy share at most one refresh per window, and emptying the
- * queue (or unmounting) flushes a pending refresh at once. A row settles only after its
- * thumbnail store answered, so the settle flush already sees the last thumbnail. The queue
- * and its scheduler belong to one session epoch and refresh that epoch only, so a discarded
- * queue never refreshes the next persona's reads; a persona switch cancels both and starts
- * fresh ones, and unmount cancels the queue after flushing.
- */
-export function useDriveUploads() {
-  const transport = useFeatureTransport('workspace');
-  const external = useRuntime().router.external('workspace');
-  const { uploadLimits } = useAccess();
-  const uploadLimitsRef = useRef(uploadLimits);
-  uploadLimitsRef.current = uploadLimits;
-  const queryClient = useWorkspaceQueryClient();
-  const epoch = useSessionEpoch();
-  const queueStateRef = useRef<{
-    epoch: number;
-    queue: DriveUploadQueue;
-    scheduler: RefreshScheduler;
-  } | null>(null);
-  if (queueStateRef.current === null || queueStateRef.current.epoch !== epoch) {
-    queueStateRef.current?.queue.cancelAll();
-    queueStateRef.current?.scheduler.dispose(false);
-    const scheduler = new RefreshScheduler(() => {
-      void invalidateAssetReads(queryClient, epoch);
-      void invalidateStorageReads(queryClient, epoch);
-    });
-    queueStateRef.current = {
-      epoch,
-      scheduler,
-      queue: new DriveUploadQueue({
-        transport,
-        external,
-        getUploadLimits: () => uploadLimitsRef.current,
-        onAttached: () => scheduler.request(),
-        onBlobCancelled: () => scheduler.request(),
-        onThumbnailStored: () => scheduler.request(),
-      }),
-    };
-  }
-  const queue = queueStateRef.current.queue;
-  useEffect(() => {
-    queueStateRef.current?.scheduler.activate();
-    return () => {
-      const state = queueStateRef.current;
-      // Flush the pending refresh before cancelling: an attach landing after this still
-      // requests on the disposed scheduler and refreshes at once, as an unmerged callback did.
-      state?.scheduler.dispose();
-      state?.queue.cancelAll();
-    };
-  }, []);
-  const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
-  // The queue emptied (every row settled): a pending refresh runs now instead of waiting
-  // out its window, and the next batch's first landing leads again.
-  useEffect(() => {
-    if (uploads.every((u) => u.status === 'done' || u.status === 'failed' || u.status === 'cancelled')) {
-      queueStateRef.current?.scheduler.settle();
-    }
-  }, [uploads]);
-  // Dismissal is per failed row: enqueueing more files never brings the banner back for a row
-  // already dismissed, while a new storage-limit failure raises it again.
-  const [dismissedQuotaRows, setDismissedQuotaRows] = useState<ReadonlySet<string>>(new Set());
-  const quotaReached = uploads.some(
-    (u) =>
-      u.status === 'failed' &&
-      isApiError(u.error, 'workspace_storage_limit_reached') &&
-      !dismissedQuotaRows.has(u.id)
-  );
-  return {
-    uploads,
-    quotaReached,
-    dismissQuotaBanner: () => {
-      const ids = uploads
-        .filter((u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached'))
-        .map((u) => u.id);
-      setDismissedQuotaRows((previous) => new Set([...previous, ...ids]));
-    },
-    enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => queue.enqueue(files, spaceId),
-    cancel: (id: string) => queue.cancel(id),
-    retry: (id: string) => queue.retry(id),
-    dismiss: (id: string) => queue.dismiss(id),
-    queue,
-  };
-}
-
-export type DriveUploadsHandle = ReturnType<typeof useDriveUploads>;

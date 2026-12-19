@@ -4,7 +4,8 @@ import { ERROR_CODES } from '../../../api/error-codes.gen';
 import { STORAGE_OFF_MESSAGE } from '../../../api/uploadLimits';
 import { formatMutationError, isApiError } from '../../../api/errors';
 import { Button } from '../../../components/ui/button';
-import type { DriveUploadsHandle, UploadItem } from '../uploads/useDriveUploads';
+import type { DriveUploadsHandle } from '../uploads/driveUploadsHook';
+import type { UploadItem } from '../uploads/useDriveUploads';
 
 interface DriveStorageLimitBannerProps {
   visible: boolean;
@@ -115,7 +116,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 truncate text-sm font-medium text-foreground">{u.name}</p>
         <div className="flex shrink-0 items-center gap-2">
-          {((!settled && u.assetId === null) || u.status === 'failed') && (
+          {((!settled && u.assetId === null && !u.cancelPending) || u.status === 'failed') && (
             <Button
               ref={cancelRef}
               type="button"
@@ -175,7 +176,9 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
       ) : u.status === 'cancelled' ? (
         <p className="mt-1 text-sm text-muted-foreground">Upload cancelled</p>
       ) : (
-        <p className="mt-1 text-sm text-muted-foreground">{STEP_LABELS[u.status] ?? 'Uploading…'}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {u.cancelPending ? 'Cancelling…' : (STEP_LABELS[u.status] ?? 'Uploading…')}
+        </p>
       )}
     </li>
   );
