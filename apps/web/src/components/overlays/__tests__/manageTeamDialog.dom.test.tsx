@@ -9,6 +9,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
 import workspaceFixture from '../../../demo/fixtures/workspace.json';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../ui/tooltip';
 import { ManageTeamDialog } from '../ManageTeamDialog';
@@ -571,5 +572,103 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
     await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
     expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}`)).toBe(true);
+  });
+
+  it('lists grants for already-removed people when a later removal fails, holding Save during the check', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const spaceId = team.defaultSpaceId!;
+    let resolveList!: (response: Response) => void;
+    const listGate = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () =>
+        Response.json({
+          data: [
+            {
+              ...spaceFixture(spaceId, 'Product & Engineering'),
+              teamId: team.id,
+              access: { role: 'manager', canManage: true, canCreateAssets: true },
+            },
+          ],
+          nextCursor: null,
+        }),
+      extra: {
+        [`GET /v1/teams/${team.id}/members?limit=200`]: () =>
+          Response.json({
+            data: [
+              { userId: team.leadId, displayName: 'Lead', email: 'lead@test', isLead: true, addedAt: AT },
+              { userId: GRACE.id, displayName: GRACE.displayName, email: GRACE.email, isLead: false, addedAt: AT },
+              { userId: INVITED.id, displayName: INVITED.displayName, email: INVITED.email, isLead: false, addedAt: AT },
+            ],
+            nextCursor: null,
+          }),
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+        [`DELETE /v1/teams/${team.id}/members/${INVITED.id}`]: () => envelope(500, 'internal', { message: 'boom' }),
+        [`GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`]: () => listGate,
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Invited Member/ }));
+    const saveBtn = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    await userEvent.click(saveBtn);
+
+    // The grants list is still unanswered: Save stays disabled meanwhile.
+    await waitFor(() => expect(saveBtn.disabled).toBe(true));
+    resolveList(
+      Response.json({
+        data: [
+          {
+            grantId: '0193b2c4-0000-7000-8000-000000000701',
+            assetId: '0193b2c4-0000-7000-8000-000000000702',
+            assetTitle: 'Budget plan',
+            role: 'viewer',
+            grantedBy: null,
+            createdAt: AT,
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    const grantsDialog = await screen.findByRole('dialog', { name: 'Direct grants still held' });
+    expect(within(grantsDialog).getByText('Budget plan')).toBeTruthy();
+    await userEvent.click(within(grantsDialog).getByRole('button', { name: 'Keep' }));
+
+    // Grace was already removed, so she got the list; the failed removal's error is
+    // waiting in the team dialog, which stays open for the retry.
+    const teamDialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    const alert = await within(teamDialog).findByRole('alert');
+    expect(alert.textContent).toContain('boom');
+    expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${GRACE.id}`)).toBe(true);
+    expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${INVITED.id}`)).toBe(true);
+  });
+
+  it('says the remaining grants could not be checked when the Spaces cannot load', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () => envelope(500, 'internal', { message: 'boom' }),
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('could not be checked');
+    expectAbsent(screen.queryByText('Direct grants still held'));
   });
 });
