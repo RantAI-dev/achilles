@@ -145,7 +145,10 @@ async fn purge_due_assets(
             {
                 Ok(PurgeOutcome::Purged { .. }) => report.purged += 1,
                 Ok(PurgeOutcome::Held) => report.held += 1,
-                Ok(PurgeOutcome::NotTrashed | PurgeOutcome::Gone) => {}
+                // AlreadySummarized cannot occur here: the sweep carries no call id.
+                Ok(
+                    PurgeOutcome::NotTrashed | PurgeOutcome::Gone | PurgeOutcome::AlreadySummarized,
+                ) => {}
                 Err(err) => {
                     report.failed += 1;
                     tracing::warn!(

@@ -2,7 +2,9 @@
 //! `DELETE /v1/workspace/assets/{assetId}`. One asset per transaction, in the canonical lock
 //! order of `achilles_core::workspace_hooks`: the organization row `FOR KEY SHARE`, the asset
 //! row `FOR UPDATE`, the purge hooks, then the org storage row and the per-blob refs rows in
-//! blob id order.
+//! blob id order. An Empty Trash attempt takes its call's advisory lock SHARED before all of
+//! those (see `trash_summary`), so a summary writer counting under the exclusive lock never
+//! races its commit; manual and retention purges take no advisory lock.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -20,7 +22,8 @@ use crate::WorkspaceService;
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::trash::asset_blob_refs;
 use crate::assets::trash_summary::{
-    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_JOB_DELAY_MS, database_now_ms, record_walk_summary,
+    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_JOB_DELAY_MS, database_now_ms,
+    lock_trash_call_shared, record_walk_summary, trash_summary_recorded,
 };
 use crate::assets::view::AccessContext;
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
@@ -62,6 +65,10 @@ pub enum PurgeOutcome {
     NotTrashed,
     /// The org or the asset is already gone.
     Gone,
+    /// This Empty Trash call's summary is already recorded (its summary job
+    /// landed first): the attempt purged nothing. Only an attempt carrying
+    /// the call id can return this, and the walk stops there.
+    AlreadySummarized,
 }
 
 /// What one Empty Trash call did.
@@ -107,7 +114,11 @@ const EMPTY_TRASH_MAX_SCANNED: usize = 1_000;
 /// blob-ref row per distinct blob of the asset; one probe page (a page read and a holds
 /// read on request transactions, each wait capped at their 5 s `lock_timeout`); and the
 /// schedule and summary transactions (each wait capped at 5 s). Their statements are
-/// indexed single-row work, so the room is for the lock waits, not for a scan.
+/// indexed single-row work, so the room is for the lock waits, not for a scan. The summary
+/// count's exactness does not rely on this bound: purge attempts hold the call's advisory
+/// lock SHARED to their commit and summary writers count under it EXCLUSIVELY, so a walk
+/// that somehow outlived any bound still cannot strand a purge outside the count (see
+/// `trash_summary`).
 const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(10);
 
 /// The per-acquisition lock-wait cap one walk attempt sets on its own transaction,
@@ -229,7 +240,7 @@ pub(crate) fn log_outcome(reason: PurgeReason, outcome: &PurgeOutcome) {
             count = 1,
             "workspace trash purge held"
         ),
-        PurgeOutcome::NotTrashed | PurgeOutcome::Gone => {}
+        PurgeOutcome::NotTrashed | PurgeOutcome::Gone | PurgeOutcome::AlreadySummarized => {}
     }
 }
 
@@ -407,7 +418,7 @@ impl WorkspaceService {
             return Err(WorkspaceError::NotFound);
         }
         let outcome = retry_retryable(|| async move {
-            self.purge_once_for(caller, asset_id, PurgeReason::Manual, None, false)
+            self.purge_once_for(caller, asset_id, PurgeReason::Manual, None, None, false)
                 .await
         })
         .await?;
@@ -419,22 +430,48 @@ impl WorkspaceService {
                 Err(WorkspaceError::Conflict("This asset is not in Trash."))
             }
             PurgeOutcome::Gone => Err(WorkspaceError::NotFound),
+            // Unreachable: a manual purge carries no Empty Trash call id.
+            PurgeOutcome::AlreadySummarized => {
+                Err(WorkspaceError::Conflict("This asset is not in Trash."))
+            }
         }
     }
 
     /// One user-initiated purge attempt: the Trash permission judged on the locked row, then
     /// the purge in the same transaction, so a right lost since the caller listed the asset
     /// still refuses here. The organization locks first, as in `purge_trashed_asset`; the
-    /// permission read takes no lock on `workspace_org_storage` or any later row.
+    /// permission read takes no lock on `workspace_org_storage` or any later row. An attempt
+    /// carrying an Empty Trash call id takes the call's advisory lock SHARED as its first
+    /// statement, before any row lock, and — still under it — purges nothing when the call's
+    /// summary is already recorded: no purge of this call commits after its summary.
     async fn purge_once_for(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
         reason: PurgeReason,
         empty_trash_call_id: Option<Uuid>,
+        started_at_ms: Option<i64>,
         walk_attempt: bool,
     ) -> Result<PurgeOutcome, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        if let Some(call_id) = empty_trash_call_id {
+            lock_trash_call_shared(&mut tx, call_id).await?;
+            if let Some(started_at_ms) = started_at_ms {
+                let actor = caller.actor()?;
+                if trash_summary_recorded(
+                    &mut tx,
+                    caller.org_id,
+                    call_id,
+                    started_at_ms,
+                    actor.kind().as_str(),
+                    actor.id().unwrap_or_else(Uuid::nil),
+                )
+                .await?
+                {
+                    return Ok(PurgeOutcome::AlreadySummarized);
+                }
+            }
+        }
         if walk_attempt {
             // One started walk attempt may wait on several locks in canonical
             // order; cap each acquisition at 2 s instead of the request
@@ -506,10 +543,15 @@ impl WorkspaceService {
     /// connection drops after purges committed but before the summary lands (or
     /// during its COMMIT, reply lost), that job records the count from the
     /// per-asset audit rows under this call's id, exactly once — see
-    /// `TrashSummaryJob`. The walk's own summary recounts those rows in its
-    /// transaction and records the higher of the recount and its counter, so a
-    /// purge whose COMMIT landed but whose reply was lost (retried as `Gone`)
-    /// is counted in the summary and in this response alike.
+    /// `TrashSummaryJob`. The walk's own summary recounts those rows under the
+    /// call's exclusive advisory lock and records the higher of the recount and
+    /// its counter, so a purge whose COMMIT landed but whose reply was lost
+    /// (retried as `Gone`, or failed at the deadline) is counted in the summary
+    /// and in this response alike — and, for the deadline case, taken back out
+    /// of the failed count by asset id, so it is counted once. Every purge
+    /// attempt holds the same lock SHARED to its commit and purges nothing once
+    /// the summary is recorded, so the count is exact however the job and the
+    /// walk race; the three-minute job delay is pacing, not the guarantee.
     pub async fn empty_trash(
         &self,
         caller: &WorkspaceCaller,
@@ -579,6 +621,8 @@ impl WorkspaceService {
         let mut exhausted = false;
         let mut read_failed = false;
         let mut timed_out = false;
+        let mut summarized_stop = false;
+        let mut failed_ids: Vec<Uuid> = Vec::new();
         let mut summary_job_scheduled = false;
         'walk: loop {
             if attempted >= limit || scanned >= EMPTY_TRASH_MAX_SCANNED {
@@ -636,6 +680,7 @@ impl WorkspaceService {
                     break 'walk;
                 }
                 scanned += 1;
+                let previous_cursor = cursor.clone();
                 cursor = Some((trashed_at.clone(), *asset_id));
                 if held_ids.contains(asset_id) {
                     log_outcome(PurgeReason::EmptyTrash, &PurgeOutcome::Held);
@@ -650,6 +695,7 @@ impl WorkspaceService {
                             asset_id,
                             PurgeReason::EmptyTrash,
                             Some(call_id),
+                            started_at_ms,
                             true,
                         )
                         .await
@@ -667,6 +713,14 @@ impl WorkspaceService {
                             }
                             PurgeOutcome::Held => outcome.skipped_held_count += 1,
                             PurgeOutcome::NotTrashed | PurgeOutcome::Gone => attempted += 1,
+                            // The job recorded this call's summary first: purge
+                            // nothing more for this call, and resume from the
+                            // row this attempt did not purge.
+                            PurgeOutcome::AlreadySummarized => {
+                                cursor = previous_cursor;
+                                summarized_stop = true;
+                                break 'walk;
+                            }
                         }
                     }
                     Err(WorkspaceError::PermissionDenied) => {
@@ -675,6 +729,7 @@ impl WorkspaceService {
                     Err(err) => {
                         attempted += 1;
                         outcome.failed_count += 1;
+                        failed_ids.push(asset_id);
                         tracing::warn!(
                             metric = "workspace_trash_purge_failed",
                             trigger = PurgeReason::EmptyTrash.as_str(),
@@ -698,7 +753,7 @@ impl WorkspaceService {
                 break;
             }
         }
-        if read_failed || timed_out {
+        if summarized_stop || read_failed || timed_out {
             outcome.has_more = true;
         } else if !exhausted {
             match self
@@ -749,19 +804,21 @@ impl WorkspaceService {
             }),
         };
         // The recount inside corrects the counter for a purge whose COMMIT
-        // landed but whose reply was lost (retried here as `Gone`); the
-        // response reports the same corrected number.
-        let effective = record_walk_summary(
+        // landed but whose reply was lost (retried here as `Gone`), and takes
+        // such a purge back out of the failed count when no retry ran; the
+        // response reports the same corrected numbers.
+        let (effective_purged, effective_failed) = record_walk_summary(
             &mut tx,
             caller.org_id,
             call_id,
             started_at_ms,
-            i64::try_from(outcome.purged_count).unwrap_or(i64::MAX),
+            &failed_ids,
             &mut event,
         )
         .await?;
         tx.commit().await?;
-        outcome.purged_count = usize::try_from(effective).unwrap_or(usize::MAX);
+        outcome.purged_count = usize::try_from(effective_purged).unwrap_or(usize::MAX);
+        outcome.failed_count = usize::try_from(effective_failed).unwrap_or(usize::MAX);
         Ok(outcome)
     }
 

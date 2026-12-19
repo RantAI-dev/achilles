@@ -749,11 +749,64 @@ async fn empty_trash_summary_job_recovers_an_orphaned_summary_once_with_the_orig
     db.finish().await;
 }
 
-/// The job runs while its walk is still walking (stalled in a purge): the job
-/// records the purges committed so far, and the walk's own summary writer then
-/// sees the summary and writes none — exactly one summary for the call. Purges
-/// the walk commits after the job ran are not in any summary; the job normally
-/// runs minutes after the bounded walk ended, so this is the dropped-call case.
+/// Polls until a purge attempt holds a granted advisory lock in this database
+/// (the stalled attempt's shared lock on the call), so the summary job spawned
+/// next queues behind a lock that is certainly held.
+async fn wait_for_granted_advisory(pool: &PgPool) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let granted: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks \
+             WHERE locktype = 'advisory' AND granted \
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+        if granted > 0 {
+            return true;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// Polls until some backend waits on an advisory lock in this database (the
+/// summary job queued behind a purge attempt's shared lock), a summary for the
+/// call exists (the old snapshot behaviour), or ten seconds pass. Returns
+/// whether a waiter was seen.
+async fn wait_for_advisory_waiter(pool: &PgPool, org_id: Uuid, call_id: Uuid) -> bool {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks \
+             WHERE locktype = 'advisory' AND NOT granted \
+               AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+        if waiting > 0 {
+            return true;
+        }
+        if !summaries_for_call(pool, org_id, call_id).await.is_empty() {
+            return false;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// The job runs while its walk is stalled in a purge attempt: the attempt holds
+/// the call's shared advisory lock to its commit, so the job waits instead of
+/// counting a snapshot. Once the held attempt commits, the job's summary lands
+/// first (counting that purge too), and the walk's next attempt sees the
+/// summary and stops with more left — exactly one summary for the call, and no
+/// purge of this call lands after it.
 #[tokio::test]
 async fn the_summary_job_running_mid_walk_writes_exactly_once() {
     let db = TestDb::new().await;
@@ -787,14 +840,26 @@ async fn the_summary_job_running_mid_walk_writes_exactly_once() {
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-
-    run_summary_jobs(&pool, org_id).await;
     let (call_id, committed) = committed_call(&pool, org_id).await;
-    assert_eq!(committed, 1);
     assert_eq!(
-        summaries_for_call(&pool, org_id, call_id).await,
-        vec![(1, owner, true)],
-        "the job records the one committed purge while the walk stalls"
+        committed, 1,
+        "the first purge committed, the second is stalled"
+    );
+    assert!(
+        wait_for_granted_advisory(&pool).await,
+        "the stalled attempt holds the call's shared lock"
+    );
+
+    let job_pool = pool.clone();
+    let job_task = tokio::spawn(async move { run_summary_jobs(&job_pool, org_id).await });
+    let waited = wait_for_advisory_waiter(&pool, org_id, call_id).await;
+    assert!(
+        waited,
+        "the job queues on the held attempt's shared lock instead of counting a snapshot"
+    );
+    assert!(
+        summaries_for_call(&pool, org_id, call_id).await.is_empty(),
+        "no summary lands while the purge attempt is held open"
     );
 
     release.store(true, Ordering::Relaxed);
@@ -803,14 +868,49 @@ async fn the_summary_job_running_mid_walk_writes_exactly_once() {
         .expect("the walk finishes once released")
         .unwrap()
         .unwrap();
-    assert_eq!(walked.purged_count, 5, "the walk itself purged every row");
+    let _ = tokio::time::timeout(Duration::from_secs(15), job_task).await;
+
+    // The job may have spent its first lock wait retrying; run it again so the
+    // one summary is on the log before asserting.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        run_summary_jobs(&pool, org_id).await;
+        if summaries_for_call(&pool, org_id, call_id).await.len() == 1
+            || std::time::Instant::now() > deadline
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    let (_, committed) = committed_call(&pool, org_id).await;
     assert_eq!(
-        summaries_for_call(&pool, org_id, call_id).await.len(),
-        1,
-        "the walk writes no second summary"
+        committed, 2,
+        "only the held attempt commits after the job queued"
     );
-    for id in &ids {
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await,
+        vec![(2, owner, true)],
+        "the job's summary counts every purge committed under the shared lock, once"
+    );
+    assert_eq!(
+        walked.purged_count, 2,
+        "the response counts the same purges as the summary"
+    );
+    assert_eq!(walked.failed_count, 0);
+    assert!(
+        walked.has_more,
+        "the walk stops at the next attempt once the summary is recorded"
+    );
+    for id in &ids[..2] {
         assert_eq!(asset_rows(&pool, org_id, *id).await, 0, "purged {id}");
+    }
+    for id in &ids[2..] {
+        assert_eq!(
+            asset_rows(&pool, org_id, *id).await,
+            1,
+            "nothing more is purged for this call after the summary: {id}"
+        );
     }
 
     pool.close().await;
@@ -1679,6 +1779,216 @@ async fn a_holds_read_returning_after_the_deadline_purges_nothing_and_resumes() 
     for id in &ids {
         assert_eq!(asset_rows(&pool, org_id, *id).await, 0, "purged {id}");
     }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Stalls the second purge until `release_first`, and every later purge until
+/// `release_rest`: a purge attempt held open on its own connection while the
+/// summary job runs on another.
+struct GateHook {
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+    release_first: Arc<AtomicBool>,
+    release_rest: Arc<AtomicBool>,
+}
+
+impl AssetPurgeHook<PgConnection> for GateHook {
+    fn name(&self) -> &'static str {
+        "gate"
+    }
+
+    fn purge_asset<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _asset_id: Uuid,
+        _kind: AssetKind,
+    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
+        Box::pin(async move {
+            let call = self.calls.fetch_add(1, Ordering::Relaxed);
+            let flag = match call {
+                1 => Some(&self.release_first),
+                _ if call >= 2 => Some(&self.release_rest),
+                _ => None,
+            };
+            if let Some(flag) = flag {
+                for _ in 0..3000 {
+                    if flag.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A purge attempt held open (its transaction live on one connection) while
+/// the job runs on another: the job must not count a snapshot taken before
+/// that attempt commits. When the attempt commits, the summary — exactly one
+/// — carries its purge too.
+#[tokio::test]
+async fn a_purge_attempt_held_open_while_the_job_runs_is_counted_when_it_commits() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let _ids = trashed_docs(&pool, org_id, owner, 5).await;
+
+    let release_first = Arc::new(AtomicBool::new(false));
+    let hooks = WorkspaceHooks::builder()
+        .with_purge_hook(Arc::new(GateHook {
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            release_first: Arc::clone(&release_first),
+            release_rest: Arc::new(AtomicBool::new(false)),
+        }))
+        .build()
+        .unwrap();
+    let svc = service(pool.clone(), hooks);
+    let task = tokio::spawn(async move { svc.empty_trash(&me, 500, None).await });
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let purged: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_logs WHERE org_id = $1 AND action = 'workspace.asset_purged'",
+        )
+        .bind(org_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if purged >= 1 || std::time::Instant::now() > deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let (call_id, committed) = committed_call(&pool, org_id).await;
+    assert_eq!(
+        committed, 1,
+        "one purge committed, the next attempt is held open"
+    );
+    assert!(
+        wait_for_granted_advisory(&pool).await,
+        "the held attempt holds the call's shared lock"
+    );
+
+    let job_pool = pool.clone();
+    let job_task = tokio::spawn(async move { run_summary_jobs(&job_pool, org_id).await });
+    let waited = wait_for_advisory_waiter(&pool, org_id, call_id).await;
+    assert!(
+        waited,
+        "the job queues behind the held attempt instead of counting before its lock"
+    );
+    assert!(
+        summaries_for_call(&pool, org_id, call_id).await.is_empty(),
+        "no summary is counted while the attempt is held open"
+    );
+
+    release_first.store(true, Ordering::Relaxed);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (_, committed) = committed_call(&pool, org_id).await;
+        if committed >= 2 || std::time::Instant::now() > deadline {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    task.abort();
+    let _ = task.await;
+    let _ = tokio::time::timeout(Duration::from_secs(20), job_task).await;
+    run_summary_jobs(&pool, org_id).await;
+
+    let (_, committed) = committed_call(&pool, org_id).await;
+    assert_eq!(
+        committed, 2,
+        "the held attempt committed before the walk was dropped"
+    );
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await,
+        vec![(2, owner, true)],
+        "exactly one summary, counting the purge that committed after the job started"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// A purge whose COMMIT landed but whose reply was lost after the walk's
+/// deadline passed: no retry starts, so the walk first counts the asset as
+/// failed — but its purge row stands in the log under this call, so the
+/// summary transaction takes it out of the failed count. One asset, counted
+/// once: purged 1, failed 0, in the response and in the audit row alike.
+#[tokio::test]
+async fn a_purge_commit_reply_lost_at_the_deadline_counts_once_in_the_response_and_the_summary() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let ids = trashed_docs(&pool, org_id, owner, 1).await;
+
+    let lost = Arc::new(AtomicBool::new(false));
+    let seam: achilles_workspace::PurgeCommitSeam = Arc::new({
+        let lost = Arc::clone(&lost);
+        move |tx| {
+            let lost = Arc::clone(&lost);
+            Box::pin(async move {
+                let landed = tx.commit().await;
+                if lost.swap(true, Ordering::Relaxed) {
+                    landed
+                } else {
+                    Err(sqlx::Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "commit reply lost",
+                    )))
+                }
+            })
+        }
+    });
+    let hooks = WorkspaceHooks::builder()
+        .with_purge_hook(Arc::new(SlowAssetHook(Duration::from_millis(700))))
+        .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
+        .with_duplicate_hook(Arc::new(DriveDuplicateHook))
+        .build()
+        .unwrap();
+    let svc = service(pool.clone(), hooks).with_purge_commit_seam_for_test(seam);
+    let emptied = svc
+        .empty_trash_within(&me, 500, None, Duration::from_millis(300))
+        .await
+        .unwrap();
+    assert_eq!(
+        emptied.purged_count, 1,
+        "the landed commit counts as purged"
+    );
+    assert_eq!(
+        emptied.failed_count, 0,
+        "the same asset is not also counted as failed"
+    );
+    assert_eq!(
+        asset_rows(&pool, org_id, ids[0]).await,
+        0,
+        "the asset is gone"
+    );
+
+    let (call_id, committed) = committed_call(&pool, org_id).await;
+    assert_eq!(committed, 1);
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await,
+        vec![(1, owner, false)],
+        "the walk's summary carries the committed purge"
+    );
+    let failed_count: i64 = sqlx::query_scalar(
+        "SELECT (metadata->>'failedCount')::bigint FROM audit_logs \
+         WHERE org_id = $1 AND action = 'workspace.trash_emptied' \
+           AND metadata->>'emptyTrashCallId' = $2",
+    )
+    .bind(org_id)
+    .bind(call_id.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed_count, 0, "the audit row counts the asset once");
 
     pool.close().await;
     db.finish().await;
