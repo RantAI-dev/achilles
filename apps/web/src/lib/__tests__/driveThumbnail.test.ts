@@ -29,11 +29,10 @@ describe('driveThumbnailSize', () => {
   it('never exceeds the cap on either side', () => {
     for (const [w, h] of [[4000, 3000], [801, 799], [10000, 10], [10, 10000]] as const) {
       const size = driveThumbnailSize(w, h);
-      expect(size).not.toBeNull();
-      expect(size!.width).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
-      expect(size!.height).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
-      expect(size!.width).toBeGreaterThanOrEqual(1);
-      expect(size!.height).toBeGreaterThanOrEqual(1);
+      expect(size.width).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
+      expect(size.height).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
+      expect(size.width).toBeGreaterThanOrEqual(1);
+      expect(size.height).toBeGreaterThanOrEqual(1);
     }
   });
 });
