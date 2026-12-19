@@ -26,7 +26,7 @@ use achilles_core::config::WebConfig;
 use achilles_core::s3_config::S3Config;
 use achilles_perm::PgPermissionService;
 use achilles_server::{
-    AppState, AuthState, CompleteTasks, OrgState, PendingTasks, ProbeError, ReadinessProbe,
+    AppState, AuthState, CompleteTasks, OrgState, ProbeError, ReadinessProbe, ThumbnailTasks,
     build_app_with_org,
 };
 use achilles_workspace::storage::PgBlobQuotaGuard;
@@ -517,7 +517,7 @@ async fn shutdown_waits_for_each_count() {
     );
     // The counts boot passes to both states and waits on itself at shutdown.
     let complete_tasks = CompleteTasks::default();
-    let thumbnail_tasks = PendingTasks::default();
+    let thumbnail_tasks = ThumbnailTasks::default();
     let org_state = OrgState::new(auth, pool.clone(), perm)
         .with_thumbnail_tasks(thumbnail_tasks.clone())
         .with_complete_tasks(complete_tasks.clone());
@@ -547,7 +547,7 @@ async fn shutdown_waits_for_each_count() {
     let _ = request_handle.await;
 
     // Shutdown must not finish while either count still has work running.
-    let thumbnail_holder = thumbnail_tasks.start().unwrap();
+    let thumbnail_holder = thumbnail_tasks.start(Uuid::now_v7()).unwrap();
     let waiting = {
         let complete_tasks = complete_tasks.clone();
         tokio::spawn(async move { complete_tasks.wait().await })
@@ -609,7 +609,7 @@ struct LimitFixture {
 }
 
 impl LimitFixture {
-    async fn new(thumbnail_tasks: PendingTasks, complete_tasks: CompleteTasks) -> Option<Self> {
+    async fn new(thumbnail_tasks: ThumbnailTasks, complete_tasks: CompleteTasks) -> Option<Self> {
         Self::new_with_timeout(
             thumbnail_tasks,
             complete_tasks,
@@ -620,7 +620,7 @@ impl LimitFixture {
     }
 
     async fn new_with_timeout(
-        thumbnail_tasks: PendingTasks,
+        thumbnail_tasks: ThumbnailTasks,
         complete_tasks: CompleteTasks,
         timeout: Duration,
         panic_read: bool,
@@ -742,14 +742,17 @@ impl LimitFixture {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn complete_runs_while_the_thumbnail_limit_is_full() {
-    let thumbnail_tasks = PendingTasks::default();
+    // The per-organization share is lifted here: this test fills the server-wide total.
+    let thumbnail_tasks = ThumbnailTasks::with_limits(64, 64);
     let complete_tasks = CompleteTasks::default();
     let Some(f) = LimitFixture::new(thumbnail_tasks.clone(), complete_tasks.clone()).await else {
         return;
     };
-    let _held_thumbnails: Vec<_> = (0..64).map(|_| thumbnail_tasks.start().unwrap()).collect();
+    let _held_thumbnails: Vec<_> = (0..64)
+        .map(|_| thumbnail_tasks.start(Uuid::now_v7()).unwrap())
+        .collect();
     assert!(
-        thumbnail_tasks.start().is_none(),
+        thumbnail_tasks.start(Uuid::now_v7()).is_none(),
         "the thumbnail limit is full"
     );
     drop(complete_tasks.start((f.org_id, f.caller.user_id)).unwrap());
@@ -785,7 +788,7 @@ async fn complete_runs_while_the_thumbnail_limit_is_full() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn complete_past_its_limit_gets_503_and_a_later_complete_succeeds() {
-    let thumbnail_tasks = PendingTasks::default();
+    let thumbnail_tasks = ThumbnailTasks::default();
     let complete_tasks = CompleteTasks::default();
     let Some(f) = LimitFixture::new(thumbnail_tasks.clone(), complete_tasks.clone()).await else {
         return;
@@ -803,7 +806,7 @@ async fn complete_past_its_limit_gets_503_and_a_later_complete_succeeds() {
             .is_none(),
         "the completion limit is full"
     );
-    drop(thumbnail_tasks.start().unwrap());
+    drop(thumbnail_tasks.start(Uuid::now_v7()).unwrap());
 
     let id = f.new_blob("saturated.txt", b"saturation payload").await;
     let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
@@ -914,7 +917,7 @@ async fn final_object_count(f: &LimitFixture, id: Uuid) -> usize {
 async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
     install_log_capture();
     let Some(f) = LimitFixture::new_with_timeout(
-        PendingTasks::default(),
+        ThumbnailTasks::default(),
         CompleteTasks::default(),
         Duration::from_millis(500),
         false,
@@ -985,7 +988,7 @@ async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
 async fn panicking_store_answers_500_without_panic_text() {
     install_log_capture();
     let Some(f) = LimitFixture::new_with_timeout(
-        PendingTasks::default(),
+        ThumbnailTasks::default(),
         CompleteTasks::default(),
         Duration::from_secs(30),
         true,
@@ -1032,7 +1035,7 @@ async fn panicking_store_answers_500_without_panic_text() {
 async fn detached_panic_logs_once_with_the_request_id() {
     install_log_capture();
     let Some(f) = LimitFixture::new_with_timeout(
-        PendingTasks::default(),
+        ThumbnailTasks::default(),
         CompleteTasks::default(),
         Duration::from_secs(30),
         true,
@@ -1073,7 +1076,8 @@ async fn detached_panic_logs_once_with_the_request_id() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn seventeenth_complete_for_one_person_is_refused_and_slots_return() {
-    let Some(f) = LimitFixture::new(PendingTasks::default(), CompleteTasks::default()).await else {
+    let Some(f) = LimitFixture::new(ThumbnailTasks::default(), CompleteTasks::default()).await
+    else {
         return;
     };
     let id = f.new_blob("same-person.txt", b"same person payload").await;
@@ -1197,7 +1201,7 @@ async fn seventeenth_complete_for_one_person_is_refused_and_slots_return() {
 async fn per_person_slot_returns_after_a_panic() {
     // Limit one: a leaked permit would refuse the second complete with 503 instead.
     let Some(f) = LimitFixture::new_with_timeout(
-        PendingTasks::default(),
+        ThumbnailTasks::default(),
         CompleteTasks::with_limits(256, 1),
         Duration::from_secs(30),
         true,
@@ -1222,7 +1226,7 @@ async fn per_person_slot_returns_after_a_panic() {
 async fn per_person_limit_one_frees_after_success_and_error() {
     // Limit one: a leaked permit after success or error would refuse the next with 503.
     let Some(f) = LimitFixture::new_with_timeout(
-        PendingTasks::default(),
+        ThumbnailTasks::default(),
         CompleteTasks::with_limits(256, 1),
         Duration::from_secs(30),
         false,

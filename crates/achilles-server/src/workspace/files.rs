@@ -366,7 +366,7 @@ pub(crate) async fn set_asset_thumbnail(
     // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
     // detaches the task, which still commits or compensates.
     // Graceful shutdown waits for every task counted here.
-    let Some(running) = state.thumbnail_tasks().start() else {
+    let Some(running) = state.thumbnail_tasks().start(org_id) else {
         return ApiError::new(ErrorCode::Unavailable)
             .with_retry_after(5)
             .with_cause("too many thumbnail uploads are running")
