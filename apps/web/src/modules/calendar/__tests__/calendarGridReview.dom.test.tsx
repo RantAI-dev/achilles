@@ -307,6 +307,8 @@ describe('the bands and the tint sit behind the slots', () => {
   });
 
   it('puts the day grid non-working tint behind its slots', async () => {
+    // Today's column takes the today tint instead, so the viewed Saturday must not be today.
+    setSystemTime(new Date('2026-12-16T09:00:00.000Z'));
     await mountView('day', '2026-12-19', { handlers: settings });
     const tint = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-working-tint]');
