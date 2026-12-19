@@ -686,6 +686,30 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
+
+        // Reverse order: the completion ending first must not finish the wait either.
+        let thumbnails = crate::PendingTasks::default();
+        let completions = crate::CompleteTasks::default();
+        let thumbnail_holder = thumbnails.start().unwrap();
+        let completion_holder = completions.start((Uuid::now_v7(), Uuid::now_v7())).unwrap();
+        let waiting = {
+            let thumbnails = thumbnails.clone();
+            let completions = completions.clone();
+            tokio::spawn(async move { wait_for_detached_tasks(&thumbnails, &completions).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "both counts still hold work");
+        drop(completion_holder);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the thumbnail wait is missing: shutdown finished under a running thumbnail"
+        );
+        drop(thumbnail_holder);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
     }
 
     #[test]
