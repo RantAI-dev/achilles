@@ -168,7 +168,7 @@ describeContract("workspace-sharing", (target) => {
 
         for (const socket of [memberSocket, ownerSocket]) {
           const event = await nextEvent(socket, "asset.trashed");
-          expect(event.data).toEqual({ assetId: doc.id });
+          expect(event.data).toEqual({ assetId: doc.id, broad: true });
         }
         await settled(target(), doc.id);
         expect(received(strangerSocket, "asset.trashed")).toEqual([]);
@@ -193,7 +193,7 @@ describeContract("workspace-sharing", (target) => {
       expect(res.status).toBe(200);
 
       const event = await nextEvent(memberSocket, "permission.revoked");
-      expect(event.data).toEqual({ assetId: doc.id });
+      expect(event.data).toEqual({ assetId: doc.id, broad: true });
       expect((await api(target(), "GET", `${ASSETS}/${doc.id}`, { cookie: org.member.cookie })).status).toBe(404);
     });
   });
