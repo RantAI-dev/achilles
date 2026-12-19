@@ -241,7 +241,8 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
   const shape = [...collectUnknownFields(obj, PATCH_KEYS), ...stringTypeErrors(obj, ['role', 'expiresAt'])];
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
-  // A field left out (or null) keeps its value; a present role must parse, as the server does.
+  // A field left out keeps its value; a present role must parse, as the server does. An explicit
+  // null expiresAt takes the end date off, where an absent one leaves it.
   const rawRole = stringField(obj, 'role');
   let newRole: ReturnType<typeof parseGrantRole>;
   if (rawRole !== undefined) {
@@ -249,6 +250,7 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
     if (newRole === undefined) return invalid(ctx.requestId, [roleError()]);
   }
   const rawExpiresAt = stringField(obj, 'expiresAt');
+  const clearingExpiry = 'expiresAt' in obj && obj.expiresAt === null;
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
@@ -272,28 +274,36 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
   if (link.revokedAt !== null) {
     return errorResponse('conflict', ctx.requestId, { message: SHARE_LINK_REVOKED_MESSAGE });
   }
-  // A new expiry on a link that already expired brings it back to life: the cap applies again.
+  // A new expiry, or taking the date off, on a link that already expired brings it back to
+  // life: the cap applies again, and the revived role must fit the caller's ceiling.
+  const reviving = isShareLinkExpired(link, nowMs) && (clearingExpiry || expiryMs !== null);
+  const previousRole = link.role;
+  const effectiveRole = newRole ?? previousRole;
+  if (reviving && grantRoleRank(effectiveRole) > grantRoleRank(ceiling)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
   if (
-    isShareLinkExpired(link, nowMs) &&
-    expiryMs !== null &&
+    reviving &&
     liveShareLinkCount(ctx.store, caller.orgId, assetId, nowMs, link.id) >= MAX_LIVE_SHARE_LINKS
   ) {
     return errorResponse('conflict', ctx.requestId, { message: LIVE_LINKS_FULL_MESSAGE });
   }
 
-  const previousRole = link.role;
-  const effectiveRole = newRole ?? previousRole;
+  const previousExpiry = link.expiresAt;
   const shortened =
     expiryMs !== null && (link.expiresAt === null || expiryMs < Date.parse(link.expiresAt));
   const lowered = grantRoleRank(effectiveRole) < grantRoleRank(previousRole);
   if (newRole !== undefined) link.role = newRole;
+  if (clearingExpiry) link.expiresAt = null;
   if (expiryMs !== null) link.expiresAt = new Date(expiryMs).toISOString();
   ctx.store.audit(caller.orgId, 'workspace.share_link_changed', 'asset', assetId, {
     shareLinkId: link.id,
     from: previousRole,
     to: effectiveRole,
-    // As sent, null when left out: the server records the change, not the link's state.
+    // As sent, null when left out or taken off: the server records the change, not the state.
     expiresAt: rawExpiresAt ?? null,
+    expiresAtFrom: previousExpiry,
+    expiresAtTo: link.expiresAt,
   });
   // One event per change: a lowered role is the stronger reason when both happen.
   if (lowered) {
