@@ -13,7 +13,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::caller::subject_for;
-use crate::conference::{LockedMeeting, db_err, internal_err, meeting_err};
+use crate::conference::{LockedMeeting, db_err, meeting_err, perm_err};
 use crate::presence::{ReapClock, any_connected, restart_empty_timer};
 use crate::queries::schedule_remove_participant;
 
@@ -96,7 +96,7 @@ pub(crate) async fn evict_removed_participants(
     if !tuples_to_delete.is_empty() {
         PgTupleWriter::delete(tx, org, ctx, &tuples_to_delete)
             .await
-            .map_err(internal_err)?;
+            .map_err(perm_err)?;
     }
 
     let removed_ids: Vec<Uuid> = removed.iter().map(|p| p.id).collect();

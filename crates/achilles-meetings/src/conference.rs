@@ -601,7 +601,7 @@ async fn insert_new_roster(
     }
     PgTupleWriter::write(tx, org, ctx, &tuples)
         .await
-        .map_err(internal_err)
+        .map_err(perm_err)
 }
 
 #[allow(clippy::too_many_arguments, reason = "transaction roster sync helper")]
@@ -664,7 +664,7 @@ pub(crate) async fn sync_existing_roster(
     if !tuples_to_write.is_empty() {
         PgTupleWriter::write(tx, org, ctx, &tuples_to_write)
             .await
-            .map_err(internal_err)?;
+            .map_err(perm_err)?;
     }
 
     let wanted: HashSet<Uuid> = active_attendees.iter().map(|(uid, _)| *uid).collect();
@@ -914,6 +914,22 @@ pub(crate) fn internal_err(err: impl std::fmt::Display) -> ConferenceError {
     ConferenceError::Internal {
         message: err.to_string(),
         retry: achilles_core::error::RetryClass::Refused,
+    }
+}
+
+/// A permission-engine failure from a tuple write: a storage failure keeps the
+/// class computed where its database error was known, so a failover here
+/// reruns like every other statement of the caller's transaction.
+pub(crate) fn perm_err(err: achilles_perm::PermError) -> ConferenceError {
+    match err {
+        achilles_perm::PermError::Storage { cause, retry } => ConferenceError::Internal {
+            message: cause,
+            retry,
+        },
+        other => ConferenceError::Internal {
+            message: other.to_string(),
+            retry: achilles_core::error::RetryClass::Refused,
+        },
     }
 }
 
