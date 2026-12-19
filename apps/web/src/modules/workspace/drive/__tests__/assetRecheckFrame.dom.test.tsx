@@ -14,6 +14,7 @@ import { AchillesShell } from '../../../../components/layout/AchillesShell';
 import { TooltipProvider } from '../../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
+import { accessFrameDelayMs, BROAD_FRAME_MAX_DELAY_MS } from '../useAssetRecheck';
 import { fakeWsTransport } from './shareLinkOpenHarness';
 
 const PRODUCT_LAUNCH_PLAN = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
@@ -79,6 +80,17 @@ function mountDrive(runtime: RuntimeHandle) {
   );
 }
 
+/** Runs `body` with `Math.random` pinned, so a spread delay lands where the test expects. */
+async function withRandom(value: number, body: () => Promise<void>): Promise<void> {
+  const real = Math.random;
+  Math.random = () => value;
+  try {
+    await body();
+  } finally {
+    Math.random = real;
+  }
+}
+
 async function openPlan(runtime: RuntimeHandle) {
   const fake = fakeWsTransport();
   runtime.ws = fake.ws;
@@ -112,8 +124,11 @@ describe('a revocation frame for the open file', () => {
     const fake = await openPlan(runtime);
 
     refuse = true;
-    act(() => fake.emit(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN })));
-    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    // A trash frame is broad and spreads over 0–2 s; pin the draw so the close lands fast.
+    await withRandom(0.1, async () => {
+      act(() => fake.emit(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN })));
+      expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    });
   });
 
   it('keeps the file open, with one re-read, when access remains another way', async () => {
@@ -188,5 +203,74 @@ describe('a revocation frame for the open file', () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(assetReads).toBe(readsAfterOpen);
     expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+  });
+
+  it('a broad frame behind a waiting asset frame does not push the read later', async () => {
+    let refuse = false;
+    const runtime = servedWith(PRODUCT_LAUNCH_PLAN, (record) => {
+      if (refuse) throw refused404();
+      return record;
+    });
+    const fake = await openPlan(runtime);
+
+    refuse = true;
+    // Both draws near the top of their windows: the asset frame fires in ~247 ms, the broad
+    // one would in ~1980 ms. The close must land on the earlier time, well inside 1500 ms.
+    await withRandom(0.99, async () => {
+      act(() => {
+        fake.emit(frame('permission.revoked', { assetId: PRODUCT_LAUNCH_PLAN }));
+        fake.emit(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN }));
+      });
+      expect(
+        await screen.findByText(NOT_AVAILABLE, undefined, { timeout: 1500 })
+      ).toBeTruthy();
+    });
+  });
+
+  it('an asset frame overtakes a broad frame that is already waiting', async () => {
+    let refuse = false;
+    const runtime = servedWith(PRODUCT_LAUNCH_PLAN, (record) => {
+      if (refuse) throw refused404();
+      return record;
+    });
+    const fake = await openPlan(runtime);
+
+    refuse = true;
+    await withRandom(0.99, async () => {
+      act(() => {
+        fake.emit(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN }));
+        fake.emit(frame('permission.revoked', { assetId: PRODUCT_LAUNCH_PLAN }));
+      });
+      expect(
+        await screen.findByText(NOT_AVAILABLE, undefined, { timeout: 1500 })
+      ).toBeTruthy();
+    });
+  });
+});
+
+describe('accessFrameDelayMs', () => {
+  const half = () => 0.5;
+
+  it('spreads an asset frame over 0–250 ms and every broad frame over 0–2 s', () => {
+    expect(
+      accessFrameDelayMs(frame('permission.revoked', { assetId: PRODUCT_LAUNCH_PLAN }), PRODUCT_LAUNCH_PLAN, half)
+    ).toBe(125);
+    expect(
+      accessFrameDelayMs(frame('permission.revoked', { spaceId: 'space-1' }), PRODUCT_LAUNCH_PLAN, half)
+    ).toBe(BROAD_FRAME_MAX_DELAY_MS / 2);
+    expect(accessFrameDelayMs(frame('permission.revoked', {}), PRODUCT_LAUNCH_PLAN, half)).toBe(
+      BROAD_FRAME_MAX_DELAY_MS / 2
+    );
+    expect(
+      accessFrameDelayMs(frame('asset.trashed', { assetId: PRODUCT_LAUNCH_PLAN }), PRODUCT_LAUNCH_PLAN, half)
+    ).toBe(BROAD_FRAME_MAX_DELAY_MS / 2);
+  });
+
+  it('asks for no delay when the frame cannot affect this file', () => {
+    const asks = (f: unknown) => accessFrameDelayMs(f, PRODUCT_LAUNCH_PLAN, half) === null;
+    expect(asks(frame('permission.revoked', { assetId: 'some-other-asset' }))).toBe(true);
+    expect(asks(frame('asset.trashed', { assetId: 'some-other-asset' }))).toBe(true);
+    expect(asks(frame('message.created', {}))).toBe(true);
+    expect(asks({ type: 'ready' })).toBe(true);
   });
 });
