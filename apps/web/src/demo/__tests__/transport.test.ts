@@ -41,6 +41,8 @@ describe('demo transport', () => {
       user: { id: OWNER.id, email: OWNER.email, displayName: OWNER.name },
       organization: { id: orgFixture.id, name: orgFixture.name, role: 'owner' },
       capabilities: [],
+      maxUploadBytes: 26_214_400,
+      isStorageConfigured: true,
     });
   });
 

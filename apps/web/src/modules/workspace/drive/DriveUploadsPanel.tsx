@@ -58,6 +58,7 @@ const STEP_LABELS: Record<string, string> = {
 };
 
 function errorLine(upload: UploadItem): string {
+  if (upload.message) return upload.message;
   if (isApiError(upload.error, 'payload_too_large')) return 'This file is too large to upload.';
   if (isApiError(upload.error) && upload.error.status === 503) {
     return 'Uploads are unavailable right now. Try again later.';
@@ -172,6 +173,13 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
     </ul>
   );
 };
+
+/** Why Upload is not offered at all: the server has no object storage configured. */
+export const DriveStorageUnavailableNote: React.FC = () => (
+  <p className="mb-3 text-sm text-muted-foreground">
+    Uploads are unavailable because file storage is not configured on this server.
+  </p>
+);
 
 /** The banner and the uploads panel sit above the file list while any upload is in flight or failed. */
 export const DriveUploadsFeedback: React.FC<{

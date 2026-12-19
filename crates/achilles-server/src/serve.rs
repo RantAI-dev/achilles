@@ -180,7 +180,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.auth.session_ttl,
     )
     .with_gateway(Arc::clone(&gateway))
-    .with_capabilities(capabilities);
+    .with_capabilities(capabilities)
+    .with_upload_max_bytes(config.s3.as_ref().map(|s3| s3.max_size_bytes));
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
     // The org's Workspace storage quota. One guard serves the blob service and the blob

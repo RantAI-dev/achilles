@@ -18140,11 +18140,12 @@
       },
       "MeResponse": {
         "type": "object",
-        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs.",
+        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs. `maxUploadBytes` is the blob size limit the server enforces\n(`null` when object storage is not configured) and `isStorageConfigured` says whether\nuploads can reach storage at all; no storage detail beyond that.",
         "required": [
           "user",
           "organization",
-          "capabilities"
+          "capabilities",
+          "isStorageConfigured"
         ],
         "properties": {
           "capabilities": {
@@ -18152,6 +18153,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "isStorageConfigured": {
+            "type": "boolean"
+          },
+          "maxUploadBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           },
           "organization": {
             "$ref": "#/components/schemas/MeOrganization"

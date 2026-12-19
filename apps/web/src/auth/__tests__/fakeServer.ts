@@ -11,6 +11,8 @@ export const ME: MeResponse = {
   user: { id: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d90', email: 'ada@lovelace.dev', displayName: 'Ada Lovelace' },
   organization: { id: '0193b2c4-0000-7000-8000-000000000001', name: 'Analytical Engines', role: 'owner' },
   capabilities: ['chat'],
+  maxUploadBytes: 26_214_400,
+  isStorageConfigured: true,
 };
 
 export function envelope(status: number, code: string, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}) {

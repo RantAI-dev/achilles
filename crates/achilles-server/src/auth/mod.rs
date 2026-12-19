@@ -49,6 +49,9 @@ pub struct AuthState {
     pub(crate) session_ttl: Duration,
     pub(crate) gateway: Option<Arc<Gateway>>,
     pub(crate) capabilities: Vec<String>,
+    /// The blob size limit in bytes from the same S3 configuration the blob service enforces;
+    /// `None` when object storage is not configured, so uploads answer `503`.
+    pub(crate) upload_max_bytes: Option<u64>,
 }
 
 impl AuthState {
@@ -68,6 +71,7 @@ impl AuthState {
             session_ttl,
             gateway: None,
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
+            upload_max_bytes: None,
         }
     }
 
@@ -82,6 +86,14 @@ impl AuthState {
     #[must_use]
     pub fn with_capabilities(mut self, capabilities: Vec<String>) -> Self {
         self.capabilities = capabilities;
+        self
+    }
+
+    /// Sets the enforced blob size limit returned beside `capabilities`; `None` when object
+    /// storage is not configured.
+    #[must_use]
+    pub fn with_upload_max_bytes(mut self, upload_max_bytes: Option<u64>) -> Self {
+        self.upload_max_bytes = upload_max_bytes;
         self
     }
 }
