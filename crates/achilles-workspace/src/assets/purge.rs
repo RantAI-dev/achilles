@@ -349,6 +349,19 @@ async fn purge_once(
     Ok(outcome)
 }
 
+/// One Empty Trash walk's inputs: the caller, its page cursor and attempt limit, the
+/// call deadline inputs, the managed Spaces read for it, and its call id.
+struct TrashWalk<'a> {
+    caller: &'a WorkspaceCaller,
+    limit: usize,
+    cursor: Option<(String, Uuid)>,
+    started: tokio::time::Instant,
+    budget: Duration,
+    deadline: tokio::time::Instant,
+    manageable: &'a [Uuid],
+    call_id: Uuid,
+}
+
 /// The advisory-lock key one Empty Trash call holds: the call id's high half, whose
 /// collision with another live call would only delay that call's recovery.
 fn trash_call_lock_key(call_id: Uuid) -> i64 {
@@ -537,16 +550,16 @@ impl WorkspaceService {
         let call_id = Uuid::now_v7();
         let lock = TrashCallLock::acquire(&self.pool, call_id).await?;
         let result = self
-            .empty_trash_walk(
+            .empty_trash_walk(TrashWalk {
                 caller,
                 limit,
                 cursor,
                 started,
                 budget,
                 deadline,
-                &manageable,
+                manageable: &manageable,
                 call_id,
-            )
+            })
             .await;
         lock.release().await;
         result
@@ -555,21 +568,20 @@ impl WorkspaceService {
     /// The walk and summary of one Empty Trash call under its call lock (see
     /// [`WorkspaceService::empty_trash_within`]): every purge carries `call_id`, and
     /// the summary recorded at the end carries it too.
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "one walk's inputs, not a public signature"
-    )]
     async fn empty_trash_walk(
         &self,
-        caller: &WorkspaceCaller,
-        limit: usize,
-        mut cursor: Option<(String, Uuid)>,
-        started: tokio::time::Instant,
-        budget: Duration,
-        deadline: tokio::time::Instant,
-        manageable: &[Uuid],
-        call_id: Uuid,
+        walk: TrashWalk<'_>,
     ) -> Result<EmptyTrashOutcome, WorkspaceError> {
+        let TrashWalk {
+            caller,
+            limit,
+            mut cursor,
+            started,
+            budget,
+            deadline,
+            manageable,
+            call_id,
+        } = walk;
         let mut outcome = EmptyTrashOutcome::default();
         let mut attempted = 0_usize;
         let mut scanned = 0_usize;
