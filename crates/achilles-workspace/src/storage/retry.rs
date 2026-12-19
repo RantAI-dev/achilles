@@ -148,7 +148,7 @@ fn backoff_delay(attempt: u32, elapsed: Duration, random: u64) -> Option<Duratio
 /// during that attempt (`55P03`, after the 5 s `lock_timeout`) cannot consume the budget
 /// before the first retry. The purge callers run one asset per transaction, so a deadlock, a
 /// serialization failure or a lock timeout (`40P01`, `40001`, `55P03`) clears here.
-pub async fn retry_retryable<T, E, F, Fut>(mut op: F) -> Result<T, E>
+pub async fn retry_retryable<T, E, F, Fut>(op: F) -> Result<T, E>
 where
     E: IsRetryable,
     F: FnMut() -> Fut,

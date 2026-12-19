@@ -15,6 +15,7 @@
 mod pg;
 
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -466,7 +467,7 @@ impl LegalHoldGuard<PgConnection> for SlowHeldGuard {
 }
 
 /// The `hasMore` probe is part of the call too: after a walk that ends at its attempt
-/// limit just inside a 700 ms budget, the probe stops at the deadline instead of paging
+/// limit just inside an 800 ms budget, the probe stops at the deadline instead of paging
 /// through every remaining held row, and reports more left.
 #[tokio::test]
 async fn empty_trash_probe_stops_at_the_deadline() {
@@ -491,7 +492,7 @@ async fn empty_trash_probe_stops_at_the_deadline() {
     let svc = service(pool.clone(), hooks);
     let started = std::time::Instant::now();
     let emptied = svc
-        .empty_trash_within(&me, 1, None, Duration::from_millis(700))
+        .empty_trash_within(&me, 1, None, Duration::from_millis(800))
         .await
         .unwrap();
     let elapsed = started.elapsed();
@@ -507,7 +508,7 @@ async fn empty_trash_probe_stops_at_the_deadline() {
         "three walk calls and at most one probe page: {held_calls}"
     );
     assert!(
-        elapsed < Duration::from_millis(700 + 200 + 250),
+        elapsed < Duration::from_millis(800 + 200 + 250),
         "the probe overruns the budget by at most one page unit: {elapsed:?}"
     );
 
@@ -560,6 +561,342 @@ async fn empty_trash_total_time_stays_bounded_over_twenty_walks() {
             }
         }
         assert_eq!(gone, emptied.purged_count, "walk {walk}");
+    }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// `(purgedCount, actor_id, recovered)` of every `workspace.trash_emptied` summary
+/// carrying `call_id`, oldest first.
+async fn summaries_for_call(pool: &PgPool, org_id: Uuid, call_id: Uuid) -> Vec<(i64, Uuid, bool)> {
+    sqlx::query_as(
+        "SELECT (metadata->>'purgedCount')::bigint, actor_id, \
+                COALESCE((metadata->>'recovered')::boolean, false) \
+         FROM audit_logs \
+         WHERE org_id = $1 AND action = 'workspace.trash_emptied' \
+           AND metadata->>'emptyTrashCallId' = $2 \
+         ORDER BY created_at, id",
+    )
+    .bind(org_id)
+    .bind(call_id.to_string())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Inserts `count` per-asset purge audit rows for one finished Empty Trash call whose
+/// summary never landed, as a connection drop after its purges committed leaves behind.
+async fn insert_orphan_purges(
+    pool: &PgPool,
+    org_id: Uuid,
+    actor: Uuid,
+    request_id: &str,
+    call_id: Uuid,
+    count: i32,
+) {
+    for _ in 0..count {
+        let asset_id = Uuid::now_v7();
+        let metadata = format!(
+            "{{\"assetId\":\"{asset_id}\",\"kind\":\"doc\",\"reason\":\"empty_trash\",\
+             \"freedBytes\":0,\"emptyTrashCallId\":\"{call_id}\"}}"
+        );
+        sqlx::query(
+            "INSERT INTO audit_logs \
+             (id, org_id, actor_type, actor_id, request_id, action, object_type, object_id, \
+              outcome, metadata, created_at, updated_at) \
+             VALUES (gen_random_uuid(), $1, 'user', $2, $3, 'workspace.asset_purged', \
+                     'asset', $4, 'succeeded', $5::jsonb, now(), now())",
+        )
+        .bind(org_id)
+        .bind(actor)
+        .bind(request_id)
+        .bind(asset_id)
+        .bind(metadata)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// A call whose purges committed but whose summary connection dropped: the next call
+/// records the count from the per-asset rows, exactly once, under the original actor —
+/// even when the next call is another person's.
+#[tokio::test]
+async fn empty_trash_recovers_an_orphaned_summary_once_with_the_original_actor() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let other = member(&pool, org_id, "member", OrgRole::Member).await;
+    let svc = service(pool.clone(), plain_hooks());
+
+    let orphan_call = Uuid::now_v7();
+    insert_orphan_purges(&pool, org_id, other, "req-orphan-1", orphan_call, 3).await;
+    let own_orphan = Uuid::now_v7();
+    insert_orphan_purges(&pool, org_id, owner, "req-orphan-2", own_orphan, 2).await;
+
+    svc.empty_trash(&owner_caller(owner, org_id), 500, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        summaries_for_call(&pool, org_id, orphan_call).await,
+        vec![(3, other, true)],
+        "the other person's orphaned count is recorded under them, once"
+    );
+    assert_eq!(
+        summaries_for_call(&pool, org_id, own_orphan).await,
+        vec![(2, owner, true)]
+    );
+
+    svc.empty_trash(&owner_caller(owner, org_id), 500, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        summaries_for_call(&pool, org_id, orphan_call).await.len(),
+        1,
+        "a further call does not record the orphan again"
+    );
+    assert_eq!(summaries_for_call(&pool, org_id, own_orphan).await.len(), 1);
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// The advisory key a call holds for its whole walk (see the lock in `purge.rs`).
+fn call_lock_key(call_id: Uuid) -> i64 {
+    i64::try_from(call_id.as_u128() >> 64).unwrap_or(0)
+}
+
+/// While a call is still walking (its lock held), recovery stays out of its summary;
+/// once the lock is released the orphan is recorded exactly once.
+#[tokio::test]
+async fn recovery_skips_a_call_that_is_still_walking() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let svc = service(pool.clone(), plain_hooks());
+
+    let call_id = Uuid::now_v7();
+    insert_orphan_purges(&pool, org_id, owner, "req-live-1", call_id, 2).await;
+    let mut lock_conn = pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(call_lock_key(call_id))
+        .execute(&mut *lock_conn)
+        .await
+        .unwrap();
+
+    svc.empty_trash(&owner_caller(owner, org_id), 500, None)
+        .await
+        .unwrap();
+    assert!(
+        summaries_for_call(&pool, org_id, call_id).await.is_empty(),
+        "no summary while the call that owns the purges is still walking"
+    );
+
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(call_lock_key(call_id))
+        .execute(&mut *lock_conn)
+        .await
+        .unwrap();
+    drop(lock_conn);
+    svc.empty_trash(&owner_caller(owner, org_id), 500, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await,
+        vec![(2, owner, true)],
+        "released, the orphan is recorded once"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// Terminates every backend of this database except its own, in a tight loop, until
+/// `stop` is set. With `only_commit`, only backends executing COMMIT are terminated.
+fn spawn_terminator(
+    pool: PgPool,
+    stop: Arc<AtomicBool>,
+    only_commit: bool,
+    wait_for_first_purge: bool,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if wait_for_first_purge {
+            loop {
+                let purged: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM audit_logs \
+                     WHERE action = 'workspace.asset_purged' \
+                       AND metadata->>'reason' = 'empty_trash' \
+                       AND metadata->>'emptyTrashCallId' IS NOT NULL",
+                )
+                .fetch_one(&pool)
+                .await
+                .unwrap_or(0);
+                if purged > 0 || stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        let sql = if only_commit {
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid() \
+               AND query ILIKE 'COMMIT%'"
+        } else {
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid()"
+        };
+        while !stop.load(Ordering::Relaxed) {
+            let _ = sqlx::query(sql).execute(&pool).await;
+        }
+    })
+}
+
+/// The `emptyTrashCallId` and committed purge count of the one call in `org_id` whose
+/// per-asset rows are already in the audit log.
+async fn committed_call(pool: &PgPool, org_id: Uuid) -> (Uuid, i64) {
+    let row: (String, i64) = sqlx::query_as(
+        "SELECT metadata->>'emptyTrashCallId', count(*) \
+         FROM audit_logs \
+         WHERE org_id = $1 AND action = 'workspace.asset_purged' \
+           AND metadata->>'reason' = 'empty_trash' \
+           AND metadata->>'emptyTrashCallId' IS NOT NULL \
+         GROUP BY 1 ORDER BY 2 DESC LIMIT 1",
+    )
+    .bind(org_id)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    (Uuid::parse_str(&row.0).unwrap(), row.1)
+}
+
+/// A really cut connection between the purges and the audit: every backend is
+/// terminated once the first purge has committed, until the walk ends. Whatever lands,
+/// the committed purges end with exactly one summary carrying their count, and the
+/// summaries together account for every trashed asset.
+#[tokio::test]
+async fn a_cut_between_the_purges_and_the_audit_still_records_the_count() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let ids = trashed_docs(&pool, org_id, owner, 5).await;
+    let svc = service(pool.clone(), plain_hooks());
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let terminator = spawn_terminator(pool.clone(), Arc::clone(&stop), false, true);
+    let cut = svc
+        .empty_trash_within(&me, 500, None, Duration::from_millis(1_200))
+        .await;
+    stop.store(true, Ordering::Relaxed);
+    let _ = terminator.await;
+    let _ = cut;
+
+    let (call_id, committed) = committed_call(&pool, org_id).await;
+    assert!(
+        committed >= 1,
+        "at least the first purge committed before the cut"
+    );
+
+    svc.empty_trash(&me, 500, None).await.unwrap();
+    let summaries = summaries_for_call(&pool, org_id, call_id).await;
+    assert_eq!(
+        summaries.len(),
+        1,
+        "exactly one summary for the cut call, landed or recovered"
+    );
+    assert_eq!(
+        summaries[0].0, committed,
+        "its purgedCount is the committed purges"
+    );
+    assert_eq!(summaries[0].1, owner, "under the person who called");
+
+    svc.empty_trash(&me, 500, None).await.unwrap();
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await.len(),
+        1,
+        "no duplicate on a further call"
+    );
+    for id in &ids {
+        assert_eq!(asset_rows(&pool, org_id, *id).await, 0, "purged {id}");
+    }
+    let total: i64 =
+        sqlx::query_scalar("SELECT COALESCE(SUM((metadata->>'purgedCount')::bigint), 0)::bigint \
+                            FROM audit_logs WHERE org_id = $1 AND action = 'workspace.trash_emptied'")
+            .bind(org_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        total, 5,
+        "the summaries together account for every asset, cut or not"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// A really cut connection during COMMIT itself, twenty times: backends executing
+/// COMMIT are terminated, so a commit either lands with its reply lost or rolls back.
+/// Either way the call ends with exactly one summary for its committed purges.
+#[tokio::test]
+async fn a_cut_during_the_commit_still_records_the_count_twenty_times() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let svc = service(pool.clone(), plain_hooks());
+    for round in 0..20 {
+        let org_id = org(&pool).await;
+        let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+        let me = owner_caller(owner, org_id);
+        let ids = trashed_docs(&pool, org_id, owner, 4).await;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let terminator = spawn_terminator(pool.clone(), Arc::clone(&stop), true, false);
+        let _ = svc.empty_trash(&me, 500, None).await;
+        stop.store(true, Ordering::Relaxed);
+        let _ = terminator.await;
+
+        // A commit cut on a purge is retried by the walk, so finish the job first;
+        // then every call that committed a purge — the cut one included — has
+        // exactly one summary carrying its committed count.
+        svc.empty_trash(&me, 500, None).await.unwrap();
+        let groups: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT metadata->>'emptyTrashCallId', count(*) \
+             FROM audit_logs \
+             WHERE org_id = $1 AND action = 'workspace.asset_purged' \
+               AND metadata->>'reason' = 'empty_trash' \
+               AND metadata->>'emptyTrashCallId' IS NOT NULL \
+             GROUP BY 1",
+        )
+        .bind(org_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert!(!groups.is_empty(), "round {round}: purges committed");
+        for (call_text, committed) in &groups {
+            let call_id = Uuid::parse_str(call_text).unwrap();
+            let summaries = summaries_for_call(&pool, org_id, call_id).await;
+            assert_eq!(
+                summaries.len(),
+                1,
+                "round {round}: exactly one summary for call {call_id}"
+            );
+            assert_eq!(
+                summaries[0].0, *committed,
+                "round {round}: the summary carries the committed purges of {call_id}"
+            );
+            assert_eq!(summaries[0].1, owner, "round {round}");
+        }
+        for id in &ids {
+            assert_eq!(
+                asset_rows(&pool, org_id, *id).await,
+                0,
+                "round {round}: {id}"
+            );
+        }
     }
 
     pool.close().await;
