@@ -11,10 +11,8 @@ import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
 import { SeriesMark } from './SeriesMark';
 import { COLOR_BAR, COLOR_STYLES, TONE_BLOCK, TONE_BLOCK_ON, toneClass } from '../../lib/calendarTone';
 import {
-  HOUR_HEIGHT,
   layoutSegments,
   segmentAriaLabel,
-  segmentBox,
   segmentOnDate,
   segmentPopoverKey,
   segmentStartLabel,
@@ -24,6 +22,9 @@ import {
   type SegmentRange,
 } from './calendarSegments';
 import { CancelledEventBadge } from './CancelledEventBadge';
+import { foldLabel, scaledBox, type FoldEdge, type HourScale } from './hourScale';
+import { escapedAttributeValue } from './useGridScroll';
+
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };
@@ -38,11 +39,8 @@ export function clampedWorkHours(workStartHour: number, workEndHour: number): [n
  * Shaded bands over the hours outside working hours; they never catch clicks. They sit at -z-10 in
  * their isolated body, under the slots: a slot is not positioned, so a band at z-auto covers it.
  */
-export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: number }> = ({
-  workStartHour,
-  workEndHour,
-}) => {
-  const [start, end] = clampedWorkHours(workStartHour, workEndHour);
+export const OutsideHoursBands: React.FC<{ scale: HourScale }> = ({ scale }) => {
+  const { workStartHour: start, workEndHour: end } = scale;
   return (
     <>
       {start > 0 && (
@@ -50,7 +48,7 @@ export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: n
           aria-hidden="true"
           data-outside-hours-band
           className="pointer-events-none absolute -z-10 inset-x-0 top-0 bg-muted"
-          style={{ height: `${start * HOUR_HEIGHT}px` }}
+          style={{ height: `${scale.y(start)}px` }}
         />
       )}
       {end < 24 && (
@@ -58,7 +56,7 @@ export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: n
           aria-hidden="true"
           data-outside-hours-band
           className="pointer-events-none absolute -z-10 inset-x-0 bg-muted"
-          style={{ top: `${end * HOUR_HEIGHT}px`, height: `${(24 - end) * HOUR_HEIGHT}px` }}
+          style={{ top: `${scale.y(end)}px`, height: `${scale.totalPx - scale.y(end)}px` }}
         />
       )}
     </>
@@ -66,18 +64,15 @@ export const OutsideHoursBands: React.FC<{ workStartHour: number; workEndHour: n
 };
 
 /** The working-hours tint of a non-working day: the same shade as the bands, between them. */
-export const WorkingHoursTint: React.FC<{ workStartHour: number; workEndHour: number }> = ({
-  workStartHour,
-  workEndHour,
-}) => {
-  const [start, end] = clampedWorkHours(workStartHour, workEndHour);
+export const WorkingHoursTint: React.FC<{ scale: HourScale }> = ({ scale }) => {
+  const { workStartHour: start, workEndHour: end } = scale;
   if (end <= start) return null;
   return (
     <div
       aria-hidden="true"
       data-working-tint
       className="pointer-events-none absolute -z-10 inset-x-0 bg-muted"
-      style={{ top: `${start * HOUR_HEIGHT}px`, height: `${(end - start) * HOUR_HEIGHT}px` }}
+      style={{ top: `${scale.y(start)}px`, height: `${scale.y(end) - scale.y(start)}px` }}
     />
   );
 };
@@ -96,6 +91,8 @@ interface CalendarTimelineItemsProps {
   selectedEventKey: string | null;
   onSelectEventKey: (key: string | null) => void;
   onEditEvent: (ev: CalendarViewEvent) => void;
+  scale: HourScale;
+  onToggleFold: (edge: FoldEdge) => void;
 }
 
 export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
@@ -108,6 +105,8 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
   selectedEventKey,
   onSelectEventKey,
   onEditEvent,
+  scale,
+  onToggleFold,
 }) => {
   const { getUserById } = useAchilles();
 
@@ -126,6 +125,21 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
     return a.kind === 'event' ? -1 : 1;
   });
 
+  // Items wholly inside a folded run are counted on the fold instead of drawn.
+  const folded: Record<FoldEdge, { count: number; firstId: string | null }> = {
+    early: { count: 0, firstId: null },
+    late: { count: 0, firstId: null },
+  };
+  for (let i = dayEntries.length - 1; i >= 0; i--) {
+    const edge = scale.isFolded(dayEntries[i].segment);
+    if (edge) {
+      folded[edge].count += 1;
+      // Entries are sorted by start, so the last one written is the earliest in the run.
+      folded[edge].firstId = dayEntries[i].id;
+      dayEntries.splice(i, 1);
+    }
+  }
+
   const layouts = layoutSegments(dayEntries.map((entry) => ({ id: entry.id, segment: entry.segment })));
   // Two busy blocks of one person can share an id, so the popover keys are made unique by position.
   const triggerKeys = uniqueKeys(
@@ -140,8 +154,41 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
 
   return (
     <>
+      {(['early', 'late'] as const).map((edge) => {
+        const fold = scale[edge];
+        const count = folded[edge];
+        if (!fold || count.count === 0) return null;
+        const text = `${count.count} ${count.count === 1 ? 'event' : 'events'}`;
+        const firstId = count.firstId;
+        return (
+          <button
+            key={`folded-${edge}`}
+            type="button"
+            aria-expanded={false}
+            onClick={(e) => {
+              const column = e.currentTarget.parentElement;
+              onToggleFold(edge);
+              // Once the run is open, focus and show the first item it held, so the keyboard and the
+              // eye both land on what the pill promised.
+              requestAnimationFrame(() => {
+                const target = firstId
+                  ? column?.querySelector<HTMLElement>(`[data-entry-id="${escapedAttributeValue(firstId)}"]`)
+                  : null;
+                if (!target) return;
+                target.focus({ preventScroll: true });
+                target.scrollIntoView?.({ block: 'nearest' });
+              });
+            }}
+            aria-label={`${text} at ${foldLabel(fold)}. Show`}
+            style={{ top: `${scale.y(fold.from) + 6}px` }}
+            className="absolute left-1.5 z-10 inline-flex h-5 items-center rounded-full bg-background px-2 text-[11px] font-medium text-muted-foreground shadow-2xs ring-1 ring-border transition-colors duration-150 hover:text-foreground cursor-pointer tabular-nums"
+          >
+            {text}
+          </button>
+        );
+      })}
       {positioned.map(({ item, triggerKey, colCount, colIdx }) => {
-        const box = segmentBox(item.segment);
+        const box = scaledBox(item.segment, scale);
         const topPx = box.topPx;
         const heightPx = box.heightPx;
         const isShortCard = isDayView ? heightPx < 52 : heightPx < 48;
@@ -181,6 +228,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
           >
             <Popover.Trigger
               data-popover-key={triggerKey}
+              data-entry-id={item.id}
               aria-label={ariaLabel}
               style={{
                 top: `${topPx}px`,

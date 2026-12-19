@@ -6,6 +6,10 @@ import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { GRACE, eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 import { envelope, tick } from '../../../auth/__tests__/fakeServer';
 import { pickCalendarView } from './pickCalendarView';
+import { openAllHours } from './openAllHours';
+
+// These tests read the full 24-hour grid.
+beforeEach(openAllHours);
 
 const SYNC = '0193b2c4-0000-7000-8000-0000000000e1';
 const STANDUP = '0193b2c4-0000-7000-8000-0000000000d1';

@@ -39,7 +39,7 @@ import { CalendarMonthView } from './CalendarMonthView';
 import { CalendarRoomsView } from './CalendarRoomsView';
 import { CalendarWeekView } from './CalendarWeekView';
 import { calendarNowInZone } from './calendarNow';
-import { HOUR_HEIGHT } from './calendarSegments';
+import { useWorkHoursPrefs } from './workHoursPrefs';
 import type { FocusRequest } from './useGridScroll';
 import { useMinuteTick } from './useCalendarTodayIso';
 import { EventFormModal } from './EventFormModal';
@@ -224,6 +224,11 @@ export const CalendarModule: React.FC = () => {
     [mappedEvents, layers]
   );
 
+  // The grid follows the person's own hours; Smart schedule and Rooms keep the company's.
+  const { prefs: hourPrefs, toggleFold } = useWorkHoursPrefs(callerId);
+  const gridStartHour = hourPrefs.hours?.start ?? calSettings.workStartHour;
+  const gridEndHour = hourPrefs.hours?.end ?? calSettings.workEndHour;
+
   const calendarFocus = useCalendarFocus({
     effectiveViewMode,
     todayIso,
@@ -284,12 +289,12 @@ export const CalendarModule: React.FC = () => {
 
   const nowMinuteTick = useMinuteTick();
 
-  const { nowIndicatorTopPx, roomsNowLeftPct, nowAtMs } = useMemo(() => {
+  const { nowHour, roomsNowLeftPct, nowAtMs } = useMemo(() => {
     void nowMinuteTick;
     const nowMs = Date.now();
     const nowHour = calendarNowInZone(nowMs, ianaTimeZone).hourFloat;
     return {
-      nowIndicatorTopPx: nowHour * HOUR_HEIGHT,
+      nowHour,
       roomsNowLeftPct: (nowHour / 24) * 100,
       nowAtMs: nowMs,
     };
@@ -482,8 +487,8 @@ export const CalendarModule: React.FC = () => {
           selectedDate={selectedDate}
           todayIso={todayIso}
           timeZone={ianaTimeZone}
-          workStartHour={calSettings.workStartHour}
-          workEndHour={calSettings.workEndHour}
+          workStartHour={gridStartHour}
+          workEndHour={gridEndHour}
           workingDays={calSettings.workingDays}
           showNonWorkingDays={showNonWorkingDays}
           holidayByDate={holidayByDate}
@@ -495,7 +500,9 @@ export const CalendarModule: React.FC = () => {
           timeColWidth={timeColWidth}
           hasSecondaryTz={hasSecondaryTz}
           formatSecondaryHour={formatSecondaryHour}
-          nowIndicatorTopPx={nowIndicatorTopPx}
+          nowHour={nowHour}
+          foldedOffHours={hourPrefs.folded}
+          onToggleFold={toggleFold}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
           focusRequest={focusRequest}
@@ -515,8 +522,8 @@ export const CalendarModule: React.FC = () => {
           selectedDate={selectedDate}
           todayIso={todayIso}
           timeZone={ianaTimeZone}
-          workStartHour={calSettings.workStartHour}
-          workEndHour={calSettings.workEndHour}
+          workStartHour={gridStartHour}
+          workEndHour={gridEndHour}
           workingDays={calSettings.workingDays}
           holidayByDate={holidayByDate}
           events={visibleEvents}
@@ -527,7 +534,9 @@ export const CalendarModule: React.FC = () => {
           timeColWidth={timeColWidth}
           hasSecondaryTz={hasSecondaryTz}
           formatSecondaryHour={formatSecondaryHour}
-          nowIndicatorTopPx={nowIndicatorTopPx}
+          nowHour={nowHour}
+          foldedOffHours={hourPrefs.folded}
+          onToggleFold={toggleFold}
           selectedEventKey={selectedEventKey}
           onSelectEventKey={setSelectedEventKey}
           focusRequest={focusRequest}
