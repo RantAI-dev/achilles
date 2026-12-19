@@ -138,7 +138,7 @@ describe('a revocation frame for the open file', () => {
     expect(assetReads - readsAfterOpen).toBeGreaterThanOrEqual(1);
     expect(assetReads - readsAfterOpen).toBeLessThanOrEqual(2);
     expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
-    expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
+    expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
   });
 
   it('coalesces a burst of frames into one re-read', async () => {
