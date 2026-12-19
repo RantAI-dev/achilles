@@ -505,3 +505,61 @@ async fn a_guest_space_viewer_is_framed_on_move_and_trash() {
     assert!(recipients(&trashed).contains(&guest), "trash: {trashed:?}");
     db.finish().await;
 }
+
+/// Captures every frame the dispatcher publishes, in order.
+struct Capture(std::sync::Mutex<Vec<(Uuid, Uuid, String, serde_json::Value)>>);
+
+impl achilles_db::outbox::Fanout for Capture {
+    fn publish_to_user(
+        &self,
+        org_id: Uuid,
+        user_id: Uuid,
+        event: achilles_db::outbox::RealtimeEvent,
+    ) {
+        self.0
+            .lock()
+            .unwrap()
+            .push((org_id, user_id, event.event_type, event.data));
+    }
+}
+
+#[tokio::test]
+async fn the_dispatcher_publishes_a_revocation_frame_from_the_real_handler() {
+    let (db, w) = world().await;
+    // One pending principal revocation row, as `PgTupleWriter::delete` writes it.
+    let mut tx = w.pool.begin().await.unwrap();
+    achilles_db::outbox::insert_outbox_event(
+        &mut tx,
+        &achilles_db::outbox::NewOutboxEvent {
+            id: Uuid::now_v7(),
+            org_id: Some(w.org),
+            event_type: "permission.revoked".to_owned(),
+            aggregate_type: "permission_tuple".to_owned(),
+            aggregate_id: Uuid::now_v7(),
+            delivery_mode: DeliveryMode::Aggregate,
+            target: None,
+            payload: payload(&w, "principal", "asset", w.asset, "user", w.member_a, None),
+        },
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let router = achilles_db::outbox::OutboxRouter::new()
+        .register(std::sync::Arc::new(PermissionRevokedHandler))
+        .unwrap();
+    let capture = Capture(std::sync::Mutex::new(Vec::new()));
+    let outcome = achilles_db::outbox::process_outbox_batch(&w.pool, &router, &capture, 10)
+        .await
+        .unwrap();
+    assert_eq!(outcome.claimed, 1);
+    assert!(outcome.progressed());
+    let frames = capture.0.lock().unwrap();
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let (org_id, user_id, event_type, data) = &frames[0];
+    assert_eq!(*org_id, w.org);
+    assert_eq!(*user_id, w.member_a);
+    assert_eq!(event_type, "permission.revoked");
+    assert_eq!(*data, json!({ "assetId": w.asset.to_string() }));
+    db.finish().await;
+}

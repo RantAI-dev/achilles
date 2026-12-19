@@ -129,6 +129,16 @@ room once, covering sockets accepted while it starts. If an access check cannot 
 recheck stays owed and is retried on the next poll, about a second later, until it does. The
 periodic revalidation remains as a backstop.
 
+The same rows also frame the affected people on their gateway socket (`permission.revoked`,
+or `asset.trashed` when a file is trashed, which deletes no tuple), and the web re-reads its
+open file and closes it on a refusal. Two limits are worth knowing. The event bus lives in one
+server process, so with two processes a hint reaches only people connected to the one that
+sends it. And an older server that claims one of the new rows before an upgrade marks it
+failed, so a hint can be lost during a rollback. In both cases nothing is exposed: the server
+refuses every read and write from the moment of the commit, and the file closes at the next
+return, reconnect or refused download. The document-socket tailer reads the rows whatever
+their delivery mode or status, so its recheck still happens.
+
 Viewers and commenters join and sync but their UPDATEs close with `4403`; nobody receives an
 uncommitted update. Presence is per document socket: awareness you send reaches the other
 members under your session's identity, and a member who leaves (or clears with an empty payload)
