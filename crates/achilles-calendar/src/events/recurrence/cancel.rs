@@ -172,7 +172,7 @@ pub(crate) async fn cancel_scoped_once(
         };
         insert_pending_notices(&mut tx, caller.org_id, &repeated_notices).await?;
         let hook_invoked = !repeated_notices.is_empty();
-        tx.commit().await?;
+        tx.commit().await.map_err(commit_failed)?;
         try_pending_notices(svc, caller.org_id, &repeated_notices).await;
         if hook_invoked {
             svc.wake_outbox();

@@ -3,8 +3,9 @@
 //! lost connection), or a concurrent team deletion racing with a write into
 //! that team (`23503` on `fk_calendar_events_team`). A room exclusion
 //! violation (`23P01`) maps to `RoomBookingConflict` and is never retried, and
-//! neither is a lock timeout (`55P03`): it already waited out the 5 s
-//! `lock_timeout`, and this loop has no time limit to stop a second long wait.
+//! neither are the timeouts (`55P03`, `57014`): a lock timeout already waited
+//! out the 5 s `lock_timeout` and a statement timeout already waited its own
+//! budget, and this loop has no time limit to stop a second long wait.
 
 use std::future::Future;
 
@@ -16,32 +17,43 @@ pub(super) const MAX_TX_ATTEMPTS: u32 = 3;
 const FK_CALENDAR_EVENTS_TEAM: &str = "fk_calendar_events_team";
 
 /// Whether a failed create/update transaction may safely run again on a fresh
-/// transaction: the shared retry rule ([`achilles_db::is_retryable_error`]), with two
+/// transaction: the shared retry rule ([`achilles_db::is_retryable_error`]), with three
 /// exclusions this loop's missing time limit and backoff cannot absorb — a lock
 /// timeout (`55P03`), which already waited out the 5 s `lock_timeout` of
-/// `begin_request`, and an exhausted pool, where an immediate retry only adds load.
-/// One named race stays retryable outside the shared rule: a foreign-key violation
-/// (`23503`) on `fk_calendar_events_team` means a concurrent team deletion committed
-/// before this write, and the rerun read finds the team gone cleanly. Other `23503`
-/// constraints and room exclusion violations (`23P01`) are never retryable. A failed
-/// COMMIT is [`ContactsError::CommitUnknown`], not a database error, so it never
-/// retries here either.
+/// `begin_request`; a statement timeout (`57014`), which already waited its own
+/// budget; and an exhausted pool, where an immediate retry only adds load. An audit
+/// or tuple failure carries the same classification as a flag
+/// ([`achilles_audit::AuditError::is_retryable`], [`achilles_perm::PermError::is_retryable`])
+/// and retries by it; the code-based exclusions above can only apply where the
+/// SQLSTATE survives, on the raw database error. One named race stays retryable
+/// outside the shared rule: a foreign-key violation (`23503`) on
+/// `fk_calendar_events_team` means a concurrent team deletion committed before this
+/// write, and the rerun read finds the team gone cleanly. Other `23503` constraints
+/// and room exclusion violations (`23P01`) are never retryable. A failed COMMIT is
+/// [`ContactsError::CommitUnknown`], so it never retries here either.
 pub(super) fn is_retryable_tx_error(err: &CalendarError) -> bool {
-    let CalendarError::Contacts(ContactsError::Database(db_err)) = err else {
+    let CalendarError::Contacts(cause) = err else {
         return false;
     };
-    let code = match db_err {
-        sqlx::Error::Database(db) => db.code(),
-        _ => None,
-    };
-    if code.as_deref() == Some("23503")
-        && matches!(db_err, sqlx::Error::Database(db) if db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
-    {
-        return true;
+    match cause {
+        ContactsError::Database(db_err) => {
+            let code = match db_err {
+                sqlx::Error::Database(db) => db.code(),
+                _ => None,
+            };
+            if code.as_deref() == Some("23503")
+                && matches!(db_err, sqlx::Error::Database(db) if db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
+            {
+                return true;
+            }
+            achilles_db::is_retryable_error(db_err)
+                && !matches!(code.as_deref(), Some("55P03") | Some("57014"))
+                && !matches!(db_err, sqlx::Error::PoolTimedOut)
+        }
+        ContactsError::Audit(audit) => audit.is_retryable(),
+        ContactsError::Perm(perm) => perm.is_retryable(),
+        _ => false,
     }
-    achilles_db::is_retryable_error(db_err)
-        && code.as_deref() != Some("55P03")
-        && !matches!(db_err, sqlx::Error::PoolTimedOut)
 }
 
 /// A COMMIT whose connection broke may already have landed; rerunning the whole
@@ -160,6 +172,48 @@ mod tests {
             !is_retryable_tx_error(&db_err("55P03")),
             "55P03 already waited out the 5 s lock_timeout and this loop has no time limit, \
              so retrying it would only wait again"
+        );
+        assert!(
+            !is_retryable_tx_error(&db_err("57014")),
+            "57014 already waited out its statement budget and this loop has no time limit"
+        );
+    }
+
+    #[test]
+    fn an_audit_or_tuple_failover_retries_by_its_flag_and_a_refusal_does_not() {
+        use achilles_audit::AuditError;
+        use achilles_contacts::ContactsError;
+        use achilles_perm::PermError;
+
+        let sqlx_of = |code: &'static str| {
+            sqlx::Error::Database(Box::new(FakeDbErr {
+                code,
+                constraint: None,
+            }))
+        };
+        assert!(
+            is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Audit(
+                AuditError::storage(&sqlx_of("57P01"))
+            ))),
+            "a failover during the audit write clears on a fresh transaction"
+        );
+        assert!(
+            !is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Audit(
+                AuditError::storage(&sqlx_of("23514"))
+            ))),
+            "a check violation during the audit write refuses the data on every retry"
+        );
+        assert!(
+            is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Perm(
+                PermError::storage(&sqlx_of("57P01"))
+            ))),
+            "a failover during a tuple write clears on a fresh transaction"
+        );
+        assert!(
+            !is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Perm(
+                PermError::storage(&sqlx_of("23514"))
+            ))),
+            "a check violation during a tuple write refuses the data on every retry"
         );
     }
 
