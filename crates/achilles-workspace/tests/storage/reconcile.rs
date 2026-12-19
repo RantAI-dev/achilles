@@ -3,8 +3,6 @@
 //! any drift; the loop walks every org in id order on keyset pages until shutdown. Written by slice
 //! B's implementing worker, test first, before `storage/reconcile.rs` exists.
 
-use std::fmt;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use achilles_workspace::WorkspaceError;
@@ -16,12 +14,10 @@ use achilles_workspace::storage::{
 use sqlx::{AssertSqlSafe, PgPool};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
-use tracing::field::{Field, Visit};
-use tracing::{Event, Level, Subscriber};
-use tracing_subscriber::Layer;
-use tracing_subscriber::layer::{Context, SubscriberExt};
+use tracing::Level;
 use uuid::Uuid;
 
+use crate::events::{Events, Recorded};
 use crate::support::{self, TestDb};
 
 /// Long enough that the loop never runs a second pass during a test.
@@ -167,44 +163,12 @@ async fn assert_correct_state(pool: &PgPool, f: &Files) {
     );
 }
 
-/// One `warn!` or `info!` event as the test saw it: its level and its fields as text.
-struct Recorded {
-    level: Level,
-    fields: Vec<(String, String)>,
-}
-
-impl Recorded {
-    fn field(&self, name: &str) -> Option<String> {
-        self.fields
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
-    }
-}
-
-/// The events recorded while a guard from [`Events::install`] is alive.
-#[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<Recorded>>>);
-
 impl Events {
-    /// Records this thread's events until the returned guard drops. The tests run on the
-    /// current-thread runtime, so the spawned loop's events land here too.
-    fn install(&self) -> tracing::subscriber::DefaultGuard {
-        let recorder = Recorder(Arc::clone(&self.0));
-        tracing::subscriber::set_default(tracing_subscriber::registry().with(recorder))
-    }
-
     /// The drift events, in the order they were recorded.
     fn drift_events(&self) -> Vec<Recorded> {
-        self.0
-            .lock()
-            .unwrap()
-            .iter()
+        self.recorded()
+            .into_iter()
             .filter(|event| event.field("metric").as_deref() == Some("workspace_storage_drift"))
-            .map(|event| Recorded {
-                level: event.level,
-                fields: event.fields.clone(),
-            })
             .collect()
     }
 
@@ -218,37 +182,9 @@ impl Events {
 
     /// Whether a whole pass failed, which the loop logs as a `warn!` carrying the `error`.
     fn pass_failed(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap()
+        self.recorded()
             .iter()
             .any(|event| event.level == Level::WARN && event.field("error").is_some())
-    }
-}
-
-/// Copies each event into an [`Events`] log.
-struct Recorder(Arc<Mutex<Vec<Recorded>>>);
-
-impl<S: Subscriber> Layer<S> for Recorder {
-    fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
-        let mut collected = Collected(Vec::new());
-        event.record(&mut collected);
-        self.0.lock().unwrap().push(Recorded {
-            level: *event.metadata().level(),
-            fields: collected.0,
-        });
-    }
-}
-
-struct Collected(Vec<(String, String)>);
-
-impl Visit for Collected {
-    fn record_str(&mut self, field: &Field, value: &str) {
-        self.0.push((field.name().to_owned(), value.to_owned()));
-    }
-
-    fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-        self.0.push((field.name().to_owned(), format!("{value:?}")));
     }
 }
 
