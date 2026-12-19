@@ -44,6 +44,13 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        // Every lock before the access read: the link row next, then the share locks on the rows
+        // whose removals replace access (`gate`). Nothing waits between the read and the write
+        // below, so a removal either committed before the read or lands after this commits. The
+        // link's absence is only answered after the checks, as before: 403 and 400 still come
+        // ahead of the link's 404.
+        let locked = read::by_id_locked(&mut tx, caller.org_id, asset_id, link_id).await?;
+        super::gate::lock_access_inputs(&mut tx, caller.org_id, caller.user_id, &row).await?;
         let access = AccessContext::load(&mut tx, &ctx).await?;
         let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         let ceiling = grant_ceiling(&access, &row, &view)?;
@@ -60,9 +67,7 @@ impl WorkspaceService {
         if let Some(raw) = &setting {
             check_expiry(&mut tx, raw).await?;
         }
-        let old = read::by_id_locked(&mut tx, caller.org_id, asset_id, link_id)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
+        let old = locked.ok_or(WorkspaceError::NotFound)?;
         if old.revoked {
             return Err(WorkspaceError::Conflict("The share link is revoked."));
         }
