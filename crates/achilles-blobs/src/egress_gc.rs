@@ -28,6 +28,13 @@ pub const EGRESS_GC_INTERVAL: Duration = Duration::from_secs(86_400);
 
 const EGRESS_GC_LOCK_NAME: &str = "achilles_egress_gc";
 
+/// How long taking or releasing the pass's advisory lock may take: five seconds, like the
+/// request transaction's `lock_timeout` and the storage reconcile pass's release limit. A
+/// stalled lock session must not hold the sweep hostage; when the limit ends, dropping the
+/// lock connection closes its socket. PostgreSQL frees the lock once it sees the close, which
+/// on a half-open connection waits for TCP keepalive.
+const EGRESS_GC_UNLOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Reports which `egress/` keys a recording still owns. A recording owns its key in every state
 /// except a `failed` row that ended more than 24 hours ago.
 pub trait ActiveEgressKeys: Send + Sync {
@@ -124,13 +131,32 @@ pub async fn run_egress_gc_once_with_config(
     // Detach the lock session from the pool so cancelling or dropping this future closes the TCP
     // connection immediately instead of returning a locked session to the pool.
     let mut lock_conn = deps.pool.acquire().await?.detach();
-    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
-        .bind(EGRESS_GC_LOCK_NAME)
-        .fetch_one(&mut lock_conn)
-        .await?;
+    // Bound the try-lock too: it never waits server-side, but a stalled session hangs the reply
+    // forever, and this detached connection carries no statement timeout.
+    let acquired: bool = match tokio::time::timeout(
+        EGRESS_GC_UNLOCK_TIMEOUT,
+        sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+            .bind(EGRESS_GC_LOCK_NAME)
+            .fetch_one(&mut lock_conn),
+    )
+    .await
+    {
+        Ok(acquired) => acquired?,
+        Err(_elapsed) => return Err(BlobError::Timeout),
+    };
 
     if !acquired {
-        let _ = lock_conn.close().await;
+        // Bound the close as on the release path below: a stalled session stalls it the same
+        // way, and here there is no lock to free, so dropping the connection is enough.
+        match tokio::time::timeout(EGRESS_GC_UNLOCK_TIMEOUT, lock_conn.close()).await {
+            Ok(_) => {}
+            Err(_elapsed) => {
+                tracing::warn!(
+                    timeout_secs = EGRESS_GC_UNLOCK_TIMEOUT.as_secs(),
+                    "egress gc advisory lock close timed out"
+                );
+            }
+        }
         return Ok(EgressGcReport {
             skipped_locked: true,
             ..Default::default()
@@ -139,14 +165,29 @@ pub async fn run_egress_gc_once_with_config(
 
     let result = run_locked_gc(deps, config, min_age_ms).await;
 
-    if let Err(err) = sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
-        .bind(EGRESS_GC_LOCK_NAME)
-        .execute(&mut lock_conn)
-        .await
+    // Bound the release, unlock and close together. When the limit ends, the future is dropped,
+    // which drops `lock_conn` and closes its socket. PostgreSQL frees the advisory lock once it
+    // sees the close, which on a half-open connection waits for TCP keepalive.
+    match tokio::time::timeout(EGRESS_GC_UNLOCK_TIMEOUT, async {
+        sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
+            .bind(EGRESS_GC_LOCK_NAME)
+            .execute(&mut lock_conn)
+            .await?;
+        lock_conn.close().await
+    })
+    .await
     {
-        tracing::warn!(error = %err, "failed to release egress gc advisory lock");
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            tracing::warn!(error = %err, "failed to release egress gc advisory lock");
+        }
+        Err(_elapsed) => {
+            tracing::warn!(
+                timeout_secs = EGRESS_GC_UNLOCK_TIMEOUT.as_secs(),
+                "egress gc advisory lock release timed out"
+            );
+        }
     }
-    let _ = lock_conn.close().await;
 
     result
 }
