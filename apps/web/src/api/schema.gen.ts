@@ -347,7 +347,11 @@ export interface paths {
         get: operations["get_blob"];
         put?: never;
         post?: never;
-        /** Cancels a pending blob upload, removing its row, grants, and staged object. */
+        /**
+         * Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready
+         *     blob nothing references keeps its row: its reservation is released and `blob.reclaim` is
+         *     scheduled to delete it, so a repeat cancel is the same success.
+         */
         delete: operations["cancel_blob"];
         options?: never;
         head?: never;
@@ -5383,7 +5387,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Pending blob cancelled */
+            /** @description Blob upload cancelled */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -5426,7 +5430,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Blob is already ready */
+            /** @description Ready blob is attached to a file or message */
             409: {
                 headers: {
                     [name: string]: unknown;

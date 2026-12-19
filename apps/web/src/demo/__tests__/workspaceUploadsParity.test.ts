@@ -552,6 +552,52 @@ describe('rules a removal must break (copies workspace-files and workspace-downl
     expect(again.status).toBe(201);
   });
 
+  test('DELETE of a ready unattached blob releases its reservation, keeps the row, and repeats as 204 (W4-41)', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const bytes = pdfBytes();
+    store.workspaceFiles.orgQuotaBytes.set(ORG, bytes.byteLength);
+
+    const blobId = await readyBlob(fetch, alex, { filename: 'orphan.pdf', contentType: 'application/pdf', bytes });
+    expect(store.workspaceFiles.reservations.has(blobId)).toBe(true);
+
+    const deleted = await call(fetch, alex, 'DELETE', `/v1/blobs/${blobId}`);
+    expect(deleted.status).toBe(204);
+    expect(store.workspaceFiles.reservations.has(blobId)).toBe(false);
+    expect(store.workspaceFiles.reclaimCount(ORG, blobId)).toBeGreaterThanOrEqual(1);
+
+    // The row stays readable until the reclaim the server schedules would run.
+    const got = await call(fetch, alex, 'GET', `/v1/blobs/${blobId}`);
+    expect(got.status).toBe(200);
+    expect(((await got.json()) as { blob: { status: string } }).blob.status).toBe('ready');
+
+    const repeated = await call(fetch, alex, 'DELETE', `/v1/blobs/${blobId}`);
+    expect(repeated.status).toBe(204);
+    // A repeat cancel writes nothing while its reclaim already waits: one reclaim, one audit row.
+    expect(store.workspaceFiles.reclaimCount(ORG, blobId)).toBe(1);
+    expect(
+      store.auditLogs.filter((row) => row.action === 'blob.cancelled' && row.objectId === blobId).length
+    ).toBe(1);
+
+    const again = await initUpload(fetch, alex, { filename: 'two.pdf', contentType: 'application/pdf', bytes });
+    expect(again.status).toBe(201);
+  });
+
+  test('DELETE of an attached ready blob is 409 conflict (W4-41)', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { blobId } = await attachedFile(fetch, alex, {
+      filename: 'kept.pdf',
+      contentType: 'application/pdf',
+      bytes: pdfBytes(),
+    });
+
+    const res = await call(fetch, alex, 'DELETE', `/v1/blobs/${blobId}`);
+    expect(res.status).toBe(409);
+    expect(await codeOf(res)).toBe('conflict');
+    expect((await call(fetch, alex, 'GET', `/v1/blobs/${blobId}`)).status).toBe(200);
+  });
+
   test('download of a trashed asset is 409 asset_trashed (copies workspace-downloads trashed case)', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');

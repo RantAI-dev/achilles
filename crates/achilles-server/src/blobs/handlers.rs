@@ -253,18 +253,20 @@ pub(crate) async fn get_blob(
     }
 }
 
-/// Cancels a pending blob upload, removing its row, grants, and staged object.
+/// Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready
+/// blob nothing references keeps its row: its reservation is released and `blob.reclaim` is
+/// scheduled to delete it, so a repeat cancel is the same success.
 #[utoipa::path(
     delete,
     path = "/v1/blobs/{id}",
     params(("id" = String, Path, description = "Blob ID (UUID)")),
     responses(
-        (status = 204, description = "Pending blob cancelled"),
+        (status = 204, description = "Blob upload cancelled"),
         (status = 400, description = "Path id is not a valid UUID", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Caller lacks owner permission or origin is disallowed", body = ErrorEnvelope),
         (status = 404, description = "Blob not found", body = ErrorEnvelope),
-        (status = 409, description = "Blob is already ready", body = ErrorEnvelope),
+        (status = 409, description = "Ready blob is attached to a file or message", body = ErrorEnvelope),
         (
             status = 503,
             description = "Blob storage is not configured",
@@ -280,7 +282,7 @@ pub(crate) async fn cancel_blob(
     request_id: Option<Extension<RequestId>>,
 ) -> Response {
     let caller = caller_from(&session.ctx, request_id.map(|Extension(id)| id));
-    match service.cancel_pending(&caller, id).await {
+    match service.cancel(&caller, id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

@@ -249,7 +249,7 @@ async fn insert_blob_row(f: &Fixture, org_id: Uuid, user_id: Uuid, status: &str)
 }
 
 #[tokio::test]
-async fn cancel_pending_releases_the_reservation_while_the_row_still_exists() {
+async fn cancel_releases_the_reservation_while_the_row_still_exists() {
     let f = Fixture::new().await;
     let org_id = f.create_org("Org").await;
     let user_id = f.create_user(org_id, "member").await;
@@ -266,7 +266,7 @@ async fn cancel_pending_releases_the_reservation_while_the_row_still_exists() {
         "plain create does not reserve"
     );
 
-    service.cancel_pending(&me, created.blob.id).await.unwrap();
+    service.cancel(&me, created.blob.id).await.unwrap();
 
     let releases = guard.of_kind("release");
     assert_eq!(releases.len(), 1, "{:?}", guard.calls());

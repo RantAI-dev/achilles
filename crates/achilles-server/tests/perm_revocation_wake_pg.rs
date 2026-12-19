@@ -316,7 +316,7 @@ async fn user_group_delete_empty_neither_writes_revoked_row_nor_wakes() {
 }
 
 /// An object store that accepts deletes and answers everything else empty;
-/// `cancel_pending` only deletes the staging key, best-effort, after commit.
+/// `cancel` only deletes the staging key, best-effort, after commit.
 struct NoopStore;
 
 impl ObjectStore for NoopStore {
@@ -342,7 +342,7 @@ impl ObjectStore for NoopStore {
 }
 
 #[tokio::test]
-async fn blob_cancel_pending_wakes_and_writes_revoked_rows() {
+async fn blob_cancel_wakes_and_writes_revoked_rows() {
     let db = TestDb::new().await;
     let w = world(&db.pool).await;
     let wake = Arc::new(Notify::new());
@@ -381,7 +381,7 @@ async fn blob_cancel_pending_wakes_and_writes_revoked_rows() {
         .await
         .unwrap();
 
-    svc.cancel_pending(&who, created.blob.id).await.unwrap();
+    svc.cancel(&who, created.blob.id).await.unwrap();
 
     assert_woken(&wake).await;
     let rows = revoked_payloads(&w.pool, w.org, "blob", created.blob.id).await;

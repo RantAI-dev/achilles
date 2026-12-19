@@ -66,6 +66,31 @@ pub async fn schedule_blob_reclaim(
     Ok(())
 }
 
+/// Whether a `pending` reclaim for this blob already waits, from any scheduler (an earlier
+/// cancel, the prune, a last-reference removal). A plain read: it takes no lock and never waits
+/// on a row a runner holds, which would deadlock against the caller's locks (see
+/// [`schedule_blob_reclaim`]). Served by `idx_scheduled_jobs_org_id_pending_run_at` on
+/// `(org_id, run_at, id) WHERE status = 'pending'`; `kind` and the payload filter within the
+/// org's pending rows.
+pub(crate) async fn blob_reclaim_waiting(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM scheduled_jobs \
+             WHERE org_id = $1 AND kind = $2 AND status = 'pending' \
+               AND payload->>'blobId' = $3 \
+         )",
+    )
+    .bind(org_id)
+    .bind(BLOB_RECLAIM_JOB)
+    .bind(blob_id.to_string())
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// Registers [`BlobReclaimHandler`] on `registry`, deleting objects from `store`, with no quota
 /// guard. A real [`BlobQuotaGuard`] must be registered with
 /// [`register_job_handlers_with_quota_guard`] instead.
@@ -322,6 +347,46 @@ pub(crate) async fn delete_row_unless_referenced(
                 .execute(&mut *conn)
                 .await?;
             Ok(false)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether any foreign key still references the blob, checked exactly as the reclaim delete
+/// checks it: a trial delete inside a savepoint, always rolled back, so the row itself never
+/// changes. The caller holds the blob row lock, so no new reference can land during the probe:
+/// every attach path takes a conflicting share lock on the row (or the org row) first. Any
+/// current or future `ON DELETE NO ACTION`/`RESTRICT` key to `blobs` counts, which is the whole
+/// list `blob.reclaim` would be kept by.
+pub(crate) async fn blob_still_referenced(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::raw_sql("SAVEPOINT blob_cancel_probe")
+        .execute(&mut *conn)
+        .await?;
+    let deleted = sqlx::query("DELETE FROM blobs WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(blob_id)
+        .execute(&mut *conn)
+        .await;
+    let rollback = async {
+        sqlx::raw_sql("ROLLBACK TO SAVEPOINT blob_cancel_probe")
+            .execute(&mut *conn)
+            .await?;
+        sqlx::raw_sql("RELEASE SAVEPOINT blob_cancel_probe")
+            .execute(&mut *conn)
+            .await
+    };
+    match deleted {
+        Ok(_) => {
+            rollback.await?;
+            Ok(false)
+        }
+        Err(err) if is_foreign_key_violation(&err) => {
+            rollback.await?;
+            Ok(true)
         }
         Err(err) => Err(err),
     }

@@ -3,6 +3,7 @@
 // presigned JSON answer. The demo store outlives one test, so each starts from the fixtures.
 // "Not offered" is asserted on a match count: a failing `expect(element).toBeNull()` makes bun
 // serialize the whole React-fiber element, which hangs the run instead of reporting the rule.
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -537,5 +538,81 @@ describe('the uploads panel rows', () => {
     );
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of attached.jpg' }).length).toBe(0);
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of pending.pdf' }).length).toBe(1);
+  });
+
+  it('shows Cancel beside Retry on a row that failed at its attach step', async () => {
+    const failed: UploadItem = {
+      id: 'u-failed',
+      name: 'failed.pdf',
+      status: 'failed',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    const cancelled: string[] = [];
+    render(
+      <DriveUploadsPanel
+        uploads={[failed]}
+        onCancel={(id) => cancelled.push(id)}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of failed.pdf' }).length).toBe(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel upload of failed.pdf' }));
+    expect(cancelled).toEqual(['u-failed']);
+  });
+
+  it('keeps focus in the row when Cancel settles it and when a failed cancel restores it', async () => {
+    const failed: UploadItem = {
+      id: 'u-failed',
+      name: 'failed.pdf',
+      status: 'failed',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    let setRowStatus: ((status: UploadItem['status']) => void) | null = null;
+    const Harness = () => {
+      const [uploads, setUploads] = useState<UploadItem[]>([failed]);
+      setRowStatus = (status) => setUploads((rows) => rows.map((u) => ({ ...u, status })));
+      return (
+        <DriveUploadsPanel
+          uploads={uploads}
+          onCancel={(id) =>
+            setUploads((rows) => rows.map((u) => (u.id === id ? { ...u, status: 'cancelled' as const } : u)))
+          }
+          onRetry={() => {}}
+          onDismiss={() => {}}
+        />
+      );
+    };
+    render(<Harness />);
+
+    const cancel = screen.getByRole('button', { name: 'Cancel upload of failed.pdf' });
+    cancel.focus();
+    expect(document.activeElement).toBe(cancel);
+    await userEvent.click(cancel);
+
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss upload of failed.pdf' });
+    expect(document.activeElement).toBe(dismiss);
+
+    act(() => setRowStatus!('failed'));
+    const retry = await screen.findByRole('button', { name: 'Retry upload of failed.pdf' });
+    expect(document.activeElement).toBe(retry);
+
+    act(() => setRowStatus!('attaching'));
+    const cancelAgain = await screen.findByRole('button', { name: 'Cancel upload of failed.pdf' });
+    expect(document.activeElement).toBe(cancelAgain);
+
+    act(() => setRowStatus!('done'));
+    const dismissDone = await screen.findByRole('button', { name: 'Dismiss upload of failed.pdf' });
+    expect(document.activeElement).toBe(dismissDone);
   });
 });

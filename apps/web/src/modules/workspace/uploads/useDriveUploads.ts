@@ -62,6 +62,8 @@ export interface UploadQueueDeps {
   /** The session's upload limits, read again at every enqueue and before each start; unknown when not wired. */
   getUploadLimits?: () => UploadLimits;
   onAttached?: () => void;
+  /** Called once a blob cancel lands: its reservation is released, so storage reads are stale. */
+  onBlobCancelled?: () => void;
   /** Called once after a thumbnail is stored, so reads cached before the store can refresh. */
   onThumbnailStored?: () => void;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
@@ -185,19 +187,52 @@ export class DriveUploadQueue {
     // abort (unmount, epoch change) still aborts its controller so in-flight thumbnail work
     // stops; the row keeps its status and settles done from the attach that already landed.
     if (item.view.assetId !== null && !abortAttached) return;
+    // A settled-failed row keeps its payload for the cancel's answer: if the DELETE fails, the
+    // row comes back as failed and Retry still attaches the same ready blob. A running row
+    // settles from its own abort instead and never restores.
+    const wasFailed = item.view.status === 'failed' && !item.running;
+    const priorRetryable = item.view.retryable;
     item.cancelled = true;
     item.controller.abort();
     if (item.view.assetId === null && item.blobId !== null) {
-      // Best effort: a pending blob's reservation is released; a ready one answers 409, ignored.
-      void cancelBlob(this.deps.transport, item.blobId).catch(() => undefined);
+      // A pending blob's row goes; a ready unattached one's reservation is released and its
+      // bytes are reclaimed in the background (409 when it is attached by then, ignored here).
+      void cancelBlob(this.deps.transport, item.blobId).then(
+        () => {
+          this.deps.onBlobCancelled?.();
+          const current = this.items.get(id);
+          if (current && wasFailed && current.view.status === 'cancelled') {
+            this.releasePayload(current);
+            this.emit();
+          }
+        },
+        () => {
+          if (!wasFailed) return;
+          const current = this.items.get(id);
+          if (!current || current.view.status !== 'cancelled') return;
+          current.cancelled = false;
+          current.view.retryable = priorRetryable;
+          this.setStatus(current, 'failed');
+          this.emit();
+        }
+      );
     }
     if (!item.running) {
       item.queued = false;
       this.setStatus(item, 'cancelled');
-      this.releasePayload(item);
+      const willDelete = item.view.assetId === null && item.blobId !== null;
+      if (!wasFailed || !willDelete) this.releasePayload(item);
       this.emit();
       this.pump();
     }
+  }
+
+  /** Best-effort blob delete for the queue's own recoveries; a landed delete frees space. */
+  private cancelBlobQuietly(blobId: string): void {
+    void cancelBlob(this.deps.transport, blobId).then(
+      () => this.deps.onBlobCancelled?.(),
+      () => undefined
+    );
   }
 
   retry(id: string): void {
@@ -213,7 +248,7 @@ export class DriveUploadQueue {
       if (Date.parse(item.upload.expiresAt) <= Date.now()) {
         // The presigned URL is gone: cancel the old blob and start again under a new init.
         if (item.blobId !== null) {
-          void cancelBlob(this.deps.transport, item.blobId).catch(() => undefined);
+          this.cancelBlobQuietly(item.blobId);
         }
         item.blobId = null;
         item.upload = null;
@@ -347,7 +382,7 @@ export class DriveUploadQueue {
         if (signal().aborted) {
           // Cancel landed while init was in flight and saw no blob yet: delete the pending
           // blob this late answer just created. The loop-top abort check settles the row.
-          void cancelBlob(transport, created.blob.id).catch(() => undefined);
+          this.cancelBlobQuietly(created.blob.id);
         }
         item.resumeStep = 'uploading';
         step = 'uploading';
@@ -377,7 +412,7 @@ export class DriveUploadQueue {
             item.resumeStep = uploadAhead ? 'uploading' : 'starting';
             item.view.step = item.resumeStep;
             if (!uploadAhead && item.blobId !== null) {
-              void cancelBlob(transport, item.blobId).catch(() => undefined);
+              this.cancelBlobQuietly(item.blobId);
               item.blobId = null;
               item.upload = null;
             }
@@ -389,7 +424,7 @@ export class DriveUploadQueue {
             step = 'uploading';
           } else {
             if (item.blobId !== null) {
-              void cancelBlob(transport, item.blobId).catch(() => undefined);
+              this.cancelBlobQuietly(item.blobId);
             }
             item.blobId = null;
             item.upload = null;
@@ -481,6 +516,7 @@ export function useDriveUploads() {
         external,
         getUploadLimits: () => uploadLimitsRef.current,
         onAttached: () => scheduler.request(),
+        onBlobCancelled: () => scheduler.request(),
         onThumbnailStored: () => scheduler.request(),
       }),
     };
