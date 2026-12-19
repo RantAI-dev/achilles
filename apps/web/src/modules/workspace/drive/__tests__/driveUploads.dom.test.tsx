@@ -615,4 +615,25 @@ describe('the uploads panel rows', () => {
     const dismissDone = await screen.findByRole('button', { name: 'Dismiss upload of failed.pdf' });
     expect(document.activeElement).toBe(dismissDone);
   });
+
+  it('a row whose cancel waits for the attach answer shows Cancelling… and no Cancel button', () => {
+    const waiting: UploadItem = {
+      id: 'u-waiting',
+      name: 'waiting.pdf',
+      status: 'attaching',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+      cancelPending: true,
+    };
+    render(
+      <DriveUploadsPanel uploads={[waiting]} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />
+    );
+    expect(screen.getByText('Cancelling…')).toBeTruthy();
+    expect(screen.queryAllByText('Adding to Drive…').length).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Cancel upload of waiting.pdf' }).length).toBe(0);
+  });
 });

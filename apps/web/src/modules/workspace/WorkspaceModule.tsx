@@ -41,7 +41,7 @@ import { TrashView } from './drive/TrashView';
 import { TrashedAssetView } from './drive/TrashedAssetView';
 import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
-import { useDriveUploads } from './uploads/useDriveUploads';
+import { useDriveUploads } from './uploads/driveUploadsHook';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
