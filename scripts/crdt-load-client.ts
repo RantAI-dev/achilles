@@ -171,7 +171,8 @@ export interface JoinOptions {
 export interface DocEvents {
   onAckLatency(ms: number): void;
   onPeerArrival(hash: string): void;
-  onClose(code: number): void;
+  /** `joined` is true only after SYNC: a socket refused before SYNC never opened. */
+  onClose(code: number, joined: boolean): void;
 }
 
 export class Refused extends Error {
@@ -188,6 +189,7 @@ export class DocClient {
   closedAt = 0;
   lastRemoteAt = 0;
   errorCode = "";
+  joined = false;
   inflight = 0;
   private ackQueue: number[] = [];
   private heartbeat: ReturnType<typeof setInterval> | undefined;
@@ -204,7 +206,7 @@ export class DocClient {
         this.closeCode = event.code;
         this.closedAt = performance.now();
         if (this.heartbeat) clearInterval(this.heartbeat);
-        events.onClose(event.code);
+        events.onClose(event.code, this.joined);
         resolve({ code: event.code, at: this.closedAt });
       });
     });
@@ -221,6 +223,7 @@ export class DocClient {
     const now = performance.now();
     const body = bytes.slice(1);
     if (bytes[0] === TAG.SYNC) {
+      this.joined = true;
       this.syncResolve?.(decodeSync(body));
       this.syncResolve = undefined;
     } else if (bytes[0] === TAG.ACK) {

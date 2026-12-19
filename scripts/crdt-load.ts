@@ -156,9 +156,9 @@ function eventsFor(counters: Counters): DocEvents {
       counters.pendingPeer.delete(hash);
       counters.peerSamples.push(performance.now() - sentAt);
     },
-    onClose: (code) => {
+    onClose: (code, joined) => {
       counters.byCloseCode[String(code)] = (counters.byCloseCode[String(code)] ?? 0) + 1;
-      if (counters.running && code !== 1000) counters.unexpectedCloses += 1;
+      if (counters.running && code !== 1000 && joined) counters.unexpectedCloses += 1;
     },
   };
 }
