@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Lock, Search, Trash2, Users } from 'lucide-react';
+import { Lock, Search, Trash2, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import type { PatchTeamRequest } from '../../api/clients/teams';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -26,7 +26,9 @@ import {
 } from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
-import { RemainingDirectGrantsDialog, remainingGrantsTargetsForTeam, type RemainingGrantsTarget } from './RemainingDirectGrantsDialog';
+import { RemainingDirectGrantsDialog, type RemainingGrantsTarget } from './RemainingDirectGrantsDialog';
+import { TeamMemberRow } from './TeamMemberRow';
+import { checkRemainingGrantsAfterTeamSave, removeMembersStoppingAtFailure } from './teamRemainingGrants';
 
 interface ManageTeamDialogProps {
   team: Team | null;
@@ -69,6 +71,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [memberSearch, setMemberSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [grantsTargets, setGrantsTargets] = useState<RemainingGrantsTarget[] | null>(null);
+  const [checkingGrants, setCheckingGrants] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const syncedApiRef = useRef<string | null>(null);
 
@@ -86,6 +89,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     setMemberSearch('');
     setConfirmDelete(false);
     setGrantsTargets(null);
+    setCheckingGrants(false);
     setError(null);
     syncedApiRef.current = null;
   }, [open, team?.id]);
@@ -133,7 +137,10 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const membersPending = canContacts && Boolean(team) && teamMembersQuery.isPending;
   const membersError =
     canContacts && teamMembersQuery.isError ? formatMutationError(teamMembersQuery.error) : null;
+  // While the grants check runs (its dialog is still invisible), Save stays held: the
+  // dialog is open but not yet usable, and a second Save would repeat the removals.
   const submitting =
+    checkingGrants ||
     updateTeamMutation.isPending ||
     deleteTeamMutation.isPending ||
     addMemberMutation.isPending ||
@@ -187,21 +194,38 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
       for (const userId of toAdd) {
         await addMemberMutation.mutateAsync({ teamId: team.id, userId });
       }
-      for (const userId of toRemove) {
-        await removeMemberMutation.mutateAsync({ teamId: team.id, userId });
-      }
+      // Stop at the first failed removal, but remember who is already gone: they still
+      // get the grants list, shown next to this dialog's error for the one that failed.
+      const { removedIds, failureText } = await removeMembersStoppingAtFailure(toRemove, (userId) =>
+        removeMemberMutation.mutateAsync({ teamId: team.id, userId }),
+      );
 
-      if (spaceEditable && pickedSpaceId !== null) {
+      if (!failureText && spaceEditable && pickedSpaceId !== null) {
         setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
 
       // Members are removed first; then the cleanup dialog checks the team Spaces this
-      // caller manages. Managing none of them shows no list and no error.
-      const targets = remainingGrantsTargetsForTeam(team.id, toRemove, spacesQuery.data ?? [], (id) =>
-        getUserById(id)?.name,
-      );
-      if (targets) {
-        setGrantsTargets(targets);
+      // caller manages.
+      if (removedIds.length > 0) {
+        const check = await checkRemainingGrantsAfterTeamSave({
+          teamId: team.id,
+          removedUserIds: removedIds,
+          spaces: spacesQuery.data,
+          refetchSpaces: () => spacesQuery.refetch(),
+          nameOf: (id) => getUserById(id)?.name,
+          failureText,
+        });
+        if (check.kind === 'targets') {
+          if (failureText) setError(failureText);
+          setGrantsTargets(check.targets);
+          return;
+        }
+        if (check.kind === 'unchecked') {
+          setError(check.message);
+          return;
+        }
+      } else if (failureText) {
+        setError(failureText);
         return;
       }
 
@@ -433,52 +457,16 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                   ) : (
                     filteredUsers.map((u) => {
                       const isLead = u.id === leadId;
-                      const selected = isLead || memberIds.includes(u.id);
-                      const subtitle = [u.role, u.departmentName].filter(Boolean).join(' · ') || u.email;
                       return (
-                        <button
+                        <TeamMemberRow
                           key={u.id}
-                          type="button"
-                          onClick={() => toggleMember(u.id)}
+                          user={u}
+                          isLead={isLead}
+                          selected={isLead || memberIds.includes(u.id)}
                           disabled={isLead || membersPending}
-                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] ${
-                            isLead
-                              ? 'bg-primary/[0.06] cursor-default'
-                              : selected
-                                ? 'bg-primary/[0.05] hover:bg-primary/[0.09] active:scale-[0.99] cursor-pointer'
-                                : 'hover:bg-muted/50 active:scale-[0.99] cursor-pointer'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <UserAvatar user={u} size="sm" showPresence={canPresence} />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-sm font-medium text-foreground truncate">
-                                  {u.name}
-                                </span>
-                                {isLead && (
-                                  <span className="rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary shrink-0">
-                                    Lead
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-xs text-muted-foreground truncate">
-                                {subtitle}
-                              </p>
-                            </div>
-                          </div>
-
-                          <span
-                            aria-hidden="true"
-                            className={`h-4 w-4 rounded border flex items-center justify-center shrink-0 transition-colors duration-150 ${
-                              selected
-                                ? 'bg-primary border-primary text-primary-foreground'
-                                : 'border-input bg-background'
-                            } ${isLead ? 'opacity-80' : ''}`}
-                          >
-                            {selected && <Check className="h-3 w-3" />}
-                          </span>
-                        </button>
+                          showPresence={canPresence}
+                          onToggle={toggleMember}
+                        />
                       );
                     })
                   )}
@@ -581,10 +569,14 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     <RemainingDirectGrantsDialog
       open={grantsTargets !== null}
       targets={grantsTargets ?? []}
+      onLoadingChange={setCheckingGrants}
       onOpenChange={(next) => {
         if (!next) {
           setGrantsTargets(null);
-          onOpenChange(false);
+          setCheckingGrants(false);
+          // A showing error (a removal that failed after others succeeded) keeps this
+          // dialog open for the retry; a clean save closes with the grants dialog.
+          if (!error) onOpenChange(false);
         }
       }}
     />
