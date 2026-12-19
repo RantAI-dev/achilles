@@ -3,6 +3,8 @@
 //! PostgreSQL integration tests for `achilles-blobs` (`--features pg-tests`).
 //! Uses an in-process fake `ObjectStore` and a per-test migrated PostgreSQL database.
 
+#[path = "postgres/commit_outcome.rs"]
+mod commit_outcome;
 #[path = "postgres/create_ready.rs"]
 mod create_ready;
 #[path = "postgres/create_ready_lock_timeout.rs"]
