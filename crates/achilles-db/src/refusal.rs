@@ -22,8 +22,10 @@ pub fn refuses_row(err: &sqlx::Error) -> bool {
 
 /// Whether a retry of the same work can clear `err`. A refusal of the data stays the same on every
 /// retry: a database error of class 22, 23, 27 or P0 (see [`refuses_row`]), or a value
-/// the code cannot decode. Everything else may clear: a deadlock, a timeout, a failover or
-/// shutdown, a lost connection, an exhausted pool, a worker that stopped.
+/// the code cannot decode. A missing column or an out-of-bounds column index is a bug in
+/// this code, not in the data, and a retry meets it again identically. Everything else may
+/// clear: a deadlock, a timeout, a failover or shutdown, a lost connection, an exhausted
+/// pool, a worker that stopped.
 pub fn is_retryable_error(err: &sqlx::Error) -> bool {
     !(refuses_row(err)
         || matches!(
@@ -31,6 +33,8 @@ pub fn is_retryable_error(err: &sqlx::Error) -> bool {
             sqlx::Error::ColumnDecode { .. }
                 | sqlx::Error::Decode(_)
                 | sqlx::Error::TypeNotFound { .. }
+                | sqlx::Error::ColumnNotFound(_)
+                | sqlx::Error::ColumnIndexOutOfBounds { .. }
         ))
 }
 
@@ -117,6 +121,15 @@ mod tests {
                 type_name: "uuid".into()
             }),
             "a type the code does not know stays the same on a retry"
+        );
+        assert!(
+            !is_retryable_error(&sqlx::Error::ColumnNotFound("id".to_owned())),
+            "a column this code asks for and the query does not select is a bug here, \
+             never a failover a retry clears"
+        );
+        assert!(
+            !is_retryable_error(&sqlx::Error::ColumnIndexOutOfBounds { index: 3, len: 2 }),
+            "an out-of-bounds column index is a bug here, never a failover a retry clears"
         );
     }
 }
