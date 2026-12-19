@@ -975,3 +975,76 @@ async fn a_landed_commit_followed_by_a_move_out_of_the_space_is_a_removal() {
     assert_eq!(stored_grants(&env, target.id).await, 0);
     env.finish().await;
 }
+
+/// A seam that commits, then has another connection hold the asset's row lock for `held`
+/// before the reply is lost, so the read that settles the outcome has to wait.
+fn commit_then_hold_lock(
+    pool: sqlx::PgPool,
+    asset: uuid::Uuid,
+    held: std::time::Duration,
+) -> achilles_workspace::CommitSeam {
+    std::sync::Arc::new(move |tx| {
+        let pool = pool.clone();
+        Box::pin(async move {
+            tx.commit().await?;
+            let mut holder = pool.begin().await?;
+            sqlx::query("SELECT 1 FROM workspace_assets WHERE id = $1 FOR UPDATE")
+                .bind(asset)
+                .execute(&mut *holder)
+                .await?;
+            tokio::spawn(async move {
+                tokio::time::sleep(held).await;
+                let _ = holder.rollback().await;
+            });
+            Err(io_error())
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_settle_read_that_times_out_once_still_counts_the_landed_commit() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let doc = new_doc(&env, &admin, "Budget plan", Some(space.id)).await;
+    share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    // Longer than the 5 s lock timeout: the first settle read fails, the second succeeds.
+    let held = std::time::Duration::from_millis(5_500);
+    let seam = commit_then_hold_lock(env.pool().clone(), doc, held);
+    let ws = seamed_service(&env, std::sync::Arc::new(tokio::sync::Notify::new()), seam);
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome.removed_count, 1);
+    assert_eq!(outcome.next_cursor, None);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn an_outcome_no_read_can_settle_fails_the_call_and_still_wakes_the_outbox() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let doc = new_doc(&env, &admin, "Budget plan", Some(space.id)).await;
+    share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    let held = std::time::Duration::from_secs(14);
+    let seam = commit_then_hold_lock(env.pool().clone(), doc, held);
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let ws = seamed_service(&env, wake.clone(), seam);
+    let result = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await;
+    assert!(
+        result.is_err(),
+        "a wrong count must not be given: {result:?}"
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(1), wake.notified())
+        .await
+        .expect("the outbox was woken for a commit that may have landed");
+    // Let the holder go before the database is dropped.
+    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    env.finish().await;
+}

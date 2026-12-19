@@ -25,7 +25,7 @@ use crate::assets::view::{AccessContext, load_view};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode};
-use crate::storage::{IsRetryable as _, retry_once_before};
+use crate::storage::{IsRetryable as _, retry_once_before, retry_retryable};
 
 /// Grants one remove-all call examines at most; the caller continues from the returned
 /// cursor. One transaction per grant, so no call locks a whole Space.
@@ -38,10 +38,12 @@ pub(crate) const REMOVE_ALL_BATCH: i64 = 200;
 const REMOVE_ALL_BUDGET: Duration = Duration::from_secs(10);
 
 /// What one single-removal attempt did with its grant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OneOutcome {
     Removed,
     Skipped,
+    /// The COMMIT failed and no later read could say whether it landed. Never retried: a
+    /// retry that finds the grant gone could not tell whose removal that was.
+    Unknown(WorkspaceError),
 }
 
 /// One direct grant of the listed person on one live asset of the Space.
@@ -321,6 +323,7 @@ impl WorkspaceService {
         let mut completed_index: Option<usize> = None;
         let mut stopped_early = false;
         let mut failure: Option<WorkspaceError> = None;
+        let mut may_have_committed = false;
         for (index, row) in examined.iter().enumerate() {
             if tokio::time::Instant::now() >= deadline {
                 stopped_early = true;
@@ -335,6 +338,13 @@ impl WorkspaceService {
                     completed_index = Some(index);
                 }
                 Ok(OneOutcome::Skipped) => completed_index = Some(index),
+                Ok(OneOutcome::Unknown(err)) => {
+                    // No count can be given for this grant, so the call fails, also past
+                    // the deadline, and the caller lists again.
+                    may_have_committed = true;
+                    failure = Some(err);
+                    break;
+                }
                 Err(err) => {
                     // A retryable failure past the deadline is the spent budget, not a
                     // failed call: stop here and let the cursor continue from the last
@@ -350,7 +360,7 @@ impl WorkspaceService {
         }
         // Grants this call already committed have revoke frames queued; wake for them on
         // the error path too, or they wait for the dispatcher's poll.
-        if removed_count > 0 {
+        if removed_count > 0 || may_have_committed {
             self.wake_outbox();
         }
         if let Some(err) = failure {
@@ -523,14 +533,20 @@ impl WorkspaceService {
             Err(err) => {
                 // The commit may have landed with only its reply lost. Settle before
                 // any retry or stop rule sees the error: gone counts as removed, still
-                // there returns the commit error to the normal retry/stop handling.
-                if self
-                    .grant_gone_after_commit(caller.org_id, asset_id, grant_id)
-                    .await?
+                // there returns the commit error to the normal retry/stop handling. The
+                // read itself is retried, because what cut the COMMIT may cut it too.
+                match retry_retryable(|| {
+                    self.grant_gone_after_commit(caller.org_id, asset_id, grant_id)
+                })
+                .await
                 {
-                    Ok(OneOutcome::Removed)
-                } else {
-                    Err(err.into())
+                    Ok(true) => Ok(OneOutcome::Removed),
+                    Ok(false) => Err(err.into()),
+                    Err(read_error) => {
+                        tracing::warn!(%asset_id, %grant_id, error = %read_error,
+                            "outcome of a direct grant removal is unknown");
+                        Ok(OneOutcome::Unknown(err.into()))
+                    }
                 }
             }
         }
