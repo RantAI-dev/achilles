@@ -867,19 +867,19 @@ fn install_log_capture() {
     });
 }
 
-fn failed_log_lines(request_id: &str) -> Vec<serde_json::Value> {
+fn error_log_lines(request_id: &str) -> Vec<serde_json::Value> {
     let sink = capture_sink();
     let text = String::from_utf8(sink.lock().unwrap().clone()).unwrap();
     text.lines()
         .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-        .filter(|value| value["msg"] == "request failed" && value["request_id"] == request_id)
+        .filter(|value| value["level"] == "error" && value["request_id"] == request_id)
         .collect()
 }
 
-async fn wait_failed_lines(request_id: &str, expected: usize) -> Vec<serde_json::Value> {
+async fn wait_error_lines(request_id: &str, expected: usize) -> Vec<serde_json::Value> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
-        let lines = failed_log_lines(request_id);
+        let lines = error_log_lines(request_id);
         if lines.len() >= expected {
             return lines;
         }
@@ -933,9 +933,9 @@ async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
         .insert("x-request-id", connected_rid.parse().unwrap());
     let response = f.app.clone().oneshot(request).await.unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::GATEWAY_TIMEOUT);
-    let lines = wait_failed_lines(&connected_rid, 1).await;
+    let lines = wait_error_lines(&connected_rid, 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(failed_log_lines(&connected_rid).len(), 1, "{lines:?}");
+    assert_eq!(error_log_lines(&connected_rid).len(), 1, "{lines:?}");
     assert_eq!(lines[0]["level"], "error");
     assert_eq!(lines[0]["code"], "timeout");
     assert_eq!(f.blob_status(connected_id).await, "pending");
@@ -964,9 +964,9 @@ async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
     request_handle.abort();
     let _ = request_handle.await;
 
-    let lines = wait_failed_lines(&detached_rid, 1).await;
+    let lines = wait_error_lines(&detached_rid, 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(failed_log_lines(&detached_rid).len(), 1, "{lines:?}");
+    assert_eq!(error_log_lines(&detached_rid).len(), 1, "{lines:?}");
     assert_eq!(lines[0]["level"], "error");
     assert_eq!(lines[0]["code"], "timeout");
     assert_eq!(f.blob_status(detached_id).await, "pending");
@@ -1019,9 +1019,9 @@ async fn panicking_store_answers_500_without_panic_text() {
         0,
         "the panic after the copy must remove the copied final object"
     );
-    let lines = wait_failed_lines(&rid, 1).await;
+    let lines = wait_error_lines(&rid, 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(failed_log_lines(&rid).len(), 1, "{lines:?}");
+    assert_eq!(error_log_lines(&rid).len(), 1, "{lines:?}");
     assert_eq!(lines[0]["level"], "error");
     assert_eq!(lines[0]["code"], "internal");
     assert!(!lines[0].to_string().contains("PANIC_MARKER_BLOB_COMPLETE"));
@@ -1060,9 +1060,9 @@ async fn detached_panic_logs_once_with_the_request_id() {
     request_handle.abort();
     let _ = request_handle.await;
 
-    let lines = wait_failed_lines(&rid, 1).await;
+    let lines = wait_error_lines(&rid, 1).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(failed_log_lines(&rid).len(), 1, "{lines:?}");
+    assert_eq!(error_log_lines(&rid).len(), 1, "{lines:?}");
     assert_eq!(lines[0]["level"], "error");
     assert_eq!(lines[0]["code"], "internal");
     assert!(!lines[0].to_string().contains("PANIC_MARKER_BLOB_COMPLETE"));
