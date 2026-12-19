@@ -51,10 +51,12 @@ impl ConferenceProvisioner for FailProvisioner {
         Box::pin(async move {
             if self.failures.load(Ordering::SeqCst) > 0 {
                 self.failures.fetch_sub(1, Ordering::SeqCst);
-                return Err(ConferenceError::Internal(
-                    "error returned from database: canceling statement due to lock timeout"
-                        .to_owned(),
-                ));
+                return Err(ConferenceError::Internal {
+                    message:
+                        "error returned from database: canceling statement due to lock timeout"
+                            .to_owned(),
+                    retry: achilles_core::error::RetryClass::TimedOut,
+                });
             }
             self.inner.provision(request).await
         })
@@ -313,10 +315,12 @@ impl MeetingOpenCheck<PgConnection> for FailOnceOpenCheck {
         Box::pin(async move {
             if self.failures.load(Ordering::SeqCst) > 0 {
                 self.failures.fetch_sub(1, Ordering::SeqCst);
-                return Err(ConferenceError::Internal(
-                    "error returned from database: canceling statement due to lock timeout"
-                        .to_owned(),
-                ));
+                return Err(ConferenceError::Internal {
+                    message:
+                        "error returned from database: canceling statement due to lock timeout"
+                            .to_owned(),
+                    retry: achilles_core::error::RetryClass::TimedOut,
+                });
             }
             Ok(true)
         })

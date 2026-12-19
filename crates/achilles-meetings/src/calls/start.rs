@@ -126,9 +126,10 @@ impl CallService {
             "dm" | "ext_dm" => CallScope::Direct,
             "channel" => CallScope::Group,
             other => {
-                return Err(MeetingError::Internal(format!(
-                    "unexpected conversation kind for call: {other}"
-                )));
+                return Err(MeetingError::Internal {
+                    cause: format!("unexpected conversation kind for call: {other}"),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
         };
 
@@ -360,7 +361,10 @@ impl CallService {
                     Some(format!("call.{call_id}")),
                 )
                 .await
-                .map_err(|err| MeetingError::Internal(format!("post call card: {err}")))?;
+                .map_err(|err| MeetingError::Internal {
+                    cause: format!("post call card: {err}"),
+                    retry: achilles_core::error::RetryClass::Refused,
+                })?;
             sqlx::query("UPDATE calls SET card_message_id = $2 WHERE id = $1")
                 .bind(call_id)
                 .bind(card_msg.id)
@@ -414,9 +418,10 @@ async fn read_active_members(
         let org_id: Uuid = row.try_get("org_id")?;
         let user_id: Uuid = row.try_get("user_id")?;
         let role_str: String = row.try_get("role")?;
-        let role: OrgRole = role_str
-            .parse()
-            .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
+        let role: OrgRole = role_str.parse().map_err(|_| MeetingError::Internal {
+            cause: format!("unknown org role: {role_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         let display_name: String = row.try_get("display_name")?;
         if org_id == caller.org_id && user_id == caller.user_id {
             initiator_name.clone_from(&display_name);

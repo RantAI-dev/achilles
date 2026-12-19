@@ -17,41 +17,42 @@ pub(super) const MAX_TX_ATTEMPTS: u32 = 3;
 const FK_CALENDAR_EVENTS_TEAM: &str = "fk_calendar_events_team";
 
 /// Whether a failed create/update transaction may safely run again on a fresh
-/// transaction: the shared retry rule ([`achilles_db::is_retryable_error`]), with three
-/// exclusions this loop's missing time limit and backoff cannot absorb — a lock
-/// timeout (`55P03`), which already waited out the 5 s `lock_timeout` of
-/// `begin_request`; a statement timeout (`57014`), which already waited its own
-/// budget; and an exhausted pool, where an immediate retry only adds load. An audit
-/// or tuple failure carries the same classification as a flag
-/// ([`achilles_audit::AuditError::is_retryable`], [`achilles_perm::PermError::is_retryable`])
-/// and retries by it; the code-based exclusions above can only apply where the
-/// SQLSTATE survives, on the raw database error. One named race stays retryable
-/// outside the shared rule: a foreign-key violation (`23503`) on
-/// `fk_calendar_events_team` means a concurrent team deletion committed before this
-/// write, and the rerun read finds the team gone cleanly. Other `23503` constraints
-/// and room exclusion violations (`23P01`) are never retryable. A failed COMMIT is
+/// transaction: only the `Retryable` class of the shared classification
+/// ([`achilles_db::retry_class`]) retries here. A `TimedOut` failure — a lock
+/// timeout (`55P03`) that already waited out the 5 s `lock_timeout` of
+/// `begin_request`, a statement timeout (`57014`), an exhausted pool — is final
+/// in this loop, which has no time limit or backoff to absorb a second long
+/// wait; callers with a 5 s limit or backoff (the team-delete loop, the
+/// Workspace purge) keep retrying those by their own bounds. The class arrives
+/// already computed on every wrapped storage error (audit, tuple, conference),
+/// so this loop names no SQLSTATE. One named race stays retryable outside the
+/// classes: a foreign-key violation (`23503`) on `fk_calendar_events_team`
+/// means a concurrent team deletion committed before this write, and the rerun
+/// read finds the team gone cleanly. Other `23503` constraints and room
+/// exclusion violations (`23P01`) are never retryable. A failed COMMIT is
 /// [`ContactsError::CommitUnknown`], so it never retries here either.
 pub(super) fn is_retryable_tx_error(err: &CalendarError) -> bool {
-    let CalendarError::Contacts(cause) = err else {
-        return false;
-    };
-    match cause {
-        ContactsError::Database(db_err) => {
-            let code = match db_err {
-                sqlx::Error::Database(db) => db.code(),
-                _ => None,
-            };
-            if code.as_deref() == Some("23503")
-                && matches!(db_err, sqlx::Error::Database(db) if db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
-            {
-                return true;
+    use achilles_core::error::RetryClass;
+
+    match err {
+        CalendarError::Contacts(cause) => match cause {
+            ContactsError::Database(db_err) => {
+                let code = match db_err {
+                    sqlx::Error::Database(db) => db.code(),
+                    _ => None,
+                };
+                if code.as_deref() == Some("23503")
+                    && matches!(db_err, sqlx::Error::Database(db) if db.constraint() == Some(FK_CALENDAR_EVENTS_TEAM))
+                {
+                    return true;
+                }
+                achilles_db::retry_class(db_err) == RetryClass::Retryable
             }
-            achilles_db::is_retryable_error(db_err)
-                && !matches!(code.as_deref(), Some("55P03") | Some("57014"))
-                && !matches!(db_err, sqlx::Error::PoolTimedOut)
-        }
-        ContactsError::Audit(audit) => audit.is_retryable(),
-        ContactsError::Perm(perm) => perm.is_retryable(),
+            ContactsError::Audit(audit) => audit.retry_class() == RetryClass::Retryable,
+            ContactsError::Perm(perm) => perm.retry_class() == RetryClass::Retryable,
+            _ => false,
+        },
+        CalendarError::ConferenceInternal { retry, .. } => *retry == RetryClass::Retryable,
         _ => false,
     }
 }
@@ -215,6 +216,49 @@ mod tests {
             ))),
             "a check violation during a tuple write refuses the data on every retry"
         );
+        assert!(
+            !is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Audit(
+                AuditError::storage(&sqlx_of("55P03"))
+            ))),
+            "a lock timeout during the audit write already waited 5 s; this loop has no \
+             time limit, so it stays final even wrapped in the audit error"
+        );
+        assert!(
+            !is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Perm(
+                PermError::storage(&sqlx_of("57014"))
+            ))),
+            "a statement timeout during a tuple write already waited its budget"
+        );
+        assert!(
+            !is_retryable_tx_error(&CalendarError::Contacts(ContactsError::Perm(
+                PermError::storage(&sqlx::Error::PoolTimedOut)
+            ))),
+            "an exhausted pool during a tuple write stays final in this loop"
+        );
+    }
+
+    #[test]
+    fn a_conference_failover_retries_by_class_and_a_conference_timeout_does_not() {
+        use achilles_core::error::RetryClass;
+
+        assert!(
+            is_retryable_tx_error(&CalendarError::ConferenceInternal {
+                message: "failover".to_owned(),
+                retry: RetryClass::Retryable,
+            }),
+            "a failover in the meeting-open check clears on a fresh transaction"
+        );
+        assert!(
+            !is_retryable_tx_error(&CalendarError::ConferenceInternal {
+                message: "lock timeout".to_owned(),
+                retry: RetryClass::TimedOut,
+            }),
+            "a timed-out conference check already waited; this loop has no time limit"
+        );
+        assert!(!is_retryable_tx_error(&CalendarError::ConferenceInternal {
+            message: "refused".to_owned(),
+            retry: RetryClass::Refused,
+        }));
     }
 
     #[test]

@@ -9,7 +9,13 @@ use super::types::{CallEndReason, CallMediaKind, CallSnapshot};
 use crate::error::MeetingError;
 
 fn map_outbox_err(err: OutboxError) -> MeetingError {
-    MeetingError::Internal(err.to_string())
+    MeetingError::Internal {
+        cause: err.to_string(),
+        retry: match &err {
+            achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+            _ => achilles_core::error::RetryClass::Refused,
+        },
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

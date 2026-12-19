@@ -127,10 +127,17 @@ pub async fn repair_leftover_meetings_with_batch(
             report.stopped = true;
             return Ok(report);
         }
-        let batch = finder
-            .find_batch(after, batch_limit)
-            .await
-            .map_err(|err| MeetingError::Internal(err.to_string()))?;
+        let batch =
+            finder
+                .find_batch(after, batch_limit)
+                .await
+                .map_err(|err| MeetingError::Internal {
+                    cause: err.to_string(),
+                    retry: match &err {
+                        achilles_core::meetings::ConferenceError::Internal { retry, .. } => *retry,
+                        _ => achilles_core::error::RetryClass::Refused,
+                    },
+                })?;
         if batch.is_empty() {
             break;
         }
@@ -194,10 +201,19 @@ async fn has_unfinished_owning_notice(
         meeting_id,
         ended: Some(MeetingEnd::LinkRemoved),
     })
-    .map_err(|err| MeetingError::Internal(err.to_string()))?;
+    .map_err(|err| MeetingError::Internal {
+        cause: err.to_string(),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     has_unfinished_notice(conn, org_id, &link_removed)
         .await
-        .map_err(|err| MeetingError::Internal(err.to_string()))
+        .map_err(|err| MeetingError::Internal {
+            cause: err.to_string(),
+            retry: match &err {
+                achilles_core::meetings::ConferenceError::Internal { retry, .. } => *retry,
+                _ => achilles_core::error::RetryClass::Refused,
+            },
+        })
 }
 
 async fn repair_one_leftover_meeting(
@@ -242,7 +258,13 @@ async fn repair_one_leftover_meeting(
     };
     let outcome = settle_on(&mut tx, reader, entry.org_id, &notice, false)
         .await
-        .map_err(|err| MeetingError::Internal(err.to_string()))?;
+        .map_err(|err| MeetingError::Internal {
+            cause: err.to_string(),
+            retry: match &err {
+                achilles_core::meetings::ConferenceError::Internal { retry, .. } => *retry,
+                _ => achilles_core::error::RetryClass::Refused,
+            },
+        })?;
     tx.commit().await?;
 
     Ok(outcome == SettleOutcome::EndedOrStamped)

@@ -28,7 +28,12 @@ pub enum CalendarError {
     GuestCannotHostMeeting,
     Availability(AvailabilityError),
     ConferenceUnavailable,
-    ConferenceInternal(String),
+    /// A conference storage failure; `message` is for logs only, and `retry` is the
+    /// shared classification carried through `ConferenceError`.
+    ConferenceInternal {
+        message: String,
+        retry: achilles_core::error::RetryClass,
+    },
 }
 
 impl fmt::Display for CalendarError {
@@ -40,7 +45,7 @@ impl fmt::Display for CalendarError {
             Self::GuestCannotHostMeeting => f.write_str(GUEST_CANNOT_HOST_MESSAGE),
             Self::Availability(err) => err.fmt(f),
             Self::ConferenceUnavailable => f.write_str("conferencing is unavailable"),
-            Self::ConferenceInternal(msg) => f.write_str(msg),
+            Self::ConferenceInternal { message, .. } => f.write_str(message),
         }
     }
 }
@@ -53,7 +58,7 @@ impl std::error::Error for CalendarError {
             | Self::GuestRoomRebooked
             | Self::GuestCannotHostMeeting
             | Self::ConferenceUnavailable
-            | Self::ConferenceInternal(_) => None,
+            | Self::ConferenceInternal { .. } => None,
             Self::Availability(err) => Some(err),
         }
     }
@@ -78,7 +83,9 @@ impl From<ConferenceError> for CalendarError {
             ConferenceError::Invalid(_) => {
                 Self::Contacts(ContactsError::Conflict("Event cannot host a meeting."))
             }
-            ConferenceError::Internal(msg) => Self::ConferenceInternal(msg),
+            ConferenceError::Internal { message, retry } => {
+                Self::ConferenceInternal { message, retry }
+            }
         }
     }
 }
@@ -104,8 +111,13 @@ impl From<CalendarError> for ApiError {
             CalendarError::ConferenceUnavailable => Self::new(ErrorCode::Unavailable)
                 .with_retry_after(60)
                 .with_cause("conferencing is unavailable"),
-            CalendarError::ConferenceInternal(cause) => {
-                Self::new(ErrorCode::Internal).with_cause(cause)
+            CalendarError::ConferenceInternal { message, retry } if retry.is_retryable() => {
+                Self::new(ErrorCode::Unavailable)
+                    .with_cause(message)
+                    .with_retry_after(5)
+            }
+            CalendarError::ConferenceInternal { message, .. } => {
+                Self::new(ErrorCode::Internal).with_cause(message)
             }
         }
     }

@@ -54,7 +54,7 @@ pub(crate) async fn emit_status_changed(
     .bind(meeting_id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(|| MeetingError::Internal("meeting missing for status_changed".to_owned()))?;
+    .ok_or_else(|| MeetingError::Internal { cause: "meeting missing for status_changed".to_owned(), retry: achilles_core::error::RetryClass::Refused })?;
 
     let payload = json!({
         "meetingId": meeting_id.hyphenated().to_string(),
@@ -80,7 +80,13 @@ pub(crate) async fn emit_status_changed(
             },
         )
         .await
-        .map_err(|err| MeetingError::Internal(err.to_string()))?;
+        .map_err(|err| MeetingError::Internal {
+            cause: err.to_string(),
+            retry: match &err {
+                achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+                _ => achilles_core::error::RetryClass::Refused,
+            },
+        })?;
     }
     Ok(())
 }
@@ -123,7 +129,13 @@ pub(crate) async fn emit_settings_changed(
             },
         )
         .await
-        .map_err(|err| MeetingError::Internal(err.to_string()))?;
+        .map_err(|err| MeetingError::Internal {
+            cause: err.to_string(),
+            retry: match &err {
+                achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+                _ => achilles_core::error::RetryClass::Refused,
+            },
+        })?;
     }
     Ok(())
 }

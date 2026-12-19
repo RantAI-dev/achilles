@@ -163,8 +163,10 @@ async fn load_member_roles(
 
     let mut map = HashMap::with_capacity(rows.len());
     for (uid, role_str) in rows {
-        let role = OrgRole::from_str(&role_str)
-            .map_err(|_| ConferenceError::Internal(format!("unknown org role: {role_str}")))?;
+        let role = OrgRole::from_str(&role_str).map_err(|_| ConferenceError::Internal {
+            message: format!("unknown org role: {role_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         map.insert(uid, role);
     }
     Ok(map)
