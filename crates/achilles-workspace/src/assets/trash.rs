@@ -153,6 +153,10 @@ impl WorkspaceService {
             achilles_db::outbox::OutboxError::Db(db) => WorkspaceError::Database(db),
             other => WorkspaceError::Database(sqlx::Error::Protocol(other.to_string())),
         })?;
+        // A link-only viewer keeps the link's view past a trash unless a
+        // `share_link.revoked` row ends it in this same transaction; the link itself stays
+        // live, so a restore reopens it. The dispatcher claims both after the commit.
+        crate::share_links::write_revoked_for_trash(&mut tx, caller.org_id, asset_id).await?;
         caller
             .audit(
                 &mut tx,

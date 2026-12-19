@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 pub use access::{LinkAccess, OpenedShareLink, link_access, link_access_by_id};
 pub use outbox::ShareLinkOutboxHandler;
+pub(crate) use outbox::write_revoked_for_trash;
 
 use crate::assets::grants::AssetRole;
 
