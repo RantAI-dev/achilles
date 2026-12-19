@@ -32,7 +32,7 @@ use achilles_perm::{
 use achilles_workspace::WorkspaceHooks;
 use achilles_workspace::WorkspaceService;
 use achilles_workspace::assets::trash_summary::{
-    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_PURGE_COUNT_SQL,
+    EMPTY_TRASH_SUMMARY_JOB_KIND, TRASH_SUMMARY_EXISTS_SQL, TRASH_SUMMARY_PURGE_COUNT_SQL,
 };
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
@@ -1187,7 +1187,8 @@ async fn a_dropped_walk_leaks_no_session_lock_and_schedules_its_summary() {
 
     let leaked: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_locks \
-         WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid()",
+         WHERE locktype = 'advisory' AND granted AND pid <> pg_backend_pid() \
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
     )
     .fetch_one(&pool)
     .await
@@ -1363,6 +1364,32 @@ async fn empty_trash_head_is_not_an_audit_log_scan() {
         plan.contains("idx_audit_logs_org_id_actor_type_actor_id_created_at"),
         "the job count query is not served by the actor index over 500k rows:\n{plan}"
     );
+    // The summary-exists recheck reads through the same actor index under a
+    // generic plan, not a scan of the org's log.
+    sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+        "PREPARE summary_exists_probe(uuid, text, uuid, text, text, float8) \
+         AS {TRASH_SUMMARY_EXISTS_SQL}"
+    )))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN (ANALYZE, BUFFERS) EXECUTE summary_exists_probe('{org_id}', 'user', \
+         '{owner}', 'workspace.trash_emptied', \
+         '00000000-0000-0000-0000-000000000000', 0)"
+    )))
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let plan = rows.join("\n");
+    assert!(
+        plan.contains("idx_audit_logs_org_id_actor_type_actor_id_created_at"),
+        "the summary-exists recheck is not served by the actor index over 500k rows:\n{plan}"
+    );
+    assert!(
+        !plan.contains("Seq Scan on audit_logs"),
+        "the summary-exists recheck scans the audit log:\n{plan}"
+    );
     drop(conn);
 
     let svc = service(pool.clone(), plain_hooks());
@@ -1375,6 +1402,283 @@ async fn empty_trash_head_is_not_an_audit_log_scan() {
         elapsed < Duration::from_millis(250),
         "the head of a zero-budget call does no audit scan: {elapsed:?}"
     );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// A purge whose COMMIT lands but whose reply is lost: the seam commits for real,
+/// then returns an IO error, so the walk's retry re-reads the asset as `Gone` and
+/// the walk's own counter misses that purge. The summary must still carry the
+/// committed count, and the response must report the same number.
+#[tokio::test]
+async fn a_lost_purge_commit_reply_still_counts_in_the_summary_and_the_response() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let ids = trashed_docs(&pool, org_id, owner, 4).await;
+
+    let lost = Arc::new(AtomicBool::new(false));
+    let seam: achilles_workspace::PurgeCommitSeam = Arc::new({
+        let lost = Arc::clone(&lost);
+        move |tx| {
+            let lost = Arc::clone(&lost);
+            Box::pin(async move {
+                let landed = tx.commit().await;
+                if lost.swap(true, Ordering::Relaxed) {
+                    landed
+                } else {
+                    // The commit landed; only its reply is lost.
+                    Err(sqlx::Error::Io(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "commit reply lost",
+                    )))
+                }
+            })
+        }
+    });
+    let svc = service(pool.clone(), plain_hooks()).with_purge_commit_seam_for_test(seam);
+    let emptied = svc.empty_trash(&me, 500, None).await.unwrap();
+    assert_eq!(
+        emptied.purged_count,
+        ids.len(),
+        "the response counts the purge whose commit reply was lost"
+    );
+    for id in &ids {
+        assert_eq!(asset_rows(&pool, org_id, *id).await, 0, "purged {id}");
+    }
+    let (call_id, committed) = committed_call(&pool, org_id).await;
+    assert_eq!(committed, ids.len() as i64);
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await,
+        vec![(ids.len() as i64, owner, false)],
+        "the walk's summary carries the committed purges, the lost reply included"
+    );
+    run_summary_jobs(&pool, org_id).await;
+    assert_eq!(
+        summaries_for_call(&pool, org_id, call_id).await.len(),
+        1,
+        "the summary job adds no second summary"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// A summary job whose payload carries a start time ten minutes ahead of (or
+/// behind) the database clock, as a skewed server clock writes: the job must
+/// still find the call's purge rows, because the call id filter is exact and the
+/// time range only bounds the index scan.
+#[tokio::test]
+async fn a_summary_job_with_a_skewed_start_time_still_records_the_count() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+
+    let now_ms = epoch_ms_now();
+    // Jobs first, purges after, as a walk schedules before it purges.
+    let ahead_call = Uuid::now_v7();
+    insert_summary_job(
+        &pool,
+        org_id,
+        ahead_call,
+        owner,
+        "req-skew-ahead",
+        now_ms + 600_000,
+    )
+    .await;
+    insert_orphan_purges(&pool, org_id, owner, "req-skew-ahead", ahead_call, 2).await;
+    let behind_call = Uuid::now_v7();
+    insert_summary_job(
+        &pool,
+        org_id,
+        behind_call,
+        owner,
+        "req-skew-behind",
+        now_ms - 600_000,
+    )
+    .await;
+    insert_orphan_purges(&pool, org_id, owner, "req-skew-behind", behind_call, 3).await;
+
+    run_summary_jobs(&pool, org_id).await;
+    assert_eq!(
+        summaries_for_call(&pool, org_id, ahead_call).await,
+        vec![(2, owner, true)],
+        "a start time ten minutes ahead still finds the call's purges"
+    );
+    assert_eq!(
+        summaries_for_call(&pool, org_id, behind_call).await,
+        vec![(3, owner, true)],
+        "a start time ten minutes behind still finds the call's purges"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// The walk schedules its summary job with database-clock times: the payload's
+/// `startedAtMs` and the job's `run_at` (three minutes out) both bracket the
+/// database time around the call.
+#[tokio::test]
+async fn a_walk_schedules_its_summary_job_on_the_database_clock() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    trashed_docs(&pool, org_id, owner, 2).await;
+    let svc = service(pool.clone(), plain_hooks());
+
+    let before_ms: i64 =
+        sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let emptied = svc.empty_trash(&me, 500, None).await.unwrap();
+    assert_eq!(emptied.purged_count, 2);
+    let after_ms: i64 =
+        sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let row: (i64, i64) = sqlx::query_as(
+        "SELECT (payload->>'startedAtMs')::bigint, \
+                (EXTRACT(EPOCH FROM run_at) * 1000)::bigint \
+         FROM scheduled_jobs WHERE org_id = $1 AND kind = $2",
+    )
+    .bind(org_id)
+    .bind(EMPTY_TRASH_SUMMARY_JOB_KIND)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        row.0 >= before_ms - 1_000 && row.0 <= after_ms + 1_000,
+        "startedAtMs {0} brackets the call on the database clock [{before_ms}, {after_ms}]",
+        row.0
+    );
+    assert!(
+        row.1 >= before_ms + 180_000 - 1_000 && row.1 <= after_ms + 180_000 + 1_000,
+        "run_at {0} is the database start plus the three-minute delay",
+        row.1
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// A page read that returns after the deadline (the assets table is locked
+/// under the walk for longer than its budget): the walk must stop before
+/// scheduling the summary job and before the first purge, reporting more left
+/// with nothing purged and no job scheduled.
+#[tokio::test]
+async fn a_page_read_returning_after_the_deadline_schedules_nothing_and_purges_nothing() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let ids = trashed_docs(&pool, org_id, owner, 3).await;
+    let svc = service(pool.clone(), plain_hooks());
+
+    let mut locker = pool.acquire().await.unwrap();
+    sqlx::query("BEGIN").execute(&mut *locker).await.unwrap();
+    sqlx::query("LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *locker)
+        .await
+        .unwrap();
+    let task = tokio::spawn(async move {
+        svc.empty_trash_within(&me, 500, None, Duration::from_millis(300))
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    sqlx::query("COMMIT").execute(&mut *locker).await.unwrap();
+    drop(locker);
+    let emptied = tokio::time::timeout(Duration::from_secs(15), task)
+        .await
+        .expect("the walk finishes once the table unlocks")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        emptied.purged_count, 0,
+        "no purge starts after a page read that crossed the deadline"
+    );
+    assert!(emptied.has_more, "the unreached rows are reported");
+    let jobs: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = $2")
+            .bind(org_id)
+            .bind(EMPTY_TRASH_SUMMARY_JOB_KIND)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        jobs, 0,
+        "no summary job is scheduled once the deadline has passed"
+    );
+    for id in &ids {
+        assert_eq!(asset_rows(&pool, org_id, *id).await, 1);
+    }
+
+    pool.close().await;
+    db.finish().await;
+}
+
+/// A holds read that returns after the deadline: no purge starts, the outcome
+/// reports more left, and resuming from the top (no cursor was minted past an
+/// unexamined row) still purges everything exactly once.
+#[tokio::test]
+async fn a_holds_read_returning_after_the_deadline_purges_nothing_and_resumes() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
+    let me = owner_caller(owner, org_id);
+    let ids = trashed_docs(&pool, org_id, owner, 3).await;
+
+    struct SlowFirstGuard;
+    impl LegalHoldGuard<PgConnection> for SlowFirstGuard {
+        fn held<'a>(
+            &'a self,
+            _conn: &'a mut PgConnection,
+            _org_id: Uuid,
+            _object_type: &'a str,
+            _ids: &'a [Uuid],
+        ) -> BoxFuture<'a, Result<Vec<Uuid>, StorageHookError>> {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                Ok(Vec::new())
+            })
+        }
+    }
+    let hooks = WorkspaceHooks::builder()
+        .with_legal_hold_guard(Arc::new(SlowFirstGuard))
+        .build()
+        .unwrap();
+    let svc = service(pool.clone(), hooks);
+    let emptied = svc
+        .empty_trash_within(&me, 500, None, Duration::from_millis(300))
+        .await
+        .unwrap();
+    assert_eq!(
+        emptied.purged_count, 0,
+        "no purge starts after a holds read that crossed the deadline"
+    );
+    assert!(emptied.has_more);
+    assert_eq!(
+        emptied.next_cursor, None,
+        "no row was examined, so resuming starts again from the top"
+    );
+
+    let plain = service(pool.clone(), plain_hooks());
+    let rest = plain.empty_trash(&me, 500, None).await.unwrap();
+    assert_eq!(rest.purged_count, ids.len(), "resuming loses no row");
+    assert!(!rest.has_more);
+    for id in &ids {
+        assert_eq!(asset_rows(&pool, org_id, *id).await, 0, "purged {id}");
+    }
 
     pool.close().await;
     db.finish().await;

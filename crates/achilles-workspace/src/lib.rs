@@ -33,6 +33,18 @@ pub use hooks::{
 pub use settings::{SpaceCreationPolicy, WorkspaceSettings};
 pub use team_space::PgTeamSpaceProvisioner;
 
+/// Test seam around a user purge transaction's commit: replaces `tx.commit()` so a
+/// test can lose the commit response while the transaction lands (the same seam
+/// `achilles_blobs::BlobService::with_commit_seam_for_test` uses).
+#[doc(hidden)]
+pub type PurgeCommitSeam = Arc<
+    dyn Fn(
+            sqlx::Transaction<'static, sqlx::Postgres>,
+        ) -> achilles_db::BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
+
 /// Workspace operations over PostgreSQL, the permission service and the storage hooks.
 /// One method per HTTP operation, each in the module of the slice that owns it.
 #[derive(Clone)]
@@ -41,6 +53,7 @@ pub struct WorkspaceService {
     perm: Arc<dyn PermissionService>,
     hooks: WorkspaceHooks,
     outbox_wake: Option<Arc<Notify>>,
+    purge_commit_seam: Option<PurgeCommitSeam>,
 }
 
 impl std::fmt::Debug for WorkspaceService {
@@ -57,7 +70,17 @@ impl WorkspaceService {
             perm,
             hooks,
             outbox_wake: None,
+            purge_commit_seam: None,
         }
+    }
+
+    /// Installs the purge commit seam used by the lost-commit-reply tests. Hidden:
+    /// production wiring never sets it, and the real commit runs when it is absent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_purge_commit_seam_for_test(mut self, seam: PurgeCommitSeam) -> Self {
+        self.purge_commit_seam = Some(seam);
+        self
     }
 
     /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.

@@ -3,7 +3,7 @@
 //! next to the walk, recording the summary is here.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use achilles_audit::{Actor, ActorType, AuditEvent, Outcome};
 use achilles_core::request_id::RequestId;
@@ -22,27 +22,40 @@ use crate::error::WorkspaceError;
 /// its summary survives the call however the call ends (see `TrashSummaryJob`).
 pub const EMPTY_TRASH_SUMMARY_JOB_KIND: &str = "workspace.trash_summary";
 
-/// How long after scheduling the summary job runs: past every budget-bounded walk
-/// (about 20 s at most), so normally the walk's own summary has landed and the job
-/// only confirms it. A dropped or cut call leaves the job to write the summary.
+/// How long after scheduling the summary job runs. The walk it covers is bounded
+/// (see `EMPTY_TRASH_TIME_BUDGET` in `purge.rs`: the 10 s budget plus, after the
+/// deadline, one started attempt whose lock waits are capped at 2 s each, one
+/// probe page and the summary transaction — under the delay for any purgeable
+/// asset), so normally the walk's own summary has landed and the job only
+/// confirms it; no code handles the job running during a live walk, because the
+/// bound keeps it from arising, and the advisory-lock interlock below makes the
+/// overlap harmless if a pathological asset ever allows it. A dropped or cut
+/// call leaves the job to write the summary.
 pub(crate) const TRASH_SUMMARY_JOB_DELAY_MS: i64 = 180_000;
 
-/// Counts one call's committed purges for its summary job, read through the
+/// Counts one call's committed purges, read through the
 /// `(org_id, actor_type, actor_id, created_at)` audit index with the call's time
-/// range (epoch ms, widened a minute for clock skew) instead of scanning the org's
-/// whole audit log for the call id in metadata.
+/// range (epoch ms on the database clock) instead of scanning the org's whole
+/// audit log for the call id in metadata. No skew margin widens the range: the
+/// start is read from the database in the schedule transaction (or, for a job
+/// payload an older server wrote, bounded by the job row's own database
+/// `created_at` in the handler), every purge row of the call is created after
+/// it on that same clock, and the call-id predicate is exact — the range only
+/// bounds the index scan.
 pub const TRASH_SUMMARY_PURGE_COUNT_SQL: &str = "SELECT count(*) FROM audit_logs \
      WHERE org_id = $1 AND actor_type = $2 AND actor_id = $3 \
-       AND created_at >= to_timestamp($4::float8 / 1000.0) - interval '60 seconds' \
+       AND created_at >= to_timestamp($4::float8 / 1000.0) \
        AND action = 'workspace.asset_purged' \
        AND metadata->>'reason' = 'empty_trash' \
        AND metadata->>'emptyTrashCallId' = $5";
 
-/// Whether a summary for this call already landed, inside the call's time range.
-const TRASH_SUMMARY_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM audit_logs \
-     WHERE org_id = $1 AND action = 'workspace.trash_emptied' \
-       AND metadata->>'emptyTrashCallId' = $2 \
-       AND created_at >= to_timestamp($3::float8 / 1000.0) - interval '60 seconds')";
+/// Whether a summary for this call already landed, inside the call's time range,
+/// read through the same `(org_id, actor_type, actor_id, created_at)` index.
+pub const TRASH_SUMMARY_EXISTS_SQL: &str = "SELECT EXISTS (SELECT 1 FROM audit_logs \
+     WHERE org_id = $1 AND actor_type = $2 AND actor_id = $3 \
+       AND action = $4 \
+       AND metadata->>'emptyTrashCallId' = $5 \
+       AND created_at >= to_timestamp($6::float8 / 1000.0))";
 
 /// The transaction advisory-lock key one Empty Trash call's summary writers take:
 /// the call id's high half. Both writers (the walk and its summary job) take it in
@@ -53,12 +66,36 @@ fn trash_call_lock_key(call_id: Uuid) -> i64 {
     i64::try_from(call_id.as_u128() >> 64).unwrap_or(0)
 }
 
-pub(crate) fn epoch_ms_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
+/// The database clock in epoch milliseconds, read inside the caller's
+/// transaction: summary windows are compared with `audit_logs.created_at`
+/// database timestamps, so they must never come from the server's clock, whose
+/// skew against the database would move the window off the call's rows.
+pub(crate) async fn database_now_ms(conn: &mut PgConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("SELECT (EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint")
+        .fetch_one(&mut *conn)
+        .await
+}
+
+/// Whether a summary for this call already landed, in the caller's transaction:
+/// the actor columns keep the recheck on the
+/// `(org_id, actor_type, actor_id, created_at)` index instead of scanning the
+/// org's log behind the `(org_id, created_at, id)` index.
+async fn summary_exists(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    call_id: Uuid,
+    started_at_ms: i64,
+    event: &AuditEvent,
+) -> Result<bool, WorkspaceError> {
+    Ok(sqlx::query_scalar(TRASH_SUMMARY_EXISTS_SQL)
+        .bind(org_id)
+        .bind(event.actor.kind().as_str())
+        .bind(event.actor.id().unwrap_or_else(Uuid::nil))
+        .bind(&event.action)
+        .bind(call_id.to_string())
+        .bind(started_at_ms)
+        .fetch_one(&mut *conn)
+        .await?)
 }
 
 /// Records `event` unless a summary for this call already landed, in the caller's
@@ -78,17 +115,56 @@ pub(crate) async fn record_trash_summary_if_absent(
         .bind(trash_call_lock_key(call_id))
         .execute(&mut *conn)
         .await?;
-    let exists: bool = sqlx::query_scalar(TRASH_SUMMARY_EXISTS_SQL)
-        .bind(org_id)
-        .bind(call_id.to_string())
-        .bind(started_at_ms)
-        .fetch_one(&mut *conn)
-        .await?;
-    if exists {
+    if summary_exists(conn, org_id, call_id, started_at_ms, event).await? {
         return Ok(false);
     }
     achilles_audit::record(conn, event).await?;
     Ok(true)
+}
+
+/// The walk's own summary, in the caller's transaction on `conn`: under the
+/// call's advisory lock, counts this call's committed `workspace.asset_purged`
+/// rows and records the higher of that count and the walk's own counter. A purge
+/// whose COMMIT landed but whose reply was lost is retried by the walk as
+/// `Gone`, so the walk's counter misses it while its row stands in the log; the
+/// recount is what keeps the summary (and the response the caller returns) at
+/// the committed number. Returns the count recorded or already present: when
+/// the summary job landed first, its snapshot stands in the log and the return
+/// is still this call's committed total. `event`'s `purgedCount` metadata is
+/// set to that number before recording.
+pub(crate) async fn record_walk_summary(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    call_id: Uuid,
+    started_at_ms: i64,
+    own_purged_count: i64,
+    event: &mut AuditEvent,
+) -> Result<i64, WorkspaceError> {
+    sqlx::query("SELECT pg_advisory_xact_lock($1)")
+        .bind(trash_call_lock_key(call_id))
+        .execute(&mut *conn)
+        .await?;
+    let committed: i64 = match event.actor.id() {
+        Some(actor_id) => {
+            sqlx::query_scalar(TRASH_SUMMARY_PURGE_COUNT_SQL)
+                .bind(org_id)
+                .bind(event.actor.kind().as_str())
+                .bind(actor_id)
+                .bind(started_at_ms)
+                .bind(call_id.to_string())
+                .fetch_one(&mut *conn)
+                .await?
+        }
+        None => 0,
+    };
+    let effective = own_purged_count.max(committed);
+    if let Some(metadata) = event.metadata.as_object_mut() {
+        metadata.insert("purgedCount".to_owned(), json!(effective));
+    }
+    if !summary_exists(conn, org_id, call_id, started_at_ms, event).await? {
+        achilles_audit::record(conn, event).await?;
+    }
+    Ok(effective)
 }
 
 /// Registers [`TrashSummaryJob`] on `registry`.
@@ -174,6 +250,21 @@ impl ScheduledJobHandler for TrashSummaryJob {
                     }
                 });
 
+            // The payload start may carry a skewed server clock (a job an older
+            // server scheduled): bound the window by the job row's own database
+            // `created_at` too. The earlier of the two is safe because the
+            // call-id predicate is exact; the later bound alone would lose the
+            // summary when the payload runs ahead of the database.
+            let job_created_ms: Option<i64> = sqlx::query_scalar(
+                "SELECT (EXTRACT(EPOCH FROM created_at) * 1000)::bigint \
+                 FROM scheduled_jobs WHERE id = $1",
+            )
+            .bind(job.id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| JobError::Retry(err.to_string()))?;
+            let started_at_ms =
+                job_created_ms.map_or(started_at_ms, |created| started_at_ms.min(created));
             let purged: i64 = sqlx::query_scalar(TRASH_SUMMARY_PURGE_COUNT_SQL)
                 .bind(job.org_id)
                 .bind(&actor_type)
