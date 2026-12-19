@@ -5430,7 +5430,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Ready blob is attached to a file or message */
+            /** @description Ready blob is still in use */
             409: {
                 headers: {
                     [name: string]: unknown;

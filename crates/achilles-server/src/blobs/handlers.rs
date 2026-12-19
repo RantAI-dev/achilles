@@ -266,7 +266,7 @@ pub(crate) async fn get_blob(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Caller lacks owner permission or origin is disallowed", body = ErrorEnvelope),
         (status = 404, description = "Blob not found", body = ErrorEnvelope),
-        (status = 409, description = "Ready blob is attached to a file or message", body = ErrorEnvelope),
+        (status = 409, description = "Ready blob is still in use", body = ErrorEnvelope),
         (
             status = 503,
             description = "Blob storage is not configured",

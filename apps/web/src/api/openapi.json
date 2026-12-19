@@ -1407,7 +1407,7 @@
             }
           },
           "409": {
-            "description": "Ready blob is attached to a file or message",
+            "description": "Ready blob is still in use",
             "content": {
               "application/json": {
                 "schema": {
