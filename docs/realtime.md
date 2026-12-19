@@ -180,8 +180,8 @@ No stop rule fired: no refusals, no unexpected closes, every document converged,
 and memory stayed far under 2.5 GiB. The process limits were not reached either: peak rooms
 400 of `max_rooms` 1000, and the byte budget below was nowhere near binding for documents of
 about 20 KB. Latency is the first pressure the ladder does show, rising with socket count;
-CPU peaks sampled 92 to 95% of the container allowance at every step including the smallest,
-which reads as brief peaks around joins rather than steady edit load. For scale against
+CPU peaks sampled 92 to 95% in `docker stats`, where 100% is one CPU, so about one of the four,
+at every step including the smallest: brief peaks around sign-ins and joins, not steady edit load. For scale against
 the server's own estimate (`crates/achilles-collab/src/config.rs`: `byte_cap` 1 GiB counted at
 `memory_multiple` 8, one organization at most `org_share_percent` 50, i.e. 64 MiB of document
 bytes per organization): at the ladder top, 800 sockets and 400 rooms held about 1 MiB of
