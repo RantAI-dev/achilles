@@ -18145,6 +18145,7 @@
           "user",
           "organization",
           "capabilities",
+          "maxUploadBytes",
           "isStorageConfigured"
         ],
         "properties": {

@@ -38,7 +38,7 @@ export function uploadRefusal(file: { name: string; size: number }, limits: Uplo
     return STORAGE_OFF_MESSAGE;
   }
   if (limits.maxBytes !== null && file.size > limits.maxBytes) {
-    return `"${file.name}" is larger than the ${formatBytes(limits.maxBytes)} limit for one file.`;
+    return `"${file.name}" is larger than the ${formatBytes(limits.maxBytes, Math.floor)} limit for one file.`;
   }
   return null;
 }

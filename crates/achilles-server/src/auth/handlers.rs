@@ -123,6 +123,7 @@ pub(crate) struct MeResponse {
     pub user: MeUser,
     pub organization: MeOrganization,
     pub capabilities: Vec<String>,
+    #[schema(required = true)]
     pub max_upload_bytes: Option<u64>,
     pub is_storage_configured: bool,
 }
