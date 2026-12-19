@@ -128,6 +128,31 @@ impl WorkspaceService {
         .bind(asset_id)
         .execute(&mut *tx)
         .await?;
+        // Trashing deletes no tuple, so no `permission.revoked` row covers it: this row frames
+        // everyone with access so an open preview closes at once. The dispatcher claims it only
+        // after this transaction commits.
+        achilles_db::outbox::insert_outbox_event(
+            &mut tx,
+            &achilles_db::outbox::NewOutboxEvent {
+                id: Uuid::now_v7(),
+                org_id: Some(caller.org_id),
+                event_type: "asset.trashed".to_owned(),
+                aggregate_type: "asset_access".to_owned(),
+                aggregate_id: asset_id,
+                delivery_mode: achilles_db::outbox::DeliveryMode::Aggregate,
+                target: None,
+                payload: json!({
+                    "assetId": asset_id.to_string(),
+                    "orgId": caller.org_id.to_string(),
+                    "spaceId": row.space_id,
+                }),
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            achilles_db::outbox::OutboxError::Db(db) => WorkspaceError::Database(db),
+            other => WorkspaceError::Database(sqlx::Error::Protocol(other.to_string())),
+        })?;
         caller
             .audit(
                 &mut tx,
@@ -142,6 +167,9 @@ impl WorkspaceService {
             .ok_or(WorkspaceError::NotFound)?;
         let view = load_view(&mut tx, &ctx, &updated).await?;
         tx.commit().await?;
+        // The `asset.trashed` row above landed with the commit: wake the dispatcher so the
+        // frames go out now instead of at its next poll.
+        self.wake_outbox();
         Ok(view)
     }
 
