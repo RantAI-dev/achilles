@@ -163,6 +163,37 @@ describe('Empty Trash cap and storage limit', () => {
     });
   });
 
+  test('Empty Trash purges and its summary carry one call id, as the server stamps them', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    for (let i = 0; i < 2; i += 1) {
+      const record: AssetRecord = {
+        id: crypto.randomUUID(),
+        orgId: ORG,
+        kind: 'doc',
+        title: `Call Id ${i}`,
+        ownerId: ALEX_ID,
+        spaceId: null,
+        trashedAt: '2026-12-01T00:00:00.000Z',
+        purgeAt: '2026-12-31T00:00:00.000Z',
+        createdAt: '2026-11-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      };
+      store.workspace.assets.set(record.id, record);
+    }
+
+    const res = await call(fetch, alex, 'POST', '/v1/workspace/trash/empty', {});
+    expect(res.status).toBe(200);
+
+    const purged = purgedMetadata(store);
+    expect(purged).toHaveLength(2);
+    const callId = purged[0]!.emptyTrashCallId;
+    expect(typeof callId).toBe('string');
+    expect(purged.every((row) => row.reason === 'empty_trash' && row.emptyTrashCallId === callId)).toBe(true);
+    const summary = store.auditLogs.find((row) => row.orgId === ORG && row.action === 'workspace.trash_emptied');
+    expect(summary?.metadata).toMatchObject({ purgedCount: 2, emptyTrashCallId: callId });
+  });
+
   test('the storage limit clamps to the largest exact JSON integer', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
