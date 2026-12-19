@@ -1,14 +1,15 @@
 import { useCallback, useEffect } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
-import { useSessionEpoch } from '../../../api/RuntimeProvider';
+import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { useWorkspaceQueryClient, workspaceKeys } from '../../../api/queries/workspaceKeys';
+import { asRecord } from '../../../lib/frameRecord';
 import { useConnectionRestored } from '../connectionRestored';
 
 /**
  * Re-reads one file by invalidating its asset read, so the read itself decides whether the
  * file stays open: a refused re-read closes the view, an answered one changes nothing. The
- * triggers are a return or a reconnect (below) and a refused download mint, which may mean
- * the access behind the open file was lost while nobody was looking.
+ * triggers are a return or a reconnect (below), a revocation frame, and a refused download
+ * mint, which may mean the access behind the open file was lost while nobody was looking.
  */
 export function invalidateAssetRead(
   queryClient: QueryClient,
@@ -20,17 +21,69 @@ export function invalidateAssetRead(
 }
 
 /**
- * Re-reads the open file when the person comes back or the socket comes back: frames sent
- * meanwhile may have been lost, and a `permission.revoked` frame never reaches the browser,
- * so access lost while away is only seen on this re-read. The query client's own focus
- * handling covers a tab return (`visibilitychange`); a window `focus` alone does not reach
- * it, so both returns are listened for here, on this one read only. Invalidating just the
- * asset key is enough: a refused re-read closes the view (see `useEditorAsset`), an answered
- * one changes nothing on screen.
+ * Whether one gateway frame asks for a re-read of the open file. `permission.revoked` and
+ * `asset.trashed` are hints only: they name an asset or a Space (or nothing), never a title,
+ * and the re-read itself decides whether the file stays open. A frame naming another asset
+ * cannot affect this one, so it is ignored.
+ */
+/** The longest delay before a frame naming this very asset triggers its re-read. */
+export const ASSET_FRAME_MAX_DELAY_MS = 250;
+/** The longest delay before a frame that can reach many people triggers its re-read. */
+export const BROAD_FRAME_MAX_DELAY_MS = 2000;
+
+type AccessFrameKind = 'asset' | 'broad';
+
+/**
+ * Which kind of re-read one frame asks for, or `null` when it cannot affect this file. A frame
+ * naming this asset is `asset`; a Space frame, a frameless hint and every `asset.trashed` are
+ * `broad`, because each can reach many people at once.
+ */
+function accessFrameKind(frame: unknown, assetId: string): AccessFrameKind | null {
+  const obj = asRecord(frame);
+  if (obj?.type !== 'event') return null;
+  const event = asRecord(obj.event);
+  if (!event || (event.type !== 'permission.revoked' && event.type !== 'asset.trashed')) {
+    return null;
+  }
+  const data = asRecord(event.data);
+  const frameAssetId = data && typeof data.assetId === 'string' ? data.assetId : null;
+  if (frameAssetId !== null && frameAssetId !== assetId) return null;
+  if (event.type === 'permission.revoked' && frameAssetId === assetId) return 'asset';
+  return 'broad';
+}
+
+export function frameAsksAssetRecheck(frame: unknown, assetId: string): boolean {
+  return accessFrameKind(frame, assetId) !== null;
+}
+
+/**
+ * How long to wait before re-reading for one frame, spread uniformly over its kind's window:
+ * 0–250 ms for a frame naming this asset (one person lost a grant), 0–2 s for a broad frame
+ * (500 people re-reading inside a quarter second would stampede the server). `null` when the
+ * frame does not ask for a re-read.
+ */
+export function accessFrameDelayMs(
+  frame: unknown,
+  assetId: string,
+  random: () => number
+): number | null {
+  const kind = accessFrameKind(frame, assetId);
+  if (kind === null) return null;
+  return random() * (kind === 'asset' ? ASSET_FRAME_MAX_DELAY_MS : BROAD_FRAME_MAX_DELAY_MS);
+}
+
+/**
+ * Re-reads the open file when the person comes back, the socket comes back, a revocation frame
+ * arrives, or a download mint is refused: access lost while away or through a missed frame is
+ * only seen on this re-read. The query client's own focus handling covers a tab return
+ * (`visibilitychange`); a window `focus` alone does not reach it, so both returns are listened
+ * for here, on this one read only. Invalidating just the asset key is enough: a refused re-read
+ * closes the view (see `useEditorAsset`), an answered one changes nothing on screen.
  */
 export function useAssetRecheck(assetId: string | null | undefined): void {
   const epoch = useSessionEpoch();
   const queryClient = useWorkspaceQueryClient();
+  const ws = useRuntime().ws;
   const recheck = useCallback(() => {
     if (assetId) {
       // One return fires `visibilitychange`, `focus` and the client's own focus refetch, and
@@ -40,6 +93,34 @@ export function useAssetRecheck(assetId: string | null | undefined): void {
   }, [assetId, epoch, queryClient]);
 
   useConnectionRestored(recheck);
+
+  // A revocation frame for this file (or its Space) re-reads it after a spread random delay
+  // (see `accessFrameDelayMs`), so a burst of frames — a Space with many files changing at
+  // once — coalesces into one read of the one open file instead of a read per frame. A frame
+  // that lands while a timer runs never pushes the read later; when the two kinds meet, the
+  // earlier time wins.
+  useEffect(() => {
+    if (!ws || !assetId) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let firesAt = Number.POSITIVE_INFINITY;
+    const offFrame = ws.onFrame((frame) => {
+      const delay = accessFrameDelayMs(frame, assetId, Math.random);
+      if (delay === null) return;
+      const at = Date.now() + delay;
+      if (timer !== undefined && at >= firesAt) return;
+      if (timer !== undefined) clearTimeout(timer);
+      firesAt = at;
+      timer = setTimeout(() => {
+        timer = undefined;
+        firesAt = Number.POSITIVE_INFINITY;
+        recheck();
+      }, delay);
+    });
+    return () => {
+      offFrame();
+      if (timer !== undefined) clearTimeout(timer);
+    };
+  }, [ws, assetId, recheck]);
 
   useEffect(() => {
     if (!assetId) return;

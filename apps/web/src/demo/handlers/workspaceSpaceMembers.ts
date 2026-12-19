@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import { collectUnknownFields, errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
+import { publishSpaceMemberRemoved } from '../accessRevokedEvents';
 import { isOrgAdmin, spaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import type { SpaceMemberRecord, SpaceMemberRole } from '../workspaceStore';
@@ -129,5 +130,6 @@ export function handleRemoveSpaceMember(ctx: RequestContext): Response {
   }
   ctx.store.workspace.spaceMembers = ctx.store.workspace.spaceMembers.filter((m) => m !== row);
   ctx.store.audit(caller.orgId, 'workspace.space_member_removed', 'space', spaceId, { userId });
+  publishSpaceMemberRemoved(ctx.store, caller.orgId, spaceId, userId);
   return noContentResponse(ctx.requestId);
 }

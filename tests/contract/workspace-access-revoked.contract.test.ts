@@ -70,7 +70,7 @@ async function withSockets<T>(sockets: Promise<Socket>[], body: (s: Socket[]) =>
   }
 }
 
-describeContract("workspace-access-revoked", (target) => {
+describeContract("workspace-sharing", (target) => {
   async function createAsset(caller: Person, title: string, spaceId?: string): Promise<Asset> {
     return json<Asset>(
       await api(target(), "POST", ASSETS, { cookie: caller.cookie, body: { kind: "doc", title, ...(spaceId ? { spaceId } : {}) } }),
