@@ -319,8 +319,8 @@ pub(crate) async fn complete_blob(
     // The copy in storage and the commit after it run in one spawned task, under the
     // request span: a client that disconnects drops this handler, and without the spawn
     // the copied object would stay with no row pointing at it and no reservation extended.
-    // Awaiting the handle keeps the answer tied to the work; dropping the handler instead
-    // detaches the task, which still commits or compensates. Graceful shutdown waits for
+    // Awaiting the result keeps the answer tied to the work; dropping the handler instead
+    // leaves the task running, which still commits or compensates. Graceful shutdown waits for
     // every task counted here, within the existing shutdown timeout.
     let Some(running) = state.complete_tasks().start() else {
         return ApiError::new(ErrorCode::Unavailable)
