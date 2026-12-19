@@ -92,6 +92,10 @@ name = "meetings_pg"
 required-features = ["pg-tests"]
 
 [[test]]
+name = "cancel_ready_upload_pg"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "meetings_messages_pg"
 required-features = ["pg-tests"]
 
