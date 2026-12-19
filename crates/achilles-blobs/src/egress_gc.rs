@@ -142,7 +142,15 @@ pub async fn run_egress_gc_once_with_config(
     .await
     {
         Ok(acquired) => acquired?,
-        Err(_elapsed) => return Err(BlobError::Timeout),
+        Err(_elapsed) => {
+            // BlobError::Timeout reads as an object-store timeout in the caller's log line, so
+            // name the database lock here, where the cause is known.
+            tracing::warn!(
+                timeout_secs = EGRESS_GC_UNLOCK_TIMEOUT.as_secs(),
+                "timed out taking the egress gc database lock"
+            );
+            return Err(BlobError::Timeout);
+        }
     };
 
     if !acquired {

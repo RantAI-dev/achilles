@@ -1097,14 +1097,32 @@ async fn egress_gc_skips_only_the_key_whose_registration_lock_is_held() {
     f.finish().await;
 }
 
+/// How the proxy stalls a session that sends the trigger SQL.
+#[derive(Clone, Copy)]
+enum StallMode {
+    /// Forward nothing of the request that carries the trigger: the statement never reaches the
+    /// server, so it never returns a reply.
+    DropRequest,
+    /// Forward the request and hold back every reply from its Execute batch on: the server
+    /// runs the statement (and takes the lock), but the client never sees the answer.
+    HoldReply,
+}
+
 /// Starts a TCP proxy in front of PostgreSQL at `host:port` and returns the port it listens on.
-/// Each client connection is forwarded until it sends the `stall_on` SQL. From then on the proxy
-/// forwards nothing more from that client, so the statement never reaches the server and never
-/// returns: a stalled session. A close from the client still closes the upstream socket, as a
-/// kernel would, so the server ends the session and frees its advisory lock. This mirrors the
-/// proxy in `achilles-workspace/tests/storage_retry.rs`; that helper is private to that test
-/// target, and sharing it means extracting cross-crate test support for fifty lines.
-async fn start_stalling_proxy(host: String, port: u16, stall_on: &'static [u8]) -> u16 {
+/// Each client connection is forwarded until it sends the `stall_on` SQL, searched across read
+/// boundaries by keeping the tail of the previous read. From then on the proxy stalls the
+/// session per `mode`: a stalled session whose statement never returns. A close from the client
+/// still closes the upstream socket, as a kernel would, so the server ends the session and frees
+/// its advisory lock. This mirrors the proxy in `achilles-workspace/tests/storage_retry.rs`;
+/// that helper is private to that test target, and sharing it means extracting cross-crate test
+/// support for fifty lines.
+async fn start_stalling_proxy(
+    host: String,
+    port: u16,
+    stall_on: &'static [u8],
+    mode: StallMode,
+) -> u16 {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::{TcpListener, TcpStream};
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1119,31 +1137,124 @@ async fn start_stalling_proxy(host: String, port: u16, stall_on: &'static [u8]) 
                 };
                 let (mut client_read, mut client_write) = client.into_split();
                 let (mut server_read, mut server_write) = server.into_split();
-                let to_client = tokio::spawn(async move {
-                    let mut buf = vec![0_u8; 16 * 1024];
-                    loop {
-                        match server_read.read(&mut buf).await {
-                            Ok(0) | Err(_) => break,
-                            Ok(n) => {
-                                if client_write.write_all(&buf[..n]).await.is_err() {
-                                    break;
+                // Set before the trigger request is forwarded, so the reply it produces can
+                // never be forwarded either. Parking (not closing) keeps the client socket
+                // open: the client must stall, not see an EOF.
+                let hold_reply = Arc::new(AtomicBool::new(false));
+                let to_client = {
+                    let hold_reply = Arc::clone(&hold_reply);
+                    tokio::spawn(async move {
+                        let mut buf = vec![0_u8; 16 * 1024];
+                        loop {
+                            match server_read.read(&mut buf).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(n) => {
+                                    if hold_reply.load(Ordering::SeqCst) {
+                                        std::future::pending::<()>().await;
+                                    }
+                                    if client_write.write_all(&buf[..n]).await.is_err() {
+                                        break;
+                                    }
                                 }
                             }
                         }
-                    }
-                });
+                    })
+                };
                 let mut stalled = false;
+                // The last bytes forwarded, so a trigger split over two reads still matches.
+                let mut tail: Vec<u8> = Vec::new();
+                // Unparsed client bytes for HoldReply, which watches whole messages: holding
+                // the reply to Parse only stalls the prepare round trip, and the statement
+                // never executes. The reply held must be the Execute batch's.
+                let mut pending: Vec<u8> = Vec::new();
+                let mut started = false;
+                let mut parse_seen = false;
                 let mut buf = vec![0_u8; 16 * 1024];
                 loop {
                     match client_read.read(&mut buf).await {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
                             let chunk = &buf[..n];
-                            if !stalled && chunk.windows(stall_on.len()).any(|w| w == stall_on) {
-                                stalled = true;
-                            }
-                            if !stalled && server_write.write_all(chunk).await.is_err() {
-                                break;
+                            match mode {
+                                StallMode::DropRequest => {
+                                    let mut seen = tail.clone();
+                                    seen.extend_from_slice(chunk);
+                                    let found = !stalled
+                                        && seen.windows(stall_on.len()).any(|w| w == stall_on);
+                                    if found {
+                                        stalled = true;
+                                    }
+                                    if stalled {
+                                        continue;
+                                    }
+                                    if server_write.write_all(chunk).await.is_err() {
+                                        break;
+                                    }
+                                    let keep = stall_on.len() - 1;
+                                    let from = seen.len().saturating_sub(keep);
+                                    tail = seen[from..].to_vec();
+                                }
+                                StallMode::HoldReply => {
+                                    pending.extend_from_slice(chunk);
+                                    loop {
+                                        if !started {
+                                            if pending.len() < 8 {
+                                                break;
+                                            }
+                                            let code = i32::from_be_bytes(
+                                                pending[4..8].try_into().unwrap(),
+                                            );
+                                            // An SSLRequest is followed by a Startup message,
+                                            // which has no type byte either; only the Startup
+                                            // ends this phase.
+                                            let (total, is_startup) = if code == 80877103 {
+                                                (8, false)
+                                            } else {
+                                                (
+                                                    i32::from_be_bytes(
+                                                        pending[0..4].try_into().unwrap(),
+                                                    )
+                                                        as usize,
+                                                    true,
+                                                )
+                                            };
+                                            if pending.len() < total {
+                                                break;
+                                            }
+                                            pending.drain(..total);
+                                            started = is_startup;
+                                            continue;
+                                        }
+                                        if pending.len() < 5 {
+                                            break;
+                                        }
+                                        let len =
+                                            i32::from_be_bytes(pending[1..5].try_into().unwrap());
+                                        if !(4..=100_000_000).contains(&len) {
+                                            pending.clear();
+                                            break;
+                                        }
+                                        let total = 1 + len as usize;
+                                        if pending.len() < total {
+                                            break;
+                                        }
+                                        let ty = pending[0];
+                                        if ty == b'P'
+                                            && pending[..total]
+                                                .windows(stall_on.len())
+                                                .any(|w| w == stall_on)
+                                        {
+                                            parse_seen = true;
+                                        }
+                                        if ty == b'E' && parse_seen {
+                                            hold_reply.store(true, Ordering::SeqCst);
+                                        }
+                                        pending.drain(..total);
+                                    }
+                                    if server_write.write_all(chunk).await.is_err() {
+                                        break;
+                                    }
+                                }
                             }
                         }
                     }
@@ -1169,12 +1280,22 @@ async fn advisory_locks_held(pool: &PgPool) -> i64 {
 }
 
 /// A pool whose connections run through a proxy that stalls the session sending `stall_on`.
-async fn proxied_pool(f: &Fixture, stall_on: &'static [u8]) -> PgPool {
+/// `application_name`, when given, tags every session the pool opens in `pg_stat_activity`.
+async fn proxied_pool(
+    f: &Fixture,
+    stall_on: &'static [u8],
+    mode: StallMode,
+    application_name: Option<&str>,
+) -> PgPool {
     use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
     use std::str::FromStr;
     let url = std::env::var("TEST_DATABASE_URL").unwrap();
-    let opts = PgConnectOptions::from_str(&url).unwrap();
-    let port = start_stalling_proxy(opts.get_host().to_owned(), opts.get_port(), stall_on).await;
+    let mut opts = PgConnectOptions::from_str(&url).unwrap();
+    if let Some(name) = application_name {
+        opts = opts.application_name(name);
+    }
+    let port =
+        start_stalling_proxy(opts.get_host().to_owned(), opts.get_port(), stall_on, mode).await;
     PgPoolOptions::new()
         .max_connections(4)
         .connect_with(opts.host("127.0.0.1").port(port).database(f.db.db_name()))
@@ -1204,7 +1325,7 @@ async fn egress_gc_lock_release_returns_when_the_session_stalls() {
     let key = format!("egress/{org_id}/stalled-release.mp4");
     f.store.put(&key, &mp4_sample(), "video/mp4", "stalled.mp4");
     f.store.set_last_modified_ms(&key, old_ms);
-    let proxied = proxied_pool(&f, b"pg_advisory_unlock").await;
+    let proxied = proxied_pool(&f, b"pg_advisory_unlock", StallMode::DropRequest, None).await;
     let deps = EgressGcDeps {
         pool: proxied.clone(),
         store: f.store.clone(),
@@ -1253,12 +1374,29 @@ async fn egress_gc_lock_release_returns_when_the_session_stalls() {
     f.finish().await;
 }
 
-/// A sweep whose lock session stalls on the try-lock itself fails within the same limit instead
-/// of hanging before the pass starts, and leaves the lock free for the next sweep.
+/// Sessions in this database tagged `application_name` in `pg_stat_activity`.
+async fn tagged_sessions(pool: &PgPool, application_name: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM pg_stat_activity WHERE application_name = $1")
+        .bind(application_name)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// The harder stall: the proxy forwards the try-lock, PostgreSQL takes the lock, and only the
+/// reply is held back. The sweep still fails within the limit as a timeout, dropping the
+/// session frees the lock, no session from the pool survives it, and the next sweep takes the
+/// lock.
 #[tokio::test]
 async fn egress_gc_lock_acquire_returns_when_the_session_stalls() {
     let f = Fixture::new().await;
-    let proxied = proxied_pool(&f, b"pg_try_advisory_lock").await;
+    let proxied = proxied_pool(
+        &f,
+        b"pg_try_advisory_lock",
+        StallMode::HoldReply,
+        Some("egress_gc_stall"),
+    )
+    .await;
     let deps = EgressGcDeps {
         pool: proxied.clone(),
         store: f.store.clone(),
@@ -1266,9 +1404,26 @@ async fn egress_gc_lock_acquire_returns_when_the_session_stalls() {
     };
 
     let started = Instant::now();
-    let first = tokio::time::timeout(Duration::from_secs(20), run_egress_gc_once(&deps))
+    let task = tokio::spawn(async move { run_egress_gc_once(&deps).await });
+
+    // The lock is taken server-side while its reply is held: this sweep is stalled mid-acquire,
+    // not merely slow to start.
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut held = advisory_locks_held(&f.db.pool).await;
+    while held == 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        held = advisory_locks_held(&f.db.pool).await;
+    }
+    assert_eq!(
+        held, 1,
+        "PostgreSQL never took the lock, so the held reply proves nothing"
+    );
+
+    // Without an acquire limit the sweep never returns, and this outer limit fails the test.
+    let first = tokio::time::timeout(Duration::from_secs(20), task)
         .await
-        .expect("the sweep did not return within 20 s: the lock query has no time limit");
+        .expect("the sweep did not return within 20 s: the lock query has no time limit")
+        .unwrap();
     let elapsed = started.elapsed();
     assert!(
         elapsed >= Duration::from_secs(4),
@@ -1283,7 +1438,20 @@ async fn egress_gc_lock_acquire_returns_when_the_session_stalls() {
         "a stalled lock query fails the pass as a timeout"
     );
 
+    // Dropping the timed-out session ends it server-side: the lock is free, and once the pool
+    // closes no tagged session survives in the database.
     assert_lock_free(&f.db.pool).await;
+    proxied.close().await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut sessions = tagged_sessions(&f.db.pool, "egress_gc_stall").await;
+    while sessions > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        sessions = tagged_sessions(&f.db.pool, "egress_gc_stall").await;
+    }
+    assert_eq!(
+        sessions, 0,
+        "the pool still holds a session from the stalled sweep"
+    );
 
     let direct = EgressGcDeps {
         pool: f.db.pool.clone(),
@@ -1296,6 +1464,5 @@ async fn egress_gc_lock_acquire_returns_when_the_session_stalls() {
         "the second sweep was skipped: the lock leaked"
     );
 
-    proxied.close().await;
     f.finish().await;
 }
