@@ -4,6 +4,10 @@
 use super::*;
 
 impl BlobService {
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the completion work takes the checked row's attempt state"
+    )]
     pub(super) async fn complete_work(
         &self,
         caller: &Caller,
@@ -25,7 +29,7 @@ impl BlobService {
                 // Delete only after a finished copy. A copy cut off midway may still land in
                 // storage after a delete, so deleting here would not be reliable.
                 if copy_done.load(Ordering::SeqCst) {
-                    self.best_effort_delete(&final_key).await;
+                    self.best_effort_delete(final_key).await;
                 }
                 return Err(BlobError::Timeout);
             }
@@ -45,7 +49,7 @@ impl BlobService {
                 delete_final_key,
             } => {
                 if delete_final_key {
-                    self.best_effort_delete(&final_key).await;
+                    self.best_effort_delete(final_key).await;
                 }
                 return Err(err);
             }
@@ -53,23 +57,23 @@ impl BlobService {
 
         if let Err(err) = self
             .scan_hook
-            .scan(caller.org_id, id, &final_key, detected_type)
+            .scan(caller.org_id, id, final_key, detected_type)
             .await
         {
-            self.best_effort_delete(&final_key).await;
+            self.best_effort_delete(final_key).await;
             return Err(err);
         }
 
         let mut tx = match achilles_db::begin_request(&self.pool).await {
             Ok(tx) => tx,
             Err(err) => {
-                self.best_effort_delete(&final_key).await;
+                self.best_effort_delete(final_key).await;
                 return Err(err.into());
             }
         };
         if let Err(err) = self.quota_guard.extend(&mut tx, caller.org_id, id).await {
             drop(tx);
-            self.best_effort_delete(&final_key).await;
+            self.best_effort_delete(final_key).await;
             return Err(err);
         }
         let updated = sqlx::query(
@@ -85,7 +89,7 @@ impl BlobService {
         )
         .bind(id)
         .bind(caller.org_id)
-        .bind(&final_key)
+        .bind(final_key)
         .bind(detected_type)
         .fetch_optional(&mut *tx)
         .await;
@@ -94,7 +98,7 @@ impl BlobService {
             Ok(row) => row,
             Err(err) => {
                 drop(tx);
-                self.best_effort_delete(&final_key).await;
+                self.best_effort_delete(final_key).await;
                 return Err(BlobError::from(err));
             }
         };
@@ -104,7 +108,7 @@ impl BlobService {
                 Ok(stored) => stored,
                 Err(err) => {
                     drop(tx);
-                    self.best_effort_delete(&final_key).await;
+                    self.best_effort_delete(final_key).await;
                     return Err(err);
                 }
             };
@@ -127,7 +131,7 @@ impl BlobService {
             .await
             {
                 drop(tx);
-                self.best_effort_delete(&final_key).await;
+                self.best_effort_delete(final_key).await;
                 return Err(BlobError::from(err));
             }
             if let Err(err) = tx.commit().await {
@@ -149,12 +153,12 @@ impl BlobService {
                     }
                 }
             }
-            self.best_effort_delete(&staging).await;
+            self.best_effort_delete(staging).await;
             stored.into_blob()
         } else {
             // Another concurrent complete won; discard this attempt's copy and return winner's row.
             drop(tx);
-            self.best_effort_delete(&final_key).await;
+            self.best_effort_delete(final_key).await;
             let winner = self.load_row(caller.org_id, id).await?;
             winner.into_blob()
         }

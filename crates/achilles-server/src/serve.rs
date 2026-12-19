@@ -684,7 +684,7 @@ mod tests {
         drop(completion_holder);
         tokio::time::timeout(Duration::from_secs(5), waiting)
             .await
-            .expect("the shutdown wait ends when both counts drain")
+            .unwrap()
             .unwrap();
     }
 
