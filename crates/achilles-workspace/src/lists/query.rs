@@ -231,12 +231,13 @@ const GRANT_EXISTS: &str = "EXISTS (SELECT 1 FROM workspace_asset_grants g \
 /// like My Drive and its name never reaches a cursor.
 const SPACE_KEY: &str = "CASE WHEN a.space_id = ANY($7) THEN s.name ELSE '' END";
 
-/// The exact SQL `run_list` executes for one view and sort, binds in the order
+/// The exact SQL `run_list` executes for one view and sort, on a first page
+/// (`after_cursor` false, no keyset at all) or after a cursor. Binds are in the order
 /// `run_list` binds them: org, caller, space filter, search text, kinds, owner filter,
 /// viewable Spaces, principal types, principal ids, cursor key 1, cursor key 2, cursor
 /// id, limit + 1, manageable Spaces. Exported for generic-plan tests, as the Empty
 /// Trash page SQL is.
-pub fn list_sql(view: View, sort: AssetSort) -> String {
+pub fn list_sql(view: View, sort: AssetSort, after_cursor: bool) -> String {
     let join = if view == View::Starred {
         "JOIN workspace_asset_stars st ON st.org_id = a.org_id \
          AND st.asset_id = a.id AND st.user_id = $2 "
@@ -262,44 +263,41 @@ pub fn list_sql(view: View, sort: AssetSort) -> String {
     } else {
         (">", "ASC")
     };
+    // The keyset is a plain row comparison, never an `$10 IS NULL OR` alternative: inside an
+    // `OR` a generic plan keeps the bound out of the index condition, and each page walks
+    // past every newer row again (lists_keyset_pg checks the plans).
     let (keyset, order) = match sort.key {
-        // The timestamp keysets bind a plain row comparison, never an `IS NULL OR`
-        // alternative: wrapped in an `OR`, the planner keeps the bound out of the
-        // index condition under a generic plan and the ordered index scan walks past
-        // every newer row on each page (W4-47's purge finding, checked for lists in
-        // lists_keyset_pg). `run_list` binds the +/-infinity sentinel and the nil
-        // uuid when no cursor came in, so the first page admits every row. The text
-        // sorts keep the `IS NULL OR` form: no index carries their order, so there
-        // is no index condition for the bound to leave.
         AssetSortKey::UpdatedAt => (
-            format!("((a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"),
+            format!("(a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid)"),
             format!("a.updated_at {dir}, a.id {dir}"),
         ),
         AssetSortKey::Title => (
-            format!("($10::text IS NULL OR (a.title, a.id) {cmp} ($10::text, $12::uuid))"),
+            format!("(a.title, a.id) {cmp} ($10::text, $12::uuid)"),
             format!("a.title {dir}, a.id {dir}"),
         ),
         AssetSortKey::Owner => (
-            format!("($10::text IS NULL OR (u.display_name, a.id) {cmp} ($10::text, $12::uuid))"),
+            format!("(u.display_name, a.id) {cmp} ($10::text, $12::uuid)"),
             format!("u.display_name {dir}, a.id {dir}"),
         ),
         AssetSortKey::Kind => (
-            format!(
-                "($10::text IS NULL OR (a.kind, a.title, a.id) \
-                 {cmp} ($10::text, $11::text, $12::uuid))"
-            ),
+            format!("(a.kind, a.title, a.id) {cmp} ($10::text, $11::text, $12::uuid)"),
             format!("a.kind {dir}, a.title {dir}, a.id {dir}"),
         ),
         AssetSortKey::Space => (
-            format!("($10::text IS NULL OR ({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid))"),
+            format!("({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid)"),
             format!("{SPACE_KEY} {dir}, a.id {dir}"),
         ),
         AssetSortKey::TrashedAt => (
-            format!("((a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"),
+            format!("(a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid)"),
             format!("a.trashed_at {dir}, a.id {dir}"),
         ),
     };
-    let sql = format!(
+    let keyset = if after_cursor {
+        format!("AND {keyset} ")
+    } else {
+        String::new()
+    };
+    format!(
         "SELECT a.id AS id, a.org_id AS org_id, a.kind AS kind, a.title AS title, \
          a.owner_id AS owner_id, \
          u.display_name AS owner_display_name, a.space_id AS space_id, s.name AS space_name, \
@@ -332,11 +330,10 @@ pub fn list_sql(view: View, sort: AssetSort) -> String {
            AND ($4::text IS NULL OR a.title ILIKE '%' || $4 || '%' ESCAPE '\\') \
            AND ($5::text[] = '{{}}'::text[] OR a.kind = ANY($5)) \
            AND ($6::uuid IS NULL OR a.owner_id = $6) \
-           AND {keyset} \
+           {keyset}\
          ORDER BY {order} \
          LIMIT $13"
-    );
-    sql
+    )
 }
 
 /// Runs one view: validates the space filter and the cursor binding, pages by keyset,
@@ -427,26 +424,6 @@ pub(crate) async fn run_list(
                 (Some(decoded.k), None, Some(decoded.id))
             }
         };
-    // No incoming cursor on a timestamp sort binds the sentinel bound instead of a
-    // NULL alternative (see the keysets in `list_sql`), so the bound stays an index
-    // condition from the first page.
-    let (cursor_k1, cursor_id) = if cursor_k1.is_none()
-        && matches!(sort.key, AssetSortKey::UpdatedAt | AssetSortKey::TrashedAt)
-    {
-        (
-            Some(
-                if sort.descending {
-                    "+infinity"
-                } else {
-                    "-infinity"
-                }
-                .to_owned(),
-            ),
-            Some(Uuid::nil()),
-        )
-    } else {
-        (cursor_k1, cursor_id)
-    };
 
     let access = AccessContext::load(conn, ctx).await?;
     let viewable: Vec<Uuid> = access.viewer_space_ids.iter().copied().collect();
@@ -466,7 +443,7 @@ pub(crate) async fn run_list(
 
     let kind_names: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
     let q_pattern = query.q.as_deref().map(escape_like);
-    let sql = list_sql(view, sort);
+    let sql = list_sql(view, sort, cursor_id.is_some());
     let rows: Vec<RawListRow> = sqlx::query_as::<_, RawListRow>(sqlx::AssertSqlSafe(sql))
         .bind(caller.org_id)
         .bind(caller.user_id)
