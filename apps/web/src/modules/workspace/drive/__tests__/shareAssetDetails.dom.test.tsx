@@ -307,10 +307,12 @@ describe('the share dialog in detail', () => {
     expect(within(dialog).queryAllByText(/ · Expires /)).toHaveLength(0);
     expect(within(dialog).getByText('Creator no longer has access')).toBeTruthy();
     expect(within(dialog).getByText(/^People and guests in RantAI · No expiry/)).toBeTruthy();
-    // Only the live link can change, and its Editor role is above the sharer's: text, shown once.
+    // Only the live link can change role, and its Editor role is above the sharer's: text, shown once.
+    // The expired link can change expiry, which brings it back, so its row warns about that.
     // The link whose creator lost access can be ended, because it works again once they have it back.
     expect(within(dialog).queryAllByRole('combobox', { name: /^Role for link/ })).toHaveLength(0);
-    expect(within(dialog).getAllByRole('combobox', { name: /^Expiry for link/ })).toHaveLength(1);
+    expect(within(dialog).getAllByRole('combobox', { name: /^Expiry for link/ })).toHaveLength(2);
+    expect(within(dialog).getByText(/This link has expired\. Setting a new expiry, or choosing No end date/)).toBeTruthy();
     expect(within(dialog).getAllByRole('button', { name: /^Revoke link/ })).toHaveLength(2);
     expect(within(dialog).getAllByText('Editor')).toHaveLength(1);
   });
