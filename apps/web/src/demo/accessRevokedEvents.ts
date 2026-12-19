@@ -13,8 +13,12 @@ function publishRevoked(
   type: 'permission.revoked' | 'asset.trashed',
   data: Record<string, unknown>
 ): void {
-  for (const userId of new Set(userIds)) {
-    publishTo(store, orgId, userId, type, data);
+  const unique = [...new Set(userIds)];
+  // Mirror the server: a frame reaching more than one person is flagged broad, so the web
+  // spreads its re-read over seconds instead of letting everyone read at once.
+  const framed = unique.length > 1 ? { ...data, broad: true } : data;
+  for (const userId of unique) {
+    publishTo(store, orgId, userId, type, framed);
   }
 }
 
@@ -26,11 +30,45 @@ function teamMembers(store: DemoStore, teamId: string): string[] {
   return store.teamMembers.filter((m) => m.teamId === teamId).map((m) => m.userId);
 }
 
-/** The people of one Space in the demo store: its member rows. */
-export function spacePeople(store: DemoStore, orgId: string, spaceId: string): string[] {
-  return store.workspace.spaceMembers
+/**
+ * The people of one Space in the demo store, following the server's rules: explicit member
+ * rows, plus the implicit readers — every active org member of a company Space, and the
+ * team's members of a team Space. `asOf` overrides visibility/team for a before-change read.
+ */
+export function spacePeople(
+  store: DemoStore,
+  orgId: string,
+  spaceId: string,
+  asOf?: { visibility: string; teamId: string | null }
+): string[] {
+  const users = store.workspace.spaceMembers
     .filter((m) => m.orgId === orgId && m.spaceId === spaceId)
     .map((m) => m.userId);
+  const space = store.workspace.spaces.get(spaceId);
+  const visibility = asOf?.visibility ?? space?.visibility;
+  const teamId = asOf ? asOf.teamId : (space?.teamId ?? null);
+  if (space && space.orgId === orgId) {
+    if (visibility === 'company') {
+      users.push(
+        ...store.memberships
+          .filter((m) => m.orgId === orgId && m.deactivatedAt === null)
+          .map((m) => m.userId)
+      );
+    } else if (visibility === 'team' && teamId) {
+      users.push(...teamMembers(store, teamId));
+    }
+  }
+  return users;
+}
+
+/** People who held a Space only through its old visibility/team: frame each with the Space id. */
+export function publishSpacePeopleRemoved(
+  store: DemoStore,
+  orgId: string,
+  spaceId: string,
+  userIds: Iterable<string>
+): void {
+  publishRevoked(store, orgId, userIds, 'permission.revoked', { spaceId });
 }
 
 /** Everyone with an access path to one asset: owner, direct and group grantees, Space people. */
