@@ -9,7 +9,9 @@ import {
 } from '../../../api/clients/blobs';
 import { putBytesWithProgress } from '../../../api/clients/presignedPut';
 import { attachWorkspaceFile, initWorkspaceUpload, setAssetThumbnail } from '../../../api/clients/workspaceFiles';
+import { useAccess } from '../../../api/AccessProvider';
 import { isApiError } from '../../../api/errors';
+import { uploadRefusal, UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from '../../../api/uploadLimits';
 import type { FetchLike, Transport } from '../../../api/http';
 import { invalidateAssetReads, invalidateStorageReads, useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
@@ -31,6 +33,8 @@ export interface UploadItem {
   /** Uploaded fraction 0..1 while uploading; 1 once the PUT has landed. */
   progress: number;
   error: unknown;
+  /** Why the client itself refused this file before any request (over the limit, storage off). */
+  message?: string | null;
   /** False only where retrying cannot help: the storage limit, or a file over the size limit. */
   retryable: boolean;
   spaceId: string | null;
@@ -55,6 +59,8 @@ interface InternalItem {
 export interface UploadQueueDeps {
   transport: Transport;
   external: FetchLike;
+  /** The session's upload limits, read again at every enqueue; unknown when not wired. */
+  getUploadLimits?: () => UploadLimits;
   onAttached?: () => void;
   /** Called once after a thumbnail is stored, so reads cached before the store can refresh. */
   onThumbnailStored?: () => void;
@@ -104,26 +110,43 @@ export class DriveUploadQueue {
 
   enqueue(sources: Iterable<UploadSource>, spaceId: string | null): string[] {
     const ids: string[] = [];
+    const limits = this.deps.getUploadLimits?.() ?? UNKNOWN_UPLOAD_LIMITS;
     for (const source of sources) {
       const id = randomUuid();
       ids.push(id);
       this.order.push(id);
+      // Refused here, before any request: the row settles failed with the reason and holds
+      // no payload, while the rest of the same selection still uploads.
+      const refusal = uploadRefusal(source, limits);
       this.items.set(id, {
-        view: {
-          id,
-          name: source.name,
-          status: 'hashing',
-          step: 'hashing',
-          progress: 0,
-          error: null,
-          retryable: true,
-          spaceId,
-          assetId: null,
-        },
-        source,
+        view: refusal
+          ? {
+              id,
+              name: source.name,
+              status: 'failed',
+              step: null,
+              progress: 0,
+              error: null,
+              message: refusal,
+              retryable: false,
+              spaceId,
+              assetId: null,
+            }
+          : {
+              id,
+              name: source.name,
+              status: 'hashing',
+              step: 'hashing',
+              progress: 0,
+              error: null,
+              retryable: true,
+              spaceId,
+              assetId: null,
+            },
+        source: refusal ? null : source,
         controller: new AbortController(),
         cancelled: false,
-        queued: true,
+        queued: !refusal,
         running: false,
         bytes: null,
         sha256: null,
@@ -411,6 +434,9 @@ export class DriveUploadQueue {
 export function useDriveUploads() {
   const transport = useFeatureTransport('workspace');
   const external = useRuntime().router.external('workspace');
+  const { uploadLimits } = useAccess();
+  const uploadLimitsRef = useRef(uploadLimits);
+  uploadLimitsRef.current = uploadLimits;
   const queryClient = useWorkspaceQueryClient();
   const epoch = useSessionEpoch();
   const queueStateRef = useRef<{
@@ -431,6 +457,7 @@ export function useDriveUploads() {
       queue: new DriveUploadQueue({
         transport,
         external,
+        getUploadLimits: () => uploadLimitsRef.current,
         onAttached: () => scheduler.request(),
         onThumbnailStored: () => scheduler.request(),
       }),

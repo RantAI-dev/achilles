@@ -1,6 +1,7 @@
 import type { AdminTab } from '../store/types';
 import type { ModuleId, WorkspaceAssetType } from '../types/achilles';
 import type { ApiMode } from './config';
+import type { UploadLimits } from './uploadLimits';
 
 /**
  * Everything the shell can show or hide: the modules, plus shell features that later tickets back
@@ -79,6 +80,8 @@ export function routeFeature(key: FeatureKey, ctx: RouteContext): FeatureRoute {
 export interface Access {
   route(key: FeatureKey): FeatureRoute;
   canAccess(key: FeatureKey): boolean;
+  /** The upload size limit and storage availability the session's `/me` named. */
+  uploadLimits: UploadLimits;
   /** Visible modules, in the order of the rail. */
   visibleModules: ModuleId[];
   canSwitchPersona: boolean;

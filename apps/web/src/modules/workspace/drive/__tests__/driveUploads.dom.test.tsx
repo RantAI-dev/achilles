@@ -458,6 +458,46 @@ describe('Download', () => {
   });
 });
 
+describe('the server upload limits in the panel', () => {
+  it('a file over the limit is refused before any request, naming the limit, and the rest upload', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded), {
+      access: { capabilities: ['workspace'], migrated: ['workspace'] },
+      uploadLimits: { maxBytes: 10, storageConfigured: true },
+    });
+    await screen.findByRole('table');
+    await openNewMenu();
+    const input = document.querySelector('input[type="file"]');
+    expect(input).toBeTruthy();
+    const big = new File(['%PDF-1.7 oversized!!'], 'big.pdf', { type: 'application/pdf' });
+    const small = new File(['%PDF-1.7 '], 'small.pdf', { type: 'application/pdf' });
+    await fireEvent.change(input!, { target: { files: [big, small] } });
+
+    expect(await screen.findByText(/over the 10 B limit/)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of big.pdf' }).length).toBe(0);
+
+    const table = await screen.findByRole('table');
+    await waitFor(() => {
+      expect(within(table).getByText('small.pdf')).toBeTruthy();
+    });
+    const inits = recorded.filter((r) => r.method === 'POST' && r.path === '/v1/workspace/uploads');
+    expect(inits).toHaveLength(1);
+    expect((inits[0].body as { filename: string }).filename).toBe('small.pdf');
+  });
+
+  it('with storage off Upload is not offered and the reason is on screen', async () => {
+    mountDrive(driveRuntime([]), {
+      uploadLimits: { maxBytes: null, storageConfigured: false },
+    });
+    await screen.findByRole('table');
+    expect(await screen.findByText(/storage is not configured/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
+    expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
+  });
+});
+
 describe('the uploads panel rows', () => {
   it('hides Cancel once the file is attached, and shows it before', () => {
     const attached: UploadItem = {
