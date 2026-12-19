@@ -706,4 +706,131 @@ describe('ManageTeamDialog', () => {
     const open = await screen.findByRole('dialog', { name: 'Manage Team' });
     expect((await within(open).findByRole('alert')).textContent).toContain('boom');
   });
+
+  it('checks the grants against the Spaces as they are after the save, not as they were at Save', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const spaceId = team.defaultSpaceId!;
+    // No managed team Space when the dialog opens; one appears while the save runs
+    // (the removal answers after it, so only a fresh Spaces read can see it).
+    let spaceAdded = false;
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () =>
+        Response.json({
+          data: spaceAdded
+            ? [
+                {
+                  ...spaceFixture(spaceId, 'Product & Engineering'),
+                  teamId: team.id,
+                  access: { role: 'manager', canManage: true, canCreateAssets: true },
+                },
+              ]
+            : [],
+          nextCursor: null,
+        }),
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => {
+          spaceAdded = true;
+          return new Response(null, { status: 204 });
+        },
+        [`GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`]: () =>
+          Response.json({
+            data: [
+              {
+                grantId: '0193b2c4-0000-7000-8000-000000000701',
+                assetId: '0193b2c4-0000-7000-8000-000000000702',
+                assetTitle: 'Budget plan',
+                role: 'viewer',
+                grantedBy: null,
+                createdAt: AT,
+              },
+            ],
+            nextCursor: null,
+          }),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    expect(await screen.findByText('Budget plan')).toBeTruthy();
+    expect(screen.getByText('Direct grants still held')).toBeTruthy();
+    expect(
+      calls.some(
+        (c) => c.key === `GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`,
+      ),
+    ).toBe(true);
+  });
+
+  it('closing Manage Team while the grants load cancels it: the grants dialog never opens', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const spaceId = team.defaultSpaceId!;
+    let resolveList!: (response: Response) => void;
+    const listGate = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () =>
+        Response.json({
+          data: [
+            {
+              ...spaceFixture(spaceId, 'Product & Engineering'),
+              teamId: team.id,
+              access: { role: 'manager', canManage: true, canCreateAssets: true },
+            },
+          ],
+          nextCursor: null,
+        }),
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+        [`GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`]: () =>
+          listGate,
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    // The grants list is in flight (Save held) when the team dialog is closed.
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.key ===
+            `GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`,
+        ),
+      ).toBe(true),
+    );
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => {
+      expectAbsent(screen.queryByRole('dialog', { name: 'Manage Team' }));
+    });
+
+    resolveList(
+      Response.json({
+        data: [
+          {
+            grantId: '0193b2c4-0000-7000-8000-000000000701',
+            assetId: '0193b2c4-0000-7000-8000-000000000702',
+            assetTitle: 'Budget plan',
+            role: 'viewer',
+            grantedBy: null,
+            createdAt: AT,
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    await tick();
+    expectAbsent(screen.queryByText('Direct grants still held'));
+    expectAbsent(screen.queryByText('Budget plan'));
+  });
 });

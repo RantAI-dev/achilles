@@ -74,10 +74,16 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [checkingGrants, setCheckingGrants] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const syncedApiRef = useRef<string | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     if (!open || !team) {
       syncedApiRef.current = null;
+      // Closing also cancels a grants load still running: without this the grants
+      // dialog (keyed on grantsTargets) opens over the closed team dialog.
+      setGrantsTargets(null);
+      setCheckingGrants(false);
       return;
     }
     setName(team.name);
@@ -205,16 +211,21 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
       }
 
       // Members are removed first; then the cleanup dialog checks the team Spaces this
-      // caller manages.
+      // caller manages. The Spaces are read again after the mutations (their own
+      // refresh may still be landing), not from the snapshot taken when Save was
+      // pressed, so a team Space gained meanwhile is included.
       if (removedIds.length > 0) {
+        const freshSpaces = (await spacesQuery.refetch()).data;
+        if (!openRef.current) return;
         const check = await checkRemainingGrantsAfterTeamSave({
           teamId: team.id,
           removedUserIds: removedIds,
-          spaces: spacesQuery.data,
+          spaces: freshSpaces ?? spacesQuery.data,
           refetchSpaces: () => spacesQuery.refetch(),
           nameOf: (id) => getUserById(id)?.name,
           failureText,
         });
+        if (!openRef.current) return;
         if (check.kind === 'targets') {
           if (failureText) setError(failureText);
           setGrantsTargets(check.targets);
