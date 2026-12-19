@@ -88,6 +88,12 @@ name = "trash_purge_budget_pg"
 path = "tests/trash_purge_budget_pg.rs"
 required-features = ["pg-tests"]
 
+# A permanent purge racing a CRDT compaction of the same document.
+[[test]]
+name = "purge_compaction_race_pg"
+path = "tests/purge_compaction_race_pg.rs"
+required-features = ["pg-tests"]
+
 # The Trash flags an asset view offers a Space editor and manager, against the
 # restore and delete-forever calls those people actually make.
 [[test]]
