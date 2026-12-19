@@ -1523,7 +1523,7 @@ async fn a_lost_purge_commit_reply_still_counts_in_the_summary_and_the_response(
     let ids = trashed_docs(&pool, org_id, owner, 4).await;
 
     let lost = Arc::new(AtomicBool::new(false));
-    let seam: achilles_workspace::PurgeCommitSeam = Arc::new({
+    let seam: achilles_workspace::CommitSeam = Arc::new({
         let lost = Arc::clone(&lost);
         move |tx| {
             let lost = Arc::clone(&lost);
@@ -1541,7 +1541,7 @@ async fn a_lost_purge_commit_reply_still_counts_in_the_summary_and_the_response(
             })
         }
     });
-    let svc = service(pool.clone(), plain_hooks()).with_purge_commit_seam_for_test(seam);
+    let svc = service(pool.clone(), plain_hooks()).with_commit_seam_for_test(seam);
     let emptied = svc.empty_trash(&me, 500, None).await.unwrap();
     assert_eq!(
         emptied.purged_count,
@@ -1931,7 +1931,7 @@ async fn a_purge_commit_reply_lost_at_the_deadline_counts_once_in_the_response_a
     let ids = trashed_docs(&pool, org_id, owner, 1).await;
 
     let lost = Arc::new(AtomicBool::new(false));
-    let seam: achilles_workspace::PurgeCommitSeam = Arc::new({
+    let seam: achilles_workspace::CommitSeam = Arc::new({
         let lost = Arc::clone(&lost);
         move |tx| {
             let lost = Arc::clone(&lost);
@@ -1954,7 +1954,7 @@ async fn a_purge_commit_reply_lost_at_the_deadline_counts_once_in_the_response_a
         .with_duplicate_hook(Arc::new(DriveDuplicateHook))
         .build()
         .unwrap();
-    let svc = service(pool.clone(), hooks).with_purge_commit_seam_for_test(seam);
+    let svc = service(pool.clone(), hooks).with_commit_seam_for_test(seam);
     let emptied = svc
         .empty_trash_within(&me, 500, None, Duration::from_millis(300))
         .await
