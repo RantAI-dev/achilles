@@ -16,11 +16,14 @@ export interface DriveThumbnailSize {
 }
 
 /**
- * The size that fits inside 400x400 keeping the aspect ratio, or null when the image already
- * fits (a 300x200 image gets no thumbnail: never enlarged, and nothing would be gained).
+ * The size that fits inside 400x400 keeping the aspect ratio. An image already inside the cap
+ * keeps its native size (never enlarged): the grid shows its stored copy, so a small image
+ * still needs one, re-encoded at the size it was uploaded at.
  */
 export function driveThumbnailSize(width: number, height: number): DriveThumbnailSize | null {
-  if (width <= DRIVE_THUMBNAIL_MAX_PX && height <= DRIVE_THUMBNAIL_MAX_PX) return null;
+  if (width <= DRIVE_THUMBNAIL_MAX_PX && height <= DRIVE_THUMBNAIL_MAX_PX) {
+    return { width: Math.max(1, width), height: Math.max(1, height) };
+  }
   const scale = Math.min(DRIVE_THUMBNAIL_MAX_PX / width, DRIVE_THUMBNAIL_MAX_PX / height);
   return {
     width: Math.max(1, Math.round(width * scale)),
@@ -38,7 +41,7 @@ export function isRasterImage(bytes: Uint8Array): boolean {
 
 /**
  * A thumbnail of a Drive image fitting 400x400 (WebP else JPEG, at most MAX_THUMBNAIL_BYTES),
- * or null when none is needed or possible. Never throws: a null thumbnail never fails an upload.
+ * or null when none is possible. Never throws: a null thumbnail never fails an upload.
  */
 export async function makeDriveThumbnail(file: Blob): Promise<Blob | null> {
   try {
