@@ -154,6 +154,26 @@ fn registry_defaults_are_the_ticket_caps() {
     assert_eq!(GatewaySettings::default().max_pending_per_ip, 64);
 }
 
+// Behaviour 16 (W4-54): 32 document upgrades plus one gateway upgrade from one address, all
+// still waiting to authenticate, must fit the per-address pre-auth pool. At a limit of 20 the
+// 21st admission is refused Busy before anyone signs in.
+#[test]
+fn sixteen_32_document_upgrades_and_one_gateway_from_one_address_wait_together() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = fast_registry(sessions);
+    let mut admissions = Vec::new();
+    for _ in 0..33 {
+        admissions.push(
+            registry
+                .admit(IP)
+                .expect("pre-auth admission from one address"),
+        );
+    }
+    for admission in &mut admissions {
+        admission.release_waiting();
+    }
+}
+
 // Behaviour 1.
 #[tokio::test]
 async fn one_caps_are_per_kind_10_gateway_and_32_document() {
