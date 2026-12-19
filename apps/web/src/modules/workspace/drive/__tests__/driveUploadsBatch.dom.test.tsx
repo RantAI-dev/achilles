@@ -1,16 +1,22 @@
 // A batch of small images uploaded at once on the demo door: each one (300x200, inside the
-// 400x400 thumbnail cap) gains a stored thumbnail at its native size, and the whole batch
-// merges its list refreshes into one round per busy period of the upload queue — one extra
-// read per active list query, the bound asserted below — instead of one round per attach or
-// per stored thumbnail. Every thumbnail then appears in the grid without a reload, the
-// last one included, and a batch where one thumbnail store fails still refreshes once
-// and shows the other thumbnails.
+// 400x400 thumbnail cap) gains a stored thumbnail at its native size, and the batch's list
+// refreshes merge through the throttle scheduler — the first landing refreshes at once,
+// later landings share at most one round per window while busy, and emptying the queue
+// flushes at once. The bound asserted below is that formula over the batch's elapsed time
+// (one read per active list query per round), never one round per file. Every thumbnail
+// then appears in the grid without a reload, the last one included; a batch where one
+// thumbnail store fails still shows the other thumbnails; a finished file appears in the
+// list while a sibling upload is stalled; and an unmount mid-batch followed by a remount
+// keeps the attached files visible.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
-import type { Transport } from '../../../../api/http';
+import type { FetchLike, Transport } from '../../../../api/http';
+import { REFRESH_WINDOW_MS } from '../../uploads/refreshScheduler';
 import { driveRuntime, mountDrive, resetDemo, type RecordedRequest } from './demoDriveHarness';
 
 /** The list reads this test counts: asset-list GETs, never downloads, details or storage. */
@@ -31,6 +37,14 @@ function distinctListReads(recorded: RecordedRequest[]): number {
 
 function thumbnailPuts(recorded: RecordedRequest[]): number {
   return recorded.filter((r) => r.method === 'PUT' && r.path.endsWith('/thumbnail')).length;
+}
+
+/**
+ * The merged-refresh bound for a batch lasting `elapsedMs`: the leading refresh, at most one
+ * trailing round per window while busy, and the settle flush — per active list query.
+ */
+function readRoundBound(activeLists: number, elapsedMs: number): number {
+  return activeLists * (2 + Math.ceil(elapsedMs / REFRESH_WINDOW_MS));
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -57,6 +71,19 @@ async function stableBaseline(recorded: RecordedRequest[]): Promise<number> {
   return previous;
 }
 
+/** Waits until the list-read count stops moving, so every refresh of the batch has landed. */
+async function settledListReads(recorded: RecordedRequest[]): Promise<number> {
+  let previous = listReads(recorded);
+  let stableStreak = 0;
+  for (let i = 0; i < 100 && stableStreak < 3; i += 1) {
+    await sleep(150);
+    const current = listReads(recorded);
+    stableStreak = current === previous ? stableStreak + 1 : 0;
+    previous = current;
+  }
+  return previous;
+}
+
 /** Every card stage holds an image: the grid minted and resolved each thumbnail. */
 function gridImages(): number {
   return [...document.querySelectorAll('[data-drive-thumbnail]')].filter((stage) => stage.querySelector('img')).length;
@@ -78,6 +105,43 @@ async function uploadSmallImages(count: number): Promise<string[]> {
   });
   await fireEvent.change(input!, { target: { files } });
   return names;
+}
+
+async function uploadPdfs(names: string[]): Promise<void> {
+  const input = document.querySelector('input[type="file"]');
+  expect(input).toBeTruthy();
+  const files = names.map((name) => new File(['%PDF-1.7 batch upload'], name, { type: 'application/pdf' }));
+  await fireEvent.change(input!, { target: { files } });
+}
+
+/**
+ * A runtime whose first presigned PUT passes and whose later PUTs hang until `release()`
+ * (or their abort signal fires): one upload finishes while its sibling stays in flight.
+ */
+function gatedPutRuntime(recorded: RecordedRequest[]): { runtime: RuntimeHandle; release: () => void } {
+  const base = driveRuntime(recorded);
+  const demo = demoRuntime!;
+  let puts = 0;
+  let releaseGate = () => {};
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve;
+  });
+  const external: FetchLike = (input, init) => {
+    puts += 1;
+    if (puts === 1) return demo.fetch(input, init);
+    return new Promise<Response>((resolve, reject) => {
+      gate.then(() => demo.fetch(input, init).then(resolve, reject));
+      init?.signal?.addEventListener('abort', () => {
+        const err = new Error('Aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    });
+  };
+  return {
+    runtime: { ...base, router: { ...base.router, external: () => external } },
+    release: releaseGate,
+  };
 }
 
 /** A runtime whose `failAt`-th thumbnail store is refused before it reaches the demo door. */
@@ -152,7 +216,7 @@ afterEach(() => {
 });
 
 describe('a batch of 20 small images', () => {
-  it('stores every small thumbnail with one merged round of list reads for the whole batch', async () => {
+  it('stores every small thumbnail within a time-bounded number of merged list rounds', async () => {
     const recorded: RecordedRequest[] = [];
     mountDrive(driveRuntime(recorded));
     await screen.findByRole('table');
@@ -160,16 +224,15 @@ describe('a batch of 20 small images', () => {
     const activeLists = distinctListReads(recorded);
 
     await openNewMenu();
-    const names = await uploadSmallImages(20);
+    const startedAt = Date.now();
+    await uploadSmallImages(20);
 
-    // Bound: one busy period of the queue (20 enqueued at once, never idle until all settle)
-    // merges every attach and thumbnail refresh into one round: exactly one extra read per
-    // active list query, never one round per file.
+    // Bound (formula, not an exact count): leading round + at most one round per window
+    // while busy + the settle flush, per active list query — never one round per file.
     expect(await pollUntil(() => thumbnailPuts(recorded) === 20)).toBe(true);
-    await waitFor(() => {
-      for (const name of names) expect(screen.getByText(name)).toBeTruthy();
-    });
-    expect(listReads(recorded) - baseline).toBe(activeLists);
+    const delta = (await settledListReads(recorded)) - baseline;
+    expect(delta).toBeGreaterThanOrEqual(activeLists);
+    expect(delta).toBeLessThanOrEqual(readRoundBound(activeLists, Date.now() - startedAt));
 
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     await screen.findByRole('heading', { name: 'My Drive' });
@@ -187,13 +250,13 @@ describe('a batch of 20 small images', () => {
     const activeLists = distinctListReads(recorded);
 
     await openNewMenu();
-    const names = await uploadSmallImages(20);
+    const startedAt = Date.now();
+    await uploadSmallImages(20);
 
     expect(await pollUntil(() => attempts() === 20 && thumbnailPuts(recorded) === 19)).toBe(true);
-    await waitFor(() => {
-      for (const name of names) expect(screen.getByText(name)).toBeTruthy();
-    });
-    expect(listReads(recorded) - baseline).toBe(activeLists);
+    const delta = (await settledListReads(recorded)) - baseline;
+    expect(delta).toBeGreaterThanOrEqual(activeLists);
+    expect(delta).toBeLessThanOrEqual(readRoundBound(activeLists, Date.now() - startedAt));
 
     await userEvent.click(screen.getByRole('button', { name: 'My Drive' }));
     await screen.findByRole('heading', { name: 'My Drive' });
@@ -203,5 +266,57 @@ describe('a batch of 20 small images', () => {
     await sleep(300);
     expect(document.querySelectorAll('[data-drive-thumbnail]').length).toBe(19);
     expect(gridImages()).toBe(19);
+  }, 60000);
+});
+
+describe('refreshes during a batch', () => {
+  it('shows a finished file in the list while a sibling upload is still stalled', async () => {
+    const recorded: RecordedRequest[] = [];
+    const { runtime, release } = gatedPutRuntime(recorded);
+    mountDrive(runtime);
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadPdfs(['first.pdf', 'second.pdf']);
+
+    // The second PUT is stalled indefinitely; the finished file must still join the list
+    // promptly (the leading-edge refresh), with the sibling row still uploading.
+    expect(
+      await pollUntil(() => {
+        const text = screen.queryByRole('table')?.textContent ?? '';
+        return (
+          (text.includes('first.pdf') || text.includes('second.pdf')) &&
+          screen.queryAllByRole('progressbar').length > 0
+        );
+      }, 15_000),
+    ).toBe(true);
+    release();
+  }, 60000);
+
+  it('keeps attached files visible after an unmount mid-batch and a remount', async () => {
+    const recorded: RecordedRequest[] = [];
+    const { runtime } = gatedPutRuntime(recorded);
+    // Infinite stale time: a remount only shows the attached file if an invalidation
+    // (the leading refresh, flushed again on unmount) marked the cached list stale.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    const mounted = mountDrive(runtime, { client });
+    await screen.findByRole('table');
+    await openNewMenu();
+    await uploadPdfs(['kept-first.pdf', 'kept-second.pdf']);
+
+    // The first file attaches (its PUT passed the gate); the second stays stalled.
+    expect(
+      await pollUntil(() => recorded.some((r) => r.method === 'POST' && r.path === '/v1/workspace/files')),
+    ).toBe(true);
+    await sleep(300);
+    act(() => mounted.unmount());
+
+    mountDrive(runtime, { client });
+    await screen.findByRole('table');
+    expect(
+      await pollUntil(() => {
+        const text = screen.queryByRole('table')?.textContent ?? '';
+        return text.includes('kept-first.pdf') || text.includes('kept-second.pdf');
+      }, 15_000),
+    ).toBe(true);
   }, 60000);
 });
