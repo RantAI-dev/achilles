@@ -106,8 +106,9 @@ describeContract("workspace-spaces", (target) => {
 
   test("only a Space manager may list or remove all: viewer 403, guest and stranger 404", async () => {
     const org = await orgWithRoles(target());
-    await syncOrgTuples(target(), org.orgId);
     const mira = await person(target(), "member", org.orgId);
+    // After Mira exists: the company Space below reads her org tuples on the server.
+    await syncOrgTuples(target(), org.orgId);
     const { spaceId, doc } = await privateSpaceWithDoc(org.owner, mira);
     await grant(org.owner, doc.id, mira.email, "viewer");
 
