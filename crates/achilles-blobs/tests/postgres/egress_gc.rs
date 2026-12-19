@@ -1096,3 +1096,206 @@ async fn egress_gc_skips_only_the_key_whose_registration_lock_is_held() {
 
     f.finish().await;
 }
+
+/// Starts a TCP proxy in front of PostgreSQL at `host:port` and returns the port it listens on.
+/// Each client connection is forwarded until it sends the `stall_on` SQL. From then on the proxy
+/// forwards nothing more from that client, so the statement never reaches the server and never
+/// returns: a stalled session. A close from the client still closes the upstream socket, as a
+/// kernel would, so the server ends the session and frees its advisory lock. This mirrors the
+/// proxy in `achilles-workspace/tests/storage_retry.rs`; that helper is private to that test
+/// target, and sharing it means extracting cross-crate test support for fifty lines.
+async fn start_stalling_proxy(host: String, port: u16, stall_on: &'static [u8]) -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let local = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let (client, _) = listener.accept().await.unwrap();
+            let host = host.clone();
+            tokio::spawn(async move {
+                let Ok(server) = TcpStream::connect((host.as_str(), port)).await else {
+                    return;
+                };
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut server_read, mut server_write) = server.into_split();
+                let to_client = tokio::spawn(async move {
+                    let mut buf = vec![0_u8; 16 * 1024];
+                    loop {
+                        match server_read.read(&mut buf).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                if client_write.write_all(&buf[..n]).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+                let mut stalled = false;
+                let mut buf = vec![0_u8; 16 * 1024];
+                loop {
+                    match client_read.read(&mut buf).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            let chunk = &buf[..n];
+                            if !stalled && chunk.windows(stall_on.len()).any(|w| w == stall_on) {
+                                stalled = true;
+                            }
+                            if !stalled && server_write.write_all(chunk).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                }
+                // The client closed its side: close the upstream socket too, as a kernel would.
+                drop(server_write);
+                to_client.abort();
+            });
+        }
+    });
+    local
+}
+
+/// The advisory locks held in `pool`'s database, counted in `pg_locks`.
+async fn advisory_locks_held(pool: &PgPool) -> i64 {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted \
+         AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+/// A pool whose connections run through a proxy that stalls the session sending `stall_on`.
+async fn proxied_pool(f: &Fixture, stall_on: &'static [u8]) -> PgPool {
+    use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+    use std::str::FromStr;
+    let url = std::env::var("TEST_DATABASE_URL").unwrap();
+    let opts = PgConnectOptions::from_str(&url).unwrap();
+    let port = start_stalling_proxy(opts.get_host().to_owned(), opts.get_port(), stall_on).await;
+    PgPoolOptions::new()
+        .max_connections(4)
+        .connect_with(opts.host("127.0.0.1").port(port).database(f.db.db_name()))
+        .await
+        .unwrap()
+}
+
+/// Waits until no advisory lock is held in `pool`'s database, or fails after five seconds.
+async fn assert_lock_free(pool: &PgPool) {
+    let mut held = advisory_locks_held(pool).await;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while held > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        held = advisory_locks_held(pool).await;
+    }
+    assert_eq!(held, 0, "the advisory lock is still held");
+}
+
+/// A sweep whose lock session stalls on the release returns within the release limit with its
+/// result, frees the lock once the session closes, and leaves the next sweep free to take it.
+#[tokio::test]
+async fn egress_gc_lock_release_returns_when_the_session_stalls() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let now_ms = db_now_ms(&f.db.pool).await;
+    let old_ms = now_ms - 25 * 3_600 * 1_000;
+    let key = format!("egress/{org_id}/stalled-release.mp4");
+    f.store.put(&key, &mp4_sample(), "video/mp4", "stalled.mp4");
+    f.store.set_last_modified_ms(&key, old_ms);
+    let proxied = proxied_pool(&f, b"pg_advisory_unlock").await;
+    let deps = EgressGcDeps {
+        pool: proxied.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+
+    // Without a release limit the sweep never returns, and this outer limit fails the test.
+    let started = Instant::now();
+    let first = tokio::time::timeout(Duration::from_secs(20), run_egress_gc_once(&deps))
+        .await
+        .expect("the sweep did not return within 20 s: the lock release has no time limit");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(4),
+        "the release did not stall ({elapsed:?}), so this test proves nothing"
+    );
+    // The release limit is 5 s. The bound leaves 7 s for the rest of the sweep on a busy runner,
+    // and is still far below the 20 s outer limit that proves the hang.
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "the release took {elapsed:?}, more than the 5 s release limit and a 7 s margin"
+    );
+    let report = first.unwrap();
+    assert!(!report.skipped_locked, "the first sweep was skipped");
+    assert_eq!(
+        report.objects_deleted, 1,
+        "the sweep result is returned although only the release failed"
+    );
+
+    // The proxy closed the stalled session, so PostgreSQL frees the lock shortly after.
+    assert_lock_free(&f.db.pool).await;
+
+    let direct = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+    let second = run_egress_gc_once(&direct).await.unwrap();
+    assert!(
+        !second.skipped_locked,
+        "the second sweep was skipped: the lock leaked"
+    );
+    assert_eq!(second.objects_scanned, 0);
+
+    proxied.close().await;
+    f.finish().await;
+}
+
+/// A sweep whose lock session stalls on the try-lock itself fails within the same limit instead
+/// of hanging before the pass starts, and leaves the lock free for the next sweep.
+#[tokio::test]
+async fn egress_gc_lock_acquire_returns_when_the_session_stalls() {
+    let f = Fixture::new().await;
+    let proxied = proxied_pool(&f, b"pg_try_advisory_lock").await;
+    let deps = EgressGcDeps {
+        pool: proxied.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+
+    let started = Instant::now();
+    let first = tokio::time::timeout(Duration::from_secs(20), run_egress_gc_once(&deps))
+        .await
+        .expect("the sweep did not return within 20 s: the lock query has no time limit");
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_secs(4),
+        "the lock query did not stall ({elapsed:?}), so this test proves nothing"
+    );
+    assert!(
+        elapsed < Duration::from_secs(12),
+        "the lock query took {elapsed:?}, more than the 5 s limit and a 7 s margin"
+    );
+    assert!(
+        matches!(first.unwrap_err(), BlobError::Timeout),
+        "a stalled lock query fails the pass as a timeout"
+    );
+
+    assert_lock_free(&f.db.pool).await;
+
+    let direct = EgressGcDeps {
+        pool: f.db.pool.clone(),
+        store: f.store.clone(),
+        active_keys: Arc::new(NoActiveEgressKeys),
+    };
+    let second = run_egress_gc_once(&direct).await.unwrap();
+    assert!(
+        !second.skipped_locked,
+        "the second sweep was skipped: the lock leaked"
+    );
+
+    proxied.close().await;
+    f.finish().await;
+}
