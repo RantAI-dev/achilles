@@ -167,17 +167,21 @@ impl TeamEventsRemoval<PgConnection> for TerminatingEvents {
                         message: err.to_string(),
                         is_retryable: false,
                     })?;
-                sqlx::query(
-                    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+                let terminated: Vec<bool> = sqlx::query_scalar(
+                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity \
                      WHERE datname = current_database() AND pid <> pg_backend_pid() \
                        AND backend_type = 'client backend'",
                 )
-                .execute(&mut *admin)
+                .fetch_all(&mut *admin)
                 .await
                 .map_err(|err| TeamEventsError {
                     message: err.to_string(),
                     is_retryable: false,
                 })?;
+                assert!(
+                    !terminated.is_empty() && terminated.iter().all(|ended| *ended),
+                    "every other backend of this database was terminated: {terminated:?}"
+                );
             }
             self.inner.lock_team_events(conn, org_id, team_id).await
         })
