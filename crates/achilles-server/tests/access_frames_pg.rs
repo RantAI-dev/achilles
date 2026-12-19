@@ -309,7 +309,7 @@ async fn a_revoked_group_grant_frames_every_group_member_and_nobody_else() {
     assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
     assert!(
         got.iter()
-            .all(|d| d.data == json!({ "assetId": w.asset.to_string() }))
+            .all(|d| d.data == json!({ "assetId": w.asset.to_string(), "broad": true }))
     );
     assert!(!recipients(&got).contains(&w.stranger));
     db.finish().await;
@@ -335,7 +335,7 @@ async fn a_removed_parent_frames_the_old_space_people() {
     assert_eq!(recipients(&got), BTreeSet::from([w.member_a, w.member_b]));
     assert!(
         got.iter()
-            .all(|d| d.data == json!({ "assetId": w.asset.to_string() }))
+            .all(|d| d.data == json!({ "assetId": w.asset.to_string(), "broad": true }))
     );
     db.finish().await;
 }
@@ -363,7 +363,7 @@ async fn a_trashed_asset_frames_everyone_with_access_once() {
     );
     assert!(
         got.iter()
-            .all(|d| d.data == json!({ "assetId": w.asset.to_string() }))
+            .all(|d| d.data == json!({ "assetId": w.asset.to_string(), "broad": true }))
     );
     db.finish().await;
 }
@@ -409,7 +409,7 @@ async fn a_large_userset_revocation_frames_each_person_once() {
     assert_eq!(recipients(&got).len(), 501);
     assert!(
         got.iter()
-            .all(|d| d.data == json!({ "spaceId": w.space.to_string() }))
+            .all(|d| d.data == json!({ "spaceId": w.space.to_string(), "broad": true }))
     );
     db.finish().await;
 }
