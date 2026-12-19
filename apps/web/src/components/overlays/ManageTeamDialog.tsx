@@ -12,7 +12,7 @@ import {
 } from '../../api/queries/useTeams';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { formatMutationError } from '../../api/errors';
-import { buildTeamPickerCandidates } from '../../modules/admin/teamPickers';
+import { buildTeamPickerCandidates, buildTeamSpaceOptions } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
@@ -54,10 +54,11 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const canWorkspace = canAccess('workspace');
   const canPresence = canAccess('presence');
   const canContacts = canAccess('contacts');
-  const spaceLocked = route('contacts') === 'api';
-  const spaceEditable = canWorkspace && !spaceLocked;
-
   const isOrgAdminUser = canDeleteOrCreateTeam(currentUser);
+  // Only organization owners and admins may change the default Space (the server
+  // refuses everyone else with 403); every other viewer sees it read-only.
+  const spaceEditable = canWorkspace && isOrgAdminUser;
+  const spaceLocked = !isOrgAdminUser;
   const canManage = team ? canManageTeam(currentUser, team) : false;
   const dialogOpen = open && Boolean(team) && canManage;
 
@@ -131,13 +132,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
       const label = spacesQuery.isError ? 'Spaces could not be loaded' : 'Loading Spaces…';
       return [{ value: team?.defaultSpaceId ?? '__none__', label }];
     }
-    const options = visible.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
-    const currentId = team?.defaultSpaceId ?? null;
-    if (currentId && !visible.some((s) => s.id === currentId)) {
-      return [{ value: currentId, label: 'A Space you cannot see' }, ...options];
-    }
-    return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
-  }, [spacesQuery.data, spacesQuery.isError, team?.defaultSpaceId]);
+    return buildTeamSpaceOptions(visible, team?.id, team?.defaultSpaceId);
+  }, [spacesQuery.data, spacesQuery.isError, team?.defaultSpaceId, team?.id]);
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -189,6 +185,10 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         if (cleanedHandle !== team.handle) patch.handle = cleanedHandle;
         if (nextDescription !== team.description) patch.description = nextDescription;
         if (effectiveLeadId !== team.leadId) patch.leadId = effectiveLeadId;
+        if (pickedSpaceId !== null) {
+          const nextSpaceId = pickedSpaceId === '__none__' ? null : pickedSpaceId;
+          if (nextSpaceId !== (team.defaultSpaceId ?? null)) patch.defaultSpaceId = nextSpaceId;
+        }
         if (Object.keys(patch).length > 0) {
           await updateTeamMutation.mutateAsync({ teamId: team.id, patch });
         }
@@ -212,7 +212,9 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         await removeMemberMutation.mutateAsync({ teamId: team.id, userId });
       }
 
-      if (spaceEditable && pickedSpaceId !== null) {
+      // On the local (demo) door the context is the record; on the API door the PATCH
+      // above already saved it and the refreshed team reads follow.
+      if (spaceEditable && route('contacts') !== 'api' && pickedSpaceId !== null) {
         setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
 
@@ -404,7 +406,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                     />
                     {spaceLocked && (
                       <p id="team-space-locked" className="text-[11px] text-muted-foreground">
-                        The team's Space cannot be changed here yet.
+                        Only organization owners and admins can change the default Space.
                       </p>
                     )}
                   </div>

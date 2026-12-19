@@ -193,16 +193,49 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
         Box::pin(async move {
             let org = OrgId::new(org_id).map_err(|_| failure("invalid org id", false))?;
             let ctx = audit_context(actor)?;
-            let space_ids: Vec<Uuid> = sqlx::query_scalar(
-                "SELECT id FROM workspace_spaces WHERE org_id = $1 AND team_id = $2 \
+            // The team's own Spaces plus the Space its link names (a company Space may
+            // be shared with other teams), locked together in id order. The caller
+            // already holds the team row lock, so the link cannot move meanwhile.
+            let default_space_id: Option<Uuid> = sqlx::query_scalar::<_, Option<Uuid>>(
+                "SELECT default_space_id FROM teams WHERE org_id = $1 AND id = $2",
+            )
+            .bind(org_id)
+            .bind(team_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(|err| from_database(&err))?
+            .flatten();
+            let spaces: Vec<(Uuid, Option<Uuid>)> = sqlx::query_as(
+                "SELECT id, team_id FROM workspace_spaces \
+                 WHERE org_id = $1 AND (team_id = $2 OR id = $3) \
                  ORDER BY id ASC FOR UPDATE",
             )
             .bind(org_id)
             .bind(team_id)
+            .bind(default_space_id)
             .fetch_all(&mut *conn)
             .await
             .map_err(|err| from_database(&err))?;
-            for space_id in space_ids {
+            for (space_id, space_team_id) in spaces {
+                if space_team_id != Some(team_id) {
+                    // A company Space the team merely pointed at: no team tuples to
+                    // drop, only the flag below, set from the links that remain.
+                    sqlx::query(
+                        "UPDATE workspace_spaces \
+                         SET is_team_default = EXISTS (\
+                             SELECT 1 FROM teams \
+                             WHERE org_id = $1 AND default_space_id = $2 AND id <> $3), \
+                             updated_at = now() \
+                         WHERE org_id = $1 AND id = $2",
+                    )
+                    .bind(org_id)
+                    .bind(space_id)
+                    .bind(team_id)
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(|err| from_database(&err))?;
+                    continue;
+                }
                 let space = ObjectRef::new(
                     ObjectType::new("space").map_err(|_| failure("invalid object type", false))?,
                     space_id,
@@ -217,12 +250,19 @@ impl TeamSpaceProvisioner<PgConnection> for PgTeamSpaceProvisioner {
                     .map_err(|err| {
                         failure("deleting the Space tuples failed", err.is_retryable())
                     })?;
+                // Set from the links that remain (this team excluded, since its row
+                // goes next): another team's link to this Space keeps the flag.
                 sqlx::query(
-                    "UPDATE workspace_spaces SET is_team_default = false, updated_at = now() \
+                    "UPDATE workspace_spaces \
+                     SET is_team_default = EXISTS (\
+                         SELECT 1 FROM teams \
+                         WHERE org_id = $1 AND default_space_id = $2 AND id <> $3), \
+                         updated_at = now() \
                      WHERE org_id = $1 AND id = $2",
                 )
                 .bind(org_id)
                 .bind(space_id)
+                .bind(team_id)
                 .execute(&mut *conn)
                 .await
                 .map_err(|err| from_database(&err))?;

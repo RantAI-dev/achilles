@@ -13,7 +13,17 @@ export const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,49}$/;
 const MAX_NAME_LEN = 120;
 const MAX_DESCRIPTION_LEN = 500;
 const CREATE_TEAM_KEYS = new Set(['handle', 'name', 'description', 'leadId', 'memberIds', 'autoSpace']);
-const PATCH_TEAM_KEYS = new Set(['handle', 'name', 'description', 'leadId', 'autoSpace']);
+const PATCH_TEAM_KEYS = new Set([
+  'handle',
+  'name',
+  'description',
+  'leadId',
+  'autoSpace',
+  'defaultSpaceId',
+]);
+
+/** The one message every refused default Space gives, as on the server. */
+export const DEFAULT_SPACE_MESSAGE = 'Choose a company Space or a Space that belongs to this team.';
 
 export function isEligibleTeamMember(store: DemoStore, orgId: string, userId: string): boolean {
   const membership = store.findMembership(orgId, userId);
@@ -145,6 +155,9 @@ export function validatePatchTeamShape(obj: Record<string, unknown>): FieldError
   if ('autoSpace' in obj && obj.autoSpace !== null && typeof obj.autoSpace !== 'boolean') {
     errors.push(fieldError('/autoSpace', 'invalid_type', 'autoSpace must be a boolean.'));
   }
+  if ('defaultSpaceId' in obj && obj.defaultSpaceId !== null && typeof obj.defaultSpaceId !== 'string') {
+    errors.push(fieldError('/defaultSpaceId', 'invalid_type', 'defaultSpaceId must be a string.'));
+  }
   return errors;
 }
 
@@ -153,7 +166,15 @@ export function validatePatchTeamFields(
   orgId: string,
   obj: Record<string, unknown>
 ):
-  | { ok: true; handle?: string; name?: string; description?: string; leadId?: string; autoSpace?: boolean }
+  | {
+      ok: true;
+      handle?: string;
+      name?: string;
+      description?: string;
+      leadId?: string;
+      autoSpace?: boolean;
+      defaultSpaceId?: string | null;
+    }
   | { ok: false; errors: FieldError[] } {
   const errors: FieldError[] = [];
   let handle: string | undefined;
@@ -161,6 +182,7 @@ export function validatePatchTeamFields(
   let description: string | undefined;
   let leadId: string | undefined;
   let autoSpace: boolean | undefined;
+  let defaultSpaceId: string | null | undefined;
 
   if ('handle' in obj) {
     if (obj.handle === null) errors.push(fieldError('/handle', 'invalid', 'Handle cannot be null.'));
@@ -217,8 +239,21 @@ export function validatePatchTeamFields(
     } else autoSpace = obj.autoSpace;
   }
 
+  // `null` clears the link; a malformed id gets the same message as every refused Space.
+  if ('defaultSpaceId' in obj) {
+    if (obj.defaultSpaceId === null) defaultSpaceId = null;
+    else if (typeof obj.defaultSpaceId !== 'string') {
+      errors.push(fieldError('/defaultSpaceId', 'invalid_type', 'defaultSpaceId must be a string.'));
+    } else {
+      const parsed = parseUuid(obj.defaultSpaceId);
+      if (!parsed) {
+        errors.push(fieldError('/defaultSpaceId', 'invalid', DEFAULT_SPACE_MESSAGE));
+      } else defaultSpaceId = parsed;
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
-  return { ok: true, handle, name, description, leadId, autoSpace };
+  return { ok: true, handle, name, description, leadId, autoSpace, defaultSpaceId };
 }

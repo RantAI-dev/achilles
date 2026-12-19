@@ -40,7 +40,10 @@ export function viewedSpace(ctx: RequestContext, caller: CallerContext, spaceId:
 }
 
 function isTeamDefault(ctx: RequestContext, space: SpaceRecord): boolean {
-  return space.teamId !== null && ctx.store.teams.get(space.teamId)?.defaultSpaceId === space.id;
+  // Any team's link keeps the flag, including several teams on one company Space.
+  return [...ctx.store.teams.values()].some(
+    (t) => t.orgId === space.orgId && t.defaultSpaceId === space.id
+  );
 }
 
 /** The fields of a Space the caller may create: a team needs a team, a private Space lists its managers. */

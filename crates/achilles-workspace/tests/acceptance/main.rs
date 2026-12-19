@@ -27,4 +27,5 @@ mod sharing_notify;
 mod spaces;
 mod spaces_pool;
 mod support;
+mod team_default_space;
 mod team_space;

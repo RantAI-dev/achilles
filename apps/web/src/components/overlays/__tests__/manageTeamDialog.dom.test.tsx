@@ -69,7 +69,7 @@ function Switcher() {
   return null;
 }
 
-function spaceFixture(id: string, name: string) {
+function spaceFixture(id: string, name: string, extra: Record<string, unknown> = {}) {
   return {
     id,
     name,
@@ -81,6 +81,7 @@ function spaceFixture(id: string, name: string) {
     access: { role: 'manager' },
     createdAt: AT,
     updatedAt: AT,
+    ...extra,
   };
 }
 
@@ -350,6 +351,7 @@ describe('ManageTeamDialog', () => {
             })),
             nextCursor: null,
           }),
+        [`PATCH /v1/teams/${seededTeam.id}`]: (body) => Response.json({ ...seededTeam, ...(body as object) }),
         [`DELETE /v1/teams/${seededTeam.id}`]: () => new Response(null, { status: 204 }),
       },
       { migrated: features }
@@ -426,6 +428,7 @@ describe('ManageTeamDialog', () => {
   it('names a default Space outside the visible list and offers no None for it', async () => {
     mountSeededDialog({
       door: 'demo',
+      asLead: false,
       spaces: [spaceFixture('65b745b4-94e0-54c3-973e-c8f7d9271ecb', 'Finance & Ops')],
     });
 
@@ -456,12 +459,12 @@ describe('ManageTeamDialog', () => {
     expect(picker.hasAttribute('data-disabled') || picker.disabled).toBe(true);
   });
 
-  it('locks the Space picker on the API door, shows the current Space, and saves members only', async () => {
+  it('locks the Space picker for a non-admin lead on the API door, shows the current Space, and saves members only', async () => {
     const snap = seedWorkspaceDataSource.loadInitialSnapshot();
     const team = snap.teams.find((t) => t.defaultSpaceId)!;
     const { calls } = mountSeededDialog({
       door: 'api',
-      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id })],
       extra: {
         [`POST /v1/teams/${team.id}/members`]: (body) =>
           Response.json(
@@ -477,7 +480,9 @@ describe('ManageTeamDialog', () => {
     const spaceSelect = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
     expect(spaceSelect.hasAttribute('data-disabled') || (spaceSelect as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(spaceSelect.textContent).toContain('Product & Engineering'));
-    const reason = within(dialog).getByText("The team's Space cannot be changed here yet.");
+    const reason = within(dialog).getByText(
+      'Only organization owners and admins can change the default Space.'
+    );
     expect(spaceSelect.getAttribute('aria-describedby')).toBe(reason.id);
     expect(within(dialog).getByText(`Team Lead self-service · Manage members for @${team.handle}.`)).toBeTruthy();
     expect(within(dialog).getByText('Team Lead self-service · Members editable')).toBeTruthy();
@@ -499,7 +504,7 @@ describe('ManageTeamDialog', () => {
     const { calls } = mountSeededDialog({
       door: 'demo',
       asLead: false,
-      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id })],
       extra: {
         [`PATCH /v1/teams/${team.id}`]: (body) => Response.json({ ...team, ...(body as object) }),
         [`POST /v1/teams/${team.id}/members`]: () =>
@@ -563,6 +568,100 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
     await within(dialog).findByRole('alert');
     await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
+  });
+
+  it('reads the Spaces again after the default Space is changed', async () => {
+    const { calls, team, dialog, spacesReads, before } = await openForWrites();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Linked Default Space' }));
+    await userEvent.click(await screen.findByRole('option', { name: /None/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
+      defaultSpaceId: null,
+    });
+    await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
+  });
+
+  const HANDBOOK = '65b745b4-94e0-54c3-973e-c8f7d9271ecb';
+  const SECRETS = '0193b2c4-0000-7000-8000-0000000000c1';
+  const THEIRS = '0193b2c4-0000-7000-8000-0000000000c2';
+
+  /** An org admin on the API door, with company, private and other-team Spaces on offer. */
+  async function openAdminOnApiDoor(patch: Route) {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls } = mountSeededDialog({
+      door: 'api',
+      asLead: false,
+      spaces: [
+        spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id }),
+        spaceFixture(HANDBOOK, 'Handbook', { visibility: 'company' }),
+        spaceFixture(SECRETS, 'Secrets', { visibility: 'private' }),
+        spaceFixture(THEIRS, 'Theirs', { visibility: 'team', teamId: 'some-other-team' }),
+      ],
+      extra: { [`PATCH /v1/teams/${team.id}`]: patch },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    const picker = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
+    await waitFor(() => expect(picker.textContent).toContain('Product & Engineering'));
+    return { calls, team, dialog, picker };
+  }
+
+  it('lists only allowed Spaces for an org admin and sends defaultSpaceId in the PATCH', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls, dialog, picker } = await openAdminOnApiDoor((body) =>
+      Response.json({ ...team, ...(body as object) })
+    );
+    expect(picker.hasAttribute('data-disabled') || (picker as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(picker);
+    const labels = (await screen.findAllByRole('option')).map((o) => o.textContent ?? '');
+    expect(labels.some((l) => l.includes('Handbook'))).toBe(true);
+    expect(labels.some((l) => l.includes('Secrets'))).toBe(false);
+    expect(labels.some((l) => l.includes('Theirs'))).toBe(false);
+    await userEvent.click(await screen.findByRole('option', { name: /Handbook/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
+      defaultSpaceId: HANDBOOK,
+    });
+  });
+
+  it('changes the default Space by keyboard', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls, dialog, picker } = await openAdminOnApiDoor((body) =>
+      Response.json({ ...team, ...(body as object) })
+    );
+    (picker as HTMLElement).focus();
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
+      defaultSpaceId: HANDBOOK,
+    });
+  });
+
+  it('shows the server refusal for a Space in plain words', async () => {
+    const { dialog, picker } = await openAdminOnApiDoor(() =>
+      envelope(400, 'invalid_request', {
+        errors: [
+          {
+            field: '/defaultSpaceId',
+            code: 'invalid',
+            message: 'Choose a company Space or a Space that belongs to this team.',
+          },
+        ],
+      })
+    );
+    await userEvent.click(picker);
+    await userEvent.click(await screen.findByRole('option', { name: /Handbook/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Choose a company Space or a Space that belongs to this team.'
+    );
   });
 
   it('reads the Spaces again after the team is deleted', async () => {
