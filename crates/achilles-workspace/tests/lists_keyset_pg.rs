@@ -230,7 +230,7 @@ async fn updated_at_keyset_stays_an_index_condition_under_a_generic_plan() {
             ">",
         ),
     ] {
-        let sql = list_sql(View::MyDrive, sort);
+        let sql = list_sql(View::MyDrive, sort, true);
         let plan = generic_plan(
             &pool,
             "drive_updated_probe",
@@ -259,6 +259,35 @@ async fn updated_at_keyset_stays_an_index_condition_under_a_generic_plan() {
     db.finish().await;
 }
 
+/// A first page compares no row with a cursor: a bound that admits every row still costs a
+/// comparison per row where the view scans the table (Shared with me).
+#[test]
+fn a_first_page_carries_no_keyset() {
+    for view in [View::MyDrive, View::SharedWithMe, View::Trash] {
+        for key in [
+            AssetSortKey::UpdatedAt,
+            AssetSortKey::Title,
+            AssetSortKey::Owner,
+            AssetSortKey::Kind,
+            AssetSortKey::Space,
+            AssetSortKey::TrashedAt,
+        ] {
+            let sort = AssetSort {
+                key,
+                descending: true,
+            };
+            assert!(
+                !list_sql(view, sort, false).contains("$12"),
+                "{view:?} {key:?}"
+            );
+            assert!(
+                list_sql(view, sort, true).contains("$12"),
+                "{view:?} {key:?}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn non_indexed_sorts_sort_under_a_generic_plan() {
     let db = TestDb::new().await;
@@ -283,6 +312,7 @@ async fn non_indexed_sorts_sort_under_a_generic_plan() {
                 key,
                 descending: true,
             },
+            true,
         );
         let plan = generic_plan(
             &pool,
@@ -343,6 +373,7 @@ async fn trashed_at_keyset_stays_an_index_condition_under_a_generic_plan() {
             key: AssetSortKey::TrashedAt,
             descending: true,
         },
+        true,
     );
     let plan = generic_plan(
         &pool,
@@ -421,7 +452,7 @@ async fn assert_paging_matches_one_page(
 }
 
 /// Paging every sort over mixed data (tied timestamps and titles, equal owner names,
-/// unseen Space) returns the one-page order exactly: the sentinel first page and the
+/// unseen Space) returns the one-page order exactly: the cursorless first page and the
 /// tied-row cursors neither skip nor repeat a row.
 #[tokio::test]
 async fn paging_every_sort_on_mixed_data_matches_the_one_page_order() {
