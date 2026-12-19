@@ -312,7 +312,12 @@ impl PermissionService for StoreDown {
         _relation: &'a Relation,
         _object: &'a ObjectRef,
     ) -> BoxFuture<'a, Result<bool, PermError>> {
-        Box::pin(async { Err(PermError::Storage("store is down".to_owned())) })
+        Box::pin(async {
+            Err(PermError::Storage {
+                cause: "store is down".to_owned(),
+                is_retryable: false,
+            })
+        })
     }
 
     fn list_objects<'a>(
@@ -322,7 +327,12 @@ impl PermissionService for StoreDown {
         _relation: &'a Relation,
         _object_type: &'a ObjectType,
     ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
-        Box::pin(async { Err(PermError::Storage("store is down".to_owned())) })
+        Box::pin(async {
+            Err(PermError::Storage {
+                cause: "store is down".to_owned(),
+                is_retryable: false,
+            })
+        })
     }
 }
 

@@ -47,17 +47,19 @@ impl MemoryPermissionService {
     fn lock_write(
         &self,
     ) -> Result<RwLockWriteGuard<'_, BTreeMap<OrgId, BTreeSet<Tuple>>>, PermError> {
-        self.tuples
-            .write()
-            .map_err(|_| PermError::Storage("the in-memory tuple store is poisoned".to_owned()))
+        self.tuples.write().map_err(|_| PermError::Storage {
+            cause: "the in-memory tuple store is poisoned".to_owned(),
+            is_retryable: false,
+        })
     }
 
     fn lock_read(
         &self,
     ) -> Result<RwLockReadGuard<'_, BTreeMap<OrgId, BTreeSet<Tuple>>>, PermError> {
-        self.tuples
-            .read()
-            .map_err(|_| PermError::Storage("the in-memory tuple store is poisoned".to_owned()))
+        self.tuples.read().map_err(|_| PermError::Storage {
+            cause: "the in-memory tuple store is poisoned".to_owned(),
+            is_retryable: false,
+        })
     }
 }
 

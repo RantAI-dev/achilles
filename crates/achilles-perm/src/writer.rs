@@ -52,7 +52,7 @@ impl PgTupleWriter {
                 .bind(subject_relation)
                 .execute(&mut *conn)
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             if inserted.rows_affected() > 0 {
                 achilles_audit::record(conn, &event(org, ctx, GRANTED, tuple)).await?;
             }
@@ -112,7 +112,7 @@ impl PgTupleWriter {
                 .bind(subject_relation)
                 .fetch_optional(&mut *conn)
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             if let Some(tuple_id) = deleted_id {
                 achilles_audit::record(conn, &event(org, ctx, REVOKED, tuple)).await?;
                 insert_outbox_event(conn, &revocation_outbox_event(org, tuple_id, tuple)).await?;
