@@ -101,12 +101,12 @@ fn errors_map_to_registry_codes_without_leaking_storage_text() {
         "connection to 10.0.0.5:5432 failed: password authentication failed for user achilles";
     let storage = ApiError::from(PermError::Storage {
         cause: secret.to_owned(),
-        is_retryable: false,
+        retry: achilles_core::error::RetryClass::Refused,
     });
     assert_eq!(storage.code(), ErrorCode::Internal);
     let retryable = ApiError::from(PermError::Storage {
         cause: secret.to_owned(),
-        is_retryable: true,
+        retry: achilles_core::error::RetryClass::Retryable,
     });
     assert_eq!(
         retryable.code(),
@@ -125,7 +125,7 @@ fn errors_map_to_registry_codes_without_leaking_storage_text() {
     );
     let lock_timeout = ApiError::from(PermError::Storage {
         cause: "error returned from database: canceling statement due to lock timeout".to_owned(),
-        is_retryable: true,
+        retry: achilles_core::error::RetryClass::Retryable,
     });
     assert_eq!(lock_timeout.code(), ErrorCode::Unavailable);
     assert_eq!(

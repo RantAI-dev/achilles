@@ -315,7 +315,7 @@ impl PermissionService for StoreDown {
         Box::pin(async {
             Err(PermError::Storage {
                 cause: "store is down".to_owned(),
-                is_retryable: false,
+                retry: achilles_core::error::RetryClass::Refused,
             })
         })
     }
@@ -330,7 +330,7 @@ impl PermissionService for StoreDown {
         Box::pin(async {
             Err(PermError::Storage {
                 cause: "store is down".to_owned(),
-                is_retryable: false,
+                retry: achilles_core::error::RetryClass::Refused,
             })
         })
     }
