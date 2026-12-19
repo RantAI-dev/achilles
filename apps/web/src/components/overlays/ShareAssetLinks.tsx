@@ -91,11 +91,19 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
     const delay = end - Date.now();
     if (delay <= 0) return;
     const timer = setTimeout(() => setNowMs(Date.now()), delay + 25);
-    return () => clearTimeout(timer);
+    // Timers stand still while the computer sleeps: on return, measure the time again.
+    const onReturn = () => setNowMs(Date.now());
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('focus', onReturn);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onReturn);
+      window.removeEventListener('focus', onReturn);
+    };
   }, [link.expiresAt]);
   const expired =
     link.status === 'expired' ||
-    (link.expiresAt != null && Date.parse(link.expiresAt) <= nowMs);
+    (link.status === 'live' && link.expiresAt != null && Date.parse(link.expiresAt) <= nowMs);
   const live = link.status === 'live' && !expired;
   const linkName = `link by ${creatorName}, ${dateLabel(link.createdAt, true)}`;
   const pending = updateLink.isPending || revokeLink.isPending;
