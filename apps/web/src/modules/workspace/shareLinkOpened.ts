@@ -174,7 +174,9 @@ function endShareLink(frame: unknown): void {
   endOpenedShareLink(
     data.reason === 'revoked'
       ? 'This share link was revoked.'
-      : 'This share link was changed. Open it again to see the file.'
+      : data.reason === 'asset_trashed'
+        ? 'This file is in Trash. Open the link again after it is restored.'
+        : 'This share link was changed. Open it again to see the file.'
   );
 }
 

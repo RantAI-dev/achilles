@@ -23,7 +23,11 @@ export const SHARE_LINK_REVOKED_MESSAGE = 'The share link is revoked.';
 
 export type ShareLinkStatus = 'live' | 'expired' | 'revoked' | 'creator_inactive';
 
-export type ShareLinkRevokedReason = 'revoked' | 'role_lowered' | 'expiry_shortened';
+export type ShareLinkRevokedReason =
+  | 'revoked'
+  | 'role_lowered'
+  | 'expiry_shortened'
+  | 'asset_trashed';
 
 /** The audience of a create body: `members` or `members_and_guests`; anything else is refused. */
 export function parseLinkAudience(raw: string): ShareLinkAudience | undefined {
