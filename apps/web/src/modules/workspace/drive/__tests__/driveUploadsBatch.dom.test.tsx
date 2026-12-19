@@ -1,8 +1,8 @@
 // A batch of small images uploaded at once on the demo door: each one (300x200, inside the
 // 400x400 thumbnail cap) gains a stored thumbnail at its native size, and the batch's list
-// refreshes merge through the throttle scheduler — the first landing refreshes at once,
-// later landings share at most one round per window while busy, and emptying the queue
-// flushes at once. The bound asserted below is that formula over the batch's elapsed time
+// refreshes merge through the throttle scheduler: the first landing refreshes at once and
+// emptying the queue flushes at once. The one round per window in between rarely fires here,
+// because the batch keeps the thread busy; refreshScheduler.test.ts proves it. The bound asserted below is that formula over the batch's elapsed time
 // (one read per active list query per round), never one round per file. Every thumbnail
 // then appears in the grid without a reload, the last one included; a batch where one
 // thumbnail store fails still shows the other thumbnails; a finished file appears in the

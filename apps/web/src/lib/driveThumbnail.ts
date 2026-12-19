@@ -20,7 +20,7 @@ export interface DriveThumbnailSize {
  * keeps its native size (never enlarged): the grid shows its stored copy, so a small image
  * still needs one, re-encoded at the size it was uploaded at.
  */
-export function driveThumbnailSize(width: number, height: number): DriveThumbnailSize | null {
+export function driveThumbnailSize(width: number, height: number): DriveThumbnailSize {
   if (width <= DRIVE_THUMBNAIL_MAX_PX && height <= DRIVE_THUMBNAIL_MAX_PX) {
     return { width: Math.max(1, width), height: Math.max(1, height) };
   }
@@ -49,7 +49,6 @@ export async function makeDriveThumbnail(file: Blob): Promise<Blob | null> {
     const bitmap = await createImageBitmap(file);
     try {
       const size = driveThumbnailSize(bitmap.width, bitmap.height);
-      if (size === null) return null;
       const canvas = createThumbnailCanvas(size.width, size.height);
       const context = canvas?.getContext('2d') as
         | CanvasRenderingContext2D
