@@ -316,4 +316,44 @@ describe('demo revocation frames', () => {
     ]);
     expect(framesOf(ownerFrames, 'share_link.revoked')).toEqual([]);
   });
+
+  it('remove-all frames the person once per removed grant, as single removal does', async () => {
+    const { store, person, call, listen, framesOf, makeAsset, makeSpace } = setup();
+    const owner = await person();
+    const member = await person();
+    const stranger = await person();
+    const spaceId = makeSpace(owner, [member.userId]);
+    const firstId = await makeAsset(owner, spaceId);
+    const secondId = await makeAsset(owner, spaceId);
+    for (const [seq, assetId] of [
+      [1, firstId],
+      [2, secondId],
+    ] as const) {
+      store.workspace.grants.push({
+        id: randomUuid(),
+        orgId: owner.orgId,
+        assetId,
+        subjectType: 'user',
+        subjectId: member.userId,
+        role: 'viewer',
+        grantedBy: owner.userId,
+        createdAt: store.nowIso(),
+        seq,
+      });
+    }
+    const memberFrames = listen(member);
+    const strangerFrames = listen(stranger);
+
+    const res = await call(
+      owner,
+      'POST',
+      `/v1/workspace/spaces/${spaceId}/members/${member.userId}/remaining-direct-grants/remove-all`,
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { removedCount: number }).removedCount).toBe(2);
+    const framed = framesOf(memberFrames, 'permission.revoked').map((frame) => frame.data.assetId);
+    expect([...framed].sort()).toEqual([firstId, secondId].sort());
+    expect(framesOf(strangerFrames, 'permission.revoked')).toEqual([]);
+    expect(store.workspace.grants.filter((g) => g.subjectId === member.userId)).toEqual([]);
+  });
 });

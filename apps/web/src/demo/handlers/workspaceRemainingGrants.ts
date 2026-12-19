@@ -18,6 +18,7 @@ import {
 } from '../workspaceLists';
 import type { AssetGrantRecord } from '../workspaceStore';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
+import { deleteGrantRecord } from './workspaceGrants';
 
 type RemainingDirectGrantResponse = components['schemas']['RemainingDirectGrantResponse'];
 
@@ -111,8 +112,11 @@ export function handleListRemainingDirectGrants(ctx: RequestContext): Response {
     after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
     if (after === null) return invalid(ctx.requestId, [fieldError('/cursor', 'invalid', 'Cursor is invalid.')]);
   }
-  const page = keysetPage(keyed(scan(ctx, caller, spaceId, userId)), false, after, limit.limit);
-  const data = page.data.filter((row) => mayRemove(ctx, caller, row)).map(describe);
+  // Filter before paging, as the server does: a cursor never names a grant this
+  // caller may not remove.
+  const visible = scan(ctx, caller, spaceId, userId).filter((row) => mayRemove(ctx, caller, row));
+  const page = keysetPage(keyed(visible), false, after, limit.limit);
+  const data = page.data.map(describe);
   const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
   return jsonResponse({ data, nextCursor }, 200, ctx.requestId);
 }
@@ -152,13 +156,7 @@ export function handleRemoveAllRemainingDirectGrants(ctx: RequestContext): Respo
     if (!asset || asset.spaceId !== spaceId || asset.trashedAt !== null) continue;
     if (!mayRemove(ctx, caller, row)) continue;
     if (!ctx.store.workspace.grants.includes(row.grant)) continue;
-    ctx.store.workspace.grants = ctx.store.workspace.grants.filter((g) => g !== row.grant);
-    ctx.store.audit(caller.orgId, 'workspace.asset_unshared', 'asset', row.assetId, {
-      grantId: row.grant.id,
-      subjectType: row.grant.subjectType,
-      subjectId: row.grant.subjectId,
-      role: row.grant.role,
-    });
+    deleteGrantRecord(ctx.store, caller, row.grant);
     removedCount += 1;
   }
   const continueFrom =
