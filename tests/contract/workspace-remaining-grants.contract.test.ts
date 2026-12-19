@@ -183,6 +183,61 @@ describeContract("workspace-spaces", (target) => {
     expect(fieldsOf((await badId.json()) as ErrorEnvelope)).toEqual(["/spaceId"]);
   });
 
+  test("a cursor minted for another Space or person is refused on the list and on remove-all", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const mira = await person(target(), "member", org.orgId);
+    const other = await person(target(), "member", org.orgId);
+    const { spaceId, doc } = await privateSpaceWithDoc(org.owner, mira);
+    await grant(org.owner, doc.id, mira.email, "viewer");
+    for (const title of ["Charlie", "Delta"]) {
+      const extra = await createAsset(org.owner, title, spaceId);
+      await grant(org.owner, extra.id, mira.email, "viewer");
+    }
+    const elsewhere = await json<{ id: string }>(
+      await api(target(), "POST", SPACES, { cookie: org.owner.cookie, body: { name: "Elsewhere", visibility: "company" } }),
+      201,
+    );
+
+    const first = await json<RemainingPage>(
+      await api(target(), "GET", `${remainingPath(spaceId, mira.userId)}?limit=2`, { cookie: org.owner.cookie }),
+      200,
+    );
+    const cursor = first.nextCursor;
+    expect(cursor).not.toBeNull();
+
+    // The same cursor under another Space or another person: 400 on /cursor, both
+    // operations, never a silent page of somebody else's grants.
+    for (const path of [
+      `${remainingPath(elsewhere.id, mira.userId)}?cursor=${encodeURIComponent(cursor!)}`,
+      `${remainingPath(spaceId, other.userId)}?cursor=${encodeURIComponent(cursor!)}`,
+    ]) {
+      const refused = await api(target(), "GET", path, { cookie: org.owner.cookie });
+      expect(refused.status).toBe(400);
+      expect(fieldsOf((await refused.json()) as ErrorEnvelope)).toEqual(["/cursor"]);
+    }
+    for (const path of [
+      `${remainingPath(elsewhere.id, mira.userId, "/remove-all")}?cursor=${encodeURIComponent(cursor!)}`,
+      `${remainingPath(spaceId, other.userId, "/remove-all")}?cursor=${encodeURIComponent(cursor!)}`,
+    ]) {
+      const refused = await api(target(), "POST", path, { cookie: org.owner.cookie });
+      expect(refused.status).toBe(400);
+      expect(fieldsOf((await refused.json()) as ErrorEnvelope)).toEqual(["/cursor"]);
+    }
+
+    // In its own scope the cursor still continues the walk.
+    const continued = await json<RemoveAllOutcome>(
+      await api(
+        target(),
+        "POST",
+        `${remainingPath(spaceId, mira.userId, "/remove-all")}?cursor=${encodeURIComponent(cursor!)}`,
+        { cookie: org.owner.cookie },
+      ),
+      200,
+    );
+    expect(continued).toEqual({ removedCount: 1, nextCursor: null });
+  });
+
   test("remove-all deletes through the single path, audits once per grant, and repeats to zero", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
