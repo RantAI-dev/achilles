@@ -163,10 +163,38 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let link = link_access(&mut tx, &ctx, token).await?;
-        let row = fetch_asset_row(&mut *tx, caller.org_id, link.asset_id, AssetRowLock::None)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
-        let mut asset = load_view(&mut tx, &ctx, &row).await?;
+        self.finish_open(tx, &ctx, link).await
+    }
+
+    /// Opens a link by its id for a caller who opened it by token before: the same checks as
+    /// [`Self::open_share_link`], with the use-row requirement instead of the token (W4-35 review:
+    /// an open tab asks again by id when its end date arrives, and stays if the link now lives).
+    pub async fn open_share_link_by_id(
+        &self,
+        caller: &WorkspaceCaller,
+        link_id: Uuid,
+    ) -> Result<OpenedShareLink, WorkspaceError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
+        let link = link_access_by_id(&mut tx, &ctx, link_id).await?;
+        self.finish_open(tx, &ctx, link).await
+    }
+
+    async fn finish_open(
+        &self,
+        mut tx: sqlx::Transaction<'_, sqlx::Postgres>,
+        ctx: &WorkspaceContext<'_>,
+        link: LinkAccess,
+    ) -> Result<OpenedShareLink, WorkspaceError> {
+        let row = fetch_asset_row(
+            &mut *tx,
+            ctx.caller.org_id,
+            link.asset_id,
+            AssetRowLock::None,
+        )
+        .await?
+        .ok_or(WorkspaceError::NotFound)?;
+        let mut asset = load_view(&mut *tx, ctx, &row).await?;
         asset.access.role = raise_role(asset.access.role, link.role);
         tx.commit().await?;
         Ok(OpenedShareLink { asset, link })

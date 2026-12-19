@@ -560,9 +560,11 @@ describe('expiresAt: null takes the end date off; absent leaves it', () => {
     seen.stop();
 
     const changes = store.auditLogs.filter((row) => row.action === 'workspace.share_link_changed');
-    const last = changes[changes.length - 1].metadata as { expiresAtFrom: unknown; expiresAtTo: unknown };
-    expect(last.expiresAtFrom).not.toBeNull();
-    expect(last.expiresAtTo).toBeNull();
+    const last = changes[changes.length - 1];
+    const lastMeta = last.metadata as { expiresAtFrom: unknown; expiresAtTo: unknown };
+    expect(lastMeta.expiresAtFrom).not.toBeNull();
+    expect(lastMeta.expiresAtTo).toBeNull();
+    expect(last.actorId).toBe(idOf('alex@rantai.test'));
   });
 
   test('PATCH without expiresAt leaves the date; PATCH with a date sets it', async () => {

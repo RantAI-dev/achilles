@@ -7,6 +7,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike, Transport } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
@@ -224,6 +225,44 @@ describe('opening a share link: the review fixes', () => {
       { timeout: 4000 }
     );
     expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+  });
+
+  it('6: a link whose end date was taken off stays open when the old end arrives', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer', 'members', {
+      expiresAt: new Date(Date.now() + 1500).toISOString(),
+    });
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    // The owner takes the end date off while Jordan's tab is open.
+    demoRuntime!.fetch.setActingUser(ALEX_ID);
+    const patched = await demoRuntime!.fetch(
+      `/v1/workspace/assets/${assetId}/share-links/${linkId}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expiresAt: null }),
+      }
+    );
+    expect(patched.status).toBe(200);
+    // The shared demo fetch acts as Alex now; Jordan's tab keeps acting as Jordan.
+    demoRuntime!.fetch.setActingUser(JORDAN_ID);
+
+    // Past the old end: the tab asked again by link id, heard the link lives, and stayed.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+    });
+    expect(screen.queryAllByText('This share link has expired.')).toHaveLength(0);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    expect(
+      recorded.some(
+        (r) =>
+          r.method === 'POST' &&
+          r.path.endsWith('/share-links/open') &&
+          (r.body as { linkId?: string })?.linkId === linkId
+      )
+    ).toBe(true);
   });
 
   it('6: the end is measured again after the computer slept, and a far end is waited out in steps', async () => {
