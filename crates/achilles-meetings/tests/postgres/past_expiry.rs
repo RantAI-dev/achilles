@@ -922,7 +922,7 @@ async fn failing_calendar_lookup_omits_schedule_labels_on_reads_while_join_still
     assert_eq!(labels(&failing_svc, &host_c, mtg_idle).await, (None, None));
     assert!(matches!(
         failing_svc.join_meeting(&att_c, mtg_idle).await,
-        Err(MeetingError::Internal(_))
+        Err(MeetingError::Internal { .. })
     ));
     failing_svc.join_meeting(&att_c, mtg_live).await.unwrap();
 
