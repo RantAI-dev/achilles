@@ -1472,7 +1472,7 @@ async fn empty_trash_page_query_keeps_its_index_under_a_generic_plan() {
     // forced generic plan: the keyset bound must stay an index condition there.
     let mut conn = pool.acquire().await.unwrap();
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
-        "PREPARE trash_page_probe(uuid, uuid, uuid[], text, uuid, bigint) \
+        "PREPARE trash_page_probe(uuid, uuid, text, uuid, bigint) \
          AS {EMPTY_TRASH_PAGE_SQL}"
     )))
     .execute(&mut *conn)
@@ -1483,16 +1483,22 @@ async fn empty_trash_page_query_keeps_its_index_under_a_generic_plan() {
         .await
         .unwrap();
     let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "EXPLAIN EXECUTE trash_page_probe('{org_id}', '{owner}', ARRAY[]::uuid[], \
+        "EXPLAIN EXECUTE trash_page_probe('{org_id}', '{owner}', \
          '+infinity', '00000000-0000-0000-0000-000000000000', 100)"
     )))
     .fetch_all(&mut *conn)
     .await
     .unwrap();
     let plan = rows.join("\n");
+    // Either trashed index may win here: every trashed row in this seed is the
+    // caller's, so the org index's filter removes nothing and the narrower index is
+    // the cheaper order. The property that matters is the keyset bound staying an
+    // index condition; the owner index is asserted where other people's rows would
+    // be walked instead (empty_trash_page_reads_only_the_callers_rows_...).
     assert!(
-        plan.contains("Index Scan using idx_workspace_assets_org_trashed_at"),
-        "generic plan scans instead of using the trash index:\n{plan}"
+        plan.contains("idx_workspace_assets_org_owner_trashed_at")
+            || plan.contains("idx_workspace_assets_org_trashed_at"),
+        "generic plan scans instead of using a trash index:\n{plan}"
     );
     let index_cond = plan
         .lines()

@@ -12,6 +12,7 @@ pub mod row;
 pub mod sharing;
 pub mod stars;
 pub mod trash;
+pub mod trash_summary;
 pub mod view;
 
 use achilles_core::asset_kind::AssetKind;
@@ -28,6 +29,7 @@ pub use row::{lock_live_asset, lock_live_asset_shared};
 pub use sharing::{
     AssetGrant, CreateGrant, GrantList, GrantSubjectType, GrantSubjectView, GrantTarget, GrantWrite,
 };
+pub use trash_summary::register_job_handlers;
 pub use view::{AccessContext, AssetView, asset_view};
 
 /// One row of `workspace_assets` with the names list and get queries join in.
