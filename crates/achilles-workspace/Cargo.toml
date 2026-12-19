@@ -88,6 +88,13 @@ name = "trash_purge_budget_pg"
 path = "tests/trash_purge_budget_pg.rs"
 required-features = ["pg-tests"]
 
+# The Trash flags an asset view offers a Space editor and manager, against the
+# restore and delete-forever calls those people actually make.
+[[test]]
+name = "trash_flags_pg"
+path = "tests/trash_flags_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"
