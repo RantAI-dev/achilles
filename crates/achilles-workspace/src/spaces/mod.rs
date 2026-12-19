@@ -629,6 +629,28 @@ impl WorkspaceService {
             .await?)
     }
 
+    /// Whether `caller` is the lead (or a member) of `team_id`, asked on the caller's own
+    /// transaction connection: choose this inside a transaction that already holds a pool
+    /// connection, so the check never waits for a second one. The transaction is
+    /// read-committed, so (like the pooled check) each statement sees the tuples committed
+    /// when it starts, plus the caller's own uncommitted writes; callers ask about the
+    /// team object, whose tuples this transaction does not rewrite, so the answer is the
+    /// committed one either way.
+    pub(crate) async fn check_team_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        team_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object = team_object(team_id)?;
+        Ok(self
+            .perm
+            .check_on(conn, caller.org()?, &caller.subject()?, &relation, &object)
+            .await?)
+    }
+
     /// The Spaces `caller` holds `relation_name` on, shallow: a `parent` step never leaves
     /// a Space, so asset rows under a Space are never visited.
     pub(crate) async fn list_space_ids(

@@ -324,6 +324,57 @@ async fn run_check(
     }
 }
 
+/// The one listing body, on one connection: a pooled connection for `list_objects`, the
+/// caller's transaction connection for `list_objects_on`. One body and one set of SQL
+/// constants, so the two can never answer differently; `list_objects_on` only also sees the
+/// caller's own uncommitted tuples, as any read on that connection would.
+async fn run_list_objects(
+    conn: &mut PgConnection,
+    org: OrgId,
+    subject: &Subject,
+    relation: &Relation,
+    object_type: &ObjectType,
+) -> Result<Vec<Uuid>, PermError> {
+    match policy::read_path(subject, object_type) {
+        ReadPath::Deny => Ok(Vec::new()),
+        ReadPath::DirectAndParent => {
+            if !policy::is_inherited(relation) {
+                sqlx::query_scalar(LIST_DIRECT_SQL)
+                    .bind(org.as_uuid())
+                    .bind(object_type.as_str())
+                    .bind(relation.as_str())
+                    .bind(subject.kind().as_str())
+                    .bind(subject.id())
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(|err| PermError::Storage(err.to_string()))
+            } else {
+                sqlx::query_scalar(LIST_GUEST_PARENT_SQL)
+                    .bind(org.as_uuid())
+                    .bind(object_type.as_str())
+                    .bind(relation.as_str())
+                    .bind(subject.kind().as_str())
+                    .bind(subject.id())
+                    .bind(policy::MAX_DEPTH_I32)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(|err| PermError::Storage(err.to_string()))
+            }
+        }
+        ReadPath::Recursive => sqlx::query_scalar(LIST_RECURSIVE_SQL)
+            .bind(org.as_uuid())
+            .bind(object_type.as_str())
+            .bind(relation.as_str())
+            .bind(subject.kind().as_str())
+            .bind(subject.id())
+            .bind(policy::INHERITED_RELATIONS)
+            .bind(policy::MAX_DEPTH_I32)
+            .fetch_all(&mut *conn)
+            .await
+            .map_err(|err| PermError::Storage(err.to_string())),
+    }
+}
+
 /// The one shallow listing body, on one connection: a pooled connection for
 /// `list_objects_shallow`, the caller's transaction connection for
 /// `list_objects_shallow_on`. One body and one set of SQL constants, so the two can never
@@ -413,45 +464,30 @@ impl PermissionService for PgPermissionService {
         object_type: &'a ObjectType,
     ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
         Box::pin(async move {
-            match policy::read_path(subject, object_type) {
-                ReadPath::Deny => Ok(Vec::new()),
-                ReadPath::DirectAndParent => {
-                    if !policy::is_inherited(relation) {
-                        sqlx::query_scalar(LIST_DIRECT_SQL)
-                            .bind(org.as_uuid())
-                            .bind(object_type.as_str())
-                            .bind(relation.as_str())
-                            .bind(subject.kind().as_str())
-                            .bind(subject.id())
-                            .fetch_all(&self.pool)
-                            .await
-                            .map_err(|err| PermError::Storage(err.to_string()))
-                    } else {
-                        sqlx::query_scalar(LIST_GUEST_PARENT_SQL)
-                            .bind(org.as_uuid())
-                            .bind(object_type.as_str())
-                            .bind(relation.as_str())
-                            .bind(subject.kind().as_str())
-                            .bind(subject.id())
-                            .bind(policy::MAX_DEPTH_I32)
-                            .fetch_all(&self.pool)
-                            .await
-                            .map_err(|err| PermError::Storage(err.to_string()))
-                    }
-                }
-                ReadPath::Recursive => sqlx::query_scalar(LIST_RECURSIVE_SQL)
-                    .bind(org.as_uuid())
-                    .bind(object_type.as_str())
-                    .bind(relation.as_str())
-                    .bind(subject.kind().as_str())
-                    .bind(subject.id())
-                    .bind(policy::INHERITED_RELATIONS)
-                    .bind(policy::MAX_DEPTH_I32)
-                    .fetch_all(&self.pool)
-                    .await
-                    .map_err(|err| PermError::Storage(err.to_string())),
+            // A denied read path answers without touching the pool, as it did when each
+            // query fetched through the pool itself.
+            if policy::read_path(subject, object_type) == ReadPath::Deny {
+                return Ok(Vec::new());
             }
+            // One pooled connection for the whole listing, released when it returns.
+            let mut conn = self
+                .pool
+                .acquire()
+                .await
+                .map_err(|err| PermError::Storage(err.to_string()))?;
+            run_list_objects(&mut conn, org, subject, relation, object_type).await
         })
+    }
+
+    fn list_objects_on<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org: OrgId,
+        subject: &'a Subject,
+        relation: &'a Relation,
+        object_type: &'a ObjectType,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, PermError>> {
+        Box::pin(async move { run_list_objects(conn, org, subject, relation, object_type).await })
     }
 
     fn list_objects_shallow<'a>(
