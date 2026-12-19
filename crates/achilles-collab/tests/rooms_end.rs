@@ -27,6 +27,23 @@ fn short_grace() -> CollabConfig {
     }
 }
 
+/// Waits for the room's checkpoint instead of counting a fixed number of steps: the room's
+/// document build runs on the blocking pool, and `settle`'s yields do not wait for that real
+/// thread, so a step count gives up early on a busy machine. Each round lets the room work,
+/// pushes the paused clock past the grace, and gives the blocking pool real time; with the
+/// clock paused only a real sleep does that. Bounded at 600 rounds (120 s of paused time,
+/// about 3 s of real sleep), after which the caller's assertion fails if the room never ends.
+async fn await_checkpoint(h: &Harness) {
+    for _ in 0..600 {
+        h.settle().await;
+        if h.store.checkpoints() == 1 {
+            return;
+        }
+        tokio::time::advance(Duration::from_millis(200)).await;
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_join_whose_reply_fails_still_ends_the_room_after_the_grace() {
     let h = Harness::with_config(short_grace());
@@ -45,14 +62,7 @@ async fn a_join_whose_reply_fails_still_ends_the_room_after_the_grace() {
     }
     client.abort_task();
     h.store.release_loads();
-    // Advance in steps, letting the room work between them, until the grace has run out.
-    for _ in 0..30 {
-        h.settle().await;
-        if h.store.checkpoints() == 1 {
-            break;
-        }
-        tokio::time::advance(Duration::from_millis(200)).await;
-    }
+    await_checkpoint(&h).await;
     assert_eq!(
         h.store.checkpoints(),
         1,
@@ -69,13 +79,7 @@ async fn an_aborted_socket_leaves_its_room_and_the_room_ends_after_the_grace() {
     client.update(GENERATION, Peer::new(1).paragraph("kept"));
     assert_eq!(client.expect_ack().await, 1);
     client.abort_task();
-    for _ in 0..30 {
-        h.settle().await;
-        if h.store.checkpoints() == 1 {
-            break;
-        }
-        tokio::time::advance(Duration::from_millis(200)).await;
-    }
+    await_checkpoint(&h).await;
     assert_eq!(
         h.store.checkpoints(),
         1,
