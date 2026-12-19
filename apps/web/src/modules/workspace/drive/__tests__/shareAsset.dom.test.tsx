@@ -371,6 +371,8 @@ describe('the share dialog', () => {
       expect(
         await within(dialog).findByText(/This link has expired\. Setting a new expiry/)
       ).toBeTruthy();
+      expect(within(dialog).queryAllByText('Active', { exact: true })).toHaveLength(0);
+      expect(within(dialog).queryAllByText('Expired', { exact: true })).toHaveLength(1);
     } finally {
       Date.now = realNow;
     }

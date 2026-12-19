@@ -141,7 +141,7 @@ const LinkRow: React.FC<LinkRowProps> = ({ assetId, link, ceiling, orgName, crea
         <span className="text-xs font-medium text-foreground">
           {shareRoleLabel(link.role)}
         </span>
-        <span className="text-xs text-muted-foreground">{statusLabel(link.status)}</span>
+        <span className="text-xs text-muted-foreground">{statusLabel(expired ? 'expired' : link.status)}</span>
       </div>
       <p className="text-[11px] text-muted-foreground">
         {audienceLabel(link.audience, orgName)} · {expiryLabel(link)} · Created by{' '}
