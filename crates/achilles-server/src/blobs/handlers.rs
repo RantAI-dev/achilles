@@ -321,8 +321,13 @@ pub(crate) async fn complete_blob(
     // the copied object would stay with no row pointing at it and no reservation extended.
     // Awaiting the result keeps the answer tied to the work; dropping the handler instead
     // leaves the task running, which still commits or compensates. Graceful shutdown waits for
-    // every task counted here, within the existing shutdown timeout.
-    let Some(running) = state.complete_tasks().start() else {
+    // every task counted here, within the existing shutdown timeout. The slot is taken
+    // against both the server-wide total and this person's own cap, before the service
+    // judges ownership; past either bound the answer is the same 503 as unconfigured.
+    let Some(running) = state
+        .complete_tasks()
+        .start((caller.org_id, caller.user_id))
+    else {
         return ApiError::new(ErrorCode::Unavailable)
             .with_retry_after(5)
             .with_cause("too many blob completions are running")

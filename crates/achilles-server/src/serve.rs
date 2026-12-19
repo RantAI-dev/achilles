@@ -233,8 +233,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
     let purge_trash_hooks = Arc::new(workspace_hooks.clone());
     let thumbnail_tasks = crate::PendingTasks::default();
-    let complete_tasks =
-        crate::PendingTasks::with_limit(crate::pending_tasks::COMPLETE_MAX_RUNNING);
+    let complete_tasks = crate::CompleteTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_thumbnail_tasks(thumbnail_tasks.clone())
         .with_complete_tasks(complete_tasks.clone())

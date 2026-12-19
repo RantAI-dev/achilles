@@ -26,7 +26,8 @@ use achilles_core::config::WebConfig;
 use achilles_core::s3_config::S3Config;
 use achilles_perm::PgPermissionService;
 use achilles_server::{
-    AppState, AuthState, OrgState, PendingTasks, ProbeError, ReadinessProbe, build_app_with_org,
+    AppState, AuthState, CompleteTasks, OrgState, PendingTasks, ProbeError, ReadinessProbe,
+    build_app_with_org,
 };
 use achilles_workspace::storage::PgBlobQuotaGuard;
 use axum::Router;
@@ -175,7 +176,7 @@ impl ObjectStore for PausingStore {
 }
 
 /// An organization with one owner who is signed in: (org id, user id, session cookie).
-async fn owner_session(pool: &PgPool) -> (Uuid, Uuid, String) {
+async fn owner_session(pool: &PgPool, email: &str) -> (Uuid, Uuid, String) {
     let auth = Arc::new(AuthService::new(
         pool.clone(),
         Arc::new(LogOnly),
@@ -197,7 +198,7 @@ async fn owner_session(pool: &PgPool) -> (Uuid, Uuid, String) {
         Uuid::now_v7(),
         "Acme",
         Uuid::now_v7(),
-        "owner@acme.test",
+        email,
         "Owner",
     )
     .await
@@ -222,7 +223,7 @@ async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation
     };
     let db = pg::TestDb::new().await;
     let pool = db.pool.clone();
-    let (org_id, user_id, cookie) = owner_session(&pool).await;
+    let (org_id, user_id, cookie) = owner_session(&pool, "owner@acme.test").await;
 
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(pool.clone()));
@@ -427,7 +428,7 @@ async fn shutdown_waits_for_each_count() {
     };
     let db = pg::TestDb::new().await;
     let pool = db.pool.clone();
-    let (org_id, user_id, cookie) = owner_session(&pool).await;
+    let (org_id, user_id, cookie) = owner_session(&pool, "owner@acme.test").await;
 
     let perm: Arc<dyn achilles_perm::PermissionService> =
         Arc::new(PgPermissionService::new(pool.clone()));
@@ -498,7 +499,7 @@ async fn shutdown_waits_for_each_count() {
         Duration::from_secs(3600),
     );
     // The counts boot passes to both states and waits on itself at shutdown.
-    let complete_tasks = PendingTasks::with_limit(256);
+    let complete_tasks = CompleteTasks::default();
     let thumbnail_tasks = PendingTasks::default();
     let org_state = OrgState::new(auth, pool.clone(), perm)
         .with_thumbnail_tasks(thumbnail_tasks.clone())
@@ -591,7 +592,7 @@ struct LimitFixture {
 }
 
 impl LimitFixture {
-    async fn new(thumbnail_tasks: PendingTasks, complete_tasks: PendingTasks) -> Option<Self> {
+    async fn new(thumbnail_tasks: PendingTasks, complete_tasks: CompleteTasks) -> Option<Self> {
         Self::new_with_timeout(
             thumbnail_tasks,
             complete_tasks,
@@ -603,7 +604,7 @@ impl LimitFixture {
 
     async fn new_with_timeout(
         thumbnail_tasks: PendingTasks,
-        complete_tasks: PendingTasks,
+        complete_tasks: CompleteTasks,
         timeout: Duration,
         panic_read: bool,
     ) -> Option<Self> {
@@ -611,7 +612,7 @@ impl LimitFixture {
         config.timeout = timeout;
         let db = pg::TestDb::new().await;
         let pool = db.pool.clone();
-        let (org_id, user_id, cookie) = owner_session(&pool).await;
+        let (org_id, user_id, cookie) = owner_session(&pool, "owner@acme.test").await;
         let perm: Arc<dyn achilles_perm::PermissionService> =
             Arc::new(PgPermissionService::new(pool.clone()));
         let inner = Arc::new(S3ObjectStore::new(&config).unwrap());
@@ -725,7 +726,7 @@ impl LimitFixture {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn complete_runs_while_the_thumbnail_limit_is_full() {
     let thumbnail_tasks = PendingTasks::default();
-    let complete_tasks = PendingTasks::with_limit(256);
+    let complete_tasks = CompleteTasks::default();
     let Some(f) = LimitFixture::new(thumbnail_tasks.clone(), complete_tasks.clone()).await else {
         return;
     };
@@ -734,7 +735,7 @@ async fn complete_runs_while_the_thumbnail_limit_is_full() {
         thumbnail_tasks.start().is_none(),
         "the thumbnail limit is full"
     );
-    drop(complete_tasks.start().unwrap());
+    drop(complete_tasks.start((f.org_id, f.caller.user_id)).unwrap());
 
     let id = f.new_blob("isolated.txt", b"isolation payload").await;
     let request_handle = {
@@ -768,13 +769,21 @@ async fn complete_runs_while_the_thumbnail_limit_is_full() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn complete_past_its_limit_gets_503_and_a_later_complete_succeeds() {
     let thumbnail_tasks = PendingTasks::default();
-    let complete_tasks = PendingTasks::with_limit(256);
+    let complete_tasks = CompleteTasks::default();
     let Some(f) = LimitFixture::new(thumbnail_tasks.clone(), complete_tasks.clone()).await else {
         return;
     };
-    let mut held_completions: Vec<_> = (0..256).map(|_| complete_tasks.start().unwrap()).collect();
+    let mut held_completions: Vec<_> = (0..256)
+        .map(|i| {
+            complete_tasks
+                .start((f.org_id, Uuid::from_u128(u128::try_from(i).unwrap() + 1)))
+                .unwrap()
+        })
+        .collect();
     assert!(
-        complete_tasks.start().is_none(),
+        complete_tasks
+            .start((f.org_id, Uuid::from_u128(9999)))
+            .is_none(),
         "the completion limit is full"
     );
     drop(thumbnail_tasks.start().unwrap());
@@ -889,7 +898,7 @@ async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
     install_log_capture();
     let Some(f) = LimitFixture::new_with_timeout(
         PendingTasks::default(),
-        PendingTasks::with_limit(256),
+        CompleteTasks::default(),
         Duration::from_millis(500),
         false,
     )
@@ -959,7 +968,7 @@ async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
 async fn panicking_store_answers_500_without_panic_text() {
     let Some(f) = LimitFixture::new_with_timeout(
         PendingTasks::default(),
-        PendingTasks::with_limit(256),
+        CompleteTasks::default(),
         Duration::from_secs(30),
         true,
     )
@@ -987,5 +996,151 @@ async fn panicking_store_answers_500_without_panic_text() {
         0,
         "the panic after the copy must remove the copied final object"
     );
+    f.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn seventeenth_complete_for_one_person_is_refused_and_slots_return() {
+    let Some(f) = LimitFixture::new(PendingTasks::default(), CompleteTasks::default()).await else {
+        return;
+    };
+    let id = f.new_blob("same-person.txt", b"same person payload").await;
+
+    // Sixteen completions for this person run at once (paused after their copies).
+    let entered_before = f.store.entered_count();
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        let app = f.app.clone();
+        let request = f.complete_request(id);
+        handles.push(tokio::spawn(async move { app.oneshot(request).await }));
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while f.store.entered_count() < entered_before + 16 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "not all 16 completions paused"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // The 17th for the same person is refused at the bound.
+    let refused = tokio::time::timeout(
+        Duration::from_secs(10),
+        f.app.clone().oneshot(f.complete_request(id)),
+    )
+    .await
+    .expect("the 17th complete is refused at once")
+    .unwrap();
+    assert_eq!(
+        refused.status(),
+        axum::http::StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(refused.headers().get("Retry-After").unwrap(), "5");
+    let body = refused.into_body().collect().await.unwrap().to_bytes();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["error"]["code"], "unavailable");
+
+    // Another person (a second org owner on the same app) still completes.
+    let (org2, user2, cookie2) = owner_session(&f.pool, "second@acme.test").await;
+    let caller2 = Caller {
+        org_id: org2,
+        user_id: user2,
+        is_guest: false,
+        request_id: None,
+    };
+    let bytes2 = b"second person payload".to_vec();
+    let created2 = f
+        .blobs
+        .create_with_quota(
+            &caller2,
+            NewBlob {
+                filename: "second.txt".to_owned(),
+                content_type: "text/plain".to_owned(),
+                size_bytes: i64::try_from(bytes2.len()).unwrap(),
+                sha256: hex::encode(Sha256::digest(&bytes2)),
+            },
+        )
+        .await
+        .unwrap();
+    f.inner
+        .put_with_content_disposition(
+            &staging_key(org2, created2.blob.id),
+            Bytes::from(bytes2),
+            "text/plain",
+            Some(&content_disposition("second.txt")),
+        )
+        .await
+        .unwrap();
+    let request2 = Request::builder()
+        .method("POST")
+        .uri(format!("/v1/blobs/{}/complete", created2.blob.id))
+        .header("Origin", WEB_ORIGIN)
+        .header("Cookie", cookie2)
+        .body(Body::empty())
+        .unwrap();
+    let app2 = f.app.clone();
+    let handle2 = tokio::spawn(async move { app2.oneshot(request2).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while f.store.entered_count() < entered_before + 17 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the second person's completion never started"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    f.store.release_all();
+    for handle in handles {
+        let response = handle.await.unwrap().unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+    }
+    let response2 = handle2.await.unwrap().unwrap();
+    assert_eq!(response2.status(), axum::http::StatusCode::OK);
+    assert_eq!(f.blob_status(id).await, "ready");
+
+    // Slots come back after success: the same person completes again at once.
+    let again = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+    assert_eq!(again.status(), axum::http::StatusCode::OK);
+
+    // Slots come back after an error: a missing staging object answers 409 twice,
+    // never the bound's 503.
+    let missing_id = f.new_blob("missing.txt", b"missing payload").await;
+    f.inner
+        .delete(&staging_key(f.org_id, missing_id))
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let response = f
+            .app
+            .clone()
+            .oneshot(f.complete_request(missing_id))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::CONFLICT);
+    }
+    f.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn per_person_slot_returns_after_a_panic() {
+    let Some(f) = LimitFixture::new_with_timeout(
+        PendingTasks::default(),
+        CompleteTasks::default(),
+        Duration::from_secs(30),
+        true,
+    )
+    .await
+    else {
+        return;
+    };
+    let id = f.new_blob("panic-slot.txt", b"panic slot payload").await;
+    for _ in 0..2 {
+        let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+        assert_eq!(
+            response.status(),
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "a panicked completion frees its per-person slot"
+        );
+    }
     f.db.finish().await;
 }

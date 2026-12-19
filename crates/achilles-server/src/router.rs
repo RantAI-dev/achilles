@@ -61,7 +61,7 @@ pub fn build_app_with_blobs(
         state,
         auth,
         blobs,
-        crate::PendingTasks::with_limit(crate::pending_tasks::COMPLETE_MAX_RUNNING),
+        crate::CompleteTasks::default(),
         Router::new(),
     )
 }
@@ -278,7 +278,7 @@ fn layered(
     state: AppState,
     auth: auth::AuthState,
     blobs: Option<Arc<BlobService>>,
-    complete_tasks: crate::PendingTasks,
+    complete_tasks: crate::CompleteTasks,
     extra: Router,
 ) -> Router {
     layered_with_webhook(state, auth, blobs, complete_tasks, extra, None)
@@ -288,7 +288,7 @@ fn layered_with_webhook(
     state: AppState,
     auth: auth::AuthState,
     blobs: Option<Arc<BlobService>>,
-    complete_tasks: crate::PendingTasks,
+    complete_tasks: crate::CompleteTasks,
     extra: Router,
     webhook: Option<LiveKitWebhookState>,
 ) -> Router {

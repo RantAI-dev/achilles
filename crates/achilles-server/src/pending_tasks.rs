@@ -7,9 +7,11 @@
 //! organizations' requests or start queued work during a shutdown. Past the limit a request
 //! is refused at once: a disconnected client frees its connection but not the task's memory.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
+use uuid::Uuid;
 
 /// How many thumbnail tasks may run at once. Each holds up to 256 KiB of thumbnail, so
 /// 16 MiB in all; memory sets this bound.
@@ -20,6 +22,13 @@ const MAX_RUNNING: usize = 64;
 /// costs little, while a finite bound still stops a client that sends and aborts
 /// repeatedly from starting unlimited detached work.
 pub(crate) const COMPLETE_MAX_RUNNING: usize = 256;
+
+/// How many completions one person (org id + user id) may run at once. The web's own
+/// concurrency stays well under this: the Drive queue completes at most 3 uploads at
+/// once per client, a chat draft uploads at most its 10 attachments in parallel, and
+/// the room-media editor uploads one file at a time. Sixteen leaves headroom over any
+/// single surface while one person repeating completes cannot take all 256 slots.
+pub(crate) const COMPLETE_PER_PERSON_MAX_RUNNING: usize = 16;
 
 /// The number of detached tasks still running, shared by the handlers and the shutdown.
 /// One instance counts one kind of task: thumbnails and blob completions each have their
@@ -72,6 +81,111 @@ impl PendingTasks {
     }
 }
 
+/// Running counts keyed by person, for the per-person completion bound.
+#[derive(Clone)]
+pub struct KeyedPendingTasks {
+    counts: Arc<Mutex<HashMap<(Uuid, Uuid), usize>>>,
+    limit: usize,
+}
+
+impl Default for KeyedPendingTasks {
+    fn default() -> Self {
+        Self::with_limit(COMPLETE_PER_PERSON_MAX_RUNNING)
+    }
+}
+
+impl KeyedPendingTasks {
+    /// Counts up to `limit` tasks per key.
+    #[must_use]
+    pub fn with_limit(limit: usize) -> Self {
+        Self {
+            counts: Arc::new(Mutex::new(HashMap::new())),
+            limit,
+        }
+    }
+
+    /// Counts one task for `key`, until the returned value is dropped; `None` when this
+    /// key already runs `limit` tasks.
+    pub fn start(&self, key: (Uuid, Uuid)) -> Option<KeyedPendingTask> {
+        let mut counts = self.counts.lock().unwrap_or_else(|err| err.into_inner());
+        let entry = counts.entry(key).or_insert(0);
+        if *entry >= self.limit {
+            return None;
+        }
+        *entry += 1;
+        Some(KeyedPendingTask {
+            counts: Arc::clone(&self.counts),
+            key,
+        })
+    }
+}
+
+/// One running keyed task. The task owns it, so the count falls when the task ends or panics.
+pub struct KeyedPendingTask {
+    counts: Arc<Mutex<HashMap<(Uuid, Uuid), usize>>>,
+    key: (Uuid, Uuid),
+}
+
+impl Drop for KeyedPendingTask {
+    fn drop(&mut self) {
+        let mut counts = self.counts.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(entry) = counts.get_mut(&self.key) {
+            *entry -= 1;
+            if *entry == 0 {
+                counts.remove(&self.key);
+            }
+        }
+    }
+}
+
+/// The two bounds on detached blob completions: a server-wide total and a per-person
+/// cap, acquired together so neither can be taken without the other.
+#[derive(Clone)]
+pub struct CompleteTasks {
+    total: PendingTasks,
+    per_person: KeyedPendingTasks,
+}
+
+impl Default for CompleteTasks {
+    fn default() -> Self {
+        Self::with_limits(COMPLETE_MAX_RUNNING, COMPLETE_PER_PERSON_MAX_RUNNING)
+    }
+}
+
+impl CompleteTasks {
+    /// Counts up to `total` completions server-wide and `per_person` per person.
+    #[must_use]
+    pub fn with_limits(total: usize, per_person: usize) -> Self {
+        Self {
+            total: PendingTasks::with_limit(total),
+            per_person: KeyedPendingTasks::with_limit(per_person),
+        }
+    }
+
+    /// Counts one completion for `person` against both bounds, until the returned value
+    /// is dropped; `None` when either bound is full.
+    pub fn start(&self, person: (Uuid, Uuid)) -> Option<CompleteTask> {
+        let per_person = self.per_person.start(person)?;
+        let total = self.total.start()?;
+        Some(CompleteTask {
+            _total: total,
+            _per_person: per_person,
+        })
+    }
+
+    /// Waits until no completion is running (every per-person holder also holds a
+    /// total slot, so the total reaching zero drains both).
+    pub async fn wait(&self) {
+        self.total.wait().await;
+    }
+}
+
+/// One running completion, holding a total slot and a per-person slot.
+pub struct CompleteTask {
+    _total: PendingTask,
+    _per_person: KeyedPendingTask,
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -82,7 +196,12 @@ impl PendingTasks {
 mod tests {
     use std::time::Duration;
 
-    use super::{COMPLETE_MAX_RUNNING, MAX_RUNNING, PendingTasks};
+    use uuid::Uuid;
+
+    use super::{
+        COMPLETE_MAX_RUNNING, COMPLETE_PER_PERSON_MAX_RUNNING, CompleteTasks, KeyedPendingTasks,
+        MAX_RUNNING, PendingTasks,
+    };
 
     #[tokio::test]
     async fn wait_ends_only_when_the_last_task_ends() {
@@ -143,6 +262,31 @@ mod tests {
         );
         drop(held_completions);
         assert!(completions.start().is_some());
+    }
+
+    #[test]
+    fn complete_tasks_refuses_the_seventeenth_for_one_person_only() {
+        let tasks = CompleteTasks::default();
+        let person = (Uuid::now_v7(), Uuid::now_v7());
+        let mut running: Vec<_> = (0..COMPLETE_PER_PERSON_MAX_RUNNING)
+            .map(|_| tasks.start(person).unwrap())
+            .collect();
+        assert!(tasks.start(person).is_none(), "the 17th for one person");
+        let other = (person.0, Uuid::now_v7());
+        assert!(tasks.start(other).is_some(), "another person still starts");
+        running.pop();
+        assert!(tasks.start(person).is_some(), "a dropped slot starts again");
+    }
+
+    #[test]
+    fn keyed_entries_leave_the_map_at_zero() {
+        let tasks = KeyedPendingTasks::default();
+        let person = (Uuid::now_v7(), Uuid::now_v7());
+        let held = tasks.start(person).unwrap();
+        assert_eq!(tasks.counts.lock().unwrap().len(), 1);
+        drop(held);
+        assert!(tasks.counts.lock().unwrap().is_empty());
+        assert!(tasks.start(person).is_some());
     }
 
     #[tokio::test]

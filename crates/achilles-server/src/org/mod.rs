@@ -68,7 +68,7 @@ pub struct OrgState {
     /// Counts the detached thumbnail tasks, so shutdown can wait for them.
     thumbnail_tasks: crate::PendingTasks,
     /// Counts the detached blob completion tasks, so shutdown can wait for them.
-    complete_tasks: crate::PendingTasks,
+    complete_tasks: crate::CompleteTasks,
 }
 
 impl OrgState {
@@ -90,9 +90,7 @@ impl OrgState {
             workspace_hooks: WorkspaceHooks::default(),
             team_space_provisioner: Arc::new(PgTeamSpaceProvisioner::new()),
             thumbnail_tasks: crate::PendingTasks::default(),
-            complete_tasks: crate::PendingTasks::with_limit(
-                crate::pending_tasks::COMPLETE_MAX_RUNNING,
-            ),
+            complete_tasks: crate::CompleteTasks::default(),
         }
     }
 
@@ -122,12 +120,12 @@ impl OrgState {
 
     /// Attaches the blob completion count graceful shutdown waits for.
     #[must_use]
-    pub fn with_complete_tasks(mut self, complete_tasks: crate::PendingTasks) -> Self {
+    pub fn with_complete_tasks(mut self, complete_tasks: crate::CompleteTasks) -> Self {
         self.complete_tasks = complete_tasks;
         self
     }
 
-    pub(crate) fn complete_tasks(&self) -> &crate::PendingTasks {
+    pub(crate) fn complete_tasks(&self) -> &crate::CompleteTasks {
         &self.complete_tasks
     }
 
