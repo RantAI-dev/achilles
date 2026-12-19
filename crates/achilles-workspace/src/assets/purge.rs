@@ -519,7 +519,7 @@ impl WorkspaceService {
             walk.map(|attempt| attempt.call_id),
         )
         .await?;
-        match &self.purge_commit_seam {
+        match &self.commit_seam {
             Some(seam) => seam(tx).await?,
             None => tx.commit().await?,
         }
