@@ -6,8 +6,6 @@
 use std::time::Duration;
 
 use achilles_auth::OrgRole;
-use achilles_core::error::ApiError;
-use achilles_core::error_codes::ErrorCode;
 use achilles_workspace::WorkspaceError;
 use achilles_workspace::assets::{AssetRole, CreateGrant, GrantTarget};
 use achilles_workspace::share_links::{
@@ -20,7 +18,7 @@ use uuid::Uuid;
 use super::share_links::{
     create, doc, grant, instant, link, named, open, revoked_rows, set_link, trash,
 };
-use super::support::{Env, Person, create_space, new_space};
+use super::support::{Env, create_space, new_space};
 
 // Behaviour 35: `expiresAt: null` takes the end date off a link. Absent leaves it, a date sets it.
 // Taking it off an expired link brings the link back, so every check of creating or reviving one
