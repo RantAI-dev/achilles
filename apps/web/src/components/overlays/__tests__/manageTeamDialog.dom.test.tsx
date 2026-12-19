@@ -872,6 +872,7 @@ describe('ManageTeamDialog', () => {
 
   it('holds Save through the Spaces read after a removal, and warns when that read fails', async () => {
     let removed = false;
+    let readsAfterRemoval = 0;
     let failRead: () => void = () => {};
     const gate = new Promise<void>((resolve) => {
       failRead = resolve;
@@ -882,7 +883,8 @@ describe('ManageTeamDialog', () => {
       door: 'demo',
       asLead: false,
       spaces: async () => {
-        if (!removed) return Response.json({ data: [], nextCursor: null });
+        // The first read after the removal is the mutation's own, under its pending state.
+        if (!removed || ++readsAfterRemoval === 1) return Response.json({ data: [], nextCursor: null });
         await gate;
         return envelope(500, 'internal_error');
       },
@@ -899,7 +901,7 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
     const save = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
     await userEvent.click(save);
-    await waitFor(() => expect(removed).toBe(true));
+    await waitFor(() => expect(readsAfterRemoval).toBe(2));
     await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
     expect(save.disabled).toBe(true);
 
