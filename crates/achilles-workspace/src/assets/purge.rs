@@ -69,6 +69,9 @@ pub enum PurgeOutcome {
     /// landed first): the attempt purged nothing. Only an attempt carrying
     /// the call id can return this, and the walk stops there.
     AlreadySummarized,
+    /// The call's deadline passed while this Empty Trash attempt waited to start: it purged
+    /// nothing, and the walk stops there.
+    PastDeadline,
 }
 
 /// What one Empty Trash call did.
@@ -240,7 +243,10 @@ pub(crate) fn log_outcome(reason: PurgeReason, outcome: &PurgeOutcome) {
             count = 1,
             "workspace trash purge held"
         ),
-        PurgeOutcome::NotTrashed | PurgeOutcome::Gone | PurgeOutcome::AlreadySummarized => {}
+        PurgeOutcome::NotTrashed
+        | PurgeOutcome::Gone
+        | PurgeOutcome::AlreadySummarized
+        | PurgeOutcome::PastDeadline => {}
     }
 }
 
@@ -383,6 +389,14 @@ async fn purge_once(
     Ok(outcome)
 }
 
+/// What ties one purge attempt to its Empty Trash call.
+#[derive(Clone, Copy)]
+struct WalkAttempt {
+    call_id: Uuid,
+    started_at_ms: Option<i64>,
+    deadline: tokio::time::Instant,
+}
+
 /// One Empty Trash walk's inputs: the caller, its page cursor and attempt limit, the
 /// call deadline inputs, the managed Spaces read for it, and its call id.
 struct TrashWalk<'a> {
@@ -418,7 +432,7 @@ impl WorkspaceService {
             return Err(WorkspaceError::NotFound);
         }
         let outcome = retry_retryable(|| async move {
-            self.purge_once_for(caller, asset_id, PurgeReason::Manual, None, None, false)
+            self.purge_once_for(caller, asset_id, PurgeReason::Manual, None)
                 .await
         })
         .await?;
@@ -430,8 +444,8 @@ impl WorkspaceService {
                 Err(WorkspaceError::Conflict("This asset is not in Trash."))
             }
             PurgeOutcome::Gone => Err(WorkspaceError::NotFound),
-            // Unreachable: a manual purge carries no Empty Trash call id.
-            PurgeOutcome::AlreadySummarized => {
+            // Unreachable: a manual purge belongs to no Empty Trash call.
+            PurgeOutcome::AlreadySummarized | PurgeOutcome::PastDeadline => {
                 Err(WorkspaceError::Conflict("This asset is not in Trash."))
             }
         }
@@ -443,25 +457,29 @@ impl WorkspaceService {
     /// permission read takes no lock on `workspace_org_storage` or any later row. An attempt
     /// carrying an Empty Trash call id takes the call's advisory lock SHARED as its first
     /// statement, before any row lock, and — still under it — purges nothing when the call's
-    /// summary is already recorded: no purge of this call commits after its summary.
+    /// summary is already recorded: no purge of this call commits after its summary. It also
+    /// checks the call's deadline under that lock. The summary job is due long after the
+    /// deadline and ends for good when it counts no purge, so a first purge that starts late,
+    /// after a wait or a stall, could end in no summary at all.
     async fn purge_once_for(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
         reason: PurgeReason,
-        empty_trash_call_id: Option<Uuid>,
-        started_at_ms: Option<i64>,
-        walk_attempt: bool,
+        walk: Option<WalkAttempt>,
     ) -> Result<PurgeOutcome, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        if let Some(call_id) = empty_trash_call_id {
-            lock_trash_call_shared(&mut tx, call_id).await?;
-            if let Some(started_at_ms) = started_at_ms {
+        if let Some(attempt) = walk {
+            lock_trash_call_shared(&mut tx, attempt.call_id).await?;
+            if tokio::time::Instant::now() >= attempt.deadline {
+                return Ok(PurgeOutcome::PastDeadline);
+            }
+            if let Some(started_at_ms) = attempt.started_at_ms {
                 let actor = caller.actor()?;
                 if trash_summary_recorded(
                     &mut tx,
                     caller.org_id,
-                    call_id,
+                    attempt.call_id,
                     started_at_ms,
                     actor.kind().as_str(),
                     actor.id().unwrap_or_else(Uuid::nil),
@@ -471,8 +489,6 @@ impl WorkspaceService {
                     return Ok(PurgeOutcome::AlreadySummarized);
                 }
             }
-        }
-        if walk_attempt {
             // One started walk attempt may wait on several locks in canonical
             // order; cap each acquisition at 2 s instead of the request
             // transaction's 5 s, so the attempt's overrun past the call
@@ -500,7 +516,7 @@ impl WorkspaceService {
             asset_id,
             &actor,
             reason,
-            empty_trash_call_id,
+            walk.map(|attempt| attempt.call_id),
         )
         .await?;
         match &self.purge_commit_seam {
@@ -694,9 +710,11 @@ impl WorkspaceService {
                             caller,
                             asset_id,
                             PurgeReason::EmptyTrash,
-                            Some(call_id),
-                            started_at_ms,
-                            true,
+                            Some(WalkAttempt {
+                                call_id,
+                                started_at_ms,
+                                deadline,
+                            }),
                         )
                         .await
                     },
@@ -719,6 +737,11 @@ impl WorkspaceService {
                             PurgeOutcome::AlreadySummarized => {
                                 cursor = previous_cursor;
                                 summarized_stop = true;
+                                break 'walk;
+                            }
+                            PurgeOutcome::PastDeadline => {
+                                cursor = previous_cursor;
+                                timed_out = true;
                                 break 'walk;
                             }
                         }
