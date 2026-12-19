@@ -20,14 +20,19 @@ pub fn refuses_row(err: &sqlx::Error) -> bool {
     }
 }
 
-/// Whether a retry of the same work can clear `err`. A refusal of the data stays the same on every
-/// retry: a database error of class 22, 23, 27 or P0 (see [`refuses_row`]), or a value
-/// the code cannot decode. A missing column or an out-of-bounds column index is a bug in
-/// this code, not in the data, and a retry meets it again identically. Everything else may
-/// clear: a deadlock, a timeout, a failover or shutdown, a lost connection, an exhausted
-/// pool, a worker that stopped.
-pub fn is_retryable_error(err: &sqlx::Error) -> bool {
-    !(refuses_row(err)
+/// Whether a retry of the same work can clear `err`, and after how much waiting: a refusal
+/// of the data stays the same on every retry (a database error of class 22, 23, 27 or P0,
+/// see [`refuses_row`], a value the code cannot decode, or a missing/out-of-bounds column,
+/// which is a bug in this code); a lock timeout (`55P03`), a statement timeout (`57014`) or
+/// an exhausted pool already waited out their budget; everything else may clear on a fresh
+/// attempt (a deadlock, a failover or shutdown, a lost connection, a worker that stopped).
+/// This is the one place the SQLSTATEs are named; error types that wrap a database failure
+/// in a string carry the answer as [`RetryClass`].
+#[must_use]
+pub fn retry_class(err: &sqlx::Error) -> achilles_core::error::RetryClass {
+    use achilles_core::error::RetryClass;
+
+    if refuses_row(err)
         || matches!(
             err,
             sqlx::Error::ColumnDecode { .. }
@@ -35,7 +40,26 @@ pub fn is_retryable_error(err: &sqlx::Error) -> bool {
                 | sqlx::Error::TypeNotFound { .. }
                 | sqlx::Error::ColumnNotFound(_)
                 | sqlx::Error::ColumnIndexOutOfBounds { .. }
-        ))
+        )
+    {
+        return RetryClass::Refused;
+    }
+    let timed_out = matches!(err, sqlx::Error::PoolTimedOut)
+        || matches!(
+            err,
+            sqlx::Error::Database(db) if matches!(db.code().as_deref(), Some("55P03") | Some("57014"))
+        );
+    if timed_out {
+        RetryClass::TimedOut
+    } else {
+        RetryClass::Retryable
+    }
+}
+
+/// Whether a retry of the same work can clear `err` (see [`retry_class`]).
+#[must_use]
+pub fn is_retryable_error(err: &sqlx::Error) -> bool {
+    retry_class(err).is_retryable()
 }
 
 #[cfg(test)]
@@ -43,7 +67,7 @@ mod tests {
     use std::borrow::Cow;
     use std::fmt;
 
-    use super::is_retryable_error;
+    use super::{is_retryable_error, retry_class};
 
     /// A database error that carries only a SQLSTATE code, as the server reports it.
     #[derive(Debug)]
@@ -85,6 +109,29 @@ mod tests {
 
     fn database_error(code: &'static str) -> sqlx::Error {
         sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn timeouts_classify_as_timed_out_not_plain_retryable() {
+        use achilles_core::error::RetryClass;
+
+        assert_eq!(
+            retry_class(&database_error("55P03")),
+            RetryClass::TimedOut,
+            "a lock timeout already waited out the lock_timeout budget"
+        );
+        assert_eq!(
+            retry_class(&database_error("57014")),
+            RetryClass::TimedOut,
+            "a statement timeout already waited out its budget"
+        );
+        assert_eq!(
+            retry_class(&sqlx::Error::PoolTimedOut),
+            RetryClass::TimedOut,
+            "an exhausted pool already waited out the acquire budget"
+        );
+        assert_eq!(retry_class(&database_error("57P01")), RetryClass::Retryable);
+        assert_eq!(retry_class(&database_error("23514")), RetryClass::Refused);
     }
 
     #[test]
