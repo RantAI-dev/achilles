@@ -30,6 +30,8 @@ use crate::sniff;
 use crate::store::{ObjectStore, StoreError};
 use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
 
+#[path = "service/complete_work.rs"]
+mod complete_work;
 #[path = "service/download.rs"]
 mod download;
 #[path = "service/exports.rs"]
@@ -439,134 +441,19 @@ impl BlobService {
         };
 
         let copy_done = AtomicBool::new(false);
-        let verification = match tokio::time::timeout(
-            self.config.timeout,
-            self.verify_and_copy(&staging, &final_key, &expected, &copy_done),
-        )
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(_elapsed) => {
-                // Delete only after a finished copy. A copy cut off midway may still land in
-                // storage after a delete, so deleting here would not be reliable.
-                if copy_done.load(Ordering::SeqCst) {
-                    self.best_effort_delete(&final_key).await;
-                }
-                return Err(BlobError::Timeout);
+        let work = self.complete_work(
+            caller, actor, id, &staging, &final_key, &expected, &copy_done,
+        );
+        // A panic after the copy must not strand the final object: remove this attempt's
+        // key unless the row names it, then surface the panic as an internal error. The
+        // future is dropped after the panicking poll, so no half-used state survives.
+        match achilles_db::outbox::CatchUnwind::wrap(work).await {
+            Ok(result) => result,
+            Err(_panicked) => {
+                self.delete_final_unless_named(caller.org_id, id, &final_key)
+                    .await;
+                Err(BlobError::Internal("blob completion panicked".to_owned()))
             }
-        };
-
-        let detected_type = match verification {
-            VerifyOutcome::Ready { detected_type } => detected_type,
-            VerifyOutcome::StagingMissing => {
-                let latest = self.load_row(caller.org_id, id).await?;
-                if latest.status == BlobStatus::Ready {
-                    return latest.into_blob();
-                }
-                return Err(BlobError::Conflict);
-            }
-            VerifyOutcome::Failed {
-                err,
-                delete_final_key,
-            } => {
-                if delete_final_key {
-                    self.best_effort_delete(&final_key).await;
-                }
-                return Err(err);
-            }
-        };
-
-        if let Err(err) = self
-            .scan_hook
-            .scan(caller.org_id, id, &final_key, detected_type)
-            .await
-        {
-            self.best_effort_delete(&final_key).await;
-            return Err(err);
-        }
-
-        let mut tx = match achilles_db::begin_request(&self.pool).await {
-            Ok(tx) => tx,
-            Err(err) => {
-                self.best_effort_delete(&final_key).await;
-                return Err(err.into());
-            }
-        };
-        if let Err(err) = self.quota_guard.extend(&mut tx, caller.org_id, id).await {
-            drop(tx);
-            self.best_effort_delete(&final_key).await;
-            return Err(err);
-        }
-        let updated = sqlx::query(
-            "UPDATE blobs \
-             SET status = 'ready', storage_key = $3, detected_type = $4, \
-               uploaded_at = now(), updated_at = now() \
-             WHERE id = $1 AND org_id = $2 AND status = 'pending' \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
-               trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
-               trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
-               trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
-               false AS is_expired",
-        )
-        .bind(id)
-        .bind(caller.org_id)
-        .bind(&final_key)
-        .bind(detected_type)
-        .fetch_optional(&mut *tx)
-        .await;
-
-        let updated = match updated {
-            Ok(row) => row,
-            Err(err) => {
-                drop(tx);
-                self.best_effort_delete(&final_key).await;
-                return Err(BlobError::from(err));
-            }
-        };
-
-        if let Some(updated_row) = updated {
-            let stored = match row_to_stored(&updated_row) {
-                Ok(stored) => stored,
-                Err(err) => {
-                    drop(tx);
-                    self.best_effort_delete(&final_key).await;
-                    return Err(err);
-                }
-            };
-            if let Err(err) = achilles_audit::record(
-                &mut tx,
-                &AuditEvent {
-                    org_id: Some(caller.org_id),
-                    actor,
-                    request_id: caller.request_id.clone(),
-                    action: "blob.uploaded".to_owned(),
-                    object_type: Some("blob".to_owned()),
-                    object_id: Some(id),
-                    outcome: Outcome::Succeeded,
-                    metadata: json!({
-                        "storageKey": final_key,
-                        "sizeBytes": stored.size_bytes,
-                    }),
-                },
-            )
-            .await
-            {
-                drop(tx);
-                self.best_effort_delete(&final_key).await;
-                return Err(BlobError::from(err));
-            }
-            if let Err(err) = tx.commit().await {
-                self.best_effort_delete(&final_key).await;
-                return Err(BlobError::from(err));
-            }
-            self.best_effort_delete(&staging).await;
-            stored.into_blob()
-        } else {
-            // Another concurrent complete won; discard this attempt's copy and return winner's row.
-            drop(tx);
-            self.best_effort_delete(&final_key).await;
-            let winner = self.load_row(caller.org_id, id).await?;
-            winner.into_blob()
         }
     }
 

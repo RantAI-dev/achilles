@@ -982,5 +982,10 @@ async fn panicking_store_answers_500_without_panic_text() {
         "panic text leaked into the response: {text}"
     );
     assert_eq!(f.blob_status(id).await, "pending");
+    assert_eq!(
+        final_object_count(&f, id).await,
+        0,
+        "the panic after the copy must remove the copied final object"
+    );
     f.db.finish().await;
 }

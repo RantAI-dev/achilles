@@ -16,6 +16,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 use uuid::Uuid;
 
+pub use catch_panic::CatchUnwind;
 pub use dispatch::{
     BatchOutcome, CLAIM_SQL, process_one_outbox_row, process_outbox_batch,
     process_outbox_batch_with, run_dispatcher,
