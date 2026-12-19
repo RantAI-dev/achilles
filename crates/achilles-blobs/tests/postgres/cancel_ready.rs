@@ -12,7 +12,7 @@ use achilles_blobs::{
     schedule_blob_reclaim,
 };
 use achilles_core::s3_config::S3Config;
-use achilles_db::jobs::{DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_job};
+use achilles_db::jobs::{DueJob, JobContext, JobRegistry, run_due_job};
 use serde_json::json;
 use sqlx::PgConnection;
 
@@ -867,9 +867,7 @@ async fn reclaim_keeps_blob_when_detach_commits_later_job_during_run() {
         .execute(&mut *purge)
         .await
         .unwrap();
-    schedule_blob_reclaim(&mut *purge, org_id, id)
-        .await
-        .unwrap();
+    schedule_blob_reclaim(&mut purge, org_id, id).await.unwrap();
     purge.commit().await.unwrap();
 
     guard.gate.notify_one();

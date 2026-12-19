@@ -255,7 +255,7 @@ pub(crate) async fn get_blob(
 
 /// Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready
 /// blob nothing references keeps its row: its reservation is released and `blob.reclaim` is
-/// scheduled to delete it, so a repeat cancel is the same success.
+/// scheduled to delete it one hour later, so a repeat cancel is the same success.
 #[utoipa::path(
     delete,
     path = "/v1/blobs/{id}",

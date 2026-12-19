@@ -30,6 +30,13 @@ use crate::store::ObjectStore;
 pub const BLOB_RECLAIM_JOB: &str = "blob.reclaim";
 /// How long after the last removal the blob is deleted, in seconds (24 hours).
 pub const BLOB_RECLAIM_GRACE_SECS: i64 = 86_400;
+/// How long after its owner cancels a ready upload the blob is deleted, in seconds (1 hour).
+/// Cancelled bytes no longer count toward the storage limit, so this bounds how many of them an
+/// upload and cancel loop can keep in the store.
+pub const CANCELLED_BLOB_RECLAIM_GRACE_SECS: i64 = 3_600;
+/// A runner can hold only a job that is due, and its result is invisible until it commits. A job
+/// due sooner than this may be running already, so it does not count as waiting.
+const WAITING_RECLAIM_MIN_LEAD_SECS: i32 = 600;
 
 /// The whole run, including the database work. The S3 call below gets less, so a slow store
 /// returns a retry before the sweeper drops the run.
@@ -48,6 +55,25 @@ pub async fn schedule_blob_reclaim(
     org_id: Uuid,
     blob_id: Uuid,
 ) -> Result<(), sqlx::Error> {
+    schedule_reclaim_after(conn, org_id, blob_id, BLOB_RECLAIM_GRACE_SECS).await
+}
+
+/// [`schedule_blob_reclaim`] for a cancelled upload, after
+/// [`CANCELLED_BLOB_RECLAIM_GRACE_SECS`].
+pub(crate) async fn schedule_cancelled_blob_reclaim(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    schedule_reclaim_after(conn, org_id, blob_id, CANCELLED_BLOB_RECLAIM_GRACE_SECS).await
+}
+
+async fn schedule_reclaim_after(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+    grace_secs: i64,
+) -> Result<(), sqlx::Error> {
     let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
         .fetch_one(&mut *conn)
         .await?;
@@ -57,7 +83,7 @@ pub async fn schedule_blob_reclaim(
             id: Uuid::now_v7(),
             org_id,
             kind: BLOB_RECLAIM_JOB.to_owned(),
-            run_at_ms: now_ms.saturating_add(BLOB_RECLAIM_GRACE_SECS.saturating_mul(1000)),
+            run_at_ms: now_ms.saturating_add(grace_secs.saturating_mul(1000)),
             payload: json!({ "blobId": blob_id }),
             dedupe_key: None,
         },
@@ -67,7 +93,8 @@ pub async fn schedule_blob_reclaim(
 }
 
 /// Whether a `pending` reclaim for this blob already waits, from any scheduler (an earlier
-/// cancel, the prune, a last-reference removal). A plain read: it takes no lock and never waits
+/// cancel, the prune, a last-reference removal), and is due late enough that no runner can hold
+/// it ([`WAITING_RECLAIM_MIN_LEAD_SECS`]). A plain read: it takes no lock and never waits
 /// on a row a runner holds, which would deadlock against the caller's locks (see
 /// [`schedule_blob_reclaim`]). Served by `idx_scheduled_jobs_org_id_pending_run_at` on
 /// `(org_id, run_at, id) WHERE status = 'pending'`; `kind` and the payload filter within the
@@ -82,9 +109,35 @@ pub(crate) async fn blob_reclaim_waiting(
              SELECT 1 FROM scheduled_jobs \
              WHERE org_id = $1 AND kind = $2 AND status = 'pending' \
                AND payload->>'blobId' = $3 \
+               AND run_at > clock_timestamp() + make_interval(secs => $4) \
          )",
     )
     .bind(org_id)
+    .bind(BLOB_RECLAIM_JOB)
+    .bind(blob_id.to_string())
+    .bind(f64::from(WAITING_RECLAIM_MIN_LEAD_SECS))
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Whether a later pending job for the same blob owns the grace period: a blob removed from two
+/// places waits 24 hours after the last removal.
+async fn superseded_by_later_job(
+    conn: &mut PgConnection,
+    job_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS ( \
+             SELECT 1 FROM scheduled_jobs me \
+             JOIN scheduled_jobs other ON other.org_id = me.org_id \
+             WHERE me.id = $1 \
+               AND other.kind = $2 AND other.status = 'pending' \
+               AND other.id <> me.id \
+               AND other.payload->>'blobId' = $3 \
+               AND other.run_at > me.run_at)",
+    )
+    .bind(job_id)
     .bind(BLOB_RECLAIM_JOB)
     .bind(blob_id.to_string())
     .fetch_one(&mut *conn)
@@ -158,24 +211,9 @@ impl ScheduledJobHandler for BlobReclaimHandler {
             })?;
             let org_id = job.org_id;
 
-            // A later pending job for the same blob owns the grace period: a blob removed from
-            // two places waits 24 hours after the last removal.
-            let superseded: bool = sqlx::query_scalar(
-                "SELECT EXISTS ( \
-                     SELECT 1 FROM scheduled_jobs me \
-                     JOIN scheduled_jobs other ON other.org_id = me.org_id \
-                     WHERE me.id = $1 \
-                       AND other.kind = $2 AND other.status = 'pending' \
-                       AND other.id <> me.id \
-                       AND other.payload->>'blobId' = $3 \
-                       AND other.run_at > me.run_at)",
-            )
-            .bind(job.id)
-            .bind(BLOB_RECLAIM_JOB)
-            .bind(blob_id.to_string())
-            .fetch_one(&mut *conn)
-            .await
-            .map_err(retry)?;
+            let superseded = superseded_by_later_job(&mut *conn, job.id, blob_id)
+                .await
+                .map_err(retry)?;
             if superseded {
                 return Ok(());
             }
@@ -250,6 +288,23 @@ impl ScheduledJobHandler for BlobReclaimHandler {
 
             match delete_row_unless_referenced(&mut *conn, org_id, blob_id).await {
                 Ok(true) => {
+                    // Again after the delete: the foreign key check let it through only once the
+                    // transaction that removed the last reference had committed, and that one
+                    // carries its own job. The check above may have run before that commit.
+                    let superseded =
+                        match superseded_by_later_job(&mut *conn, job.id, blob_id).await {
+                            Ok(superseded) => superseded,
+                            Err(err) => {
+                                let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                                return Err(retry(err));
+                            }
+                        };
+                    if superseded {
+                        rollback_blob_reclaim_savepoint(&mut *conn)
+                            .await
+                            .map_err(retry)?;
+                        return Ok(());
+                    }
                     sqlx::raw_sql("RELEASE SAVEPOINT blob_reclaim_delete")
                         .execute(&mut *conn)
                         .await
