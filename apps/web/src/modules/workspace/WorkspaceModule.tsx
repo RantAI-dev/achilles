@@ -39,6 +39,7 @@ import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
 import { TrashedAssetView } from './drive/TrashedAssetView';
+import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
 import { useDriveUploads } from './uploads/useDriveUploads';
 import { useDriveFilters } from './drive/useDriveFilters';
@@ -70,7 +71,7 @@ export const WorkspaceModule: React.FC = () => {
   } = useAchilles();
   const { canAccess, route } = useAccess();
 
-  const [layout, setLayout] = useState<'grid' | 'list'>('list');
+  const [layout, setLayout] = useDriveLayout(currentUser.id);
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedQ = useDebouncedSearch(searchQuery);
   const [typeFilter, setTypeFilter] = useState<DriveTypeFilter>('all');
