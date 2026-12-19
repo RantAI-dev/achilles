@@ -29,6 +29,9 @@ export type CreateShareLinkRequest = components['schemas']['CreateShareLinkReque
 export type PatchShareLinkRequest = components['schemas']['PatchShareLinkRequest'];
 export type OpenShareLinkRequest = components['schemas']['OpenShareLinkRequest'];
 export type OpenedShareLinkResponse = components['schemas']['OpenedShareLinkResponse'];
+export type RemainingDirectGrantResponse = components['schemas']['RemainingDirectGrantResponse'];
+export type RemainingDirectGrantPageResponse = components['schemas']['RemainingDirectGrantPageResponse'];
+export type RemoveAllRemainingGrantsResponse = components['schemas']['RemoveAllRemainingGrantsResponse'];
 export type EmptyTrashResponse = components['schemas']['EmptyTrashResponse'];
 export type WorkspaceStorageResponse = components['schemas']['WorkspaceStorageResponse'];
 
@@ -95,6 +98,51 @@ export function setSpaceMember(
 
 export function removeSpaceMember(t: Transport, spaceId: string, userId: string): Promise<void> {
   return t.request<void>({ method: 'DELETE', path: `${spacePath(spaceId)}/members/${encodeURIComponent(userId)}` });
+}
+
+function remainingDirectGrantsPath(spaceId: string, userId: string): string {
+  return `${spacePath(spaceId)}/members/${encodeURIComponent(userId)}/remaining-direct-grants`;
+}
+
+/** The query string of one remaining-direct-grants page: the page size and the cursor. */
+export function remainingDirectGrantsListPath(
+  spaceId: string,
+  userId: string,
+  limit: number,
+  cursor: string | null,
+): string {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== null) params.set('cursor', cursor);
+  return `${remainingDirectGrantsPath(spaceId, userId)}?${params.toString()}`;
+}
+
+export function listRemainingDirectGrantsPage(
+  t: Transport,
+  spaceId: string,
+  userId: string,
+  cursor: string | null,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<RemainingDirectGrantPageResponse> {
+  return t.request<RemainingDirectGrantPageResponse>({
+    method: 'GET',
+    path: remainingDirectGrantsListPath(spaceId, userId, limit, cursor),
+    signal,
+  });
+}
+
+/** One bounded remove-all call; pass the previous `nextCursor` to continue. */
+export function removeAllRemainingDirectGrants(
+  t: Transport,
+  spaceId: string,
+  userId: string,
+  cursor?: string | null,
+): Promise<RemoveAllRemainingGrantsResponse> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return t.request<RemoveAllRemainingGrantsResponse>({
+    method: 'POST',
+    path: `${remainingDirectGrantsPath(spaceId, userId)}/remove-all${query}`,
+  });
 }
 
 export function getWorkspaceSettings(t: Transport, signal?: AbortSignal): Promise<WorkspaceSettingsResponse> {

@@ -12,7 +12,7 @@ import {
 } from '../../api/queries/useTeams';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { formatMutationError } from '../../api/errors';
-import { buildTeamPickerCandidates, buildTeamSpaceOptions } from '../../modules/admin/teamPickers';
+import { buildTeamPickerCandidates, defaultSpaceSelectOptions, leadSelectOptions, normalizeHandleInput } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
@@ -26,22 +26,12 @@ import {
 } from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
+import { RemainingDirectGrantsDialog, remainingGrantsTargetsForTeam, type RemainingGrantsTarget } from './RemainingDirectGrantsDialog';
 
 interface ManageTeamDialogProps {
   team: Team | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}
-
-function normalizeHandleInput(raw: string): string {
-  return raw
-    .toLowerCase()
-    .trim()
-    .replace(/^@+/, '')
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+/, '')
-    .slice(0, 24);
 }
 
 export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
@@ -79,6 +69,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [pickedSpaceId, setPickedSpaceId] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [grantsTargets, setGrantsTargets] = useState<RemainingGrantsTarget[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const syncedApiRef = useRef<string | null>(null);
 
@@ -95,6 +86,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     setPickedSpaceId(null);
     setMemberSearch('');
     setConfirmDelete(false);
+    setGrantsTargets(null);
     setError(null);
     syncedApiRef.current = null;
   }, [open, team?.id]);
@@ -118,22 +110,14 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   );
 
   const userOptions = useMemo<SelectOption<string>[]>(
-    () =>
-      leadCandidates.map((u) => ({
-        value: u.id,
-        label: u.role ? `${u.name} · ${u.role}` : u.name,
-      })),
+    () => leadSelectOptions(leadCandidates),
     [leadCandidates]
   );
 
-  const spaceOptions = useMemo<SelectOption<string>[]>(() => {
-    const visible = spacesQuery.data;
-    if (!visible) {
-      const label = spacesQuery.isError ? 'Spaces could not be loaded' : 'Loading Spaces…';
-      return [{ value: team?.defaultSpaceId ?? '__none__', label }];
-    }
-    return buildTeamSpaceOptions(visible, team?.id, team?.defaultSpaceId);
-  }, [spacesQuery.data, spacesQuery.isError, team?.defaultSpaceId, team?.id]);
+  const spaceOptions = useMemo<SelectOption<string>[]>(
+    () => defaultSpaceSelectOptions(spacesQuery.data, spacesQuery.isError, team?.id, team?.defaultSpaceId),
+    [spacesQuery.data, spacesQuery.isError, team?.id, team?.defaultSpaceId]
+  );
 
   const filteredUsers = useMemo(() => {
     const q = memberSearch.trim().toLowerCase();
@@ -221,6 +205,16 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
 
+      // Members are removed first; then the cleanup dialog checks the team Spaces this
+      // caller manages. Managing none of them shows no list and no error.
+      const targets = remainingGrantsTargetsForTeam(team.id, toRemove, spacesQuery.data ?? [], (id) =>
+        getUserById(id)?.name,
+      );
+      if (targets) {
+        setGrantsTargets(targets);
+        return;
+      }
+
       onOpenChange(false);
     } catch (err) {
       setError(formatMutationError(err));
@@ -245,6 +239,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const alertMessage = error ?? membersError;
 
   return (
+    <>
     <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
@@ -596,5 +591,16 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         )}
       </DialogContent>
     </Dialog>
+    <RemainingDirectGrantsDialog
+      open={grantsTargets !== null}
+      targets={grantsTargets ?? []}
+      onOpenChange={(next) => {
+        if (!next) {
+          setGrantsTargets(null);
+          onOpenChange(false);
+        }
+      }}
+    />
+    </>
   );
 };

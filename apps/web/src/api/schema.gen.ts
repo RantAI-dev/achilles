@@ -2403,6 +2403,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the named person's remaining direct grants on the Space's live assets. Only a
+         *     Space manager may call it; inside the page only grants they may remove appear.
+         */
+        get: operations["list_remaining_direct_grants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Removes a bounded batch of the named person's remaining direct grants on the Space,
+         *     each through the single-removal path. Pass `nextCursor` back to continue; repeating a
+         *     finished call removes nothing and audits nothing twice.
+         */
+        post: operations["remove_all_remaining_direct_grants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/storage": {
         parameters: {
             query?: never;
@@ -3900,6 +3941,26 @@ export interface components {
          * @enum {string}
          */
         RecordingStatus: "starting" | "recording" | "stopping" | "processing" | "ready" | "failed";
+        /** @description A page of remaining direct grants, by asset title. */
+        RemainingDirectGrantPageResponse: {
+            data: components["schemas"]["RemainingDirectGrantResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One direct grant the named person still holds on one live asset of the Space. */
+        RemainingDirectGrantResponse: {
+            assetId: string;
+            assetTitle: string;
+            createdAt: string;
+            grantId: string;
+            grantedBy?: string | null;
+            role: string;
+        };
+        /** @description One bounded remove-all call: how many grants it removed, and where to continue. */
+        RemoveAllRemainingGrantsResponse: {
+            nextCursor?: string | null;
+            /** Format: int64 */
+            removedCount: number;
+        };
         /** @description Request body to reorder a room's media: every current id, in the new order. */
         ReorderMediaRequest: {
             mediaIds: string[];
@@ -15838,6 +15899,136 @@ export interface operations {
             };
             /** @description The last manager cannot leave */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_remaining_direct_grants: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+                /** @description User id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of remaining direct grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemainingDirectGrantPageResponse"];
+                };
+            };
+            /** @description Invalid ids, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only Space managers list remaining grants */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_all_remaining_direct_grants: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from a previous call */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+                /** @description User id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grants removed by this call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveAllRemainingGrantsResponse"];
+                };
+            };
+            /** @description Invalid ids or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only Space managers remove remaining grants */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
