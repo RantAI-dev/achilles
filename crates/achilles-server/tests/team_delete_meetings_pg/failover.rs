@@ -109,3 +109,298 @@ async fn a_failed_occurrence_store_then_success_gives_one_meeting_and_one_cleanu
     );
     db.finish().await;
 }
+
+/// Holds an `ACCESS EXCLUSIVE` lock on `table` for 6 s from a pooled
+/// connection, signalling once the lock is taken. A statement that then waits
+/// on the table meets the 5 s `lock_timeout` of `begin_request` first.
+async fn hold_table_lock(pool: &PgPool, table: &'static str) -> tokio::task::JoinHandle<()> {
+    let pool = pool.clone();
+    let (ack_tx, ack_rx) = tokio::sync::oneshot::channel::<()>();
+    let handle = tokio::spawn(async move {
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
+            "LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"
+        )))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+        let _ = ack_tx.send(());
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        drop(tx);
+    });
+    ack_rx.await.unwrap();
+    handle
+}
+
+/// The one-wait answer: 503 `unavailable` with `Retry-After: 5` after about
+/// one 5 s lock wait, and no second attempt's wait on top of it.
+fn assert_one_lock_wait_503(err: achilles_calendar::CalendarError, elapsed: Duration) {
+    let api = <achilles_core::error::ApiError as From<achilles_calendar::CalendarError>>::from(err);
+    assert_eq!(
+        api.code(),
+        achilles_core::error_codes::ErrorCode::Unavailable,
+        "a lock timeout wrapped in a storage error answers 503, not 500"
+    );
+    assert_eq!(api.retry_after(), Some(5));
+    assert!(
+        elapsed >= Duration::from_millis(4500) && elapsed < Duration::from_secs(7),
+        "exactly one lock wait of about 5 s, got {elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_lock_timeout_in_the_create_audit_write_stops_after_one_wait_and_saves_nothing() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let holder = hold_table_lock(&db.pool, "audit_logs").await;
+
+    let started = std::time::Instant::now();
+    let result = w
+        .calendar
+        .create(
+            &w.host,
+            timed(
+                "Audit lock",
+                None,
+                None,
+                &[w.attendee.user_id],
+                SERIES_START,
+                None,
+            ),
+        )
+        .await;
+    let elapsed = started.elapsed();
+    assert_one_lock_wait_503(result.unwrap_err(), elapsed);
+
+    let events: i64 = sqlx::query_scalar("SELECT count(*) FROM calendar_events WHERE org_id = $1")
+        .bind(w.org)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(events, 0, "the timed-out create saved nothing");
+    holder.await.unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_lock_timeout_in_the_update_audit_write_stops_after_one_wait_and_changes_nothing() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let event = w
+        .calendar
+        .create(
+            &w.host,
+            timed(
+                "Before",
+                None,
+                None,
+                &[w.attendee.user_id],
+                SERIES_START,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    let holder = hold_table_lock(&db.pool, "audit_logs").await;
+
+    let started = std::time::Instant::now();
+    let result = w
+        .calendar
+        .update(
+            &w.host,
+            event.id,
+            UpdateEvent {
+                title: Some(Some("After".to_owned())),
+                ..Default::default()
+            },
+        )
+        .await;
+    let elapsed = started.elapsed();
+    assert_one_lock_wait_503(result.unwrap_err(), elapsed);
+
+    let title: String = sqlx::query_scalar("SELECT title FROM calendar_events WHERE id = $1")
+        .bind(event.id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(title, "Before", "the timed-out update changed nothing");
+    holder.await.unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_lock_timeout_in_the_cancel_audit_write_stops_after_one_wait_and_cancels_nothing() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let event = w
+        .calendar
+        .create(
+            &w.host,
+            timed(
+                "Keep",
+                None,
+                None,
+                &[w.attendee.user_id],
+                SERIES_START,
+                None,
+            ),
+        )
+        .await
+        .unwrap();
+    let holder = hold_table_lock(&db.pool, "audit_logs").await;
+
+    let started = std::time::Instant::now();
+    let result = w.calendar.cancel(&w.host, event.id).await;
+    let elapsed = started.elapsed();
+    assert_one_lock_wait_503(result.unwrap_err(), elapsed);
+
+    let cancelled: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM calendar_events WHERE id = $1 AND cancelled_at IS NOT NULL",
+    )
+    .bind(event.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(cancelled, 0, "the timed-out cancel cancelled nothing");
+    holder.await.unwrap();
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_lock_timeout_in_the_provision_tuple_write_stops_after_one_wait_and_stores_nothing() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "occ-tuples", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(
+            &w.host,
+            daily_series(Some("team"), Some(team), &[w.attendee.user_id]),
+        )
+        .await
+        .unwrap();
+    let holder = hold_table_lock(&db.pool, "permission_tuples").await;
+
+    let started = std::time::Instant::now();
+    let result = w
+        .calendar
+        .add_occurrence_conference(&w.host, master.id, Some(KEY1))
+        .await;
+    let elapsed = started.elapsed();
+    assert_one_lock_wait_503(result.unwrap_err(), elapsed);
+
+    let meetings: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
+        .bind(w.org)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        meetings, 0,
+        "the timed-out provision stored no meeting and no occurrence"
+    );
+    holder.await.unwrap();
+    db.finish().await;
+}
+
+/// An open check that, on its first call, ends every other backend of this
+/// test's database and then delegates, so the check's own SELECT fails on the
+/// dead connection for real.
+struct TerminatingOpenCheck {
+    admin_pool: PgPool,
+    inner: PgMeetingOpenCheck,
+    fired: std::sync::atomic::AtomicBool,
+}
+
+impl achilles_core::meetings::MeetingOpenCheck<PgConnection> for TerminatingOpenCheck {
+    fn is_open<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        meeting_id: Uuid,
+    ) -> achilles_core::meetings::BoxFuture<
+        'a,
+        Result<bool, achilles_core::meetings::ConferenceError>,
+    > {
+        Box::pin(async move {
+            if !self.fired.swap(true, Ordering::SeqCst) {
+                let mut admin = self.admin_pool.acquire().await.map_err(|err| {
+                    achilles_core::meetings::ConferenceError::Internal {
+                        message: err.to_string(),
+                        retry: achilles_db::retry_class(&err),
+                    }
+                })?;
+                let terminated: Vec<bool> = sqlx::query_scalar(
+                    "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity \
+                     WHERE datname = current_database() AND pid <> pg_backend_pid() \
+                       AND backend_type = 'client backend'",
+                )
+                .fetch_all(&mut *admin)
+                .await
+                .map_err(|err| {
+                    achilles_core::meetings::ConferenceError::Internal {
+                        message: err.to_string(),
+                        retry: achilles_db::retry_class(&err),
+                    }
+                })?;
+                assert!(
+                    !terminated.is_empty() && terminated.iter().all(|ended| *ended),
+                    "every other backend of this database was terminated: {terminated:?}"
+                );
+            }
+            self.inner.is_open(conn, org_id, meeting_id).await
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_connection_cut_during_the_meeting_open_check_retries_and_stores_one_meeting() {
+    let db = TestDb::new().await;
+    let w = world(&db.pool).await;
+    let team = make_team(&w, "opencut", &[&w.attendee]).await;
+    let master = w
+        .calendar
+        .create(
+            &w.host,
+            daily_series(Some("team"), Some(team), &[w.attendee.user_id]),
+        )
+        .await
+        .unwrap();
+    let calendar = EventService::new(w.pool.clone())
+        .with_conference(real_provisioner(&w.pool))
+        .with_meeting_open_check(Arc::new(TerminatingOpenCheck {
+            admin_pool: w.pool.clone(),
+            inner: PgMeetingOpenCheck::new(),
+            fired: std::sync::atomic::AtomicBool::new(false),
+        }));
+
+    let occurrence = calendar
+        .add_occurrence_conference(&w.host, master.id, Some(KEY1))
+        .await
+        .unwrap();
+    let meeting_id = meeting_id_of(&occurrence.conference).expect("own meeting linked");
+
+    let meetings: i64 = sqlx::query_scalar("SELECT count(*) FROM meetings WHERE org_id = $1")
+        .bind(w.org)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        meetings, 1,
+        "the cut check and its retry left exactly one meeting, none open beyond it"
+    );
+    let cleanup_jobs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND dedupe_key = $3",
+    )
+    .bind(w.org)
+    .bind(KIND_CALENDAR_NOTICE)
+    .bind(achilles_core::meetings::not_stored_dedupe_key(meeting_id))
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        cleanup_jobs, 1,
+        "exactly one not-stored cleanup job was scheduled"
+    );
+    db.finish().await;
+}
