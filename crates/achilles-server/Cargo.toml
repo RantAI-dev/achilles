@@ -132,6 +132,10 @@ required-features = ["pg-tests"]
 name = "workspace_storage_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "blob_complete_disconnect_pg"
+required-features = ["pg-tests"]
+
 # Trash and Restore through the booted server.
 [[test]]
 name = "workspace_trash_pg"

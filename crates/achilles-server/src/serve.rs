@@ -233,9 +233,9 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
     let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
     let purge_trash_hooks = Arc::new(workspace_hooks.clone());
-    let thumbnail_tasks = crate::PendingTasks::default();
+    let pending_tasks = crate::PendingTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
-        .with_thumbnail_tasks(thumbnail_tasks.clone())
+        .with_pending_tasks(pending_tasks.clone())
         .with_blobs(blobs.clone())
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
@@ -476,7 +476,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     recording_workers,
                 )
                 .await;
-                thumbnail_tasks.wait().await;
+                pending_tasks.wait().await;
             };
             let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
@@ -500,9 +500,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                         recording_workers,
                     ),
                 );
-                // After the HTTP server, the detached thumbnail tasks: their commits and
-                // compensations must land (or lose to this timeout) before the process goes.
-                thumbnail_tasks.wait().await;
+                // After the HTTP server, the detached tasks (thumbnails and blob
+                // completions): their commits and compensations must land (or lose to
+                // this timeout) before the process goes.
+                pending_tasks.wait().await;
                 server_res
             };
             if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {

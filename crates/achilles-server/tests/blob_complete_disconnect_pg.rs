@@ -1,0 +1,544 @@
+#![cfg(feature = "pg-tests")]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+//! `POST /v1/blobs/{id}/complete` runs to its end when the client drops the request: the
+//! handler spawns the completion, so aborting the request future mid-flight (after the S3
+//! copy, before the database commit) still leaves a ready blob, no orphaned final object
+//! and no stranded quota reservation. Real PostgreSQL and real S3 (SeaweedFS) storage; the
+//! pausing store wrapper only delays the read the copy is verified with.
+
+#[path = "../../achilles-perm/tests/support/pg.rs"]
+mod pg;
+
+use std::collections::HashSet;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly};
+use achilles_blobs::{
+    BlobService, BoxFuture, Caller, ListedPage, NewBlob, ObjectStore, S3ObjectStore, StoreError,
+    VerifiedObject, content_disposition, staging_key,
+};
+use achilles_contacts::bootstrap::{OrgCreation, create_org_with_owner};
+use achilles_core::config::WebConfig;
+use achilles_core::s3_config::S3Config;
+use achilles_perm::PgPermissionService;
+use achilles_server::{
+    AppState, AuthState, OrgState, PendingTasks, ProbeError, ReadinessProbe, build_app_with_org,
+};
+use achilles_workspace::storage::PgBlobQuotaGuard;
+use axum::body::Body;
+use axum::http::Request;
+use bytes::Bytes;
+use sha2_011::{Digest, Sha256};
+use sqlx::PgPool;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+const WEB_ORIGIN: &str = "http://web.allowed.test";
+const ABORTED: usize = 30;
+
+struct OkProbe;
+
+impl ReadinessProbe for OkProbe {
+    fn check_postgres(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProbeError>> + Send + '_>>
+    {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+/// Same `TEST_S3_*` gate as the other real-S3 tests: skip locally when unset, never in CI.
+fn real_s3_config() -> Option<S3Config> {
+    let missing: Vec<&str> = [
+        "TEST_S3_ENDPOINT",
+        "TEST_S3_BUCKET",
+        "TEST_S3_ACCESS_KEY_ID",
+        "TEST_S3_SECRET_ACCESS_KEY",
+    ]
+    .iter()
+    .copied()
+    .filter(|name| std::env::var(name).map_or(true, |v| v.is_empty()))
+    .collect();
+    if !missing.is_empty() {
+        let ci = std::env::var("CI").is_ok_and(|v| !v.is_empty() && v != "false");
+        if ci {
+            panic!(
+                "{} must be set for the blob complete disconnect test",
+                missing.join(", ")
+            );
+        }
+        eprintln!(
+            "skipping blob complete disconnect test: missing {}",
+            missing.join(", ")
+        );
+        return None;
+    }
+    let env_var = |name: &str| std::env::var(name).expect("checked present above");
+    let endpoint = env_var("TEST_S3_ENDPOINT");
+    Some(S3Config {
+        endpoint: endpoint.clone(),
+        public_endpoint: endpoint,
+        bucket: env_var("TEST_S3_BUCKET"),
+        region: "us-east-1".to_owned(),
+        access_key_id: env_var("TEST_S3_ACCESS_KEY_ID"),
+        secret_access_key: env_var("TEST_S3_SECRET_ACCESS_KEY"),
+        timeout: Duration::from_secs(30),
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    })
+}
+
+/// Delegates to a real S3 store, holding `read_verified` (the step right after the copy)
+/// until the test releases it, so the abort lands in the stranded window deterministically.
+struct PausingStore {
+    inner: Arc<S3ObjectStore>,
+    entered: Arc<AtomicUsize>,
+    release: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl PausingStore {
+    fn entered_count(&self) -> usize {
+        self.entered.load(Ordering::SeqCst)
+    }
+
+    fn release_all(&self) {
+        let _ = self.release.send(true);
+    }
+}
+
+impl ObjectStore for PausingStore {
+    fn head<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+        self.inner.head(key)
+    }
+
+    fn copy<'a>(&'a self, from: &'a str, to: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.copy(from, to)
+    }
+
+    fn read_verified<'a>(
+        &'a self,
+        key: &'a str,
+        max_bytes: u64,
+    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+        Box::pin(async move {
+            self.entered.fetch_add(1, Ordering::SeqCst);
+            let mut released = self.release.subscribe();
+            let _ = released.wait_for(|open| *open).await;
+            self.inner.read_verified(key, max_bytes).await
+        })
+    }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.delete(key)
+    }
+
+    fn put<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner.put(key, bytes, content_type)
+    }
+
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        key: &'a str,
+        bytes: Bytes,
+        content_type: &'a str,
+        content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        self.inner
+            .put_with_content_disposition(key, bytes, content_type, content_disposition)
+    }
+
+    fn list_prefix<'a>(
+        &'a self,
+        prefix: &'a str,
+        continuation_token: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<ListedPage, StoreError>> {
+        self.inner.list_prefix(prefix, continuation_token)
+    }
+}
+
+/// An organization with one owner who is signed in: (org id, user id, session cookie).
+async fn owner_session(pool: &PgPool) -> (Uuid, Uuid, String) {
+    let auth = Arc::new(AuthService::new(
+        pool.clone(),
+        Arc::new(LogOnly),
+        AuthSettings {
+            web_origin: WEB_ORIGIN.to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        },
+    ));
+    let client = ClientInfo {
+        ip: IpAddr::V4(Ipv4Addr::LOCALHOST),
+        user_agent: None,
+    };
+    let mut tx = pool.begin().await.unwrap();
+    let created = create_org_with_owner(
+        &mut tx,
+        &auth,
+        OrgCreation::Bootstrap,
+        Uuid::now_v7(),
+        "Acme",
+        Uuid::now_v7(),
+        "owner@acme.test",
+        "Owner",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let token = created.link.rsplit_once("/invite/").unwrap().1.to_owned();
+    let session = auth
+        .accept_invite(&token, "strong-password-1234", None, &client)
+        .await
+        .unwrap();
+    (
+        session.me.organization.id,
+        session.me.user.id,
+        format!("achilles_session={}", session.token),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn thirty_aborted_completes_leave_no_orphan_object_or_stranded_reservation() {
+    let Some(config) = real_s3_config() else {
+        return;
+    };
+    let db = pg::TestDb::new().await;
+    let pool = db.pool.clone();
+    let (org_id, user_id, cookie) = owner_session(&pool).await;
+
+    let perm: Arc<dyn achilles_perm::PermissionService> =
+        Arc::new(PgPermissionService::new(pool.clone()));
+    let inner = Arc::new(S3ObjectStore::new(&config).unwrap());
+    let (release_tx, _release_rx) = tokio::sync::watch::channel(false);
+    let store = Arc::new(PausingStore {
+        inner: inner.clone(),
+        entered: Arc::new(AtomicUsize::new(0)),
+        release: Arc::new(release_tx),
+    });
+    let quota_guard = Arc::new(PgBlobQuotaGuard::new(
+        1_000_000_000,
+        achilles_server::storage_boot::quota_contributors(),
+    ));
+    let blobs = Arc::new(
+        BlobService::new(pool.clone(), perm.clone(), store.clone(), config.clone())
+            .with_quota_guard(quota_guard),
+    );
+
+    let caller = Caller {
+        org_id,
+        user_id,
+        is_guest: false,
+        request_id: None,
+    };
+    let mut blob_ids: Vec<Uuid> = Vec::new();
+    let mut sizes: Vec<u64> = Vec::new();
+    for i in 0..ABORTED {
+        let bytes = format!("payload-{i}-{:0>64}", i).into_bytes();
+        let size = u64::try_from(bytes.len()).unwrap();
+        let filename = format!("file-{i}.txt");
+        let created = blobs
+            .create_with_quota(
+                &caller,
+                NewBlob {
+                    filename: filename.clone(),
+                    content_type: "text/plain".to_owned(),
+                    size_bytes: i64::try_from(size).unwrap(),
+                    sha256: hex::encode(Sha256::digest(&bytes)),
+                },
+            )
+            .await
+            .unwrap();
+        inner
+            .put_with_content_disposition(
+                &staging_key(org_id, created.blob.id),
+                Bytes::from(bytes),
+                "text/plain",
+                Some(&content_disposition(&filename)),
+            )
+            .await
+            .unwrap();
+        blob_ids.push(created.blob.id);
+        sizes.push(size);
+    }
+
+    let auth_svc = Arc::new(AuthService::new(
+        pool.clone(),
+        Arc::new(LogOnly),
+        AuthSettings {
+            web_origin: WEB_ORIGIN.to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        },
+    ));
+    let auth = AuthState::new(
+        auth_svc,
+        WebConfig {
+            cors_allowed_origins: Vec::new(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            trusted_proxies: Vec::new(),
+        },
+        true,
+        Duration::from_secs(3600),
+    );
+    let org_state = OrgState::new(auth, pool.clone(), perm);
+    let app = build_app_with_org(
+        AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
+        org_state,
+        Some(blobs.clone()),
+    );
+
+    // Fire every complete, then drop each request future while its copy is already made
+    // and its verification read is paused: the exact window that strands the final object.
+    let mut requests = Vec::new();
+    for id in &blob_ids {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/v1/blobs/{id}/complete"))
+            .header("Origin", WEB_ORIGIN)
+            .header("Cookie", cookie)
+            .body(Body::empty())
+            .unwrap();
+        requests.push(tokio::spawn(async move { app.oneshot(request).await }));
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while store.entered_count() < ABORTED {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {} completes reached the paused read",
+            store.entered_count()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for request in requests {
+        request.abort();
+        let _ = request.await;
+    }
+    store.release_all();
+
+    // The detached work lands every completion without any client left to answer.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM blobs WHERE org_id = $1 AND status = 'ready' AND id = ANY($2)",
+        )
+        .bind(org_id)
+        .bind(&blob_ids)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        if ready == i64::try_from(ABORTED).unwrap() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {ready} of {ABORTED} aborted completes became ready"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+
+    // Every row points at a stored final object, the staging objects are gone, and the
+    // bucket holds exactly those objects under this org: nothing without a row.
+    let mut referenced: HashSet<String> = HashSet::new();
+    for (id, size) in blob_ids.iter().zip(&sizes) {
+        let (status, storage_key): (String, Option<String>) =
+            sqlx::query_as("SELECT status, storage_key FROM blobs WHERE id = $1 AND org_id = $2")
+                .bind(id)
+                .bind(org_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(status, "ready");
+        let key = storage_key.expect("a ready blob names its final object");
+        assert_eq!(inner.head(&key).await.unwrap(), Some(*size));
+        assert_eq!(inner.head(&staging_key(org_id, *id)).await.unwrap(), None);
+        referenced.insert(key);
+    }
+    let mut stored: HashSet<String> = HashSet::new();
+    let mut token: Option<String> = None;
+    loop {
+        let page = inner
+            .list_prefix(&format!("blobs/{org_id}/"), token.as_deref())
+            .await
+            .unwrap();
+        for object in page.objects {
+            stored.insert(object.key);
+        }
+        token = page.next_continuation_token;
+        if token.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        stored, referenced,
+        "stored objects and blob rows must agree"
+    );
+
+    // No reservation is stranded at its upload TTL: each was extended on completion.
+    let extended: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_upload_reservations \
+         WHERE org_id = $1 AND blob_id = ANY($2) \
+           AND expires_at > now() + interval '50 minutes'",
+    )
+    .bind(org_id)
+    .bind(&blob_ids)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(extended, i64::try_from(ABORTED).unwrap());
+
+    let uploaded_audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_logs WHERE object_id = ANY($1) AND action = 'blob.uploaded'",
+    )
+    .bind(&blob_ids)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(uploaded_audits, i64::try_from(ABORTED).unwrap());
+
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn shutdown_waits_for_a_running_completion() {
+    let Some(config) = real_s3_config() else {
+        return;
+    };
+    let db = pg::TestDb::new().await;
+    let pool = db.pool.clone();
+    let (org_id, user_id, cookie) = owner_session(&pool).await;
+
+    let perm: Arc<dyn achilles_perm::PermissionService> =
+        Arc::new(PgPermissionService::new(pool.clone()));
+    let inner = Arc::new(S3ObjectStore::new(&config).unwrap());
+    let (release_tx, _release_rx) = tokio::sync::watch::channel(false);
+    let store = Arc::new(PausingStore {
+        inner: inner.clone(),
+        entered: Arc::new(AtomicUsize::new(0)),
+        release: Arc::new(release_tx),
+    });
+    let quota_guard = Arc::new(PgBlobQuotaGuard::new(
+        1_000_000_000,
+        achilles_server::storage_boot::quota_contributors(),
+    ));
+    let blobs = Arc::new(
+        BlobService::new(pool.clone(), perm.clone(), store.clone(), config)
+            .with_quota_guard(quota_guard),
+    );
+    let caller = Caller {
+        org_id,
+        user_id,
+        is_guest: false,
+        request_id: None,
+    };
+    let bytes = b"shutdown payload".to_vec();
+    let filename = "shutdown.txt";
+    let created = blobs
+        .create_with_quota(
+            &caller,
+            NewBlob {
+                filename: filename.to_owned(),
+                content_type: "text/plain".to_owned(),
+                size_bytes: i64::try_from(bytes.len()).unwrap(),
+                sha256: hex::encode(Sha256::digest(&bytes)),
+            },
+        )
+        .await
+        .unwrap();
+    inner
+        .put_with_content_disposition(
+            &staging_key(org_id, created.blob.id),
+            Bytes::from(bytes),
+            "text/plain",
+            Some(&content_disposition(filename)),
+        )
+        .await
+        .unwrap();
+
+    let auth_svc = Arc::new(AuthService::new(
+        pool.clone(),
+        Arc::new(LogOnly),
+        AuthSettings {
+            web_origin: WEB_ORIGIN.to_owned(),
+            session_ttl: Duration::from_secs(3600),
+            session_idle_timeout: Duration::from_secs(1800),
+        },
+    ));
+    let auth = AuthState::new(
+        auth_svc,
+        WebConfig {
+            cors_allowed_origins: Vec::new(),
+            web_origin: WEB_ORIGIN.to_owned(),
+            trusted_proxies: Vec::new(),
+        },
+        true,
+        Duration::from_secs(3600),
+    );
+    // The count boot passes to both states and waits on itself at shutdown.
+    let pending_tasks = PendingTasks::default();
+    let org_state =
+        OrgState::new(auth, pool.clone(), perm).with_pending_tasks(pending_tasks.clone());
+    let app = build_app_with_org(
+        AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
+        org_state,
+        Some(blobs),
+    );
+
+    let request = Request::builder()
+        .method("POST")
+        .uri(format!("/v1/blobs/{}/complete", created.blob.id))
+        .header("Origin", WEB_ORIGIN)
+        .header("Cookie", cookie)
+        .body(Body::empty())
+        .unwrap();
+    let request_handle = tokio::spawn(async move { app.oneshot(request).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while store.entered_count() < 1 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the completion never paused"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    request_handle.abort();
+    let _ = request_handle.await;
+
+    // Shutdown must not finish while the detached completion is still running.
+    let waiting = {
+        let pending_tasks = pending_tasks.clone();
+        tokio::spawn(async move { pending_tasks.wait().await })
+    };
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !waiting.is_finished(),
+        "shutdown finished under a running completion"
+    );
+
+    store.release_all();
+    tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("shutdown ends once the completion lands")
+        .unwrap();
+
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM blobs WHERE id = $1 AND org_id = $2")
+            .bind(created.blob.id)
+            .bind(org_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "ready");
+
+    db.finish().await;
+}

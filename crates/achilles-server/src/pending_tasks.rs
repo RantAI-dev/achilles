@@ -1,6 +1,7 @@
 //! Detached request tasks the server spawns and must not lose at shutdown (thumbnail
-//! store-and-commit tasks): a client disconnect drops the handler, but the spawned work
-//! still owes a commit or a compensation, and graceful shutdown waits for it here.
+//! store-and-commit tasks and blob completion tasks): a client disconnect drops the
+//! handler, but the spawned work still owes a commit or a compensation, and graceful
+//! shutdown waits for it here.
 //!
 //! It never makes a request wait, so a slow object store cannot queue up other
 //! organizations' requests or start queued work during a shutdown. Past the limit a request
@@ -10,7 +11,9 @@ use std::sync::Arc;
 
 use tokio::sync::watch;
 
-/// How many tasks may run at once. Each holds up to 256 KiB of thumbnail, so 16 MiB in all.
+/// How many tasks may run at once, across every route that detaches. The bound is set by
+/// the thumbnail tasks, each holding up to 256 KiB of thumbnail (16 MiB in all); a blob
+/// completion holds no bytes, only keys and row data.
 const MAX_RUNNING: usize = 64;
 
 /// The number of detached tasks still running, shared by the handlers and the shutdown.
