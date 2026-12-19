@@ -134,6 +134,13 @@ impl ObjectStore for PausingStore {
         Box::pin(async move {
             self.entered.fetch_add(1, Ordering::SeqCst);
             if self.panic_read {
+                // Brief pause first, so a test can abort the request before the panic.
+                let mut released = self.release.subscribe();
+                let _ = tokio::time::timeout(
+                    Duration::from_millis(300),
+                    released.wait_for(|open| *open),
+                )
+                .await;
                 panic!("PANIC_MARKER_BLOB_COMPLETE");
             }
             let mut released = self.release.subscribe();
@@ -976,6 +983,7 @@ async fn timed_out_completion_leaves_no_final_object_and_logs_once() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn panicking_store_answers_500_without_panic_text() {
+    install_log_capture();
     let Some(f) = LimitFixture::new_with_timeout(
         PendingTasks::default(),
         CompleteTasks::default(),
@@ -987,7 +995,12 @@ async fn panicking_store_answers_500_without_panic_text() {
         return;
     };
     let id = f.new_blob("panic.txt", b"panic payload").await;
-    let response = f.app.clone().oneshot(f.complete_request(id)).await.unwrap();
+    let rid = format!("connected-panic-{}", Uuid::now_v7());
+    let mut request = f.complete_request(id);
+    request
+        .headers_mut()
+        .insert("x-request-id", rid.parse().unwrap());
+    let response = f.app.clone().oneshot(request).await.unwrap();
     assert_eq!(
         response.status(),
         axum::http::StatusCode::INTERNAL_SERVER_ERROR
@@ -1006,6 +1019,55 @@ async fn panicking_store_answers_500_without_panic_text() {
         0,
         "the panic after the copy must remove the copied final object"
     );
+    let lines = wait_failed_lines(&rid, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(failed_log_lines(&rid).len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["level"], "error");
+    assert_eq!(lines[0]["code"], "internal");
+    assert!(!lines[0].to_string().contains("PANIC_MARKER_BLOB_COMPLETE"));
+    f.db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn detached_panic_logs_once_with_the_request_id() {
+    install_log_capture();
+    let Some(f) = LimitFixture::new_with_timeout(
+        PendingTasks::default(),
+        CompleteTasks::default(),
+        Duration::from_secs(30),
+        true,
+    )
+    .await
+    else {
+        return;
+    };
+    let id = f.new_blob("detached-panic.txt", b"detached panic").await;
+    let rid = format!("detached-panic-{}", Uuid::now_v7());
+    let mut request = f.complete_request(id);
+    request
+        .headers_mut()
+        .insert("x-request-id", rid.parse().unwrap());
+    let app = f.app.clone();
+    let request_handle = tokio::spawn(async move { app.oneshot(request).await });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while f.store.entered_count() < 1 {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the completion never paused"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    request_handle.abort();
+    let _ = request_handle.await;
+
+    let lines = wait_failed_lines(&rid, 1).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(failed_log_lines(&rid).len(), 1, "{lines:?}");
+    assert_eq!(lines[0]["level"], "error");
+    assert_eq!(lines[0]["code"], "internal");
+    assert!(!lines[0].to_string().contains("PANIC_MARKER_BLOB_COMPLETE"));
+    assert_eq!(f.blob_status(id).await, "pending");
+    assert_eq!(final_object_count(&f, id).await, 0);
     f.db.finish().await;
 }
 

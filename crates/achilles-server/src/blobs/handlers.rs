@@ -374,8 +374,8 @@ pub(crate) async fn complete_blob(
         )
             .into_response(),
         Ok(Err(api_error)) => api_error.into_response(),
-        Err(err) => {
-            tracing::error!(error = %err, "blob completion task failed");
+        Err(_closed) => {
+            // The middleware logs this 500 once on the response; logging here too would double it.
             ApiError::new(ErrorCode::Internal)
                 .with_cause("the blob completion task failed")
                 .into_response()
