@@ -457,6 +457,27 @@ describe('opening a share link: the review fixes', () => {
     expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(0);
   });
 
+  it('8: a trashed file ends the link view with the trash message', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer');
+    const fake = fakeWsTransport();
+    mountShareLink(JORDAN_ID, token, [], undefined, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    act(() => {
+      fake.emit({
+        type: 'event',
+        event: {
+          id: 'e-trashed',
+          type: 'share_link.revoked',
+          data: { shareLinkId: linkId, assetId, reason: 'asset_trashed' },
+        },
+      });
+    });
+    expect(
+      await screen.findByText('This file is in Trash. Open the link again after it is restored.')
+    ).toBeTruthy();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+  });
+
   it('8: leaving the file forgets why its link ended', async () => {
     const { assetId, token } = await createLinkedDoc('viewer');
     const fake = fakeWsTransport();

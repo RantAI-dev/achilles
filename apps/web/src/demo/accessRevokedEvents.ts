@@ -3,8 +3,11 @@
 // web re-reads the open file to decide. The demo store is one browser's world, so recipients
 // resolve from its member and grant rows the way the server resolves them from tuples.
 import { publishTo } from './callsEvents';
-import type { DemoStore } from './store';
-import type { AssetRecord } from './workspaceStore';
+import type { CallerContext } from './handlers/auth';
+import { computeMembershipStatus, type DemoStore } from './store';
+import { spaceRelation } from './workspaceAccess';
+import type { AssetRecord, SpaceVisibility } from './workspaceStore';
+import { isShareLinkExpired, publishShareLinkRevoked } from './workspaceShareLinkAccess';
 
 function publishRevoked(
   store: DemoStore,
@@ -31,34 +34,51 @@ function teamMembers(store: DemoStore, teamId: string): string[] {
 }
 
 /**
- * The people of one Space in the demo store, following the server's rules: explicit member
- * rows, plus the implicit readers — every active org member of a company Space, and the
- * team's members of a team Space. `asOf` overrides visibility/team for a before-change read.
+ * The people of one Space in the demo store: every candidate the access check could grant,
+ * kept exactly when the demo's own `spaceRelation` grants them viewer — so the framed set
+ * and the readable set cannot drift (a guest never reads by visibility; org admins and
+ * owners read a team Space without membership). `asOf` overrides visibility/team for a
+ * before-change read.
  */
 export function spacePeople(
   store: DemoStore,
   orgId: string,
   spaceId: string,
-  asOf?: { visibility: string; teamId: string | null }
+  asOf?: { visibility: SpaceVisibility; teamId: string | null }
 ): string[] {
-  const users = store.workspace.spaceMembers
-    .filter((m) => m.orgId === orgId && m.spaceId === spaceId)
-    .map((m) => m.userId);
   const space = store.workspace.spaces.get(spaceId);
-  const visibility = asOf?.visibility ?? space?.visibility;
-  const teamId = asOf ? asOf.teamId : (space?.teamId ?? null);
-  if (space && space.orgId === orgId) {
-    if (visibility === 'company') {
-      users.push(
-        ...store.memberships
-          .filter((m) => m.orgId === orgId && m.deactivatedAt === null)
-          .map((m) => m.userId)
-      );
-    } else if (visibility === 'team' && teamId) {
-      users.push(...teamMembers(store, teamId));
-    }
+  if (!space || space.orgId !== orgId) return [];
+  const orgRecord = store.orgs.get(orgId);
+  if (!orgRecord) return [];
+  const effective = asOf ? { ...space, visibility: asOf.visibility, teamId: asOf.teamId } : space;
+  const candidates = new Set<string>();
+  for (const m of store.memberships) {
+    if (m.orgId === orgId) candidates.add(m.userId);
   }
-  return users;
+  for (const m of store.workspace.spaceMembers) {
+    if (m.orgId === orgId && m.spaceId === spaceId) candidates.add(m.userId);
+  }
+  for (const key of store.workspace.guestSpaceAccess.keys()) {
+    const [keyOrg, keySpace, keyUser] = key.split('\u0000');
+    if (keyOrg === orgId && keySpace === spaceId && keyUser) candidates.add(keyUser);
+  }
+  const people: string[] = [];
+  for (const userId of candidates) {
+    const user = store.users.get(userId);
+    const membership = store.findMembership(orgId, userId);
+    if (!user || !membership) continue;
+    if (computeMembershipStatus(user, membership) === 'deactivated') continue;
+    const caller: CallerContext = {
+      userId,
+      orgId,
+      role: membership.role,
+      user,
+      membership,
+      org: orgRecord,
+    };
+    if (spaceRelation(store, effective, caller).viewer) people.push(userId);
+  }
+  return people;
 }
 
 /** People who held a Space only through its old visibility/team: frame each with the Space id. */
@@ -127,11 +147,18 @@ export function publishAssetMovedFrom(
   });
 }
 
-/** An asset was trashed: frame everyone with access to it. */
+/** An asset was trashed: frame everyone with access to it, and the viewers of each of its
+ *  live share links with `share_link.revoked`, as the server writes both rows. */
 export function publishAssetTrashed(store: DemoStore, asset: AssetRecord): void {
   publishRevoked(store, asset.orgId, assetPeople(store, asset), 'asset.trashed', {
     assetId: asset.id,
   });
+  const nowMs = Date.now();
+  for (const link of store.workspace.shareLinks) {
+    if (link.orgId !== asset.orgId || link.assetId !== asset.id) continue;
+    if (link.revokedAt !== null || isShareLinkExpired(link, nowMs)) continue;
+    publishShareLinkRevoked(store, asset.orgId, asset.id, link.id, 'asset_trashed');
+  }
 }
 
 /** A team or user-group member was removed: frame that person with no ids. */
