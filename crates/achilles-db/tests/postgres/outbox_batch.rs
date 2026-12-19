@@ -36,8 +36,8 @@ impl OutboxAggregateHandler for PanickingHandler {
     }
 }
 
-/// Marks its rows `nosql` so the dispatcher skips their savepoints, as it does for a
-/// principal revocation; on the row marked `probe` it records how many subtransaction ids
+/// Read-only like the production handlers. A row marked `nosql` skips its savepoint, as a
+/// principal revocation does; on the row marked `probe` it records how many subtransaction ids
 /// its own session holds at that moment.
 struct SubxactProbe(Arc<Mutex<Option<(i32, bool)>>>);
 
@@ -465,16 +465,22 @@ async fn a_crash_mid_batch_leaves_the_batch_pending_and_a_restart_redelivers_it(
 
 #[tokio::test]
 async fn a_batch_of_read_only_handlers_takes_no_subtransaction_ids() {
+    assert_no_subtransaction_ids(json!({})).await;
+}
+
+#[tokio::test]
+async fn a_batch_without_savepoints_takes_no_subtransaction_ids() {
+    assert_no_subtransaction_ids(json!({ "nosql": true })).await;
+}
+
+/// Runs 100 rows that carry `marks` through the probe handler; the last one is the probe.
+async fn assert_no_subtransaction_ids(marks: serde_json::Value) {
     let db = TestDb::new().await;
     let org = Uuid::now_v7();
     for seq in 0..100 {
-        let ev = event(
-            DeliveryMode::Aggregate,
-            "probe_widget",
-            org,
-            None,
-            json!({ "probe": seq == 99, "nosql": true }),
-        );
+        let mut payload = marks.clone();
+        payload["probe"] = json!(seq == 99);
+        let ev = event(DeliveryMode::Aggregate, "probe_widget", org, None, payload);
         insert(&db.pool, &ev).await;
     }
     let seen = Arc::new(Mutex::new(None));
