@@ -422,9 +422,10 @@ pub(crate) async fn sync_meeting_after_commit(
             .await?;
         sent = Some((title, roster));
     }
-    Err(ConferenceError::Internal(
-        "calendar conference roster sync did not converge".to_owned(),
-    ))
+    Err(ConferenceError::Internal {
+        message: "calendar conference roster sync did not converge".to_owned(),
+        retry: achilles_core::error::RetryClass::Refused,
+    })
 }
 
 /// The meeting's current title and roster, or `None` when the sync must stop without a
@@ -436,13 +437,19 @@ async fn read_current(
     org_id: Uuid,
     entry: &MeetingSync,
 ) -> Result<Option<(Uuid, String, Vec<Uuid>)>, ConferenceError> {
-    let mut conn = svc.pool.acquire().await.map_err(|err| {
-        ConferenceError::Internal(format!("calendar conference sync read failed: {err}"))
-    })?;
+    let mut conn = svc
+        .pool
+        .acquire()
+        .await
+        .map_err(|err| ConferenceError::Internal {
+            message: format!("calendar conference sync read failed: {err}"),
+            retry: achilles_db::retry_class(&err),
+        })?;
     let snapshot = read_family(&mut conn, org_id, entry.master_id)
         .await
-        .map_err(|err| {
-            ConferenceError::Internal(format!("calendar conference sync read failed: {err}"))
+        .map_err(|err| ConferenceError::Internal {
+            message: format!("calendar conference sync read failed: {err}"),
+            retry: achilles_db::retry_class(&err),
         })?;
     drop(conn);
 

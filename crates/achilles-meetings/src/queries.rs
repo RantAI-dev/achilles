@@ -263,8 +263,10 @@ pub(crate) async fn find_active_org_members(
 
     let mut map = HashMap::with_capacity(rows.len());
     for (uid, role_str) in rows {
-        let role = OrgRole::from_str(&role_str)
-            .map_err(|_| MeetingError::Internal(format!("unknown org role: {role_str}")))?;
+        let role = OrgRole::from_str(&role_str).map_err(|_| MeetingError::Internal {
+            cause: format!("unknown org role: {role_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         map.insert(uid, role);
     }
     Ok(map)
@@ -331,23 +333,29 @@ fn parse_active_recording_row(row: &PgRow) -> Result<Option<ActiveRecording>, Me
     let started_at: Option<String> = row.try_get("active_recording_started_at")?;
     let updated_at: Option<String> = row.try_get("active_recording_updated_at")?;
 
-    let status_str = status_raw
-        .ok_or_else(|| MeetingError::Internal("active recording missing status".to_owned()))?;
-    let status = RecordingStatus::parse(&status_str).ok_or_else(|| {
-        MeetingError::Internal(format!("unknown active recording status: {status_str}"))
+    let status_str = status_raw.ok_or_else(|| MeetingError::Internal {
+        cause: "active recording missing status".to_owned(),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
+    let status = RecordingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown active recording status: {status_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
     })?;
     Ok(Some(ActiveRecording {
         id,
-        session_number: session_number.ok_or_else(|| {
-            MeetingError::Internal("active recording missing session_number".to_owned())
+        session_number: session_number.ok_or_else(|| MeetingError::Internal {
+            cause: "active recording missing session_number".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
         })?,
         status,
         started_by,
-        started_at: started_at.ok_or_else(|| {
-            MeetingError::Internal("active recording missing started_at".to_owned())
+        started_at: started_at.ok_or_else(|| MeetingError::Internal {
+            cause: "active recording missing started_at".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
         })?,
-        updated_at: updated_at.ok_or_else(|| {
-            MeetingError::Internal("active recording missing updated_at".to_owned())
+        updated_at: updated_at.ok_or_else(|| MeetingError::Internal {
+            cause: "active recording missing updated_at".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
         })?,
     }))
 }
@@ -440,11 +448,15 @@ pub(crate) async fn fetch_meeting_detail(
     for prow in p_rows {
         let role_str: String = prow.try_get("role")?;
         let adm_str: String = prow.try_get("admission_state")?;
-        let role = ParticipantRole::parse(&role_str).ok_or_else(|| {
-            MeetingError::Internal(format!("unknown participant role: {role_str}"))
+        let role = ParticipantRole::parse(&role_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown participant role: {role_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
         })?;
-        let admission_state = AdmissionState::parse(&adm_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown admission state: {adm_str}")))?;
+        let admission_state =
+            AdmissionState::parse(&adm_str).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown admission state: {adm_str}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
         participants.push(MeetingParticipant {
             participant_id: prow.try_get("id")?,
             user_id: prow.try_get("user_id")?,
@@ -539,14 +551,20 @@ fn parse_meeting_row(row: &PgRow) -> Result<Meeting, MeetingError> {
     let status_str: String = row.try_get("status")?;
     let end_reason_str: Option<String> = row.try_get("end_reason")?;
 
-    let kind = MeetingKind::parse(&kind_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown meeting kind: {kind_str}")))?;
-    let status = MeetingStatus::parse(&status_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown meeting status: {status_str}")))?;
+    let kind = MeetingKind::parse(&kind_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown meeting kind: {kind_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
+    let status = MeetingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown meeting status: {status_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let end_reason = end_reason_str
         .map(|s| {
-            EndReason::parse(&s)
-                .ok_or_else(|| MeetingError::Internal(format!("unknown end reason: {s}")))
+            EndReason::parse(&s).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown end reason: {s}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })
         })
         .transpose()?;
 

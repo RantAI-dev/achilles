@@ -117,8 +117,10 @@ impl MeetingService {
         if !errors.is_empty() {
             return Err(MeetingError::Invalid(errors));
         }
-        let kind =
-            kind.ok_or_else(|| MeetingError::Internal("validated kind missing".to_owned()))?;
+        let kind = kind.ok_or_else(|| MeetingError::Internal {
+            cause: "validated kind missing".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
 
@@ -147,9 +149,10 @@ impl MeetingService {
         let host_participant_id = Uuid::now_v7();
         let mut participants = Vec::with_capacity(participant_ids.len());
         for (_, uid) in &participant_ids {
-            let role = *active
-                .get(uid)
-                .ok_or_else(|| MeetingError::Internal("active member missing".to_owned()))?;
+            let role = *active.get(uid).ok_or_else(|| MeetingError::Internal {
+                cause: "active member missing".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
             participants.push((Uuid::now_v7(), *uid, role));
         }
 
@@ -168,7 +171,10 @@ impl MeetingService {
 
         let fetched = fetch_meeting_detail(&mut tx, meeting_id, caller.org_id, caller.user_id)
             .await?
-            .ok_or_else(|| MeetingError::Internal("created meeting missing".to_owned()))?;
+            .ok_or_else(|| MeetingError::Internal {
+                cause: "created meeting missing".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
         tx.commit().await?;
         self.wake_outbox();
         Ok(fetched.detail)
@@ -314,8 +320,10 @@ impl MeetingService {
             return Err(MeetingError::NotFound);
         };
         let pre_kind_str: String = meta_row.try_get("kind")?;
-        let pre_kind = MeetingKind::parse(&pre_kind_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {pre_kind_str}")))?;
+        let pre_kind = MeetingKind::parse(&pre_kind_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown kind: {pre_kind_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         let pre_conversation_id: Option<Uuid> = meta_row.try_get("conversation_id")?;
 
         let mut series_precheck: Option<crate::series_gate::SeriesPrecheck> = None;
@@ -430,8 +438,10 @@ impl MeetingService {
         };
         let meeting_org_id: Option<Uuid> = m_row.try_get("meeting_org_id")?;
         let kind_str: String = m_row.try_get("kind")?;
-        let kind = MeetingKind::parse(&kind_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
+        let kind = MeetingKind::parse(&kind_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown kind: {kind_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         let host_org_id: Uuid = m_row.try_get("host_org_id")?;
         let status_str: String = m_row.try_get("status")?;
         let is_cancelled: bool = m_row.try_get("is_cancelled")?;
@@ -507,8 +517,10 @@ impl MeetingService {
         .fetch_one(&mut *tx)
         .await?;
 
-        let status = MeetingStatus::parse(&status_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
+        let status = MeetingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown status: {status_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         let mut moved_from_idle: Option<i32> = None;
 
         match status {
@@ -538,8 +550,9 @@ impl MeetingService {
             }
             MeetingStatus::Live if !has_connected => {
                 let new_epoch = old_epoch.saturating_add(1);
-                let started_ms = started_at_ms.ok_or_else(|| {
-                    MeetingError::Internal("live meeting missing started_at".to_owned())
+                let started_ms = started_at_ms.ok_or_else(|| MeetingError::Internal {
+                    cause: "live meeting missing started_at".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
                 })?;
                 let deadline_ms = now_ms
                     .saturating_add(EMPTY_REAP_MS)
@@ -608,7 +621,10 @@ impl MeetingService {
                 Some(caller.org_id.hyphenated().to_string())
             },
         })
-        .map_err(|err| MeetingError::Internal(format!("serialize join metadata: {err}")))?;
+        .map_err(|err| MeetingError::Internal {
+            cause: format!("serialize join metadata: {err}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
 
         let grant = JoinGrant {
             identity: identity.clone(),
@@ -663,7 +679,10 @@ impl MeetingService {
         fetch_meeting_detail(tx, input.id, caller.org_id, caller.user_id)
             .await?
             .map(|fetched| fetched.detail)
-            .ok_or_else(|| MeetingError::Internal("seeded meeting missing".to_owned()))
+            .ok_or_else(|| MeetingError::Internal {
+                cause: "seeded meeting missing".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            })
     }
 
     pub(crate) async fn require_participant(

@@ -50,9 +50,10 @@ pub(crate) async fn restart_empty_timer(
     .execute(&mut *conn)
     .await?;
 
-    let started_ms = clock
-        .started_at_ms
-        .ok_or_else(|| MeetingError::Internal("live meeting missing started_at".to_owned()))?;
+    let started_ms = clock.started_at_ms.ok_or_else(|| MeetingError::Internal {
+        cause: "live meeting missing started_at".to_owned(),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let deadline_ms = clock
         .now_ms
         .saturating_add(EMPTY_REAP_MS)

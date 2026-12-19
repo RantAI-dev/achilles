@@ -40,7 +40,7 @@ pub(crate) async fn emit_recording_changed(
     .bind(recording_id)
     .fetch_optional(&mut *conn)
     .await?
-    .ok_or_else(|| MeetingError::Internal("recording missing for recording_changed".to_owned()))?;
+    .ok_or_else(|| MeetingError::Internal { cause: "recording missing for recording_changed".to_owned(), retry: achilles_core::error::RetryClass::Refused })?;
 
     let meeting_id: Uuid = row.try_get("meeting_id")?;
     let session_number: i32 = row.try_get("session_number")?;
@@ -88,7 +88,13 @@ pub(crate) async fn emit_recording_changed(
             },
         )
         .await
-        .map_err(|err| MeetingError::Internal(err.to_string()))?;
+        .map_err(|err| MeetingError::Internal {
+            cause: err.to_string(),
+            retry: match &err {
+                achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+                _ => achilles_core::error::RetryClass::Refused,
+            },
+        })?;
     }
 
     Ok(())
@@ -121,7 +127,13 @@ pub(crate) async fn emit_recording_ready(
         },
     )
     .await
-    .map_err(|err| MeetingError::Internal(err.to_string()))
+    .map_err(|err| MeetingError::Internal {
+        cause: err.to_string(),
+        retry: match &err {
+            achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+            _ => achilles_core::error::RetryClass::Refused,
+        },
+    })
 }
 
 /// Resolves current session readers for a `meeting.recording_ready` aggregate outbox row.
@@ -221,7 +233,13 @@ pub(crate) async fn emit_recording_deleted(
         },
     )
     .await
-    .map_err(|err| MeetingError::Internal(err.to_string()))
+    .map_err(|err| MeetingError::Internal {
+        cause: err.to_string(),
+        retry: match &err {
+            achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+            _ => achilles_core::error::RetryClass::Refused,
+        },
+    })
 }
 
 /// Resolves current session readers for a `meeting.recording_deleted` aggregate outbox row. The

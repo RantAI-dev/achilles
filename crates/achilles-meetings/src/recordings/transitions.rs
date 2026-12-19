@@ -137,12 +137,16 @@ fn parse_recording_row(row: &PgRow) -> Result<RecordingRow, MeetingError> {
     let status_str: String = row.try_get("status")?;
     let end_reason_str: Option<String> = row.try_get("end_reason")?;
 
-    let status = RecordingStatus::parse(&status_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown recording status: {status_str}")))?;
+    let status = RecordingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown recording status: {status_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let end_reason = end_reason_str
         .map(|s| {
-            RecordingEndReason::parse(&s)
-                .ok_or_else(|| MeetingError::Internal(format!("unknown recording end_reason: {s}")))
+            RecordingEndReason::parse(&s).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown recording end_reason: {s}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })
         })
         .transpose()?;
 
@@ -557,9 +561,10 @@ pub(crate) async fn to_processing(
     input: ProcessingInput,
 ) -> Result<bool, MeetingError> {
     if input.size_bytes <= 0 {
-        return Err(MeetingError::Internal(
-            "recording size_bytes must be positive".to_owned(),
-        ));
+        return Err(MeetingError::Internal {
+            cause: "recording size_bytes must be positive".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        });
     }
     let duration_seconds: Option<i32> = input
         .duration_seconds
@@ -720,9 +725,10 @@ async fn to_ready_inner(
     claimed_lease_until_us: Option<i64>,
 ) -> Result<bool, MeetingError> {
     if size_bytes <= 0 {
-        return Err(MeetingError::Internal(
-            "recording size_bytes must be positive".to_owned(),
-        ));
+        return Err(MeetingError::Internal {
+            cause: "recording size_bytes must be positive".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        });
     }
     let updated: Option<(Uuid, Uuid)> = sqlx::query_as(
         "UPDATE meeting_recordings \

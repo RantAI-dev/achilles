@@ -158,10 +158,10 @@ async fn add_in_tx(
                     AdmissionState::Admitted | AdmissionState::Pending | AdmissionState::Waiting,
                 ) => {}
                 None => {
-                    return Err(MeetingError::Internal(format!(
-                        "unknown admission state: {}",
-                        row.state
-                    )));
+                    return Err(MeetingError::Internal {
+                        cause: format!("unknown admission state: {}", row.state),
+                        retry: achilles_core::error::RetryClass::Refused,
+                    });
                 }
             },
         }
@@ -178,9 +178,10 @@ async fn add_in_tx(
     let meeting_obj = ObjectRef::new(ObjectType::new("meeting")?, meeting_id)?;
     let participant_rel = Relation::new("participant")?;
     for uid in &new_ids {
-        let role = *active
-            .get(uid)
-            .ok_or_else(|| MeetingError::Internal("active member missing".to_owned()))?;
+        let role = *active.get(uid).ok_or_else(|| MeetingError::Internal {
+            cause: "active member missing".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         new_rows.push(NewParticipant {
             id: Uuid::now_v7(),
             org_id: caller.org_id,

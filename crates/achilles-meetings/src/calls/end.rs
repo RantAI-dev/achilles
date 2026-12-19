@@ -52,8 +52,11 @@ pub(crate) async fn end_call_in_tx(
     let meeting_id: Uuid = updated.try_get("meeting_id")?;
     let initiator_user_id: Uuid = updated.try_get("initiator_user_id")?;
     let media_kind_str: String = updated.try_get("media_kind")?;
-    let media_kind = CallMediaKind::parse(&media_kind_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown media_kind: {media_kind_str}")))?;
+    let media_kind =
+        CallMediaKind::parse(&media_kind_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown media_kind: {media_kind_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
     let card_message_id: Option<Uuid> = updated.try_get("card_message_id")?;
     let idle_epoch: i32 = updated.try_get("idle_epoch")?;
     let now_ms: i64 = updated.try_get("now_ms")?;
@@ -127,7 +130,10 @@ pub(crate) async fn end_call_in_tx(
             },
         )
         .await
-        .map_err(|err| MeetingError::Internal(err.to_string()))?;
+        .map_err(|err| MeetingError::Internal {
+            cause: err.to_string(),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
     }
 
     if let Some(msg_id) = card_message_id {

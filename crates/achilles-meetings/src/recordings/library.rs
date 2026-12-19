@@ -55,8 +55,11 @@ impl RecordingService {
         require_participant(self.perm.as_ref(), caller, meeting_id).await?;
         require_non_call_meeting(&self.pool, caller.org_id, meeting_id).await?;
 
-        let limit_usize = usize::try_from(page_req.limit)
-            .map_err(|err| MeetingError::Internal(format!("recording limit conversion: {err}")))?;
+        let limit_usize =
+            usize::try_from(page_req.limit).map_err(|err| MeetingError::Internal {
+                cause: format!("recording limit conversion: {err}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
         let fetch_limit = i64::from(page_req.limit) + 1;
 
         let mut conn = self.pool.acquire().await?;
@@ -76,8 +79,9 @@ impl RecordingService {
         }
 
         let next_cursor = if has_more {
-            let last = rows.last().ok_or_else(|| {
-                MeetingError::Internal("truncated page missing last row".to_owned())
+            let last = rows.last().ok_or_else(|| MeetingError::Internal {
+                cause: "truncated page missing last row".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
             })?;
             Some(encode_cursor(&MeetingCursor {
                 v: 1,
@@ -123,9 +127,10 @@ impl RecordingService {
             ));
         }
 
-        let blob_id = readable
-            .blob_id
-            .ok_or_else(|| MeetingError::Internal("ready recording missing blob_id".to_owned()))?;
+        let blob_id = readable.blob_id.ok_or_else(|| MeetingError::Internal {
+            cause: "ready recording missing blob_id".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         Ok((readable.recording, blob_id))
     }
 

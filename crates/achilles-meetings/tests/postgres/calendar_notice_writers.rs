@@ -120,9 +120,10 @@ impl ConferenceProvisioner for FlakyProvisioner {
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         Box::pin(async move {
             if self.fail_sync.swap(false, Ordering::SeqCst) {
-                return Err(ConferenceError::Internal(
-                    "injected sync failure".to_owned(),
-                ));
+                return Err(ConferenceError::Internal {
+                    message: "injected sync failure".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
             self.inner.sync_roster(meeting_id, request).await
         })
@@ -151,9 +152,10 @@ impl ConferenceProvisioner for FlakyProvisioner {
     ) -> BoxFuture<'a, Result<(), ConferenceError>> {
         Box::pin(async move {
             if self.fail_deliver.swap(false, Ordering::SeqCst) {
-                return Err(ConferenceError::Internal(
-                    "injected deliver failure".to_owned(),
-                ));
+                return Err(ConferenceError::Internal {
+                    message: "injected deliver failure".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
             self.inner.deliver(org_id, notice).await
         })

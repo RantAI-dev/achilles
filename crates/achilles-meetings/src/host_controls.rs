@@ -165,13 +165,17 @@ impl MeetingService {
         let room_name: String = m_row.try_get("livekit_room_name")?;
         let old_epoch: i32 = m_row.try_get("reap_epoch")?;
 
-        let kind = MeetingKind::parse(&kind_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown kind: {kind_str}")))?;
+        let kind = MeetingKind::parse(&kind_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown kind: {kind_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
         if kind == MeetingKind::Call {
             return Err(MeetingError::call_meeting_conflict());
         }
-        let status = MeetingStatus::parse(&status_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
+        let status = MeetingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+            cause: format!("unknown status: {status_str}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
 
         match status {
             MeetingStatus::Live => {
@@ -313,7 +317,10 @@ impl MeetingService {
         .bind(meeting_id)
         .fetch_optional(&self.pool)
         .await?
-        .ok_or_else(|| MeetingError::Internal("meeting host participant missing".to_owned()))?;
+        .ok_or_else(|| MeetingError::Internal {
+            cause: "meeting host participant missing".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?;
 
         let keep_identity = host_participant_id.hyphenated().to_string();
         let outcome =

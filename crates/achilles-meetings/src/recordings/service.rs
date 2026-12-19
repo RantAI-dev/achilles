@@ -126,9 +126,10 @@ impl RecordingService {
         let handle = tokio::spawn(async move {
             finish_start_after_tx1(pool, egress, wakes, recording_id, room_name, storage_key).await
         });
-        handle
-            .await
-            .map_err(|err| MeetingError::Internal(format!("recording start task failed: {err}")))?
+        handle.await.map_err(|err| MeetingError::Internal {
+            cause: format!("recording start task failed: {err}"),
+            retry: achilles_core::error::RetryClass::Refused,
+        })?
     }
 
     async fn begin_start_tx1(
