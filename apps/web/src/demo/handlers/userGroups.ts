@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import type { UserGroupRecord } from '../directoryStore';
+import { publishMembershipRevoked } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
   errorResponse,
@@ -314,6 +315,9 @@ export function handleDeleteUserGroup(ctx: RequestContext): Response {
     return errorResponse('not_found', ctx.requestId);
   }
 
+  const formerMembers = ctx.store.directory.userGroupMembers
+    .filter((gm) => gm.orgId === auth.caller.orgId && gm.groupId === groupId)
+    .map((gm) => gm.userId);
   let removedMembers = 0;
   ctx.store.directory.userGroupMembers = ctx.store.directory.userGroupMembers.filter((gm) => {
     if (gm.orgId === auth.caller.orgId && gm.groupId === groupId) {
@@ -327,6 +331,9 @@ export function handleDeleteUserGroup(ctx: RequestContext): Response {
     ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'user_group', groupId);
   }
   ctx.store.audit(auth.caller.orgId, 'user_group.deleted', 'user_group', groupId);
+  for (const userId of formerMembers) {
+    publishMembershipRevoked(ctx.store, auth.caller.orgId, userId);
+  }
 
   return noContentResponse(ctx.requestId);
 }
@@ -469,6 +476,7 @@ export function handleRemoveUserGroupMember(ctx: RequestContext): Response {
   ctx.store.directory.userGroupMembers.splice(index, 1);
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'user_group', groupId);
   ctx.store.audit(auth.caller.orgId, 'user_group.member_removed', 'user_group', groupId);
+  publishMembershipRevoked(ctx.store, auth.caller.orgId, userId);
 
   return noContentResponse(ctx.requestId);
 }

@@ -1,4 +1,5 @@
 import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
+import { publishAssetTrashed } from '../accessRevokedEvents';
 import { assetRelation, spaceOf, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor } from '../workspaceLists';
 import type { AssetRecord } from '../workspaceStore';
@@ -82,6 +83,7 @@ export function handleTrashAsset(ctx: RequestContext): Response {
     assetId: asset.id,
     spaceId: asset.spaceId,
   });
+  publishAssetTrashed(ctx.store, asset);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }
 
