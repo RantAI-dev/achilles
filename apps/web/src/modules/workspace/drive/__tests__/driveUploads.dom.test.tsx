@@ -538,4 +538,30 @@ describe('the uploads panel rows', () => {
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of attached.jpg' }).length).toBe(0);
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of pending.pdf' }).length).toBe(1);
   });
+
+  it('shows Cancel beside Retry on a row that failed at its attach step', async () => {
+    const failed: UploadItem = {
+      id: 'u-failed',
+      name: 'failed.pdf',
+      status: 'failed',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    const cancelled: string[] = [];
+    render(
+      <DriveUploadsPanel
+        uploads={[failed]}
+        onCancel={(id) => cancelled.push(id)}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of failed.pdf' }).length).toBe(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel upload of failed.pdf' }));
+    expect(cancelled).toEqual(['u-failed']);
+  });
 });

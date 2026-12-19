@@ -1085,4 +1085,47 @@ describeContract("workspace-files", (target) => {
       trashedRefCount: 0,
     });
   });
+
+  test("21: cancelling a ready upload that was never attached releases its reservation and repeats as 204 (W4-41)", async () => {
+    const org = await freshOrg(target());
+    const bytes = bytesOf("never attached");
+    const before = await orgStorage(target(), org.orgId);
+    const ready = await readyWorkspaceBlob(target(), org.member, {
+      filename: "orphan.txt",
+      contentType: "text/plain",
+      bytes,
+    });
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(before.reservedBytes + bytes.length);
+
+    const deleted = await api(target(), "DELETE", `/v1/blobs/${ready.blobId}`, { cookie: org.member.cookie });
+    expect(deleted.status).toBe(204);
+    expect(await reservationSize(target(), org.orgId, ready.blobId)).toBeNull();
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(before.reservedBytes);
+    expect(await reclaimJobCount(target(), org.orgId, ready.blobId)).toBeGreaterThanOrEqual(1);
+
+    // The row stays until the scheduled reclaim runs, and a repeat cancel is the same success
+    // without releasing twice.
+    expect((await api(target(), "GET", `/v1/blobs/${ready.blobId}`, { cookie: org.member.cookie })).status).toBe(200);
+    expect((await api(target(), "DELETE", `/v1/blobs/${ready.blobId}`, { cookie: org.member.cookie })).status).toBe(204);
+    expect((await orgStorage(target(), org.orgId)).reservedBytes).toBe(before.reservedBytes);
+  });
+
+  test("21: cancelling an attached blob is 409 conflict and changes nothing (W4-41)", async () => {
+    const org = await freshOrg(target());
+    const ready = await readyWorkspaceBlob(target(), org.member, {
+      filename: "kept.txt",
+      contentType: "text/plain",
+      bytes: bytesOf("attached bytes"),
+    });
+    await expectAttached(await attachRaw(target(), org.member, { blobId: ready.blobId }));
+    const before = await orgStorage(target(), org.orgId);
+
+    await expectErrorEnvelope(
+      await api(target(), "DELETE", `/v1/blobs/${ready.blobId}`, { cookie: org.member.cookie }),
+      "conflict",
+    );
+    expect(await orgStorage(target(), org.orgId)).toEqual(before);
+    expect(await reclaimJobCount(target(), org.orgId, ready.blobId)).toBe(0);
+    expect((await api(target(), "GET", `/v1/blobs/${ready.blobId}`, { cookie: org.member.cookie })).status).toBe(200);
+  });
 });

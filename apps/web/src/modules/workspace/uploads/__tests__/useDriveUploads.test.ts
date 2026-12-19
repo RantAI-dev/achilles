@@ -31,6 +31,7 @@ class FakeTransport implements Transport {
   attachFailures = 0;
   completeFailures = 0;
   failThumbnail = false;
+  deleteFailures = 0;
   thumbnailGate: Promise<void> | null = null;
   firstUploadExpired = false;
   attachGate: Promise<void> | null = null;
@@ -83,6 +84,10 @@ class FakeTransport implements Transport {
     }
     if (req.method === 'DELETE' && req.path.startsWith('/v1/blobs/')) {
       this.deletes.push(req.path.split('/')[3]);
+      if (this.deleteFailures > 0) {
+        this.deleteFailures -= 1;
+        throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
+      }
       return undefined as T;
     }
     if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
@@ -164,8 +169,13 @@ async function waitFor(queue: DriveUploadQueue, id: string, status: UploadItem['
 function harness() {
   const transport = new FakeTransport();
   const external = new FakeExternal();
-  const queue = new DriveUploadQueue({ transport, external: external.fetch });
-  return { transport, external, queue };
+  const blobCancelled: string[] = [];
+  const queue = new DriveUploadQueue({
+    transport,
+    external: external.fetch,
+    onBlobCancelled: () => blobCancelled.push('cancelled'),
+  });
+  return { transport, external, queue, blobCancelled };
 }
 
 describe('DriveUploadQueue', () => {
@@ -790,5 +800,57 @@ describe('DriveUploadQueue with the server upload limits', () => {
     expect(refused.retryable).toBe(false);
     expect(transport.inits).toBe(3);
     for (const id of ids.slice(0, 3)) await waitFor(queue, id, 'done');
+  });
+
+  test('cancel after a failed attach deletes the ready blob and reports the freed space', async () => {
+    const { transport, queue, blobCancelled } = harness();
+    transport.attachFailures = 1;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+
+    const failed = await waitFor(queue, id, 'failed');
+    expect(failed.step).toBe('attaching');
+
+    queue.cancel(id);
+    const cancelled = await waitFor(queue, id, 'cancelled');
+    expect(cancelled.assetId).toBeNull();
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(blobCancelled).toHaveLength(1);
+    const internal = (
+      queue as unknown as {
+        items: Map<string, { bytes: ArrayBuffer | null; source: unknown }>;
+      }
+    ).items.get(id)!;
+    // The payload is dropped once the landed cancel settles the row.
+    for (let i = 0; i < 200 && internal.bytes !== null; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(internal.bytes).toBeNull();
+    expect(internal.source).toBeNull();
+  });
+
+  test('a failed cancel after a failed attach restores the row so retry still attaches', async () => {
+    const { transport, queue, blobCancelled } = harness();
+    transport.attachFailures = 1;
+    transport.deleteFailures = 1;
+    const [id] = queue.enqueue([source('a.pdf', PDF_BYTES, 'application/pdf')], null);
+    await waitFor(queue, id, 'failed');
+
+    queue.cancel(id);
+    // The row settles cancelled at once; the failed DELETE brings it back as failed.
+    await waitFor(queue, id, 'cancelled').catch(() => undefined);
+    for (let i = 0; i < 200; i += 1) {
+      const now = queue.getSnapshot().find((u) => u.id === id);
+      if (now?.status === 'failed') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const restored = queue.getSnapshot().find((u) => u.id === id);
+    expect(restored?.status).toBe('failed');
+    expect(restored?.retryable).toBe(true);
+    expect(transport.deletes).toEqual(['blob-1']);
+    expect(blobCancelled).toHaveLength(0);
+
+    queue.retry(id);
+    await waitFor(queue, id, 'done');
+    expect(transport.attachAttempts).toEqual(['blob-1', 'blob-1']);
   });
 });

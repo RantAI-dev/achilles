@@ -16,6 +16,7 @@ import {
 } from '../http';
 import { detectMediaType } from '../../lib/mediaSniff';
 import { type RequestContext, resolveCaller } from './auth';
+import { demoBlobInUse } from './blobInUse';
 import { isPlainObject, parseChatJsonBody } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
 import { requireSubtle } from '../../lib/subtleCrypto';
@@ -390,8 +391,19 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
   if (blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('permission_denied', ctx.requestId);
   }
-  if (blob.status !== 'pending') {
-    return errorResponse('conflict', ctx.requestId);
+  if (blob.status === 'ready') {
+    // W4-41: a ready blob nothing references cancels like a pending one, except its row and
+    // bytes stay for the reclaim the server schedules; the reservation goes back at once and a
+    // repeat cancel is the same success. The demo store has no reclaim job, so keeping the row
+    // is the whole grace-period model. While anything references the blob it is a conflict and
+    // the reservation stays, as the server's foreign keys answer.
+    if (demoBlobInUse(ctx, blob.orgId, id)) {
+      return errorResponse('conflict', ctx.requestId);
+    }
+    ctx.store.workspaceFiles.reservations.delete(id);
+    ctx.store.workspaceFiles.recordReclaim(blob.orgId, id);
+    ctx.store.audit(auth.caller.orgId, 'blob.cancelled', 'blob', id);
+    return noContentResponse(ctx.requestId);
   }
 
   ctx.store.chat.blobs.delete(id);
@@ -403,6 +415,7 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
   ctx.store.audit(auth.caller.orgId, 'blob.cancelled', 'blob', id);
   return noContentResponse(ctx.requestId);
 }
+
 
 export async function handleCompleteBlob(ctx: RequestContext): Promise<Response> {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
