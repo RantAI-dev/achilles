@@ -40,6 +40,13 @@ describe('uploadRefusal', () => {
     );
   });
 
+  test('the limit in the message is never rounded up past the real one', () => {
+    const limits = { maxBytes: 2047, storageConfigured: true };
+    expect(uploadRefusal({ name: 'notes.txt', size: 2048 }, limits)).toBe(
+      '"notes.txt" is larger than the 1.9 KB limit for one file.'
+    );
+  });
+
   test('a file at or under the limit is accepted', () => {
     expect(uploadRefusal({ name: 'at.bin', size: 1024 }, on)).toBeNull();
     expect(uploadRefusal({ name: 'small.bin', size: 5 }, on)).toBeNull();

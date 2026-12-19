@@ -734,4 +734,61 @@ describe('DriveUploadQueue with the server upload limits', () => {
     expect(transport.calls).toEqual([]);
     expect(external.puts).toEqual([]);
   });
+
+  test('a retry after storage went off sends nothing, and works again once storage is back', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let storageConfigured = true;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      getUploadLimits: () => ({ maxBytes: null, storageConfigured }),
+    });
+    transport.failInitWith = new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
+    const [id] = queue.enqueue([source('plan.pdf', PDF_BYTES, 'application/pdf')], null);
+    expect((await waitFor(queue, id, 'failed')).retryable).toBe(true);
+    const sent = transport.calls.length;
+
+    transport.failInitWith = null;
+    storageConfigured = false;
+    queue.retry(id);
+    const refused = await waitFor(queue, id, 'failed');
+    expect(refused.message).toBe(
+      'Uploads are turned off here. Ask your administrator to set up file storage.'
+    );
+    expect(refused.error).toBeNull();
+    expect(transport.calls).toHaveLength(sent);
+
+    storageConfigured = true;
+    queue.retry(id);
+    expect((await waitFor(queue, id, 'done')).message ?? null).toBeNull();
+  });
+
+  test('a waiting file is checked against the limit of the moment it starts', async () => {
+    const transport = new FakeTransport();
+    const external = new FakeExternal();
+    let maxBytes = PDF_BYTES.byteLength;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      getUploadLimits: () => ({ maxBytes, storageConfigured: true }),
+    });
+    let release = () => {};
+    transport.completeGate = new Promise((resolve) => {
+      release = resolve;
+    });
+    const ids = queue.enqueue(
+      ['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map((name) => source(name, PDF_BYTES, 'application/pdf')),
+      null
+    );
+    for (const id of ids.slice(0, 3)) await waitFor(queue, id, 'finishing');
+
+    maxBytes = 2;
+    release();
+    const refused = await waitFor(queue, ids[3], 'failed');
+    expect(refused.message).toBe('"d.pdf" is larger than the 2 B limit for one file.');
+    expect(refused.retryable).toBe(false);
+    expect(transport.inits).toBe(3);
+    for (const id of ids.slice(0, 3)) await waitFor(queue, id, 'done');
+  });
 });

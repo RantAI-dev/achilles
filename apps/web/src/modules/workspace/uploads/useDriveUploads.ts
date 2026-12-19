@@ -59,12 +59,22 @@ interface InternalItem {
 export interface UploadQueueDeps {
   transport: Transport;
   external: FetchLike;
-  /** The session's upload limits, read again at every enqueue; unknown when not wired. */
+  /** The session's upload limits, read again at every enqueue and before each start; unknown when not wired. */
   getUploadLimits?: () => UploadLimits;
   onAttached?: () => void;
   /** Called once after a thumbnail is stored, so reads cached before the store can refresh. */
   onThumbnailStored?: () => void;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
+}
+
+/** The session's limits refuse this file before its upload starts; `final` when no retry can help. */
+class UploadRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly final: boolean
+  ) {
+    super(message);
+  }
 }
 
 /** At most three files upload at once; the rest wait their turn in the panel. */
@@ -108,9 +118,13 @@ export class DriveUploadQueue {
 
   getSnapshot = (): UploadItem[] => this.snapshot;
 
+  private limits(): UploadLimits {
+    return this.deps.getUploadLimits?.() ?? UNKNOWN_UPLOAD_LIMITS;
+  }
+
   enqueue(sources: Iterable<UploadSource>, spaceId: string | null): string[] {
     const ids: string[] = [];
-    const limits = this.deps.getUploadLimits?.() ?? UNKNOWN_UPLOAD_LIMITS;
+    const limits = this.limits();
     for (const source of sources) {
       const id = randomUuid();
       ids.push(id);
@@ -192,6 +206,7 @@ export class DriveUploadQueue {
     item.cancelled = false;
     item.controller = new AbortController();
     item.view.error = null;
+    item.view.message = null;
     item.view.retryable = true;
     item.resumeStep = item.view.step ?? 'hashing';
     if (item.resumeStep === 'uploading' && item.upload !== null) {
@@ -278,12 +293,13 @@ export class DriveUploadQueue {
         this.setStatus(item, 'cancelled');
         this.releasePayload(item);
       } else {
-        item.view.error = err;
-        item.view.retryable = !isFinalError(err, item.view.step);
+        const refused = err instanceof UploadRefusedError ? err : null;
+        item.view.error = refused ? null : err;
+        item.view.message = refused?.message ?? null;
+        item.view.retryable = refused ? !refused.final : !isFinalError(err, item.view.step);
         this.setStatus(item, 'failed');
         // A final failure is never retried (the panel hides Retry), so its payload can go.
         if (!item.view.retryable) this.releasePayload(item);
-
       }
     } finally {
       item.running = false;
@@ -302,6 +318,12 @@ export class DriveUploadQueue {
       if (signal().aborted) throw createAbortError();
       this.setStatus(item, step);
       this.emit();
+      if (step === 'hashing' || step === 'starting') {
+        // The limits may have changed while this file waited its turn or before its retry.
+        const limits = this.limits();
+        const refusal = uploadRefusal(item.source!, limits);
+        if (refusal) throw new UploadRefusedError(refusal, limits.storageConfigured);
+      }
       if (step === 'hashing') {
         const hashed = await hashUploadFile(item.source!, signal());
         item.bytes = hashed.bytes;

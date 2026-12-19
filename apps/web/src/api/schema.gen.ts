@@ -3383,7 +3383,7 @@ export interface components {
             capabilities: string[];
             isStorageConfigured: boolean;
             /** Format: int64 */
-            maxUploadBytes?: number | null;
+            maxUploadBytes: number | null;
             organization: components["schemas"]["MeOrganization"];
             user: components["schemas"]["MeUser"];
         };
