@@ -11,7 +11,7 @@
 //     · --fresh-ip (a distinct X-Forwarded-For per login/socket; only a server that trusts
 //       this host as a proxy honours it, e.g. a local contract server)
 //   setup:    --ids FILE (required, written as ids are created) · --docs N · --space-name NAME
-//             · --prefix TITLE · --space-id ID adds documents to an existing Space
+//             · --prefix TITLE · --space-id ID adds to an existing Space · --no-space (for revoke --group)
 //   step:     --ids FILE · --docs N · --editors-per-doc N · --edits-per-sec R (per document)
 //             · --busy-docs N --busy-edits-per-sec R · --duration SECONDS
 //             · --stop-p95-ack-ms MS · --stop-unexpected-close-percent P · --stop-ready-fails N
@@ -117,11 +117,11 @@ async function withSessions<T>(opts: Opts, run: (api: Api, sessions: Session[]) 
   const files = JSON.parse(readFileSync(opts.accountsFile, "utf8")) as AccountFile[];
   if (!Array.isArray(files) || files.length === 0) throw new Error("--accounts must list at least one account");
   const sessions: Session[] = [];
-  for (let i = 0; i < files.length; i += 1) {
-    sessions.push(await api.login(i, files[i]));
-    log(`account ${i} signed in`);
-  }
   try {
+    for (let i = 0; i < files.length; i += 1) {
+      sessions.push(await api.login(i, files[i]));
+      log(`account ${i} signed in`);
+    }
     return await run(api, sessions);
   } finally {
     for (const session of sessions) await api.logout(session);
@@ -158,7 +158,7 @@ function eventsFor(counters: Counters): DocEvents {
     },
     onClose: (code, joined) => {
       counters.byCloseCode[String(code)] = (counters.byCloseCode[String(code)] ?? 0) + 1;
-      if (counters.running && code !== 1000 && joined) counters.unexpectedCloses += 1;
+      if (counters.running && joined) counters.unexpectedCloses += 1;
     },
   };
 }
@@ -350,7 +350,6 @@ async function commandStep(opts: Opts): Promise<Record<string, unknown>> {
       refusalCodes,
       unexpectedCloses: counters.unexpectedCloses,
       byCloseCode: counters.byCloseCode,
-      reconnects: 0,
       editsSent,
       ack: latencyStats(counters.ackSamples),
       peer: latencyStats(counters.peerSamples),
@@ -479,6 +478,7 @@ async function commandRevoke(opts: Opts): Promise<Record<string, unknown>> {
       });
       if (group.status !== 201) throw new Error(`create group answered ${group.status}`);
       const groupId = (group.json as { id: string }).id;
+      log(`group created: ${groupId}`);
       const grantIds: string[] = [];
       for (const assetId of assetIds) {
         const grant = await api.call(owner, "POST", `/v1/workspace/assets/${assetId}/grants`, { groupId, role: "editor" });
@@ -495,7 +495,8 @@ async function commandRevoke(opts: Opts): Promise<Record<string, unknown>> {
       }
       deleteWindowMs = Math.round(performance.now() - t0);
       const closes = await collectCloses(victims, t0, timeoutMs);
-      return revokeSummary(opts, closes, survivors, refusalCodes, deleteWindowMs);
+      const groupGone = await api.call(owner, "DELETE", `/v1/user-groups/${groupId}`);
+      return { ...(await revokeSummary(opts, closes, survivors, refusalCodes, deleteWindowMs)), groupDeleteStatus: groupGone.status };
     }
 
     const victim = sessions[victimIndex];
@@ -519,7 +520,8 @@ async function revokeSummary(
   refusalCodes: Record<string, number>,
   deleteWindowMs: number,
 ): Promise<Record<string, unknown>> {
-  const closed4403 = closes.filter((c) => c.code === 4403);
+  // A negative time is a socket that closed before the revocation, so it proves nothing.
+  const closed4403 = closes.filter((c) => c.code === 4403 && c.ms >= 0);
   const times = closed4403.map((c) => c.ms).sort((a, b) => a - b);
   const survivorsStillOpen = survivors.filter((s) => s.isOpen()).length;
   let survivorAckOk = false;
@@ -534,7 +536,7 @@ async function revokeSummary(
     mode: opts.values.group === "true" ? "group_grants_deleted" : "space_member_removed",
     victims: closes.length,
     closed4403: closed4403.length,
-    otherCodes: closes.filter((c) => c.code !== 4403).map((c) => c.code),
+    otherCodes: closes.filter((c) => !closed4403.includes(c)).map((c) => c.code),
     firstCloseMs: times.length > 0 ? times[0] : -1,
     lastCloseMs: times.length > 0 ? times[times.length - 1] : -1,
     deleteWindowMs,
@@ -559,8 +561,7 @@ async function commandCleanup(opts: Opts): Promise<Record<string, unknown>> {
       if (trash.status === 200 || trash.status === 409) trashed += 1;
       const purge = await api.call(owner, "DELETE", `/v1/workspace/assets/${assetId}`);
       if (purge.status === 204) purged += 1;
-      else if (trash.status !== 200 && trash.status !== 409) failed += 1;
-      else if (purge.status !== 204) failed += 1;
+      else failed += 1;
     }
     // No DELETE route exists for a Space (GET/PATCH only), so an emptied Space remains.
     return { command: "cleanup", recorded: ids.assetIds.length, trashed, purged, failed, spaceRemoved: false, spaceId: ids.spaceId };
