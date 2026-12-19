@@ -195,7 +195,7 @@ impl WorkspaceService {
             .await?;
         let page_len = usize::try_from(limit).unwrap_or(usize::MAX);
         let has_more = rows.len() > page_len;
-        let examined = &rows[..rows.len().min(page_len)];
+        let examined = rows.get(..rows.len().min(page_len)).unwrap_or(&[]);
         let mut data = Vec::with_capacity(examined.len());
         for row in examined {
             if !Self::may_remove(&access, caller, space_id, row) {
