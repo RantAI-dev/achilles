@@ -508,5 +508,41 @@ async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
     db.finish().await;
 }
 
+/// The document-socket consumer reads `permission.revoked` rows whatever their delivery mode
+/// or status: an `aggregate` row an older server marked `failed` still produces its recheck.
+#[tokio::test]
+async fn an_aggregate_row_marked_failed_still_rechecks_its_asset() {
+    let db = TestDb::new().await;
+    let pool = db.pool.clone();
+    let org = Uuid::now_v7();
+    let asset = Uuid::now_v7();
+    let subject = Uuid::now_v7();
+    let progress = RevocationProgress::boot(frontier_of(&pool).await);
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::query(
+        "INSERT INTO outbox_events \
+         (id, org_id, event_type, aggregate_type, aggregate_id, delivery_mode, status, payload) \
+         VALUES ($1, $2, 'permission.revoked', 'permission_tuple', $3, 'aggregate', 'failed', $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org)
+    .bind(Uuid::now_v7())
+    .bind(revoked_payload(org, "principal", "asset", asset, subject))
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    drop(conn);
+    let mut progress = progress;
+    let acted = drive_poll(&pool, &mut progress).await;
+    assert!(
+        acted.contains(&RecheckScope::AssetUser {
+            asset_id: asset,
+            user_id: subject,
+        }),
+        "scopes: {acted:?}"
+    );
+    db.finish().await;
+}
+
 #[path = "revocation_boot_pg_tests.rs"]
 mod boot;
