@@ -119,7 +119,7 @@ describe('the shared encoder behind both thumbnail makers', () => {
     expect(canvas.events).toContain('fill:#fff:destination-over:0,0,400,300');
   });
 
-  it('a room (chat) thumbnail falls back to JPEG on white the same way, with no chat code changed', async () => {
+  it('a meeting room photo thumbnail falls back to JPEG on white the same way', async () => {
     stubBrowserCanvas('png', 1600, 900);
     const blob = await makeRoomThumbnail(blobOf('image/jpeg'));
     expect(blob?.type).toBe('image/jpeg');
