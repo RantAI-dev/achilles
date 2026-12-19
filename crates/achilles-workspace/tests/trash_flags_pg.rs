@@ -175,7 +175,7 @@ async fn a_space_editor_who_does_not_own_the_asset_is_offered_no_trash_action_an
     let view = f.svc.get_asset(&editor_caller, f.asset).await.unwrap();
     let space = f.svc.get_space(&editor_caller, f.space_id).await.unwrap();
 
-    // The view the editor gets: a trashed Space asset she edits but does not own,
+    // The view the editor gets: a trashed Space asset the editor edits but does not own,
     // with no mutation flag offered and no manage standing on the Space.
     assert_eq!(view.access.role, AssetAccessRole::Editor);
     assert!(view.trashed_at.is_some());
@@ -228,7 +228,7 @@ async fn a_space_manager_who_does_not_own_the_asset_is_offered_both_trash_action
     let view = f.svc.get_asset(&manager_caller, f.asset).await.unwrap();
     let space = f.svc.get_space(&manager_caller, f.space_id).await.unwrap();
 
-    // The view the manager gets: a trashed Space asset he does not own, no
+    // The view the manager gets: a trashed Space asset the manager does not own, no
     // mutation flag offered while it sits in Trash, but manage standing.
     assert_ne!(view.access.role, AssetAccessRole::Owner);
     assert!(view.trashed_at.is_some());
