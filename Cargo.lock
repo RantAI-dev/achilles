@@ -7,6 +7,7 @@ name = "achilles-audit"
 version = "0.1.0"
 dependencies = [
  "achilles-core",
+ "achilles-db",
  "serde_json",
  "sqlx",
  "thiserror",
@@ -72,6 +73,7 @@ dependencies = [
  "achilles-contacts",
  "achilles-core",
  "achilles-db",
+ "achilles-perm",
  "base64ct",
  "jiff",
  "serde_json",

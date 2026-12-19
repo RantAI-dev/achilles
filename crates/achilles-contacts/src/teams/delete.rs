@@ -27,14 +27,17 @@ const MAX_TX_ATTEMPTS: u32 = 3;
 const DELETE_RETRY_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Whether a failed delete transaction may run again on a fresh one, apart from the time
-/// limit in [`TeamService::delete`]: a deadlock (`40P01`) or serialization failure
-/// (`40001`) from this crate's own statements, or a retryable failure reported by a port
-/// (the event port marks only those two; the Space port follows the shared retry rule).
+/// limit in [`TeamService::delete`]: this crate's own statements follow the shared retry
+/// rule ([`achilles_db::is_retryable_error`]), and a port failure (the event port, the
+/// Space port, a tuple or audit write) carries the same classification in its flag. A
+/// statement that died with its connection rolled back server-side, so the rerun starts
+/// clean; a failure of the COMMIT itself is [`ContactsError::CommitUnknown`] and never
+/// reaches this function as retryable, because whether it landed is unknown.
 fn is_retryable_delete_error(err: &ContactsError) -> bool {
     match err {
-        ContactsError::Database(sqlx::Error::Database(db)) => {
-            matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
-        }
+        ContactsError::Database(cause) => achilles_db::is_retryable_error(cause),
+        ContactsError::Perm(cause) => cause.is_retryable(),
+        ContactsError::Audit(cause) => cause.is_retryable(),
         ContactsError::TeamEvents(cause) => cause.is_retryable,
         ContactsError::TeamSpace(cause) => cause.is_retryable,
         _ => false,
@@ -145,7 +148,14 @@ impl TeamService {
         caller
             .audit(&mut tx, "team.deleted", "team", team_id, json!({}))
             .await?;
-        tx.commit().await?;
+        // A connection lost during COMMIT leaves the outcome unknown: the delete may
+        // already be saved, and a rerun would meet the missing team row and answer 404
+        // for a finished delete. Never rerun it; 503 tells the person to look and try
+        // again, and the outbox wake stays post-commit only.
+        tx.commit().await.map_err(|err| {
+            tracing::warn!(team_id = %team_id, error = %err, "team delete commit outcome unknown");
+            ContactsError::CommitUnknown(err.to_string())
+        })?;
         self.wake_outbox();
         Ok(())
     }
@@ -153,11 +163,56 @@ impl TeamService {
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+    use std::fmt;
+
     use achilles_core::team_events::TeamEventsError;
     use achilles_core::team_space::TeamSpaceError;
 
     use super::is_retryable_delete_error;
     use crate::error::ContactsError;
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> ContactsError {
+        ContactsError::Database(sqlx::Error::Database(Box::new(CodeError(code))))
+    }
 
     #[test]
     fn a_retryable_team_space_failure_is_classified_for_the_delete_loop() {
@@ -175,11 +230,30 @@ mod tests {
         });
         assert!(
             is_retryable_delete_error(&retryable_events),
-            "the event port marks only deadlock and serialization retryable"
+            "the event port marks a failure only when a fresh transaction may clear it"
         );
         assert!(
-            !is_retryable_delete_error(&ContactsError::Database(sqlx::Error::PoolTimedOut)),
-            "only a deadlock or serialization code from this crate's own statements retries"
+            is_retryable_delete_error(&ContactsError::Database(sqlx::Error::PoolTimedOut)),
+            "an exhausted pool follows the shared retry rule; the 5 s limit stops a long wait \
+             from earning another attempt"
+        );
+    }
+
+    #[test]
+    fn a_failover_from_this_crates_own_statements_retries_and_a_data_refusal_is_final() {
+        assert!(
+            is_retryable_delete_error(&database_error("57P01")),
+            "57P01 (admin shutdown / failover) clears on a fresh transaction"
+        );
+        assert!(
+            !is_retryable_delete_error(&database_error("23514")),
+            "23514 (check violation) refuses the data on every retry"
+        );
+        assert!(
+            !is_retryable_delete_error(&ContactsError::CommitUnknown(
+                "connection lost during commit".to_owned()
+            )),
+            "a commit whose outcome is unknown is never rerun: it may already be saved"
         );
     }
 }
