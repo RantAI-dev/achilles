@@ -468,7 +468,7 @@ export const WorkspaceModule: React.FC = () => {
 
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
-        {!uploadLimits.storageConfigured && canUploadAsToday && <DriveStorageUnavailableNote />}
+        {!uploadLimits.storageConfigured && canUploadAsToday && !isTrash && <DriveStorageUnavailableNote />}
         <DriveUploadsFeedback driveUploads={driveUploads} onOpenTrash={driveTrash.openTrash} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">
