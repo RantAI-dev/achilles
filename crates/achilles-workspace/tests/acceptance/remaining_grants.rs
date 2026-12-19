@@ -718,3 +718,260 @@ async fn remove_all_stops_at_ten_seconds_and_continues_from_the_cursor() {
     assert_eq!(unshared_audits(&env).await, audits_before + 30);
     env.finish().await;
 }
+
+#[tokio::test]
+async fn remove_all_rechecks_the_manager_in_each_grants_transaction() {
+    let env = Env::new().await;
+    let (boss, _) = named(&env, OrgRole::Owner, "boss").await;
+    // The manager is a plain member: an org owner keeps managing a company Space
+    // through the org tuples even after leaving its member rows.
+    let (admin, _) = named(&env, OrgRole::Member, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    // A company Space lists no members; the manager row alone makes `admin` manage it,
+    // and the direct grants to `target` are what the walk removes.
+    let input = CreateSpace {
+        manager_ids: vec![admin.id],
+        ..new_space("Room", SpaceVisibility::Company)
+    };
+    let space = create_space(&env, &boss, input).await;
+    for title in ["Alpha", "Bravo", "Charlie"] {
+        let doc = new_doc(&env, &boss, title, Some(space.id)).await;
+        share(&env, &boss, doc, &target_email, AssetRole::Viewer).await;
+    }
+    // After the first grant commits, the caller stops managing the Space (the seam
+    // removes the caller's own member row through a second service).
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let commits = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let seam: achilles_workspace::CommitSeam = {
+        let ws2 = env.ws.clone();
+        let admin_caller = env.caller(&admin);
+        let commits = commits.clone();
+        let space_id = space.id;
+        let admin_id = admin.id;
+        std::sync::Arc::new(move |tx| {
+            let ws2 = ws2.clone();
+            let admin_caller = admin_caller.clone();
+            let commits = commits.clone();
+            Box::pin(async move {
+                let first = commits.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+                let result = tx.commit().await;
+                if first {
+                    ws2.remove_space_member(&admin_caller, space_id, admin_id)
+                        .await
+                        .unwrap();
+                }
+                result
+            })
+        })
+    };
+    let ws = seamed_service(&env, wake.clone(), seam);
+    let notified = wake.notified();
+    tokio::pin!(notified);
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await;
+    assert!(
+        matches!(outcome, Err(WorkspaceError::PermissionDenied)),
+        "{outcome:?}"
+    );
+    // Alpha committed before the loss; Bravo and Charlie were never touched.
+    assert_eq!(stored_grants(&env, target.id).await, 2);
+    tokio::time::timeout(std::time::Duration::from_secs(5), &mut notified)
+        .await
+        .expect("the outbox was woken for the committed grant");
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_cursor_minted_for_another_space_or_person_is_refused() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let (other, other_email) = named(&env, OrgRole::Member, "other").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let elsewhere = create_space(
+        &env,
+        &admin,
+        new_space("Elsewhere", SpaceVisibility::Company),
+    )
+    .await;
+    for title in ["Alpha", "Bravo"] {
+        let doc = new_doc(&env, &admin, title, Some(space.id)).await;
+        share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    }
+    let doc = new_doc(&env, &admin, "Charlie", Some(space.id)).await;
+    share(&env, &admin, doc, &other_email, AssetRole::Viewer).await;
+
+    let page = env
+        .ws
+        .list_remaining_direct_grants(&env.caller(&admin), space.id, target.id, Some("1"), None)
+        .await
+        .unwrap();
+    let cursor = page.next_cursor.expect("a first page continues");
+    let wrong_space = env
+        .ws
+        .list_remaining_direct_grants(
+            &env.caller(&admin),
+            elsewhere.id,
+            target.id,
+            None,
+            Some(&cursor),
+        )
+        .await;
+    assert!(
+        matches!(wrong_space, Err(WorkspaceError::Invalid(_))),
+        "{wrong_space:?}"
+    );
+    let wrong_person = env
+        .ws
+        .list_remaining_direct_grants(&env.caller(&admin), space.id, other.id, None, Some(&cursor))
+        .await;
+    assert!(
+        matches!(wrong_person, Err(WorkspaceError::Invalid(_))),
+        "{wrong_person:?}"
+    );
+    let wrong_space = env
+        .ws
+        .remove_all_remaining_direct_grants(
+            &env.caller(&admin),
+            elsewhere.id,
+            target.id,
+            Some(&cursor),
+        )
+        .await;
+    assert!(
+        matches!(wrong_space, Err(WorkspaceError::Invalid(_))),
+        "{wrong_space:?}"
+    );
+    let wrong_person = env
+        .ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, other.id, Some(&cursor))
+        .await;
+    assert!(
+        matches!(wrong_person, Err(WorkspaceError::Invalid(_))),
+        "{wrong_person:?}"
+    );
+    let continued = env
+        .ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, Some(&cursor))
+        .await
+        .unwrap();
+    assert_eq!(continued.removed_count, 1);
+    assert_eq!(continued.next_cursor, None);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_commit_landing_past_the_deadline_still_counts_and_wakes() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let doc = new_doc(&env, &admin, "Budget plan", Some(space.id)).await;
+    share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    // The reply is lost at 11 s: past the 10 s budget, so no retry can run. The commit
+    // lands meanwhile and the settle read must still count it.
+    let seam: achilles_workspace::CommitSeam = std::sync::Arc::new(|tx| {
+        Box::pin(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(11)).await;
+            let _ = tx.commit().await;
+            Err(io_error())
+        })
+    });
+    let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+    let ws = seamed_service(&env, wake.clone(), seam);
+    let notified = wake.notified();
+    tokio::pin!(notified);
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome.removed_count, 1);
+    assert_eq!(outcome.next_cursor, None);
+    assert_eq!(stored_grants(&env, target.id).await, 0);
+    tokio::time::timeout(std::time::Duration::from_secs(5), &mut notified)
+        .await
+        .expect("the outbox was woken for the landed commit");
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_rolled_back_commit_followed_by_trash_is_not_a_removal() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let doc = new_doc(&env, &admin, "Budget plan", Some(space.id)).await;
+    share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    // The commit rolls back, then the asset is trashed before any retry looks: the
+    // grant is still there, so nothing was removed.
+    let seam: achilles_workspace::CommitSeam = {
+        let pool = env.pool().clone();
+        std::sync::Arc::new(move |tx| {
+            let pool = pool.clone();
+            Box::pin(async move {
+                drop(tx);
+                sqlx::query(
+                    "UPDATE workspace_assets SET trashed_at = now(), \
+                     purge_at = now() + interval '30 days' WHERE id = $1",
+                )
+                .bind(doc)
+                .execute(&pool)
+                .await
+                .unwrap();
+                Err(io_error())
+            })
+        })
+    };
+    let ws = seamed_service(&env, std::sync::Arc::new(tokio::sync::Notify::new()), seam);
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome.removed_count, 0);
+    assert_eq!(stored_grants(&env, target.id).await, 1);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_landed_commit_followed_by_a_move_out_of_the_space_is_a_removal() {
+    let env = Env::new().await;
+    let (admin, _) = named(&env, OrgRole::Owner, "admin").await;
+    let (target, target_email) = named(&env, OrgRole::Member, "target").await;
+    let space = create_space(&env, &admin, new_space("Room", SpaceVisibility::Company)).await;
+    let elsewhere = create_space(
+        &env,
+        &admin,
+        new_space("Elsewhere", SpaceVisibility::Company),
+    )
+    .await;
+    let doc = new_doc(&env, &admin, "Budget plan", Some(space.id)).await;
+    share(&env, &admin, doc, &target_email, AssetRole::Viewer).await;
+    // The commit lands and only its reply is lost; then the asset moves out of the
+    // Space. The grant is gone, so the removal counts.
+    let seam: achilles_workspace::CommitSeam = {
+        let pool = env.pool().clone();
+        let elsewhere_id = elsewhere.id;
+        std::sync::Arc::new(move |tx| {
+            let pool = pool.clone();
+            Box::pin(async move {
+                let _ = tx.commit().await;
+                sqlx::query("UPDATE workspace_assets SET space_id = $1 WHERE id = $2")
+                    .bind(elsewhere_id)
+                    .bind(doc)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+                Err(io_error())
+            })
+        })
+    };
+    let ws = seamed_service(&env, std::sync::Arc::new(tokio::sync::Notify::new()), seam);
+    let outcome = ws
+        .remove_all_remaining_direct_grants(&env.caller(&admin), space.id, target.id, None)
+        .await
+        .unwrap();
+    assert_eq!(outcome.removed_count, 1);
+    assert_eq!(stored_grants(&env, target.id).await, 0);
+    env.finish().await;
+}
