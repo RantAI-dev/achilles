@@ -64,14 +64,30 @@ function mount() {
   demo.fetch.setActingUser(ALEX_ID);
   const posts: Post[] = [];
   let loseNext = false;
+  let failNext503 = false;
+  let availabilityGate: Promise<void> | null = null;
+  let releaseAvailability: (() => void) | null = null;
   const original = demo.fetch;
   demo.fetch = Object.assign(
     async (path: string, init?: RequestInit) => {
+      if (path === '/v1/calendar/rooms/availability' && (init?.method ?? 'GET') === 'POST' && availabilityGate) {
+        await availabilityGate;
+      }
       if (path === '/v1/calendar/events' && (init?.method ?? 'GET') === 'POST') {
         posts.push({
           key: new Headers(init?.headers).get('idempotency-key'),
           body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
         });
+        if (failNext503) {
+          failNext503 = false;
+          await original(path, init);
+          return new Response(
+            JSON.stringify({
+              error: { code: 'unavailable', message: 'The service is temporarily unavailable. Try again later.', requestId: 'test-503' },
+            }),
+            { status: 503, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
         if (loseNext) {
           loseNext = false;
           await original(path, init);
@@ -106,6 +122,19 @@ function mount() {
     posts,
     loseNextReply: () => {
       loseNext = true;
+    },
+    failNextPostWith503: () => {
+      failNext503 = true;
+    },
+    holdNextAvailability: () => {
+      availabilityGate = new Promise<void>((resolve) => {
+        releaseAvailability = resolve;
+      });
+    },
+    releaseHeldAvailability: () => {
+      releaseAvailability?.();
+      availabilityGate = null;
+      releaseAvailability = null;
     },
     eventsTitled: (title: string) => [...store.calendar.events.values()].filter((e) => e.title === title),
   };
@@ -193,5 +222,49 @@ describe('EventFormModal create idempotency', () => {
     expect(posts).toHaveLength(2);
     expect(posts[1].key).toBe(posts[0].key);
     expect(eventsTitled('Rooms refresh sync')).toHaveLength(1);
+  });
+
+  it('a delayed availability conflict with the just-committed booking does not block the idempotent retry', async () => {
+    const user = userEvent.setup();
+    const { posts, failNextPostWith503, holdNextAvailability, releaseHeldAvailability, eventsTitled } = mount();
+    const room = {
+      id: 'd8dea1f5-83c9-5ba0-879c-a4dbc7cf84d4',
+      name: 'Boardroom',
+      capacity: 12,
+      floor: 'Floor 3',
+      equipment: [],
+      color: 'amber',
+      isApprovalRequired: false,
+      notes: '',
+      archivedAt: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    } as RoomResponse;
+    act(() => setRoomsOuter([room]));
+
+    const input = await screen.findByLabelText('Title');
+    await user.clear(input);
+    await user.type(input, 'Room retry sync');
+
+    holdNextAvailability();
+    await user.click(screen.getByRole('button', { name: /Boardroom/i }));
+
+    failNextPostWith503();
+    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await screen.findByRole('alert');
+    expect(eventsTitled('Room retry sync')).toHaveLength(1);
+
+    // The availability check started before the POST now lands, reporting the booking the
+    // lost 503 reply just committed as a conflict with this very form.
+    act(() => releaseHeldAvailability());
+    expect(await screen.findAllByText(/Booked by/)).not.toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
+
+    expect(posts).toHaveLength(2);
+    expect(posts[0].key).not.toBeNull();
+    expect(posts[1].key).toBe(posts[0].key);
+    expect(eventsTitled('Room retry sync')).toHaveLength(1);
   });
 });

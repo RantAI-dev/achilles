@@ -225,6 +225,8 @@ pub(crate) async fn list_teams(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Only org owners or admins can create teams", body = ErrorEnvelope),
         (status = 409, description = "Handle is already taken in this organization, or Idempotency-Key reused with a different request", body = ErrorEnvelope),
+        (status = 404, description = "Created event/team was deleted before idempotent replay", body = ErrorEnvelope),
+        (status = 503, description = "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn create_team(

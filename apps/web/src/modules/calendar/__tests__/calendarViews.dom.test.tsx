@@ -445,10 +445,7 @@ describe('CalendarModule views and transport wiring', () => {
         },
         'POST /v1/calendar/events': () => {
           if (mode === '409_booking') return envelope(409, 'room_booking_conflict');
-          if (mode === '409_archived')
-            return envelope(409, 'conflict', {
-              message: 'This event was cancelled or its room was archived.',
-            });
+          if (mode === '409_archived') return envelope(409, 'conflict');
           return envelope(400, 'invalid_request', {
             errors: [{ field: '/title', code: 'too_short', message: 'Title is too short' }],
           });

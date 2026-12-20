@@ -40,6 +40,7 @@ import {
   useEventFormChecks,
 } from './useEventFormChecks';
 import { useActingCaller } from '../../store/useActingCaller';
+import { isApiError } from '../../api/errors';
 import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
 
 interface EventFormModalProps {
@@ -108,12 +109,18 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   // One create key per opening: a retry after a lost reply replays, never duplicates. Background
   // rooms/teams refetches change neither `open` nor the opening identity, so the key holds.
   const createKey = useFormIdempotencyKey(open && editingEvent === null, openingIdentity);
+  // The slot of a create whose reply was lost (network/5xx): the server may have committed it, so a
+  // delayed availability answer can report that very booking as a conflict. While the slot is
+  // unchanged the retry must stay clickable to replay with the same key; changing room/time/date
+  // makes the keys differ and the conflict disables Save again.
+  const [ambiguousSlot, setAmbiguousSlot] = useState<string | null>(null);
   const submittingRef = useRef(false);
   const openingRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!open) { openingRef.current = null; return; }
+    if (!open) { openingRef.current = null; setAmbiguousSlot(null); return; }
     if (openingRef.current === openingIdentity) return;
     openingRef.current = openingIdentity;
+    setAmbiguousSlot(null);
     setFieldErrors({});
     setFormError(null);
 
@@ -274,6 +281,11 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   const selectedDateHoliday = holidayByDate.get(eventDate);
   const selectedDateIsWorking = calSettings.workingDays.includes(getWeekday(eventDate));
   const isSaving = createEventMutation.isPending || patchEventMutation.isPending;
+  const slotKey = JSON.stringify({
+    roomId, isAllDay, eventDate, endDate, startLocal, durationMinutes,
+    rule: recurrenceOn ? repeat.rule : null,
+  });
+  const ambiguousCreate = ambiguousSlot !== null && ambiguousSlot === slotKey;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -336,6 +348,9 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
         await finishSave(conferenceEditPlan({ ...meetingInput, scope: 'new', saved }), saved.id);
       }
     } catch (err) {
+      if (!editingEvent) {
+        setAmbiguousSlot(!isApiError(err) || err.status >= 500 ? slotKey : null);
+      }
       await onSaveError(err, resolvedRoomId);
     }
     } finally {
@@ -364,6 +379,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     onOpenChange(false);
     // Only a completed save retires the create key: when the conference sync throws and the
     // form stays open, the retry must replay the event above instead of creating a second.
+    setAmbiguousSlot(null);
     createKey.reset();
   };
 
@@ -554,7 +570,7 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
               type="submit"
               variant="default"
               size="sm"
-              disabled={!title.trim() || (roomConflicts.length > 0 && !series.seriesEdit) || isSaving || (series.seriesEdit ? series.formError !== null : recurrenceOn && repeat.error !== null)}
+              disabled={!title.trim() || (roomConflicts.length > 0 && !series.seriesEdit && !ambiguousCreate) || isSaving || (series.seriesEdit ? series.formError !== null : recurrenceOn && repeat.error !== null)}
             >
               {isSaving ? 'Saving…' : editingEvent ? 'Save Changes' : 'Schedule Event'}
             </Button>
