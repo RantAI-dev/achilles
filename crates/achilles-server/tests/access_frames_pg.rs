@@ -341,6 +341,61 @@ async fn a_removed_parent_frames_the_old_space_people() {
 }
 
 #[tokio::test]
+async fn a_lowered_default_access_frames_team_and_org_inherited_space_members() {
+    let (db, w) = world().await;
+    // An org-inherited Space member beside member_b (team-inherited) and member_a (direct).
+    // Lowering `default_access` deletes `space#editor@space#member`, a userset whose members
+    // arrive through those usersets, so every inherited member is framed, not only direct ones.
+    let org_only = insert_user(&w.pool, w.org, "OrgOnly").await;
+    tuple(
+        &w.pool, w.org, "org", w.org, "member", "user", org_only, None,
+    )
+    .await;
+    tuple(
+        &w.pool,
+        w.org,
+        "space",
+        w.space,
+        "member",
+        "org",
+        w.org,
+        Some("member"),
+    )
+    .await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            &w.pool,
+            w.org,
+            "permission.revoked",
+            "permission_tuple",
+            Uuid::now_v7(),
+            payload(
+                &w,
+                "userset",
+                "space",
+                w.space,
+                "space",
+                w.space,
+                Some("member"),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        recipients(&got),
+        BTreeSet::from([w.member_a, w.member_b, org_only])
+    );
+    assert!(
+        got.iter()
+            .all(|d| d.data == json!({ "spaceId": w.space.to_string(), "broad": true }))
+    );
+    assert!(!recipients(&got).contains(&w.stranger));
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn a_trashed_asset_frames_everyone_with_access_once() {
     let (db, w) = world().await;
     let got = deliveries(

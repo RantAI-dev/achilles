@@ -443,7 +443,7 @@ export const WorkspaceModule: React.FC = () => {
           activeSpace={activeSpace}
           activeSpaceTeam={activeSpaceTeam}
           canEditActiveSpace={canEditActiveSpace}
-          itemCount={rows.length}
+          itemCount={spaceUnavailable ? 0 : rows.length}
           hasMore={!isRecent && hasNextPage}
           onOpenSpaceSettings={() => setSpaceSettingsOpen(true)}
         />
