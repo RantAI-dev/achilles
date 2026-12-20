@@ -1,5 +1,5 @@
 import type { components } from '../../api/schema.gen';
-import { publishMembershipRevoked } from '../accessRevokedEvents';
+import { publishMembershipRevoked, publishSpaceMemberRemoved, spaceAccessLevels } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
   errorResponse,
@@ -288,6 +288,17 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   }
 
   const oldLeadId = team.leadId;
+  // The former lead's level on this team's Spaces, before the lead moves: replacing the
+  // lead demotes them wherever no other manager standing keeps them there.
+  const teamSpaceLevelsBefore =
+    finalLeadId !== oldLeadId
+      ? [...ctx.store.workspace.spaces.values()]
+          .filter((s) => s.orgId === auth.caller.orgId && s.visibility === 'team' && s.teamId === team.id)
+          .map((s) => ({
+            spaceId: s.id,
+            level: spaceAccessLevels(ctx.store, auth.caller.orgId, s.id).get(oldLeadId) ?? 0,
+          }))
+      : [];
   const oldHandle = team.handle;
   const oldName = team.name;
   const oldDescription = team.description;
@@ -328,6 +339,12 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
     }
     ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', team.id);
     ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', team.id);
+    // As the server's deleted lead tuple frames the former lead, frame them on each of the
+    // team's Spaces where losing the lead drops their effective role.
+    for (const { spaceId, level } of teamSpaceLevelsBefore) {
+      const after = spaceAccessLevels(ctx.store, auth.caller.orgId, spaceId).get(oldLeadId) ?? 0;
+      if (after < level) publishSpaceMemberRemoved(ctx.store, auth.caller.orgId, spaceId, oldLeadId);
+    }
   }
   // The audit names the changed fields, as on the server (`team.updated`).
   ctx.store.audit(auth.caller.orgId, 'team.updated', 'team', team.id, {

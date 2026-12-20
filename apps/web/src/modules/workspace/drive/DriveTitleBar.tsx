@@ -73,10 +73,14 @@ export const DriveTitleBar: React.FC<DriveTitleBarProps> = ({
       <h1 className="text-lg font-semibold tracking-[-0.02em] text-foreground truncate">
         {sectionTitle}
       </h1>
-      <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
-        <NumberFlow value={itemCount} />
-        {hasMore && <span>+</span>}
-      </span>
+      {/* No count while a selected Space is unavailable or still loading: the rows behind
+          it then belong to another Space, so any number here would be stale. */}
+      {!(inSpace && !activeSpace) && (
+        <span className="inline-flex items-center rounded-md border border-border bg-muted/50 px-2 py-0.5 text-xs font-mono tabular-nums text-muted-foreground shrink-0">
+          <NumberFlow value={itemCount} />
+          {hasMore && <span>+</span>}
+        </span>
+      )}
       {activeSpace && spaceVisibilityLabel && (
         <>
           <span className="hidden sm:inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs font-medium text-muted-foreground shrink-0">

@@ -474,6 +474,22 @@ describe('demo revocation frames', () => {
     return teamId;
   }
 
+  function makeTeamWithLead(
+    store: InstanceType<typeof DemoStore>,
+    owner: Person,
+    leadId: string,
+    memberIds: string[]
+  ): string {
+    const teamId = randomUuid();
+    const now = store.nowIso();
+    store.teams.set(teamId, {
+      id: teamId, orgId: owner.orgId, handle: `t-${teamId.slice(0, 8)}`, name: 'Crew',
+      description: '', leadId, autoSpace: false, defaultSpaceId: null, createdAt: now, updatedAt: now,
+    });
+    for (const userId of memberIds) store.teamMembers.push({ id: randomUuid(), orgId: owner.orgId, teamId, userId, addedAt: now });
+    return teamId;
+  }
+
   it('a removed team member frames that person with a bare hint, and nobody else', async () => {
     const { store, person, call, listen, framesOf } = setup();
     const owner = await person();
@@ -508,5 +524,92 @@ describe('demo revocation frames', () => {
     expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
       { type: 'permission.revoked', data: {} },
     ]);
+  });
+
+  it('lowering defaultAccess from edit to view frames every demoted member, not its manager', async () => {
+    const { store, person, call, listen, framesOf, makeSpace } = setup();
+    const owner = await person();
+    const member = await person();
+    const other = await person();
+    const spaceId = makeSpace(owner, [], 'company');
+    const space = store.workspace.spaces.get(spaceId);
+    if (!space) throw new Error('space missing');
+    space.defaultAccess = 'edit';
+    const memberFrames = listen(member);
+    const otherFrames = listen(other);
+    const ownerFrames = listen(owner);
+
+    const res = await call(owner, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { defaultAccess: 'view' });
+    expect(res.status).toBe(200);
+    // Implicit company members lose editor; the manager keeps it through the manager role.
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId, broad: true } },
+    ]);
+    expect(framesOf(otherFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId, broad: true } },
+    ]);
+    expect(framesOf(ownerFrames, 'permission.revoked')).toEqual([]);
+  });
+
+  it('moving a Space to a team frames people removed and people whose role drops', async () => {
+    const { store, person, call, listen, framesOf, makeSpace } = setup();
+    const owner = await person();
+    const oldLead = await person();
+    const aOnly = await person();
+    const both = await person();
+    const bossB = await person();
+    const membership = store.memberships.find((m) => m.userId === owner.userId);
+    if (membership) membership.role = 'owner';
+    const teamA = makeTeamWithLead(store, owner, oldLead.userId, [oldLead.userId, aOnly.userId, both.userId]);
+    const teamB = makeTeamWithLead(store, owner, bossB.userId, [bossB.userId, oldLead.userId, both.userId]);
+    const spaceId = makeSpace(owner, []);
+    const space = store.workspace.spaces.get(spaceId);
+    if (!space) throw new Error('space missing');
+    space.visibility = 'team';
+    space.teamId = teamA;
+    const leadFrames = listen(oldLead);
+    const aOnlyFrames = listen(aOnly);
+    const bothFrames = listen(both);
+
+    const res = await call(owner, 'PATCH', `/v1/workspace/spaces/${spaceId}`, { teamId: teamB });
+    expect(res.status).toBe(200);
+    // The old lead drops manager -> viewer though still a member of the new team; aOnly loses
+    // access outright; both stays a viewer of the new team and is not framed.
+    expect(framesOf(leadFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId, broad: true } },
+    ]);
+    expect(framesOf(aOnlyFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId, broad: true } },
+    ]);
+    expect(framesOf(bothFrames, 'permission.revoked')).toEqual([]);
+  });
+
+  it('replacing a team lead frames the former lead where their Space role drops', async () => {
+    const { store, person, call, listen, framesOf, makeSpace } = setup();
+    const owner = await person();
+    const oldLead = await person();
+    const newLead = await person();
+    const membership = store.memberships.find((m) => m.userId === owner.userId);
+    if (membership) membership.role = 'owner';
+    const teamId = makeTeamWithLead(store, owner, oldLead.userId, [oldLead.userId, newLead.userId]);
+    const spaceId = makeSpace(owner, []);
+    const keptId = makeSpace(owner, []);
+    for (const id of [spaceId, keptId]) {
+      const space = store.workspace.spaces.get(id);
+      if (!space) throw new Error('space missing');
+      space.visibility = 'team';
+      space.teamId = teamId;
+    }
+    // An explicit manager row keeps the former lead a manager of the second Space.
+    store.workspace.spaceMembers.push({ orgId: owner.orgId, spaceId: keptId, userId: oldLead.userId, role: 'manager', orgAdmin: false });
+    const leadFrames = listen(oldLead);
+    const newLeadFrames = listen(newLead);
+
+    const res = await call(owner, 'PATCH', `/v1/teams/${teamId}`, { leadId: newLead.userId });
+    expect(res.status).toBe(200);
+    expect(framesOf(leadFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId } },
+    ]);
+    expect(framesOf(newLeadFrames, 'permission.revoked')).toEqual([]);
   });
 });

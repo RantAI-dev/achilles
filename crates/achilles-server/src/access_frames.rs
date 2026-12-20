@@ -48,13 +48,27 @@ const SPACE_PEOPLE_SQL: &str = "SELECT subject_id, \
      WHERE p1.org_id = $1 AND p1.object_type = 'space' AND p1.object_id = $2 \
        AND p1.relation = ANY($3) AND p1.subject_relation IS NOT NULL";
 
-/// The direct user/guest members of one userset object at one relation, each flagged certain
-/// when its tuple predates the outbox row.
+/// The user/guest members of one userset object at one relation: its direct members, plus
+/// members inherited through one more userset hop — the members of a team or the org when
+/// `space#member@team:T#member` / `@org#member` is how a member arrives (the deleted
+/// `space#editor@space#member` of a lowered `default_access` reaches people exactly that
+/// way, as [`SPACE_PEOPLE_SQL`] expands them). Each row is flagged certain when every tuple
+/// on its path predates the outbox row.
 const USERSET_MEMBERS_SQL: &str = "SELECT subject_id, \
        created_at < (SELECT created_at FROM outbox_events WHERE id = $5) AS certain \
      FROM permission_tuples \
      WHERE org_id = $1 AND object_type = $2 AND object_id = $3 AND relation = $4 \
-       AND subject_relation IS NULL AND subject_type IN ('user', 'guest')";
+       AND subject_relation IS NULL AND subject_type IN ('user', 'guest') \
+     UNION ALL \
+     SELECT p2.subject_id, \
+       p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $5) \
+         AND p2.created_at < (SELECT created_at FROM outbox_events WHERE id = $5) AS certain \
+     FROM permission_tuples p1 \
+     JOIN permission_tuples p2 ON p2.org_id = $1 AND p2.object_type = p1.subject_type \
+       AND p2.object_id = p1.subject_id AND p2.relation = p1.subject_relation \
+       AND p2.subject_relation IS NULL AND p2.subject_type IN ('user', 'guest') \
+     WHERE p1.org_id = $1 AND p1.object_type = $2 AND p1.object_id = $3 AND p1.relation = $4 \
+       AND p1.subject_relation IS NOT NULL";
 
 /// Routes `permission.revoked` rows (`permission_tuple` aggregate) to the people the deleted
 /// tuple may have cut off.
