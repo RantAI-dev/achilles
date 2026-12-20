@@ -117,7 +117,7 @@ export const WorkspaceModule: React.FC = () => {
         : null,
     [spacesQuery.data, selectedSpaceId]
   );
-  const spaceUnavailable = Boolean(
+  const spaceMissingFromList = Boolean(
     selectedSpaceId && spacesQuery.isSuccess && activeSpace === null
   );
 
@@ -126,19 +126,6 @@ export const WorkspaceModule: React.FC = () => {
     [teams, activeSpace]
   );
 
-  const canEditActiveSpace = spaceUnavailable
-    ? false
-    : activeSpace
-      ? activeSpace.access.canCreateAssets
-      : !selectedSpaceId;
-
-  // Upload follows creating, except a guest into My Drive (the server answers 403 there);
-  // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
-  // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
-  // Without object storage the server cannot take a file, so Upload is not offered there.
-  const canUploadAsToday =
-    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
-  const canUpload = canUploadAsToday && uploadLimits.storageConfigured;
   const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
@@ -160,8 +147,27 @@ export const WorkspaceModule: React.FC = () => {
   const isRecent = listQueryParam === null;
 
   const listQuery = useWorkspaceAssets(listQueryParam ?? { view: 'my_drive' }, {
-    enabled: !isRecent && !spaceUnavailable,
+    enabled: !isRecent && !spaceMissingFromList,
   });
+  // Treat a 404/403 on the selected Space's asset list as unavailable immediately, even while
+  // the Space list refresh is still in flight, so stale rows and counts leave the screen at once.
+  const spaceUnavailable =
+    spaceMissingFromList ||
+    Boolean(selectedSpaceId && listQuery.isError && isRefused(listQuery.error));
+
+  const canEditActiveSpace = spaceUnavailable
+    ? false
+    : activeSpace
+      ? activeSpace.access.canCreateAssets
+      : !selectedSpaceId;
+
+  // Upload follows creating, except a guest into My Drive (the server answers 403 there);
+  // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
+  // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
+  // Without object storage the server cannot take a file, so Upload is not offered there.
+  const canUploadAsToday =
+    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
+  const canUpload = canUploadAsToday && uploadLimits.storageConfigured;
   const recentQuery = useRecentWorkspaceAssets({ q, kind }, { enabled: isRecent });
 
   // A project scope filters the loaded rows here, so keep loading pages until the filter is
@@ -440,11 +446,11 @@ export const WorkspaceModule: React.FC = () => {
         <DriveTitleBar
           driveSection={driveSection}
           inSpace={Boolean(selectedSpaceId)}
-          activeSpace={activeSpace}
-          activeSpaceTeam={activeSpaceTeam}
+          activeSpace={spaceUnavailable ? null : activeSpace}
+          activeSpaceTeam={spaceUnavailable ? null : activeSpaceTeam}
           canEditActiveSpace={canEditActiveSpace}
           itemCount={spaceUnavailable ? 0 : rows.length}
-          hasMore={!isRecent && hasNextPage}
+          hasMore={!isRecent && !spaceUnavailable && hasNextPage}
           onOpenSpaceSettings={() => setSpaceSettingsOpen(true)}
         />
 
