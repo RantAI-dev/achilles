@@ -5,7 +5,9 @@ use std::sync::Arc;
 use achilles_audit::{AuditEvent, Outcome};
 use achilles_contacts::{Caller, ContactsError, Page};
 use achilles_core::error::FieldError;
+use achilles_core::idempotency::{IdempotencyHeader, validate_optional_idempotency_header};
 use achilles_core::meetings::{ConferenceProvisioner, MeetingOpenCheck, NoopConferenceProvisioner};
+use achilles_db::idempotency::IdempotencyClaim;
 use serde_json::json;
 use sqlx::PgConnection;
 use sqlx::PgPool;
@@ -13,6 +15,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::error::CalendarError;
+use super::idempotency::calendar_event_request_hash;
 use super::retry::{commit_failed, with_tx_retry};
 use super::store::{
     decode_event_cursor, ensure_attendees_exist, ensure_team_access, fetch_event_attendees,
@@ -201,13 +204,74 @@ impl EventService {
         id: Uuid,
         input: CreateEvent,
     ) -> Result<CalendarEvent, CalendarError> {
-        let valid = validate_create_event(caller.user_id, &input)?;
+        self.create_inner(caller, id, input, IdempotencyHeader::Absent)
+            .await
+    }
+
+    /// Creates a calendar event, replaying the event an earlier create with the
+    /// same `Idempotency-Key` and canonical request produced.
+    pub async fn create_with_key(
+        &self,
+        caller: &Caller,
+        input: CreateEvent,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<CalendarEvent, CalendarError> {
+        self.create_inner(caller, Uuid::now_v7(), input, idempotency_header)
+            .await
+    }
+
+    async fn create_inner(
+        &self,
+        caller: &Caller,
+        id: Uuid,
+        input: CreateEvent,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<CalendarEvent, CalendarError> {
+        let mut errors = Vec::new();
+        let request_key = validate_optional_idempotency_header(idempotency_header, &mut errors);
+        let valid = match validate_create_event(caller.user_id, &input) {
+            Ok(valid) => valid,
+            Err(ContactsError::Invalid(domain_errors)) => {
+                errors.extend(domain_errors);
+                return Err(ContactsError::Invalid(errors).into());
+            }
+            Err(err) => return Err(err.into()),
+        };
+        if !errors.is_empty() {
+            return Err(ContactsError::Invalid(errors).into());
+        }
         self.enforce_guest_event_rules(caller, &valid, "event_create")
             .await?;
 
+        // Parse the RRULE before any transaction, so a malformed rule is a 400
+        // that never claims (or replays) an idempotency key.
+        let parsed_rule = match input.rrule.as_deref() {
+            None => None,
+            Some(raw) => {
+                let start = super::recurrence::series_start_from_validated(&valid)?;
+                let rule = super::rrule::parse_rule(raw, &start, valid.room_id.is_some())
+                    .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+                Some((rule, start))
+            }
+        };
+        let rrule_canonical = parsed_rule.as_ref().map(|(rule, _)| rule.canonical());
+        let request_hash = request_key
+            .as_ref()
+            .map(|_| calendar_event_request_hash(&valid, rrule_canonical.as_deref()));
+
         // A swap of two room holders can deadlock; rerun the whole transaction on a fresh
         // one (at most 3 attempts), then surface the last error.
-        with_tx_retry(|| self.create_once(caller, id, &valid, input.rrule.as_deref())).await
+        with_tx_retry(|| {
+            self.create_once(
+                caller,
+                id,
+                &valid,
+                &parsed_rule,
+                request_key.as_deref(),
+                request_hash.as_ref(),
+            )
+        })
+        .await
     }
 
     async fn create_once(
@@ -215,10 +279,44 @@ impl EventService {
         caller: &Caller,
         id: Uuid,
         valid: &ValidatedEvent,
-        raw_rrule: Option<&str>,
+        parsed_rule: &Option<(super::rrule::Rule, super::rrule::SeriesStart)>,
+        request_key: Option<&str>,
+        request_hash: Option<&[u8; 32]>,
     ) -> Result<CalendarEvent, CalendarError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         caller.recheck(&mut tx).await?;
+
+        if let (Some(key), Some(hash)) = (request_key, request_hash) {
+            match achilles_db::idempotency::claim_idempotency_key(
+                &mut tx,
+                caller.org_id,
+                caller.user_id,
+                achilles_db::idempotency::SCOPE_CALENDAR_EVENT_CREATE,
+                key,
+                hash,
+                id,
+                achilles_db::idempotency::DEFAULT_IDEMPOTENCY_TTL_SECS,
+            )
+            .await?
+            {
+                IdempotencyClaim::Claimed => {}
+                IdempotencyClaim::HashMismatch => {
+                    return Err(ContactsError::Conflict(
+                        "Idempotency-Key was already used for a different request.",
+                    )
+                    .into());
+                }
+                IdempotencyClaim::Replay(existing_id) => {
+                    let caller_tz = load_caller_tz(&mut tx, caller.org_id, caller.user_id).await?;
+                    return match load_event_by_id(&mut tx, caller.org_id, existing_id, &caller_tz)
+                        .await?
+                    {
+                        Some(ev) => Ok(ev),
+                        None => Err(ContactsError::NotFound.into()),
+                    };
+                }
+            }
+        }
 
         if let Some(team_id) = valid.team_id {
             ensure_team_access(&mut tx, caller, team_id).await?;
@@ -228,15 +326,6 @@ impl EventService {
             lock_active_room_for_booking(&mut tx, caller.org_id, room_id).await?;
         }
 
-        let parsed_rule = match raw_rrule {
-            None => None,
-            Some(raw) => {
-                let start = super::recurrence::series_start_from_validated(valid)?;
-                let rule = super::rrule::parse_rule(raw, &start, valid.room_id.is_some())
-                    .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
-                Some((rule, start))
-            }
-        };
         let rrule_canonical = parsed_rule.as_ref().map(|(r, _)| r.canonical());
         let recurrence_end_at = parsed_rule
             .as_ref()
@@ -296,7 +385,7 @@ impl EventService {
         )
         .await?;
 
-        if let Some((rule, start)) = &parsed_rule {
+        if let Some((rule, start)) = parsed_rule {
             let wanted =
                 super::recurrence::holds::wanted_holds_for_series(id, rule, start, valid.room_id);
             if let Some(conflict_room) =
