@@ -4,7 +4,7 @@ import type { CreateEventRequest } from '../../api/clients/calendar';
 import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
 import { useAccess } from '../../api/AccessProvider';
-import { formatUserFacingError, GENERIC_ERROR_TEXT } from '../../api/errors';
+import { formatUserFacingError, GENERIC_ERROR_TEXT, isApiError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -118,6 +118,12 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
         await (linked ? handleSubmitWithCalendar() : handleSubmitUnlinked());
         return;
       }
+      if (createdMeetingRef.current) {
+        setActiveMeetingId(createdMeetingRef.current.id);
+        clearAttempt();
+        onOpenChange(false);
+        return;
+      }
       try {
         const created = await createMeeting.mutateAsync({
           title: title.trim(),
@@ -211,7 +217,15 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
     try {
       await createEvent.mutateAsync({ body: eventInput(created.title), idempotencyKey: createKey.getKey() });
       clearAttempt();
-    } catch {
+    } catch (err) {
+      if (isApiError(err) && err.status >= 400 && err.status < 500) {
+        showToast(
+          'Could not add to calendar',
+          formatUserFacingError(err, 'Please check the event details and try again.'),
+          'info',
+        );
+        return;
+      }
       // Stay open: the event may already be committed, so closing would discard the key and a
       // manual re-create could duplicate it. The retry skips the meeting and replays this event.
       showToast(

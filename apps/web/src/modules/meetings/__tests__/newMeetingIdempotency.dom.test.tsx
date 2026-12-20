@@ -219,4 +219,43 @@ describe('NewMeetingDialog calendar-event idempotency', () => {
     expect(posts[1].key).toBe(posts[0].key);
     expect(eventsTitled('Unlinked sync')).toHaveLength(1);
   });
+
+  it('disabling Add to Calendar after an unlinked lost calendar reply closes without creating a second meeting', async () => {
+    const user = userEvent.setup();
+    const { posts, meetingPosts, loseNextReply, meetingsTitled } = mount({ unlinked: true });
+    await prepare(user, 'Unlinked toggle off');
+    loseNextReply();
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(await screen.findByText(/again/i)).toBeTruthy();
+    expect(meetingPosts).toHaveLength(1);
+
+    await user.click(screen.getByRole('switch', { name: /add to calendar/i }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Meeting Title')));
+
+    expect(meetingPosts).toHaveLength(1);
+    expect(meetingsTitled('Unlinked toggle off')).toHaveLength(1);
+    expect(posts).toHaveLength(1);
+  });
+
+  it('changing Instant to Scheduled after an unlinked lost calendar reply surfaces the 409 message instead of retrying forever', async () => {
+    const user = userEvent.setup();
+    const { posts, meetingPosts, loseNextReply, eventsTitled } = mount({ unlinked: true });
+    await prepare(user, 'Unlinked conflict');
+    loseNextReply();
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(await screen.findByText(/again/i)).toBeTruthy();
+    expect(meetingPosts).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: /scheduled/i }));
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    expect(await screen.findByText(/Idempotency-Key was already used for a different request\./)).toBeTruthy();
+    expect(meetingPosts).toHaveLength(1);
+    expect(posts).toHaveLength(2);
+    expect(posts[1].key).toBe(posts[0].key);
+    expect(eventsTitled('Unlinked conflict')).toHaveLength(1);
+  });
 });
