@@ -61,7 +61,8 @@ function fileAsset(
     owner: { id: 'user-1', displayName: 'Alex Owner' },
     space: null,
     access: { ...access },
-    fileSummary: summary,
+    // A summary always names its current version now; a fixture that does not care gets a stand-in id.
+    fileSummary: { ...summary, currentVersionId: summary.currentVersionId ?? 'version-1' },
     currentVersion: null,
   };
 }
@@ -352,7 +353,7 @@ describe('Drive grid thumbnail refusals and file facts', () => {
     expect(fileTypeLabel(null, 'notes.md')).toBe('MD');
     expect(fileTypeLabel('application/octet-stream', 'archive.tar.gz')).toBe('GZ');
     expect(
-      fileSummaryLabel({ contentType: '', sizeBytes: 1536, hasThumbnail: false }, 'report.')
+      fileSummaryLabel({ contentType: '', sizeBytes: 1536, hasThumbnail: false, currentVersionId: 'version-1' }, 'report.')
     ).toBe('File · 1.5 KB');
 
     const dotty = fileAsset('asset-dotty', 'report.', {
@@ -391,6 +392,8 @@ describe('Drive grid thumbnail refusals and file facts', () => {
       sizeBytes: 1536,
       hasThumbnail: true,
     });
+    // A server predating the required field sends no version id on the row.
+    delete (asset.fileSummary as { currentVersionId?: string }).currentVersionId;
     const { calls } = mountGrid([asset], { [downloadKey('asset-older')]: thumbnailRoute('asset-older', counter) });
     await screen.findByText('older.png');
     showNear('asset-older');
