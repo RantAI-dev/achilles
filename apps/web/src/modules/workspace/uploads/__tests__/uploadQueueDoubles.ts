@@ -25,6 +25,7 @@ export interface RecordedCall {
 export class FakeTransport implements Transport {
   calls: RecordedCall[] = [];
   inits = 0;
+  assetsCreated = 0;
   attachAttempts: string[] = [];
   deletes: string[] = [];
   failInitWith: ApiError | null = null;
@@ -107,7 +108,8 @@ export class FakeTransport implements Transport {
       if (this.attachFailsAfterGate) {
         throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
       }
-      return { id: 'asset-1', kind: 'file', currentVersion: { versionNumber: 1 } } as T;
+      this.assetsCreated += 1;
+      return { id: `asset-${this.assetsCreated}`, kind: 'file', currentVersion: { versionNumber: 1 } } as T;
     }
     if (req.method === 'DELETE' && req.path.startsWith('/v1/blobs/')) {
       this.deletes.push(req.path.split('/')[3]);

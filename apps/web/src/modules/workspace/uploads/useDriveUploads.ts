@@ -14,7 +14,7 @@ import type { FetchLike, Transport } from '../../../api/http';
 import { isRasterImage, makeDriveThumbnail } from '../../../lib/driveThumbnail';
 import { randomUuid } from '../../../lib/randomUuid';
 import { isAbortError, isFinalError, UploadRefusedError } from './uploadErrors';
-import { isRetryableThumbnailError, retryThumbnailAfterRefusal } from './thumbnailRetry';
+import { isRetryableThumbnailError, ThumbnailRetryGate } from './thumbnailRetry';
 
 /** One step of an upload, in order. A failed item names the step it failed at. */
 export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'attaching';
@@ -95,6 +95,7 @@ export class DriveUploadQueue {
   private listeners = new Set<() => void>();
   private snapshot: UploadItem[] = [];
   private activeCount = 0;
+  private readonly thumbnailRetries = new ThumbnailRetryGate();
 
   constructor(private readonly deps: UploadQueueDeps) {}
 
@@ -174,14 +175,12 @@ export class DriveUploadQueue {
   private cancelItem(id: string, abortAttached: boolean): void {
     const item = this.items.get(id);
     if (!item || item.view.status === 'done' || item.view.status === 'cancelled') return;
-    // Once the file is attached it is in the Drive: cancelling cannot take it back. A queue-wide
-    // abort (unmount, epoch change) still aborts its controller so in-flight thumbnail work
-    // stops; the row keeps its status and settles done from the attach that already landed.
+    // Once attached, cancelling cannot take the file back. A queue-wide abort still aborts
+    // its controller; the row settles done from the attach that already landed.
     if (item.view.assetId !== null && !abortAttached) return;
     // A cancel asked while the attach is in flight waits for its answer: aborting now would race
     // the server's commit (DELETE answers 204, then the attach lands, and the row would say
-    // cancelled for good). The run settles from the answer; a failed attach sends the DELETE
-    // then (finishAttachCancel). A queue-wide abort still aborts at once.
+    // cancelled for good). A failed attach sends the DELETE then; a queue-wide abort aborts at once.
     if (!abortAttached && item.running && item.view.status === 'attaching' && item.view.assetId === null) {
       if (item.pendingAttachCancel) return;
       item.pendingAttachCancel = true;
@@ -271,11 +270,9 @@ export class DriveUploadQueue {
 
   /**
    * The deferred cancel's DELETE, sent once the attach failed (or its wait ran out): 204 or
-   * 404 ends cancelled, a 409 means the attach landed after all (done, and the list
-   * refreshes), and any other failure brings the row back as failed so Retry or Cancel
-   * works again. Runs even when the row was dismissed meanwhile: the pending cancel is
-   * not lost with the row. The DELETE has the same bound as the attach wait, because the
-   * run holds an upload slot; the row stays `cancelPending` until the run settles.
+   * 404 ends cancelled, a 409 means the attach landed after all (done, list refreshes), and
+   * any other failure brings the row back as failed so Retry or Cancel works again. Runs even
+   * when dismissed meanwhile; bounded like the attach wait, as the run holds an upload slot.
    */
   private async finishAttachCancel(item: InternalItem): Promise<void> {
     if (item.blobId === null || item.cancelDeleteSent) {
@@ -356,6 +353,9 @@ export class DriveUploadQueue {
 
   /** Cancels every queued and running item (a session switch or unmount ends the queue). */
   cancelAll(): void {
+    // Detached thumbnail retries belong to the queue, not a row: ending the queue stops
+    // them even when their row already settled done or was dismissed.
+    this.thumbnailRetries.abortAll();
     for (const id of [...this.order]) this.cancelItem(id, true);
   }
 
@@ -561,8 +561,7 @@ export class DriveUploadQueue {
     }
   }
 
-  /** A thumbnail failure never fails the upload. The first store is part of the row (the batch
-   * settle sees it); a refused store's retries run in the background and refresh if they land. */
+  /** A thumbnail failure never fails the upload: the first store is part of the row; refused retries run detached. */
   private async tryThumbnail(item: InternalItem, assetId: string): Promise<void> {
     try {
       if (!item.bytes || !item.source) return;
@@ -580,9 +579,10 @@ export class DriveUploadQueue {
         await put();
       } catch (error) {
         if (item.controller.signal.aborted || !isRetryableThumbnailError(error)) return;
-        void retryThumbnailAfterRefusal({
-          put,
-          signal: item.controller.signal,
+        // Detached retries run on the queue gate: only ending the queue stops them,
+        // and at most THUMBNAIL_RETRY_CONCURRENCY of their PUTs run at once.
+        this.thumbnailRetries.launchRetry({
+          put: (signal) => setAssetThumbnail(this.deps.transport, assetId, thumbnail, signal),
           error,
           delayMs: this.deps.thumbnailRetryDelayMs,
           onStored: () => this.deps.onThumbnailStored?.(),
