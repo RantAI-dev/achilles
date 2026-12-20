@@ -226,8 +226,10 @@ rooms nobody is in: someone who closes 32 documents and opens others at once can
 `max_rooms` when set above it): one organization can hold at most 500 open rooms, so at least 500
 places always remain for other organizations, however many small documents it opens. Past its
 share, an organization's new documents answer `1013` until one of its rooms closes and its grace
-ends; a document whose room is already open still joins, and other organizations open rooms up
-to their own share unaffected. `max_rooms` stays 1000 for staging: in the ladder, 1000
+ends; a document whose room is already open still joins, and other organizations still open rooms
+up to their own share while places remain under the 1000-room process cap: two organizations
+holding 500 rooms each fill that cap, so a third organization's new documents answer `1013` from
+the process cap until a room closes. `max_rooms` stays 1000 for staging: in the ladder, 1000
 sockets stayed far under the memory stop and latency, not memory, was the first pressure. The
 per-IP pre-auth limit rose from 20 to 64 at the same time, so one person opening 32 documents at
 once (for example a restored browser session) is not answered `429` at the upgrade before any of
