@@ -1,9 +1,12 @@
-//! Deletes a blob that nothing references any more: its `blobs` row, its permission tuples and its
-//! S3 object. Scheduled as `blob.reclaim` by whoever removes the last reference, with a grace
-//! period of [`BLOB_RECLAIM_GRACE_SECS`] from that removal. Any foreign key that still points at
-//! the blob keeps it: the handler names no other table. So every foreign key to `blobs` must stay
-//! `NO ACTION` or `RESTRICT` and not deferrable; an `ON DELETE CASCADE` or `SET NULL` key would let
-//! this job delete or clear the row that uses the blob instead of keeping the blob.
+//! Deletes the row of a blob that nothing references any more, with its permission tuples, and
+//! schedules `blob.delete_object` in the same transaction to delete its S3 object after the
+//! commit: this handler never touches the store, so a commit cut short by a dropped connection
+//! cannot lose bytes a still-referenced blob needs. Scheduled as `blob.reclaim` by whoever
+//! removes the last reference, with a grace period of [`BLOB_RECLAIM_GRACE_SECS`] from that
+//! removal. Any foreign key that still points at the blob keeps it: the handler names no other
+//! table. So every foreign key to `blobs` must stay `NO ACTION` or `RESTRICT` and not
+//! deferrable; an `ON DELETE CASCADE` or `SET NULL` key would let this job delete or clear the
+//! row that uses the blob instead of keeping the blob.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,10 +43,8 @@ pub const CANCELLED_BLOB_RECLAIM_GRACE_SECS: i64 = 3_600;
 /// its only cost is a second job for a cancel repeated in the last minutes of the wait.
 const WAITING_RECLAIM_MIN_LEAD_SECS: i32 = 600;
 
-/// The whole run, including the database work. The S3 call below gets less, so a slow store
-/// returns a retry before the sweeper drops the run.
+/// The whole run, including the database work.
 const HANDLER_TIMEOUT: Duration = Duration::from_secs(10);
-const OBJECT_DELETE_TIMEOUT: Duration = Duration::from_secs(5);
 const FOREIGN_KEY_VIOLATION: &str = "23503";
 
 /// Schedules `blob.reclaim` for `blob_id` at the database's `now()` plus
@@ -146,9 +147,9 @@ async fn superseded_by_later_job(
     .await
 }
 
-/// Registers [`BlobReclaimHandler`] on `registry`, deleting objects from `store`, with no quota
-/// guard. A real [`BlobQuotaGuard`] must be registered with
-/// [`register_job_handlers_with_quota_guard`] instead.
+/// Registers [`BlobReclaimHandler`] and [`crate::BlobDeleteObjectHandler`] on `registry`, the
+/// latter deleting objects from `store`, with no quota guard. A real [`BlobQuotaGuard`] must be
+/// registered with [`register_job_handlers_with_quota_guard`] instead.
 pub fn register_job_handlers(
     registry: JobRegistry,
     store: Arc<dyn ObjectStore>,
@@ -156,30 +157,39 @@ pub fn register_job_handlers(
     register_job_handlers_with_quota_guard(registry, store, Arc::new(NoQuota))
 }
 
-/// Registers [`BlobReclaimHandler`] on `registry` with `guard`, so each reclaim releases the
-/// blob's reservation through it. A real quota guard must be registered here too, or a reclaimed
-/// blob keeps its reservation.
+/// Registers [`BlobReclaimHandler`] with `guard`, so each reclaim releases the blob's
+/// reservation through it, and [`crate::BlobDeleteObjectHandler`] deleting objects from
+/// `store`. A real quota guard must be registered here too, or a reclaimed blob keeps its
+/// reservation.
 pub fn register_job_handlers_with_quota_guard(
     registry: JobRegistry,
     store: Arc<dyn ObjectStore>,
     guard: Arc<dyn BlobQuotaGuard>,
 ) -> Result<JobRegistry, JobRegistryError> {
-    registry.register(Arc::new(
-        BlobReclaimHandler::new(store).with_quota_guard(guard),
-    ))
+    registry
+        .register(Arc::new(BlobReclaimHandler::new().with_quota_guard(guard)))?
+        .register(Arc::new(
+            crate::delete_object::BlobDeleteObjectHandler::new(store),
+        ))
 }
 
-/// Runs one `blob.reclaim` job inside its claiming transaction.
+/// Runs one `blob.reclaim` job inside its claiming transaction. It holds no object store: the
+/// S3 delete runs as a separate `blob.delete_object` job scheduled in this transaction, so it
+/// can only happen after the commit.
 pub struct BlobReclaimHandler {
-    store: Arc<dyn ObjectStore>,
     quota_guard: Arc<dyn BlobQuotaGuard>,
+}
+
+impl Default for BlobReclaimHandler {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl BlobReclaimHandler {
     #[must_use]
-    pub fn new(store: Arc<dyn ObjectStore>) -> Self {
+    pub fn new() -> Self {
         Self {
-            store,
             quota_guard: Arc::new(NoQuota),
         }
     }
@@ -205,7 +215,7 @@ impl ScheduledJobHandler for BlobReclaimHandler {
         &'a self,
         conn: &'a mut PgConnection,
         job: &'a DueJob,
-        _ctx: &'a JobContext,
+        ctx: &'a JobContext,
     ) -> BoxFuture<'a, Result<(), JobError>> {
         Box::pin(async move {
             let blob_id = blob_id_from_payload(&job.payload).ok_or_else(|| {
@@ -221,7 +231,7 @@ impl ScheduledJobHandler for BlobReclaimHandler {
             }
 
             // A blob that still has an upload reservation is left alone here: releasing it would
-            // lock the org row and hold that lock across the S3 delete below. This is safe
+            // lock the org row for the rest of this run. This is safe
             // because prune_expired (run by every 409 retry and by the daily reconciliation)
             // deletes the expired reservation and schedules a fresh blob.reclaim for an
             // unattached blob, so the blob is reclaimed then without this job holding the lock.
@@ -353,22 +363,13 @@ impl ScheduledJobHandler for BlobReclaimHandler {
             .await
             .map_err(audit_error)?;
 
-            // Last, so a failure before here rolls the row back and the object is still there.
-            // A failure after it leaves the row, and the retry finds the object missing: harmless,
-            // because the store answers a missing key with success. A pending blob has no
+            // Last, in this transaction: the object is deleted by `blob.delete_object` only
+            // after this commit, so a lost commit cannot lose the bytes. A pending blob has no
             // `storage_key`, but its bytes may sit under the staging key from its upload PUT.
             let key = storage_key.unwrap_or_else(|| crate::staging_key(org_id, blob_id));
-            match tokio::time::timeout(OBJECT_DELETE_TIMEOUT, self.store.delete(&key)).await {
-                Ok(Ok(())) => {}
-                Ok(Err(err)) => {
-                    return Err(JobError::Retry(format!(
-                        "deleting the object failed: {err}"
-                    )));
-                }
-                Err(_elapsed) => {
-                    return Err(JobError::Retry("deleting the object timed out".to_owned()));
-                }
-            }
+            crate::delete_object::schedule_blob_object_delete(&mut *conn, org_id, &key, ctx.now_ms)
+                .await
+                .map_err(retry)?;
             Ok(())
         })
     }
