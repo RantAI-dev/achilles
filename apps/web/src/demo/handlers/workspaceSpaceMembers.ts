@@ -98,6 +98,9 @@ export async function handleSetSpaceMember(ctx: RequestContext): Promise<Respons
     return errorResponse('conflict', ctx.requestId, { message: LAST_MANAGER });
   }
   const orgAdmin = isOrgAdmin(ctx.store.findMembership(caller.orgId, userId)?.role ?? 'member');
+  // Lowering manager to member takes the manager tuples away, as the server's tuple diff does:
+  // the person is framed so their open file and lists re-read.
+  const lowered = row?.role === 'manager' && role === 'member';
   if (row) {
     row.role = role;
     row.orgAdmin = orgAdmin;
@@ -105,6 +108,7 @@ export async function handleSetSpaceMember(ctx: RequestContext): Promise<Respons
     ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId, userId, role, orgAdmin });
   }
   ctx.store.audit(caller.orgId, 'workspace.space_member_set', 'space', spaceId, { userId, role });
+  if (lowered) publishSpaceMemberRemoved(ctx.store, caller.orgId, spaceId, userId);
   return jsonResponse({ userId, displayName: displayName(ctx, userId), role }, 200, ctx.requestId);
 }
 
