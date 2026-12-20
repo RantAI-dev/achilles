@@ -237,11 +237,26 @@ function useInvalidate(prefixes: ((epoch: number) => readonly unknown[])[]) {
 
 export const EVENT_READS = [calKeys.eventsAll, calKeys.freeBusyAll, calKeys.timelineAll, (e: number) => ['cal', e, 'availability'] as const];
 
+/** A create may carry its idempotency key wrapped around the body, or stay a bare body. */
+export type IdempotentCreate<T> = T | { body: T; idempotencyKey?: string };
+
+export function isIdempotentCreate<T>(input: IdempotentCreate<T>): input is { body: T; idempotencyKey?: string } {
+  if (typeof input !== 'object' || input === null || !('body' in input)) return false;
+  const body = (input as { body: unknown }).body;
+  return typeof body === 'object' && body !== null && !Array.isArray(body);
+}
+
 export function useCreateEvent() {
   const transport = useFeatureTransport('calendar');
   const invalidate = useInvalidate(EVENT_READS);
   return useMutation(
-    { mutationFn: (body: CreateEventRequest) => createEvent(transport, body), onSuccess: () => invalidate() },
+    {
+      mutationFn: (input: IdempotentCreate<CreateEventRequest>) =>
+        isIdempotentCreate(input)
+          ? createEvent(transport, input.body, input.idempotencyKey)
+          : createEvent(transport, input),
+      onSuccess: () => invalidate(),
+    },
     useCalendarQueryClient()
   );
 }

@@ -40,6 +40,7 @@ import {
   useEventFormChecks,
 } from './useEventFormChecks';
 import { useActingCaller } from '../../store/useActingCaller';
+import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
 
 interface EventFormModalProps {
   open: boolean;
@@ -104,6 +105,10 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
   // A different event or prefill is another opening; the same data changing later — a rooms or teams
   // refetch, a live update, the midnight roll of today — must not wipe what the user is typing.
   const openingIdentity = editingEvent ? `edit:${editingEvent.id}` : `new:${JSON.stringify(prefill ?? null)}`;
+  // One create key per opening: a retry after a lost reply replays, never duplicates. Background
+  // rooms/teams refetches change neither `open` nor the opening identity, so the key holds.
+  const createKey = useFormIdempotencyKey(open && editingEvent === null, openingIdentity);
+  const submittingRef = useRef(false);
   const openingRef = useRef<string | null>(null);
   useEffect(() => {
     if (!open) { openingRef.current = null; return; }
@@ -272,9 +277,13 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    // Synchronous guard: `isPending` flips after this tick, so a same-tick double submit would
+    // otherwise start a second create before React re-renders.
+    if (submittingRef.current) return;
     const trimmed = title.trim();
     if (!trimmed) return;
-
+    submittingRef.current = true;
+    try {
     setFieldErrors({});
     setFormError(null);
     const ruleError = series.seriesEdit ? series.formError : recurrenceOn ? repeat.error : null;
@@ -320,11 +329,17 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
         const saved = await patchEventMutation.mutateAsync({ id: editingEvent.id, body });
         await finishSave(conferenceEditPlan({ ...meetingInput, scope: plainScope, saved }), saved.id);
       } else {
-        const saved = await createEventMutation.mutateAsync(recurrenceOn && repeat.rule ? { ...body, rrule: repeat.rule } : body);
+        const saved = await createEventMutation.mutateAsync({
+          body: recurrenceOn && repeat.rule ? { ...body, rrule: repeat.rule } : body,
+          idempotencyKey: createKey.getKey(),
+        });
         await finishSave(conferenceEditPlan({ ...meetingInput, scope: 'new', saved }), saved.id);
       }
     } catch (err) {
       await onSaveError(err, resolvedRoomId);
+    }
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -347,6 +362,9 @@ export const EventFormModal: React.FC<EventFormModalProps> = ({
     await syncConference(plan, { masterId: editingEvent ? meetingTargetOf(editingEvent) : savedId, savedId, instanceStart: editingEvent?.recurrenceInstanceStart ?? null });
     onSaved(eventDate);
     onOpenChange(false);
+    // Only a completed save retires the create key: when the conference sync throws and the
+    // form stays open, the retry must replay the event above instead of creating a second.
+    createKey.reset();
   };
 
   const chooseScope = async (scope: SeriesScope) => {
