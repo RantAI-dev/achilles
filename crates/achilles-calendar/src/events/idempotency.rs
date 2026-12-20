@@ -101,6 +101,35 @@ fn canonical_json(value: &Value) -> String {
             out.push(']');
             out
         }
+        // JavaScript collapses `1` and `1.0` (and `-0.0` to `0`), so a finite integral float
+        // must serialize as the integer the demo door would hash; fractions keep serde's text.
+        Value::Number(number) => {
+            if let Some(int) = number.as_i64() {
+                int.to_string()
+            } else if let Some(uint) = number.as_u64() {
+                uint.to_string()
+            } else {
+                match number.as_f64() {
+                    Some(f)
+                        if f.is_finite()
+                            && f.fract() == 0.0
+                            && (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0)
+                                .contains(&f) =>
+                    {
+                        (f as i64).to_string()
+                    }
+                    Some(f)
+                        if f.is_finite()
+                            && f.fract() == 0.0
+                            && (9_223_372_036_854_775_808.0..18_446_744_073_709_551_616.0)
+                                .contains(&f) =>
+                    {
+                        (f as u64).to_string()
+                    }
+                    _ => serde_json::to_string(&Value::Number(number.clone())).unwrap_or_default(),
+                }
+            }
+        }
         other => serde_json::to_string(other).unwrap_or_default(),
     }
 }
@@ -199,6 +228,25 @@ mod tests {
             calendar_event_request_hash(&a, None),
             calendar_event_request_hash(&b, None)
         );
+    }
+
+    #[test]
+    fn integral_floats_hash_like_integers_but_fractions_do_not() {
+        let mut a = valid();
+        a.conference = Some(json!({"n": 1, "neg": 0}));
+        let mut b = valid();
+        b.conference = Some(json!({"n": 1.0, "neg": -0.0}));
+        assert_eq!(
+            calendar_event_request_hash(&a, None),
+            calendar_event_request_hash(&b, None)
+        );
+        let mut c = valid();
+        c.conference = Some(json!({"n": 1.5, "neg": 0}));
+        assert_ne!(
+            calendar_event_request_hash(&a, None),
+            calendar_event_request_hash(&c, None)
+        );
+        assert_eq!(canonical_json(&json!({"n": 1.0})), "{\"n\":1}");
     }
 
     #[test]

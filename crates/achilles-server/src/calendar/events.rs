@@ -474,6 +474,8 @@ pub(crate) async fn list_events(
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Permission denied", body = ErrorEnvelope),
         (status = 409, description = "Archived room, room booking conflict, or Idempotency-Key reused with a different request", body = ErrorEnvelope),
+        (status = 404, description = "Created event/team was deleted before idempotent replay", body = ErrorEnvelope),
+        (status = 503, description = "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key", body = ErrorEnvelope),
         (status = 413, description = "Body exceeds 32 KiB", body = ErrorEnvelope),
     )
 )]

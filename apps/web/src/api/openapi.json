@@ -1940,6 +1940,16 @@
               }
             }
           },
+          "404": {
+            "description": "Created event/team was deleted before idempotent replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Archived room, room booking conflict, or Idempotency-Key reused with a different request",
             "content": {
@@ -1952,6 +1962,16 @@
           },
           "413": {
             "description": "Body exceeds 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -10819,8 +10839,28 @@
               }
             }
           },
+          "404": {
+            "description": "Created event/team was deleted before idempotent replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "409": {
             "description": "Handle is already taken in this organization, or Idempotency-Key reused with a different request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {

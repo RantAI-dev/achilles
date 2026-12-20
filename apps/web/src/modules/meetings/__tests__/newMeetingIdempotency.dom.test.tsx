@@ -9,6 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
+import { AccessProvider } from '../../../api/AccessProvider';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -43,15 +44,22 @@ function Harness() {
   );
 }
 
-function mount() {
+function mount(opts?: { unlinked?: boolean }) {
   const store = new DemoStore();
   const demo = createDemoRuntime(store);
   demo.fetch.setActingUser(ALEX_ID);
   const posts: Post[] = [];
+  const meetingPosts: Post[] = [];
   let loseNext = false;
   const original = demo.fetch;
   demo.fetch = Object.assign(
     async (path: string, init?: RequestInit) => {
+      if (path === '/v1/meetings' && (init?.method ?? 'GET') === 'POST') {
+        meetingPosts.push({
+          key: new Headers(init?.headers).get('idempotency-key'),
+          body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        });
+      }
       if (path === '/v1/calendar/events' && (init?.method ?? 'GET') === 'POST') {
         posts.push({
           key: new Headers(init?.headers).get('idempotency-key'),
@@ -80,7 +88,13 @@ function mount() {
               loadInitialSnapshot: () => ({ ...seedWorkspaceDataSource.loadInitialSnapshot(), defaultUserId: ALEX_ID }),
             }}
           >
-            <Harness />
+            {opts?.unlinked ? (
+              <AccessProvider config={{ mode: 'api', hybrid: true }} capabilities={['meetings']} migrated={['meetings']}>
+                <Harness />
+              </AccessProvider>
+            ) : (
+              <Harness />
+            )}
           </AchillesProvider>
           <Toaster />
         </SessionGate>
@@ -93,7 +107,9 @@ function mount() {
     loseNextReply: () => {
       loseNext = true;
     },
+    meetingPosts,
     eventsTitled: (title: string) => [...store.calendar.events.values()].filter((e) => e.title === title),
+    meetingsTitled: (title: string) => [...store.meetings.meetings.values()].filter((m) => m.title === title),
   };
 }
 
@@ -176,5 +192,31 @@ describe('NewMeetingDialog calendar-event idempotency', () => {
     expect(posts[1].key).toBe(posts[0].key);
     expect(posts[1].body.startLocal).toBe(posts[0].body.startLocal);
     expect(eventsTitled('Midnight meeting')).toHaveLength(1);
+  });
+
+  it('the unlinked flow stays open after a lost calendar reply and retries only the event with the same key', async () => {
+    const user = userEvent.setup();
+    const { posts, meetingPosts, loseNextReply, eventsTitled, meetingsTitled } = mount({ unlinked: true });
+    await prepare(user, 'Unlinked sync');
+    loseNextReply();
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+
+    // The meeting exists, the event committed but its reply was lost: the dialog must stay
+    // open so the retry can replay the event instead of recreating both from scratch.
+    expect(await screen.findByText(/again/i)).toBeTruthy();
+    expect(screen.getByLabelText('Meeting Title')).toBeTruthy();
+    expect(meetingPosts).toHaveLength(1);
+    expect(meetingsTitled('Unlinked sync')).toHaveLength(1);
+    expect(eventsTitled('Unlinked sync')).toHaveLength(1);
+
+    await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Meeting Title')));
+
+    expect(meetingPosts).toHaveLength(1);
+    expect(meetingsTitled('Unlinked sync')).toHaveLength(1);
+    expect(posts).toHaveLength(2);
+    expect(posts[0].key).not.toBeNull();
+    expect(posts[1].key).toBe(posts[0].key);
+    expect(eventsTitled('Unlinked sync')).toHaveLength(1);
   });
 });

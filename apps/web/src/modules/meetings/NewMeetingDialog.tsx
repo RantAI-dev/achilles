@@ -52,9 +52,13 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // The instant day this attempt books, snapshotted on first submit: a midnight roll between a
   // lost reply and its retry must not move `startLocal`, or the retry conflicts instead of replaying.
   const attemptDayRef = useRef<string | null>(null);
+  // The meeting an unlinked submit already created, held for this opening only: when the calendar
+  // event's reply is lost, the retry must replay that event, never create a second meeting.
+  const createdMeetingRef = useRef<{ id: string; title: string } | null>(null);
   const clearAttempt = () => {
     createKey.reset();
     attemptDayRef.current = null;
+    createdMeetingRef.current = null;
   };
 
   // The dialog fills once per opening. The zone is part of the opening: the persisted zone loads
@@ -66,11 +70,13 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
     if (!open) {
       filledRef.current = null;
       attemptDayRef.current = null;
+      createdMeetingRef.current = null;
       return;
     }
     if (filledRef.current === primaryIanaTz) return;
     filledRef.current = primaryIanaTz;
     attemptDayRef.current = null;
+    createdMeetingRef.current = null;
     setTitle('');
     setKind('instant');
     setParticipantIds([]);
@@ -186,24 +192,34 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // Across doors there is no conference call to link through: the meeting and the event are two
   // separate creates, and the event never carries a `conference` field.
   const handleSubmitUnlinked = async () => {
-    let created;
-    try {
-      created = await createMeeting.mutateAsync({
-        title: title.trim(),
-        kind,
-        participantIds,
-        isLobbyEnabled,
-      });
-    } catch {
-      showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
-      return;
+    let created = createdMeetingRef.current;
+    if (!created) {
+      try {
+        created = await createMeeting.mutateAsync({
+          title: title.trim(),
+          kind,
+          participantIds,
+          isLobbyEnabled,
+        });
+      } catch {
+        showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
+        return;
+      }
+      createdMeetingRef.current = created;
+      setActiveMeetingId(created.id);
     }
-    setActiveMeetingId(created.id);
     try {
       await createEvent.mutateAsync({ body: eventInput(created.title), idempotencyKey: createKey.getKey() });
       clearAttempt();
     } catch {
-      showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info');
+      // Stay open: the event may already be committed, so closing would discard the key and a
+      // manual re-create could duplicate it. The retry skips the meeting and replays this event.
+      showToast(
+        'Meeting created, but the calendar event was not added',
+        'Click Create Meeting again to retry adding it. Your meeting will not be created twice.',
+        'info',
+      );
+      return;
     }
     onOpenChange(false);
   };
