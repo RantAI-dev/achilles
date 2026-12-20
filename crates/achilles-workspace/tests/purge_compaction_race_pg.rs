@@ -26,13 +26,16 @@ use achilles_audit::{Actor, AuditContext};
 use achilles_auth::OrgRole;
 use achilles_auth::org_tuples::org_role_tuples;
 use achilles_blobs::{
-    BLOB_RECLAIM_JOB, BlobReclaimHandler, ObjectStore, StoreError, VerifiedObject,
+    BLOB_DELETE_OBJECT_JOB, BLOB_RECLAIM_JOB, BlobDeleteObjectHandler, BlobReclaimHandler,
+    ObjectStore, StoreError, VerifiedObject,
 };
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::StorageQuotaContributor;
 use achilles_crdt::test_support::MapBlobsExtractor;
 use achilles_crdt::{CompactKind, CompactOutcome, CrdtPurgeHook, CrdtStore};
-use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
+use achilles_db::jobs::{
+    DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_jobs_for_org,
+};
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceHooks;
 use achilles_workspace::WorkspaceService;
@@ -424,8 +427,7 @@ async fn expire_prune_and_reclaim(pool: &PgPool, case: &Case, objects: &MemStore
     let contributors: Contributors =
         Arc::from(Vec::<Arc<dyn StorageQuotaContributor<PgConnection>>>::new());
     let guard = PgBlobQuotaGuard::new(u64::MAX, contributors);
-    let handler =
-        BlobReclaimHandler::new(Arc::new(objects.clone())).with_quota_guard(Arc::new(guard));
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(guard));
     let job = DueJob {
         id: jobs[0],
         org_id: case.org_id,
@@ -441,6 +443,21 @@ async fn expire_prune_and_reclaim(pool: &PgPool, case: &Case, objects: &MemStore
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    let delete_registry = JobRegistry::new()
+        .register(Arc::new(BlobDeleteObjectHandler::new(Arc::new(
+            objects.clone(),
+        ))))
+        .unwrap();
+    run_due_jobs_for_org(
+        pool,
+        &delete_registry,
+        case.org_id,
+        Some(BLOB_DELETE_OBJECT_JOB),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
 
     let blobs: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs WHERE org_id = $1 AND id = $2")
         .bind(case.org_id)
