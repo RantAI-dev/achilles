@@ -1875,6 +1875,20 @@
         "tags": [],
         "summary": "Creates a single calendar event.",
         "operationId": "create_event",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first event",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1927,7 +1941,7 @@
             }
           },
           "409": {
-            "description": "Archived room or room booking conflict",
+            "description": "Archived room, room booking conflict, or Idempotency-Key reused with a different request",
             "content": {
               "application/json": {
                 "schema": {
@@ -10740,6 +10754,20 @@
         "tags": [],
         "summary": "Creates a team and its initial roster in the caller's organization.",
         "operationId": "create_team",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first team",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -10792,7 +10820,7 @@
             }
           },
           "409": {
-            "description": "Handle is already taken in this organization",
+            "description": "Handle is already taken in this organization, or Idempotency-Key reused with a different request",
             "content": {
               "application/json": {
                 "schema": {

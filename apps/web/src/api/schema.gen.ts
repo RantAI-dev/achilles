@@ -5850,7 +5850,10 @@ export interface operations {
     create_event: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first event */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -5896,7 +5899,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Archived room or room booking conflict */
+            /** @description Archived room, room booking conflict, or Idempotency-Key reused with a different request */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -12815,7 +12818,10 @@ export interface operations {
     create_team: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first team */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -12861,7 +12867,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Handle is already taken in this organization */
+            /** @description Handle is already taken in this organization, or Idempotency-Key reused with a different request */
             409: {
                 headers: {
                     [name: string]: unknown;
