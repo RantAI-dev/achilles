@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '../../../../api/errors';
+import type { TransportRequest } from '../../../../api/http';
 import type { UploadSource } from '../../../../api/clients/blobs';
 import { DriveUploadQueue, type UploadItem } from '../useDriveUploads';
 import { isRetryableThumbnailError, THUMBNAIL_MAX_RETRIES, thumbnailRetryDelayMs } from '../thumbnailRetry';
@@ -321,6 +322,151 @@ describe('DriveUploadQueue', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
     expect(stored).toBe(1);
+  });
+
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  /** Refuses every file's first thumbnail try with busy, then holds each retry PUT briefly. */
+  class CountingTransport extends FakeTransport {
+    attempts = new Map<string, number>();
+    retryInFlight = 0;
+    retryPeak = 0;
+    retryHoldMs = 40;
+
+    override async request<T>(req: TransportRequest): Promise<T> {
+      if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
+        const attempt = (this.attempts.get(req.path) ?? 0) + 1;
+        this.attempts.set(req.path, attempt);
+        // The first try of every file meets the busy refusal; each retry is held
+        // briefly, so a burst of simultaneous retry PUTs shows up in retryPeak.
+        if (attempt === 1) {
+          throw new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 });
+        }
+        this.retryInFlight += 1;
+        this.retryPeak = Math.max(this.retryPeak, this.retryInFlight);
+        try {
+          await sleep(this.retryHoldMs);
+          return await super.request<T>(req);
+        } finally {
+          this.retryInFlight -= 1;
+        }
+      }
+      return super.request<T>(req);
+    }
+  }
+
+  /** A queue whose one thumbnail retry is waiting out a short delay when it returns. */
+  async function queueWithBusyThumbnailRetry() {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = [
+      new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 }),
+    ];
+    const external = new FakeExternal();
+    const state = { waiting: false, stored: 0 };
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      // Short enough to fire inside the test, so only the abort can stop the retry.
+      thumbnailRetryDelayMs: () => {
+        state.waiting = true;
+        return 100;
+      },
+      onThumbnailStored: () => {
+        state.stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    for (let i = 0; i < 200 && !state.waiting; i += 1) await sleep(5);
+    expect(state.waiting).toBe(true);
+    return { transport, queue, id, state };
+  }
+
+  test('cancelAll stops a detached thumbnail retry even after its row settled done', async () => {
+    const { transport, queue, id, state } = await queueWithBusyThumbnailRetry();
+    await waitFor(queue, id, 'done');
+
+    queue.cancelAll();
+    await sleep(350);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(state.stored).toBe(0);
+
+    // The queue stays usable: the next spawn gets the fresh lifecycle cancelAll installed.
+    const [next] = queue.enqueue([source('photo2.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    await waitFor(queue, next, 'done');
+    for (let i = 0; i < 200 && state.stored === 0; i += 1) await sleep(5);
+    expect(state.stored).toBe(1);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+  });
+
+  test('cancelAll stops a detached thumbnail retry whose row was dismissed', async () => {
+    const { transport, queue, id, state } = await queueWithBusyThumbnailRetry();
+    await waitFor(queue, id, 'done');
+
+    queue.dismiss(id);
+    queue.cancelAll();
+    await sleep(350);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(state.stored).toBe(0);
+  });
+
+  test('32 refused thumbnails retry two at a time and every one lands', async () => {
+    const transport = new CountingTransport();
+    const external = new FakeExternal();
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      thumbnailRetryDelayMs: () => 0,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const ids = queue.enqueue(
+      Array.from({ length: 32 }, (_, i) => source(`photo-${i + 1}.jpg`, JPEG_BYTES, 'image/jpeg')),
+      null
+    );
+    for (let i = 0; i < 600 && stored < 32; i += 1) await sleep(50);
+    expect(stored).toBe(32);
+    for (const id of ids) await waitFor(queue, id, 'done');
+    expect(transport.retryPeak).toBeGreaterThan(0);
+    expect(transport.retryPeak).toBeLessThanOrEqual(2);
+    expect([...transport.attempts.values()]).toHaveLength(32);
+    expect([...transport.attempts.values()].every((n) => n === 2)).toBe(true);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(32);
+  });
+
+  test('cancelAll drops retries still queued for a retry slot', async () => {
+    const transport = new CountingTransport();
+    transport.retryHoldMs = 100;
+    const external = new FakeExternal();
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      thumbnailRetryDelayMs: () => 0,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    queue.enqueue(
+      Array.from({ length: 4 }, (_, i) => source(`photo-${i + 1}.jpg`, JPEG_BYTES, 'image/jpeg')),
+      null
+    );
+    // Two retry PUTs hold slots; the other two retries wait for one.
+    for (let i = 0; i < 200 && !(transport.retryInFlight === 2 && transport.attempts.size === 4); i += 1) {
+      await sleep(5);
+    }
+    expect(transport.retryInFlight).toBe(2);
+    expect(transport.attempts.size).toBe(4);
+
+    queue.cancelAll();
+    await sleep(350);
+    const totalAttempts = [...transport.attempts.values()].reduce((sum, n) => sum + n, 0);
+    expect(totalAttempts).toBe(6);
+    expect(stored).toBe(0);
   });
 
   test('no refresh when the queue was aborted while the thumbnail was made', async () => {

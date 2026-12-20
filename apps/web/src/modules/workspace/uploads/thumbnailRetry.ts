@@ -18,6 +18,9 @@ export const THUMBNAIL_RETRY_BASE_MS = 1_000;
 /** No single wait, Retry-After included, is longer than this. */
 export const THUMBNAIL_RETRY_MAX_MS = 30_000;
 
+/** At most this many detached thumbnail retry PUTs run at once: a wave of refusals waits its turn instead of stampeding the per-org thumbnail limit together. */
+export const THUMBNAIL_RETRY_CONCURRENCY = 2;
+
 /** Whether asking again can land this thumbnail: busy, throttled or a failed call, never a refusal of the bytes, the caller or the file. */
 export function isRetryableThumbnailError(error: unknown): boolean {
   if (error instanceof Error && error.name === 'AbortError') return false;
@@ -60,6 +63,8 @@ export interface ThumbnailRetryDeps {
   maxRetries?: number;
   /** The wait before each retry; defaults to `thumbnailRetryDelayMs`. */
   delayMs?: (error: unknown, retriesSoFar: number) => number;
+  /** Bounds how many retry PUTs run at once: resolves with the slot release, rejects AbortError when the signal fires while waiting for a slot. */
+  acquireRetrySlot?: (signal: AbortSignal) => Promise<() => void>;
   /** Called once when a retry lands, unless the signal fired meanwhile. */
   onStored?: () => void;
 }
@@ -76,13 +81,20 @@ export async function retryThumbnailAfterRefusal(deps: ThumbnailRetryDeps): Prom
   let error = deps.error;
   for (let retries = 0; retries < maxRetries; retries += 1) {
     if (deps.signal.aborted || !isRetryableThumbnailError(error)) return;
+    let release: (() => void) | undefined;
     try {
       await abortableDelay(delayMs(error, retries), deps.signal);
+      // The slot is taken only around the PUT itself, so waiting out a refusal never
+      // holds one; an abort while queued for a slot drops this retry instead.
+      release = deps.acquireRetrySlot ? await deps.acquireRetrySlot(deps.signal) : undefined;
+      if (deps.signal.aborted) return;
       await deps.put();
     } catch (err) {
       if (deps.signal.aborted) return;
       error = err;
       continue;
+    } finally {
+      release?.();
     }
     if (!deps.signal.aborted) {
       try {
@@ -92,5 +104,75 @@ export async function retryThumbnailAfterRefusal(deps: ThumbnailRetryDeps): Prom
       }
     }
     return;
+  }
+}
+
+/**
+ * The queue-lifetime gate for detached thumbnail retries: one abort signal for every
+ * retry spawned in the current lifecycle, plus the concurrency bound above. Ending the
+ * lifecycle (unmount, session switch) aborts that signal — waiting retries drop out and
+ * in-flight retry PUTs are aborted — and installs a fresh signal for the next spawn, so
+ * a retry detached from a settled or dismissed row still stops with its queue.
+ */
+export class ThumbnailRetryGate {
+  private controller = new AbortController();
+  private active = 0;
+  private waiters: Array<() => void> = [];
+
+  abortAll(): void {
+    this.controller.abort();
+    this.controller = new AbortController();
+  }
+
+  /** Starts one detached retry on the current lifecycle signal, bounded by the gate. */
+  launchRetry(task: {
+    put: (signal: AbortSignal) => Promise<unknown>;
+    error: unknown;
+    delayMs?: (error: unknown, retriesSoFar: number) => number;
+    onStored?: () => void;
+  }): void {
+    const signal = this.controller.signal;
+    void retryThumbnailAfterRefusal({
+      put: () => task.put(signal),
+      signal,
+      error: task.error,
+      delayMs: task.delayMs,
+      acquireRetrySlot: this.acquireRetrySlot,
+      onStored: task.onStored,
+    });
+  }
+
+  private acquireRetrySlot = (signal: AbortSignal): Promise<() => void> => {
+    if (signal.aborted) return Promise.reject(createAbortError());
+    if (this.active < THUMBNAIL_RETRY_CONCURRENCY && this.waiters.length === 0) {
+      this.active += 1;
+      return Promise.resolve(this.makeRelease());
+    }
+    return new Promise<() => void>((resolve, reject) => {
+      const gate = this;
+      function grant() {
+        signal.removeEventListener('abort', onAbort);
+        gate.active += 1;
+        resolve(gate.makeRelease());
+      }
+      function onAbort() {
+        gate.waiters = gate.waiters.filter((waiter) => waiter !== grant);
+        reject(createAbortError());
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      this.waiters.push(grant);
+    });
+  };
+
+  private makeRelease(): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.active -= 1;
+      while (this.active < THUMBNAIL_RETRY_CONCURRENCY && this.waiters.length > 0) {
+        this.waiters.shift()?.();
+      }
+    };
   }
 }
