@@ -9,8 +9,7 @@ use achilles_core::idempotency::{IdempotencyHeader, validate_optional_idempotenc
 use achilles_core::meetings::{ConferenceProvisioner, MeetingOpenCheck, NoopConferenceProvisioner};
 use achilles_db::idempotency::IdempotencyClaim;
 use serde_json::json;
-use sqlx::PgConnection;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -126,6 +125,17 @@ impl ListEventsQuery {
     }
 }
 
+/// Test seam around the event-create transaction's commit: replaces `tx.commit()`
+/// so a test can lose the commit response deterministically while the transaction lands.
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(
+            Transaction<'static, Postgres>,
+        ) -> achilles_db::BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Clone)]
 pub struct EventService {
     pub(super) pool: PgPool,
@@ -136,6 +146,7 @@ pub struct EventService {
     pub(crate) meeting_open_check: Option<Arc<dyn MeetingOpenCheck<PgConnection>>>,
     /// The shared dispatcher wake, notified after a commit that wrote outbox rows.
     pub(crate) outbox_wake: Option<Arc<Notify>>,
+    pub(crate) commit_seam: Option<CommitSeam>,
 }
 
 /// Why a guest event write is refused; see `check_guest_event_rules`.
@@ -154,6 +165,7 @@ impl EventService {
             conference: Arc::new(NoopConferenceProvisioner),
             meeting_open_check: None,
             outbox_wake: None,
+            commit_seam: None,
         }
     }
 
@@ -178,6 +190,15 @@ impl EventService {
     #[must_use]
     pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
         self.outbox_wake = Some(wake);
+        self
+    }
+
+    /// Installs the commit seam used by the lost-COMMIT acceptance test. Hidden:
+    /// production wiring never sets it, and the real commit runs when it is absent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
         self
     }
 
@@ -428,7 +449,11 @@ impl EventService {
             .await?
             .ok_or(ContactsError::NotFound)?;
 
-        tx.commit().await.map_err(commit_failed)?;
+        let result = match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
+        };
+        result.map_err(commit_failed)?;
         Ok(event)
     }
 

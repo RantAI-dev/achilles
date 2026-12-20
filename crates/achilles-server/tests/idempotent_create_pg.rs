@@ -541,3 +541,40 @@ async fn calendar_guest_room_guard_answers_403_before_invalid_key_400() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn calendar_malformed_rrule_collects_with_title_error_over_http() {
+    let db = pg::TestDb::new().await;
+    let auth = auth_service_for(&db.pool);
+    let world = owner_world(&db.pool, &auth).await;
+    let app = build_router_for_test(db.pool.clone(), auth.clone());
+
+    let mut broken = event_body("");
+    broken["rrule"] = json!("freq=weekly");
+    let (status, body) = request(
+        &app,
+        &world.owner_cookie,
+        "/v1/calendar/events",
+        broken,
+        &["http-evt-rrule"],
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(error_code(&body), "invalid_request");
+    assert!(error_field(&body, "/title"), "{body}");
+    assert!(error_field(&body, "/rrule"), "{body}");
+
+    let mut fixed = event_body("Fixed");
+    fixed["rrule"] = json!("FREQ=WEEKLY;COUNT=3");
+    let (status, body) = request(
+        &app,
+        &world.owner_cookie,
+        "/v1/calendar/events",
+        fixed,
+        &["http-evt-rrule"],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    db.finish().await;
+}

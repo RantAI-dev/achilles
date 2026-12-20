@@ -679,3 +679,93 @@ async fn expired_key_reuse_creates_a_new_event_and_rrule_variants_replay() {
 
     db.finish().await;
 }
+
+#[tokio::test]
+async fn lost_commit_reply_is_503_and_same_key_retry_replays_first_event() {
+    let db = TestDb::new().await;
+    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let svc = EventService::new(db.pool.clone());
+    let losing = svc.clone().with_commit_seam_for_test(Arc::new(move |tx| {
+        Box::pin(async move {
+            tx.commit().await?;
+            Err(sqlx::Error::Io(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "reply lost",
+            )))
+        })
+    }));
+
+    let err = losing
+        .create_with_key(
+            &owner,
+            timed("Lost", None, "2027-02-01T09:00:00", 30),
+            key_header("evt-lost"),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(
+            err,
+            CalendarError::Contacts(ContactsError::CommitUnknown(_))
+        ),
+        "{err:?}"
+    );
+    let api: achilles_core::error::ApiError = err.into();
+    assert_eq!(api.status(), 503);
+
+    let stored_id: Uuid = sqlx::query_scalar("SELECT id FROM calendar_events WHERE org_id = $1")
+        .bind(org_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    let retried = svc
+        .create_with_key(
+            &owner,
+            timed("Lost", None, "2027-02-01T09:00:00", 30),
+            key_header("evt-lost"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(retried.id, stored_id);
+    assert_eq!(
+        count(
+            &db.pool,
+            "SELECT count(*) FROM calendar_events WHERE org_id = $1",
+            org_id
+        )
+        .await,
+        1
+    );
+
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn malformed_rrule_collects_with_other_field_errors() {
+    let db = TestDb::new().await;
+    let (_org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let svc = EventService::new(db.pool.clone());
+
+    let mut broken = timed("", None, "2027-02-01T09:00:00", 30);
+    broken.rrule = Some("freq=weekly".to_owned());
+    let err = svc
+        .create_with_key(&owner, broken, key_header("evt-rrule"))
+        .await
+        .unwrap_err();
+    match err {
+        CalendarError::Contacts(ContactsError::Invalid(errors)) => {
+            let fields: Vec<&str> = errors.iter().map(|e| e.field.as_str()).collect();
+            assert!(fields.contains(&"/title"), "{fields:?}");
+            assert!(fields.contains(&"/rrule"), "{fields:?}");
+        }
+        other => panic!("expected Invalid, got {other:?}"),
+    }
+
+    let mut fixed = timed("Fixed", None, "2027-02-01T09:00:00", 30);
+    fixed.rrule = Some("FREQ=WEEKLY;COUNT=3".to_owned());
+    svc.create_with_key(&owner, fixed, key_header("evt-rrule"))
+        .await
+        .unwrap();
+
+    db.finish().await;
+}
