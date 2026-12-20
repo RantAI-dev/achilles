@@ -2,7 +2,7 @@
 //! expired ones. A claim row lives and dies with the transaction that creates the
 //! resource, so a rolled-back create never burns its key.
 
-use sqlx::{PgPool, Postgres, Transaction};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use uuid::Uuid;
 
 /// How long a claimed idempotency key replays: 24 hours.
@@ -99,6 +99,13 @@ pub async fn claim_idempotency_key(
 /// Deletes up to 1000 expired idempotency keys, oldest first, skipping rows a
 /// live transaction holds. Returns how many rows were deleted.
 pub async fn prune_expired_idempotency_keys(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    prune_expired_idempotency_keys_on(&mut conn).await
+}
+
+/// The prune itself on one connection: `SKIP LOCKED` means the delete never waits
+/// on a row lock, so the connection cannot block whoever acquires it next.
+async fn prune_expired_idempotency_keys_on(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
     let result = sqlx::query(
         "DELETE FROM idempotency_keys \
          WHERE id IN ( \
@@ -109,7 +116,7 @@ pub async fn prune_expired_idempotency_keys(pool: &PgPool) -> Result<u64, sqlx::
              FOR UPDATE SKIP LOCKED \
          )",
     )
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
     Ok(result.rows_affected())
 }
