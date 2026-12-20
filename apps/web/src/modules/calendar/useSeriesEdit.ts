@@ -8,7 +8,7 @@ import { isExceptionRow, isSeriesOccurrence, scopeTargetFor, type SeriesScope } 
 import { masterSeriesStart, resolveRowScope, scopedPatchRequest, type ResolvedScope, type ScopedPatch } from './scopedPatch';
 import { keptRuleForScope, previewOfPatch, previewRule, type RulePreview, type ScopeDates } from './recurrencePreview';
 import { seriesStartOfView, startInStoredZone } from './seriesStartShift';
-import { ruleParts } from './ruleShift';
+import { shiftRuleForStart } from './ruleShift';
 import { EMPTY_EDITS, storedRuleForCrossing, type SeriesRuleEdits } from './seriesRuleEdit';
 import type { CalendarViewEvent } from './calendarMappers';
 
@@ -148,13 +148,22 @@ export function useSeriesEdit({ enabled, editingEvent, edits, ruleTouched, start
         instanceStart,
       });
     }
+    // Before the master loads there is no tail rule to recount, so the check sends the stored
+    // rule shifted to the form's start (weekday shifted with a moved date, UNTIL at the new
+    // time). The server expands it from that start, so later dates sit at the moved wall-clock
+    // time; sending no rule would expand the stored tail at the stored time instead.
+    const shiftedStoredRule = (stored: string, from: SeriesStart, targetStart: SeriesStart): string => {
+      const shifted = shiftRuleForStart(stored, from, targetStart);
+      const rule = shifted.kind === 'shifted' ? shifted.rule : stored;
+      return adjustRuleUntil(rule, from, targetStart) ?? rule;
+    };
     if (scope === 'all') {
       if (!occurrenceStart) return baseStored;
       const formStored = startInStoredZone(JSON.parse(formKey) as SeriesStart, occurrenceStart);
-      return adjustRuleUntil(baseStored, occurrenceStart, formStored) ?? baseStored;
+      return shiftedStoredRule(baseStored, occurrenceStart, formStored);
     }
-    if (resolved?.start && !ruleParts(baseStored).has('COUNT') && occurrenceStart) {
-      return adjustRuleUntil(baseStored, occurrenceStart, resolved.start);
+    if (resolved?.start && occurrenceStart && masterSeries.masterStart === null) {
+      return shiftedStoredRule(baseStored, occurrenceStart, resolved.start);
     }
     return null;
   };
