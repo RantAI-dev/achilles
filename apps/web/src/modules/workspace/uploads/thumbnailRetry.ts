@@ -15,7 +15,7 @@ export const THUMBNAIL_MAX_RETRIES = 3;
 /** The first wait when the refusal carries no Retry-After; each later wait doubles it. */
 export const THUMBNAIL_RETRY_BASE_MS = 1_000;
 
-/** No single wait, Retry-After included, holds an upload slot longer than this. */
+/** No single wait, Retry-After included, is longer than this. */
 export const THUMBNAIL_RETRY_MAX_MS = 30_000;
 
 /** Whether asking again can land this thumbnail: busy, throttled or a failed call, never a refusal of the bytes, the caller or the file. */
@@ -52,34 +52,45 @@ export function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-export interface ThumbnailPutDeps {
-  put: () => Promise<void>;
+export interface ThumbnailRetryDeps {
+  put: () => Promise<unknown>;
   signal: AbortSignal;
+  /** The refusal the first store already met; each retry waits on the latest refusal. */
+  error: unknown;
   maxRetries?: number;
   /** The wait before each retry; defaults to `thumbnailRetryDelayMs`. */
   delayMs?: (error: unknown, retriesSoFar: number) => number;
+  /** Called once when a retry lands, unless the signal fired meanwhile. */
+  onStored?: () => void;
 }
 
 /**
- * PUTs one thumbnail, waiting out transient refusals within the retry limit.
- * True only when a PUT landed; a final refusal, the limit, or an abort all answer false,
- * and the caller keeps the upload itself done either way.
+ * Waits out one refused thumbnail store, within the retry limit, for a caller that has
+ * detached the retries from the upload row: the row settles and the merged batch refresh
+ * proceeds while this waits, and an abort clears the timer and drops the callback, so a
+ * detached retry never rejects and never fires after its queue ended.
  */
-export async function putThumbnailWithRetry(deps: ThumbnailPutDeps): Promise<boolean> {
+export async function retryThumbnailAfterRefusal(deps: ThumbnailRetryDeps): Promise<void> {
   const maxRetries = deps.maxRetries ?? THUMBNAIL_MAX_RETRIES;
   const delayMs = deps.delayMs ?? thumbnailRetryDelayMs;
-  for (let retries = 0; ; retries += 1) {
-    if (deps.signal.aborted) return false;
+  let error = deps.error;
+  for (let retries = 0; retries < maxRetries; retries += 1) {
+    if (deps.signal.aborted || !isRetryableThumbnailError(error)) return;
     try {
+      await abortableDelay(delayMs(error, retries), deps.signal);
       await deps.put();
-      return true;
-    } catch (error) {
-      if (retries >= maxRetries || !isRetryableThumbnailError(error)) return false;
+    } catch (err) {
+      if (deps.signal.aborted) return;
+      error = err;
+      continue;
+    }
+    if (!deps.signal.aborted) {
       try {
-        await abortableDelay(delayMs(error, retries), deps.signal);
+        deps.onStored?.();
       } catch {
-        return false;
+        // A throwing refresh must not escape a detached retry.
       }
     }
+    return;
   }
 }

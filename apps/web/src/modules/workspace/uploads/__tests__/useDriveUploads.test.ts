@@ -275,6 +275,54 @@ describe('DriveUploadQueue', () => {
     expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
   });
 
+  test('a refused thumbnail retries in the background without holding the row or the batch', async () => {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = [
+      new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 }),
+    ];
+    const external = new FakeExternal();
+    let waiting = false;
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      // A wait far longer than the test: the row must settle, and a sibling must store its
+      // thumbnail and refresh, while this retry is still waiting it out.
+      thumbnailRetryDelayMs: () => {
+        waiting = true;
+        return 60_000;
+      },
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [first] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    for (let i = 0; i < 200 && !waiting; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(waiting).toBe(true);
+
+    // Settled done while its retry still waits: the batch settle (and the merged refresh
+    // it flushes) is not held by the backoff, and the upload slot is already free.
+    const done = await waitFor(queue, first, 'done');
+    expect(done.assetId).toBe('asset-1');
+
+    const [second] = queue.enqueue([source('photo2.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    await waitFor(queue, second, 'done');
+    for (let i = 0; i < 200 && stored === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(stored).toBe(1);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+
+    // Ending the queue clears the pending retry timer: no late try, no late refresh.
+    queue.cancelAll();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(stored).toBe(1);
+  });
+
   test('no refresh when the queue was aborted while the thumbnail was made', async () => {
     const transport = new FakeTransport();
     const external = new FakeExternal();
