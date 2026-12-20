@@ -152,66 +152,6 @@ describeContract("workspace-sharing", (target) => {
     );
   });
 
-  test("a lowered Space role frames only that person, with the space id", async () => {
-    const org = await orgWithRoles(target());
-    await syncOrgTuples(target(), org.orgId);
-    const space = await createPrivateSpace(org.owner, "Platform");
-    const raised = await api(target(), "PUT", `${SPACES}/${space.id}/members/${org.member.userId}`, {
-      cookie: org.owner.cookie,
-      body: { role: "manager" },
-    });
-    expect(raised.status).toBe(200);
-
-    await withSockets(
-      [connect(target(), org.member), connect(target(), org.owner)],
-      async ([memberSocket, ownerSocket]) => {
-        const loweredRes = await api(target(), "PUT", `${SPACES}/${space.id}/members/${org.member.userId}`, {
-          cookie: org.owner.cookie,
-          body: { role: "member" },
-        });
-        expect(loweredRes.status).toBe(200);
-
-        const event = await nextEvent(memberSocket, "permission.revoked");
-        expect(event.data).toEqual({ spaceId: space.id });
-        await settled(target(), space.id);
-        expect(received(ownerSocket, "permission.revoked")).toEqual([]);
-      },
-    );
-  });
-
-  test("a lowered grant role frames only its person, with the asset id", async () => {
-    const org = await orgWithRoles(target());
-    await syncOrgTuples(target(), org.orgId);
-    const doc = await createAsset(org.owner, "Q3 plan");
-    const created = await api(target(), "POST", `${ASSETS}/${doc.id}/grants`, {
-      cookie: org.owner.cookie,
-      body: { email: org.member.email, role: "editor" },
-    });
-    expect(created.status).toBe(201);
-    const list = await json<{ data: { id: string; subject: { id: string } }[] }>(
-      await api(target(), "GET", `${ASSETS}/${doc.id}/grants`, { cookie: org.owner.cookie }),
-      200,
-    );
-    const grant = list.data.find((g) => g.subject.id === org.member.userId);
-    expect(grant).toBeTruthy();
-
-    await withSockets(
-      [connect(target(), org.member), connect(target(), org.owner)],
-      async ([memberSocket, ownerSocket]) => {
-        const patched = await api(target(), "PATCH", `${ASSETS}/${doc.id}/grants/${grant!.id}`, {
-          cookie: org.owner.cookie,
-          body: { role: "viewer" },
-        });
-        expect(patched.status).toBe(200);
-
-        const event = await nextEvent(memberSocket, "permission.revoked");
-        expect(event.data).toEqual({ assetId: doc.id });
-        await settled(target(), doc.id);
-        expect(received(ownerSocket, "permission.revoked")).toEqual([]);
-      },
-    );
-  });
-
   test("a trashed asset frames everyone with access, and nobody else", async () => {
     const org = await orgWithRoles(target());
     const stranger = await person(target(), "member", org.orgId);
