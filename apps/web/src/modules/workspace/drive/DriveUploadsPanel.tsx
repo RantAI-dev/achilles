@@ -98,6 +98,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
   }, [u.status]);
   return (
     <li
+      data-upload-id={u.id}
       className="rounded-lg border border-border bg-card px-4 py-3"
       onFocus={() => {
         rowHadFocusRef.current = true;
@@ -198,16 +199,61 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
   onRetry,
   onDismiss,
 }) => {
+  const listRef = React.useRef<HTMLUListElement>(null);
+  // Dismiss unmounts the focused button, which drops focus to the body. When focus is in the
+  // row being dismissed, land it on the next row's first control, else the previous row's,
+  // else the next control after the panel (the file list below it in the Drive).
+  const handleDismiss = (id: string) => {
+    const list = listRef.current;
+    const active = document.activeElement;
+    let target: HTMLElement | null = null;
+    if (list && active instanceof Node) {
+      const rows = Array.from(list.querySelectorAll<HTMLElement>('[data-upload-id]'));
+      const index = rows.findIndex((row) => row.dataset.uploadId === id);
+      if (index >= 0 && rows[index].contains(active)) {
+        const firstControl = (row: HTMLElement) =>
+          row.querySelector<HTMLElement>('button:not([disabled])');
+        target =
+          (index + 1 < rows.length ? firstControl(rows[index + 1]) : null) ??
+          (index > 0 ? firstControl(rows[index - 1]) : null);
+        if (!target) {
+          const focusables = Array.from(
+            document.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          );
+          const outside = (el: HTMLElement) =>
+            !(list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_CONTAINED_BY);
+          target =
+            focusables.find(
+              (el) =>
+                outside(el) &&
+                list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING
+            ) ??
+            focusables
+              .filter(
+                (el) =>
+                  outside(el) &&
+                  list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
+              )
+              .at(-1) ??
+            null;
+        }
+      }
+    }
+    onDismiss(id);
+    target?.focus();
+  };
   if (uploads.length === 0) return null;
   return (
-    <ul aria-label="Uploads" className="mb-3 space-y-2">
+    <ul ref={listRef} aria-label="Uploads" className="mb-3 space-y-2">
       {uploads.map((upload) => (
         <UploadRow
           key={upload.id}
           upload={upload}
           onCancel={onCancel}
           onRetry={onRetry}
-          onDismiss={onDismiss}
+          onDismiss={handleDismiss}
         />
       ))}
     </ul>
