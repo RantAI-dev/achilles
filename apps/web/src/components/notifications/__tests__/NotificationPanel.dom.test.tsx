@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NotificationPanel, type NotificationPanelProps } from '../NotificationPanel';
@@ -157,7 +158,7 @@ describe('NotificationPanel', () => {
     unmount();
 
     render(<NotificationPanel {...makeProps()} />);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
   });
 
   it('offers Enable without a browser prompt when permission was already granted and this user has not opted in', () => {

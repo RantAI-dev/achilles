@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DesktopNotifyBanner } from '../DesktopNotifyBanner';
@@ -44,7 +45,7 @@ describe('DesktopNotifyBanner', () => {
     expect(FakeNotification.requestPermission).toHaveBeenCalledTimes(1);
 
     await waitFor(() => {
-      expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+      expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     });
     expect(isDesktopNotifyEnabled('u-1')).toBe(true);
   });
@@ -60,7 +61,7 @@ describe('DesktopNotifyBanner', () => {
     await user.click(screen.getByRole('button', { name: 'Enable' }));
     await waitFor(() => {
       // Once the browser refuses, the first-time prompt gives way to the setting row.
-      expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+      expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     });
     expect(isDesktopNotifyEnabled('u-1')).toBe(false);
   });
@@ -82,12 +83,12 @@ describe('DesktopNotifyBanner', () => {
     const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
     await user.click(screen.getByRole('button', { name: 'Not now' }));
 
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     expect(window.localStorage.getItem('achilles.desktopNotify.declined.u-1')).toBe('1');
 
     unmount();
     const again = render(<DesktopNotifyBanner userId="u-1" />);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     again.unmount();
 
     // A different user has not declined, so they still see the prompt.
@@ -98,16 +99,16 @@ describe('DesktopNotifyBanner', () => {
   it('shows nothing once permission is denied', () => {
     FakeNotification.permission = 'denied';
     const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
-    expect(screen.queryByTestId('desktop-notify-on')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
+    expectAbsent(screen.queryByTestId('desktop-notify-on'));
     unmount();
   });
 
   it('shows nothing when the Notification API is missing', () => {
     GLOBAL.Notification = undefined;
     const { unmount } = render(<DesktopNotifyBanner userId="u-1" />);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
-    expect(screen.queryByTestId('desktop-notify-on')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
+    expectAbsent(screen.queryByTestId('desktop-notify-on'));
     unmount();
   });
 
@@ -122,7 +123,7 @@ describe('DesktopNotifyBanner', () => {
     expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
     expect(isDesktopNotifyEnabled('u-1')).toBe(true);
     await waitFor(() => {
-      expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+      expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     });
   });
 
@@ -130,14 +131,14 @@ describe('DesktopNotifyBanner', () => {
     FakeNotification.permission = 'granted';
     window.localStorage.setItem('achilles.desktopNotify.enabled.u-1', '1');
     render(<DesktopNotifyBanner userId="u-1" />);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
   });
 
   it('user A opts in on the shared browser, user B signs in and sees the prompt', () => {
     FakeNotification.permission = 'granted';
     window.localStorage.setItem('achilles.desktopNotify.enabled.user-a', '1');
     const userA = render(<DesktopNotifyBanner userId="user-a" />);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     userA.unmount();
 
     // B logs in on the same browser: permission is shared, the choice is not.

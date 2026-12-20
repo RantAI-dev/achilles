@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen } from '@testing-library/react';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -79,7 +80,7 @@ describe('ProfileCard for a person missing from the directory', () => {
 
     expect(await screen.findByText('This person is no longer in the directory.', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Close' })).toBeTruthy();
-    expect(screen.queryByText(/Loading profile/)).toBeNull();
+    expectAbsent(screen.queryByText(/Loading profile/));
     act(() => useProfileCardStore.getState().close());
   });
 });
@@ -94,7 +95,7 @@ describe('ProfileCard with a stored time zone the browser cannot use', () => {
         { timeout: 4000 }
       )
     ).toBeTruthy();
-    expect(screen.queryByRole('img')).toBeNull();
+    expectAbsent(screen.queryByRole('img'));
     act(() => useProfileCardStore.getState().close());
   });
 
@@ -107,14 +108,14 @@ describe('ProfileCard with a stored time zone the browser cannot use', () => {
         { timeout: 4000 }
       )
     ).toBeTruthy();
-    expect(screen.queryByRole('img')).toBeNull();
+    expectAbsent(screen.queryByRole('img'));
     act(() => useProfileCardStore.getState().close());
   });
 
   it('shows the hours strip and no fallback hint for a usable IANA zone', async () => {
     mountProfileCard(directoryWith('Asia/Jakarta'));
     expect(await screen.findByRole('img', {}, { timeout: 4000 })).toBeTruthy();
-    expect(screen.queryByText(/not set or not recognized/)).toBeNull();
+    expectAbsent(screen.queryByText(/not set or not recognized/));
     act(() => useProfileCardStore.getState().close());
   });
 });

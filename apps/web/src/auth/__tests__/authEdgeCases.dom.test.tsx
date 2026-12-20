@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../test/expectAbsent';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -89,8 +90,7 @@ describe('SessionGate edge cases', () => {
 
     fail = true;
     await client.refetchQueries({ queryKey: ['auth', 'me'] });
-    await tick(10);
-    expect(screen.queryByText('Could not reach the server.')).toBeNull();
+    expectAbsent(screen.queryByText('Could not reach the server.'));
     expect(screen.getByText('shell 1')).toBeTruthy();
     expect(mounts).toBe(1);
   });
@@ -113,8 +113,7 @@ describe('SessionGate edge cases', () => {
 
     signedOut = true;
     await client.refetchQueries({ queryKey: ['auth', 'me'] });
-    await tick(10);
-    expect(navigations).toEqual(['/login?next=%2Fchat']);
+    await waitFor(() => expect(navigations).toEqual(['/login?next=%2Fchat']));
   });
 
   it('clears stores, removes /me and navigates to /login on successful signOut', async () => {
@@ -144,13 +143,13 @@ describe('SessionGate edge cases', () => {
     let resets = 0;
     const off = registerStoreReset(() => resets++);
     await userEvent.click(btn);
-    await tick(20);
+    await waitFor(() => {
+      expect(calls.map((c) => c.key)).toContain('POST /v1/auth/logout');
+      expect(resets).toBe(1);
+      expect(client.getQueryData(['auth', 'me'])).toBeUndefined();
+      expect(nav).toEqual(['/login']);
+    });
     off();
-
-    expect(calls.map((c) => c.key)).toContain('POST /v1/auth/logout');
-    expect(resets).toBe(1);
-    expect(client.getQueryData(['auth', 'me'])).toBeUndefined();
-    expect(nav).toEqual(['/login']);
   });
 });
 
@@ -170,10 +169,9 @@ describe('Auth page accessibility and extra branches', () => {
     );
     await userEvent.type(screen.getByLabelText('Email'), 'ada@lovelace.dev');
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    await tick(20);
 
     const pwInput = screen.getByLabelText('Password');
-    const errEl = screen.getByText('Password is required.');
+    const errEl = await screen.findByText('Password is required.');
     expect(pwInput.getAttribute('aria-invalid')).toBe('true');
     expect(pwInput.getAttribute('aria-describedby')).toBe(errEl.id);
   });
@@ -206,21 +204,17 @@ describe('Auth page accessibility and extra branches', () => {
     await userEvent.type(screen.getByLabelText('Password'), 'a long password one');
     await userEvent.type(screen.getByLabelText('Confirm password'), 'a long password one');
     await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
-    await tick(20);
 
-    // A response renders after the tick only on an idle machine, so wait for each result.
     const nameErr = await screen.findByText('Name is too long.');
     const nameInput = screen.getByLabelText('Name (optional)');
     expect(nameInput.getAttribute('aria-describedby')).toBe(nameErr.id);
 
     await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
-    await tick(20);
     await waitFor(() =>
       expect(screen.getByRole('alert').textContent).toContain('Too many attempts. Try again in 12 seconds.')
     );
 
     await userEvent.click(screen.getByRole('button', { name: 'Accept invite' }));
-    await tick(20);
     await userEvent.click(await screen.findByRole('link', { name: /sign in/i }));
     expect(nav).toEqual(['/login']);
   }, 15000); // userEvent.type renders once per key; three fields took over 5 s at load 30.
@@ -251,18 +245,15 @@ describe('Auth page accessibility and extra branches', () => {
     await userEvent.type(screen.getByLabelText('New password'), 'short');
     await userEvent.type(screen.getByLabelText('Confirm password'), 'short');
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    await tick(20);
 
     const pwInput = screen.getByLabelText('New password');
-    const pwErr = screen.getByText('Use 12+ characters.');
+    const pwErr = await screen.findByText('Use 12+ characters.');
     expect(pwInput.getAttribute('aria-describedby')).toBe(pwErr.id);
 
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    await tick(20);
-    expect(screen.getByRole('alert').textContent).toBe('Too many attempts. Try again later.');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Too many attempts. Try again later.'));
 
     await userEvent.click(screen.getByRole('button', { name: 'Change password' }));
-    await tick(20);
-    expect(screen.getByRole('alert').textContent).toBe('Could not change the password. Try again.');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Could not change the password. Try again.'));
   });
 });

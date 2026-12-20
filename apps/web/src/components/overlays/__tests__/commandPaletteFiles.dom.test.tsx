@@ -1,6 +1,7 @@
 // The palette's files come from the server: typing searches there 250 ms later, the rows it
 // returns are never re-filtered by cmdk, and nothing is asked while the palette is closed.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -143,7 +144,7 @@ describe('palette files from the server', () => {
   });
 
   it('the answer of an older search never replaces a newer one', async () => {
-    mountPalette({
+    const { recorded } = mountPalette({
       intercept: async (path, base) => {
         if (path.includes('/v1/workspace/assets') && path.includes('view=my_drive') && path.includes('q=alpha')) {
           await tick(700);
@@ -158,12 +159,12 @@ describe('palette files from the server', () => {
     expect(await screen.findByText('Product Roadmap')).toBeTruthy();
     const user = userEvent.setup();
     await user.type(input(), 'alpha');
-    await tick(350);
+    await waitFor(() => expect(workspaceCalls(recorded).some((p) => p.includes('q=alpha'))).toBe(true));
     await user.clear(input());
     await user.type(input(), 'beta');
     expect(await screen.findByText('Beta Result')).toBeTruthy();
     await tick(900);
-    expect(screen.queryByText('Alpha Result')).toBeNull();
+    expectAbsent(screen.queryByText('Alpha Result'));
     expect(screen.getByText('Beta Result')).toBeTruthy();
   });
 
@@ -171,7 +172,11 @@ describe('palette files from the server', () => {
     const { recorded } = mountPalette();
     expect(await screen.findByText('Product Roadmap')).toBeTruthy();
     await userEvent.type(input(), 'kick');
-    await tick(400);
+    await waitFor(() =>
+      expect(new Set(workspaceCalls(recorded).flatMap((p) => p.match(/[?&]q=([^&]*)/)?.[1] ?? []))).toEqual(
+        new Set(['kick']),
+      ),
+    );
     const asked = workspaceCalls(recorded).flatMap((p) => p.match(/[?&]q=([^&]*)/)?.[1] ?? []);
     expect(new Set(asked)).toEqual(new Set(['kick']));
   });
@@ -181,7 +186,7 @@ describe('palette files from the server', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    mountPalette({
+    const { recorded } = mountPalette({
       intercept: async (path) => {
         if (path.includes('/v1/workspace/assets') && path.includes('q=zeppelin')) await held;
         return null;
@@ -189,7 +194,7 @@ describe('palette files from the server', () => {
     });
     expect(await screen.findByText('Product Roadmap')).toBeTruthy();
     await userEvent.type(input(), 'zeppelin');
-    await tick(400);
+    await waitFor(() => expect(workspaceCalls(recorded).some((p) => p.includes('q=zeppelin'))).toBe(true));
     expect(screen.getByText('Product Roadmap')).toBeTruthy();
     release();
     await waitFor(() => expect(screen.queryAllByText('Product Roadmap')).toHaveLength(0));
@@ -228,8 +233,8 @@ describe('palette files from the server', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open palette' }));
     expect(await screen.findByText('Northstar Pilot Integration Checklist')).toBeTruthy();
     expect(screen.getByText('DOC · My Drive')).toBeTruthy();
-    expect(screen.queryByText('Personal Q1 Leadership Scratchpad')).toBeNull();
-    expect(screen.queryByText('Employee handbook')).toBeNull();
+    expectAbsent(screen.queryByText('Personal Q1 Leadership Scratchpad'));
+    expectAbsent(screen.queryByText('Employee handbook'));
   });
 
   it('a plain file kind renders in the palette without crashing', async () => {
@@ -274,7 +279,7 @@ describe('palette files from the server', () => {
   });
 
   it('"No results" shows only after the files answered', async () => {
-    mountPalette({
+    const { recorded } = mountPalette({
       intercept: async (path, base) => {
         if (path.includes('/v1/workspace/')) await tick(700);
         return base(path);
@@ -282,8 +287,8 @@ describe('palette files from the server', () => {
     });
     const user = userEvent.setup();
     await user.type(input(), 'zzqqx');
-    await tick(350);
-    expect(screen.queryByText(/No matching records/)).toBeNull();
+    await waitFor(() => expect(workspaceCalls(recorded).some((p) => p.includes('q=zzqqx'))).toBe(true));
+    expectAbsent(screen.queryByText(/No matching records/));
     expect(screen.getAllByText('Loading files…').length).toBeGreaterThan(0);
     expect(await screen.findByText(/No matching records/)).toBeTruthy();
   });
@@ -293,7 +298,7 @@ describe('palette files from the server', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Scope to Q4 Launch' }));
     await userEvent.click(screen.getByRole('button', { name: 'Open palette' }));
     expect(await screen.findByText('Q4 Product Launch Plan')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByText('Employee handbook')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Employee handbook')));
     expect(screen.getAllByText('Q4L').length).toBeGreaterThan(0);
     expect(screen.getByText('Product Roadmap')).toBeTruthy();
   });
@@ -304,7 +309,7 @@ describe('palette files from the server', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Open palette' }));
     expect(await screen.findByText('Employee handbook')).toBeTruthy();
     await tick(200);
-    expect(screen.queryByText(/more in other projects/)).toBeNull();
-    expect(screen.queryByText('Q4L')).toBeNull();
+    expectAbsent(screen.queryByText(/more in other projects/));
+    expectAbsent(screen.queryByText('Q4L'));
   });
 });

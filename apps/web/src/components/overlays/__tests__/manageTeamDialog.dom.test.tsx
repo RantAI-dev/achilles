@@ -232,7 +232,7 @@ describe('ManageTeamDialog', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
     const saveBtn = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(true);
-    expect(within(dialog).queryByLabelText('Linked Default Space')).toBeNull();
+    expectAbsent(within(dialog).queryByLabelText('Linked Default Space'));
 
     resolveMembers(
       Response.json({
@@ -246,7 +246,7 @@ describe('ManageTeamDialog', () => {
     );
 
     await screen.findByText('Invited Member');
-    expect(within(dialog).queryByText('Guest External')).toBeNull();
+    expectAbsent(within(dialog).queryByText('Guest External'));
     expect(saveBtn.disabled).toBe(false);
 
     const descInput = within(dialog).getByLabelText('Description');
@@ -306,7 +306,7 @@ describe('ManageTeamDialog', () => {
     expect((within(dialog).getByLabelText('Description') as HTMLInputElement).disabled).toBe(true);
     const leadTrigger = within(dialog).getByRole('combobox', { name: 'Team Lead' });
     expect(leadTrigger.hasAttribute('data-disabled') || (leadTrigger as HTMLButtonElement).disabled).toBe(true);
-    expect(within(dialog).queryByRole('button', { name: 'Delete Team' })).toBeNull();
+    expectAbsent(within(dialog).queryByRole('button', { name: 'Delete Team' }));
 
     await userEvent.click(within(dialog).getByRole('button', { name: /Alan Turing/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
@@ -902,8 +902,7 @@ describe('ManageTeamDialog', () => {
     const save = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
     await userEvent.click(save);
     await waitFor(() => expect(readsAfterRemoval).toBe(2));
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
-    expect(save.disabled).toBe(true);
+    await waitFor(() => expect(save.disabled).toBe(true));
 
     failRead();
     expect(await within(dialog).findByText(/could not be checked because the Spaces could not be loaded/)).toBeTruthy();

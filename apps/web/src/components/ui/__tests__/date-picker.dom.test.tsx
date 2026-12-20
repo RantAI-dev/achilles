@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DatePicker } from '../date-picker';
@@ -28,12 +29,12 @@ describe('DatePicker', () => {
     );
 
     expect(screen.getByRole('grid', { name: 'August 2026' })).toBeTruthy();
-    expect(screen.queryByRole('grid', { name: 'March 2026' })).toBeNull();
+    expectAbsent(screen.queryByRole('grid', { name: 'March 2026' }));
   });
 
   it('does not leak rendered DOM or open popovers between tests', () => {
-    expect(screen.queryByRole('button', { name: 'Due date' })).toBeNull();
-    expect(screen.queryByRole('grid')).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Due date' }));
+    expectAbsent(screen.queryByRole('grid'));
 
     render(
       <DatePicker
