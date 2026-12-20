@@ -478,6 +478,7 @@ mod tests {
             checks: Arc::new(Semaphore::new(1)),
             caps: Caps {
                 max_rooms: 0,
+                max_rooms_per_org: 0,
                 byte_cap: 0,
                 org_cap: 0,
             },

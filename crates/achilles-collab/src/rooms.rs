@@ -1,5 +1,6 @@
-//! The open rooms and their caps (W4-3 PR B, plan items 15 and 21): the room count, the bytes the
-//! rooms count against the cap across all of them, and one organization's share of those bytes.
+//! The open rooms and their caps (W4-3 PR B, plan items 15 and 21): the room count and one
+//! organization's share of it, the bytes the rooms count against the cap across all of them, and
+//! one organization's share of those bytes.
 //! The manager holds this behind one lock, which is never held across an await.
 
 use std::collections::HashMap;
@@ -24,6 +25,8 @@ pub(crate) struct Slot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Caps {
     pub(crate) max_rooms: usize,
+    /// The open rooms one organization may hold, already clamped to `max_rooms`.
+    pub(crate) max_rooms_per_org: usize,
     pub(crate) byte_cap: u64,
     /// The bytes one organization may hold. A room that would take it past this is refused.
     pub(crate) org_cap: u64,
@@ -46,6 +49,7 @@ pub(crate) struct Rooms {
     slots: HashMap<Uuid, Slot>,
     total_cost: u64,
     org_cost: HashMap<Uuid, u64>,
+    org_rooms: HashMap<Uuid, usize>,
     next_room_id: u64,
     /// Set when shutdown begins, under this lock: no new room opens after it.
     closing: bool,
@@ -64,20 +68,26 @@ impl Rooms {
         self.closing
     }
 
-    /// The open room of `asset_id`, or a new one when there is none and the room count allows it.
-    /// `None` when shutdown has begun or the count is at its cap.
+    /// The open room of `asset_id`, or a new one when there is none and both room counts allow
+    /// it. `None` when shutdown has begun, the total count is at its cap, or `org_id` already
+    /// holds its share of rooms. An already-open room is found whatever the caps say, and the
+    /// check and the insert happen under this one lock, so concurrent joins cannot overshoot
+    /// either count.
     pub(crate) fn find_or_open(
         &mut self,
         asset_id: Uuid,
         org_id: Uuid,
         max_rooms: usize,
+        max_rooms_per_org: usize,
     ) -> Option<Found> {
         if let Some(slot) = self.slots.get(&asset_id) {
             return Some(Found::Open {
                 tx: slot.tx.clone(),
             });
         }
-        if self.closing || self.slots.len() >= max_rooms {
+        let per_org = max_rooms_per_org.min(max_rooms);
+        let org_count = self.org_rooms.get(&org_id).copied().unwrap_or(0);
+        if self.closing || self.slots.len() >= max_rooms || org_count >= per_org {
             return None;
         }
         self.next_room_id += 1;
@@ -93,6 +103,7 @@ impl Rooms {
                 dirty: false,
             },
         );
+        self.org_rooms.insert(org_id, org_count + 1);
         Some(Found::Opened { tx, rx, room_id })
     }
 
@@ -155,15 +166,24 @@ impl Rooms {
     /// Removes the room `room_id` of `asset_id` and its cost. A room that was already replaced by a
     /// newer one for the same asset is left alone.
     pub(crate) fn remove(&mut self, asset_id: Uuid, room_id: u64) {
-        if !self
+        let Some(org_id) = self
             .slots
             .get(&asset_id)
-            .is_some_and(|slot| slot.room_id == room_id)
-        {
+            .filter(|slot| slot.room_id == room_id)
+            .map(|slot| slot.org_id)
+        else {
             return;
-        }
+        };
         self.set_cost(asset_id, room_id, 0);
         self.slots.remove(&asset_id);
+        match self.org_rooms.get(&org_id).copied().unwrap_or(0) {
+            0 | 1 => {
+                self.org_rooms.remove(&org_id);
+            }
+            count => {
+                self.org_rooms.insert(org_id, count - 1);
+            }
+        }
     }
 
     /// Marks the room dirty: it appended successfully, so at shutdown it drains first.
@@ -207,14 +227,26 @@ mod tests {
     fn caps(max_rooms: usize, byte_cap: u64, org_cap: u64) -> Caps {
         Caps {
             max_rooms,
+            max_rooms_per_org: max_rooms,
             byte_cap,
             org_cap,
         }
     }
 
     /// The id of the room `find_or_open` opened; `None` when it was refused or was already open.
+    /// The per-organization share is the whole count, so only the total cap can refuse here.
     fn open(rooms: &mut Rooms, asset: Uuid, org: Uuid, max_rooms: usize) -> Option<u64> {
-        match rooms.find_or_open(asset, org, max_rooms)? {
+        open_shared(rooms, asset, org, max_rooms, max_rooms)
+    }
+
+    fn open_shared(
+        rooms: &mut Rooms,
+        asset: Uuid,
+        org: Uuid,
+        max_rooms: usize,
+        per_org: usize,
+    ) -> Option<u64> {
+        match rooms.find_or_open(asset, org, max_rooms, per_org)? {
             Found::Opened { room_id, .. } => Some(room_id),
             Found::Open { .. } => None,
         }
@@ -227,7 +259,7 @@ mod tests {
         assert!(open(&mut rooms, asset, org, 1).is_some());
         assert!(open(&mut rooms, Uuid::now_v7(), org, 1).is_none());
         assert!(matches!(
-            rooms.find_or_open(asset, org, 1),
+            rooms.find_or_open(asset, org, 1, 1),
             Some(Found::Open { .. })
         ));
     }
@@ -276,11 +308,14 @@ mod tests {
         rooms.begin_shutdown();
         assert!(rooms.is_closing());
         assert!(
-            matches!(rooms.find_or_open(asset, org, 10), Some(Found::Open { .. })),
+            matches!(
+                rooms.find_or_open(asset, org, 10, 10),
+                Some(Found::Open { .. })
+            ),
             "the room on shutdown's list is still found"
         );
         assert!(
-            rooms.find_or_open(Uuid::now_v7(), org, 10).is_none(),
+            rooms.find_or_open(Uuid::now_v7(), org, 10, 10).is_none(),
             "no room opens after shutdown took its list"
         );
     }
@@ -298,7 +333,7 @@ mod tests {
         rooms.set_cost(asset, new_id, 200);
         rooms.remove(asset, old_id);
         assert!(matches!(
-            rooms.find_or_open(asset, org, 10),
+            rooms.find_or_open(asset, org, 10, 10),
             Some(Found::Open { .. })
         ));
         let caps = caps(10, 300, 300);
@@ -309,5 +344,56 @@ mod tests {
             "the new room still costs 200"
         );
         assert!(rooms.admit_cost(other, other_id, 100, caps));
+    }
+
+    #[test]
+    fn an_org_at_its_room_share_is_refused_a_new_room_while_another_org_still_opens_one() {
+        let mut rooms = Rooms::default();
+        let (org_one, org_two) = (Uuid::now_v7(), Uuid::now_v7());
+        let (a, b, c) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        assert!(open_shared(&mut rooms, a, org_one, 10, 1).is_some());
+        assert!(
+            open_shared(&mut rooms, b, org_one, 10, 1).is_none(),
+            "the second room is past the one organization's share"
+        );
+        assert!(
+            matches!(
+                rooms.find_or_open(a, org_one, 10, 1),
+                Some(Found::Open { .. })
+            ),
+            "the room already open is still found past the share"
+        );
+        assert!(
+            open_shared(&mut rooms, c, org_two, 10, 1).is_some(),
+            "the other organization has its own share"
+        );
+    }
+
+    #[test]
+    fn a_removed_room_frees_its_place_in_the_org_share() {
+        let mut rooms = Rooms::default();
+        let org = Uuid::now_v7();
+        let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
+        let a_id = open_shared(&mut rooms, a, org, 10, 1).expect("room");
+        assert!(open_shared(&mut rooms, b, org, 10, 1).is_none());
+        rooms.remove(a, Uuid::now_v7());
+        assert!(
+            open_shared(&mut rooms, b, org, 10, 1).is_none(),
+            "removing a room id that is not the open one frees nothing"
+        );
+        rooms.remove(a, a_id);
+        assert!(
+            open_shared(&mut rooms, b, org, 10, 1).is_some(),
+            "the closed room's place is the organization's again"
+        );
+    }
+
+    #[test]
+    fn a_share_above_the_total_count_behaves_as_the_total_count() {
+        let mut rooms = Rooms::default();
+        let org = Uuid::now_v7();
+        assert!(open_shared(&mut rooms, Uuid::now_v7(), org, 2, 99).is_some());
+        assert!(open_shared(&mut rooms, Uuid::now_v7(), org, 2, 99).is_some());
+        assert!(open_shared(&mut rooms, Uuid::now_v7(), org, 2, 99).is_none());
     }
 }

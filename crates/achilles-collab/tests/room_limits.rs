@@ -11,10 +11,14 @@
 
 mod support;
 
+use std::time::Duration;
+
 use achilles_auth::SessionContext;
 use achilles_collab::access::DocRole;
 use achilles_collab::config::CollabConfig;
-use support::{Client, GENERATION, Harness, Peer};
+use achilles_collab::protocol::{ServerFrame, decode_server_frame};
+use achilles_collab::transport::DocOutbound;
+use support::{Client, GENERATION, Harness, Next, Peer, WAIT};
 use uuid::Uuid;
 
 /// Rate limits high enough that a test's own traffic never trips them.
@@ -38,6 +42,18 @@ async fn joined(h: &Harness, session: &SessionContext) -> Client {
 /// A text of `bytes` characters: one update of about that many bytes.
 fn text(bytes: usize) -> String {
     "x".repeat(bytes)
+}
+
+/// Whether `client`'s socket was admitted to its room (SYNC) or refused at the room count
+/// (close 1013).
+async fn admitted(client: &mut Client) -> bool {
+    match client.next(WAIT).await {
+        Next::Message(DocOutbound::Binary(bytes)) => {
+            matches!(decode_server_frame(&bytes), Ok(ServerFrame::Sync { .. }))
+        }
+        Next::Message(DocOutbound::Close { code: 1013, .. }) => false,
+        other => panic!("expected SYNC or close 1013, got {other:?}"),
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -144,6 +160,77 @@ async fn one_org_at_its_share_is_refused_while_another_org_still_joins() {
     bob_client.expect_close(1013).await;
     let mut grace_client = h.open_on(&grace, third_asset);
     grace_client.expect_sync().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_org_at_its_room_share_refuses_1013_while_another_org_still_opens_rooms() {
+    let h = Harness::with_config(CollabConfig {
+        max_rooms: 10,
+        max_rooms_per_org: 1,
+        ..generous()
+    });
+    let org_one = h.org;
+    let org_two = Uuid::now_v7();
+    let first_asset = h.asset;
+    let second_asset = h.new_asset();
+    let third_asset = h.new_asset();
+    let ada = h.member_on(first_asset, org_one, DocRole::Editor, "Ada");
+    let bob = h.member_on(second_asset, org_one, DocRole::Editor, "Bob");
+    let grace = h.member_on(third_asset, org_two, DocRole::Editor, "Grace");
+    let mut ada_client = h.open_on(&ada, first_asset);
+    ada_client.expect_sync().await;
+    // One organization holds one room of the ten; its second new room is past its share.
+    let mut bob_client = h.open_on(&bob, second_asset);
+    bob_client.expect_close(1013).await;
+    // Joining the room that is already open takes no new place in the share.
+    let carol = h.member_on(first_asset, org_one, DocRole::Editor, "Carol");
+    let mut carol_client = h.open_on(&carol, first_asset);
+    carol_client.expect_sync().await;
+    // The other organization has its own share and still opens rooms.
+    let mut grace_client = h.open_on(&grace, third_asset);
+    grace_client.expect_sync().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_joins_never_pass_the_org_room_share_and_a_closed_room_frees_its_place() {
+    let h = Harness::with_config(CollabConfig {
+        max_rooms: 100,
+        max_rooms_per_org: 2,
+        ..generous()
+    });
+    // Six sockets of one organization race to open six rooms at once; the share admits two.
+    let mut clients: Vec<(Uuid, Client)> = Vec::new();
+    for _ in 0..6 {
+        let asset = h.new_asset();
+        let session = h.member_on(asset, h.org, DocRole::Editor, "Ada");
+        clients.push((asset, h.open_on(&session, asset)));
+    }
+    h.settle().await;
+    let mut admitted_count = 0;
+    let mut admitted_assets = Vec::new();
+    for (asset, client) in &mut clients {
+        if admitted(client).await {
+            admitted_count += 1;
+            admitted_assets.push(*asset);
+        }
+    }
+    assert_eq!(
+        admitted_count, 2,
+        "exactly the organization's share of rooms opens"
+    );
+    // When the admitted rooms close past their grace, their places are the organization's again.
+    for (asset, client) in &mut clients {
+        if admitted_assets.contains(asset) {
+            client.hang_up();
+        }
+    }
+    h.settle().await;
+    tokio::time::advance(CollabConfig::default().join_grace + Duration::from_secs(1)).await;
+    h.settle().await;
+    let fresh_asset = h.new_asset();
+    let fresh = h.member_on(fresh_asset, h.org, DocRole::Editor, "Ada");
+    let mut fresh_client = h.open_on(&fresh, fresh_asset);
+    fresh_client.expect_sync().await;
 }
 
 #[tokio::test(start_paused = true)]
