@@ -637,3 +637,91 @@ describe('the uploads panel rows', () => {
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of waiting.pdf' }).length).toBe(0);
   });
 });
+
+describe('dismissing a row moves focus instead of dropping it', () => {
+  function doneUpload(id: string, name: string): UploadItem {
+    return {
+      id,
+      name,
+      status: 'done',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: `asset-${id}`,
+    };
+  }
+
+  const DismissHarness: React.FC<{ initial: UploadItem[]; afterPanel?: React.ReactNode }> = ({
+    initial,
+    afterPanel,
+  }) => {
+    const [uploads, setUploads] = useState<UploadItem[]>(initial);
+    return (
+      <>
+        <button type="button">Before panel</button>
+        <DriveUploadsPanel
+          uploads={uploads}
+          onCancel={() => {}}
+          onRetry={() => {}}
+          onDismiss={(id) => setUploads((rows) => rows.filter((u) => u.id !== id))}
+        />
+        {afterPanel}
+      </>
+    );
+  };
+
+  it('keyboard dismissal of the first row lands focus on the next row control', async () => {
+    render(<DismissHarness initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf')]} />);
+    const first = screen.getByRole('button', { name: 'Dismiss upload of one.pdf' });
+    first.focus();
+    expect(document.activeElement).toBe(first);
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of two.pdf' }));
+  });
+
+  it('mouse dismissal of the first row lands focus on the next row control', async () => {
+    render(<DismissHarness initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf')]} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss upload of one.pdf' }));
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of two.pdf' }));
+  });
+
+  it('dismissing the last row lands focus on the previous row control', async () => {
+    render(
+      <DismissHarness
+        initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf'), doneUpload('u3', 'three.pdf')]}
+      />
+    );
+    const last = screen.getByRole('button', { name: 'Dismiss upload of three.pdf' });
+    last.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of three.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of two.pdf' }));
+  });
+
+  it('dismissing the only row lands focus on the next control after the panel', async () => {
+    render(
+      <DismissHarness
+        initial={[doneUpload('u1', 'one.pdf')]}
+        afterPanel={<button type="button">First file</button>}
+      />
+    );
+    const only = screen.getByRole('button', { name: 'Dismiss upload of one.pdf' });
+    only.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First file' }));
+  });
+
+  it('dismissing a row that does not hold focus leaves focus where it was', async () => {
+    render(<DismissHarness initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf')]} />);
+    const before = screen.getByRole('button', { name: 'Before panel' });
+    before.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss upload of one.pdf' }));
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(before);
+  });
+});
