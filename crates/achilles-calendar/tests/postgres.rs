@@ -71,6 +71,9 @@ mod guest_room_edit_team_attendees;
 #[path = "postgres/guest_split_meeting.rs"]
 mod guest_split_meeting;
 
+#[path = "postgres/idempotency.rs"]
+mod idempotency;
+
 use achilles_auth::OrgRole;
 use achilles_calendar::{
     Caller, ContactsError, CreateHoliday, CreateRoom, HolidayService, ListHolidaysQuery,
