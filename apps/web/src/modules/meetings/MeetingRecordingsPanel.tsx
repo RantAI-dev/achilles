@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import {
   getRecordingDownload,
@@ -109,6 +109,31 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
 
   const recordings = query.data?.pages.flatMap((page) => page.data) ?? [];
   const deleting = deleteMutation.isPending;
+  const locallyDeletedRef = useRef<Set<string>>(new Set());
+  // `${meetingId}:${recordingId}` of the playing recording once a loaded list has contained it.
+  const seenPlayingRef = useRef<string | null>(null);
+
+  // A remote delete drops the row from the list (live frame or refetch) but `playing` would keep
+  // the dialog open on a stale recording. Close it once a loaded list that held the recording no
+  // longer does. The success + seen guards keep the initial load and a list that never contained
+  // the recording (another meeting, not-yet-loaded page) from closing or toasting.
+  useEffect(() => {
+    if (!playing) {
+      seenPlayingRef.current = null;
+      return;
+    }
+    const key = `${meetingId}:${playing.id}`;
+    if (recordings.some((recording) => recording.id === playing.id)) {
+      seenPlayingRef.current = key;
+      return;
+    }
+    if (!query.isSuccess || seenPlayingRef.current !== key) return;
+    seenPlayingRef.current = null;
+    setPlaying(null);
+    if (!locallyDeletedRef.current.has(playing.id)) {
+      showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
+    }
+  }, [playing, recordings, query.isSuccess, meetingId, showToast]);
 
   const handleDownload = async (recording: MeetingRecordingResponse) => {
     setDownloadingId(recording.id);
@@ -132,11 +157,15 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
+    // Marked before the mutation so the invalidation refetch cannot beat the setPlaying below
+    // and toast a "deleted" notice for this viewer's own delete.
+    locallyDeletedRef.current.add(pendingDelete.id);
     try {
       await deleteMutation.mutateAsync({ meetingId, recordingId: pendingDelete.id });
       if (playing?.id === pendingDelete.id) setPlaying(null);
       setPendingDelete(null);
     } catch (err) {
+      locallyDeletedRef.current.delete(pendingDelete.id);
       showToast?.(
         'Delete failed',
         formatUserFacingError(err, 'Could not delete the recording. Please try again.'),
