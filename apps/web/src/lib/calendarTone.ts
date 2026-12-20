@@ -23,8 +23,8 @@ export const toneClass = (tone: CalendarTone) => `cal-tone-${tone}`;
 /** Block fill and text, for event blocks and all-day chips. */
 export const TONE_BLOCK = 'bg-[var(--ce-bg)] text-[var(--ce-text)] border-transparent hover:bg-[var(--ce-bg-hover)]';
 
-/** Solid fill for a selected block: the bar colour with white text. */
-export const TONE_BLOCK_ON = 'bg-[var(--ce-bar)] text-white hover:bg-[var(--ce-bar)]';
+/** Solid fill for the event going on now: the darker mark shade, so white text reads on every tone. */
+export const TONE_BLOCK_NOW = 'bg-[var(--ce-now)] text-white hover:bg-[var(--ce-now)]';
 
 export const COLOR_STYLES: Record<EventColor, string> = {
   blue: `${toneClass('blue')} ${TONE_BLOCK}`,

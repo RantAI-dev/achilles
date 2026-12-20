@@ -50,10 +50,10 @@ describe('full-day grids draw events at their own time', () => {
     const late = cardByTitle(await screen.findByText('Late review').then(() => 'Late review'));
     expect(late.style.top).toBe('1442px');
     expect(late.style.height).toBe('68px');
-    expect(late.style.width).toBe('calc(100% - 12px)');
+    expect(late.style.width).toBe('calc(100% - 7px)');
     const early = cardByTitle('Early rounds');
     expect(early.style.top).toBe('434px');
-    expect(early.style.width).toBe('calc(100% - 12px)');
+    expect(early.style.width).toBe('calc(100% - 7px)');
   });
 
   it('draws a 09:00 Jakarta event at 02:00 (146px) for a UTC viewer', async () => {
@@ -70,13 +70,13 @@ describe('full-day grids draw events at their own time', () => {
     });
     const first = cardByTitle(await screen.findByText('Night deploy').then(() => 'Night deploy'));
     expect(first.style.top).toBe('1586px');
-    expect(first.textContent).toContain('22:00 – 02:00');
+    expect(first.textContent).toContain('22:00–02:00');
     expect(first.textContent).not.toContain('26:00');
 
     act(() => useCalendarUiStore.setState({ selectedDate: '2026-12-16' }));
     const continuation = cardByTitle(await screen.findByText('Night deploy').then(() => 'Night deploy'));
     expect(continuation.style.top).toBe('2px');
-    expect(continuation.textContent).toContain('22:00 – 02:00');
+    expect(continuation.textContent).toContain('22:00–02:00');
     expect(continuation.getAttribute('aria-label') ?? '').toContain('started earlier');
     expect(continuation.getAttribute('aria-label') ?? '').toContain('Tue, Dec 15');
   });
@@ -89,7 +89,10 @@ describe('full-day grids draw events at their own time', () => {
     expect(cards).toHaveLength(2);
     const user = userEvent.setup();
     await user.click(cards[1]);
-    await screen.findByText('22:00–02:00', { exact: false });
+    // The first day's card shows the range too, so look for the one in the popover.
+    await waitFor(() =>
+      expect(screen.getAllByText('22:00–02:00', { exact: false }).some((node) => !node.closest('button'))).toBe(true)
+    );
     const expanded = [...document.querySelectorAll('[data-popover-key]')].filter(
       (el) => el.getAttribute('aria-expanded') === 'true'
     );

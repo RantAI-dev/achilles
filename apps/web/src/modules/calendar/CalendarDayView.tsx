@@ -278,6 +278,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             onEditEvent={onEditEvent}
             scale={scale}
             onToggleFold={toggleFold}
+            nowHour={isToday ? nowHour : null}
           />
         </div>
       </div>

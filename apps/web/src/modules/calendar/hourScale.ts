@@ -3,6 +3,11 @@ import { HOUR_HEIGHT, type CalendarSegment } from './calendarSegments';
 /** Height of a folded run of hours outside working hours. */
 export const FOLD_HEIGHT = 32;
 
+/** The least height of a card: one line of text. */
+export const MIN_CARD_PX = 20;
+/** A card moves down at most this far; past it the card would sit at the wrong time. */
+const MAX_SHIFT_PX = 24;
+
 export type FoldEdge = 'early' | 'late';
 
 export interface HourFold {
@@ -95,7 +100,32 @@ export function scaledBox(segment: CalendarSegment, scale: HourScale): { topPx: 
   const from = scale.early ? Math.max(segment.startHour, scale.early.to) : segment.startHour;
   const to = scale.late ? Math.min(segment.endHour, scale.late.from) : segment.endHour;
   const top = scale.y(from);
-  return { topPx: top + 2, heightPx: Math.max(32, scale.y(Math.max(from, to)) - top - 4) };
+  return { topPx: top + 2, heightPx: Math.max(MIN_CARD_PX, scale.y(Math.max(from, to)) - top - 4) };
+}
+
+/**
+ * The drawn boxes of one day's segments. A card grown to MIN_CARD_PX can reach into the next event,
+ * which starts after it ended: that one moves down to sit under it as its own line, instead of both
+ * splitting the day into narrow columns. Segments that really overlap in time keep their place
+ * and share the day in columns.
+ */
+export function stackedBoxes(
+  segments: readonly CalendarSegment[],
+  scale: HourScale
+): { topPx: number; heightPx: number }[] {
+  const boxes = segments.map((segment) => scaledBox(segment, scale));
+  const order = segments.map((_, i) => i).sort((a, b) => segments[a].startHour - segments[b].startHour || a - b);
+  order.forEach((i, at) => {
+    const { topPx, heightPx } = boxes[i];
+    let top = topPx;
+    for (const j of order.slice(0, at)) {
+      if (segments[j].endHour <= segments[i].startHour) top = Math.max(top, boxes[j].topPx + boxes[j].heightPx + 1);
+    }
+    if (top === topPx || top - topPx > MAX_SHIFT_PX) return;
+    // The card still ends where its event does, unless that leaves less than one line.
+    boxes[i] = { topPx: top, heightPx: Math.max(MIN_CARD_PX, topPx + heightPx - top) };
+  });
+  return boxes;
 }
 
 /** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */

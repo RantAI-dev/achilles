@@ -328,6 +328,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   onEditEvent={onEditEvent}
                   scale={scale}
                   onToggleFold={toggleFold}
+                  nowHour={isToday ? nowHour : null}
                 />
               </div>
             );
