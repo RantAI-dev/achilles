@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ApiError } from '../../../../api/errors';
 import type { UploadSource } from '../../../../api/clients/blobs';
 import { DriveUploadQueue, type UploadItem } from '../useDriveUploads';
+import { isRetryableThumbnailError, THUMBNAIL_MAX_RETRIES, thumbnailRetryDelayMs } from '../thumbnailRetry';
 import { FakeExternal, FakeTransport, HeldXhr, JPEG_BYTES, PDF_BYTES, harness, source, waitFor } from './uploadQueueDoubles';
 
 describe('DriveUploadQueue', () => {
@@ -72,6 +73,7 @@ describe('DriveUploadQueue', () => {
     const queue = new DriveUploadQueue({
       transport,
       external: external.fetch,
+      thumbnailRetryDelayMs: () => 0,
       makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
     });
     const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
@@ -126,6 +128,7 @@ describe('DriveUploadQueue', () => {
     const queue = new DriveUploadQueue({
       transport,
       external: external.fetch,
+      thumbnailRetryDelayMs: () => 0,
       onThumbnailStored: () => {
         stored += 1;
       },
@@ -135,6 +138,141 @@ describe('DriveUploadQueue', () => {
 
     await waitFor(queue, id, 'done');
     expect(stored).toBe(0);
+  });
+
+  test('a thumbnail refused 503 busy is tried again and stored', async () => {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = [
+      new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 }),
+    ];
+    const external = new FakeExternal();
+    const waits: { status: number; retries: number }[] = [];
+    const refreshed: string[] = [];
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      thumbnailRetryDelayMs: (error, retries) => {
+        waits.push({ status: error instanceof ApiError ? error.status : 0, retries });
+        return 0;
+      },
+      onAttached: () => refreshed.push('attached'),
+      onThumbnailStored: () => refreshed.push('thumbnail'),
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(waits).toEqual([{ status: 503, retries: 0 }]);
+    expect(refreshed).toEqual(['attached', 'thumbnail']);
+  });
+
+  test('a thumbnail that fails once with a 500 is tried again and stored', async () => {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = [new ApiError({ status: 500, code: 'internal', message: 'later' })];
+    const external = new FakeExternal();
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      thumbnailRetryDelayMs: () => 0,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(stored).toBe(1);
+  });
+
+  test('a thumbnail refused 503 busy stops at the retry limit and the upload still ends done', async () => {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = Array.from({ length: THUMBNAIL_MAX_RETRIES + 1 }, () =>
+      new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 })
+    );
+    const external = new FakeExternal();
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      thumbnailRetryDelayMs: () => 0,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    const done = await waitFor(queue, id, 'done');
+    expect(done.assetId).toBe('asset-1');
+    expect(done.error).toBeNull();
+    // One first try and THUMBNAIL_MAX_RETRIES more, then it gives up: a fifth try would land.
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(THUMBNAIL_MAX_RETRIES + 1);
+    expect(stored).toBe(0);
+  });
+
+  test('a thumbnail refused for good is not tried again', async () => {
+    for (const failure of [
+      new ApiError({ status: 403, code: 'permission_denied', message: 'view only' }),
+      new ApiError({ status: 503, code: 'unavailable', message: 'storage off', retryAfterSeconds: 60 }),
+    ]) {
+      const transport = new FakeTransport();
+      transport.thumbnailFailures = [failure];
+      const external = new FakeExternal();
+      let stored = 0;
+      const queue = new DriveUploadQueue({
+        transport,
+        external: external.fetch,
+        thumbnailRetryDelayMs: () => 0,
+        onThumbnailStored: () => {
+          stored += 1;
+        },
+        makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+      });
+      const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+      await waitFor(queue, id, 'done');
+      expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+      expect(stored).toBe(0);
+    }
+  });
+
+  test('cancelling during the wait for a thumbnail retry stops it at once', async () => {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = [
+      new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 }),
+    ];
+    const external = new FakeExternal();
+    let waiting = false;
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: external.fetch,
+      // A wait far longer than the test: only the abort can end it inside the poll below.
+      thumbnailRetryDelayMs: () => {
+        waiting = true;
+        return 60_000;
+      },
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+    for (let i = 0; i < 200 && !waiting; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(waiting).toBe(true);
+
+    queue.cancelAll();
+    await waitFor(queue, id, 'done');
+    expect(stored).toBe(0);
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
   });
 
   test('no refresh when the queue was aborted while the thumbnail was made', async () => {
@@ -762,5 +900,36 @@ describe('DriveUploadQueue with the server upload limits', () => {
     queue.retry(id);
     const done = await waitFor(queue, id, 'done');
     expect(done.message ?? null).toBeNull();
+  });
+});
+
+describe('thumbnail retry waits', () => {
+  test('wait out the server Retry-After, capped, else double from the base', () => {
+    const busy = new ApiError({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 });
+    expect(thumbnailRetryDelayMs(busy, 0)).toBe(5_000);
+    expect(thumbnailRetryDelayMs(busy, 2)).toBe(5_000);
+    const noHint = new ApiError({ status: 500, code: 'internal', message: 'later' });
+    expect(thumbnailRetryDelayMs(noHint, 0)).toBe(1_000);
+    expect(thumbnailRetryDelayMs(noHint, 1)).toBe(2_000);
+    expect(thumbnailRetryDelayMs(noHint, 9)).toBe(30_000);
+    const longHint = new ApiError({ status: 503, code: 'unavailable', message: 'off', retryAfterSeconds: 120 });
+    expect(thumbnailRetryDelayMs(longHint, 0)).toBe(30_000);
+  });
+
+  test('only busy, throttled or failed calls are worth asking again', () => {
+    const retryable = (init: ConstructorParameters<typeof ApiError>[0]) => isRetryableThumbnailError(new ApiError(init));
+    expect(retryable({ status: 503, code: 'unavailable', message: 'busy', retryAfterSeconds: 5 })).toBe(true);
+    expect(retryable({ status: 503, code: 'unavailable', message: 'busy' })).toBe(true);
+    expect(retryable({ status: 503, code: 'unavailable', message: 'off', retryAfterSeconds: 60 })).toBe(false);
+    expect(retryable({ status: 429, code: 'rate_limited', message: 'slow', retryAfterSeconds: 2 })).toBe(true);
+    expect(retryable({ status: 0, code: 'unavailable', message: 'offline' })).toBe(true);
+    expect(retryable({ status: 500, code: 'internal', message: 'later' })).toBe(true);
+    expect(retryable({ status: 403, code: 'permission_denied', message: 'view only' })).toBe(false);
+    expect(retryable({ status: 404, code: 'not_found', message: 'gone' })).toBe(false);
+    expect(retryable({ status: 409, code: 'conflict', message: 'changed' })).toBe(false);
+    expect(retryable({ status: 400, code: 'invalid_request', message: 'bytes' })).toBe(false);
+    const aborted = new Error('Aborted');
+    aborted.name = 'AbortError';
+    expect(isRetryableThumbnailError(aborted)).toBe(false);
   });
 });

@@ -31,6 +31,8 @@ export class FakeTransport implements Transport {
   attachFailures = 0;
   completeFailures = 0;
   failThumbnail = false;
+  /** Errors the next thumbnail PUTs throw, one per try, before `failThumbnail` is consulted. */
+  thumbnailFailures: ApiError[] = [];
   deleteFailures = 0;
   deleteMissing = false;
   /** When set, a DELETE waits here; an abort of its signal rejects it. */
@@ -133,6 +135,8 @@ export class FakeTransport implements Transport {
     }
     if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
       if (this.thumbnailGate) await this.thumbnailGate;
+      const failure = this.thumbnailFailures.shift();
+      if (failure) throw failure;
       if (this.failThumbnail) {
         throw new ApiError({ status: 500, code: 'internal', message: 'no thumbnail' });
       }
