@@ -9,6 +9,7 @@ pub mod config;
 pub mod crdt_config;
 pub mod error;
 pub mod error_codes;
+pub mod idempotency;
 pub mod ip_cidr;
 pub mod mail;
 pub mod media_config;
