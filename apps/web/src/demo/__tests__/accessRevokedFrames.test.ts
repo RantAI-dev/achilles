@@ -356,4 +356,157 @@ describe('demo revocation frames', () => {
     expect(framesOf(strangerFrames, 'permission.revoked')).toEqual([]);
     expect(store.workspace.grants.filter((g) => g.subjectId === member.userId)).toEqual([]);
   });
+
+  it('a Space manager lowered to member frames that person with the space id, and a raise frames nobody', async () => {
+    const { store, person, call, listen, framesOf, makeSpace } = setup();
+    const owner = await person();
+    const member = await person();
+    const spaceId = makeSpace(owner, [member.userId]);
+    const memberFrames = listen(member);
+
+    // Raising a member to manager gives access; nobody is framed.
+    const raised = await call(owner, 'PUT', `/v1/workspace/spaces/${spaceId}/members/${member.userId}`, {
+      role: 'manager',
+    });
+    expect(raised.status).toBe(200);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([]);
+
+    // Lowering the manager back to member takes the manager tuples away, as the server's
+    // tuple diff does: the person is framed with the Space id.
+    const lowered = await call(owner, 'PUT', `/v1/workspace/spaces/${spaceId}/members/${member.userId}`, {
+      role: 'member',
+    });
+    expect(lowered.status).toBe(200);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { spaceId } },
+    ]);
+    const row = store.workspace.spaceMembers.find(
+      (m) => m.spaceId === spaceId && m.userId === member.userId
+    );
+    expect(row?.role).toBe('member');
+  });
+
+  it('a grant lowered by PATCH frames its person with the asset id, and a raise frames nobody', async () => {
+    const { store, person, call, listen, framesOf, makeAsset } = setup();
+    const owner = await person();
+    const member = await person();
+    const assetId = await makeAsset(owner);
+    const grantId = randomUuid();
+    store.workspace.grants.push({
+      id: grantId,
+      orgId: owner.orgId,
+      assetId,
+      subjectType: 'user',
+      subjectId: member.userId,
+      role: 'viewer',
+      grantedBy: owner.userId,
+      createdAt: store.nowIso(),
+      seq: 1,
+    });
+    const memberFrames = listen(member);
+
+    const raised = await call(owner, 'PATCH', `/v1/workspace/assets/${assetId}/grants/${grantId}`, {
+      role: 'editor',
+    });
+    expect(raised.status).toBe(200);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([]);
+
+    const lowered = await call(owner, 'PATCH', `/v1/workspace/assets/${assetId}/grants/${grantId}`, {
+      role: 'viewer',
+    });
+    expect(lowered.status).toBe(200);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { assetId } },
+    ]);
+  });
+
+  it('a grant lowered by sharing again frames its person with the asset id', async () => {
+    const { store, person, call, listen, framesOf, makeAsset } = setup();
+    const owner = await person();
+    const member = await person();
+    const assetId = await makeAsset(owner);
+    const email = store.users.get(member.userId)?.email;
+    if (!email) throw new Error('member email missing');
+    const memberFrames = listen(member);
+
+    const created = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/grants`, {
+      email,
+      role: 'editor',
+      notify: false,
+    });
+    expect(created.status).toBe(201);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([]);
+
+    const relowered = await call(owner, 'POST', `/v1/workspace/assets/${assetId}/grants`, {
+      email,
+      role: 'commenter',
+      notify: false,
+    });
+    // Re-sharing an existing subject answers 200 with the same grant.
+    expect(relowered.status).toBe(200);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: { assetId } },
+    ]);
+  });
+
+  function makeTeam(
+    store: InstanceType<typeof DemoStore>,
+    owner: Person,
+    memberIds: string[]
+  ): string {
+    const teamId = randomUuid();
+    const now = store.nowIso();
+    store.teams.set(teamId, {
+      id: teamId,
+      orgId: owner.orgId,
+      handle: 'crew',
+      name: 'Crew',
+      description: '',
+      leadId: owner.userId,
+      autoSpace: false,
+      defaultSpaceId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    for (const userId of memberIds) {
+      store.teamMembers.push({ id: randomUuid(), orgId: owner.orgId, teamId, userId, addedAt: now });
+    }
+    return teamId;
+  }
+
+  it('a removed team member frames that person with a bare hint, and nobody else', async () => {
+    const { store, person, call, listen, framesOf } = setup();
+    const owner = await person();
+    const member = await person();
+    const stranger = await person();
+    const membership = store.memberships.find((m) => m.userId === owner.userId);
+    if (membership) membership.role = 'owner';
+    const teamId = makeTeam(store, owner, [member.userId]);
+    const memberFrames = listen(member);
+    const strangerFrames = listen(stranger);
+
+    const res = await call(owner, 'DELETE', `/v1/teams/${teamId}/members/${member.userId}`);
+    expect(res.status).toBe(204);
+    // A team change names no asset or Space: the bare hint asks the web to re-read its lists.
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: {} },
+    ]);
+    expect(framesOf(strangerFrames, 'permission.revoked')).toEqual([]);
+  });
+
+  it('a deleted team frames each former member with a bare hint', async () => {
+    const { store, person, call, listen, framesOf } = setup();
+    const owner = await person();
+    const member = await person();
+    const membership = store.memberships.find((m) => m.userId === owner.userId);
+    if (membership) membership.role = 'owner';
+    const teamId = makeTeam(store, owner, [member.userId]);
+    const memberFrames = listen(member);
+
+    const res = await call(owner, 'DELETE', `/v1/teams/${teamId}`);
+    expect(res.status).toBe(204);
+    expect(framesOf(memberFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: {} },
+    ]);
+  });
 });
