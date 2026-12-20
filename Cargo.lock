@@ -115,6 +115,7 @@ dependencies = [
  "achilles-perm",
  "base64ct",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "thiserror",
  "tokio",

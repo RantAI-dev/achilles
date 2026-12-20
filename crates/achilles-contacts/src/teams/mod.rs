@@ -2,11 +2,14 @@
 
 pub mod auto_space;
 mod delete;
+mod idempotency;
 mod update;
 pub(crate) mod validate;
 
 use std::sync::Arc;
 
+use achilles_core::idempotency::{IdempotencyHeader, validate_optional_idempotency_header};
+use achilles_db::idempotency::IdempotencyClaim;
 use achilles_perm::{
     BoxFuture, ObjectRef, ObjectType, PermissionService, PgTupleWriter, Relation, Subject,
     SubjectType, Tuple, TupleSubject,
@@ -220,6 +223,29 @@ impl TeamService {
         team_id: Uuid,
         input: CreateTeam,
     ) -> Result<Team, ContactsError> {
+        self.create_inner(caller, team_id, input, IdempotencyHeader::Absent)
+            .await
+    }
+
+    /// Creates a team, replaying the team an earlier create with the same
+    /// `Idempotency-Key` and canonical request produced.
+    pub async fn create_with_key(
+        &self,
+        caller: &Caller,
+        input: CreateTeam,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<Team, ContactsError> {
+        self.create_inner(caller, Uuid::now_v7(), input, idempotency_header)
+            .await
+    }
+
+    async fn create_inner(
+        &self,
+        caller: &Caller,
+        team_id: Uuid,
+        input: CreateTeam,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<Team, ContactsError> {
         caller.require_not_guest()?;
         caller.require_org_admin()?;
 
@@ -232,26 +258,41 @@ impl TeamService {
             &input.member_ids,
             &mut errors,
         );
+        let request_key = validate_optional_idempotency_header(idempotency_header, &mut errors);
 
-        let lead_id = match validated.lead_id {
-            Some(id) if is_eligible_member(&self.pool, caller.org_id, id).await? => id,
-            _ => {
+        if validated.lead_id.is_none() {
+            errors.push(field_error(
+                "/leadId",
+                "invalid",
+                "Lead must be an active or invited non-guest member of this organization.",
+            ));
+        }
+        for (index, parsed) in &validated.member_ids {
+            if parsed.is_none() {
+                errors.push(field_error(
+                    &format!("/memberIds/{index}"),
+                    "invalid",
+                    "Every member must be an active or invited non-guest member of this organization.",
+                ));
+            }
+        }
+
+        if !errors.is_empty() {
+            // Pure validation failed: still check eligibility of every parsed id
+            // so the one 400 names every bad field.
+            if let Some(lead_id) = validated.lead_id
+                && !is_eligible_member(&self.pool, caller.org_id, lead_id).await?
+            {
                 errors.push(field_error(
                     "/leadId",
                     "invalid",
                     "Lead must be an active or invited non-guest member of this organization.",
                 ));
-                Uuid::nil()
             }
-        };
-
-        let mut member_ids = Vec::with_capacity(validated.member_ids.len());
-        for (index, parsed) in validated.member_ids {
-            match parsed {
-                Some(id) if is_eligible_member(&self.pool, caller.org_id, id).await? => {
-                    member_ids.push(id);
-                }
-                _ => {
+            for (index, parsed) in &validated.member_ids {
+                if let Some(id) = parsed
+                    && !is_eligible_member(&self.pool, caller.org_id, *id).await?
+                {
                     errors.push(field_error(
                         &format!("/memberIds/{index}"),
                         "invalid",
@@ -259,18 +300,101 @@ impl TeamService {
                     ));
                 }
             }
-        }
-
-        if !errors.is_empty() {
             return Err(ContactsError::Invalid(errors));
         }
 
+        // Pure validation is clean, so every id parsed above.
+        let lead_id = validated.lead_id.unwrap_or(Uuid::nil());
+        let member_ids: Vec<Uuid> = validated
+            .member_ids
+            .iter()
+            .filter_map(|(_, parsed)| *parsed)
+            .collect();
+
         let roster = dedupe_roster(lead_id, &member_ids);
+        let mut sorted_roster = roster.clone();
+        sorted_roster.sort();
+        let request_hash = request_key.as_ref().map(|_| {
+            idempotency::team_create_request_hash(
+                &input.handle,
+                &validated.name,
+                &validated.description,
+                lead_id,
+                &sorted_roster,
+                input.auto_space,
+            )
+        });
         let org = caller.org()?;
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        caller.recheck(&mut tx).await?;
+        let db_role: Option<(String,)> = sqlx::query_as(
+            "SELECT role FROM org_members \
+             WHERE org_id = $1 AND user_id = $2 AND deactivated_at IS NULL",
+        )
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let still_admin = db_role
+            .as_ref()
+            .is_some_and(|(role,)| role == "owner" || role == "admin");
+        if !still_admin {
+            return Err(ContactsError::PermissionDenied);
+        }
+
+        if let (Some(key), Some(hash)) = (request_key.as_deref(), request_hash.as_ref()) {
+            match achilles_db::idempotency::claim_idempotency_key(
+                &mut tx,
+                caller.org_id,
+                caller.user_id,
+                achilles_db::idempotency::SCOPE_TEAM_CREATE,
+                key,
+                hash,
+                team_id,
+                achilles_db::idempotency::DEFAULT_IDEMPOTENCY_TTL_SECS,
+            )
+            .await?
+            {
+                IdempotencyClaim::Claimed => {}
+                IdempotencyClaim::HashMismatch => {
+                    return Err(ContactsError::Conflict(
+                        "Idempotency-Key was already used for a different request.",
+                    ));
+                }
+                IdempotencyClaim::Replay(existing_id) => {
+                    return match fetch_team(&mut tx, caller.org_id, existing_id).await? {
+                        Some(team) => Ok(team),
+                        None => Err(ContactsError::NotFound),
+                    };
+                }
+            }
+        }
+
+        let mut eligibility_errors = Vec::new();
+        if !is_eligible_member(&mut *tx, caller.org_id, lead_id).await? {
+            eligibility_errors.push(field_error(
+                "/leadId",
+                "invalid",
+                "Lead must be an active or invited non-guest member of this organization.",
+            ));
+        }
+        for (index, parsed) in &validated.member_ids {
+            if let Some(id) = parsed
+                && !is_eligible_member(&mut *tx, caller.org_id, *id).await?
+            {
+                eligibility_errors.push(field_error(
+                    &format!("/memberIds/{index}"),
+                    "invalid",
+                    "Every member must be an active or invited non-guest member of this organization.",
+                ));
+            }
+        }
+        if !eligibility_errors.is_empty() {
+            return Err(ContactsError::Invalid(eligibility_errors));
+        }
 
         sqlx::query(
             "INSERT INTO teams (id, org_id, handle, name, description, lead_id, auto_space) \
@@ -341,7 +465,14 @@ impl TeamService {
         let team = fetch_team(&mut tx, caller.org_id, team_id)
             .await?
             .ok_or(ContactsError::NotFound)?;
-        tx.commit().await?;
+        let result = match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
+        };
+        result.map_err(|err| {
+            tracing::warn!(team_id = %team_id, error = %err, "team create commit outcome unknown");
+            ContactsError::CommitUnknown(err.to_string())
+        })?;
         Ok(team)
     }
 
