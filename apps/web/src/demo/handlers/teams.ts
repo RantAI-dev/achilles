@@ -15,14 +15,17 @@ import {
 import { computeMembershipStatus, type DemoStore, type TeamMemberRecord, type TeamRecord } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
+  createTeamEligibilityErrors,
   DEFAULT_SPACE_MESSAGE,
   isEligibleTeamMember,
-  validateCreateTeamDomain,
+  validateCreateTeamPure,
   validateCreateTeamShape,
   validatePatchTeamFields,
   validatePatchTeamShape,
 } from './teamsValidate';
 import { removeTeamCalendarEvents } from './calendarTeamRemoval';
+import { stableJsonString } from '../chatStoreCards';
+import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempotencyKey';
 import { randomUuid } from '../../lib/randomUuid';
 import { detachTeamSpaces, provisionTeamSpace } from '../workspaceTeamSpaces';
 
@@ -137,9 +140,52 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
-  const domain = validateCreateTeamDomain(ctx.store, auth.caller.orgId, obj);
-  if (!domain.ok) {
-    return errorResponse('invalid_request', ctx.requestId, { errors: domain.errors });
+  // The body's own rules first; when they refuse, the parsed ids are still judged for
+  // eligibility so every 400 arrives together. A completed create under a valid key then
+  // replays (or conflicts) before eligibility and the handle check run again.
+  const pure = validateCreateTeamPure(obj);
+  const idempotencyKey = readOptionalIdempotencyKey(ctx.init.headers);
+  const pureErrors = pure.ok ? [] : [...pure.errors];
+  if (idempotencyKey.status === 'invalid') {
+    pureErrors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
+  }
+  if (pureErrors.length > 0 || !pure.ok) {
+    const leadId = pure.ok ? pure.value.leadId : pure.leadId;
+    const memberIds = pure.ok ? pure.value.memberIds : pure.memberIds;
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [...pureErrors, ...createTeamEligibilityErrors(ctx.store, auth.caller.orgId, leadId, memberIds)],
+    });
+  }
+  const domain = pure.value;
+
+  let canonicalBody: string | null = null;
+  if (idempotencyKey.status === 'valid') {
+    const roster = [...new Set([domain.leadId, ...domain.memberIds])].sort();
+    canonicalBody = stableJsonString([
+      'team_create', 1, domain.handle, domain.name, domain.description, domain.leadId, roster, domain.autoSpace,
+    ]);
+    const hit = ctx.store.idempotency.lookup(
+      auth.caller.orgId, auth.caller.userId, 'team_create', idempotencyKey.key, canonicalBody, ctx.store.nowMs()
+    );
+    if (hit.kind === 'mismatch') {
+      return errorResponse('conflict', ctx.requestId, {
+        message: 'Idempotency-Key was already used for a different request.',
+      });
+    }
+    if (hit.kind === 'replay') {
+      const existing = ctx.store.teams.get(hit.resourceId);
+      if (!existing || existing.orgId !== auth.caller.orgId) {
+        return errorResponse('not_found', ctx.requestId);
+      }
+      return jsonResponse(toTeamResponse(ctx.store, existing), 201, ctx.requestId);
+    }
+  }
+
+  const eligibilityErrors = createTeamEligibilityErrors(
+    ctx.store, auth.caller.orgId, domain.leadId, domain.memberIds
+  );
+  if (eligibilityErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: eligibilityErrors });
   }
 
   const handleTaken = [...ctx.store.teams.values()].some(
@@ -185,6 +231,11 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
   if (team.autoSpace) provisionTeamSpace(ctx.store, team);
   ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.created', 'team', teamId);
+  if (idempotencyKey.status === 'valid' && canonicalBody !== null) {
+    ctx.store.idempotency.record(
+      auth.caller.orgId, auth.caller.userId, 'team_create', idempotencyKey.key, canonicalBody, teamId, ctx.store.nowMs()
+    );
+  }
 
   return jsonResponse(toTeamResponse(ctx.store, team), 201, ctx.requestId);
 }
