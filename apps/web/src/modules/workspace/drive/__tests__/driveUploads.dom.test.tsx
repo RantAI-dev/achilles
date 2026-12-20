@@ -9,11 +9,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import { demoRuntime } from '../../../../api/demoRuntime';
-import { ApiError } from '../../../../api/errors';
+import { ApiError, isApiError } from '../../../../api/errors';
 import type { FetchLike } from '../../../../api/http';
 import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
 import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
-import { DriveUploadsPanel } from '../DriveUploadsPanel';
+import { DriveStorageLimitBanner, DriveUploadsPanel } from '../DriveUploadsPanel';
 import type { UploadItem } from '../../uploads/useDriveUploads';
 import {
   ALEX_ID,
@@ -723,5 +723,109 @@ describe('dismissing a row moves focus instead of dropping it', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss upload of one.pdf' }));
     expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
     expect(document.activeElement).toBe(before);
+  });
+
+  it('skips inert and hidden controls after the panel and lands on the next visible one', async () => {
+    render(
+      <DismissHarness
+        initial={[doneUpload('u1', 'one.pdf')]}
+        afterPanel={
+          <>
+            <div
+              ref={(el) => {
+                el?.setAttribute('inert', '');
+              }}
+            >
+              <button type="button">Inert control</button>
+            </div>
+            <button type="button" style={{ display: 'none' }}>
+              Hidden control
+            </button>
+            <button type="button">First file</button>
+          </>
+        }
+      />
+    );
+    const only = screen.getByRole('button', { name: 'Dismiss upload of one.pdf' });
+    only.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First file' }));
+  });
+
+  it('dismissing row 2 scans past a buttonless row 3 to row 4 instead of going backward', async () => {
+    const attaching: UploadItem = {
+      id: 'u3',
+      name: 'three.pdf',
+      status: 'attaching',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: 'asset-u3',
+    };
+    render(
+      <DismissHarness
+        initial={[
+          doneUpload('u1', 'one.pdf'),
+          doneUpload('u2', 'two.pdf'),
+          attaching,
+          doneUpload('u4', 'four.pdf'),
+        ]}
+      />
+    );
+    expect(screen.queryAllByRole('button', { name: /upload of three\.pdf/ }).length).toBe(0);
+    const second = screen.getByRole('button', { name: 'Dismiss upload of two.pdf' });
+    second.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of two.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of four.pdf' }));
+  });
+
+  it('dismissing the only quota-failed row as its banner unmounts lands on a surviving control, not the body', async () => {
+    const quotaFailed: UploadItem = {
+      id: 'u-quota',
+      name: 'big.pdf',
+      status: 'failed',
+      step: 'starting',
+      progress: 0,
+      error: new ApiError({
+        status: 409,
+        code: 'workspace_storage_limit_reached',
+        message: STORAGE_LIMIT_TEXT,
+      }),
+      retryable: false,
+      spaceId: null,
+      assetId: null,
+    };
+    const QuotaHarness: React.FC = () => {
+      const [uploads, setUploads] = useState<UploadItem[]>([quotaFailed]);
+      const bannerVisible = uploads.some(
+        (u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached')
+      );
+      return (
+        <>
+          <button type="button">New file</button>
+          <DriveStorageLimitBanner visible={bannerVisible} onDismiss={() => {}} />
+          <DriveUploadsPanel
+            uploads={uploads}
+            onCancel={() => {}}
+            onRetry={() => {}}
+            onDismiss={(id) => setUploads((rows) => rows.filter((u) => u.id !== id))}
+          />
+        </>
+      );
+    };
+    render(<QuotaHarness />);
+    expect(screen.queryAllByRole('alert').length).toBe(1);
+    const dismiss = screen.getByRole('button', { name: 'Dismiss upload of big.pdf' });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('alert').length).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of big.pdf' }).length).toBe(0);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New file' }));
   });
 });
