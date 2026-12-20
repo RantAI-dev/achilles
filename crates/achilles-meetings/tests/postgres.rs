@@ -36,6 +36,8 @@ mod host_controls;
 mod invite;
 #[path = "postgres/leftover_repair.rs"]
 mod leftover_repair;
+#[path = "postgres/message_failover.rs"]
+mod message_failover;
 #[path = "postgres/message_outbox.rs"]
 mod message_outbox;
 #[path = "postgres/messages_list.rs"]
