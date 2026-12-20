@@ -94,5 +94,8 @@ async fn a_connection_cut_during_a_call_message_write_answers_unavailable_with_r
         .unwrap();
     assert_eq!(count, 0, "the cut write stored nothing");
 
+    // The dead transaction still holds its pool connection; dropping it returns
+    // the connection (discarded) before `finish` closes the pool.
+    drop(tx);
     f.finish().await;
 }

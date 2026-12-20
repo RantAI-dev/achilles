@@ -190,8 +190,7 @@ impl MessageService {
                 ConversationCloseReason::Dissolved,
                 None,
             )
-            .await
-            .map_err(|err| MessageError::Internal(err.to_string()))?;
+            .await?;
 
         tx.commit().await?;
         self.notify.notify_one();

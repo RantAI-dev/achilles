@@ -299,7 +299,7 @@ async fn run_member_deactivated(conn: &mut PgConnection, job: &DueJob) -> Result
         payload.user_id,
     )
     .await
-    .map_err(|err| JobError::Retry(err.0))
+    .map_err(|err| JobError::Retry(err.cause))
 }
 
 /// Revokes the other person's ringing row on a live group call that one of the pair started.
