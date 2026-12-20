@@ -2,12 +2,17 @@
 //! lost commit, scoping, hard delete, demotion and key-burning rules.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use achilles_contacts::Caller;
 use achilles_contacts::ContactsError;
 use achilles_contacts::teams::{CreateTeam, TeamService};
 use achilles_core::idempotency::IdempotencyHeader;
-use sqlx::PgPool;
+use achilles_core::team_space::{
+    BoxFuture, TeamSpaceError, TeamSpaceProvisioner, TeamSpaceRequest,
+};
+use achilles_core::workspace_hooks::HookActor;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::Barrier;
 use uuid::Uuid;
 
@@ -587,6 +592,91 @@ async fn same_key_other_actor_or_org_is_independent_and_expired_key_reuses() {
         .await
         .unwrap();
     assert_ne!(renewed.id, mine.id);
+
+    db.finish().await;
+}
+
+/// Counts provisions and inserts one real team Space row per call, so a
+/// replay that provisioned again would show up in both the count and the table.
+struct CountingProvisioner {
+    calls: Arc<AtomicUsize>,
+}
+
+impl TeamSpaceProvisioner<PgConnection> for CountingProvisioner {
+    fn create_team_space<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        req: &'a TeamSpaceRequest<'a>,
+    ) -> BoxFuture<'a, Result<Option<Uuid>, TeamSpaceError>> {
+        let calls = self.calls.clone();
+        Box::pin(async move {
+            calls.fetch_add(1, Ordering::SeqCst);
+            let space_id = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO workspace_spaces \
+                     (id, org_id, name, visibility, default_access, team_id, is_team_default, icon, created_by) \
+                 VALUES ($1, $2, $3, 'team', 'view', $4, true, 'users', $5)",
+            )
+            .bind(space_id)
+            .bind(req.org_id)
+            .bind(req.team_name)
+            .bind(req.team_id)
+            .bind(req.actor.user_id)
+            .execute(&mut *conn)
+            .await
+            .map_err(|err| TeamSpaceError {
+                message: err.to_string(),
+                is_retryable: false,
+            })?;
+            Ok(Some(space_id))
+        })
+    }
+
+    fn detach_team_space<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _team_id: Uuid,
+        _actor: &'a HookActor,
+    ) -> BoxFuture<'a, Result<(), TeamSpaceError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+#[tokio::test]
+async fn replay_with_auto_space_provisions_no_second_space() {
+    let db = TestDb::new().await;
+    let p = setup_people(&db.pool).await;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let svc = team_svc(&db.pool).with_space_provisioner(Arc::new(CountingProvisioner {
+        calls: calls.clone(),
+    }));
+
+    let mut first_input = input("spaced", &p.lead, &[]);
+    first_input.auto_space = true;
+    let first = svc
+        .create_with_key(&p.owner, first_input.clone(), key_header("team-space"))
+        .await
+        .unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(first.default_space_id.is_some());
+
+    let replay = svc
+        .create_with_key(&p.owner, first_input, key_header("team-space"))
+        .await
+        .unwrap();
+    assert_eq!(replay.id, first.id);
+    assert_eq!(replay.default_space_id, first.default_space_id);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let spaces: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM workspace_spaces WHERE org_id = $1 AND team_id = $2",
+    )
+    .bind(p.org_id)
+    .bind(first.id)
+    .fetch_one(&db.pool)
+    .await
+    .unwrap();
+    assert_eq!(spaces, 1);
 
     db.finish().await;
 }

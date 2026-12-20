@@ -109,13 +109,29 @@ pub fn validate_create_event(
     };
 
     check_conference_forgery(input.conference.as_ref(), None, &mut errors);
-    let valid = validate_merged(organizer_id, &raw, &mut errors)?;
+    let valid = validate_merged(organizer_id, &raw, &mut errors);
     if let Some(raw_rrule) = input.rrule.as_deref() {
-        let start = super::recurrence::series_start_from_validated(&valid)?;
-        super::rrule::parse_rule(raw_rrule, &start, valid.room_id.is_some())
-            .map_err(|e| ContactsError::field("/rrule", e.code, e.message))?;
+        // Collected with the other field errors, so one 400 names every bad
+        // field. When merged validation already failed on timing, the rule
+        // cannot be judged against a start and those errors stand alone.
+        match super::recurrence::series_start_from_validated(&valid) {
+            Ok(start) => {
+                if let Err(e) = super::rrule::parse_rule(raw_rrule, &start, valid.room_id.is_some())
+                {
+                    push_err(&mut errors, "/rrule", e.code, e.message);
+                }
+            }
+            Err(ContactsError::Invalid(start_errors)) if errors.is_empty() => {
+                errors.extend(start_errors);
+            }
+            Err(_) => {}
+        }
     }
-    Ok(valid)
+    if errors.is_empty() {
+        Ok(valid)
+    } else {
+        Err(ContactsError::Invalid(errors))
+    }
 }
 
 /// Merges an `UpdateEvent` onto `existing` and validates the resulting event as a whole.
@@ -420,7 +436,12 @@ fn validate_patch_event_inner(
         exception_row,
     };
 
-    validate_merged(organizer_id, &raw, &mut errors)
+    let valid = validate_merged(organizer_id, &raw, &mut errors);
+    if errors.is_empty() {
+        Ok(valid)
+    } else {
+        Err(ContactsError::Invalid(errors))
+    }
 }
 
 struct RawMergedEvent<'a> {
@@ -451,7 +472,7 @@ fn validate_merged(
     organizer_id: Uuid,
     raw: &RawMergedEvent<'_>,
     errors: &mut Vec<FieldError>,
-) -> Result<ValidatedEvent, ContactsError> {
+) -> ValidatedEvent {
     let title = match raw.title {
         Some(t) => validate_title(t, errors),
         None => None,
@@ -791,46 +812,28 @@ fn validate_merged(
         }
     };
 
-    if !errors.is_empty() {
-        return Err(ContactsError::Invalid(std::mem::take(errors)));
-    }
-
-    let (
-        Some(title),
-        Some(description),
-        Some(location),
-        Some(team_id),
-        Some(room_id),
-        Some(agenda_doc_id),
-        Some(conference),
-        Some(attendee_ids),
-        Some(timing),
-        Some(reminder_minutes),
-    ) = (
-        title,
-        description,
-        location,
-        team_id,
-        room_id,
-        agenda_doc_id,
-        conference,
-        attendee_ids,
-        timing,
-        reminder_minutes,
-    )
-    else {
-        return Err(ContactsError::Invalid(std::mem::take(errors)));
-    };
+    // Best-effort values (empty where validation failed) so callers can still
+    // judge combination rules such as the RRULE against a start; the collected
+    // errors above are what the caller returns when any field failed.
+    let title = title.unwrap_or_default();
+    let description = description.unwrap_or_default();
+    let location = location.unwrap_or_default();
+    let team_id = team_id.unwrap_or(None);
+    let room_id = room_id.unwrap_or(None);
+    let agenda_doc_id = agenda_doc_id.unwrap_or(None);
+    let conference = conference.unwrap_or(None);
+    let attendee_ids = attendee_ids.unwrap_or_default();
+    let reminder_minutes = reminder_minutes.unwrap_or(None);
 
     let (start_local, time_zone, duration_minutes, start_at, end_at, start_on, end_on, sort_at) =
         match timing {
-            ValidatedTiming::Timed {
+            Some(ValidatedTiming::Timed {
                 start_local,
                 time_zone,
                 duration_minutes,
                 start_at,
                 end_at,
-            } => (
+            }) => (
                 Some(start_local),
                 Some(time_zone),
                 Some(duration_minutes),
@@ -840,11 +843,11 @@ fn validate_merged(
                 None,
                 start_at,
             ),
-            ValidatedTiming::AllDay {
+            Some(ValidatedTiming::AllDay {
                 start_on,
                 end_on,
                 sort_at,
-            } => (
+            }) => (
                 None,
                 None,
                 None,
@@ -854,9 +857,19 @@ fn validate_merged(
                 Some(end_on),
                 sort_at,
             ),
+            None => (
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                Timestamp::UNIX_EPOCH,
+            ),
         };
 
-    Ok(ValidatedEvent {
+    ValidatedEvent {
         title,
         layer: raw.layer.to_owned(),
         team_id,
@@ -880,7 +893,7 @@ fn validate_merged(
         end_on,
         sort_at,
         reminder_minutes,
-    })
+    }
 }
 
 enum ValidatedTiming {
