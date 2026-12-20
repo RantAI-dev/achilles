@@ -8,6 +8,7 @@ setDefaultTimeout(20_000);
 import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { ApiError } from '../../../../api/errors';
 import { useRuntimeActions } from '../../../../api/RuntimeProvider';
 import type { Transport } from '../../../../api/http';
 import { expectAbsent } from '../../../../test/expectAbsent';
@@ -336,5 +337,59 @@ describe('a revocation frame refreshes the Space and Drive lists', () => {
         timeout: 4000,
       });
     });
+  });
+
+  it('an asset-list 404 on the viewed Space clears stale rows and count even while the Space list is still pending', async () => {
+    const recorded: RecordedRequest[] = [];
+    const fake = fakeWsTransport();
+    const runtime = driveRuntime(recorded);
+    runtime.ws = fake.ws;
+    const inner = runtime.router.forFeature('workspace');
+    let holdSpaces = false;
+    let failAssets = false;
+    let releaseSpaces: () => void = () => undefined;
+    const heldSpaces = new Promise<void>((resolve) => {
+      releaseSpaces = resolve;
+    });
+    const transport: Transport = {
+      async request<T>(req) {
+        if (holdSpaces && req.method === 'GET' && isSpacesListPath(req.path)) {
+          await heldSpaces;
+          return inner.request<T>(req);
+        }
+        if (
+          failAssets &&
+          req.method === 'GET' &&
+          req.path.startsWith('/v1/workspace/assets?') &&
+          req.path.includes(`spaceId=${ENGINEERING_SPACE_ID}`)
+        ) {
+          throw new ApiError({ status: 404, code: 'not_found', message: 'Not found' });
+        }
+        return inner.request<T>(req);
+      },
+    };
+    runtime.router.auth = transport;
+    runtime.router.forFeature = () => transport;
+    mountDrive(runtime, { extra: <EpochProbe /> });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Engineering' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Engineering' })).toBeTruthy();
+    await waitFor(async () => expect((await listRows()).length).toBe(5));
+    await settleLists(recorded);
+
+    holdSpaces = true;
+    failAssets = true;
+    try {
+      await withRandom(0, async () => {
+        act(() => fake.emit(frame('permission.revoked', { spaceId: ENGINEERING_SPACE_ID })));
+        expect(await screen.findByText('This Space is not available')).toBeTruthy();
+      });
+      expectAbsent(screen.queryByRole('table'));
+      const countBadge = () =>
+        screen.getByRole('heading', { level: 1 }).parentElement?.querySelector('span.tabular-nums') ?? null;
+      await waitFor(() => expectAbsent(countBadge()), { timeout: 4000 });
+    } finally {
+      releaseSpaces();
+    }
   });
 });
