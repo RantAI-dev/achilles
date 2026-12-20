@@ -376,7 +376,7 @@ mod tests {
         let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
         let a_id = open_shared(&mut rooms, a, org, 10, 1).expect("room");
         assert!(open_shared(&mut rooms, b, org, 10, 1).is_none());
-        rooms.remove(a, Uuid::now_v7());
+        rooms.remove(a, a_id + 1);
         assert!(
             open_shared(&mut rooms, b, org, 10, 1).is_none(),
             "removing a room id that is not the open one frees nothing"
