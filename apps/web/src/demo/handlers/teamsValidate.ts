@@ -75,13 +75,28 @@ export function validateCreateTeamShape(obj: Record<string, unknown>): FieldErro
   return errors;
 }
 
-export function validateCreateTeamDomain(
-  store: DemoStore,
-  orgId: string,
+const LEAD_MESSAGE = 'Lead must be an active or invited non-guest member of this organization.';
+const MEMBER_MESSAGE = 'Every member must be an active or invited non-guest member of this organization.';
+
+export interface CreateTeamInput {
+  handle: string;
+  name: string;
+  description: string;
+  leadId: string;
+  memberIds: string[];
+  autoSpace: boolean;
+}
+
+/**
+ * The body's own rules: handle, name, description and the UUID syntax of `leadId`/`memberIds`.
+ * A refused id keeps its slot as null so the caller can still judge the parsed ones; one
+ * message covers a malformed id and an ineligible member alike, as before.
+ */
+export function validateCreateTeamPure(
   obj: Record<string, unknown>
 ):
-  | { ok: true; handle: string; name: string; description: string; leadId: string; memberIds: string[]; autoSpace: boolean }
-  | { ok: false; errors: FieldError[] } {
+  | { ok: true; value: CreateTeamInput }
+  | { ok: false; errors: FieldError[]; leadId: string | null; memberIds: (string | null)[] } {
   const handle = obj.handle as string;
   const rawName = obj.name as string;
   const rawDesc = (obj.description as string | null | undefined) ?? '';
@@ -105,40 +120,47 @@ export function validateCreateTeamDomain(
   if (!descRes.ok) errors.push(descRes.error);
 
   const leadId = parseUuid(rawLeadId);
-  if (!leadId || !isEligibleTeamMember(store, orgId, leadId)) {
-    errors.push(
-      fieldError('/leadId', 'invalid', 'Lead must be an active or invited non-guest member of this organization.')
-    );
-  }
+  if (!leadId) errors.push(fieldError('/leadId', 'invalid', LEAD_MESSAGE));
 
-  const memberIds: string[] = [];
-  rawMemberIds.forEach((rawId, idx) => {
+  const memberIds: (string | null)[] = rawMemberIds.map((rawId, idx) => {
     const parsedId = parseUuid(rawId);
-    if (!parsedId || !isEligibleTeamMember(store, orgId, parsedId)) {
-      errors.push(
-        fieldError(
-          `/memberIds/${idx}`,
-          'invalid',
-          'Every member must be an active or invited non-guest member of this organization.'
-        )
-      );
-    } else {
-      memberIds.push(parsedId);
-    }
+    if (!parsedId) errors.push(fieldError(`/memberIds/${idx}`, 'invalid', MEMBER_MESSAGE));
+    return parsedId;
   });
 
   if (errors.length > 0) {
-    return { ok: false, errors };
+    return { ok: false, errors, leadId, memberIds };
   }
   return {
     ok: true,
-    handle,
-    name: nameRes.ok ? nameRes.value : '',
-    description: descRes.ok ? descRes.value : '',
-    leadId: leadId!,
-    memberIds,
-    autoSpace,
+    value: {
+      handle,
+      name: nameRes.ok ? nameRes.value : '',
+      description: descRes.ok ? descRes.value : '',
+      leadId: leadId!,
+      memberIds: memberIds as string[],
+      autoSpace,
+    },
   };
+}
+
+/** Whether each parsed lead/member may join: active or invited, never a guest, in this org. */
+export function createTeamEligibilityErrors(
+  store: DemoStore,
+  orgId: string,
+  leadId: string | null,
+  memberIds: readonly (string | null)[]
+): FieldError[] {
+  const errors: FieldError[] = [];
+  if (leadId !== null && !isEligibleTeamMember(store, orgId, leadId)) {
+    errors.push(fieldError('/leadId', 'invalid', LEAD_MESSAGE));
+  }
+  memberIds.forEach((userId, idx) => {
+    if (userId !== null && !isEligibleTeamMember(store, orgId, userId)) {
+      errors.push(fieldError(`/memberIds/${idx}`, 'invalid', MEMBER_MESSAGE));
+    }
+  });
+  return errors;
 }
 
 /**

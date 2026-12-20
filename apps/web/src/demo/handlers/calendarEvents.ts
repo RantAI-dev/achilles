@@ -8,7 +8,9 @@ import {
   parseCalendarPathUuid,
   requireCalendarCaller,
 } from '../calendarStore';
-import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid, readJsonObject } from '../http';
+import { errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid, readJsonObject } from '../http';
+import { stableJsonString } from '../chatStoreCards';
+import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempotencyKey';
 import type { RequestContext } from './auth';
 import {
   collectEventUnknownFields,
@@ -89,8 +91,12 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
   const guestErr = checkGuestEventGuard(ctx, auth.caller, obj);
   if (guestErr) return guestErr;
 
+  // Every 400 the create can refuse is collected before any reference lookup, so a retry of a
+  // completed create replays (or conflicts) instead of failing on references that changed
+  // since: the room archived, an attendee deactivated between the lost reply and the retry.
+  const errors: FieldError[] = [];
   const forged = forgedConferenceError(obj.conference, null);
-  if (forged) return errorResponse('invalid_request', ctx.requestId, { errors: [forged] });
+  if (forged) errors.push(forged);
 
   const unknownErrs = collectEventUnknownFields(obj);
   const validated = validateEventInput(
@@ -119,28 +125,76 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
     unknownErrs
   );
 
-  if (!validated.ok) {
-    return errorResponse('invalid_request', ctx.requestId, { errors: validated.errors });
+  if (!validated.ok) errors.push(...validated.errors);
+
+  let ruleText: string | null = null;
+  let ruleSpans: { startAtMs: number; endAtMs: number }[] | null = null;
+  if (validated.ok && obj.rrule !== undefined && obj.rrule !== null) {
+    const start = seriesStartOf(validated.value);
+    const parsed = start ? parseRuleField(obj.rrule, start, validated.value.roomId !== null) : null;
+    if (!parsed) {
+      errors.push(fieldError('/startLocal', 'required', 'startLocal is required.'));
+    } else if (!parsed.ok) {
+      errors.push(...parsed.errors);
+    } else {
+      ruleText = parsed.text;
+      ruleSpans = occurrenceSpans(parsed.rule, start!);
+    }
+  }
+
+  const idempotencyKey = readOptionalIdempotencyKey(ctx.init.headers);
+  if (idempotencyKey.status === 'invalid') {
+    errors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
+  }
+
+  if (errors.length > 0 || !validated.ok) {
+    return errorResponse('invalid_request', ctx.requestId, { errors });
+  }
+  const v = validated.value;
+  const spans = ruleSpans ?? singleSpan(v);
+
+  // A completed create under this key replays (or conflicts) before references and room holds
+  // are judged again: what it booked then is what a retry must not book twice.
+  let canonicalBody: string | null = null;
+  if (idempotencyKey.status === 'valid') {
+    const callerId = auth.caller.userId.toLowerCase();
+    const attendees = [
+      ...new Set(v.attendeeIds.map((id) => id.toLowerCase()).filter((id) => id !== callerId)),
+    ].sort();
+    canonicalBody = stableJsonString([
+      'calendar_event_create', 1, v.title, v.description.trim(), v.location, v.layer, v.teamId,
+      v.kind, v.showAs, v.visibility, v.color, v.roomId, v.agendaDocId, v.conference, attendees,
+      v.isAllDay, v.startLocal, v.timeZone, v.durationMinutes, v.startOn, v.endOn, ruleText,
+      v.reminderMinutes,
+    ]);
+    const hit = ctx.store.idempotency.lookup(
+      auth.caller.orgId, auth.caller.userId, 'calendar_event_create', idempotencyKey.key,
+      canonicalBody, ctx.store.nowMs()
+    );
+    if (hit.kind === 'mismatch') {
+      return errorResponse('conflict', ctx.requestId, {
+        message: 'Idempotency-Key was already used for a different request.',
+      });
+    }
+    if (hit.kind === 'replay') {
+      const existing = ctx.store.calendar.events.get(hit.resourceId);
+      if (!existing || existing.orgId !== auth.caller.orgId) {
+        return errorResponse('not_found', ctx.requestId);
+      }
+      return jsonResponse(
+        ctx.store.calendar.toEventResponse(
+          ctx.store,
+          existing,
+          ctx.store.calendar.resolveProjectionTimeZone(ctx.store, auth.caller.orgId, auth.caller.userId)
+        ),
+        201,
+        ctx.requestId
+      );
+    }
   }
 
   const refErr = checkEventReferences(ctx, auth.caller, validated);
   if (refErr) return refErr;
-
-  const v = validated.value;
-  let ruleText: string | null = null;
-  let spans = singleSpan(v);
-  if (obj.rrule !== undefined && obj.rrule !== null) {
-    const start = seriesStartOf(v);
-    const parsed = start ? parseRuleField(obj.rrule, start, v.roomId !== null) : null;
-    if (!parsed) {
-      return errorResponse('invalid_request', ctx.requestId, {
-        errors: [fieldError('/startLocal', 'required', 'startLocal is required.')],
-      });
-    }
-    if (!parsed.ok) return errorResponse('invalid_request', ctx.requestId, { errors: parsed.errors });
-    ruleText = parsed.text;
-    spans = occurrenceSpans(parsed.rule, start!);
-  }
 
   if (roomClashes(ctx, auth.caller.orgId, v.roomId, spans, () => false)) {
     return errorResponse('room_booking_conflict', ctx.requestId);
@@ -193,6 +247,12 @@ export async function handleCreateEvent(ctx: RequestContext): Promise<Response> 
   };
 
   ctx.store.calendar.events.set(record.id, record);
+  if (idempotencyKey.status === 'valid' && canonicalBody !== null) {
+    ctx.store.idempotency.record(
+      auth.caller.orgId, auth.caller.userId, 'calendar_event_create', idempotencyKey.key,
+      canonicalBody, record.id, ctx.store.nowMs()
+    );
+  }
   ctx.store.audit(auth.caller.orgId, 'calendar.event_created', 'calendar_event', record.id);
   return jsonResponse(
     ctx.store.calendar.toEventResponse(
