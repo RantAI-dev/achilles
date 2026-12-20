@@ -195,6 +195,10 @@ export async function handleCreateGrant(ctx: RequestContext): Promise<Response> 
     role,
   });
   if (notify && isNewOrRaised(previous, role)) writeShareNotification(ctx.store, asset, subject, caller.userId);
+  // Re-sharing at a lower role deletes the old tuples on the server, which frames the person.
+  if (previous !== undefined && grantRoleRank(role) < grantRoleRank(previous)) {
+    publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
+  }
   return jsonResponse(describeGrant(ctx.store, grant), existing ? 200 : 201, ctx.requestId);
 }
 
@@ -239,6 +243,10 @@ export async function handleUpdateGrant(ctx: RequestContext): Promise<Response> 
     to: role,
   });
   if (isNewOrRaised(previous, role)) writeShareNotification(ctx.store, asset, subject, caller.userId);
+  // A lowered role deletes the old tuples on the server, which frames the person.
+  if (grantRoleRank(role) < grantRoleRank(previous)) {
+    publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
+  }
   return jsonResponse(describeGrant(ctx.store, grant), 200, ctx.requestId);
 }
 
