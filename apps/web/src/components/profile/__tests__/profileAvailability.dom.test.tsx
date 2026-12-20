@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -82,7 +83,7 @@ describe('ProfileCard availability line', () => {
     await screen.findByRole('heading', { name: 'Chris Morgan' }, { timeout: 4000 });
     await waitFor(() => expect(calls.some((c) => c.key === AVAILABILITY_KEY)).toBe(true));
     for (const label of ['Available', 'In a meeting', 'Busy', 'Out of office', 'unknown']) {
-      expect(screen.queryByText(label)).toBeNull();
+      expectAbsent(screen.queryByText(label));
     }
   });
 
@@ -90,16 +91,16 @@ describe('ProfileCard availability line', () => {
     mountCard({ availability: () => envelope(503, 'unavailable') });
     await screen.findByRole('heading', { name: 'Chris Morgan' }, { timeout: 4000 });
     await tick(20);
-    expect(screen.queryByText('Available')).toBeNull();
-    expect(screen.queryByText('Busy')).toBeNull();
+    expectAbsent(screen.queryByText('Available'));
+    expectAbsent(screen.queryByText('Busy'));
   });
 
   it('shows nothing on the viewer\'s own card and asks for no availability', async () => {
     const { calls } = mountCard({ availability: statusRoute('available'), openUserId: ME.user.id });
     await screen.findByRole('heading', { name: ME.user.displayName }, { timeout: 4000 });
     await tick(20);
-    expect(screen.queryByText('Available')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'View Calendar' })).toBeNull();
+    expectAbsent(screen.queryByText('Available'));
+    expectAbsent(screen.queryByRole('button', { name: 'View Calendar' }));
     expect(calls.some((c) => c.key.startsWith('GET /v1/calendar/availability/'))).toBe(false);
   });
 
@@ -107,8 +108,8 @@ describe('ProfileCard availability line', () => {
     const { calls } = mountCard({ capabilities: ['contacts'], availability: statusRoute('available') });
     await screen.findByRole('heading', { name: 'Chris Morgan' }, { timeout: 4000 });
     await tick(20);
-    expect(screen.queryByText('Available')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'View Calendar' })).toBeNull();
+    expectAbsent(screen.queryByText('Available'));
+    expectAbsent(screen.queryByRole('button', { name: 'View Calendar' }));
     expect(calls.some((c) => c.key.startsWith('GET /v1/calendar/availability/'))).toBe(false);
   });
 });
@@ -127,6 +128,6 @@ describe('ProfileCard View Calendar', () => {
   it('is absent without calendar access', async () => {
     mountCard({ capabilities: ['contacts'] });
     await screen.findByRole('heading', { name: 'Chris Morgan' }, { timeout: 4000 });
-    expect(screen.queryByRole('button', { name: 'View Calendar' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'View Calendar' }));
   });
 });

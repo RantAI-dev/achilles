@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen } from '@testing-library/react';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -49,11 +50,11 @@ describe('Call button on a profile card', () => {
   it('is hidden when calls are not available on this door', async () => {
     mount(() => <ProfileCard userId={JORDAN_ID} onClose={() => {}} />, false);
     await screen.findByRole('button', { name: 'Copy email' });
-    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Call' }));
   });
 
   it('is never offered for your own profile', () => {
     mount(() => <ProfileCallButton userId={ME.user.id} onClose={() => {}} />, true);
-    expect(screen.queryByRole('button', { name: 'Call' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Call' }));
   });
 });

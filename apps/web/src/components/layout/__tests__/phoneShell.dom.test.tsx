@@ -171,12 +171,12 @@ describe('phone shell', () => {
     fireEvent.click(opener());
     const drawer = await screen.findByRole('dialog');
     fireEvent.click(within(drawer).getByRole('button', { name: /Alex Morgan/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }));
-    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Requirements & Architecture' }, { timeout: 5000 }));
+    await waitFor(() => expect(opener().getAttribute('aria-expanded')).toBe('false'), { timeout: 5000 });
     fireEvent.click(opener());
-    expect(await screen.findByRole('dialog')).toBeTruthy();
+    expect(await screen.findByRole('dialog', {}, { timeout: 5000 })).toBeTruthy();
     expect(opener().getAttribute('aria-expanded')).toBe('true');
-  });
+  }, 20000); // The first Docs load in this file; the 5 s default is too short under CI load.
 
   it('lists no app menu in Docs, whichever app was open before', async () => {
     setPhone(true);
@@ -200,8 +200,7 @@ describe('phone shell', () => {
     const month = () => drawer.getByRole('grid').getAttribute('aria-label');
     const before = month();
     fireEvent.click(drawer.getByRole('button', { name: /next month/i }));
-    await act(() => new Promise((done) => setTimeout(done, 20)));
-    expect(month() === before).toBe(false);
+    await waitFor(() => expect(month()).not.toBe(before));
     expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
   });
 
@@ -217,8 +216,7 @@ describe('phone shell', () => {
     const option = (await screen.findAllByRole('option'))[1];
     expect(drawer.contains(option)).toBe(true);
     fireEvent.click(option);
-    await act(() => new Promise((done) => setTimeout(done, 20)));
-    expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true'));
   });
 
   it('takes focus into the drawer, and gives it back to the menu button', async () => {

@@ -1,5 +1,6 @@
 import '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DesktopNotifyBanner } from '../DesktopNotifyBanner';
@@ -69,7 +70,7 @@ describe('DesktopNotifySetting', () => {
     );
 
     // Declined: no banner prompt, but the setting row always shows its button.
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     const button = screen.getByRole('button', { name: 'Turn on desktop notifications' });
     expect(FakeNotification.requestPermission).not.toHaveBeenCalled();
 
@@ -81,7 +82,7 @@ describe('DesktopNotifySetting', () => {
     });
     // The declined flag is cleared and the banner does not return.
     expect(isDesktopDeclined('u-1')).toBe(false);
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     expect(screen.getByRole('switch', { name: 'Desktop notifications' })).toBeTruthy();
   });
 
@@ -90,8 +91,8 @@ describe('DesktopNotifySetting', () => {
     render(<DesktopNotifySetting key="u-1" userId="u-1" />);
 
     expect(screen.getByText(BLOCKED_TEXT)).toBeTruthy();
-    expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.queryByRole('switch')).toBeNull();
+    expectAbsent(screen.queryByRole('button'));
+    expectAbsent(screen.queryByRole('switch'));
   });
 
   it('renders nothing when the Notification API is missing', () => {
@@ -141,7 +142,7 @@ describe('DesktopNotifySetting', () => {
     // The first-time banner is the only desktop control until the user opts in.
     expect(screen.getByText('Notifications')).toBeTruthy();
     expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
-    expect(screen.queryByTestId('desktop-notify-setting')).toBeNull();
-    expect(screen.queryByRole('switch')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-setting'));
+    expectAbsent(screen.queryByRole('switch'));
   });
 });

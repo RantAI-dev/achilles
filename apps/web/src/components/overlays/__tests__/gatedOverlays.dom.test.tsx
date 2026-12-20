@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -41,7 +42,7 @@ describe('overlay feature gates', () => {
     };
 
     const hiddenView = mountWithAccess(['tasks'], <OpenSearch />);
-    expect(screen.queryByPlaceholderText(/Search Agents, Docs/)).toBeNull();
+    expectAbsent(screen.queryByPlaceholderText(/Search Agents, Docs/));
     hiddenView.unmount();
 
     mountWithAccess(['search', 'tasks'], <OpenSearch />);
@@ -49,11 +50,11 @@ describe('overlay feature gates', () => {
     expect(screen.getByText('Quick Actions')).toBeTruthy();
     expect(screen.getByText('New Issue')).toBeTruthy();
     expect(screen.getByText('Project Scope')).toBeTruthy();
-    expect(screen.queryByText('New Event')).toBeNull();
-    expect(screen.queryByText('Compose Email')).toBeNull();
-    expect(screen.queryByText('Workspace Assets')).toBeNull();
-    expect(screen.queryByText('Chats & Groups')).toBeNull();
-    expect(screen.queryByText('Requirements & Architecture')).toBeNull();
+    expectAbsent(screen.queryByText('New Event'));
+    expectAbsent(screen.queryByText('Compose Email'));
+    expectAbsent(screen.queryByText('Workspace Assets'));
+    expectAbsent(screen.queryByText('Chats & Groups'));
+    expectAbsent(screen.queryByText('Requirements & Architecture'));
   });
 
   it('hides CopilotDrawer when copilot is hidden', () => {
@@ -66,7 +67,7 @@ describe('overlay feature gates', () => {
     };
 
     const view = mountWithAccess(['tasks'], <OpenCopilot />);
-    expect(screen.queryByPlaceholderText(/Ask Copilot/)).toBeNull();
+    expectAbsent(screen.queryByPlaceholderText(/Ask Copilot/));
     view.unmount();
 
     mountWithAccess(['tasks', 'copilot'], <OpenCopilot />);
@@ -83,7 +84,7 @@ describe('overlay feature gates', () => {
     };
 
     const hiddenView = mountWithAccess(['tasks'], <OpenWatermark />);
-    expect(screen.queryByText(/ACHILLES DLP/)).toBeNull();
+    expectAbsent(screen.queryByText(/ACHILLES DLP/));
     hiddenView.unmount();
 
     mountWithAccess(['dlp'], <OpenWatermark />);
@@ -102,7 +103,7 @@ describe('overlay feature gates', () => {
     };
 
     const hiddenView = mountWithAccess(['tasks'], <OpenWorkspaceModals />);
-    expect(screen.queryByText('Create Base')).toBeNull();
+    expectAbsent(screen.queryByText('Create Base'));
     hiddenView.unmount();
 
     mountWithAccess(['workspace', 'workspace.base'], <OpenWorkspaceModals />);
@@ -119,7 +120,7 @@ describe('overlay feature gates', () => {
     };
 
     const hiddenView = mountWithAccess(['workspace'], <OpenProjectDialog />);
-    expect(screen.queryByText('New Project')).toBeNull();
+    expectAbsent(screen.queryByText('New Project'));
     hiddenView.unmount();
 
     mountWithAccess(['tasks'], <OpenProjectDialog />);
@@ -136,7 +137,7 @@ describe('overlay feature gates', () => {
     };
 
     const hiddenView = mountWithAccess(['tasks'], <OpenAgentDialog />);
-    expect(screen.queryByText('New Agent')).toBeNull();
+    expectAbsent(screen.queryByText('New Agent'));
     hiddenView.unmount();
 
     mountWithAccess(['agents'], <OpenAgentDialog />);

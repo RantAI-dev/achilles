@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../test/expectAbsent';
 import { act, render, waitFor } from '@testing-library/react';
 import { RecordingTemplate } from '../RecordingTemplate';
 import { MISSING_PARAMS_REASON } from '../params';
@@ -82,8 +83,7 @@ describe('recording template page', () => {
       paint = resolve;
     });
     const { logs } = renderTemplate(room, { waitForPaint: () => painted });
-    await frames();
-    expect(document.querySelector('main')?.getAttribute('data-phase')).toBe('live');
+    await waitFor(() => expect(document.querySelector('main')?.getAttribute('data-phase')).toBe('live'));
     expect(logs).toEqual([]);
     await act(async () => {
       paint();
@@ -99,7 +99,7 @@ describe('recording template page', () => {
     };
     const { logs } = renderTemplate(room);
     await waitFor(() => expect(logs).toContain(START_RECORDING));
-    await frames();
+    await waitFor(() => expect(document.querySelectorAll('audio')).toHaveLength(1));
     expect(logs).toEqual([START_RECORDING]);
     const audio = document.querySelectorAll('audio');
     expect(audio).toHaveLength(1);
@@ -142,14 +142,14 @@ describe('recording template page', () => {
     await waitFor(() => expect(document.querySelectorAll('.tile')).toHaveLength(4));
     expect(tile('id-egress')).toBeNull();
     expect(tile('id-alex')?.querySelector('.initials')?.textContent).toBe('AR');
-    expect(tile('id-alex')?.querySelector('video')).toBeNull();
+    expectAbsent(tile('id-alex')?.querySelector('video'));
     expect(tile('id-sam')?.querySelector('video')).not.toBeNull();
-    expect(tile('id-sam')?.querySelector('.initials')).toBeNull();
+    expectAbsent(tile('id-sam')?.querySelector('.initials'));
     expect(camera.attached).toEqual([tile('id-sam')?.querySelector('video') as HTMLMediaElement]);
     expect(tile('id-noname')?.querySelector('.name')?.textContent).toBe('id-noname');
     expect(tile('id-noname')?.querySelector('.initials')?.textContent).toBe('IN');
     expect(tile('id-html')?.querySelector('.name')?.textContent).toBe('<img src=x onerror=alert(1)>');
-    expect(tile('id-html')?.querySelector('img')).toBeNull();
+    expectAbsent(tile('id-html')?.querySelector('img'));
   });
 
   it('item 10: at most nine tiles, and from the tenth participant the last tile reads +N', async () => {
@@ -171,7 +171,7 @@ describe('recording template page', () => {
     };
     renderTemplate(room);
     await waitFor(() => expect(document.querySelectorAll('.tile')).toHaveLength(9));
-    expect(document.querySelector('.overflow')).toBeNull();
+    expectAbsent(document.querySelector('.overflow'));
   });
 
   it('item 11: a subscribed screen share takes the main area and the tiles move to a strip', async () => {
@@ -185,7 +185,7 @@ describe('recording template page', () => {
     await waitFor(() => expect(document.querySelector('.stage video')).not.toBeNull());
     expect(share.attached).toEqual([document.querySelector('.stage video') as HTMLMediaElement]);
     expect(document.querySelectorAll('.strip .tile')).toHaveLength(2);
-    expect(document.querySelector('.grid')).toBeNull();
+    expectAbsent(document.querySelector('.grid'));
   });
 
   it('item 12: the first active speaker is marked, and the mark stays on the last speaker through silence', async () => {
@@ -261,7 +261,7 @@ describe('recording template page', () => {
     act(() => {
       room.emit(ROOM_EVENT.TrackMuted, cameraPublication, sam);
     });
-    expect(tile('id-sam')?.querySelector('video')).toBeNull();
+    expectAbsent(tile('id-sam')?.querySelector('video'));
     expect(tile('id-sam')?.querySelector('.initials')?.textContent).toBe('SO');
 
     cameraPublication.isMuted = false;
