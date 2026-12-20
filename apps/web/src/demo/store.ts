@@ -8,6 +8,7 @@ import externalFixture from './fixtures/external.json';
 import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
+import { DemoIdempotencyStore } from './idempotencyStore';
 import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
 import { runScheduledJobs } from './scheduledJobs';
@@ -182,6 +183,7 @@ export class DemoStore {
   readonly workspace = new WorkspaceStore();
   readonly workspaceFiles = new WorkspaceFilesStore();
   readonly eventBus = new DemoEventBus();
+  readonly idempotency = new DemoIdempotencyStore();
 
   private seq = 0;
 
@@ -193,8 +195,10 @@ export class DemoStore {
     this.meetings.reset(this);
   }
 
+  nowMs: () => number = () => Date.now();
+
   nowIso(): string {
-    return new Date().toISOString();
+    return new Date(this.nowMs()).toISOString();
   }
 
   nextSeq(): number {
@@ -217,6 +221,7 @@ export class DemoStore {
     this.seq = 0;
     this.calls.reset();
     this.eventBus.reset();
+    this.idempotency.clear();
     this.notifications.reset();
     this.seedFixtures();
     this.chat.reset(this);
