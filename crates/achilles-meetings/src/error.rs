@@ -378,4 +378,66 @@ mod tests {
             "This meeting is not running. Join it to start the chat."
         );
     }
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl std::fmt::Display for CodeError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(std::borrow::Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn a_message_storage_failover_answers_unavailable_with_retry_after() {
+        let failover = MeetingError::from(achilles_message::MessageError::from(database_error(
+            "57P01",
+        )));
+        let api = ApiError::from(failover);
+        assert_eq!(api.code(), ErrorCode::Unavailable);
+        assert_eq!(api.status(), 503);
+        assert_eq!(api.retry_after(), Some(5));
+        assert!(!api.public_message().contains("database error"));
+
+        let refused = MeetingError::from(achilles_message::MessageError::from(database_error(
+            "23514",
+        )));
+        let api = ApiError::from(refused);
+        assert_eq!(api.code(), ErrorCode::Internal);
+        assert_eq!(api.status(), 500);
+        assert_eq!(api.retry_after(), None);
+    }
 }

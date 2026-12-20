@@ -35,6 +35,9 @@ mod quote_reply;
 #[path = "postgres/calls_hooks.rs"]
 mod calls_hooks;
 
+#[path = "postgres/message_failover.rs"]
+mod message_failover;
+
 #[path = "postgres/group_request_key.rs"]
 mod group_request_key;
 
