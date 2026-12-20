@@ -516,7 +516,7 @@ describe('currentVersion (copies workspace-files: GET carries the version and li
     const list = await call(fetch, alex, 'GET', '/v1/workspace/assets?view=my_drive&limit=100');
     expect(list.status).toBe(200);
     const rows = ((await list.json()) as {
-      data: { id: string; currentVersion: unknown; fileSummary: { currentVersionId?: string } | null }[];
+      data: { id: string; currentVersion: unknown; fileSummary: { currentVersionId: string } | null }[];
     }).data;
     expect(rows.find((r) => r.id === asset.id)?.currentVersion).toBeNull();
 

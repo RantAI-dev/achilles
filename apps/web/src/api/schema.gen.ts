@@ -3308,12 +3308,12 @@ export interface components {
         /**
          * @description The file facts on an asset row (list rows and single reads): the current version's
          *     id, its size and content type, and whether a thumbnail exists. `null` for every
-         *     non-file asset. The id is always set when the summary is present; it stays optional
-         *     in the schema so a reader keeps working against a server that predates it.
+         *     non-file asset. The id is always present when the summary is present: a summary only
+         *     exists for a file with a current version, so the schema requires it.
          */
         FileSummaryResponse: {
             contentType: string;
-            currentVersionId?: string | null;
+            currentVersionId: string;
             hasThumbnail: boolean;
             /** Format: int64 */
             sizeBytes: number;

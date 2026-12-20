@@ -270,12 +270,12 @@ impl From<CurrentVersionView> for CurrentVersionResponse {
 
 /// The file facts on an asset row (list rows and single reads): the current version's
 /// id, its size and content type, and whether a thumbnail exists. `null` for every
-/// non-file asset. The id is always set when the summary is present; it stays optional
-/// in the schema so a reader keeps working against a server that predates it.
+/// non-file asset. The id is always present when the summary is present: a summary only
+/// exists for a file with a current version, so the schema requires it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileSummaryResponse {
-    pub current_version_id: Option<String>,
+    pub current_version_id: String,
     pub size_bytes: i64,
     pub content_type: String,
     pub has_thumbnail: bool,
@@ -284,7 +284,7 @@ pub(crate) struct FileSummaryResponse {
 impl From<FileSummaryView> for FileSummaryResponse {
     fn from(summary: FileSummaryView) -> Self {
         Self {
-            current_version_id: Some(summary.current_version_id.to_string()),
+            current_version_id: summary.current_version_id.to_string(),
             size_bytes: summary.size_bytes,
             content_type: summary.content_type,
             has_thumbnail: summary.has_thumbnail,
