@@ -6,7 +6,7 @@ import { publishTo } from './callsEvents';
 import type { CallerContext } from './handlers/auth';
 import { computeMembershipStatus, type DemoStore } from './store';
 import { spaceRelation } from './workspaceAccess';
-import type { AssetRecord, SpaceVisibility } from './workspaceStore';
+import type { AssetRecord, SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from './workspaceStore';
 import { isShareLinkExpired, publishShareLinkRevoked } from './workspaceShareLinkAccess';
 
 function publishRevoked(
@@ -34,23 +34,31 @@ function teamMembers(store: DemoStore, teamId: string): string[] {
 }
 
 /**
- * The people of one Space in the demo store: every candidate the access check could grant,
- * kept exactly when the demo's own `spaceRelation` grants them viewer — so the framed set
- * and the readable set cannot drift (a guest never reads by visibility; org admins and
- * owners read a team Space without membership). `asOf` overrides visibility/team for a
- * before-change read.
+ * Every candidate's effective level on one Space, by the demo's own `spaceRelation`:
+ * manager/editor/viewer bits (7/3/1, none 0), so the numeric order is the role order and a
+ * before/after comparison frames exactly the people a change demotes. The framed set and
+ * the readable set cannot drift (a guest never reads by visibility; org admins and owners
+ * read a team Space without membership). `asOf` overrides visibility/team/defaultAccess
+ * for a before-change read.
  */
-export function spacePeople(
+export function spaceAccessLevels(
   store: DemoStore,
   orgId: string,
   spaceId: string,
-  asOf?: { visibility: SpaceVisibility; teamId: string | null }
-): string[] {
+  asOf?: { visibility: SpaceVisibility; teamId: string | null; defaultAccess?: SpaceDefaultAccess }
+): Map<string, number> {
   const space = store.workspace.spaces.get(spaceId);
-  if (!space || space.orgId !== orgId) return [];
+  if (!space || space.orgId !== orgId) return new Map();
   const orgRecord = store.orgs.get(orgId);
-  if (!orgRecord) return [];
-  const effective = asOf ? { ...space, visibility: asOf.visibility, teamId: asOf.teamId } : space;
+  if (!orgRecord) return new Map();
+  const effective: SpaceRecord = asOf
+    ? {
+        ...space,
+        visibility: asOf.visibility,
+        teamId: asOf.teamId,
+        ...(asOf.defaultAccess !== undefined ? { defaultAccess: asOf.defaultAccess } : {}),
+      }
+    : space;
   const candidates = new Set<string>();
   for (const m of store.memberships) {
     if (m.orgId === orgId) candidates.add(m.userId);
@@ -62,7 +70,7 @@ export function spacePeople(
     const [keyOrg, keySpace, keyUser] = key.split('\u0000');
     if (keyOrg === orgId && keySpace === spaceId && keyUser) candidates.add(keyUser);
   }
-  const people: string[] = [];
+  const levels = new Map<string, number>();
   for (const userId of candidates) {
     const user = store.users.get(userId);
     const membership = store.findMembership(orgId, userId);
@@ -76,9 +84,22 @@ export function spacePeople(
       membership,
       org: orgRecord,
     };
-    if (spaceRelation(store, effective, caller).viewer) people.push(userId);
+    const rel = spaceRelation(store, effective, caller);
+    levels.set(userId, (rel.manager ? 4 : 0) | (rel.editor ? 2 : 0) | (rel.viewer ? 1 : 0));
   }
-  return people;
+  return levels;
+}
+
+/** The people of one Space in the demo store: every candidate granted viewer, as above. */
+export function spacePeople(
+  store: DemoStore,
+  orgId: string,
+  spaceId: string,
+  asOf?: { visibility: SpaceVisibility; teamId: string | null; defaultAccess?: SpaceDefaultAccess }
+): string[] {
+  return [...spaceAccessLevels(store, orgId, spaceId, asOf)]
+    .filter(([, level]) => (level & 1) === 1)
+    .map(([userId]) => userId);
 }
 
 /** People who held a Space only through its old visibility/team: frame each with the Space id. */

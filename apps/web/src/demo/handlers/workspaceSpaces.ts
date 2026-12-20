@@ -1,7 +1,7 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
 import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery, parseUuid } from '../http';
-import { publishSpacePeopleRemoved, spacePeople } from '../accessRevokedEvents';
+import { publishSpacePeopleRemoved, spaceAccessLevels } from '../accessRevokedEvents';
 import { isOrgAdmin, mayCreateIn, spaceOf, spaceRelation, toSpaceResponse, type SpaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import type { SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from '../workspaceStore';
@@ -252,9 +252,13 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
   if (!changed) return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
 
   // Who holds the Space now, before the visibility/team rows move: a change that drops
-  // implicit readers frames exactly the people it cuts off, as the server's tuple diff does.
-  const peopleBefore =
-    visibilityChanged || teamChanged ? new Set(spacePeople(ctx.store, caller.orgId, space.id)) : null;
+  // anyone's effective role — cutting implicit readers off, lowering defaultAccess, or
+  // demoting a lead whose team is replaced — frames exactly those people, as the server's
+  // tuple diff does.
+  const levelsBefore =
+    visibilityChanged || teamChanged || nextAccess !== space.defaultAccess
+      ? spaceAccessLevels(ctx.store, caller.orgId, space.id)
+      : null;
 
   // Entering private adds the caller as its manager only when no manager is left; leaving private drops the rows.
   if (visibility === 'private' && space.visibility !== 'private') {
@@ -277,13 +281,15 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
     updatedAt: ctx.store.nowIso(),
   });
   ctx.store.audit(caller.orgId, 'workspace.space_updated', 'space', space.id);
-  if (peopleBefore) {
-    const after = new Set(spacePeople(ctx.store, caller.orgId, space.id));
+  if (levelsBefore) {
+    const levelsAfter = spaceAccessLevels(ctx.store, caller.orgId, space.id);
     publishSpacePeopleRemoved(
       ctx.store,
       caller.orgId,
       space.id,
-      [...peopleBefore].filter((userId) => !after.has(userId))
+      [...levelsBefore]
+        .filter(([userId, level]) => (levelsAfter.get(userId) ?? 0) < level)
+        .map(([userId]) => userId)
     );
   }
   return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);

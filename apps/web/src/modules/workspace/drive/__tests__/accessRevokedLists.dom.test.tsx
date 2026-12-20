@@ -9,6 +9,8 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useRuntimeActions } from '../../../../api/RuntimeProvider';
+import type { Transport } from '../../../../api/http';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
 import type { SpaceResponse } from '../../../../api/clients/workspace';
 import {
@@ -75,6 +77,36 @@ const spacesReads = (recorded: RecordedRequest[]) =>
 const assetListReads = (recorded: RecordedRequest[]) =>
   recorded.filter((r) => r.method === 'GET' && r.path.startsWith('/v1/workspace/assets?')).length;
 
+/** Mounts with the first Space-list answer held after it was read, until `release` is called. */
+function mountGatedSpaces(recorded: RecordedRequest[], rewrite?: DemoRewrite) {
+  const fake = fakeWsTransport();
+  const runtime = driveRuntime(recorded, rewrite);
+  runtime.ws = fake.ws;
+  const inner = runtime.router.forFeature('workspace');
+  let openGate: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    openGate = resolve;
+  });
+  let armed = true;
+  let held = false;
+  const transport: Transport = {
+    async request<T>(req) {
+      if (armed && req.method === 'GET' && isSpacesListPath(req.path)) {
+        armed = false;
+        const body = await inner.request<T>(req);
+        held = true;
+        await gate;
+        return body;
+      }
+      return inner.request<T>(req);
+    },
+  };
+  runtime.router.auth = transport;
+  runtime.router.forFeature = () => transport;
+  const view = mountDrive(runtime, { extra: <EpochProbe /> });
+  return { fake, view, release: () => openGate(), firstHeld: () => held };
+}
+
 async function listRows(): Promise<HTMLElement[]> {
   const table = await screen.findByRole('table');
   return within(table).getAllByRole('row').slice(1);
@@ -112,8 +144,12 @@ describe('a revocation frame refreshes the Space and Drive lists', () => {
     await waitFor(() => expect(spacesReads(recorded)).toBeGreaterThan(before.spaces));
     await waitFor(() => expect(assetListReads(recorded)).toBeGreaterThan(before.assets));
     // No stale Space in the sidebar, no stale files on screen.
-    expect(screen.queryByRole('button', { name: 'Engineering' })).toBeNull();
-    expect(screen.queryByRole('table')).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Engineering' }));
+    expectAbsent(screen.queryByRole('table'));
+    // No header count for the unavailable Space: its five files are gone with it.
+    const countBadge = () =>
+      screen.getByRole('heading', { level: 1 }).parentElement?.querySelector('span.tabular-nums') ?? null;
+    await waitFor(() => expectAbsent(countBadge()), { timeout: 4000 });
   });
 
   it('a bare hint (a removed team) refreshes both lists', async () => {
@@ -237,5 +273,68 @@ describe('a revocation frame refreshes the Space and Drive lists', () => {
     await new Promise((resolve) => setTimeout(resolve, 2200));
     // The waiting timer belonged to the old session: it must not fire into its cache either.
     expect(client.getQueryState(workspaceKeys.spaces(0))?.isInvalidated).toBe(false);
+  });
+
+  it('a revocation during the first Space read starts a fresh read instead of joining the stale one', async () => {
+    const recorded: RecordedRequest[] = [];
+    let dropped = false;
+    const rewrite: DemoRewrite = (req, body) => {
+      if (dropped && req.method === 'GET' && isSpacesListPath(req.path)) {
+        const page = body as { data: SpaceResponse[]; nextCursor?: string | null };
+        return { ...page, data: page.data.filter((s) => s.id !== ENGINEERING_SPACE_ID) };
+      }
+      return body;
+    };
+    const { fake, release, firstHeld } = mountGatedSpaces(recorded, rewrite);
+    // The first read has answered with the pre-revocation list and is still in flight.
+    await waitFor(() => expect(firstHeld()).toBe(true));
+
+    dropped = true;
+    await withRandom(0, async () => {
+      act(() => fake.emit(frame('permission.revoked', { spaceId: ENGINEERING_SPACE_ID })));
+      // A second read starts after the frame, while the stale one is still pending.
+      await waitFor(() => expect(spacesReads(recorded)).toBeGreaterThanOrEqual(2), { timeout: 4000 });
+    });
+    release();
+    await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Engineering' })));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    // The stale pre-revocation answer never lands over the fresh one.
+    expectAbsent(screen.queryByRole('button', { name: 'Engineering' }));
+  });
+
+  it('a single-asset frame after a Space frame does not pull the Space refresh into the narrow window', async () => {
+    const recorded: RecordedRequest[] = [];
+    const { fake } = mountLists(recorded);
+    const before = await settleLists(recorded);
+
+    await withRandom(0.5, async () => {
+      act(() => {
+        fake.emit(frame('permission.revoked', { spaceId: ENGINEERING_SPACE_ID }));
+        fake.emit(frame('permission.revoked', { assetId: 'some-other-asset' }));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(spacesReads(recorded)).toBe(before.spaces);
+      await waitFor(() => expect(spacesReads(recorded)).toBeGreaterThan(before.spaces), {
+        timeout: 4000,
+      });
+    });
+  });
+
+  it('a Space frame after a single-asset frame still waits the broad window for the Space list', async () => {
+    const recorded: RecordedRequest[] = [];
+    const { fake } = mountLists(recorded);
+    const before = await settleLists(recorded);
+
+    await withRandom(0.5, async () => {
+      act(() => {
+        fake.emit(frame('permission.revoked', { assetId: 'some-other-asset' }));
+        fake.emit(frame('permission.revoked', { spaceId: ENGINEERING_SPACE_ID }));
+      });
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(spacesReads(recorded)).toBe(before.spaces);
+      await waitFor(() => expect(spacesReads(recorded)).toBeGreaterThan(before.spaces), {
+        timeout: 4000,
+      });
+    });
   });
 });
