@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { HOUR_HEIGHT, layoutSegments } from '../calendarSegments';
-import { FOLD_HEIGHT, buildHourScale, foldCountText, foldLabel, scaledBox } from '../hourScale';
+import { FOLD_HEIGHT, MIN_CARD_PX, buildHourScale, foldCountText, foldLabel, scaledBox, stackedBoxes } from '../hourScale';
 import { fitHourHeight } from '../useFitHourHeight';
 
 const seg = (startHour: number, endHour: number) => ({ startHour, endHour, continuesBefore: false, continuesAfter: false });
@@ -82,5 +82,28 @@ describe('buildHourScale', () => {
     const s = buildHourScale(9, 18, { early: true, late: true }, 115);
     expect(s.totalPx).toBe(2 * FOLD_HEIGHT + 9 * 115);
     expect(s.y(10)).toBe(FOLD_HEIGHT + 115);
+  });
+});
+
+describe('stackedBoxes', () => {
+  const s = buildHourScale(9, 18, { early: true, late: true }, 52);
+
+  test('moves a card under a short one that ended before it, and keeps its end', () => {
+    const [short, next] = stackedBoxes([seg(9, 9.25), seg(9.25, 10)], s);
+    expect(short.heightPx).toBe(MIN_CARD_PX);
+    expect(next.topPx).toBe(short.topPx + MIN_CARD_PX + 1);
+    expect(next.topPx + next.heightPx).toBe(s.y(10) - 2);
+  });
+
+  test('leaves events that overlap in time in place, so they share the day in columns', () => {
+    const both = [seg(9, 10), seg(9.5, 10.5)];
+    expect(stackedBoxes(both, s)).toEqual(both.map((one) => scaledBox(one, s)));
+  });
+
+  test('stops moving cards before they sit at the wrong time', () => {
+    const rush = [0, 1, 2, 3, 4, 5].map((i) => seg(9 + i / 12, 9 + (i + 1) / 12));
+    stackedBoxes(rush, s).forEach((box, i) => {
+      expect(box.topPx - scaledBox(rush[i], s).topPx).toBeLessThanOrEqual(24);
+    });
   });
 });
