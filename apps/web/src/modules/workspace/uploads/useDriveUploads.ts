@@ -14,6 +14,7 @@ import type { FetchLike, Transport } from '../../../api/http';
 import { isRasterImage, makeDriveThumbnail } from '../../../lib/driveThumbnail';
 import { randomUuid } from '../../../lib/randomUuid';
 import { isAbortError, isFinalError, UploadRefusedError } from './uploadErrors';
+import { putThumbnailWithRetry } from './thumbnailRetry';
 
 /** One step of an upload, in order. A failed item names the step it failed at. */
 export type UploadStep = 'hashing' | 'starting' | 'uploading' | 'finishing' | 'attaching';
@@ -71,6 +72,8 @@ export interface UploadQueueDeps {
   onThumbnailStored?: () => void;
   /** How long a cancel during `attaching` waits for the attach answer before aborting (default 30 s). */
   attachCancelWaitMs?: number;
+  /** How long a refused thumbnail waits before its next try (default: Retry-After or backoff). */
+  thumbnailRetryDelayMs?: (error: unknown, retriesSoFar: number) => number;
   makeThumbnail?: (source: UploadSource) => Promise<Blob | null>;
 }
 
@@ -558,7 +561,11 @@ export class DriveUploadQueue {
     }
   }
 
-  /** A thumbnail failure never fails the upload: it is made and stored best effort. */
+  /**
+   * A thumbnail failure never fails the upload: it is made and stored best effort, waiting
+   * out a busy refusal (503 with its Retry-After) within the retry limit, because the bytes
+   * are dropped once the row settles and a dropped refusal would keep the file's icon.
+   */
   private async tryThumbnail(item: InternalItem, assetId: string): Promise<void> {
     try {
       if (!item.bytes || !item.source) return;
@@ -571,7 +578,14 @@ export class DriveUploadQueue {
       if (!thumbnail) return;
       // The queue may have ended (unmount, epoch change) while the thumbnail was made.
       if (item.controller.signal.aborted) return;
-      await setAssetThumbnail(this.deps.transport, assetId, thumbnail, item.controller.signal);
+      const stored = await putThumbnailWithRetry({
+        put: async () => {
+          await setAssetThumbnail(this.deps.transport, assetId, thumbnail, item.controller.signal);
+        },
+        signal: item.controller.signal,
+        delayMs: this.deps.thumbnailRetryDelayMs,
+      });
+      if (!stored) return;
       // The attach refresh already read the asset without its thumbnail; read once more now
       // that the thumbnail is stored, unless the queue ended in the meantime. Inside this
       // try, so a throwing refresh cannot fail the upload either.
