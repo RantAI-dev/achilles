@@ -5,7 +5,8 @@ import { formatHour, formatShortDate } from '../../lib/schedule';
 import { FOLD_HEIGHT, foldLabel, type FoldEdge, type HourScale } from './hourScale';
 import type { useSlotKeys } from './useSlotKeys';
 
-const LABEL = 'px-2 pt-1.5 flex items-start text-[11px] font-medium text-muted-foreground tabular-nums select-none';
+const LABEL =
+  'absolute inset-x-0 top-0 -translate-y-1/2 px-2 flex items-center text-[11px] leading-4 text-muted-foreground tabular-nums select-none';
 
 /**
  * The hour labels of a day or week grid. A folded run of off-hours is one short row that opens
@@ -16,7 +17,9 @@ export const HourLabels: React.FC<{
   hasSecondaryTz: boolean;
   formatSecondaryHour: (hour: number) => string;
   onToggleFold: (edge: FoldEdge) => void;
-}> = ({ scale, hasSecondaryTz, formatSecondaryHour, onToggleFold }) => {
+  /** The current hour when today is on screen, else null. */
+  nowHour: number | null;
+}> = ({ scale, hasSecondaryTz, formatSecondaryHour, onToggleFold, nowHour }) => {
   const { workStartHour, workEndHour } = scale;
   // Folds stop at whole hours (see buildHourScale).
   const start = Math.floor(workStartHour);
@@ -30,7 +33,7 @@ export const HourLabels: React.FC<{
     requestAnimationFrame(() => column.current?.querySelector<HTMLElement>(`[data-fold-toggle="${edge}"]`)?.focus());
   };
   return (
-    <div ref={column} className="group/hours relative border-r border-border bg-background">
+    <div ref={column} className="group/hours sticky left-0 max-md:z-[25] border-r border-border bg-background">
       {scale.rows.map((row) =>
         row.kind === 'fold' && row.fold ? (
           <Tooltip key={`fold-${row.fold.edge}`} content={`Show ${foldLabel(row.fold)}`} side="right">
@@ -51,12 +54,27 @@ export const HourLabels: React.FC<{
           <div
             key={row.hour}
             style={{ height: `${row.heightPx}px` }}
-            className={`${LABEL} ${hasSecondaryTz ? 'justify-between gap-1' : 'justify-end'}`}
+            className="relative"
           >
-            {hasSecondaryTz && <span className="opacity-65">{formatSecondaryHour(row.hour)}</span>}
-            <span>{formatHour(row.hour)}</span>
+            {/* Each label sits on its hour line. The grid's top edge has no room for one, the folded row
+                above already ends with its hour, and the now pill replaces a label it would cover. */}
+            {row.hour > (scale.early?.to ?? 0) && !(nowHour !== null && Math.abs(scale.y(row.hour) - scale.y(nowHour)) < 17) && (
+              <span className={`${LABEL} ${hasSecondaryTz ? 'justify-between gap-1' : 'justify-end'}`}>
+                {hasSecondaryTz && <span className="opacity-65">{formatSecondaryHour(row.hour)}</span>}
+                <span>{formatHour(row.hour)}</span>
+              </span>
+            )}
           </div>
         )
+      )}
+      {nowHour !== null && (
+        <span
+          data-now-pill
+          style={{ top: `${scale.y(nowHour)}px` }}
+          className="pointer-events-none absolute right-1 z-10 -translate-y-1/2 rounded-[5px] bg-foreground px-[5px] text-[11px] font-semibold leading-[18px] tabular-nums text-background"
+        >
+          {formatHour(Math.floor(nowHour * 60) / 60)}
+        </span>
       )}
       {canFoldEarly && (
         <FoldButton label={`Fold ${foldLabel({ edge: 'early', from: 0, to: start })}`} edge="early" top={scale.y(start) - 22} onClick={() => toggle('early')} />

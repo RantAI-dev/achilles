@@ -18,6 +18,7 @@ function Column() {
         scale={scale}
         hasSecondaryTz={false}
         formatSecondaryHour={String}
+        nowHour={null}
         onToggleFold={(edge: FoldEdge) => setFolded((f) => ({ ...f, [edge]: !f[edge] }))}
       />
     </TooltipProvider>
