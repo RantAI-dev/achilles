@@ -4,6 +4,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import React, { useState } from 'react';
 import { API_ONLY } from '../../../auth/__tests__/fakeServer';
+import { createAppRuntime } from '../../../api/runtime';
+import { createDemoRuntime } from '../../../demo';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { AccessProvider, useAccess } from '../../../api/AccessProvider';
 import type { MeetingDetail } from '../../../api/clients/meetings';
@@ -1081,4 +1084,110 @@ describe('recordings list drops a deleted recording live', () => {
     });
     expect(view.container.querySelectorAll('li')).toHaveLength(2);
   });
+});
+
+describe('a remote delete closes the open player', () => {
+  const SEED_MEETING_ID = '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4d01';
+  function deletedFrame(meetingId: string, recordingId: string) {
+    return {
+      type: 'event',
+      event: {
+        id: `ev-del-${recordingId}`,
+        type: 'meeting.recording_deleted',
+        occurredAt: T1,
+        tenantId: 'org-1',
+        data: { meetingId, recordingId },
+      },
+    };
+  }
+  function expectDeletedToast(toasts: ToastCall[]) {
+    const hits = toasts.filter((t) => t.title === 'Recording deleted');
+    expect(hits).toHaveLength(1);
+    expect(hits[0].description).toContain('deleted');
+  }
+
+  it('Door 2: the live deleted frame closes the player with a notice, after a plain refetch leaves it open', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-kept' }),
+        makeRecording({ id: 'rec-playing', durationSeconds: 61, createdAt: '2026-12-14T16:00:00.000Z', updatedAt: '2026-12-14T16:00:00.000Z' }),
+      ],
+      10
+    );
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const toasts: ToastCall[] = [];
+    const view = render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={createFakeRuntime(server, fakeWs.ws)}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={MEETING_ID} isHost={false} viewerZone="UTC" showToast={(t, d, tone) => toasts.push({ title: t, description: d, tone })} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+    await user.click(within(rowContaining(/1:01/)).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-playing-'));
+
+    // A transient refetch that still contains the recording must not close the player or toast.
+    await act(async () => {
+      await qc.invalidateQueries({ predicate: (q) => q.queryKey.includes('recordings') });
+    });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(toasts.filter((t) => t.title === 'Recording deleted')).toHaveLength(0);
+
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-playing');
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-playing'));
+      await tick();
+    });
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expectDeletedToast(toasts);
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+  }, 20000);
+
+  it('Door 1: a host delete over the demo door closes a viewer player with a notice', async () => {
+    const demo = createDemoRuntime();
+    demo.fetch.setActingUser(JORDAN_ID);
+    const listRes = await demo.fetch(`/v1/meetings/${SEED_MEETING_ID}/recordings`);
+    expect(listRes.status).toBe(200);
+    const recordingId = ((await listRes.json()) as { data: Array<{ id: string }> }).data[0].id;
+    const runtime = createAppRuntime({ mode: 'demo', hybrid: false, apiBaseUrl: '', wsBaseUrl: '' }, demo);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const toasts: ToastCall[] = [];
+    render(
+      <QueryClientProvider client={qc}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+            <StageBox>
+              <MeetingRosterSync />
+              <MeetingRecordingsPanel meetingId={SEED_MEETING_ID} isHost={false} viewerZone="UTC" showToast={(t, d, tone) => toasts.push({ title: t, description: d, tone })} />
+            </StageBox>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>
+    );
+    runtime.ws.connect();
+    await waitFor(() => expect(runtime.ws.state()).toBe('open'));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+
+    demo.fetch.setActingUser(ALEX_ID);
+    const delRes = await demo.fetch(`/v1/meetings/${SEED_MEETING_ID}/recordings/${recordingId}`, { method: 'DELETE' });
+    expect(delRes.status).toBe(204);
+    demo.fetch.setActingUser(JORDAN_ID);
+
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expectDeletedToast(toasts);
+    expect(await screen.findByText('No recordings yet.')).toBeTruthy();
+  }, 20000);
 });
