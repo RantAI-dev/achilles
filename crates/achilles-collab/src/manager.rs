@@ -312,14 +312,10 @@ impl RoomManager {
             None => Err(Close::plain(CLOSE_TRY_AGAIN_LATER)),
             Some(Found::Open { tx, .. }) => Ok(tx),
             Some(Found::Opened { tx, rx, room_id }) => {
-                let init = RoomInit {
-                    shared: Arc::clone(shared),
-                    asset_id,
-                    org_id,
-                    room_id,
-                    handler,
-                    rx,
-                };
+                // `RoomInit::new` builds the room's registration before the spawn, so the
+                // slot is released even if the task is dropped before its first poll.
+                let init =
+                    RoomInit::new(Arc::clone(shared), asset_id, org_id, room_id, handler, rx);
                 tokio::spawn(room::run(init));
                 Ok(tx)
             }
@@ -369,12 +365,19 @@ async fn ask_all(
     clippy::unwrap_used,
     clippy::expect_used,
     clippy::panic,
+    clippy::unimplemented,
     reason = "tests"
 )]
 mod tests {
-    use std::collections::HashMap;
+    use std::any::Any;
+    use std::collections::{BTreeSet, HashMap};
 
-    use achilles_crdt::{CompactOutcome, CrdtError, DocState, UpdateAck};
+    use achilles_crdt::{
+        BlobCheckError, Changes, CompactOutcome, CompactionExtractor, CrdtAssetHandler, CrdtError,
+        DocState, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+        UpdateAck, WireUpdate,
+    };
+    use yrs::Doc;
 
     use super::*;
     use crate::access::DocumentAccess;
@@ -417,6 +420,59 @@ mod tests {
             _asset_id: Uuid,
         ) -> BoxFuture<'a, Result<Option<DocumentAccess>, AccessError>> {
             Box::pin(async { Ok(None) })
+        }
+    }
+
+    /// Never called: `route` only looks the handler up, and the room task never polls.
+    struct StubHandler;
+
+    impl CompactionExtractor for StubHandler {
+        fn kind(&self) -> AssetKind {
+            unimplemented!("the handler is never called")
+        }
+
+        fn extract(&self, _doc: &Doc) -> Result<ExtractedContent, ExtractError> {
+            unimplemented!("the handler is never called")
+        }
+    }
+
+    impl CrdtAssetHandler for StubHandler {
+        fn limits(&self) -> HandlerLimits {
+            unimplemented!("the handler is never called")
+        }
+
+        fn roots(&self) -> &'static [(&'static str, RootKind)] {
+            unimplemented!("the handler is never called")
+        }
+
+        fn room_state(&self, _doc: &Doc) -> Box<dyn Any + Send> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn check_update(
+            &self,
+            _doc: &Doc,
+            _update: &WireUpdate,
+            _state: &mut (dyn Any + Send),
+        ) -> Result<(), HandlerViolation> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn validate_changes(
+            &self,
+            _doc: &Doc,
+            _changes: &Changes,
+            _state: &mut (dyn Any + Send),
+        ) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn check_blobs<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _ids: &'a BTreeSet<Uuid>,
+        ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
+            Box::pin(async move { unimplemented!("the handler is never called") })
         }
     }
 
@@ -472,6 +528,43 @@ mod tests {
             manager.access_epoch(),
             before + 1,
             "the epoch bump is what covers a join whose check raced the recheck"
+        );
+    }
+
+    #[test]
+    fn a_room_dropped_before_its_first_poll_releases_its_org_place() {
+        let handler: Arc<dyn CrdtAssetHandler> = Arc::new(StubHandler);
+        let manager = RoomManager::new(
+            CollabConfig {
+                max_rooms: 10,
+                max_rooms_per_org: 1,
+                ..CollabConfig::default()
+            },
+            Arc::new(StubStore),
+            Arc::new(StubAccess),
+            HashMap::from([(AssetKind::Doc, handler)]),
+        );
+        let org = Uuid::now_v7();
+        let user = Uuid::now_v7();
+        // A current-thread runtime whose block_on returns without yielding after `route`
+        // spawns the room task: the task is dropped before its first poll when the runtime
+        // goes, and its place must still be the organization's again.
+        let first = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let opened =
+            first.block_on(async { manager.route(Uuid::now_v7(), org, AssetKind::Doc, user) });
+        assert!(opened.is_ok(), "the first room opens");
+        drop(opened);
+        drop(first);
+        let second = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let reopened =
+            second.block_on(async { manager.route(Uuid::now_v7(), org, AssetKind::Doc, user) });
+        assert!(
+            reopened.is_ok(),
+            "the dropped room's place is the organization's again"
         );
     }
 }
