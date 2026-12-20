@@ -646,6 +646,63 @@ describe('recurring events in the Calendar form and views', () => {
     });
   });
 
+  // Before the master loads, a moved time on a "following" check must send the stored rule
+  // with the shifted start, so the API expands the later dates at the new time — not the
+  // stored tail at the old one.
+  it('a moved time on "this and following" before the series loads sends the stored rule at the shifted start', async () => {
+    const { calls } = await setupRecurrence({
+      events: [{ ...occurrence(K0), roomId: ROOM_ID }, { ...occurrence(K1), roomId: ROOM_ID }],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => new Promise<Response>(() => {}),
+        [`PATCH /v1/calendar/events/${MASTER}`]: () => envelope(409, 'room_booking_conflict'),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('combobox', { name: 'Start time' }));
+    await user.click(await screen.findByRole('option', { name: '15:00' }));
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await user.click(await screen.findByRole('button', { name: /This and following events/ }));
+    await screen.findByText('This room is already booked for the selected time.');
+
+    await waitFor(() => {
+      const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+      expect(availability[availability.length - 1]?.body).toMatchObject({
+        startLocal: '2026-12-10T15:00:00', timeZone: 'UTC', durationMinutes: 60,
+        excludeEventId: MASTER, editScope: 'following', instanceStart: K1, rrule: SERIES_RULE,
+      });
+    });
+  });
+
+  it('a moved date before the series loads sends the weekday-shifted rule at the new date', async () => {
+    const { calls } = await setupRecurrence({
+      events: [{ ...occurrence(K0), roomId: ROOM_ID }, { ...occurrence(K1), roomId: ROOM_ID }],
+      handlers: {
+        [`GET /v1/calendar/events/${MASTER}`]: () => new Promise<Response>(() => {}),
+      },
+    });
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByText('Platform standup'))[1]);
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await user.click(await screen.findByRole('button', { name: 'Event date' }));
+    await waitFor(() => expect(document.querySelector('[role="grid"]') !== null).toBe(true));
+    const grid = document.querySelector<HTMLElement>('[role="grid"]')!;
+    const day = [...grid.querySelectorAll<HTMLButtonElement>('button[aria-label]')]
+      .find((b) => /December 11th/.test(b.getAttribute('aria-label') ?? ''));
+    expect(day).toBeTruthy();
+    await user.click(day!);
+    await waitFor(() => expect(document.querySelector('[role="grid"]') === null).toBe(true));
+
+    await waitFor(() => {
+      const availability = calls.filter((c) => c.path === '/v1/calendar/rooms/availability');
+      expect(availability[availability.length - 1]?.body).toMatchObject({
+        startLocal: '2026-12-11T10:00:00', timeZone: 'UTC', durationMinutes: 60,
+        excludeEventId: MASTER, editScope: 'all', rrule: 'FREQ=WEEKLY;BYDAY=MO,FR;COUNT=6',
+      });
+    });
+  });
+
   it('a room series clashing on one Wednesday names that Wednesday in the footer and marks its preview row', async () => {
     await setupRecurrence({
       handlers: {
