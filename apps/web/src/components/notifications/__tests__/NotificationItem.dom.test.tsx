@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NotificationItem } from '../NotificationItem';
@@ -75,7 +76,7 @@ describe('NotificationItem', () => {
       name: /You no longer have access to this item/,
     });
     expect(row.getAttribute('aria-disabled')).toBe('true');
-    expect(screen.queryByText('Confidential text')).toBeNull();
+    expectAbsent(screen.queryByText('Confidential text'));
 
     await user.click(row);
     fireEvent.keyDown(row, { key: 'Enter' });
@@ -118,7 +119,7 @@ describe('NotificationItem', () => {
       />
     );
 
-    expect(screen.queryByRole('button', { name: 'Mark as read' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Mark as read' }));
   });
 
   it('keeps the mark-as-read button on a restricted unread row', async () => {
@@ -176,6 +177,6 @@ describe('NotificationItem', () => {
         now={now}
       />
     );
-    expect(screen.queryByRole('button', { name: /Unread/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Unread/ }));
   });
 });

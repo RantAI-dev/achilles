@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DesktopNotifyBanner } from '../DesktopNotifyBanner';
@@ -61,17 +62,17 @@ describe('desktop notifications controls in the notification panel', () => {
     render(<NotificationPanel {...makePanelProps({ currentUserId: 'u-1' })} />);
 
     expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
-    expect(screen.queryByTestId('desktop-notify-setting')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-setting'));
   });
 
   it('permission default and declined: the Turn on setting row is the only control', () => {
     window.localStorage.setItem('achilles.desktopNotify.declined.u-1', '1');
     render(<NotificationPanel {...makePanelProps({ currentUserId: 'u-1' })} />);
 
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     expect(screen.getByTestId('desktop-notify-setting')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn on desktop notifications' })).toBeTruthy();
-    expect(screen.queryByRole('switch')).toBeNull();
+    expectAbsent(screen.queryByRole('switch'));
   });
 
   it('permission granted and not opted in: the banner is the only control', () => {
@@ -79,8 +80,8 @@ describe('desktop notifications controls in the notification panel', () => {
     render(<NotificationPanel {...makePanelProps({ currentUserId: 'u-1' })} />);
 
     expect(screen.getByTestId('desktop-notify-banner')).toBeTruthy();
-    expect(screen.queryByTestId('desktop-notify-setting')).toBeNull();
-    expect(screen.queryByRole('switch')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-setting'));
+    expectAbsent(screen.queryByRole('switch'));
   });
 
   it('permission granted and opted in: the on switch is the only control', () => {
@@ -88,7 +89,7 @@ describe('desktop notifications controls in the notification panel', () => {
     window.localStorage.setItem('achilles.desktopNotify.enabled.u-1', '1');
     render(<NotificationPanel {...makePanelProps({ currentUserId: 'u-1' })} />);
 
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     expect(screen.getByTestId('desktop-notify-setting')).toBeTruthy();
     expect(screen.getByRole('switch', { name: 'Desktop notifications' }).getAttribute('aria-checked')).toBe('true');
   });
@@ -98,17 +99,17 @@ describe('desktop notifications controls in the notification panel', () => {
     render(<NotificationPanel {...makePanelProps({ currentUserId: 'u-1' })} />);
 
     expect(screen.getByText(BLOCKED_TEXT)).toBeTruthy();
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     // No control inside the setting row itself; the header's DND menu button is unrelated.
-    expect(screen.getByTestId('desktop-notify-setting').querySelector('button, [role="switch"]')).toBeNull();
+    expectAbsent(screen.getByTestId('desktop-notify-setting').querySelector('button, [role="switch"]'));
   });
 
   it('without the Notification API neither control shows', () => {
     GLOBAL.Notification = undefined;
     render(<NotificationPanel {...makePanelProps({ currentUserId: 'u-1' })} />);
 
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
-    expect(screen.queryByTestId('desktop-notify-setting')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
+    expectAbsent(screen.queryByTestId('desktop-notify-setting'));
   });
 
   it('Enable swaps the banner for the setting row with the switch on', async () => {
@@ -119,7 +120,7 @@ describe('desktop notifications controls in the notification panel', () => {
     await user.click(screen.getByRole('button', { name: 'Enable' }));
 
     await waitFor(() => {
-      expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+      expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     });
     const row = screen.getByTestId('desktop-notify-setting');
     expect(row.querySelector('[role="switch"]')?.getAttribute('aria-checked')).toBe('true');
@@ -132,7 +133,7 @@ describe('desktop notifications controls in the notification panel', () => {
 
     await user.click(screen.getByRole('button', { name: 'Not now' }));
 
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
     expect(screen.getByTestId('desktop-notify-setting')).toBeTruthy();
     expect(isDesktopDeclined('u-1')).toBe(true);
   });
@@ -153,7 +154,7 @@ describe('desktop notifications controls in the notification panel', () => {
     expect(isDesktopNotifyEnabled('u-1')).toBe(false);
     expect(isDesktopDeclined('u-1')).toBe(true);
     expect(screen.getByRole('switch', { name: 'Desktop notifications' }).getAttribute('aria-checked')).toBe('false');
-    expect(screen.queryByTestId('desktop-notify-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('desktop-notify-banner'));
   });
 
   it('the setting row follows a permission the banner just requested', async () => {
@@ -173,7 +174,7 @@ describe('desktop notifications controls in the notification panel', () => {
     await waitFor(() => {
       expect(screen.getByRole('switch', { name: 'Desktop notifications' })).toBeTruthy();
     });
-    expect(screen.queryByRole('button', { name: 'Turn on desktop notifications' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Turn on desktop notifications' }));
     expect(screen.getByRole('switch', { name: 'Desktop notifications' }).getAttribute('aria-checked')).toBe('true');
   });
 });

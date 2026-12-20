@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../test/expectAbsent';
 import { useState } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { usePhoneBack } from '../usePhoneBack';
-
-const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
 
 function Page({ name, open, onClose }: { name: string; open: boolean; onClose: () => void }) {
   usePhoneBack(open, onClose);
@@ -41,16 +40,15 @@ afterEach(() => {
 describe('usePhoneBack', () => {
   it('keeps a page that opens as another closes, and Back then closes it', async () => {
     render(<Pages />);
-    await settle();
-    expect(screen.getByText('menu')).toBeTruthy();
+    await waitFor(() => expect(screen.getByText('menu')).toBeTruthy());
 
     act(() => swap());
-    await settle();
-    expect(screen.queryByText('menu')).toBeNull();
-    expect(screen.getByText('thread')).toBeTruthy();
+    await waitFor(() => {
+      expectAbsent(screen.queryByText('menu'));
+      expect(screen.getByText('thread')).toBeTruthy();
+    });
 
     await act(async () => window.history.back());
-    await settle();
-    expect(screen.queryByText('thread')).toBeNull();
+    await waitFor(() => expectAbsent(screen.queryByText('thread')));
   });
 });
