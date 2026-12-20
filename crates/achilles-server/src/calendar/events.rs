@@ -511,7 +511,7 @@ pub(crate) async fn create_event(
             }
         }
     }
-    validate_optional_idempotency_header(idempotency_header, &mut combined);
+    let _ = validate_optional_idempotency_header(idempotency_header, &mut combined);
     if !combined.is_empty() {
         return ApiError::invalid(combined).into_response();
     }

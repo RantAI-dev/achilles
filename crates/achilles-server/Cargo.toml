@@ -184,5 +184,10 @@ required-features = ["pg-tests"]
 name = "workspace_thumbnail_pg"
 required-features = ["pg-tests"]
 
+# Idempotent team and calendar event creation, through the route in-process.
+[[test]]
+name = "idempotent_create_pg"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
