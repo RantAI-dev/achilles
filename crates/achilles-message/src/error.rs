@@ -111,4 +111,64 @@ mod tests {
         assert_eq!(internal.status(), 500);
         assert!(!internal.public_message().contains("secret sql details"));
     }
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl std::fmt::Display for CodeError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(std::borrow::Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn a_failover_storage_error_answers_unavailable_with_retry_after() {
+        let api = ApiError::from(MessageError::from(database_error("57P01")));
+        assert_eq!(api.code(), ErrorCode::Unavailable);
+        assert_eq!(api.status(), 503);
+        assert_eq!(api.retry_after(), Some(5));
+        assert!(!api.public_message().contains("database error"));
+    }
+
+    #[test]
+    fn a_refused_storage_error_stays_internal_without_a_retry_after() {
+        let api = ApiError::from(MessageError::from(database_error("23514")));
+        assert_eq!(api.code(), ErrorCode::Internal);
+        assert_eq!(api.status(), 500);
+        assert_eq!(api.retry_after(), None);
+        assert!(!api.public_message().contains("database error"));
+    }
 }
