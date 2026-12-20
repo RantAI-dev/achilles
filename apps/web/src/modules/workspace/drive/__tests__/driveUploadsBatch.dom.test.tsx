@@ -144,16 +144,22 @@ function gatedPutRuntime(recorded: RecordedRequest[]): { runtime: RuntimeHandle;
   };
 }
 
-/** A runtime whose `failAt`-th thumbnail store is refused before it reaches the demo door. */
+/**
+ * A runtime whose `failAt`-th thumbnail store is refused before it reaches the demo door,
+ * on every try: a one-off refusal is retried and lands now, so only a store that keeps
+ * refusing leaves its file with the type icon, which is what the test below asserts.
+ */
 function failingThumbnailRuntime(recorded: RecordedRequest[], failAt: number): { runtime: RuntimeHandle; attempts: () => number } {
   const base = driveRuntime(recorded);
   const inner = base.router.forFeature('workspace');
   let attempts = 0;
+  let refusedPath: string | null = null;
   const transport: Transport = {
     async request(req) {
       if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
         attempts += 1;
-        if (attempts === failAt) {
+        if (attempts === failAt) refusedPath = req.path;
+        if (req.path === refusedPath) {
           throw new ApiError({ status: 502, code: 'internal_error', message: 'thumbnail store failed' });
         }
       }
@@ -253,7 +259,9 @@ describe('a batch of 20 small images', () => {
     const startedAt = Date.now();
     await uploadSmallImages(20);
 
-    expect(await pollUntil(() => attempts() === 20 && thumbnailPuts(recorded) === 19)).toBe(true);
+    // Every first try has answered (20 attempts, 19 landed); the refused file's retries
+    // continue in the background and never land, so this reading then holds for good.
+    expect(await pollUntil(() => attempts() >= 20 && thumbnailPuts(recorded) === 19)).toBe(true);
     const delta = (await settledListReads(recorded)) - baseline;
     expect(delta).toBeGreaterThanOrEqual(activeLists);
     expect(delta).toBeLessThanOrEqual(readRoundBound(activeLists, Date.now() - startedAt));

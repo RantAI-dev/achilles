@@ -15,8 +15,9 @@ import { DriveUploadQueue } from './useDriveUploads';
  * The Drive's upload queue on the workspace door. Attaches and stored thumbnails ask a
  * scheduler to refresh the asset reads: the first landing after an idle period refreshes at
  * once, later landings while busy share at most one refresh per window, and emptying the
- * queue (or unmounting) flushes a pending refresh at once. A row settles only after its
- * thumbnail store answered, so the settle flush already sees the last thumbnail. The queue
+ * queue (or unmounting) flushes a pending refresh at once. A row settles after its first
+ * thumbnail store answered, so the settle flush sees it; a refused store's retries run in
+ * the background and refresh again if they land. The queue
  * and its scheduler belong to one session epoch and refresh that epoch only, so a discarded
  * queue never refreshes the next persona's reads; a persona switch cancels both and starts
  * fresh ones, and unmount cancels the queue after flushing.
