@@ -98,6 +98,7 @@ impl RoomManager {
     ) -> Arc<Self> {
         let caps = Caps {
             max_rooms: config.max_rooms,
+            max_rooms_per_org: config.max_rooms_per_org.min(config.max_rooms),
             byte_cap: config.byte_cap,
             org_cap: config.byte_cap.saturating_mul(config.org_share_percent) / 100,
         };
@@ -300,7 +301,12 @@ impl RoomManager {
         let Some(handler) = shared.handlers.get(&kind).cloned() else {
             return Err(Close::coded(CLOSE_FORBIDDEN));
         };
-        let found = lock(&shared.rooms).find_or_open(asset_id, org_id, shared.config.max_rooms);
+        let found = lock(&shared.rooms).find_or_open(
+            asset_id,
+            org_id,
+            shared.config.max_rooms,
+            shared.caps.max_rooms_per_org,
+        );
         match found {
             None if lock(&shared.rooms).is_closing() => Err(Close::plain(CLOSE_GOING_AWAY)),
             None => Err(Close::plain(CLOSE_TRY_AGAIN_LATER)),

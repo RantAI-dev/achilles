@@ -33,6 +33,9 @@ pub struct CollabConfig {
     pub awareness_max_bytes: usize,
     /// Open rooms the manager holds at once (item 15).
     pub max_rooms: usize,
+    /// The open rooms one organization may hold of `max_rooms`. A value above `max_rooms` is
+    /// clamped to it; joining a room that is already open never counts against it.
+    pub max_rooms_per_org: usize,
     /// Estimated document bytes, times `memory_multiple`, the manager holds at once (items 15, 21).
     pub byte_cap: u64,
     /// How many times its estimated document bytes a room counts against `byte_cap` (item 21).
@@ -81,6 +84,7 @@ impl Default for CollabConfig {
             awareness_interval: Duration::from_millis(100),
             awareness_max_bytes: 4096,
             max_rooms: 1000,
+            max_rooms_per_org: 500,
             byte_cap: 1024 * MIB as u64,
             memory_multiple: 8,
             org_share_percent: 50,
