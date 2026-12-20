@@ -1,5 +1,6 @@
 //! PostgreSQL pool and database helpers, the transactional outbox and scheduled jobs.
 
+pub mod idempotency;
 pub mod jobs;
 pub mod outbox;
 mod refusal;
