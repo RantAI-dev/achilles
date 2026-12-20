@@ -3,6 +3,7 @@ import { useDirectoryEntry } from '../../api/queries/useContacts';
 import { getTimezoneIana } from '../../lib/schedule';
 import { offsetFromViewer, toMinutes, type WorkingHours } from '../../lib/workingHours';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
+import { useActingCaller } from '../../store/useActingCaller';
 import { useWorkHoursPrefs } from './workHoursPrefs';
 
 export interface HourRange {
@@ -44,11 +45,13 @@ export function useProfileHours(userId: string | null | undefined): HourRange | 
 
 /**
  * The caller's own grid hours: a choice made on this browser, else the hours on their profile
- * (what colleagues see), else the company hours.
+ * (what colleagues see), else the company hours. The server gives a guest no profile hours, so a
+ * guest's directory is never asked for.
  */
-export function useOwnHours(userId: string, company: { workStartHour: number; workEndHour: number }) {
-  const { prefs, setHours, toggleFold } = useWorkHoursPrefs(userId);
-  const profile = useProfileHours(userId);
+export function useOwnHours(company: { workStartHour: number; workEndHour: number }) {
+  const { id: callerId, isGuest } = useActingCaller();
+  const { prefs, setHours, toggleFold } = useWorkHoursPrefs(callerId);
+  const profile = useProfileHours(isGuest ? null : callerId);
   const fallback: HourRange = profile ?? { start: company.workStartHour, end: company.workEndHour };
   const hours: HourRange = prefs.hours ?? fallback;
   const source: HoursSource = prefs.hours ? 'browser' : profile ? 'profile' : 'company';

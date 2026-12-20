@@ -1,6 +1,6 @@
 // Off-hours fold away in the Day and Week grids, and each person can set their own working hours.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { STORAGE_KEY, useWorkHoursStore, type WorkHoursPrefs } from '../workHoursPrefs';
 import userEvent from '@testing-library/user-event';
@@ -13,6 +13,8 @@ import {
 } from './calendarFullDay.harness';
 import { WorkingHoursRow } from '../WorkingHoursRow';
 import { ME } from '../../../auth/__tests__/fakeServer';
+import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { PERSON } from './calendarFocus.harness';
 
 const COMPANY = { workStartHour: 9, workEndHour: 18, workingDays: [1, 2, 3, 4, 5] };
 
@@ -84,7 +86,7 @@ describe('folded off-hours', () => {
     await mountView('day', '2026-12-15', {
       events: [early, standup],
       handlers: { 'GET /v1/calendar/settings': settingsHandler('09:00', '18:00') },
-      aside: <WorkingHoursRow company={COMPANY} />,
+      aside: <WorkingHoursRow live company={COMPANY} />,
     });
     await screen.findByText('Standup');
     await user.click(screen.getByRole('button', { name: /^Working hours: 09:00 to 18:00/ }));
@@ -138,7 +140,7 @@ describe('personal working hours', () => {
         'GET /v1/calendar/settings': settingsHandler('09:00', '18:00'),
         'GET /v1/contacts/directory': directoryWith({ days: [1, 2, 3, 4, 5], start: '06:00', end: '15:00' }),
       },
-      aside: <WorkingHoursRow company={COMPANY} />,
+      aside: <WorkingHoursRow live company={COMPANY} />,
     });
     await screen.findByText('Early gym');
     await user.click(await screen.findByRole('button', { name: /^Working hours: 06:00 to 15:00/ }));
@@ -146,12 +148,37 @@ describe('personal working hours', () => {
     expect(window.localStorage.getItem(STORAGE_KEY) === null).toBe(true);
   });
 
+  it('decide the event form warning, also while another person\'s calendar is open', async () => {
+    const own = { hours: { start: 6, end: 15 }, folded: { early: true, late: true } };
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ [ME.user.id]: own }));
+    resetAllStores();
+    const profile = { workingHours: { days: [1, 2, 3, 4, 5], start: '11:00', end: '20:00' }, timeZone: 'UTC' };
+    await mountView('day', '2026-12-15', {
+      handlers: {
+        'GET /v1/calendar/settings': settingsHandler('09:00', '18:00'),
+        'GET /v1/contacts/directory': () =>
+          Response.json({ data: [{ id: PERSON, displayName: 'Chris Morgan', email: 'c@test', role: 'member', managerId: null, teamIds: [], ...profile }], nextCursor: null }),
+      },
+    });
+    expect((await screen.findAllByRole('button', { name: 'Show 00:00–06:00' })).length).toBeGreaterThan(0);
+    act(() => useCalendarUiStore.getState().viewUserCalendar(PERSON));
+    // Their grid folds around the hours on their profile, not the caller's or the company's.
+    expect((await screen.findAllByRole('button', { name: 'Show 00:00–11:00' })).length).toBeGreaterThan(0);
+
+    const open = (startHour: number) => act(() => useCalendarUiStore.getState().openCreateEventModal({ date: '2026-12-15', startHour }));
+    open(7);
+    await screen.findByRole('combobox', { name: 'Start time' });
+    expect(screen.queryByText('This time is outside your working hours.') === null).toBe(true);
+    open(16);
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
+  });
+
   it('offer half hours, so a company day of 08:30 to 17:30 shows and can be picked back', async () => {
     const user = userEvent.setup();
     await mountView('day', '2026-12-15', {
       events: [standup],
       handlers: { 'GET /v1/calendar/settings': settingsHandler('08:30', '17:30') },
-      aside: <WorkingHoursRow company={{ ...COMPANY, workStartHour: 8.5, workEndHour: 17.5 }} />,
+      aside: <WorkingHoursRow live company={{ ...COMPANY, workStartHour: 8.5, workEndHour: 17.5 }} />,
     });
     await screen.findByText('Standup');
     await user.click(screen.getByRole('button', { name: /^Working hours: 08:30 to 17:30/ }));
@@ -174,7 +201,7 @@ describe('personal working hours', () => {
     await mountView('day', '2026-12-15', {
       events: [standup],
       handlers: { 'GET /v1/calendar/settings': settingsHandler('09:00', '18:00') },
-      aside: <WorkingHoursRow company={COMPANY} />,
+      aside: <WorkingHoursRow live company={COMPANY} />,
     });
     await screen.findByText('Standup');
     await user.click(screen.getByRole('button', { name: /^Working hours: 09:00 to 18:00/ }));
