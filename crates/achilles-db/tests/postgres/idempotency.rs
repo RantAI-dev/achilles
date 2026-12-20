@@ -44,6 +44,10 @@ async fn member(pool: &PgPool, org_id: Uuid, role: &str) -> Uuid {
     user_id
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the helper mirrors the claim signature"
+)]
 async fn claim(
     pool: &PgPool,
     org_id: Uuid,

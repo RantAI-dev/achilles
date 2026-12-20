@@ -430,7 +430,7 @@ async fn replay_after_hard_delete_is_404_and_mismatch_is_409() {
 #[tokio::test]
 async fn replay_after_caller_deactivated_is_unauthenticated() {
     let db = TestDb::new().await;
-    let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
+    let (org_id, _owner, _guest) = setup_org_and_users(&db.pool).await;
     let actor = member(&db.pool, org_id, "member").await;
     let svc = EventService::new(db.pool.clone());
 
