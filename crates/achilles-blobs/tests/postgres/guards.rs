@@ -4,10 +4,13 @@
 //! `FOR SHARE` lock against a concurrent delete.
 
 use achilles_blobs::{
-    BLOB_RECLAIM_JOB, BlobQuotaGuard, BlobReclaimHandler, BlobScanHook, NoQuota, NoScan,
-    lock_ready_blob, register_job_handlers_with_quota_guard,
+    BLOB_DELETE_OBJECT_JOB, BLOB_RECLAIM_JOB, BlobDeleteObjectHandler, BlobQuotaGuard,
+    BlobReclaimHandler, BlobScanHook, NoQuota, NoScan, lock_ready_blob,
+    register_job_handlers_with_quota_guard,
 };
-use achilles_db::jobs::{DueJob, JobContext, JobError, JobRegistry, ScheduledJobHandler};
+use achilles_db::jobs::{
+    DueJob, JobContext, JobError, JobRegistry, ScheduledJobHandler, run_due_jobs_for_org,
+};
 
 use super::*;
 
@@ -566,8 +569,7 @@ async fn reclaim_releases_and_the_release_rolls_back_when_a_reference_remains() 
         write_release_marker: true,
         ..RecordingGuard::default()
     };
-    let handler =
-        BlobReclaimHandler::new(f.store.clone()).with_quota_guard(Arc::new(guard.clone()));
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(guard.clone()));
     run_reclaim(&f, &handler, org_id, blob_id).await;
 
     let releases = guard.of_kind("release");
@@ -608,12 +610,29 @@ async fn reclaim_releases_and_deletes_an_unreferenced_blob() {
         write_release_marker: true,
         ..RecordingGuard::default()
     };
-    let handler =
-        BlobReclaimHandler::new(f.store.clone()).with_quota_guard(Arc::new(guard.clone()));
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(guard.clone()));
     run_reclaim(&f, &handler, org_id, blob_id).await;
 
     assert_eq!(guard.of_kind("release").len(), 1, "{:?}", guard.calls());
     assert_eq!(blob_count(&f, blob_id).await, 0, "the row is deleted");
+    assert_eq!(
+        f.store.keys(),
+        vec![key.clone()],
+        "the object stays until the post-commit delete runs"
+    );
+    let delete_registry = JobRegistry::new()
+        .register(Arc::new(BlobDeleteObjectHandler::new(f.store.clone())))
+        .unwrap();
+    run_due_jobs_for_org(
+        &f.db.pool,
+        &delete_registry,
+        org_id,
+        Some(BLOB_DELETE_OBJECT_JOB),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
     assert!(f.store.keys().is_empty(), "the object is deleted");
     assert_eq!(
         marker_count(&f, blob_id).await,
@@ -800,8 +819,7 @@ async fn reclaim_release_failure_retries_and_keeps_the_row_and_object() {
     let blob_id = insert_blob_row(&f, org_id, user_id, "ready").await;
     let key = format!("blobs/{org_id}/{blob_id}/attempt");
     f.store.put(&key, b"bytes", "image/png", "x.png");
-    let handler =
-        BlobReclaimHandler::new(f.store.clone()).with_quota_guard(Arc::new(AbortingRelease));
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(AbortingRelease));
     let job = reclaim_job(org_id, blob_id);
 
     let mut tx = f.db.pool.begin().await.unwrap();

@@ -16,12 +16,15 @@ use std::time::Duration;
 
 use achilles_auth::OrgRole;
 use achilles_blobs::{
-    BLOB_RECLAIM_JOB, BlobError, BlobReclaimHandler, BlobService, BoxFuture, Caller, NewBlob,
-    ObjectStore, StoreError, VerifiedObject, content_disposition, staging_key,
+    BLOB_DELETE_OBJECT_JOB, BLOB_RECLAIM_JOB, BlobDeleteObjectHandler, BlobError,
+    BlobReclaimHandler, BlobService, BoxFuture, Caller, NewBlob, ObjectStore, StoreError,
+    VerifiedObject, content_disposition, staging_key,
 };
 use achilles_core::request_id::RequestId;
 use achilles_core::s3_config::S3Config;
-use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
+use achilles_db::jobs::{
+    DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_jobs_for_org,
+};
 use achilles_perm::{PermissionService, PgPermissionService};
 use achilles_workspace::WorkspaceService;
 use achilles_workspace::caller::WorkspaceCaller;
@@ -351,11 +354,29 @@ async fn blob_row(pool: &PgPool, org_id: Uuid, blob_id: Uuid) -> Option<(String,
         .unwrap()
 }
 
+/// Runs the post-commit `blob.delete_object` jobs the reclaim scheduled, so assertions see the
+/// object the full flow deletes.
+async fn drain_delete_object(f: &Fixture, org_id: Uuid) {
+    let registry = JobRegistry::new()
+        .register(Arc::new(BlobDeleteObjectHandler::new(f.store.clone())))
+        .unwrap();
+    run_due_jobs_for_org(
+        &f.db.pool,
+        &registry,
+        org_id,
+        Some(BLOB_DELETE_OBJECT_JOB),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
+}
+
 /// Runs one due `blob.reclaim` for the blob through the real handler, in its own transaction.
 async fn run_reclaim(f: &Fixture, org_id: Uuid, blob_id: Uuid) {
     let contributors: Contributors = Arc::from(Vec::new());
     let guard = Arc::new(PgBlobQuotaGuard::new(LIMIT, contributors));
-    let handler = BlobReclaimHandler::new(f.store.clone()).with_quota_guard(guard);
+    let handler = BlobReclaimHandler::new().with_quota_guard(guard);
     let job = DueJob {
         id: Uuid::now_v7(),
         org_id,
@@ -371,6 +392,7 @@ async fn run_reclaim(f: &Fixture, org_id: Uuid, blob_id: Uuid) {
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    drain_delete_object(f, org_id).await;
 }
 
 /// Pending `blob.reclaim` job ids for the blob, earliest `run_at` first.
@@ -401,7 +423,7 @@ async fn run_reclaim_job(f: &Fixture, job_id: Uuid) {
     .unwrap();
     let contributors: Contributors = Arc::from(Vec::new());
     let guard = Arc::new(PgBlobQuotaGuard::new(LIMIT, contributors));
-    let handler = BlobReclaimHandler::new(f.store.clone()).with_quota_guard(guard);
+    let handler = BlobReclaimHandler::new().with_quota_guard(guard);
     let job = DueJob {
         id: job_id,
         org_id: row.0,
@@ -411,12 +433,14 @@ async fn run_reclaim_job(f: &Fixture, job_id: Uuid) {
         run_at_ms: row.2,
         attempts: 0,
     };
+    let org_id = row.0;
     let mut tx = f.db.pool.begin().await.unwrap();
     handler
         .run(&mut tx, &job, &JobContext { now_ms: 0 })
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    drain_delete_object(f, org_id).await;
 }
 
 #[tokio::test]
