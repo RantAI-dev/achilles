@@ -183,7 +183,7 @@ export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) =>
             </Tooltip>
           )}
         </div>
-        <WorkingHoursRow company={calSettings} />
+        <WorkingHoursRow company={calSettings} live={live} />
 
         <p className={HEADING}>Holidays in {formatMonthYear(toIsoDate(miniMonthDate))}</p>
         {monthHolidays.length === 0 ? (

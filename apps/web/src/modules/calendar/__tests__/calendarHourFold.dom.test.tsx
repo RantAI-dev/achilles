@@ -1,11 +1,12 @@
 // Show and Fold in the hour column: each says whether its run is open, and focus moves to the
 // other one after a press instead of dropping to the page body.
 import { afterEach, describe, expect, it } from 'bun:test';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { HourLabels } from '../CalendarHourGrid';
+import { useFitHourHeight } from '../useFitHourHeight';
 import { buildHourScale, type FoldEdge } from '../hourScale';
 
 function Column() {
@@ -43,4 +44,15 @@ describe('hour column fold buttons', () => {
       expect(document.activeElement === screen.getByRole('button', { name: 'Show 00:00–09:00' })).toBe(true)
     );
   });
+});
+
+it('the stretch leaves out the bottom padding of the scroller', () => {
+  const saved = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  const scroller = document.body.appendChild(document.createElement('div'));
+  scroller.style.paddingBottom = '96px';
+  Object.defineProperty(scroller, 'clientHeight', { value: 1060 });
+  expect(renderHook(() => useFitHourHeight(scroller, 9, 64)).result.current).toBe(100);
+  scroller.remove();
+  globalThis.ResizeObserver = saved;
 });

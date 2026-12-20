@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { HOUR_HEIGHT } from '../calendarSegments';
+import { HOUR_HEIGHT, layoutSegments } from '../calendarSegments';
+import { foldCountText } from '../CalendarTimelineItems';
 import { FOLD_HEIGHT, buildHourScale, foldLabel, scaledBox } from '../hourScale';
 import { fitHourHeight } from '../useFitHourHeight';
 
@@ -43,6 +44,20 @@ describe('buildHourScale', () => {
     expect(s.isFolded(seg(17.75, 19)) === null).toBe(true);
     expect(s.isFolded(seg(8, 10)) === null).toBe(true);
     expect(scaledBox(seg(8, 10), s)).toEqual({ topPx: FOLD_HEIGHT + 2, heightPx: HOUR_HEIGHT - 4 });
+  });
+
+  test('columns come from the drawn boxes, so two events clipped to one fold edge sit side by side', () => {
+    const s = buildHourScale(9, 18, { early: true, late: true });
+    // 08:00-09:10 and 09:15-10:00 do not overlap in time, but both are drawn from the fold edge down.
+    const items = [{ id: 'a', segment: seg(8, 9 + 1 / 6) }, { id: 'b', segment: seg(9.25, 10) }];
+    expect(layoutSegments(items).map((l) => l.columns)).toEqual([1, 1]);
+    expect(layoutSegments(items, (x) => scaledBox(x, s)).map((l) => l.column)).toEqual([0, 1]);
+  });
+
+  test('the fold pill counts busy blocks apart from events', () => {
+    expect(foldCountText(2, 0)).toBe('2 events');
+    expect(foldCountText(0, 1)).toBe('1 busy');
+    expect(foldCountText(1, 2)).toBe('1 event · 2 busy');
   });
 
   test('only the open hours get keyboard slots', () => {

@@ -1,5 +1,4 @@
 import React from 'react';
-import { useActingCaller } from '../../store/useActingCaller';
 import { useOwnHours } from './useOwnHours';
 import { AlertTriangle } from 'lucide-react';
 import type { CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
@@ -50,8 +49,9 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
   selectedDateIsWorking,
   fieldErrors,
 }) => {
-  // Warn against the hours the grid shades, which are the person's own.
-  const { hours: ownHours } = useOwnHours(useActingCaller().id, calSettings);
+  // The event is the caller's, so warn against the caller's hours, also while another person's
+  // calendar is on screen.
+  const { hours: ownHours } = useOwnHours(calSettings);
   const todayIso = useCalendarTodayIso(getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone)));
   const startNumber = Number(startHour);
   const durationNumber = Number(duration);

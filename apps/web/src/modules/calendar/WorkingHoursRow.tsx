@@ -1,10 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChevronDown, Clock } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
 import { Select } from '../../components/ui/select';
 import { formatHour, formatWorkingDaysLabel } from '../../lib/schedule';
-import { useActingCaller } from '../../store/useActingCaller';
 import { useOwnHours } from './useOwnHours';
 
 /** Half-hour steps from `from` to `to`, plus `keep` when it falls between steps (a profile's 08:15). */
@@ -29,15 +28,21 @@ export function nextHours(current: { start: number; end: number }, pick: { start
 
 interface WorkingHoursRowProps {
   company: { workStartHour: number; workEndHour: number; workingDays: number[] };
+  /** False once the calendar is no longer the module on screen; the sidebar keeps it mounted. */
+  live: boolean;
 }
 
 /**
  * The caller's own working hours. The week and day grids fold the hours outside them; the row
  * shows the hours on the person's profile (or the company's) until they pick their own here.
  */
-export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company }) => {
-  const { id: callerId } = useActingCaller();
-  const { hours, prefs, fallback, fallbackSource, setHours } = useOwnHours(callerId, company);
+export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company, live }) => {
+  const { hours, prefs, fallback, fallbackSource, setHours } = useOwnHours(company);
+  const [open, setOpen] = useState(false);
+  // Browser Back leaves the calendar without a press outside, so the popover has to close itself.
+  useEffect(() => {
+    if (!live) setOpen(false);
+  }, [live]);
   const { start, end } = hours;
   const fallbackLabel = `${formatHour(fallback.start)}–${formatHour(fallback.end)}`;
   const fallbackName = fallbackSource === 'profile' ? 'profile' : 'company';
@@ -49,7 +54,7 @@ export const WorkingHoursRow: React.FC<WorkingHoursRowProps> = ({ company }) => 
   };
 
   return (
-    <PopoverRoot>
+    <PopoverRoot open={open && live} onOpenChange={setOpen}>
       <PopoverTrigger
         className="w-full h-8 flex items-center gap-2.5 rounded-md px-2 text-sm text-foreground hover:bg-sidebar-accent data-[popup-open]:bg-sidebar-accent transition-colors duration-150 min-w-0 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={`Working hours: ${formatHour(start)} to ${formatHour(end)}. Change`}

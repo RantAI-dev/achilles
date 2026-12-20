@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -100,5 +100,19 @@ describe('ContextSidebar mini calendar month', () => {
     act(() => useCalendarUiStore.getState().setViewMode('month'));
     expect(await screen.findByText('December 2026')).toBeTruthy();
     expectAbsent(screen.queryByText('November 2026'));
+  });
+});
+
+describe('ContextSidebar working hours', () => {
+  it('closes the popover when browser Back leaves the calendar', async () => {
+    mountSidebar();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /^Working hours: .* Change$/ }));
+    expect(await screen.findByRole('dialog', { name: 'Your working hours' })).toBeTruthy();
+    act(() => {
+      window.history.replaceState(null, '', '/home');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Your working hours' }) === null).toBe(true));
   });
 });
