@@ -23,6 +23,8 @@ mod guards;
 mod mime_guard;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "postgres/reclaim_post_commit.rs"]
+mod reclaim_post_commit;
 #[path = "postgres/server_object.rs"]
 mod server_object;
 
