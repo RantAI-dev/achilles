@@ -1,4 +1,5 @@
-// The look of the day and week grids: the event that is going on now.
+// The look of the day and week grids: one-line day heads, holidays with the all-day events, the
+// current time in the hour column, and the event that is going on now.
 import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanup, screen } from '@testing-library/react';
 import {
@@ -23,7 +24,48 @@ afterEach(() => {
   setSystemTime();
 });
 
+const holiday = {
+  id: 'hol-1',
+  occursOn: '2026-12-16',
+  name: 'Founders Day',
+  kind: 'company',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+const holidays = { 'GET /v1/calendar/holidays': () => Response.json({ data: [holiday], nextCursor: null }) };
+
 describe('the day and week grid', () => {
+  it('shows a holiday in the all-day row, and no row on a day without one', async () => {
+    await mountView('week', '2026-12-15', { handlers: holidays });
+    const chip = await screen.findByTitle('Company day off: Founders Day');
+    expect(chip.closest('[data-allday-row]') === null).toBe(false);
+
+    cleanup();
+    await mountView('day', '2026-12-15', { handlers: holidays });
+    await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 09:00' });
+    expect(document.querySelector('[data-allday-row]') === null).toBe(true);
+  });
+
+  it('puts the time in the hour column, and hides the hour label it would cover', async () => {
+    setSystemTime(new Date('2026-12-15T10:05:00.000Z'));
+    await mountView('week', '2026-12-15');
+    await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 09:00' });
+    const pill = document.querySelector('[data-now-pill]');
+    expect(pill?.textContent).toBe('10:05');
+    const labels = pill?.parentElement?.textContent ?? '';
+    expect(labels).toContain('09:00');
+    expect(labels).not.toContain('10:00');
+    expect(labels).toContain('11:00');
+    expect(document.querySelectorAll('[data-now-line]')).toHaveLength(1);
+  });
+
+  it('shows no current time in a week without today', async () => {
+    setSystemTime(new Date('2026-12-28T10:05:00.000Z'));
+    await mountView('week', '2026-12-15');
+    await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 09:00' });
+    expect(document.querySelectorAll('[data-now-pill], [data-now-line], [data-now-faint]')).toHaveLength(0);
+  });
+
   it('fills only the event that is going on now', async () => {
     setSystemTime(new Date('2026-12-15T10:05:00.000Z'));
     await mountView('day', '2026-12-15', {

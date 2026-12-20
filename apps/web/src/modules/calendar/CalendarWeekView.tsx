@@ -4,7 +4,6 @@ import { occurrenceKey } from './calendarOccurrence';
 import { SeriesMark } from './SeriesMark';
 import type { RoomResponse } from '../../api/clients/calendar';
 import {
-  formatDayHeader,
   getWeekday,
   type SecondaryTimezoneId,
   type TimezoneId,
@@ -23,7 +22,7 @@ import {
   OutsideHoursBands,
   WorkingHoursTint,
 } from './CalendarTimelineItems';
-import { TODAY_BADGE } from '../../lib/calendarTone';
+import { DayHead, HolidayChip, NowLine } from './CalendarDayHead';
 import {
   eventOccursOnDate,
   type CalendarBusyBlock,
@@ -114,17 +113,19 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
     mode: 'week',
   });
   const hasAnyAllDay = visibleWeekDates.some((iso) =>
-    events.some((ev) => ev.isAllDay && eventOccursOnDate(ev, iso))
+    holidayByDate.has(iso) || events.some((ev) => ev.isAllDay && eventOccursOnDate(ev, iso))
   );
+  const shownNow = visibleWeekDates.includes(todayIso) ? nowHour : null;
 
   return (
     <div
       ref={gridScroll.scrollRef}
       onScroll={gridScroll.onScroll}
       data-calendar-scroll="week"
-      className="flex-1 overflow-auto relative bg-background pb-24 [overflow-anchor:none]"
+      className="flex-1 overflow-auto relative bg-background pb-[var(--phone-tab-clear,0px)] [overflow-anchor:none]"
     >
-      <div className="min-w-[780px]">
+      {/* The week always fits the panel. Only a phone scrolls sideways, and there the hours stay put. */}
+      <div className="max-md:min-w-[780px]">
         <div data-sticky-header className="sticky top-0 z-30 bg-card/95 backdrop-blur-xs">
           <div
             className="grid border-b border-border"
@@ -139,90 +140,42 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
               onSecondaryTimezoneChange={onSecondaryTimezoneChange}
             />
 
-            {visibleWeekDates.map((iso, idx) => {
-              const { weekdayShort, dayNumber, monthShort } = formatDayHeader(iso);
-              const isToday = iso === todayIso;
-              const isWorking = workingDays.includes(getWeekday(iso));
-              const holiday = holidayByDate.get(iso);
-              const showMonthPrefix = idx === 0 || dayNumber === 1;
-
-              return (
-                <div
-                  key={iso}
-                  onClick={() => onSelectDay(iso)}
-                  className={`px-3 py-2 border-r border-border last:border-r-0 cursor-pointer transition-colors duration-150 ${
-                    isToday
-                      ? 'bg-primary/[0.03]'
-                      : !isWorking && showNonWorkingDays
-                        ? 'bg-muted/30'
-                        : 'hover:bg-muted/25'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className={`text-[11px] font-medium ${
-                        isToday ? 'text-foreground' : 'text-muted-foreground'
-                      }`}
-                    >
-                      {weekdayShort}
-                    </span>
-                    {!isWorking && (
-                      <span className="text-[10px] font-medium text-muted-foreground/75">Off</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1.5 mt-1">
-                    {isToday ? (
-                      <>
-                        {showMonthPrefix && (
-                          <span className="text-sm font-medium text-foreground tabular-nums">
-                            {monthShort}
-                          </span>
-                        )}
-                        <span className={`inline-flex h-6 min-w-6 items-center justify-center px-1 text-sm font-semibold tabular-nums ${TODAY_BADGE}`}>
-                          {dayNumber}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="inline-flex h-7 items-center text-base font-medium text-foreground tabular-nums tracking-[-0.01em]">
-                        {showMonthPrefix ? `${monthShort} ${dayNumber}` : dayNumber}
-                      </span>
-                    )}
-                  </div>
-                  {holiday && (
-                    <div
-                      title={holiday.name}
-                      className={`mt-1 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                        holiday.kind === 'public'
-                          ? 'cal-tone-red border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
-                          : 'cal-tone-yellow border-transparent bg-[var(--ce-bg)] text-[var(--ce-text)]'
-                      }`}
-                    >
-                      {holiday.name}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {visibleWeekDates.map((iso) => (
+              <div
+                key={iso}
+                onClick={() => onSelectDay(iso)}
+                className={`h-11 flex items-center px-2.5 border-r border-border last:border-r-0 cursor-pointer transition-colors duration-150 hover:bg-hover ${
+                  showNonWorkingDays && !workingDays.includes(getWeekday(iso)) ? 'bg-muted/40' : ''
+                }`}
+              >
+                <DayHead iso={iso} isToday={iso === todayIso} isPast={iso < todayIso} />
+              </div>
+            ))}
           </div>
 
           {hasAnyAllDay && (
-            <div
-              data-allday-row
-              className="grid border-t border-border/70 bg-card/60 max-h-40 overflow-y-auto"
-              style={{
-                gridTemplateColumns: `${timeColWidth} repeat(${visibleWeekDates.length}, minmax(0, 1fr))`,
-              }}
-            >
-              <div className="px-2 py-1.5 border-r border-border text-[10px] font-medium text-muted-foreground text-right">
-                All day
+            <div className="flex border-b border-border">
+              {/* Outside the row's own scroller, so it stays in view when a phone scrolls sideways. */}
+              <div
+                style={{ width: timeColWidth }}
+                className="sticky left-0 z-10 shrink-0 bg-card px-2 pt-1.5 border-r border-border text-[11px] leading-4 text-muted-foreground text-right"
+              >
+                all-day
               </div>
+              <div
+                data-allday-row
+                className="grid min-w-0 flex-1 max-h-40 overflow-y-auto"
+                style={{ gridTemplateColumns: `repeat(${visibleWeekDates.length}, minmax(0, 1fr))` }}
+              >
               {visibleWeekDates.map((iso) => {
                 const dayAllDay = events.filter((ev) => ev.isAllDay && eventOccursOnDate(ev, iso));
+                const holiday = holidayByDate.get(iso);
                 return (
                   <div
                     key={iso}
-                    className="px-1.5 py-1 border-r border-border last:border-r-0 flex flex-col gap-1 min-w-0"
+                    className="px-1 py-[3px] border-r border-border last:border-r-0 flex flex-col gap-[3px] min-w-0"
                   >
+                    {holiday && <HolidayChip holiday={holiday} />}
                     {dayAllDay.map((ev) => {
                       const cancelled = isCancelledEvent(ev);
                       const triggerKey = `week-allday-${iso}-${occurrenceKey(ev)}`;
@@ -234,7 +187,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                         >
                           <Popover.Trigger
                             data-popover-key={triggerKey}
-                            className={`@container flex w-full min-w-0 items-center gap-1 rounded-[5px] border transition-colors duration-150 px-1.5 py-0.5 text-left text-[11px] font-medium cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
+                            className={`@container flex w-full min-w-0 items-center h-[22px] shrink-0 gap-1 rounded-[5px] transition-colors duration-150 px-2 text-left text-xs font-medium cursor-pointer ${cancelled ? CANCELLED_CHIP_CLASS : COLOR_STYLES[ev.color]}`}
                           >
                             <SeriesMark row={ev} className="h-2.5 w-2.5 shrink-0" />
                             <span className={`min-w-0 flex-1 truncate ${cancelled ? 'line-through decoration-muted-foreground' : ''}`}>
@@ -265,6 +218,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
         </div>
@@ -281,6 +235,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
             hasSecondaryTz={hasSecondaryTz}
             formatSecondaryHour={formatSecondaryHour}
             onToggleFold={toggleFold}
+            nowHour={shownNow}
           />
 
           {visibleWeekDates.map((iso) => {
@@ -305,16 +260,7 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
                   onToggleFold={toggleFold}
                 />
 
-                {isToday && nowHour !== null && (
-                  <div
-                    data-now-line
-                    style={{ top: `${scale.y(nowHour)}px` }}
-                    className="pointer-events-none absolute left-0 right-0 z-20 flex items-center"
-                  >
-                    <span className="-ml-1 h-2 w-2 rounded-full bg-primary shrink-0" />
-                    <div className="h-0.5 flex-1 bg-primary" />
-                  </div>
-                )}
+                {shownNow !== null && <NowLine topPx={scale.y(shownNow)} isToday={isToday} />}
 
                 <CalendarTimelineItems
                   dateIso={iso}

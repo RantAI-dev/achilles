@@ -74,10 +74,14 @@ describe('buildHourScale', () => {
     expect(s.y(8.5)).toBe(FOLD_HEIGHT + HOUR_HEIGHT / 2);
   });
 
-  test('open hours grow to fill a tall panel, never below the normal height', () => {
-    // 9 open hours and two folds in a 1100px panel: (1100 - 64) / 9 = 115.
-    expect(fitHourHeight(1100, 9, 2 * FOLD_HEIGHT)).toBe(115);
-    expect(fitHourHeight(600, 9, 2 * FOLD_HEIGHT)).toBe(HOUR_HEIGHT);
+  test('open hours fill the panel, and keep their normal height when they cannot', () => {
+    // 9 open hours and two folds leave less than a quarter pixel of any panel blank.
+    for (const panel of [1100, 800, 600]) {
+      const used = 9 * fitHourHeight(panel, 9, 2 * FOLD_HEIGHT) + 2 * FOLD_HEIGHT;
+      expect(used).toBeLessThanOrEqual(panel);
+      expect(panel - used).toBeLessThan(0.25);
+    }
+    expect(fitHourHeight(400, 9, 2 * FOLD_HEIGHT)).toBe(HOUR_HEIGHT);
     expect(fitHourHeight(0, 9, 0)).toBe(HOUR_HEIGHT);
     const s = buildHourScale(9, 18, { early: true, late: true }, 115);
     expect(s.totalPx).toBe(2 * FOLD_HEIGHT + 9 * 115);
