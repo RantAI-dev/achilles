@@ -25,11 +25,21 @@ use crate::types::{AdmissionState, MeetingStatus};
 pub struct CallsLifecycleHook;
 
 fn map_err(err: MeetingError) -> LifecycleHookError {
-    LifecycleHookError(err.to_string())
+    let retry = match &err {
+        MeetingError::Internal { retry, .. } => *retry,
+        _ => achilles_core::error::RetryClass::Refused,
+    };
+    LifecycleHookError {
+        cause: err.to_string(),
+        retry,
+    }
 }
 
 fn map_sqlx(err: sqlx::Error) -> LifecycleHookError {
-    LifecycleHookError(err.to_string())
+    LifecycleHookError {
+        cause: err.to_string(),
+        retry: achilles_db::retry_class(&err),
+    }
 }
 
 impl ConversationLifecycleHook for CallsLifecycleHook {

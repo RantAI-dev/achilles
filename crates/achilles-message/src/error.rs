@@ -31,12 +31,56 @@ pub enum MessageError {
     Perm(#[from] PermError),
     #[error("audit failed: {0}")]
     Audit(#[from] AuditError),
-    /// Database or internal invariant failure; the cause is for server logs only.
+    #[error(transparent)]
+    Lifecycle(#[from] crate::lifecycle::LifecycleHookError),
+    /// The store failed; `cause` is for logs only, and `retry` is the shared
+    /// classification ([`achilles_db::retry_class`]) computed where the database
+    /// error was known, so a caller retrying its whole transaction can tell a
+    /// failover from a refusal of the row and from a wait already spent.
+    #[error("message storage failed: {cause}")]
+    Storage {
+        cause: String,
+        retry: achilles_core::error::RetryClass,
+    },
+    /// Internal invariant failure; the cause is for server logs only.
     #[error("message storage failed: {0}")]
     Internal(String),
 }
 
 impl MessageError {
+    /// A storage failure from a database error, classified by the shared retry rule.
+    #[must_use]
+    pub fn storage(err: &sqlx::Error) -> Self {
+        Self::Storage {
+            cause: err.to_string(),
+            retry: achilles_db::retry_class(err),
+        }
+    }
+
+    /// Whether a bounded fresh transaction may clear this failure.
+    #[must_use]
+    pub const fn is_retryable(&self) -> bool {
+        self.retry_class().is_retryable()
+    }
+
+    /// How a fresh transaction may clear this failure.
+    #[must_use]
+    pub const fn retry_class(&self) -> achilles_core::error::RetryClass {
+        match self {
+            Self::Storage { retry, .. } => *retry,
+            Self::Audit(err) => err.retry_class(),
+            Self::Perm(err) => err.retry_class(),
+            Self::Lifecycle(err) => err.retry,
+            Self::Invalid(_)
+            | Self::PermissionDenied
+            | Self::NotFound
+            | Self::Conflict(_)
+            | Self::OwnerTransferRequired
+            | Self::ConversationArchived
+            | Self::Internal(_) => achilles_core::error::RetryClass::Refused,
+        }
+    }
+
     /// Builds an `invalid_request` error with a single [`FieldError`].
     #[must_use]
     pub fn field(field: &str, code: &str, message: &str) -> Self {
@@ -58,7 +102,28 @@ impl From<MessageError> for ApiError {
             MessageError::OwnerTransferRequired => Self::new(ErrorCode::OwnerTransferRequired),
             MessageError::ConversationArchived => Self::new(ErrorCode::ConversationArchived),
             MessageError::Perm(err) => Self::from(err),
+            // A retryable storage failure is a busy server, not a bug: it answers 503 with
+            // `Retry-After: 5` so the caller tries again (docs/conventions.md), exactly as a
+            // retryable permission storage failure does. The class decides; the internal
+            // cause text never reaches the response body on 5xx.
+            storage @ MessageError::Storage { retry, .. } if retry.is_retryable() => {
+                Self::new(ErrorCode::Unavailable)
+                    .with_cause(storage)
+                    .with_retry_after(5)
+            }
+            audit @ MessageError::Audit(_) if audit.retry_class().is_retryable() => {
+                Self::new(ErrorCode::Unavailable)
+                    .with_cause(audit)
+                    .with_retry_after(5)
+            }
+            lifecycle @ MessageError::Lifecycle(_) if lifecycle.retry_class().is_retryable() => {
+                Self::new(ErrorCode::Unavailable)
+                    .with_cause(lifecycle)
+                    .with_retry_after(5)
+            }
+            MessageError::Storage { cause, .. } => Self::new(ErrorCode::Internal).with_cause(cause),
             MessageError::Audit(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            MessageError::Lifecycle(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
             MessageError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
         }
     }
@@ -66,7 +131,7 @@ impl From<MessageError> for ApiError {
 
 impl From<sqlx::Error> for MessageError {
     fn from(err: sqlx::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::storage(&err)
     }
 }
 

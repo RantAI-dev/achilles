@@ -64,7 +64,10 @@ impl ConversationLifecycleHook for RecordingHook {
     {
         Box::pin(async move {
             if self.fail_member_left.load(Ordering::SeqCst) {
-                return Err(LifecycleHookError("injected hook failure".to_owned()));
+                return Err(LifecycleHookError {
+                    cause: "injected hook failure".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
             self.calls.lock().unwrap().push(HookCall::MemberLeft {
                 conversation_id,
@@ -328,7 +331,10 @@ async fn lifecycle_hook_records_leave_removal_dissolve_archive_and_last_leaver()
         .unwrap();
     hook.fail_member_left.store(true, Ordering::SeqCst);
     let err = svc.leave_conversation(&c_bob, ch4.id).await.unwrap_err();
-    assert!(matches!(err, MessageError::Internal(_)));
+    assert!(
+        matches!(err, MessageError::Lifecycle(_)),
+        "a hook failure surfaces as the lifecycle error, got {err:?}"
+    );
 
     let still_member: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = $1 AND user_id = $2)",
