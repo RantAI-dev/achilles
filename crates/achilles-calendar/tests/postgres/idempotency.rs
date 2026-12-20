@@ -157,6 +157,15 @@ async fn replay_after_commit_returns_first_event_without_duplicates() {
         .await,
         1
     );
+    assert_eq!(
+        count(
+            &db.pool,
+            "SELECT count(*) FROM scheduled_jobs WHERE org_id = $1 AND kind = 'calendar.reminder'",
+            org_id
+        )
+        .await,
+        1
+    );
 
     db.finish().await;
 }
