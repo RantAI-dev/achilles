@@ -30,6 +30,7 @@ import {
   listExternalContacts,
   requestExternalContact,
 } from '../clients/contacts';
+import { createEvent } from '../clients/calendar';
 
 function mockTransport(routes: Record<string, (body: unknown) => Response>) {
   const calls: { method: string; path: string; body: unknown }[] = [];
@@ -201,6 +202,40 @@ describe('contacts client', () => {
       'POST /v1/contacts/external/c1/accept',
       'POST /v1/contacts/external/c1/block',
       'DELETE /v1/contacts/external/c1',
+    ]);
+  });
+});
+
+describe('create clients send the Idempotency-Key header only when given one', () => {
+  function headerTransport() {
+    const seen: { path: string; key: string | null }[] = [];
+    const transport = createFetchTransport({
+      baseUrl: '',
+      fetch: async (input, init) => {
+        seen.push({ path: input, key: new Headers(init?.headers).get('idempotency-key') });
+        return Response.json({ id: 'created-1' }, { status: 201 });
+      },
+    });
+    return { transport, seen };
+  }
+
+  it('createEvent sends the key when provided and omits it when absent', async () => {
+    const { transport, seen } = headerTransport();
+    await createEvent(transport, { title: 'Sync' }, 'form-key-1');
+    await createEvent(transport, { title: 'Sync' });
+    expect(seen).toEqual([
+      { path: '/v1/calendar/events', key: 'form-key-1' },
+      { path: '/v1/calendar/events', key: null },
+    ]);
+  });
+
+  it('createTeam sends the key when provided and omits it when absent', async () => {
+    const { transport, seen } = headerTransport();
+    await createTeam(transport, { name: 'Eng', handle: 'eng', leadId: 'u1' }, 'form-key-2');
+    await createTeam(transport, { name: 'Eng', handle: 'eng', leadId: 'u1' });
+    expect(seen).toEqual([
+      { path: '/v1/teams', key: 'form-key-2' },
+      { path: '/v1/teams', key: null },
     ]);
   });
 });
