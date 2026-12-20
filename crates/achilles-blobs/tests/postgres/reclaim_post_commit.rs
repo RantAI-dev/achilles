@@ -367,13 +367,13 @@ async fn blob_delete_object_is_repeatable_when_object_already_missing() {
     };
     let ctx = JobContext { now_ms: 0 };
     let mut conn = f.db.pool.acquire().await.unwrap();
-    handler.run(&mut *conn, &job, &ctx).await.unwrap();
+    handler.run(&mut conn, &job, &ctx).await.unwrap();
     assert_eq!(
         object_bytes(&f, &key),
         None,
         "the first run deletes the object"
     );
-    handler.run(&mut *conn, &job, &ctx).await.unwrap();
+    handler.run(&mut conn, &job, &ctx).await.unwrap();
     drop(conn);
     f.finish().await;
 }
