@@ -215,6 +215,21 @@ impl From<achilles_message::MessageError> for MeetingError {
     fn from(err: achilles_message::MessageError) -> Self {
         match err {
             achilles_message::MessageError::Invalid(errors) => Self::Invalid(errors),
+            achilles_message::MessageError::Storage { cause, retry } => {
+                Self::Internal { cause, retry }
+            }
+            achilles_message::MessageError::Audit(audit) => Self::Internal {
+                cause: audit.to_string(),
+                retry: audit.retry_class(),
+            },
+            achilles_message::MessageError::Lifecycle(lifecycle) => Self::Internal {
+                cause: lifecycle.cause,
+                retry: lifecycle.retry,
+            },
+            achilles_message::MessageError::Perm(perm) => Self::Internal {
+                cause: perm.to_string(),
+                retry: perm.retry_class(),
+            },
             other => Self::Internal {
                 cause: other.to_string(),
                 retry: achilles_core::error::RetryClass::Refused,

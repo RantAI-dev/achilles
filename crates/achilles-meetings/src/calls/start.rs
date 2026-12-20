@@ -362,8 +362,8 @@ impl CallService {
                 )
                 .await
                 .map_err(|err| MeetingError::Internal {
+                    retry: err.retry_class(),
                     cause: format!("post call card: {err}"),
-                    retry: achilles_core::error::RetryClass::Refused,
                 })?;
             sqlx::query("UPDATE calls SET card_message_id = $2 WHERE id = $1")
                 .bind(call_id)

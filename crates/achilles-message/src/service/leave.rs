@@ -222,8 +222,7 @@ impl MessageService {
                     ConversationCloseReason::Archived,
                     Some((caller.org_id, caller.user_id)),
                 )
-                .await
-                .map_err(|err| MessageError::Internal(err.to_string()))?;
+                .await?;
         } else {
             let audit = caller.audit_context()?;
             self.lifecycle
@@ -234,8 +233,7 @@ impl MessageService {
                     caller.org_id,
                     caller.user_id,
                 )
-                .await
-                .map_err(|err| MessageError::Internal(err.to_string()))?;
+                .await?;
         }
 
         tx.commit().await?;

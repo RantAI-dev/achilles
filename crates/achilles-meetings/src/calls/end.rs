@@ -131,8 +131,8 @@ pub(crate) async fn end_call_in_tx(
         )
         .await
         .map_err(|err| MeetingError::Internal {
+            retry: err.retry_class(),
             cause: err.to_string(),
-            retry: achilles_core::error::RetryClass::Refused,
         })?;
     }
 
