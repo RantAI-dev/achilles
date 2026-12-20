@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -20,6 +20,7 @@ import { Select, type SelectOption } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { useAchilles } from '../../store/AchillesContext';
 import { formatMutationError } from '../../api/errors';
+import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
 import { buildTeamPickerCandidates } from './teamPickers';
 
 interface CreateTeamDialogProps {
@@ -53,6 +54,11 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
   const [teamLeadId, setTeamLeadId] = useState<string>(currentUser.id);
   const [autoCreateSpace, setAutoCreateSpace] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const createKey = useFormIdempotencyKey(open, currentUser.id);
+  const submittingRef = useRef(false);
+  // Snapshotted per opening: a teams refetch between a lost reply and its retry must not move
+  // the fallback handle, or the retry would answer 409 for a handle that was never taken.
+  const fallbackIndexRef = useRef<number | null>(null);
 
   const { leadCandidates } = useMemo(
     () => buildTeamPickerCandidates(directoryQuery.data, users),
@@ -77,29 +83,38 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
       setTeamLeadId(currentUser.id);
       setAutoCreateSpace(true);
       setError(null);
+      fallbackIndexRef.current = teams.length + 1;
     }
   }, [open, currentUser.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!teamName.trim() || createTeamMutation.isPending) return;
+    if (!teamName.trim() || submittingRef.current || createTeamMutation.isPending) return;
+    submittingRef.current = true;
     setError(null);
-    const resolvedHandle = slugifyHandle(teamHandle || teamName) || `team-${teams.length + 1}`;
+    const resolvedHandle =
+      slugifyHandle(teamHandle || teamName) || `team-${fallbackIndexRef.current ?? teams.length + 1}`;
     const resolvedAutoSpace = canCreateWorkspaceSpace ? autoCreateSpace : false;
     try {
       // Both doors provision the team's Space from `autoSpace`; nothing to create here.
       await createTeamMutation.mutateAsync({
-        name: teamName.trim(),
-        handle: resolvedHandle,
-        description: teamDescription.trim(),
-        leadId: teamLeadId,
-        memberIds: Array.from(new Set([teamLeadId, currentUser.id])),
-        autoSpace: resolvedAutoSpace,
+        body: {
+          name: teamName.trim(),
+          handle: resolvedHandle,
+          description: teamDescription.trim(),
+          leadId: teamLeadId,
+          memberIds: Array.from(new Set([teamLeadId, currentUser.id])),
+          autoSpace: resolvedAutoSpace,
+        },
+        idempotencyKey: createKey.getKey(),
       });
+      createKey.reset();
       if (resolvedAutoSpace) void invalidateSpaceReads(queryClient, epoch);
       onOpenChange(false);
     } catch (err) {
       setError(formatMutationError(err));
+    } finally {
+      submittingRef.current = false;
     }
   };
 

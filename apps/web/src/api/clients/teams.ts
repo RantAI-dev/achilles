@@ -12,10 +12,12 @@ export function listTeams(t: Transport, signal?: AbortSignal): Promise<TeamRespo
   return fetchAllPages<TeamResponse>(t, '/v1/teams', 200, signal);
 }
 
-export function createTeam(t: Transport, body: CreateTeamRequest): Promise<TeamResponse> {
+export function createTeam(t: Transport, body: CreateTeamRequest, idempotencyKey?: string): Promise<TeamResponse> {
+  const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
   return t.request<TeamResponse>({
     method: 'POST',
     path: '/v1/teams',
+    headers,
     body,
   });
 }

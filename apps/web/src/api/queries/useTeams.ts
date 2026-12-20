@@ -16,7 +16,7 @@ import {
 } from '../clients/teams';
 import { dirKeys, useDirectoryQueryClient } from './queryKeys';
 import { useCalendarQueryClient } from './calendarKeys';
-import { EVENT_READS } from './useCalendar';
+import { EVENT_READS, isIdempotentCreate, type IdempotentCreate } from './useCalendar';
 import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
 import { invalidateSpaceReads, useWorkspaceQueryClient } from './workspaceKeys';
 
@@ -82,7 +82,10 @@ export function useCreateTeam() {
 
   return useMutation(
     {
-      mutationFn: (body: CreateTeamRequest) => createTeam(transport, body),
+      mutationFn: (input: IdempotentCreate<CreateTeamRequest>) =>
+        isIdempotentCreate(input)
+          ? createTeam(transport, input.body, input.idempotencyKey)
+          : createTeam(transport, input),
       onSuccess: () => invalidate(),
     },
     queryClient
