@@ -1,11 +1,16 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatMutationError, formatUserFacingError, isApiError } from '../../api/errors';
 import { useOpenShareLink } from '../../api/queries/useWorkspaceShareLinks';
-import { useSessionEpoch } from '../../api/RuntimeProvider';
+import { useFeatureTransport, useSessionEpoch } from '../../api/RuntimeProvider';
 import { AchillesLoader } from '../../components/ui/AchillesLoader';
 import { Button } from '../../components/ui/button';
 import { useAchilles } from '../../store/AchillesContext';
-import { setOpenedShareLink, shareLinkGeneration } from './shareLinkOpened';
+import {
+  recheckOpenedShareLinkNow,
+  setOpenedShareLink,
+  shareLinkGeneration,
+  shareLinkRevocationHintSeq,
+} from './shareLinkOpened';
 
 /** The open refusals that name the link itself: the server's message is the page's text. */
 const REFUSED_CODES = new Set(['share_link_expired', 'share_link_revoked', 'not_found', 'permission_denied']);
@@ -47,6 +52,9 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
   const resetRef = useRef(openLink.reset);
   mutateRef.current = openLink.mutateAsync;
   resetRef.current = openLink.reset;
+  const transport = useFeatureTransport('workspace');
+  const transportRef = useRef(transport);
+  transportRef.current = transport;
 
   // A layout effect ends with the commit that removes the opener; a plain one ends later.
   useLayoutEffect(() => {
@@ -72,6 +80,9 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
       shareLinkGeneration() === startGeneration &&
       liveSessionRef.current.epoch === startSession.epoch &&
       liveSessionRef.current.userId === startSession.userId;
+    // A revocation hint landing while this open is in flight finds no opened file yet; the
+    // count below catches it when the answer lands, and the just-opened link is re-asked.
+    const startHintSeq = shareLinkRevocationHintSeq();
     try {
       const opened = await mutateRef.current({ token });
       if (!isCurrent()) return;
@@ -84,6 +95,9 @@ export const ShareLinkOpener: React.FC<ShareLinkOpenerProps> = ({ token, onOpene
         epoch: startSession.epoch,
         userId: startSession.userId,
       });
+      if (shareLinkRevocationHintSeq() !== startHintSeq) {
+        recheckOpenedShareLinkNow(transportRef.current);
+      }
       setActiveAssetId(opened.asset.id);
       goToWorkspace();
     } catch (err) {
