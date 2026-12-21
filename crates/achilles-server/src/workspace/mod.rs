@@ -17,7 +17,7 @@ use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceCaller;
 use achilles_workspace::assets::view::{
-    AssetAccess, AssetSpace, AssetView, CurrentVersionView, FileSummaryView,
+    AssetAccess, AssetSpace, AssetView, CurrentVersionView, FileSummaryView, SpaceScope,
 };
 use achilles_workspace::spaces::{Space, SpaceAccess, SpaceMember};
 use axum::Router;
@@ -90,6 +90,32 @@ pub(super) async fn read_json<T: DeserializeOwned>(
         .map_err(|_| ApiError::new(achilles_core::error_codes::ErrorCode::PayloadTooLarge))?;
     let value = crate::chat::parse_json_value(headers, &bytes)?;
     crate::chat::deserialize_value(value)
+}
+
+/// Like [`read_json`], but deserializes the body bytes straight into `T` instead of through a
+/// JSON value, so a duplicated field is refused like the demo door's strict object read
+/// instead of silently keeping the last spelling.
+pub(super) async fn read_json_exact<T: DeserializeOwned>(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| ApiError::new(achilles_core::error_codes::ErrorCode::PayloadTooLarge))?;
+    // The content-type gate and the JSON syntax check, exactly as `read_json` answers them;
+    // a struct would otherwise read a JSON array as its field sequence, so the top-level
+    // value must be an object, like the demo door's strict object read.
+    let value = crate::chat::parse_json_value(headers, &bytes)?;
+    if !value.is_object() {
+        return Err(
+            ApiError::new(achilles_core::error_codes::ErrorCode::InvalidRequest)
+                .with_message("The request body is not valid."),
+        );
+    }
+    serde_json::from_slice::<T>(&bytes).map_err(|_| {
+        ApiError::new(achilles_core::error_codes::ErrorCode::InvalidRequest)
+            .with_message("The request body is not valid.")
+    })
 }
 
 /// One percent-decoded query value by name, without requiring the `query` extractor.
@@ -292,6 +318,26 @@ impl From<FileSummaryView> for FileSummaryResponse {
     }
 }
 
+/// Where an asset sits for this caller: in My Drive, in a Space the caller can view
+/// (`space` populated), or in a Space the caller cannot view (`space` stays `null`).
+#[derive(Debug, Serialize, Clone, Copy, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SpaceScopeResponse {
+    MyDrive,
+    VisibleSpace,
+    HiddenSpace,
+}
+
+impl From<SpaceScope> for SpaceScopeResponse {
+    fn from(scope: SpaceScope) -> Self {
+        match scope {
+            SpaceScope::MyDrive => Self::MyDrive,
+            SpaceScope::VisibleSpace => Self::VisibleSpace,
+            SpaceScope::HiddenSpace => Self::HiddenSpace,
+        }
+    }
+}
+
 /// One asset as the API returns it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -317,7 +363,7 @@ pub(crate) struct AssetResponse {
     pub ai_excluded: bool,
     /// `my_drive`, `visible_space` (then `space` is populated) or `hidden_space`
     /// (the asset sits in a Space the caller cannot view; `space` stays `null`).
-    pub space_scope: String,
+    pub space_scope: SpaceScopeResponse,
 }
 
 impl From<AssetView> for AssetResponse {
@@ -340,7 +386,7 @@ impl From<AssetView> for AssetResponse {
             current_version: asset.current_version.map(CurrentVersionResponse::from),
             file_summary: asset.file_summary.map(FileSummaryResponse::from),
             ai_excluded: asset.ai_excluded,
-            space_scope: asset.space_scope.as_str().to_owned(),
+            space_scope: SpaceScopeResponse::from(asset.space_scope),
         }
     }
 }

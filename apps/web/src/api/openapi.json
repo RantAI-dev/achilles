@@ -12391,7 +12391,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PatchAiExclusionRequest"
+                "$ref": "#/components/schemas/UpdateAiExclusionRequest"
               }
             }
           },
@@ -15947,7 +15947,7 @@
             ]
           },
           "spaceScope": {
-            "type": "string",
+            "$ref": "#/components/schemas/SpaceScopeResponse",
             "description": "`my_drive`, `visible_space` (then `space` is populated) or `hidden_space`\n(the asset sits in a Space the caller cannot view; `space` stays `null`)."
           },
           "title": {
@@ -19753,19 +19753,6 @@
           "participant"
         ]
       },
-      "PatchAiExclusionRequest": {
-        "type": "object",
-        "description": "Request body to set one asset's per-file AI exclusion. The flag is required.",
-        "properties": {
-          "aiExcluded": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        "additionalProperties": false
-      },
       "PatchAssetRequest": {
         "type": "object",
         "description": "Request body to rename an asset.",
@@ -21460,6 +21447,15 @@
           }
         }
       },
+      "SpaceScopeResponse": {
+        "type": "string",
+        "description": "Where an asset sits for this caller: in My Drive, in a Space the caller can view\n(`space` populated), or in a Space the caller cannot view (`space` stays `null`).",
+        "enum": [
+          "my_drive",
+          "visible_space",
+          "hidden_space"
+        ]
+      },
       "StartCallRequest": {
         "type": "object",
         "description": "Request body for `POST /v1/calls`.",
@@ -21681,6 +21677,19 @@
             "format": "int64"
           }
         }
+      },
+      "UpdateAiExclusionRequest": {
+        "type": "object",
+        "description": "Request body to set one asset's per-file AI exclusion. The flag is required and\nmust be a boolean: a missing, null, or non-boolean value is `400 invalid_request`.",
+        "required": [
+          "aiExcluded"
+        ],
+        "properties": {
+          "aiExcluded": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateNotificationSettingsRequest": {
         "type": "object",

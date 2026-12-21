@@ -155,6 +155,7 @@ export interface WorkspaceAsset {
   spaceId?: string;
   wikiSpace?: string;
   ownerId: string;
+  ownerDisplayName?: string;
   updatedAt: string;
   starred: boolean;
   aiExcluded?: boolean;

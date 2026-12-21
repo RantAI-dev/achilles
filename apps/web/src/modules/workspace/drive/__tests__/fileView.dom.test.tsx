@@ -28,6 +28,9 @@ function fileAsset(version: Partial<CurrentVersion> = {}): AssetResponse {
     updatedAt: '2026-01-02T00:00:00.000Z',
     isStarred: false,
     owner: { id: 'user-1', displayName: 'Alex' },
+    space: null,
+    aiExcluded: false,
+    spaceScope: 'my_drive',
     access: { role: 'owner', canShare: true, canMove: true, canRename: true, canDuplicate: true },
     currentVersion: {
       id: 'version-1',

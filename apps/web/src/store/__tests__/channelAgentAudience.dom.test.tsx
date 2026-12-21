@@ -52,18 +52,24 @@ function spaceRow(patch: Partial<SpaceResponse>): SpaceResponse {
 }
 
 function assetRow(patch: Partial<AssetResponse>): AssetResponse {
-  return {
+  const row: AssetResponse = {
     id: GUIDE,
     kind: 'doc',
     title: GUIDE_TITLE,
     owner: { id: 'cfee272a-fb45-51e4-ae97-94771712ebae', displayName: 'Chris Walker' },
     space: { id: HANDBOOK_SPACE, name: 'Company handbook' },
+    aiExcluded: false,
+    spaceScope: 'visible_space',
     isStarred: false,
     createdAt: AT,
     updatedAt: AT,
     access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: true },
     ...patch,
   };
+  if (patch.spaceScope === undefined) {
+    row.spaceScope = row.space ? 'visible_space' : 'hidden_space';
+  }
+  return row;
 }
 
 let ctx!: ReturnType<typeof useAchilles>;
@@ -336,6 +342,8 @@ describe('channel agent audience over the live demo store', () => {
     expect(postedBodies).toEqual([]);
     expect(playgroundReply(agent.id)?.content).toContain(GUIDE_TITLE);
     expect(playgroundReply(agent.id)?.content).toContain(PILOT_TITLE);
+    // The private reply retrieved both files (valid explicit AI metadata), not an exclusion list.
+    expect(playgroundReply(agent.id)?.content).not.toContain('Excluded');
     const audit = channelAudit(channelId);
     expect(audit?.outcome).toBe('blocked');
     expect(audit?.retrievedAssetIds).toEqual([]);

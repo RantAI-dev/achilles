@@ -1,5 +1,6 @@
 import { randomUuid } from '../lib/randomUuid';
 import orgFixture from './fixtures/org.json';
+import workspaceContentFixture from './fixtures/workspace-content.json';
 import workspaceFixture from './fixtures/workspace.json';
 import type { DemoStore } from './store';
 
@@ -160,6 +161,7 @@ export class WorkspaceStore {
       }
     }
 
+    const seededContent = workspaceContentFixture as Record<string, { aiExcluded?: boolean }>;
     for (const a of workspaceFixture.assets) {
       this.assets.set(a.id, {
         id: a.id,
@@ -172,7 +174,9 @@ export class WorkspaceStore {
         purgeAt: null,
         createdAt: now,
         updatedAt: now,
-        aiExcluded: false,
+        // The seeded content fixture decides the starting flag, so a seeded exclusion
+        // (the HR guidelines) survives seeding and a duplicate never drops it.
+        aiExcluded: seededContent[a.id]?.aiExcluded === true,
       });
       for (const userId of a.starredBy) this.stars.add(starKey(orgId, userId, a.id));
     }

@@ -41,6 +41,8 @@ function assetRow(id: string, title: string, kind = 'doc') {
     title,
     owner: { id: personaId('alex@rantai.test'), displayName: 'Alex Morgan' },
     space: null,
+    aiExcluded: false,
+    spaceScope: 'my_drive',
     access: { canDuplicate: true, canMove: true, canRename: true, canShare: true, role: 'editor' },
     isStarred: false,
     createdAt: '2026-12-18T00:00:00.000Z',

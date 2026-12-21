@@ -402,5 +402,5 @@ export async function handleUpdateAssetAiExclusion(ctx: RequestContext): Promise
     asset.updatedAt = ctx.store.nowIso();
     ctx.store.audit(caller.orgId, 'workspace.asset_ai_exclusion_updated', 'asset', asset.id, { from, to });
   }
-  return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }

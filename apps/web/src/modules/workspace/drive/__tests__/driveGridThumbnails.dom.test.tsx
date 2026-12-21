@@ -60,6 +60,8 @@ function fileAsset(
     isStarred: false,
     owner: { id: 'user-1', displayName: 'Alex Owner' },
     space: null,
+    aiExcluded: false,
+    spaceScope: 'my_drive',
     access: { ...access },
     // A summary always names its current version now; a fixture that does not care gets a stand-in id.
     fileSummary: { ...summary, currentVersionId: summary.currentVersionId ?? 'version-1' },
@@ -77,6 +79,8 @@ function docAsset(id: string, title: string): AssetResponse {
     isStarred: false,
     owner: { id: 'user-1', displayName: 'Alex Owner' },
     space: null,
+    aiExcluded: false,
+    spaceScope: 'my_drive',
     access: { ...access },
     fileSummary: null,
     currentVersion: null,

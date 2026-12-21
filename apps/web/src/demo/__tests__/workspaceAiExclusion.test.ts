@@ -172,6 +172,17 @@ describe('PATCH ai-exclusion on the demo door', () => {
     expect(((await restored.json()) as AssetLike).aiExcluded).toBe(true);
   });
 
+  test('the seeded HR exclusion survives seeding and duplication', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const hr = await fetched(fetch, alex, '8c8ec940-719b-5212-a287-45babe110307');
+    expect(hr.aiExcluded).toBe(true);
+
+    const res = await call(fetch, alex, 'POST', `/v1/workspace/assets/${hr.id}/duplicate`, {});
+    expect(res.status).toBe(201);
+    expect(((await res.json()) as AssetLike).aiExcluded).toBe(true);
+  });
+
   test('spaceScope: my_drive, visible_space, and hidden_space without leaking the Space', async () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');

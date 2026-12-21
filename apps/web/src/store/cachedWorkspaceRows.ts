@@ -45,12 +45,20 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
   const seeded = getSeededAssetContent(row.id);
   const spaceId = row.space?.id;
   const scope = row.spaceScope;
+  // Strict shape checks: My Drive and hidden-Space rows carry exactly `space: null`, and a
+  // visible-Space row carries a real Space object. Anything else fails closed below.
+  const visibleSpaceShape =
+    row.space !== null &&
+    typeof row.space === 'object' &&
+    typeof row.space?.id === 'string' &&
+    row.space.id.length > 0 &&
+    typeof row.space?.name === 'string';
   const spaceScope =
-    scope === 'my_drive' && !row.space
+    scope === 'my_drive' && row.space === null
       ? 'my_drive'
-      : scope === 'visible_space' && row.space
+      : scope === 'visible_space' && visibleSpaceShape
         ? 'visible_space'
-        : scope === 'hidden_space' && !row.space
+        : scope === 'hidden_space' && row.space === null
           ? 'hidden_space'
           : undefined;
   return {
@@ -58,11 +66,14 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     title: row.title,
     type: row.kind as WorkspaceAssetType,
     folder: content?.folder ?? row.space?.name ?? '',
-    driveSection: spaceId ? 'shared-drives' : 'my-drive',
+    // Only a proven My Drive row sits in My Drive: a hidden-Space row never does, so an
+    // unbound personal agent cannot claim it through its personal default scope.
+    driveSection: spaceScope === 'my_drive' ? 'my-drive' : 'shared-drives',
     spaceId,
     spaceScope,
     wikiSpace: row.space?.name,
     ownerId: row.owner.id,
+    ownerDisplayName: row.owner.displayName,
     updatedAt: row.updatedAt,
     starred: row.isStarred,
     // The server's explicit per-file flag decides for server rows. A missing flag or an
@@ -257,6 +268,38 @@ export function budgetTopicAnswer(asset: WorkspaceAsset, ownerName: string, proj
   }
   const where = asset.wikiSpace ? ` · Space: **${asset.wikiSpace}**` : '';
   return `**${asset.title}**\n\nOwner: **${ownerName}** · Updated ${asset.updatedAt}${where}${projectNote}`;
+}
+
+/**
+ * The extra summary sentence for a mentioned asset. Seeded-only figures (the budget sheet
+ * numbers, the slide KPI claim) are quoted for seeded files only: a server-only file has
+ * no seeded content body, so nothing is invented for its kind or title.
+ */
+export function mentionedAssetDetail(asset: WorkspaceAsset, initiativeCount: number): string {
+  if (asset.type === 'base') {
+    return `\n\nCurrently tracking **${initiativeCount} initiatives** across Backlog, In Progress, Review, and Done.`;
+  }
+  if (asset.type === 'sheet' && asset.templateKind === 'budget' && hasSeededContent(asset.id)) {
+    return '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).';
+  }
+  if (asset.type === 'doc' && asset.embeddedBaseId) {
+    return '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.';
+  }
+  if (asset.type === 'slide' && hasSeededContent(asset.id)) {
+    return `\n\nIncludes live KPI charts linked to Workspace Bases${asset.guests.length > 0 ? `, with cover notes from **${asset.guests[0].name}**` : ''}.`;
+  }
+  return '';
+}
+
+/**
+ * The owner's display name for a summary: the local directory when it knows the owner,
+ * else the name the server row carried. Never a stand-in person.
+ */
+export function resolveAssetOwnerName(
+  asset: WorkspaceAsset,
+  lookup: (userId: string) => string | undefined
+): string {
+  return lookup(asset.ownerId) ?? asset.ownerDisplayName ?? asset.ownerId;
 }
 
 /**
