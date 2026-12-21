@@ -249,9 +249,11 @@ async fn updated_at_keyset_stays_an_index_condition_under_a_generic_plan() {
             "updatedAt {label}: the keyset bound is not an index condition under a \
              generic plan:\n{plan}"
         );
+        // Scope to workspace_assets: once autoanalyze runs on the 101-row users table,
+        // PostgreSQL legitimately seq-scans users while keeping the asset index scan.
         assert!(
-            !plan.contains("Seq Scan"),
-            "updatedAt {label}: generic plan seq-scans:\n{plan}"
+            !plan.contains("Seq Scan on workspace_assets"),
+            "updatedAt {label}: generic plan seq-scans workspace_assets:\n{plan}"
         );
     }
 
@@ -392,9 +394,11 @@ async fn trashed_at_keyset_stays_an_index_condition_under_a_generic_plan() {
             .any(|line| line.contains("ROW(trashed_at, id) <")),
         "trashedAt: the keyset bound is not an index condition under a generic plan:\n{plan}"
     );
+    // Scope to workspace_assets: once autoanalyze runs on the 101-row users table,
+    // PostgreSQL legitimately seq-scans users while keeping the asset index scan.
     assert!(
-        !plan.contains("Seq Scan"),
-        "trashedAt: generic plan seq-scans:\n{plan}"
+        !plan.contains("Seq Scan on workspace_assets"),
+        "trashedAt: generic plan seq-scans workspace_assets:\n{plan}"
     );
 
     pool.close().await;
