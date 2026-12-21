@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import type { QueryClient } from '@tanstack/react-query';
 import { ME, tick } from '../../../auth/__tests__/fakeServer';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { mountCalendar, resetCalendarStore } from './calendarFocus.harness';
 
 const TITLE = 'Typed title';
@@ -185,7 +186,7 @@ describe('the event form keeps typed input while open', () => {
     const user = userEvent.setup();
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByLabelText('Title')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Title')));
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
 
     expect(titleValue()).toBe('');

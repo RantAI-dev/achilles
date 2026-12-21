@@ -8,6 +8,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 import { pickCalendarView } from './pickCalendarView';
 
@@ -175,18 +176,18 @@ describe('cancelled events in the calendar views', () => {
     await user.click(await screen.findByText('Old Sync'));
 
     expect(await screen.findByText('Cancelled by Grace Hopper on Sun, Dec 6')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join Meeting' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
-    expect(screen.queryByText('Going?')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join Meeting' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Cancel Event' }));
+    expectAbsent(screen.queryByText('Going?'));
+    expectAbsent(screen.queryByRole('button', { name: 'Accept' }));
 
     await user.click(screen.getByRole('button', { name: 'Remove from my calendar' }));
     await waitFor(() => {
       expect(calls.some((c) => c.method === 'POST' && c.path === `/v1/calendar/events/${EVENT}/remove-from-calendar`)).toBe(true);
     });
     await waitFor(() => {
-      expect(screen.queryByText('Old Sync')).toBeNull();
+      expectAbsent(screen.queryByText('Old Sync'));
     });
   });
 
@@ -206,9 +207,9 @@ describe('cancelled events in the calendar views', () => {
     await user.click(await screen.findByText('Old Sync'));
 
     expect(await screen.findByText('Cancelled on Sun, Dec 6')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join Meeting' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join Meeting' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Cancel Event' }));
     expect(screen.getByRole('button', { name: 'Remove from my calendar' })).toBeTruthy();
   });
 

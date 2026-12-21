@@ -46,7 +46,7 @@ describe('the form opens with the stored rule', () => {
     await desk.user.click((await screen.findAllByText(TITLE))[0]);
     await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByLabelText('Title');
-    expect(screen.queryByRole('combobox', { name: 'Repeat' })).toBeNull();
+    expectAbsent(screen.queryByRole('combobox', { name: 'Repeat' }));
   });
 
   it('a title-only save sends no rule', async () => {
@@ -71,7 +71,7 @@ describe('a changed rule saves what the dialog lists', () => {
     await setNumber(desk, 'Every', 2);
     await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(await screen.findByRole('button', { name: /All events/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /This event/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /This event/ }));
   });
 
   it('weekly on Monday changed to Wednesday, all events: the series starts on its first Wednesday', async () => {
@@ -471,7 +471,7 @@ describe('a room that is taken on a later date', () => {
     await openEdit(desk);
     await pickDate(desk, 'Event date', /December 15th/);
     await screen.findByText(/Room conflicts:.*Dec 15/);
-    expect(screen.queryByText(/Could not check room availability/)).toBeNull();
+    expectAbsent(screen.queryByText(/Could not check room availability/));
     const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
     expect(asked.rrule ?? null).toBeNull();
   });
@@ -569,6 +569,6 @@ describe('a room that is taken on a later date', () => {
     // Let any follow-up settle so an alert or an unexpected rrule request surfaces before the negative checks.
     await tick(50);
     expect(checks().slice(before).every((s) => !('rrule' in (s.body ?? {})))).toBe(true);
-    expect(screen.queryByText(/Could not check room availability/)).toBeNull();
+    expectAbsent(screen.queryByText(/Could not check room availability/));
   });
 });

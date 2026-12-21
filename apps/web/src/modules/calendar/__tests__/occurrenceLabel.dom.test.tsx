@@ -7,6 +7,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { eventRow, mountCalendar, resetCalendarStore } from './calendarFocus.harness';
 
 const MASTER = '0193b2c4-0000-7000-8000-0000000000a0';
@@ -42,7 +43,7 @@ describe('the popover line for an occurrence with its own row', () => {
   it('a renamed occurrence, still starting when its instance starts, is not moved', async () => {
     await mountWith(exceptionRow({ title: 'Renamed sync' }), 'Renamed sync');
     expect(await screen.findByText('Occurrence of a repeating event')).toBeTruthy();
-    expect(screen.queryByText('Moved occurrence of a repeating event')).toBeNull();
+    expectAbsent(screen.queryByText('Moved occurrence of a repeating event'));
   });
 
   it('a moved occurrence starts somewhere else and says so', async () => {
@@ -56,6 +57,6 @@ describe('the popover line for an occurrence with its own row', () => {
       'Moved sync'
     );
     expect(await screen.findByText('Moved occurrence of a repeating event')).toBeTruthy();
-    expect(screen.queryByText('Occurrence of a repeating event')).toBeNull();
+    expectAbsent(screen.queryByText('Occurrence of a repeating event'));
   });
 });
