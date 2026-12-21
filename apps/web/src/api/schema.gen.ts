@@ -2398,7 +2398,8 @@ export interface paths {
         get: operations["get_space"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Permanently deletes an empty Space the caller manages. */
+        delete: operations["delete_space"];
         options?: never;
         head?: never;
         /** Updates a Space the caller manages. */
@@ -4247,6 +4248,7 @@ export interface components {
             description: string;
             icon: string;
             id: string;
+            isTeamDefault: boolean;
             name: string;
             teamId?: string | null;
             updatedAt: string;
@@ -15884,6 +15886,72 @@ export interface operations {
             };
             /** @description Space not found or not viewable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_space: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid space id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only Space managers delete it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The Space is a team default, still holds files, or is under a legal hold */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

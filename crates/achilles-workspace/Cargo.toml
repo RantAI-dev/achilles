@@ -148,5 +148,11 @@ name = "ai_exclusion_pg"
 path = "tests/ai_exclusion_pg.rs"
 required-features = ["pg-tests"]
 
+# Deleting an empty Space: manager-only, empty-only, legally-held and team-default refusals.
+[[test]]
+name = "space_delete_pg"
+path = "tests/space_delete_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

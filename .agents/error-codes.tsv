@@ -57,3 +57,6 @@ share_link_expired	404	This share link has expired. Ask the person who sent it f
 share_link_revoked	404	This share link was revoked. Ask the person who sent it for a new link.
 share_self_grant	409	You already have access to this asset. Ask someone else who can share it to add you directly.
 asset_legal_hold	409	This file is under a legal hold and cannot be deleted.
+space_team_default	409	This Space is still a team default Space. Unlink it from the team before deleting it.
+space_not_empty	409	This Space still contains files. Remove them, including files in Trash, before deleting it.
+space_legal_hold	409	This Space is under a legal hold and cannot be deleted.

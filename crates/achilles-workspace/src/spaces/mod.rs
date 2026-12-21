@@ -1,12 +1,16 @@
 //! Spaces: flat company, team and private containers for assets, with explicit members.
 
 pub mod create;
+pub mod delete;
 pub mod members;
 pub mod recovery;
 pub mod remaining_grants;
 pub mod update;
 
-use achilles_perm::{ObjectRef, ObjectType, PgTupleWriter, Relation, Tuple};
+use achilles_perm::{
+    ObjectRef, ObjectType, PgTupleWriter, Relation, Subject, SubjectType, Tuple, TupleSubject,
+    Userset,
+};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -179,6 +183,7 @@ pub struct Space {
     pub visibility: SpaceVisibility,
     pub default_access: DefaultAccess,
     pub team_id: Option<Uuid>,
+    pub is_team_default: bool,
     pub icon: SpaceIcon,
     pub created_at: String,
     pub updated_at: String,
@@ -406,6 +411,64 @@ where
         .collect())
 }
 
+/// The Space's actual `permission_tuples` rows, rebuilt as tuples: the diff input a
+/// rewrite judges against the table itself, not against member rows that may diverge.
+pub(crate) async fn existing_space_tuples<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    space_id: Uuid,
+) -> Result<Vec<Tuple>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let rows: Vec<(String, String, Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT relation, subject_type, subject_id, subject_relation \
+         FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'space' AND object_id = $2",
+    )
+    .bind(org_id)
+    .bind(space_id)
+    .fetch_all(executor)
+    .await?;
+    let space_ref = ObjectRef::new(ObjectType::new("space")?, space_id)?;
+    let mut tuples: Vec<Tuple> = Vec::with_capacity(rows.len());
+    for (relation_name, subject_type, subject_id, subject_relation) in rows {
+        let Ok(relation) = Relation::new(&relation_name) else {
+            continue;
+        };
+        let subject = match subject_relation {
+            Some(rel_name) => match (ObjectType::new(&subject_type), Relation::new(&rel_name)) {
+                (Ok(obj_type), Ok(sub_rel)) => {
+                    ObjectRef::new(obj_type, subject_id).ok().map(|object| {
+                        TupleSubject::Userset(Userset {
+                            object,
+                            relation: sub_rel,
+                        })
+                    })
+                }
+                _ => None,
+            },
+            None => match SubjectType::parse(&subject_type) {
+                Some(kind) => Subject::new(kind, subject_id)
+                    .ok()
+                    .map(TupleSubject::Subject),
+                None => ObjectType::new(&subject_type)
+                    .ok()
+                    .and_then(|obj_type| ObjectRef::new(obj_type, subject_id).ok())
+                    .map(TupleSubject::Object),
+            },
+        };
+        if let Some(subject) = subject {
+            tuples.push(Tuple {
+                object: space_ref.clone(),
+                relation,
+                subject,
+            });
+        }
+    }
+    Ok(tuples)
+}
+
 pub(crate) fn space_state(row: &SpaceRow, members: Vec<SpaceMemberState>) -> SpaceState {
     SpaceState {
         org_id: row.org_id,
@@ -426,6 +489,7 @@ pub(crate) fn to_space(row: &SpaceRow, access: SpaceAccess, guest: bool) -> Spac
         visibility: row.visibility,
         default_access: row.default_access,
         team_id: if guest { None } else { row.team_id },
+        is_team_default: row.is_team_default,
         icon: row.icon,
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
