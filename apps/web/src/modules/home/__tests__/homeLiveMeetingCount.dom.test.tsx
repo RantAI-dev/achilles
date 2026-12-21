@@ -13,6 +13,7 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { DemoStore } from '../../../demo/store';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingRosterSync } from '../../meetings/state/MeetingRosterSync';
 import { HomeModule } from '../HomeModule';
 
@@ -49,7 +50,7 @@ function liveInstantMeeting(id: string = LIVE_MEETING_ID, title = 'Live-only syn
 async function expectHeaderCountsLiveMeeting(count = 1) {
   const label = count === 1 ? '1 meeting today' : `${count} meetings today`;
   expect(await screen.findByRole('button', { name: new RegExp(label) }, { timeout: 4000 })).toBeTruthy();
-  expect(screen.queryByText('No meetings today')).toBeNull();
+  expectAbsent(screen.queryByText('No meetings today'));
 }
 
 /** Door 2: the Rust server door, scripted at the fetch layer. Nothing is scheduled today. */

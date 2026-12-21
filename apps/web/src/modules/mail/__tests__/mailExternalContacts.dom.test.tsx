@@ -4,6 +4,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { ME, scriptedRuntime, tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MailModule } from '../MailModule';
 
 const AT = '2026-11-11T08:30:00.000Z';
@@ -94,8 +95,8 @@ describe('MailModule external contacts autocomplete', () => {
 
     expect(await screen.findByText('Acey Accepted')).toBeTruthy();
     expect(screen.getByText(/acey@northwind\.test · Northwind/)).toBeTruthy();
-    expect(screen.queryByText('Ina Incoming')).toBeNull();
-    expect(screen.queryByText(/bo@northwind\.test/)).toBeNull();
+    expectAbsent(screen.queryByText('Ina Incoming'));
+    expectAbsent(screen.queryByText(/bo@northwind\.test/));
   });
 
   it('does not fetch external contacts for guests even when contacts capability is present', async () => {
@@ -107,7 +108,7 @@ describe('MailModule external contacts autocomplete', () => {
     await tick(30);
 
     expect(calls.some((c) => c.key === 'GET /v1/contacts/external?limit=200')).toBe(false);
-    expect(screen.queryByText('Acey Accepted')).toBeNull();
+    expectAbsent(screen.queryByText('Acey Accepted'));
   });
 
   it('does not fetch external contacts when contacts capability is absent', async () => {

@@ -12,6 +12,7 @@ import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { useAchilles } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { chatNav } from '../../chat/state/chatNav';
 import { CallDock, type CallDockProps } from '../CallDock';
 import { CALL_ID, DM_CONVERSATION_ID, JORDAN_ID, MEETING_ID, callOf, fakeTransport, snapshotOf } from './callFixtures';
@@ -207,7 +208,7 @@ describe('CallDock participant tiles', () => {
     });
 
     await waitFor(() => expect(screen.getByText('Sam Rivera')).toBeTruthy());
-    expect(screen.queryByText('Someone')).toBeNull();
+    expectAbsent(screen.queryByText('Someone'));
   });
 });
 
@@ -261,21 +262,21 @@ describe('CallDock open chat', () => {
     mountDock({});
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy());
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('shows no Open chat button when the conversation is not in the list', async () => {
     mountDock({ conversations: [{ id: 'someone-elses-chat', kind: 'dm' }] });
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy());
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('shows no Open chat button without access to Chat, even when the list holds the conversation', async () => {
     mountDock({ chatAccess: false, conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
 
     await waitFor(() => expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy());
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('hides the button in the floating window while Chat already shows this conversation', async () => {
@@ -283,7 +284,7 @@ describe('CallDock open chat', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
     expect(screen.getByRole('button', { name: 'Hang up' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('shows the button once the list loads, and hides it when the person is removed from the group', async () => {
@@ -293,13 +294,13 @@ describe('CallDock open chat', () => {
     act(() => void qc.setQueryData(chatKeys.conversations(0), [{ id: DM_CONVERSATION_ID, kind: 'dm' }]));
     expect(await screen.findByRole('button', { name: 'Open chat' })).toBeTruthy();
     act(() => void qc.setQueryData(chatKeys.conversations(0), []));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Open chat' })));
   });
 
   it('offers the button again in the docs viewer and when Chat shows another conversation', async () => {
     mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
     fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Show docs' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open chat' }));
@@ -316,7 +317,6 @@ describe('CallDock open chat', () => {
     chatNav.setOpenThread(rootId);
     mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
     fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
-    await new Promise((resolve) => setTimeout(resolve, 60));
 
     const inputs = ['Message input', 'Thread reply input'].map((name) => {
       const input = document.createElement('input');
@@ -356,7 +356,7 @@ describe('CallDock open chat', () => {
 
     await settle();
     expect(screen.getByText('Connecting…')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('shows no Open chat button on the Rejoin pill', async () => {
@@ -364,7 +364,7 @@ describe('CallDock open chat', () => {
 
     await settle();
     expect(screen.getByRole('button', { name: 'Rejoin call' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 });
 

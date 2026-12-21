@@ -15,6 +15,7 @@ import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { TooltipProvider } from '../../../components/ui/tooltip';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { HomeFilesCard } from '../HomeFilesCard';
 import { HomeModule } from '../HomeModule';
 import { HomeRailFiles } from '../HomeRailFiles';
@@ -130,7 +131,7 @@ describe('Home recent files from the server', () => {
     const cards = [...fileButtons].filter((b) => b.textContent !== 'All files');
     expect(cards[0]?.textContent).toContain('Fresh Server File');
     expect(screen.getByText('Renamed On Server')).toBeTruthy();
-    expect(screen.queryByText('Product Roadmap')).toBeNull();
+    expectAbsent(screen.queryByText('Product Roadmap'));
   });
 
   it('a plain file kind renders in the widget without crashing', async () => {
@@ -164,7 +165,7 @@ describe('Home recent files from the server', () => {
     const status = await screen.findByRole('status', { name: 'Loading files' });
     expect(status.className).toContain('min-h-[150px]');
     expect(await screen.findByText('Product Roadmap')).toBeTruthy();
-    expect(screen.queryByRole('status', { name: 'Loading files' })).toBeNull();
+    expectAbsent(screen.queryByRole('status', { name: 'Loading files' }));
   });
 
   it('error: shows Try again, and the retry loads the files', async () => {
@@ -213,7 +214,7 @@ describe('Home recent files from the server', () => {
     );
     expect(await screen.findByText('Q4 Team Kickoff Deck')).toBeTruthy();
     expect(screen.getByText('Q4 Product Launch Plan')).toBeTruthy();
-    expect(screen.queryByText('HR Compensation Guidelines')).toBeNull();
+    expectAbsent(screen.queryByText('HR Compensation Guidelines'));
     expect(screen.getByText('9 more in other projects')).toBeTruthy();
   });
 
@@ -222,7 +223,7 @@ describe('Home recent files from the server', () => {
       access: { config: API_ONLY, capabilities: ['workspace'], migrated: ['workspace'] },
     });
     expect(await screen.findByText('Product Roadmap')).toBeTruthy();
-    expect(screen.queryByText(/more in other projects/)).toBeNull();
+    expectAbsent(screen.queryByText(/more in other projects/));
   });
 
   it('after a persona switch the previous person’s files are gone', async () => {
@@ -235,7 +236,7 @@ describe('Home recent files from the server', () => {
     expect(await screen.findByText('HR Compensation Guidelines')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Switch to Jordan' }));
     expect(await screen.findByText('Eng 1:1 Career Growth Notes (Private)')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByText('HR Compensation Guidelines')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('HR Compensation Guidelines')));
   });
 
   it('rail tab: six files with the server Space name, and Summarize stays', async () => {
@@ -271,7 +272,7 @@ describe('Home recent files from the server', () => {
     );
     expect(await screen.findByText('Q4 Team Kickoff Deck')).toBeTruthy();
     expect(screen.getByText('9 more in other projects')).toBeTruthy();
-    expect(screen.queryByText('HR Compensation Guidelines')).toBeNull();
+    expectAbsent(screen.queryByText('HR Compensation Guidelines'));
   });
 });
 
@@ -313,7 +314,7 @@ describe('Home requests only where the files are', () => {
     expect(await screen.findByRole('heading', { level: 1, name: /^Good / })).toBeTruthy();
     await tick(250);
     expect(workspaceCalls(recorded)).toEqual([]);
-    expect(screen.queryByRole('region', { name: 'Recent files' })).toBeNull();
+    expectAbsent(screen.queryByRole('region', { name: 'Recent files' }));
   });
 
   it('browsing the widget gallery shows Recent files without asking the server', async () => {

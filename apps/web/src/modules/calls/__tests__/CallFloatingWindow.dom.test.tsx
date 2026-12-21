@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { DEFAULT_STAGE_VIEW } from '../../meetings/stage/stageLayout';
 import { CallFloatingWindow, type CallFloatingWindowProps } from '../CallFloatingWindow';
 import { barOf, fakeMediaSession, recorder, twoPeopleSnapshot, userOf } from './callViewFixtures';
@@ -77,7 +78,7 @@ describe('CallFloatingWindow', () => {
 
   it('shows no Open chat button when there is no chat to open', () => {
     mountWindow();
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('moves to the neighbouring corner with the arrow keys on the move handle', () => {
@@ -126,7 +127,7 @@ describe('CallFloatingWindow', () => {
 
   it('shows the camera toggle only for a video call', () => {
     mountWindow({ bar: barOf(fakeMediaSession(), { videoCall: false }) });
-    expect(screen.queryByRole('button', { name: 'Turn camera on' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Turn camera on' }));
   });
 
   it('lifts a bottom window above the strip the page reserves', () => {

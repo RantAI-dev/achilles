@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import userEvent from '@testing-library/user-event';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { DEFAULT_STAGE_VIEW } from '../../meetings/stage/stageLayout';
 import { CallFullView, type CallFullViewProps } from '../CallFullView';
 import { barOf, fakeMediaSession, recorder, twoPeopleSnapshot, userOf } from './callViewFixtures';
@@ -111,7 +112,7 @@ describe('CallFullView', () => {
 
   it('shows no Open chat button when there is no chat to open', () => {
     mountFull();
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('opens the chat from its header, minimizing the call first', () => {
@@ -142,7 +143,7 @@ describe('CallFullView', () => {
   it('hides the fullscreen button where the browser cannot do fullscreen', () => {
     Object.defineProperty(document, 'fullscreenEnabled', { value: false, configurable: true });
     mountFull();
-    expect(screen.queryByRole('button', { name: 'Enter full screen' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Enter full screen' }));
   });
 
   it('enters and leaves browser fullscreen from the toggle', async () => {

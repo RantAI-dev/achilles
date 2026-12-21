@@ -10,6 +10,7 @@ import { AdminSidebarSection } from '../../../components/layout/AdminSidebarSect
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AdminModule } from '../AdminModule';
 
 const AT = '2026-11-11T08:30:00.000Z';
@@ -192,11 +193,11 @@ describe('AdminModule Teams tab and CreateTeamDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'New Team' }));
     const dialog = await screen.findByRole('dialog', { name: 'New Team' });
 
-    expect(within(dialog).queryByLabelText('Auto-create linked Space in Workspace')).toBeNull();
+    expectAbsent(within(dialog).queryByLabelText('Auto-create linked Space in Workspace'));
 
     await userEvent.click(within(dialog).getByRole('combobox', { name: 'Team Lead' }));
     expect(await screen.findByRole('option', { name: /Grace Hopper/ })).toBeTruthy();
-    expect(screen.queryByRole('option', { name: /Guest User/ })).toBeNull();
+    expectAbsent(screen.queryByRole('option', { name: /Guest User/ }));
     await userEvent.click(screen.getByRole('option', { name: /Grace Hopper/ }));
 
     await userEvent.type(within(dialog).getByLabelText('Team Name'), 'Security Ops');

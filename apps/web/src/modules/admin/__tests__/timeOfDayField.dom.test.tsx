@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { useState } from 'react';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { TimeOfDayField } from '../TimeOfDayField';
 
 describe('TimeOfDayField', () => {
@@ -107,7 +108,7 @@ describe('TimeOfDayField', () => {
     expect(seen.length).toBe(1);
     expect(options.map((o) => o.textContent)).toContain(seen[0]);
     expect(submitted).toEqual([]);
-    expect(screen.queryByRole('option')).toBeNull();
+    expectAbsent(screen.queryByRole('option'));
   });
 
   it('Enter on an untouched field submits', async () => {

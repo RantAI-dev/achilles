@@ -4,6 +4,7 @@ import { chatKeys, chatQueryClient } from '../../../api/queries/chatKeys';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CallLayer } from '../CallLayer';
 import { CallsContext, idleCallsValue, type CallsValue } from '../callsContext';
 import { initialCallState } from '../state/callRing';
@@ -77,7 +78,7 @@ describe('CallLayer', () => {
 
     expect(screen.getByRole('dialog', { name: 'Outgoing call' })).toBeTruthy();
     expect(screen.getByText('Sam Rivera')).toBeTruthy();
-    expect(screen.queryByText('Someone')).toBeNull();
+    expectAbsent(screen.queryByText('Someone'));
   });
 
   it('renders nothing when calls are not available on this door', () => {
