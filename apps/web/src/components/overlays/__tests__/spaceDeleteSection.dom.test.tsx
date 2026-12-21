@@ -297,3 +297,156 @@ describe('deleting the open Space from Space settings', () => {
     expect(afterDelete.some((c) => c.key.startsWith(`GET /v1/workspace/spaces/${SPACE_ID}/members`))).toBe(false);
   }, 20000);
 });
+
+describe('a delete that resolves after its section unmounted', () => {
+  it('leaves the newer Space selection and dialog alone', async () => {
+    const gate = deferred<unknown>();
+    let serverDeleted = false;
+    let closedByCallback = false;
+    const features = ['workspace'];
+    const { runtime, calls } = scriptedRuntime(
+      {
+        [DELETE_KEY]: () =>
+          gate.promise.then(() => {
+            serverDeleted = true;
+            return new Response(null, { status: 204 });
+          }),
+      },
+      { migrated: features },
+    );
+    runtime.setCapabilities(features);
+
+    let toggleSection: (() => void) | null = null;
+    function Harness() {
+      const [show, setShow] = useState(true);
+      toggleSection = () => setShow((v) => !v);
+      return (
+        <>
+          <SelectionProbe />
+          {show && (
+            <SpaceDeleteSection
+              space={space()}
+              onDeleted={() => {
+                closedByCallback = true;
+              }}
+            />
+          )}
+        </>
+      );
+    }
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={features} migrated={features}>
+            <AchillesProvider dataSource={seedWorkspaceDataSource}>
+              <TooltipProvider>
+                <Harness />
+              </TooltipProvider>
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>,
+    );
+
+    act(() => {
+      selectionSetters!.setSelectedSpaceId(SPACE_ID);
+      selectionSetters!.setDriveSection('wiki');
+      selectionSetters!.setActiveAssetId('asset-1');
+    });
+    fireEvent.click(armDelete('Aurora Room'));
+    await waitFor(() => expect(calls.some((c) => c.key === DELETE_KEY)).toBe(true));
+
+    // The user switches Spaces while the delete is in flight: the keyed section for
+    // the deleted Space unmounts, and the newer Space becomes the selection.
+    const NEW_SPACE_ID = '0193b2c4-0000-7000-8000-000000000402';
+    act(() => {
+      toggleSection!();
+      selectionSetters!.setSelectedSpaceId(NEW_SPACE_ID);
+    });
+    expectAbsent(screen.queryByRole('button', { name: 'Delete Space' }));
+
+    gate.resolve(null);
+    await waitFor(() => expect(serverDeleted).toBe(true));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    // The stale resolution touched nothing: the newer selection stands and no host
+    // was told a deletion finished under it.
+    expect(probeText('probe-selected')).toBe(NEW_SPACE_ID);
+    expect(probeText('probe-section')).toBe('wiki');
+    expect(probeText('probe-asset')).toBe('asset-1');
+    expect(closedByCallback).toBe(false);
+  });
+});
+
+describe('a save already in flight', () => {
+  it('disables the armed Delete button and never sends DELETE beside the PATCH', async () => {
+    const gate = deferred<unknown>();
+    const features = ['workspace'];
+    const { runtime, calls } = scriptedRuntime(
+      {
+        [DETAIL_KEY]: () => Response.json(space()),
+        [MEMBERS_KEY]: () => Response.json({ data: [], nextCursor: null }),
+        [`PATCH /v1/workspace/spaces/${SPACE_ID}`]: () =>
+          gate.promise.then(() => Response.json(space({ name: 'Aurora Renamed' }))),
+        [DELETE_KEY]: () => new Response(null, { status: 204 }),
+      },
+      { migrated: features },
+    );
+    runtime.setCapabilities(features);
+
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <SpaceSettingsDialog spaceId={SPACE_ID} open={open} onOpenChange={setOpen} />
+      );
+    }
+
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <RuntimeProvider runtime={runtime}>
+          <AccessProvider config={API_ONLY} capabilities={features} migrated={features}>
+            <AchillesProvider dataSource={seedWorkspaceDataSource}>
+              <TooltipProvider>
+                <Harness />
+              </TooltipProvider>
+            </AchillesProvider>
+          </AccessProvider>
+        </RuntimeProvider>
+      </QueryClientProvider>,
+    );
+
+    const dialog = await screen.findByRole('dialog', { name: 'Space Settings' });
+    await within(dialog).findByRole('textbox', { name: 'Type Aurora Room to confirm' });
+    // Rename the Space (a PATCH-worthy edit), and arm the delete beside it.
+    fireEvent.change(within(dialog).getByDisplayValue('Aurora Room'), {
+      target: { value: 'Aurora Renamed' },
+    });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Type Aurora Room to confirm' }), {
+      target: { value: 'Aurora Room' },
+    });
+    await waitFor(() =>
+      expect(within(dialog).getByRole('button', { name: 'Delete Space' })).toHaveProperty('disabled', false),
+    );
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.key === `PATCH /v1/workspace/spaces/${SPACE_ID}`)).toBe(true),
+    );
+
+    // While the PATCH is pending the armed delete is disabled and cannot fire.
+    const deleteButton = within(dialog).getByRole('button', { name: 'Delete Space' });
+    expect(deleteButton).toHaveProperty('disabled', true);
+    await userEvent.click(deleteButton);
+    expect(calls.some((c) => c.key === DELETE_KEY)).toBe(false);
+
+    gate.resolve(null);
+    await waitFor(() => {
+      expectAbsent(screen.queryByRole('dialog', { name: 'Space Settings' }));
+    });
+    expect(calls.filter((c) => c.key.startsWith('PATCH'))).toHaveLength(1);
+    expect(calls.some((c) => c.key === DELETE_KEY)).toBe(false);
+  }, 20000);
+});
