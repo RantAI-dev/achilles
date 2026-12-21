@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -192,7 +193,7 @@ describe('MentionPicker & Composer mentions', () => {
 
     // Keyboard down moves selection to Jordan Lee, Enter inserts `@Jordan Lee `.
     await user.keyboard('{ArrowDown}{Enter}');
-    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
     expect(input.value).toBe('Hey @Jordan Lee ');
     expect(sent).toEqual([]);
 
@@ -203,7 +204,7 @@ describe('MentionPicker & Composer mentions', () => {
     expect(within(filteredBox).getByText('Maya Patel')).toBeTruthy();
 
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
     expect(input.value).toBe('Hey @Jordan Lee and @ma');
 
     // Guest (`canMentionAll=false`) never sees `@all`.
@@ -229,7 +230,7 @@ describe('MentionPicker & Composer mentions', () => {
     await user.clear(input);
     await user.type(input, '@');
     const guestBox = await screen.findByRole('listbox', { name: 'Mention suggestions' });
-    expect(within(guestBox).queryByText('@all')).toBeNull();
+    expectAbsent(within(guestBox).queryByText('@all'));
     expect(within(guestBox).getAllByRole('option')).toHaveLength(3);
   });
 
@@ -417,7 +418,7 @@ describe('Buzz toolbar action, BuzzDialog, Urgent marker & BuzzReceipts', () => 
         </TooltipProvider>
       </QueryClientProvider>
     );
-    expect(screen.queryByRole('button', { name: 'Buzz' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Buzz' }));
 
     // Other user's message -> hidden even when `canBuzz=true`.
     rerender(
@@ -441,7 +442,7 @@ describe('Buzz toolbar action, BuzzDialog, Urgent marker & BuzzReceipts', () => 
         </TooltipProvider>
       </QueryClientProvider>
     );
-    expect(screen.queryByRole('button', { name: 'Buzz' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Buzz' }));
 
     // System message -> hidden, renders SystemMessageRow with no hover toolbar.
     rerender(
@@ -465,7 +466,7 @@ describe('Buzz toolbar action, BuzzDialog, Urgent marker & BuzzReceipts', () => 
         </TooltipProvider>
       </QueryClientProvider>
     );
-    expect(screen.queryByRole('button', { name: 'Buzz' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Buzz' }));
     expect(screen.getByTestId('system-message-row')).toBeTruthy();
   });
 
@@ -654,7 +655,7 @@ describe('Buzz toolbar action, BuzzDialog, Urgent marker & BuzzReceipts', () => 
       </QueryClientProvider>
     );
 
-    expect(screen.queryByRole('button', { name: 'Urgent buzz receipts' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Urgent buzz receipts' }));
     expect(screen.getByTestId('urgent-marker').textContent).toContain('Urgent');
   });
 });
@@ -727,8 +728,8 @@ describe('BuzzBanner & SystemMessageRow', () => {
     const sysOnly = makeMsg(1, { kind: 'system', senderId: ALEX_ID, body: 'Sam Rivera joined the group' });
     const standalone = render(<SystemMessageRow message={sysOnly} />);
     expect(screen.getByTestId('system-message-row').textContent).toBe('Sam Rivera joined the group');
-    expect(screen.queryByTestId('message-bubble')).toBeNull();
-    expect(screen.queryByLabelText('React')).toBeNull();
+    expectAbsent(screen.queryByTestId('message-bubble'));
+    expectAbsent(screen.queryByLabelText('React'));
     standalone.unmount();
 
     const m1 = makeMsg(1, { senderId: ALEX_ID, body: 'Before system' });
@@ -785,7 +786,7 @@ describe('Composer mention cap', () => {
       await user.type(input, '@');
       const listbox = await screen.findByRole('listbox', { name: 'Mention suggestions' });
       await user.click(within(listbox).getByText(name));
-      await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('listbox')));
     };
 
     for (let i = 1; i <= 50; i += 1) {
@@ -795,7 +796,7 @@ describe('Composer mention cap', () => {
 
     // At the cap the picker no longer opens; the typed @ stays plain text.
     await user.type(input, '@fin');
-    expect(screen.queryByRole('listbox', { name: 'Mention suggestions' })).toBeNull();
+    expectAbsent(screen.queryByRole('listbox', { name: 'Mention suggestions' }));
     expect(input.value.endsWith('@Buddy 50 @fin')).toBe(true);
 
     await user.click(screen.getByRole('button', { name: 'Send' }));

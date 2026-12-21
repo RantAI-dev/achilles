@@ -1,6 +1,7 @@
 // What can be done to the whole group sits at the end of Details on a phone.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation } from '../../../api/clients/chat';
 import type { UserProfile } from '../../../types/achilles';
 import { RoomActionRows } from '../RoomActions';
@@ -73,7 +74,7 @@ describe('RoomActionRows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dissolve group' }));
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(ran).toBe(0);
   });
 });

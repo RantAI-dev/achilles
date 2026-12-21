@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { CallsContext, idleCallsValue, type CallsValue } from '../../calls/callsContext';
@@ -85,7 +86,7 @@ describe('call buttons in the chat header', () => {
 
   it('hides the buttons on a door without calls', () => {
     renderHeader(conv(), callsValue({ available: false }));
-    expect(screen.queryByRole('button', { name: 'Start audio call' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Start audio call' }));
   });
 
   it('disables the buttons while this tab is busy with a call', () => {
@@ -118,6 +119,6 @@ describe('call buttons in the chat header', () => {
       }),
       callsValue()
     );
-    expect(screen.queryByRole('button', { name: 'Join call' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join call' }));
   });
 });

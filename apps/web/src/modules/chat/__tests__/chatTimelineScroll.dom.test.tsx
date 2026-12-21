@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Member, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -315,7 +316,7 @@ describe('W2-21 item 2: the timeline follows the newest message', () => {
     fireEvent.click(jump);
 
     expect(scroller(container).scrollTop).toBe((N + 1) * ROW - VIEW);
-    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Jump to latest' }));
   });
 
   it('older messages prepended at the top keep the visible message in place', () => {
@@ -352,7 +353,7 @@ describe('W2-21 item 2: the timeline follows the newest message', () => {
     rerender(threadUi([...replies, mine], root));
 
     expect(scroller(container).scrollTop).toBe((N + 1) * ROW - VIEW);
-    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Jump to latest' }));
   });
 
   it('the view does not move when the content grows and the person had scrolled up', () => {
@@ -408,6 +409,6 @@ describe('W2-24: Jump to latest sits outside the messages', () => {
 
     fireEvent.click(jump);
     expect(scroller(container).scrollTop).toBe((N + 1) * ROW - VIEW);
-    expect(screen.queryByRole('button', { name: 'Jump to latest' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Jump to latest' }));
   });
 });

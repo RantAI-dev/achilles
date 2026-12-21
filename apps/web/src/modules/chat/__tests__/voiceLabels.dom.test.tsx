@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Message } from '../../../api/clients/chat';
 import { chatKeys, useChatQueryClient } from '../../../api/queries/chatKeys';
 import { createAppRuntime } from '../../../api/runtime';
@@ -60,7 +61,7 @@ describe('the chat list', () => {
       act(() => seed(VOICE));
       expect(screen.getAllByText(/Voice message · 0:14/).length).toBe(1);
     });
-    expect(screen.queryByText(/Voice message 0\.14/)).toBeNull();
+    expectAbsent(screen.queryByText(/Voice message 0\.14/));
   });
 });
 
