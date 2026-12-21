@@ -83,12 +83,14 @@ function Probe() {
 
 function mount(
   dataSource: WorkspaceDataSource = seedWorkspaceDataSource,
-  postChannelId?: string
+  postChannelId?: string,
+  failPost = false
 ) {
   postedBodies = [];
   const routes: Record<string, (body: unknown) => Response> = {};
   if (postChannelId) {
     routes[`POST /v1/conversations/${postChannelId}/messages`] = (body) => {
+      if (failPost) return new Response(JSON.stringify({ error: { code: 'internal_error', message: 'fail' } }), { status: 503 });
       postedBodies.push((body as { body?: string })?.body ?? '');
       return Response.json({});
     };
@@ -266,7 +268,7 @@ describe('channel agent audience over the live demo store', () => {
     expect(audit?.retrievedAssetIds).toEqual([GUIDE, PILOT]);
     expect(audit?.blockedAssetIds).toEqual([]);
     expect(audit?.reason).toBe('Retrieved 2 asset(s) for the channel audience.');
-    expect(audit?.prompt).toContain('Summarize the onboarding guide');
+    expect(audit?.prompt).toBe('[Channel request]');
   });
 
   it('a stale React Query roster cannot widen the live audience', async () => {
@@ -288,6 +290,7 @@ describe('channel agent audience over the live demo store', () => {
     const audit = channelAudit(channelId);
     expect(audit?.retrievedAssetIds).toEqual([GUIDE]);
     expect(audit?.reason).toBe('Retrieved 1 asset(s) for the channel audience.');
+    expect(audit?.prompt).toBe('[Channel request]');
   });
 
   it("a guest member's live direct grant counts, and the company file does not", async () => {
@@ -379,12 +382,31 @@ describe('channel agent audience over the live demo store', () => {
     await flushPosts();
     const channel = ctx.agentAuditLogs.find((e) => e.id === 'aaud-dirty');
     expect(channel?.blockedAssetIds).toEqual([]);
+    expect(channel?.retrievedAssetIds).toEqual([]);
     expect(channel?.outcome).toBe('blocked');
+    expect(channel?.prompt).toBe('[Channel request]');
     expect(channel?.reason).not.toContain(PILOT_TITLE);
     expect(channel?.reason.toLowerCase()).not.toContain('suppressed');
     expect(channel?.reason.toLowerCase()).not.toContain('confidential');
     const priv = ctx.agentAuditLogs.find((e) => e.id === 'aaud-private');
     expect(priv?.outcome).toBe('filtered');
     expect(priv?.blockedAssetIds).toEqual([PILOT]);
+  });
+
+  it('records a private-fallback blocked audit when channel sendMessage fails', async () => {
+    const channelId = await createLiveChannel([JORDAN]);
+    mount(seedWorkspaceDataSource, channelId, true);
+    seedWorkspace();
+    const agent = createBoundAgent();
+    invokeInChannel(agent.id, channelId);
+    await flushPosts();
+    expect(postedBodies).toEqual([]);
+    expect(playgroundReply(agent.id)?.content).toContain(GUIDE_TITLE);
+    const audit = channelAudit(channelId);
+    expect(audit?.outcome).toBe('blocked');
+    expect(audit?.retrievedAssetIds).toEqual([]);
+    expect(audit?.blockedAssetIds).toEqual([]);
+    expect(audit?.reason).toBe('Answered privately to caller.');
+    expect(audit?.prompt).toBe('[Channel request answered privately]');
   });
 });

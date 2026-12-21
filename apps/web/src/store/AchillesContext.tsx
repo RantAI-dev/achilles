@@ -5283,55 +5283,53 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      // A channel audit entry is broadly visible: shared entries name only the
-      // posted ids; private fallbacks record nothing caller-scoped, prompt included.
-      const channelFields = isChannelSurface
-        ? channelAuditFields({
-            deliverShared,
-            sharedAssetIds: sharedAssets.map((a) => a.id),
-            callerRetrievedAssetIds: retrievedAssetIds,
-            prompt: trimmed,
-          })
-        : null;
-      const auditOutcome: AgentAuditOutcome = channelFields?.outcome ?? outcome;
-      const auditReason =
-        channelFields?.reason ??
-        (rbacFilterNotice ??
-          `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`);
-
-      const entry: AgentAuditEntry = {
-        id: createUniqueId('aaud'),
-        agentId: agent.id,
-        agentName: agent.name,
-        agentVisibility: agent.visibility,
-        agentOwnerId: agent.ownerId,
-        agentOwnerTeamId: agent.ownerTeamId,
-        invokedByUserId: currentUser.id,
-        surface,
-        channelId,
-        prompt: channelFields?.prompt ?? trimmed,
-        outcome: auditOutcome,
-        reason: auditReason,
-        retrievedAssetIds: channelFields?.retrievedAssetIds ?? retrievedAssetIds,
-        blockedAssetIds: channelFields ? [] : blockedAssetIds,
-        timestamp,
+      const recordInvocationAudit = (sharedDelivered: boolean) => {
+        const channelFields = isChannelSurface
+          ? channelAuditFields({
+              deliverShared: sharedDelivered,
+              sharedAssetIds: sharedAssets.map((a) => a.id),
+              callerRetrievedAssetIds: retrievedAssetIds,
+              prompt: trimmed,
+            })
+          : null;
+        const auditOutcome: AgentAuditOutcome = channelFields?.outcome ?? outcome;
+        const auditReason =
+          channelFields?.reason ??
+          (rbacFilterNotice ??
+            `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`);
+        const entry: AgentAuditEntry = {
+          id: createUniqueId('aaud'),
+          agentId: agent.id,
+          agentName: agent.name,
+          agentVisibility: agent.visibility,
+          agentOwnerId: agent.ownerId,
+          agentOwnerTeamId: agent.ownerTeamId,
+          invokedByUserId: currentUser.id,
+          surface,
+          channelId,
+          prompt: channelFields?.prompt ?? trimmed,
+          outcome: auditOutcome,
+          reason: auditReason,
+          retrievedAssetIds: channelFields?.retrievedAssetIds ?? retrievedAssetIds,
+          blockedAssetIds: channelFields ? [] : blockedAssetIds,
+          timestamp,
+        };
+        setAgentAuditLogs((prev) => [entry, ...prev]);
+        if (agent.visibility !== 'personal') {
+          appendAudit(
+            'AI_RAG',
+            auditOutcome === 'blocked' ? 'AGENT_RETRIEVAL_BLOCKED' : 'AGENT_INVOKED',
+            `@${agent.handle} (${surface})`,
+            auditReason,
+            auditOutcome === 'blocked' ? 'BLOCKED' : 'ALLOWED'
+          );
+        }
       };
-      setAgentAuditLogs((prev) => [entry, ...prev]);
       setAgents((prev) =>
         prev.map((a) =>
           a.id === agent.id ? { ...a, usageCount: a.usageCount + 1, updatedAt: 'Just now' } : a
         )
       );
-
-      if (agent.visibility !== 'personal') {
-        appendAudit(
-          'AI_RAG',
-          auditOutcome === 'blocked' ? 'AGENT_RETRIEVAL_BLOCKED' : 'AGENT_INVOKED',
-          `@${agent.handle} (${surface})`,
-          auditReason,
-          auditOutcome === 'blocked' ? 'BLOCKED' : 'ALLOWED'
-        );
-      }
 
       // Deliver output to requested surface. A shared channel answer posts only the
       // intersection content; a private fallback lands in the caller's own Playground.
@@ -5365,10 +5363,17 @@ export const AchillesProvider: React.FC<{
           channelId,
           createUniqueId('ag-ch'),
           content
-        ).catch(() => deliverToPlayground());
+        )
+          .then(() => recordInvocationAudit(true))
+          .catch(() => {
+            deliverToPlayground();
+            recordInvocationAudit(false);
+          });
       } else if (surface === 'agents-playground' || isChannelSurface) {
+        recordInvocationAudit(false);
         deliverToPlayground();
       } else if (surface === 'home') {
+        recordInvocationAudit(false);
         const userMsg: CopilotMessage = {
           id: createUniqueId('cp-u'),
           role: 'user',
@@ -5623,7 +5628,7 @@ export const AchillesProvider: React.FC<{
     setSprints(fresh.sprints);
     setApprovals(fresh.approvals);
     setAgents(fresh.agents);
-    setAgentAuditLogs(fresh.agentAuditLogs);
+    setAgentAuditLogs(sanitizeChannelAuditLogs(fresh.agentAuditLogs));
     setAuditLogs(fresh.auditLogs);
     setAiExcludedFolders(fresh.aiExcludedFolders);
     setCopilotSessions(fresh.copilotSessions);
