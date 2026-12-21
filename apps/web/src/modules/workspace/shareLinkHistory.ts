@@ -27,10 +27,19 @@ export function forgetOpenedLink(linkId: string): void {
   linkIds = linkIds.filter((id) => id !== linkId);
 }
 
-/** The newest earlier link for the same file and session, once `current` is forgotten. */
-export function nextFallbackLinkId(current: OpenedLinkRef): string | null {
+/** Whether `linkId` is still in this session's history for the current file. */
+export function hasOpenedLink(linkId: string): boolean {
+  return historyKey !== null && linkIds.includes(linkId);
+}
+
+/** The newest earlier link for the same file and session, once `current` is forgotten and
+ * every id in `attempted` (this walk's failed probes) is skipped. */
+export function nextFallbackLinkId(
+  current: OpenedLinkRef,
+  attempted?: ReadonlySet<string>
+): string | null {
   if (historyKey !== historyKeyOf(current)) return null;
-  return linkIds.find((id) => id !== current.linkId) ?? null;
+  return linkIds.find((id) => id !== current.linkId && !(attempted?.has(id) ?? false)) ?? null;
 }
 
 export function clearOpenedLinkHistory(): void {

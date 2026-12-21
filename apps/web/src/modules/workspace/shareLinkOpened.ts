@@ -6,14 +6,10 @@ import { asRecord } from '../../lib/frameRecord';
 import { registerStoreReset } from '../../store/resetRegistry';
 import { useConnectionRestored } from './connectionRestored';
 import { accessFrameDelayMs } from './drive/useAssetRecheck';
-import {
-  clearOpenedLinkHistory,
-  forgetOpenedLink,
-  nextFallbackLinkId,
-  rememberOpenedLink,
-} from './shareLinkHistory';
+import { endOpenedShareLinkOrFallback, isFallbackProbeInFlight } from './shareLinkFallback';
+import { clearOpenedLinkHistory, forgetOpenedLink, rememberOpenedLink } from './shareLinkHistory';
 
-type LinkTransport = Parameters<typeof openShareLink>[0];
+export type LinkTransport = Parameters<typeof openShareLink>[0];
 
 /**
  * The file one share link opened, kept in memory for this session only: never storage, never a
@@ -109,7 +105,7 @@ function endKeyOf(opened: OpenedShareLink): string {
 }
 
 /** Ends what the link gave, keeping the why for this epoch and person. */
-function endOpenedShareLink(message: string): void {
+export function endOpenedShareLink(message: string): void {
   if (!state.opened) return;
   state = {
     opened: null,
@@ -149,6 +145,45 @@ export function useShareLinkLeaves(): number {
 /** Changes with every store reset, so an answer asked for before a sign-out can tell that it came too late. */
 export function shareLinkGeneration(): number {
   return generation;
+}
+
+/** The currently opened link, whatever session it belongs to (the fallback walk's read side). */
+export function getCurrentOpenedShareLink(): OpenedShareLink | null {
+  return state.opened;
+}
+
+/** How many opens this session has had; see `opens`. */
+export function getShareLinkOpenCount(): number {
+  return opens;
+}
+
+/**
+ * Promotes a fallback link the walk just proved: the opened copy becomes its answer under
+ * its id. The open count moves so asks queued for the refused link cannot settle this one,
+ * and the promoted link stays in history for a later fallback.
+ */
+export function promoteFallbackShareLink(
+  current: OpenedShareLink,
+  fallbackId: string,
+  answer: Awaited<ReturnType<typeof openShareLink>>
+): void {
+  if (!state.opened) return;
+  // A star taken off while the question was out is newer than the answer.
+  const unstarred = current.asset.isStarred && !state.opened.asset.isStarred;
+  askedEndKey = null;
+  opens += 1;
+  cancelPendingFrameAsks();
+  state = {
+    opened: {
+      ...state.opened,
+      linkId: fallbackId,
+      asset: unstarred ? { ...answer.asset, isStarred: false } : answer.asset,
+      linkRole: answer.link.role,
+      expiresAt: answer.link.expiresAt ?? null,
+    },
+    ended: state.ended,
+  };
+  emit();
 }
 
 export function resetShareLinkSession(): void {
@@ -203,12 +238,16 @@ export function useShareLinkEnd(assetId: string | null, epoch: number, userId: s
     : null;
 }
 
-/** Names one opened link in one session, for coalescing its re-asks. */
-function linkKeyOf(opened: OpenedShareLink): string {
-  return `${opened.linkId}|${opened.epoch}|${opened.userId}`;
+/**
+ * Names one opened link in one session, for coalescing its re-asks. The open count scopes
+ * the key: reopening the same link is a new attempt, and a stale ask from the earlier
+ * attempt must neither collide with the new attempt's coalescing nor drop its pending hint.
+ */
+function linkKeyOf(opened: OpenedShareLink, openSeq: number = opens): string {
+  return `${opened.linkId}|${opened.epoch}|${opened.userId}|${openSeq}`;
 }
 
-{}/** Drops the waiting re-ask and its timer. An in-flight ask settles on its own guards. */
+/** Drops the waiting re-ask and its timer. An in-flight ask settles on its own guards. */
 function cancelPendingFrameAsks(): void {
   if (frameAskTimer) {
     clearTimeout(frameAskTimer);
@@ -253,81 +292,6 @@ function runPendingFrameAsk(): void {
 }
 
 /**
- * Ends what `current` gave, unless an earlier link for the same file still admits: then that
- * link is asked by id and promoted, and only when none survives does the file close.
- */
-function endOpenedShareLinkOrFallback(
-  current: OpenedShareLink,
-  message: string,
-  transport: LinkTransport
-): void {
-  forgetOpenedLink(current.linkId);
-  const fallbackId = nextFallbackLinkId(current);
-  if (!fallbackId || state.opened?.linkId !== current.linkId) {
-    endOpenedShareLink(message);
-    return;
-  }
-  tryFallbackLink(current, fallbackId, message, transport);
-}
-
-function tryFallbackLink(
-  current: OpenedShareLink,
-  fallbackId: string,
-  message: string,
-  transport: LinkTransport
-): void {
-  const askedGeneration = generation;
-  const askedOpens = opens;
-  const sameTab = () =>
-    generation === askedGeneration &&
-    opens === askedOpens &&
-    state.opened?.linkId === current.linkId &&
-    state.opened?.epoch === current.epoch &&
-    state.opened?.userId === current.userId;
-  openShareLink(transport, { linkId: fallbackId })
-    .then((answer) => {
-      if (!sameTab() || !state.opened) return;
-      forgetOpenedLink(fallbackId);
-      const answerEnd = answer.link.expiresAt ? Date.parse(answer.link.expiresAt) : NaN;
-      if (!Number.isNaN(answerEnd) && answerEnd <= Date.now()) {
-        endOpenedShareLinkOrFallback(current, SHARE_LINK_EXPIRED_MESSAGE, transport);
-        return;
-      }
-      askedEndKey = null;
-      // A star taken off while the question was out is newer than the answer.
-      const unstarred = current.asset.isStarred && !state.opened.asset.isStarred;
-      state = {
-        opened: {
-          ...state.opened,
-          linkId: fallbackId,
-          asset: unstarred ? { ...answer.asset, isStarred: false } : answer.asset,
-          linkRole: answer.link.role,
-          expiresAt: answer.link.expiresAt ?? null,
-        },
-        ended: state.ended,
-      };
-      emit();
-    })
-    .catch((err: unknown) => {
-      if (!sameTab()) return;
-      forgetOpenedLink(fallbackId);
-      const refused =
-        isApiError(err, 'share_link_revoked') ||
-        isApiError(err, 'share_link_expired') ||
-        isApiError(err, 'not_found') ||
-        isApiError(err, 'permission_denied');
-      const nextMessage = isApiError(err, 'share_link_expired')
-        ? SHARE_LINK_EXPIRED_MESSAGE
-        : message;
-      if (refused) {
-        endOpenedShareLinkOrFallback(current, nextMessage, transport);
-      } else {
-        endOpenedShareLink(nextMessage);
-      }
-    });
-}
-
-/**
  * The server sends `share_link.revoked` for a revoke and also when the link now gives less (a lower
  * role, an earlier end). The token is not kept, so the new access cannot be asked for by token:
  * what the link gave ends here unless an earlier link for the same file still admits.
@@ -336,7 +300,11 @@ function endShareLink(frame: unknown, transport: LinkTransport): void {
   const obj = asRecord(frame);
   const event = obj?.type === 'event' ? asRecord(obj.event) : null;
   const data = event?.type === 'share_link.revoked' ? asRecord(event.data) : null;
-  if (!data || !state.opened || data.shareLinkId !== state.opened.linkId) return;
+  if (!data) return;
+  // Any revoked link leaves the session history at once, current or not: a fallback probe
+  // already in flight for it must not promote it on its stale answer.
+  if (typeof data.shareLinkId === 'string') forgetOpenedLink(data.shareLinkId);
+  if (!state.opened || data.shareLinkId !== state.opened.linkId) return;
   const current = state.opened;
   endOpenedShareLinkOrFallback(
     current,
@@ -470,6 +438,10 @@ function startFrameAsk(current: OpenedShareLink, transport: LinkTransport): void
 function recheckOpenedShareLink(frame: unknown, transport: LinkTransport): void {
   const current = state.opened;
   if (!current || !frameAsksShareLinkRecheck(frame, current)) return;
+  // A fallback probe is walking away from this refused link already; the hint was counted
+  // by the shell handler, and the probe rechecks the promoted link instead of re-queuing
+  // an ask against the refused one.
+  if (isFallbackProbeInFlight()) return;
   const delay = accessFrameDelayMs(frame, current.assetId, Math.random, current.asset.space?.id ?? null);
   if (delay === null) return;
   scheduleFrameAsk(linkKeyOf(current), transport, delay);
