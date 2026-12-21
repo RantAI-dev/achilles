@@ -25,6 +25,7 @@ import {
   markDetailFetchSucceeded,
   markDetailSetData,
   recordRecordingChange,
+  recordRemoteRecordingDeleted,
   toActiveRecordingResponse,
 } from './recordingState';
 import { parseMeetingRosterFrame } from './rosterFrame';
@@ -185,7 +186,10 @@ export function MeetingRosterSync(): null {
     };
 
     // Drops the row from every open panel at once; the invalidation then reconciles the pages.
+    // The confirmed delete is recorded first so an open player closes on the frame itself, even
+    // if the reconciling refetch then fails.
     const applyRecordingDeletedFrame = (frame: MeetingRecordingDeletedFrame): void => {
+      recordRemoteRecordingDeleted(frame.meetingId, frame.recordingId);
       const recordingsKey = meetingKeys.recordings(epoch, frame.meetingId);
       queryClient.setQueryData<InfiniteData<MeetingRecordingPageResponse>>(recordingsKey, (prev) => {
         if (!prev) return prev;

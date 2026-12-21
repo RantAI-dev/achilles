@@ -90,6 +90,9 @@ const latestUnexpectedEnds = new Map<string, MonotonicRecordingEntry>();
 const terminalEventSeqs = new Map<string, number>();
 // Recording ids the server reported in a non-active state. A recording id never becomes active again.
 const endedRecordingKeys = new Set<string>();
+// `${meetingId}:${recordingId}` the server confirmed deleted over the live socket. A confirmed
+// delete outranks a list refetch: the refetch can fail (503) while the deletion is already fact.
+const remotelyDeletedRecordingKeys = new Set<string>();
 const inFlightDetailFetches = new Map<string, DetailFetchStamp>();
 const lastDetailFetches = new Map<string, DetailFetchStamp>();
 const listeners = new Set<() => void>();
@@ -130,6 +133,18 @@ export function markRecordingConsented(recordingId: string): void {
   notify();
 }
 
+export function recordRemoteRecordingDeleted(meetingId: string, recordingId: string): void {
+  if (!meetingId || !recordingId) return;
+  const key = `${meetingId}:${recordingId}`;
+  if (remotelyDeletedRecordingKeys.has(key)) return;
+  remotelyDeletedRecordingKeys.add(key);
+  notify();
+}
+
+export function isRecordingRemotelyDeleted(meetingId: string, recordingId: string): boolean {
+  return remotelyDeletedRecordingKeys.has(`${meetingId}:${recordingId}`);
+}
+
 export function resetRecordingConsent(): void {
   hostStartGeneration += 1;
   consentedRecordingIds.clear();
@@ -138,6 +153,7 @@ export function resetRecordingConsent(): void {
   latestUnexpectedEnds.clear();
   terminalEventSeqs.clear();
   endedRecordingKeys.clear();
+  remotelyDeletedRecordingKeys.clear();
   inFlightDetailFetches.clear();
   lastDetailFetches.clear();
   notify();

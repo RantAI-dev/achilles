@@ -1,0 +1,313 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import React from 'react';
+import { API_ONLY } from '../../../auth/__tests__/fakeServer';
+import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
+import { AccessProvider } from '../../../api/AccessProvider';
+import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
+import { expectAbsent } from '../../../test/expectAbsent';
+import { MeetingRecordingsPanel } from '../MeetingRecordingsPanel';
+import { MeetingRosterSync } from '../state/MeetingRosterSync';
+import {
+  MEETING_ID,
+  StageBox,
+  T1,
+  createFakeRuntime,
+  createFakeServer,
+  findVideo,
+  makeRecording,
+  renderWithProviders,
+  rowContaining,
+  type FakeRecordingServer,
+  type ToastCall,
+} from './recordingListPlayerHarness';
+import { setupMeetingPageEnvironment, teardownMeetingPageEnvironment } from './meetingPageHarness';
+
+beforeEach(setupMeetingPageEnvironment);
+afterEach(teardownMeetingPageEnvironment);
+
+function deletedFrame(meetingId: string, recordingId: string) {
+  return {
+    type: 'event',
+    event: {
+      id: `ev-del-${recordingId}-${Math.random()}`,
+      type: 'meeting.recording_deleted',
+      occurredAt: T1,
+      tenantId: 'org-1',
+      data: { meetingId, recordingId },
+    },
+  };
+}
+
+function deletedToasts(toasts: ToastCall[]): ToastCall[] {
+  return toasts.filter((t) => t.title === 'Recording deleted');
+}
+
+interface LivePanel {
+  view: ReturnType<typeof render>;
+  qc: QueryClient;
+  toasts: ToastCall[];
+  tree: (meetingId: string) => React.ReactNode;
+}
+
+function renderLivePanel(server: FakeRecordingServer, fakeWs: ReturnType<typeof createFakeBrowserWs>, isHost = false): LivePanel {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const toasts: ToastCall[] = [];
+  const runtime: RuntimeHandle = createFakeRuntime(server, fakeWs.ws);
+  const tree = (meetingId: string) => (
+    <QueryClientProvider client={qc}>
+      <RuntimeProvider runtime={runtime}>
+        <AccessProvider config={API_ONLY} capabilities={['meetings']}>
+          <StageBox>
+            <MeetingRosterSync />
+            <MeetingRecordingsPanel
+              meetingId={meetingId}
+              isHost={isHost}
+              viewerZone="UTC"
+              showToast={(t, d, tone) => toasts.push({ title: t, description: d, tone })}
+            />
+          </StageBox>
+        </AccessProvider>
+      </RuntimeProvider>
+    </QueryClientProvider>
+  );
+  const view = render(tree(MEETING_ID));
+  return { view, qc, toasts, tree };
+}
+
+async function invalidateRecordings(qc: QueryClient) {
+  await act(async () => {
+    await qc.invalidateQueries({ predicate: (q) => q.queryKey.includes('recordings') });
+  });
+}
+
+describe('confirmed remote delete closes the player even when the refetch fails', () => {
+  it('Door 2: a recording_deleted frame closes the player and shows the inline notice despite a 503 refetch', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-kept-503' }),
+        makeRecording({ id: 'rec-playing-503', durationSeconds: 61, createdAt: '2026-12-14T16:00:00.000Z', updatedAt: '2026-12-14T16:00:00.000Z' }),
+      ],
+      10
+    );
+    const { view, qc, toasts } = renderLivePanel(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+    await user.click(within(rowContaining(/1:01/)).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-playing-503-'));
+
+    // The list refetch now fails, so the query is in its error state while the player is open.
+    server.failList = true;
+    await invalidateRecordings(qc);
+    expect(await screen.findByText('Could not load recordings.')).toBeTruthy();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-playing-503');
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-playing-503'));
+      await tick();
+    });
+
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expect(deletedToasts(toasts)).toHaveLength(1);
+    const notice = screen.getByRole('status');
+    expect(notice.textContent).toContain('Recording deleted');
+  }, 20000);
+});
+
+describe('pagination never infers a deletion', () => {
+  it('Door 1: a newer recording pushing the playing one off page 1 keeps the player open with no notice', async () => {
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-playing-page' }),
+        makeRecording({ id: 'rec-older-page', durationSeconds: 61, createdAt: '2026-12-13T15:00:00.000Z', updatedAt: '2026-12-13T15:00:00.000Z' }),
+      ],
+      1
+    );
+    const { view, qc, toasts } = renderWithProviders({ server });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-playing-page-'));
+
+    // A newer recording lands at the top; page 1 now holds only it, and the playing
+    // recording sits on an unloaded page while still existing on the server.
+    server.recordings.unshift(
+      makeRecording({ id: 'rec-newer-page', durationSeconds: 122, createdAt: '2026-12-15T15:00:00.000Z', updatedAt: '2026-12-15T15:00:00.000Z' })
+    );
+    await invalidateRecordings(qc);
+    await waitFor(() => expect(view.container.querySelector('li')?.textContent).toContain('2:02'));
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+    // Behind the modal player the Load more button is inert to role queries; read the DOM.
+    expect(view.container.textContent).toContain('Load more');
+    await act(async () => {
+      await tick();
+    });
+
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(deletedToasts(toasts)).toHaveLength(0);
+    expectAbsent(screen.queryByRole('status'));
+  }, 20000);
+});
+
+describe('remote close restores focus inside the panel', () => {
+  it('focuses another recording Play button when one survives the remote delete', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-focus-a' }),
+        makeRecording({ id: 'rec-focus-b', durationSeconds: 61, createdAt: '2026-12-14T16:00:00.000Z', updatedAt: '2026-12-14T16:00:00.000Z' }),
+      ],
+      10
+    );
+    const { view } = renderLivePanel(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+    const survivingPlay = within(rowContaining(/1:01/)).getByRole('button', { name: 'Play' });
+    await user.click(within(rowContaining(/42:04/)).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-focus-a-'));
+
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-focus-a');
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-focus-a'));
+      await tick();
+    });
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    await waitFor(() => expect(document.activeElement === survivingPlay).toBe(true));
+  }, 20000);
+
+  it('focuses the panel fallback, not document.body, when the deleted recording was the only one', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-focus-only' })], 10);
+    const { view } = renderLivePanel(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(1));
+    await user.click(screen.getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-focus-only-'));
+
+    server.recordings = [];
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-focus-only'));
+      await tick();
+    });
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expect(await screen.findByText('No recordings yet.')).toBeTruthy();
+    await waitFor(() => expect(document.activeElement !== document.body).toBe(true));
+    expect(document.activeElement?.getAttribute('tabindex')).toBe('-1');
+  }, 20000);
+});
+
+describe('inline remote-delete notice inside the panel', () => {
+  it('shows on remote delete, clears on opening another recording, and clears on switching meetings; never on local delete', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-note-a' }),
+        makeRecording({ id: 'rec-note-b', durationSeconds: 61, createdAt: '2026-12-14T16:00:00.000Z', updatedAt: '2026-12-14T16:00:00.000Z' }),
+      ],
+      10
+    );
+    const { view, toasts, tree } = renderLivePanel(server, fakeWs);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await waitFor(() => expect(view.container.querySelectorAll('li')).toHaveLength(2));
+
+    await user.click(within(rowContaining(/42:04/)).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-note-a');
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-note-a'));
+      await tick();
+    });
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    const notice = screen.getByRole('status');
+    expect(notice.getAttribute('aria-live')).toBe('polite');
+    expect(notice.textContent).toContain('Recording deleted');
+    expect(deletedToasts(toasts)).toHaveLength(1);
+
+    // Opening another recording clears the notice.
+    await user.click(within(rowContaining(/1:01/)).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    expectAbsent(screen.queryByRole('status'));
+
+    // Close it, play it again, delete it remotely: the notice returns, then a meeting switch clears it.
+    await user.click(screen.getByRole('button', { name: 'Close dialog' }));
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    await user.click(within(rowContaining(/1:01/)).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    server.recordings = server.recordings.filter((r) => r.id !== 'rec-note-b');
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-note-b'));
+      await tick();
+    });
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expect(screen.getByRole('status')).toBeTruthy();
+
+    await act(async () => {
+      view.rerender(tree('meeting-other'));
+      await tick();
+    });
+    expectAbsent(screen.queryByRole('status'));
+  }, 25000);
+
+  it('does not show the inline notice or the deleted toast on a local host delete of the playing recording', async () => {
+    const server = createFakeServer(
+      [
+        makeRecording({ id: 'rec-local-del' }),
+        makeRecording({ id: 'rec-local-kept', durationSeconds: 61, createdAt: '2026-12-14T16:00:00.000Z', updatedAt: '2026-12-14T16:00:00.000Z' }),
+      ],
+      10
+    );
+    const { toasts } = renderWithProviders({ server, isHost: true });
+    const user = userEvent.setup();
+    await screen.findByText(/42:04/);
+    const playingRow = rowContaining(/42:04/);
+    await user.click(within(playingRow).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+
+    // The row sits inert behind the modal player; dispatch the click directly.
+    fireEvent.click(within(playingRow).getByRole('button', { name: 'Delete', hidden: true }));
+    const dialogs = await screen.findAllByRole('dialog');
+    const confirm = dialogs.find((d) => d.textContent?.includes('Delete recording?'));
+    if (!confirm) throw new Error('confirm dialog not found');
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(server.deleteCalls).toContain('rec-local-del');
+    expect(deletedToasts(toasts)).toHaveLength(0);
+    expectAbsent(screen.queryByRole('status'));
+  }, 20000);
+});
+
+describe('a 404 renewal closes the player as deleted', () => {
+  it('closes with the notice when the renewal download reports the recording is gone', async () => {
+    const server = createFakeServer([makeRecording({ id: 'rec-gone-404' })], 10);
+    const { toasts } = renderWithProviders({ server });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+    const video = await findVideo();
+    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-gone-404-'));
+
+    // The recording vanishes server-side; the cached row stays until a refetch.
+    server.recordings = [];
+    fireEvent.error(video);
+
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
+    expect(deletedToasts(toasts)).toHaveLength(1);
+    expect(screen.getByRole('status').textContent).toContain('Recording deleted');
+  }, 20000);
+});

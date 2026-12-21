@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Loader2 } from 'lucide-react';
 import {
   getRecordingDownload,
@@ -13,7 +13,12 @@ import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { formatBytes } from '../../lib/formatBytes';
 import { cn } from '../../lib/cn';
 import { RecordingPlayerDialog } from './RecordingPlayerDialog';
-import { formatUnexpectedRecordingEnd } from './state/recordingState';
+import {
+  formatUnexpectedRecordingEnd,
+  getRecordingStateVersion,
+  isRecordingRemotelyDeleted,
+  subscribeRecordingState,
+} from './state/recordingState';
 
 export type RecordingToast = (title: string, description?: string, tone?: 'info' | 'success' | 'ai') => void;
 
@@ -106,6 +111,11 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const [playing, setPlaying] = useState<MeetingRecordingResponse | null>(null);
   const [pendingDelete, setPendingDelete] = useState<MeetingRecordingResponse | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [remoteDeletedNotice, setRemoteDeletedNotice] = useState(false);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  // Bumps when the server confirms a recording delete over the live socket, so the effect below
+  // re-runs on the frame itself rather than only when the list query changes.
+  const recordingStateVersion = useSyncExternalStore(subscribeRecordingState, getRecordingStateVersion);
 
   const recordings = query.data?.pages.flatMap((page) => page.data) ?? [];
   const deleting = deleteMutation.isPending;
@@ -114,26 +124,63 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const seenPlayingRef = useRef<string | null>(null);
 
   // A remote delete drops the row from the list (live frame or refetch) but `playing` would keep
-  // the dialog open on a stale recording. Close it once a loaded list that held the recording no
-  // longer does. The success + seen guards keep the initial load and a list that never contained
-  // the recording (another meeting, not-yet-loaded page) from closing or toasting.
+  // the dialog open on a stale recording. Two paths close it:
+  // - Confirmed: the live socket named this recording deleted. That is fact even when the
+  //   reconciling refetch fails, so neither query success nor pagination may hold it open.
+  // - Inferred (no frame reached us): a loaded list that held the recording no longer does.
+  //   Only once every page is loaded — absence from page 1 alone proves nothing, because a newer
+  //   recording can push the playing one onto an unloaded page. The success + seen guards keep
+  //   the initial load and a list that never contained the recording (another meeting) out.
   useEffect(() => {
     if (!playing) {
       seenPlayingRef.current = null;
       return;
     }
     const key = `${meetingId}:${playing.id}`;
-    if (recordings.some((recording) => recording.id === playing.id)) {
+    const remotelyDeleted = isRecordingRemotelyDeleted(meetingId, playing.id);
+    if (!remotelyDeleted && recordings.some((recording) => recording.id === playing.id)) {
       seenPlayingRef.current = key;
       return;
     }
-    if (!query.isSuccess || seenPlayingRef.current !== key) return;
+    if (!remotelyDeleted && (!query.isSuccess || query.hasNextPage || seenPlayingRef.current !== key)) {
+      return;
+    }
     seenPlayingRef.current = null;
     setPlaying(null);
     if (!locallyDeletedRef.current.has(playing.id)) {
+      setRemoteDeletedNotice(true);
       showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
     }
-  }, [playing, recordings, query.isSuccess, meetingId, showToast]);
+  }, [playing, recordings, query.isSuccess, query.hasNextPage, meetingId, showToast, recordingStateVersion]);
+
+  useEffect(() => {
+    setRemoteDeletedNotice(false);
+  }, [meetingId]);
+
+  const handlePlay = (recording: MeetingRecordingResponse) => {
+    setRemoteDeletedNotice(false);
+    setPlaying(recording);
+  };
+
+  // The download endpoint says the playing recording is gone (404): close it as deleted,
+  // whatever the (possibly stale) list cache still shows.
+  const handlePlayerRecordingGone = () => {
+    if (!playing) return;
+    seenPlayingRef.current = null;
+    setPlaying(null);
+    if (!locallyDeletedRef.current.has(playing.id)) {
+      setRemoteDeletedNotice(true);
+      showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
+    }
+  };
+
+  // Focus landing spot when the opening Play button was deleted with its row: another surviving
+  // Play button, else this panel itself (tabIndex -1) so focus never falls to document.body.
+  const findFocusFallbackTarget = (): HTMLElement | null => {
+    const root = panelRef.current;
+    if (!root) return null;
+    return root.querySelector<HTMLElement>('[data-recording-play]:not(:disabled)') ?? root;
+  };
 
   const handleDownload = async (recording: MeetingRecordingResponse) => {
     setDownloadingId(recording.id);
@@ -175,7 +222,20 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   };
 
   return (
-    <div className="flex flex-col gap-3">
+    <div ref={panelRef} tabIndex={-1} className="flex flex-col gap-3 outline-none">
+      {remoteDeletedNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground"
+        >
+          <p>Recording deleted. This recording was deleted, so the player closed.</p>
+          <Button type="button" variant="ghost" size="sm" onClick={() => setRemoteDeletedNotice(false)}>
+            Dismiss
+          </Button>
+        </div>
+      )}
+
       {query.isPending && <p className="text-sm text-muted-foreground">Loading recordings...</p>}
 
       {query.isError && (
@@ -219,7 +279,12 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {recording.status === 'ready' && (
                       <>
-                        <Button type="button" size="sm" onClick={() => setPlaying(recording)}>
+                        <Button
+                          type="button"
+                          size="sm"
+                          data-recording-play=""
+                          onClick={() => handlePlay(recording)}
+                        >
                           Play
                         </Button>
                         <Button
@@ -304,6 +369,8 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
         viewerZone={viewerZone}
         showToast={showToast}
         onClose={() => setPlaying(null)}
+        focusFallbackTarget={findFocusFallbackTarget}
+        onRecordingGone={handlePlayerRecordingGone}
       />
     </div>
   );
