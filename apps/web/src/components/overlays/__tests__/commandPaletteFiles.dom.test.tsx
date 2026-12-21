@@ -172,11 +172,7 @@ describe('palette files from the server', () => {
     const { recorded } = mountPalette();
     expect(await screen.findByText('Product Roadmap')).toBeTruthy();
     await userEvent.type(input(), 'kick');
-    await waitFor(() =>
-      expect(new Set(workspaceCalls(recorded).flatMap((p) => p.match(/[?&]q=([^&]*)/)?.[1] ?? []))).toEqual(
-        new Set(['kick']),
-      ),
-    );
+    await tick(400);
     const asked = workspaceCalls(recorded).flatMap((p) => p.match(/[?&]q=([^&]*)/)?.[1] ?? []);
     expect(new Set(asked)).toEqual(new Set(['kick']));
   });
