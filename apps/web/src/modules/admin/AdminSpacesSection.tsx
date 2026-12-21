@@ -103,14 +103,36 @@ export const SpaceCreationPolicyCard: React.FC<{
 
 /**
  * Locked Spaces nobody can manage, for org owners and admins. Taking one over makes the
- * caller a direct manager; the very same list is refused to everyone else, so a non-admin
- * (or an empty list) renders nothing at all.
+ * caller a direct manager. An empty list renders nothing; a failed list is shown with a
+ * retry instead of being mistaken for an empty one.
  */
 export const SpaceRecoverySection: React.FC = () => {
   const recoveryQuery = useSpaceRecovery();
   const recoverMutation = useRecoverSpace();
   const candidates = recoveryQuery.data ?? [];
-  if (recoveryQuery.isError || candidates.length === 0) return null;
+  if (recoveryQuery.isError) {
+    return (
+      <div className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">
+        <div className="px-4 py-3 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-foreground">Spaces needing recovery</h2>
+            <p role="alert" className="text-xs text-destructive font-medium mt-0.5">
+              Could not load locked Spaces. {formatMutationError(recoveryQuery.error)}
+            </p>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={recoveryQuery.isFetching}
+            onClick={() => void recoveryQuery.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      </div>
+    );
+  }
+  if (candidates.length === 0) return null;
 
   return (
     <div className="rounded-lg border border-border bg-card overflow-hidden shadow-2xs">

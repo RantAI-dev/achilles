@@ -7,7 +7,7 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
-import { API_ONLY, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import { API_ONLY, ME, envelope, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { expectAbsent } from '../../../test/expectAbsent';
@@ -105,6 +105,35 @@ describe('AdminModule Space recovery section', () => {
     await waitFor(() => {
       expectAbsent(screen.queryByRole('heading', { name: 'Spaces needing recovery' }));
     });
+  });
+
+  it('surfaces a failed recovery list with a retry instead of hiding it', async () => {
+    let failList = true;
+    setup({
+      'GET /v1/workspace/spaces/recovery?limit=100': () => {
+        if (failList) return envelope(403, 'permission_denied');
+        return Response.json({
+          data: [
+            {
+              id: LOCKED_SPACE_ID,
+              name: 'Locked Legacy',
+              visibility: 'team',
+              legacyBroken: true,
+              assetCount: 3,
+            },
+          ],
+          nextCursor: null,
+        });
+      },
+    });
+
+    const alert = await screen.findByText(/Could not load locked Spaces/, {}, { timeout: 3000 });
+    expect(alert.textContent).toContain('Could not load locked Spaces');
+    failList = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('button', { name: 'Take over Locked Legacy' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('button', { name: 'Retry' }));
   });
 
   it('renders nothing when no Space needs recovery', async () => {

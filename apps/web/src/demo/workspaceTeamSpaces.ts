@@ -1,5 +1,12 @@
 import { randomUuid } from '../lib/randomUuid';
+import { publishSpacePeopleRemoved, spaceAccessLevels } from './accessRevokedEvents';
 import { computeMembershipStatus, type DemoStore, type TeamRecord } from './store';
+import {
+  creatorStanding,
+  isShareLinkExpired,
+  publishShareLinkRevoked,
+  standingQualifies,
+} from './workspaceShareLinkAccess';
 import type { SpaceRecord } from './workspaceStore';
 
 /**
@@ -26,13 +33,17 @@ export function provisionTeamSpace(store: DemoStore, team: TeamRecord): void {
   store.audit(team.orgId, 'workspace.space_created', 'space', space.id);
 }
 
-/** Whether the person may hold a Space: in this org, not a guest, not deactivated. */
+/**
+ * Whether the person may act as a Space manager: in this org, not a guest, strictly
+ * active. An invited person cannot sign in yet, so counting them would suppress the
+ * fallback grant and strand the Space.
+ */
 export function isActiveNonGuestMember(store: DemoStore, orgId: string, userId: string): boolean {
   const membership = store.findMembership(orgId, userId);
   const user = store.users.get(userId);
   if (!membership || !user) return false;
   if (membership.role === 'guest') return false;
-  return computeMembershipStatus(user, membership) !== 'deactivated';
+  return computeMembershipStatus(user, membership) === 'active';
 }
 
 /** How many member rows effectively manage the Space and may still act on it. */
@@ -81,6 +92,22 @@ export function detachTeamSpaces(
       continue;
     }
     const fromVisibility = space.visibility;
+    // Who loses standing when this Space goes private, and which live share links'
+    // creators still qualify to share: both are framed after the conversion below,
+    // so an org admin (or a link opener) outside the team roster is told at once.
+    const levelsBefore = spaceAccessLevels(store, orgId, space.id);
+    const linkStandingBefore = new Map<string, { assetId: string; qualifies: boolean }>();
+    for (const asset of store.workspace.assets.values()) {
+      if (asset.orgId !== orgId || asset.spaceId !== space.id || asset.trashedAt !== null) continue;
+      for (const link of store.workspace.shareLinks) {
+        if (link.orgId !== orgId || link.assetId !== asset.id || link.revokedAt !== null) continue;
+        if (isShareLinkExpired(link, Date.now())) continue;
+        linkStandingBefore.set(link.id, {
+          assetId: asset.id,
+          qualifies: standingQualifies(creatorStanding(store, asset, link.createdBy), link.role),
+        });
+      }
+    }
     if (leadId !== null && isActiveNonGuestMember(store, orgId, leadId)) {
       upsertSpaceManager(store, orgId, space.id, leadId);
     }
@@ -101,5 +128,23 @@ export function detachTeamSpaces(
       toVisibility: 'private',
       managerCount,
     });
+    const levelsAfter = spaceAccessLevels(store, orgId, space.id);
+    publishSpacePeopleRemoved(
+      store,
+      orgId,
+      space.id,
+      [...levelsBefore]
+        .filter(([userId, level]) => (levelsAfter.get(userId) ?? 0) < level)
+        .map(([userId]) => userId)
+    );
+    for (const [linkId, before] of linkStandingBefore) {
+      if (!before.qualifies) continue;
+      const asset = store.workspace.assets.get(before.assetId);
+      const link = store.workspace.shareLinks.find((l) => l.id === linkId);
+      if (!asset || !link) continue;
+      if (!standingQualifies(creatorStanding(store, asset, link.createdBy), link.role)) {
+        publishShareLinkRevoked(store, orgId, asset.id, link.id, 'role_lowered');
+      }
+    }
   }
 }

@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
+import { encodeWorkspaceCursor, listScope } from '../workspaceLists';
 
 function userByEmail(email: string): string {
   return usersFixture.find((u) => u.email === email)!.id;
@@ -58,6 +59,21 @@ async function createTeamSpace(fetch: Fetch, cookie: string, leadId: string, mem
   });
   expect(spaceRes.status).toBe(201);
   return { team, space: ((await spaceRes.json()) as { id: string }).id };
+}
+
+interface ReceivedFrame {
+  type: string;
+  data: Record<string, unknown>;
+}
+
+function listen(store: DemoStore, userId: string): ReceivedFrame[] {
+  const received: ReceivedFrame[] = [];
+  store.eventBus.subscribeUser(ORG, userId, (frame) => {
+    if (frame.type === 'event') {
+      received.push({ type: frame.event.type, data: frame.event.data as Record<string, unknown> });
+    }
+  });
+  return received;
 }
 
 function deactivate(store: DemoStore, userId: string): void {
@@ -126,6 +142,63 @@ describe('deleting a team on the demo door', () => {
     expect(view.status).toBe(200);
     expect(((await view.json()) as { access: { canManage: boolean } }).access.canManage).toBe(true);
   });
+
+  test('an invited lead does not suppress the deleting admin fallback', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
+    // Still invited: cannot sign in, so cannot act as the Space's manager either.
+    store.users.get(MAYA)!.status = 'invited';
+
+    expect((await call(fetch, alex, 'DELETE', `/v1/teams/${team}`)).status).toBe(204);
+
+    const record = store.workspace.spaces.get(space)!;
+    expect(record.visibility).toBe('private');
+    const rows = store.workspace.spaceMembers.filter((m) => m.spaceId === space);
+    expect(rows).toContainEqual(expect.objectContaining({ userId: ALEX, role: 'manager' }));
+    expect(rows).not.toContainEqual(expect.objectContaining({ userId: MAYA, role: 'manager' }));
+    const view = await call(fetch, alex, 'GET', `/v1/workspace/spaces/${space}`);
+    expect(view.status).toBe(200);
+  });
+
+  test('team deletion frames a non-roster admin and an active share-link opener', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const chris = await login(fetch, 'chris@rantai.test');
+    const hannah = await login(fetch, 'hannah@rantai.test');
+    const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
+    const assetRes = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Shared plan',
+      spaceId: space,
+    });
+    expect(assetRes.status).toBe(201);
+    const assetId = ((await assetRes.json()) as { id: string }).id;
+
+    // Chris (an org admin outside the team roster) shares the file; Hannah opens the link.
+    const linkRes = await call(fetch, chris, 'POST', `/v1/workspace/assets/${assetId}/share-links`, {
+      role: 'viewer',
+      audience: 'members',
+    });
+    expect(linkRes.status).toBe(201);
+    const link = (await linkRes.json()) as { id: string; token: string };
+    const openRes = await call(fetch, hannah, 'POST', '/v1/workspace/share-links/open', { token: link.token });
+    expect(openRes.status).toBe(200);
+
+    const chrisFrames = listen(store, userByEmail('chris@rantai.test'));
+    const hannahFrames = listen(store, HANNAH);
+
+    expect((await call(fetch, alex, 'DELETE', `/v1/teams/${team}`)).status).toBe(204);
+
+    expect(chrisFrames).toContainEqual({
+      type: 'permission.revoked',
+      data: expect.objectContaining({ spaceId: space }),
+    });
+    expect(hannahFrames).toContainEqual({
+      type: 'share_link.revoked',
+      data: { shareLinkId: link.id, assetId, reason: 'role_lowered' },
+    });
+  });
 });
 
 describe('recovering a locked Space on the demo door', () => {
@@ -133,7 +206,7 @@ describe('recovering a locked Space on the demo door', () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
-    const { space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
+    const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
     const assetRes = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
       kind: 'doc',
       title: 'Kept file',
@@ -141,8 +214,9 @@ describe('recovering a locked Space on the demo door', () => {
     });
     expect(assetRes.status).toBe(201);
 
-    // The old detach's locked shape: visibility team, no team.
+    // The old detach's locked shape: visibility team, no team, still named as a default.
     store.workspace.spaces.get(space)!.teamId = null;
+    store.teams.get(team)!.defaultSpaceId = space;
 
     const deniedList = await call(fetch, maya, 'GET', '/v1/workspace/spaces/recovery');
     expect(deniedList.status).toBe(403);
@@ -166,6 +240,10 @@ describe('recovering a locked Space on the demo door', () => {
     expect(body.access.canManage).toBe(true);
     const audit = store.auditLogs.filter((r) => r.action === 'workspace.space_recovered' && r.objectId === space).at(-1);
     expect(audit?.metadata).toEqual({ fromVisibility: 'team', legacyBroken: true });
+    // No team keeps the recovered Space as its default any more.
+    expect(store.teams.get(team)!.defaultSpaceId).toBeNull();
+    const edited = await call(fetch, alex, 'PATCH', `/v1/workspace/spaces/${space}`, { visibility: 'company' });
+    expect(edited.status).toBe(200);
 
     const again = await call(fetch, alex, 'POST', `/v1/workspace/spaces/${space}/recover`);
     expect(again.status).toBe(409);
@@ -215,5 +293,52 @@ describe('recovering a locked Space on the demo door', () => {
     expect(recovered.status).toBe(200);
     const rows = store.workspace.spaceMembers.filter((m) => m.spaceId === orphaned);
     expect(rows).toContainEqual(expect.objectContaining({ userId: ALEX, role: 'manager' }));
+  });
+
+  test('an invited-only manager does not keep a private Space out of recovery', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const createRes = await call(fetch, alex, 'POST', '/v1/workspace/spaces', {
+      name: 'Invited Only',
+      visibility: 'private',
+      managerIds: [MAYA],
+    });
+    expect(createRes.status).toBe(201);
+    const space = ((await createRes.json()) as { id: string }).id;
+    store.workspace.spaceMembers = store.workspace.spaceMembers.filter(
+      (m) => !(m.spaceId === space && m.userId === ALEX)
+    );
+    store.users.get(MAYA)!.status = 'invited';
+
+    const list = await call(fetch, alex, 'GET', '/v1/workspace/spaces/recovery');
+    expect(list.status).toBe(200);
+    const page = (await list.json()) as { data: { id: string }[] };
+    expect(page.data.some((c) => c.id === space)).toBe(true);
+
+    const recovered = await call(fetch, alex, 'POST', `/v1/workspace/spaces/${space}/recover`);
+    expect(recovered.status).toBe(200);
+  });
+
+  test('foreign and malformed recovery cursors are 400', async () => {
+    const { fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const recoveryScope = listScope({ recovery: 'spaces' });
+    const cases = [
+      // The ordinary Spaces list cursor (its own scope), replayed here.
+      encodeWorkspaceCursor(listScope({ sort: 'name' }), {
+        k: ['Handbook'],
+        id: '0193b2c4-0000-7000-8000-0000000000aa',
+      }),
+      // Recovery scope, but an empty key and a non-UUID id.
+      encodeWorkspaceCursor(recoveryScope, { k: [], id: 'not-a-uuid' }),
+      '!!!not-base64!!!',
+    ];
+    for (const cursor of cases) {
+      const res = await call(fetch, alex, 'GET', `/v1/workspace/spaces/recovery?cursor=${encodeURIComponent(cursor)}`);
+      expect(res.status).toBe(400);
+      const body = (await res.json()) as { error: { code: string; errors?: { field: string }[] } };
+      expect(body.error.code).toBe('invalid_request');
+      expect(body.error.errors?.map((e) => e.field)).toEqual(['/cursor']);
+    }
   });
 });
