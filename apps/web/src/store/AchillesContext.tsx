@@ -4,7 +4,7 @@ import { useAccess } from '../api/AccessProvider';
 import { useRuntime, useRuntimeActions, useSessionEpoch } from '../api/RuntimeProvider';
 import { useSession } from '../auth/SessionContext';
 import type { components } from '../api/schema.gen';
-import { sendMessage, type Conversation, type Member } from '../api/clients/chat';
+import { sendMessage, type Conversation } from '../api/clients/chat';
 import {
   achillesConferenceOf,
   useCalendarEvents,
@@ -148,9 +148,10 @@ import {
   buildBlockedContent,
   buildChannelSharedContent,
   buildRbacFilterNotice,
-  channelAuditReason,
+  channelAuditFields,
   intersectAssetsForChannelAudience,
-  resolveChannelAudience,
+  liveChannelSharedAssetIds,
+  sanitizeChannelAuditLogs,
   verifyAgentCitations,
 } from './channelAgentAudience';
 import { mergeDirectoryTeams, mergeDirectoryUsers } from './directoryMerge';
@@ -378,7 +379,7 @@ export const AchillesProvider: React.FC<{
   const [activeAgentDetailTab, setActiveAgentDetailTab] = useState<AgentDetailTab>('playground');
   const [homeSelectedAgentId, setHomeSelectedAgentId] = useState<string | null>(null);
   const [agentAuditLogs, setAgentAuditLogs] = useState<AgentAuditEntry[]>(
-    initialSnapshot.agentAuditLogs
+    sanitizeChannelAuditLogs(initialSnapshot.agentAuditLogs)
   );
   const [agentPlaygroundMessages, setAgentPlaygroundMessages] = useState<
     Record<string, CopilotMessage[]>
@@ -4885,34 +4886,26 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      // Channel audience: a shared answer may use only files every active member may
-      // read; anything unresolved, empty or on the API door stays with the caller alone.
+      // Channel audience (Door 1): judged against the live demo store, never a
+      // cached roster; anything unresolved, empty or on the API door stays private.
       const isChannelSurface = surface === 'chat-group' || surface === 'chat-dm';
-      const audience = isChannelSurface
-        ? resolveChannelAudience({
+      const sharedAssetIds = isChannelSurface
+        ? liveChannelSharedAssetIds({
             isDemoMode,
             channelId,
             callerId: currentUser.id,
-            conversations: chatQueryClient.getQueryData<Conversation[]>(
-              chatKeys.conversations(chatEpoch)
-            ),
-            members: channelId
-              ? chatQueryClient.getQueryData<Member[]>(chatKeys.members(chatEpoch, channelId))
-              : undefined,
-            users,
+            candidateAssetIds: allowedAssets.map((a) => a.id),
           })
-        : ({ kind: 'private' } as const);
-      const sharedAssets =
-        audience.kind === 'shared'
-          ? intersectAssetsForChannelAudience(
-              allowedAssets,
-              audience.members,
-              cachedSpaces,
-              teams,
-              aiExcludedFolders
-            )
-          : [];
-      const deliverShared = audience.kind === 'shared' && sharedAssets.length > 0;
+        : null;
+      const sharedAssets = sharedAssetIds
+        ? intersectAssetsForChannelAudience(
+            allowedAssets,
+            sharedAssetIds,
+            cachedSpaces,
+            aiExcludedFolders
+          )
+        : [];
+      const deliverShared = sharedAssetIds !== null && sharedAssets.length > 0;
 
       // 2. Tasks retrieval (strictly gated on search_tasks tool + Zero-Leak scope)
       let suppressedTasksCount = 0;
@@ -5290,14 +5283,21 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      // A channel audit entry is broadly visible: it never records refused titles,
-      // ids or counts, whichever door delivered the answer.
-      const auditOutcome: AgentAuditOutcome = deliverShared ? 'allowed' : outcome;
-      const auditReason = isChannelSurface
-        ? channelAuditReason(deliverShared ? sharedAssets.length : retrievedAssetIds.length)
-        : rbacFilterNotice
-          ? rbacFilterNotice
-          : `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`;
+      // A channel audit entry is broadly visible: shared entries name only the
+      // posted ids; private fallbacks record nothing caller-scoped, prompt included.
+      const channelFields = isChannelSurface
+        ? channelAuditFields({
+            deliverShared,
+            sharedAssetIds: sharedAssets.map((a) => a.id),
+            callerRetrievedAssetIds: retrievedAssetIds,
+            prompt: trimmed,
+          })
+        : null;
+      const auditOutcome: AgentAuditOutcome = channelFields?.outcome ?? outcome;
+      const auditReason =
+        channelFields?.reason ??
+        (rbacFilterNotice ??
+          `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`);
 
       const entry: AgentAuditEntry = {
         id: createUniqueId('aaud'),
@@ -5309,11 +5309,11 @@ export const AchillesProvider: React.FC<{
         invokedByUserId: currentUser.id,
         surface,
         channelId,
-        prompt: trimmed,
+        prompt: channelFields?.prompt ?? trimmed,
         outcome: auditOutcome,
         reason: auditReason,
-        retrievedAssetIds: deliverShared ? sharedAssets.map((a) => a.id) : retrievedAssetIds,
-        blockedAssetIds: isChannelSurface ? [] : blockedAssetIds,
+        retrievedAssetIds: channelFields?.retrievedAssetIds ?? retrievedAssetIds,
+        blockedAssetIds: channelFields ? [] : blockedAssetIds,
         timestamp,
       };
       setAgentAuditLogs((prev) => [entry, ...prev]);
@@ -5442,8 +5442,6 @@ export const AchillesProvider: React.FC<{
       appendAudit,
       showToast,
       runtime,
-      chatQueryClient,
-      chatEpoch,
       isDemoMode,
     ]
   );

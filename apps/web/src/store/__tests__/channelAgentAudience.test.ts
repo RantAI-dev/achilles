@@ -1,237 +1,276 @@
 import { describe, expect, it } from 'bun:test';
-import type { Conversation, Member } from '../../api/clients/chat';
-import type { Team, UserProfile, WorkspaceAsset, WorkspaceSpace } from '../../types/achilles';
+import { resolveChannelWorkspaceIntersection } from '../../demo/channelWorkspaceIntersection';
+import type { ConversationMemberRecord } from '../../demo/chatStore';
+import { DemoStore } from '../../demo/store';
+import type { AgentAuditEntry } from '../../types/achilles';
 import {
-  buildChannelSharedContent,
-  channelAuditReason,
-  intersectAssetsForChannelAudience,
-  resolveChannelAudience,
+  channelAuditFields,
+  liveChannelSharedAssetIds,
+  sanitizeChannelAuditLogs,
 } from '../channelAgentAudience';
 
-const ALEX = 'user-alex';
-const JORDAN = 'user-jordan';
-const TAYLOR = 'user-taylor';
-const CHANNEL = 'channel-1';
+const AT = '2026-01-01T00:00:00.000Z';
+const ALEX = '94bcde57-5863-5a56-8dac-48bc39c90cef';
+const JORDAN = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
+const MAYA = '784de967-6af3-5f40-9bb5-287dd2f528e8';
+const TAYLOR = 'fa369b35-6fe9-5689-bddb-96773dfb0a6c';
+const GUIDE = '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c';
+const PILOT = '0db64d98-e0dd-50f0-9ef7-1ca6b4477998';
+const FIXTURE_CHANNEL = '6a88a4ca-4c60-5e81-9089-5dd04144f953';
+const ENG_TEAM = 'abba459e-8f2d-5ac3-900c-5b961a21b6ff';
+const ENG_ASSET = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 
-function user(id: string, patch: Partial<UserProfile> = {}): UserProfile {
-  return {
-    id,
-    name: id,
-    initials: 'U',
-    role: 'Member',
-    orgRole: 'member',
-    departmentId: 'dept-1',
-    departmentName: 'Product',
-    email: `${id}@example.test`,
-    timezone: 'Asia/Jakarta',
-    workingHours: '9-5',
-    status: 'available',
-    avatarColor: '#000000',
-    ...patch,
+function memberRow(orgId: string, userId: string, order: number): ConversationMemberRecord {
+  return { orgId, userId, lastReadSeq: 0, joinedOrder: order, role: 'member', hiddenThroughSeq: 0 };
+}
+
+function storeWithChannel(memberIds: string[], patch: { isExternal?: boolean; archivedAt?: string | null } = {}) {
+  const store = new DemoStore();
+  const base = store.chat.conversations.get(FIXTURE_CHANNEL)!;
+  const orgId = base.orgId!;
+  const conv = {
+    ...base,
+    id: 'test-channel',
+    isExternal: patch.isExternal ?? false,
+    archivedAt: patch.archivedAt ?? null,
+    dissolvedAt: null,
+    members: memberIds.map((userId, i) => memberRow(orgId, userId, i)),
   };
+  store.chat.conversations.set(conv.id, conv);
+  return { store, orgId, channelId: conv.id };
 }
 
-const alex = user(ALEX, { orgRole: 'owner' });
-const jordan = user(JORDAN);
-const taylor = user(TAYLOR, { orgRole: 'guest' });
-const users = [alex, jordan, taylor];
-
-const companySpace: WorkspaceSpace = {
-  id: 'space-company',
-  name: 'Company handbook',
-  description: '',
-  visibility: 'company',
-  defaultAccess: 'view',
-  managerIds: [],
-  icon: 'book',
-};
-// A private Space whose listed rows prove Jordan's membership.
-const privateSpace: WorkspaceSpace = {
-  id: 'space-private',
-  name: 'Pilot',
-  description: '',
-  visibility: 'private',
-  defaultAccess: 'view',
-  managerIds: [ALEX],
-  memberIds: [JORDAN],
-  icon: 'lock',
-};
-const spaces = [companySpace, privateSpace];
-const teams: Team[] = [];
-
-function asset(patch: Partial<WorkspaceAsset>): WorkspaceAsset {
-  return {
-    id: 'asset-1',
-    title: 'Guide',
-    type: 'doc',
-    folder: 'Company handbook',
-    driveSection: 'shared-drives',
-    spaceId: 'space-company',
-    ownerId: ALEX,
-    updatedAt: '2026-01-01',
-    starred: false,
-    linkAccess: 'private',
-    disableDownload: true,
-    guests: [],
-    description: 'Shared guide',
-    ...patch,
-  };
-}
-
-const guide = asset({ id: 'asset-guide' });
-const pilotFile = asset({
-  id: 'asset-pilot',
-  title: 'Pilot secrets',
-  spaceId: 'space-private',
-  folder: 'Pilot',
-  description: 'Secret scope',
-});
-const excludedFile = asset({ id: 'asset-excluded', title: 'Excluded', aiExcluded: true });
-
-function member(userId: string, patch: Partial<Member> = {}): Member {
-  return {
-    userId,
-    displayName: userId,
-    isActive: true,
-    isExternal: false,
-    isGuest: userId === TAYLOR,
-    lastReadSeq: 0,
-    hiddenThroughSeq: null,
-    role: 'member',
-    ...patch,
-  };
-}
-
-function conversation(memberCount: number): Conversation {
-  return {
-    id: CHANNEL,
-    kind: 'channel',
-    name: 'Product Team',
-    description: '',
-    peer: null,
-    hasExternalGuests: false,
-    isExternal: false,
-    createdBy: ALEX,
-    memberCount,
-    lastSeq: 0,
-    lastReadSeq: 0,
-    hiddenThroughSeq: null,
-    unreadCount: 0,
-    lastMessageAt: null,
-    lastMessage: null,
-    archivedAt: null,
-    archivedBy: null,
-    historyVisibleToNewMembers: true,
-    activeCall: null,
-    createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt: '2026-01-01T00:00:00.000Z',
-  };
-}
-
-type ResolveArgs = Parameters<typeof resolveChannelAudience>[0];
-
-function resolve(patch: Partial<ResolveArgs> = {}) {
-  return resolveChannelAudience({
-    isDemoMode: true,
-    channelId: CHANNEL,
-    callerId: ALEX,
-    conversations: [conversation(2)],
-    members: [member(ALEX), member(JORDAN)],
-    users,
-    ...patch,
-  });
-}
-
-describe('resolveChannelAudience', () => {
-  it('resolves every active member, guests included', () => {
-    const audience = resolve({
-      conversations: [conversation(3)],
-      members: [member(ALEX), member(JORDAN), member(TAYLOR)],
+describe('live demo channel intersection', () => {
+  it('includes a private-Space file when every live member has live access', () => {
+    const { store, channelId } = storeWithChannel([ALEX, JORDAN]);
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE, PILOT])).toEqual({
+      kind: 'shared',
+      assetIds: [GUIDE, PILOT],
     });
-    expect(audience.kind).toBe('shared');
-    if (audience.kind === 'shared') {
-      expect(audience.members.map((m) => m.id)).toEqual([ALEX, JORDAN, TAYLOR]);
+  });
+
+  it('a newly added live member immediately restricts the intersection', () => {
+    const { store, channelId } = storeWithChannel([ALEX, JORDAN, MAYA]);
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE, PILOT])).toEqual({
+      kind: 'shared',
+      assetIds: [GUIDE],
+    });
+  });
+
+  it('a demoted guest gains nothing from ownership or team membership', () => {
+    const { store, orgId, channelId } = storeWithChannel([ALEX, TAYLOR]);
+    const taylorMembership = store.memberships.find((m) => m.userId === TAYLOR && m.orgId === orgId);
+    expect(taylorMembership).toBeDefined();
+    taylorMembership!.role = 'guest';
+    const pilotAsset = store.workspace.assets.get(PILOT)!;
+    store.workspace.assets.set('asset-guest-owned', {
+      ...pilotAsset,
+      id: 'asset-guest-owned',
+      title: 'Taylor draft',
+      ownerId: TAYLOR,
+    });
+    const engAsset = store.workspace.assets.get(ENG_ASSET)!;
+    store.workspace.assets.set('asset-guest-team', {
+      ...engAsset,
+      id: 'asset-guest-team',
+      title: 'Taylor team doc',
+      ownerId: TAYLOR,
+    });
+    if (!store.teamMembers.some((m) => m.userId === TAYLOR && m.teamId === ENG_TEAM)) {
+      store.teamMembers.push({ id: 'tm-taylor-eng', orgId, teamId: ENG_TEAM, userId: TAYLOR, addedAt: AT });
     }
-  });
-
-  it('excludes a confirmed inactive member without letting them restrict', () => {
-    const audience = resolve({ members: [member(ALEX), member(JORDAN, { isActive: false })] });
-    expect(audience.kind).toBe('shared');
-    if (audience.kind === 'shared') expect(audience.members.map((m) => m.id)).toEqual([ALEX]);
-  });
-
-  it('never silently drops a member with no profile', () => {
-    expect(resolve({ members: [member(ALEX), member('user-ghost')] }).kind).toBe('private');
     expect(
-      resolve({ members: [member(ALEX), member('user-ghost', { isActive: false })] }).kind
-    ).toBe('private');
+      resolveChannelWorkspaceIntersection(store, channelId, ALEX, [
+        GUIDE,
+        PILOT,
+        'asset-guest-owned',
+        'asset-guest-team',
+      ])
+    ).toEqual({ kind: 'shared', assetIds: [PILOT] });
   });
 
-  it('falls back privately for an unknown channel, a short roster, or no roster', () => {
-    expect(resolve({ conversations: [conversation(2)] }).kind).toBe('shared');
-    expect(resolve({ channelId: 'channel-other' }).kind).toBe('private');
-    expect(resolve({ conversations: [conversation(3)] }).kind).toBe('private');
-    expect(resolve({ members: undefined }).kind).toBe('private');
-    expect(resolve({ members: [] }).kind).toBe('private');
-    expect(resolve({ conversations: undefined }).kind).toBe('private');
+  it('external conversations and external members fail closed', () => {
+    const externalConv = storeWithChannel([ALEX, JORDAN], { isExternal: true });
+    expect(
+      resolveChannelWorkspaceIntersection(externalConv.store, externalConv.channelId, ALEX, [GUIDE])
+    ).toEqual({ kind: 'private' });
+    const { store, orgId, channelId } = storeWithChannel([ALEX]);
+    const conv = store.chat.conversations.get(channelId)!;
+    conv.members.push(memberRow('other-org-id', JORDAN, 1));
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE])).toEqual({
+      kind: 'private',
+    });
+    expect(orgId).toBeTruthy();
   });
 
-  it('falls back privately when the caller is not an active member', () => {
-    expect(resolve({ members: [member(JORDAN), member(TAYLOR)] }).kind).toBe('private');
+  it('a confirmed inactive member with no user profile does not force private fallback', () => {
+    const { store, orgId, channelId } = storeWithChannel([ALEX, JORDAN, 'user-ghost']);
+    store.memberships.push({
+      id: 'm-ghost',
+      orgId,
+      userId: 'user-ghost',
+      role: 'member',
+      managerId: null,
+      deactivatedAt: AT,
+      createdAt: AT,
+      updatedAt: AT,
+      createdSeq: 9999,
+    });
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE, PILOT])).toEqual({
+      kind: 'shared',
+      assetIds: [GUIDE, PILOT],
+    });
   });
 
-  it('is always private on the API door', () => {
-    expect(resolve({ isDemoMode: false }).kind).toBe('private');
-    expect(resolve({ channelId: undefined }).kind).toBe('private');
+  it('an active member with no user profile fails closed', () => {
+    const { store, orgId, channelId } = storeWithChannel([ALEX, 'user-ghost']);
+    store.memberships.push({
+      id: 'm-ghost-active',
+      orgId,
+      userId: 'user-ghost',
+      role: 'member',
+      managerId: null,
+      deactivatedAt: null,
+      createdAt: AT,
+      updatedAt: AT,
+      createdSeq: 9999,
+    });
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE])).toEqual({
+      kind: 'private',
+    });
+  });
+
+  it('a deactivated real member is skipped, not restrictive', () => {
+    const { store, orgId, channelId } = storeWithChannel([ALEX, JORDAN]);
+    const jordanMembership = store.memberships.find((m) => m.userId === JORDAN && m.orgId === orgId)!;
+    jordanMembership.deactivatedAt = AT;
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE, PILOT])).toEqual({
+      kind: 'shared',
+      assetIds: [GUIDE, PILOT],
+    });
+  });
+
+  it('unknown, archived, non-member-caller and trashed-only cases are private', () => {
+    const { store, channelId } = storeWithChannel([ALEX, JORDAN]);
+    expect(resolveChannelWorkspaceIntersection(store, 'no-such-channel', ALEX, [GUIDE])).toEqual({
+      kind: 'private',
+    });
+    expect(resolveChannelWorkspaceIntersection(store, channelId, MAYA, [GUIDE])).toEqual({
+      kind: 'private',
+    });
+    const archived = storeWithChannel([ALEX, JORDAN], { archivedAt: AT });
+    expect(
+      resolveChannelWorkspaceIntersection(archived.store, archived.channelId, ALEX, [GUIDE])
+    ).toEqual({ kind: 'private' });
+    const guide = store.workspace.assets.get(GUIDE)!;
+    store.workspace.assets.set(GUIDE, { ...guide, trashedAt: AT });
+    expect(resolveChannelWorkspaceIntersection(store, channelId, ALEX, [GUIDE])).toEqual({
+      kind: 'private',
+    });
   });
 });
 
-describe('intersectAssetsForChannelAudience', () => {
-  it('keeps only files every active member may read', () => {
-    const kept = intersectAssetsForChannelAudience(
-      [guide, pilotFile],
-      [alex, jordan],
-      spaces,
-      teams,
-      []
-    );
-    expect(kept.map((a) => a.id)).toEqual(['asset-guide', 'asset-pilot']);
-  });
-
-  it('drops a private file when any active member is outside its Space', () => {
-    const outsider = user('user-outsider');
-    const kept = intersectAssetsForChannelAudience(
-      [guide, pilotFile],
-      [alex, outsider],
-      spaces,
-      teams,
-      []
-    );
-    expect(kept.map((a) => a.id)).toEqual(['asset-guide']);
-  });
-
-  it('lets an active guest restrict the intersection and drops governance-excluded files', () => {
+describe('Door 2 gate', () => {
+  it('is always private without the demo door', () => {
     expect(
-      intersectAssetsForChannelAudience([guide, pilotFile], [alex, taylor], spaces, teams, [])
-    ).toEqual([]);
+      liveChannelSharedAssetIds({
+        isDemoMode: false,
+        channelId: FIXTURE_CHANNEL,
+        callerId: ALEX,
+        candidateAssetIds: [GUIDE],
+      })
+    ).toBeNull();
     expect(
-      intersectAssetsForChannelAudience([excludedFile], [alex], spaces, teams, []).map((a) => a.id)
-    ).toEqual([]);
+      liveChannelSharedAssetIds({
+        isDemoMode: true,
+        channelId: undefined,
+        callerId: ALEX,
+        candidateAssetIds: [GUIDE],
+      })
+    ).toBeNull();
   });
 });
 
-describe('channel output and audit formatting', () => {
-  it('names only approved files, with no folder or refusal wording', () => {
-    const agent = {
-      id: 'agent-1',
-      name: 'Helper',
-      handle: 'helper',
-    } as Parameters<typeof buildChannelSharedContent>[0];
-    const content = buildChannelSharedContent(agent, [guide]);
-    expect(content).toContain('Guide');
-    expect(content).not.toContain('Company handbook');
-    expect(content.toLowerCase()).not.toContain('suppressed');
-    expect(content.toLowerCase()).not.toContain('excluded');
-    expect(channelAuditReason(1)).toBe('Retrieved 1 asset(s) for the channel audience.');
+describe('channelAuditFields', () => {
+  it('shared entries record only posted ids with an allowed outcome', () => {
+    expect(
+      channelAuditFields({
+        deliverShared: true,
+        sharedAssetIds: [GUIDE],
+        callerRetrievedAssetIds: [GUIDE, PILOT],
+        prompt: 'Summarize both',
+      })
+    ).toEqual({
+      outcome: 'allowed',
+      reason: 'Retrieved 1 asset(s) for the channel audience.',
+      prompt: 'Summarize both',
+      retrievedAssetIds: [GUIDE],
+    });
+  });
+
+  it('private fallback entries record nothing caller-scoped', () => {
+    expect(
+      channelAuditFields({
+        deliverShared: false,
+        sharedAssetIds: [],
+        callerRetrievedAssetIds: [GUIDE, PILOT],
+        prompt: 'Summarize the pilot scope',
+      })
+    ).toEqual({
+      outcome: 'blocked',
+      reason: 'Answered privately to caller.',
+      prompt: '[Channel request answered privately]',
+      retrievedAssetIds: [],
+    });
+  });
+});
+
+describe('sanitizeChannelAuditLogs', () => {
+  const base: AgentAuditEntry = {
+    id: 'a1',
+    agentId: 'agent-1',
+    agentName: 'Helper',
+    invokedByUserId: ALEX,
+    surface: 'chat-group',
+    channelId: FIXTURE_CHANNEL,
+    prompt: 'q',
+    outcome: 'filtered',
+    reason: 'Suppressed 2 docs via confidential blocked intersection.',
+    retrievedAssetIds: [],
+    blockedAssetIds: [PILOT],
+    timestamp: '09:00:00',
+  };
+
+  it('strips blocked ids and normalizes filtered channel entries', () => {
+    const [blocked] = sanitizeChannelAuditLogs([base]);
+    expect(blocked.outcome).toBe('blocked');
+    expect(blocked.blockedAssetIds).toEqual([]);
+    expect(blocked.reason).toBe('No sources retrieved for the channel audience.');
+
+    const [allowed] = sanitizeChannelAuditLogs([
+      { ...base, id: 'a2', retrievedAssetIds: [GUIDE, PILOT] },
+    ]);
+    expect(allowed.outcome).toBe('allowed');
+    expect(allowed.reason).toBe('Retrieved 2 asset(s) for the channel audience.');
+  });
+
+  it('leaves non-channel entries untouched and keeps clean channel reasons', () => {
+    const [priv] = sanitizeChannelAuditLogs([
+      { ...base, channelId: undefined, surface: 'agents-playground' },
+    ]);
+    expect(priv).toEqual({ ...base, channelId: undefined, surface: 'agents-playground' });
+
+    const [clean] = sanitizeChannelAuditLogs([
+      {
+        ...base,
+        outcome: 'allowed',
+        reason: 'Retrieved 1 asset(s) for the channel audience.',
+        retrievedAssetIds: [GUIDE],
+        blockedAssetIds: [PILOT],
+      },
+    ]);
+    expect(clean.outcome).toBe('allowed');
+    expect(clean.reason).toBe('Retrieved 1 asset(s) for the channel audience.');
+    expect(clean.blockedAssetIds).toEqual([]);
   });
 });

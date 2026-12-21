@@ -1,5 +1,6 @@
 import type { DemoRuntime } from '../api/demoRuntimeTypes';
 import { attachDemoCallPeers } from './callPeers';
+import { resolveChannelWorkspaceIntersection } from './channelWorkspaceIntersection';
 import orgFixture from './fixtures/org.json';
 import { createStoreRosterSource } from './media/rosterSource';
 import { createSimulatedAdapter } from './media/simulatedSession';
@@ -23,6 +24,8 @@ export function createDemoRuntime(store: DemoStore = new DemoStore()): DemoRunti
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
     ws: createDemoWs({ fetch, WebSocketImpl }),
     notify: (draft) => demoNotify(draft, { store }),
+    resolveChannelWorkspaceIntersection: (channelId, callerId, candidateAssetIds) =>
+      resolveChannelWorkspaceIntersection(store, channelId, callerId, candidateAssetIds),
     mediaAdapter: createSimulatedAdapter(createStoreRosterSource(store)),
   };
 }
