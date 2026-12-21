@@ -108,7 +108,10 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const runtime = useRuntime();
   const query = useMeetingRecordings(meetingId);
   const deleteMutation = useDeleteRecording();
-  const [playing, setPlaying] = useState<MeetingRecordingResponse | null>(null);
+  const [playingEntry, setPlayingEntry] = useState<{
+    meetingId: string;
+    recording: MeetingRecordingResponse;
+  } | null>(null);
   const [pendingDelete, setPendingDelete] = useState<MeetingRecordingResponse | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [remoteDeletedNotice, setRemoteDeletedNotice] = useState(false);
@@ -117,9 +120,13 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   // re-runs on the frame itself rather than only when the list query changes.
   const recordingStateVersion = useSyncExternalStore(subscribeRecordingState, getRecordingStateVersion);
 
+  const playing = playingEntry && playingEntry.meetingId === meetingId ? playingEntry.recording : null;
   const recordings = query.data?.pages.flatMap((page) => page.data) ?? [];
   const deleting = deleteMutation.isPending;
   const locallyDeletedRef = useRef<Set<string>>(new Set());
+  // Tracks a playing recording closed silently while this viewer had a local delete in flight,
+  // so if that local delete fails after a remote delete frame landed, the viewer still gets notice.
+  const silentlyClosedOnLocalDeleteRef = useRef<Set<string>>(new Set());
   // `${meetingId}:${recordingId}` of the playing recording once a loaded list has contained it.
   const seenPlayingRef = useRef<string | null>(null);
 
@@ -146,32 +153,25 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
       return;
     }
     seenPlayingRef.current = null;
-    setPlaying(null);
-    if (!locallyDeletedRef.current.has(playing.id)) {
+    setPlayingEntry(null);
+    if (locallyDeletedRef.current.has(playing.id)) {
+      silentlyClosedOnLocalDeleteRef.current.add(playing.id);
+    } else {
       setRemoteDeletedNotice(true);
       showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
     }
   }, [playing, recordings, query.isSuccess, query.hasNextPage, meetingId, showToast, recordingStateVersion]);
 
   useEffect(() => {
+    seenPlayingRef.current = null;
+    setPlayingEntry(null);
+    setPendingDelete(null);
     setRemoteDeletedNotice(false);
   }, [meetingId]);
 
   const handlePlay = (recording: MeetingRecordingResponse) => {
     setRemoteDeletedNotice(false);
-    setPlaying(recording);
-  };
-
-  // The download endpoint says the playing recording is gone (404): close it as deleted,
-  // whatever the (possibly stale) list cache still shows.
-  const handlePlayerRecordingGone = () => {
-    if (!playing) return;
-    seenPlayingRef.current = null;
-    setPlaying(null);
-    if (!locallyDeletedRef.current.has(playing.id)) {
-      setRemoteDeletedNotice(true);
-      showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
-    }
+    setPlayingEntry({ meetingId, recording });
   };
 
   // Focus landing spot when the opening Play button was deleted with its row: another surviving
@@ -204,15 +204,27 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
-    // Marked before the mutation so the invalidation refetch cannot beat the setPlaying below
+    const target = pendingDelete;
+    const targetMeetingId = meetingId;
+    // Marked before the mutation so the invalidation refetch cannot beat the setPlayingEntry below
     // and toast a "deleted" notice for this viewer's own delete.
-    locallyDeletedRef.current.add(pendingDelete.id);
+    locallyDeletedRef.current.add(target.id);
     try {
-      await deleteMutation.mutateAsync({ meetingId, recordingId: pendingDelete.id });
-      if (playing?.id === pendingDelete.id) setPlaying(null);
-      setPendingDelete(null);
+      await deleteMutation.mutateAsync({ meetingId: targetMeetingId, recordingId: target.id });
+      silentlyClosedOnLocalDeleteRef.current.delete(target.id);
+      if (playing?.id === target.id) setPlayingEntry(null);
+      setPendingDelete((current) => (current?.id === target.id ? null : current));
     } catch (err) {
-      locallyDeletedRef.current.delete(pendingDelete.id);
+      locallyDeletedRef.current.delete(target.id);
+      const closedSilently = silentlyClosedOnLocalDeleteRef.current.delete(target.id);
+      if (isRecordingRemotelyDeleted(targetMeetingId, target.id)) {
+        setPendingDelete((current) => (current?.id === target.id ? null : current));
+        if (closedSilently) {
+          setRemoteDeletedNotice(true);
+          showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
+        }
+        return;
+      }
       showToast?.(
         'Delete failed',
         formatUserFacingError(err, 'Could not delete the recording. Please try again.'),
@@ -368,9 +380,8 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
         recording={playing}
         viewerZone={viewerZone}
         showToast={showToast}
-        onClose={() => setPlaying(null)}
+        onClose={() => setPlayingEntry(null)}
         focusFallbackTarget={findFocusFallbackTarget}
-        onRecordingGone={handlePlayerRecordingGone}
       />
     </div>
   );

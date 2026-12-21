@@ -292,22 +292,76 @@ describe('inline remote-delete notice inside the panel', () => {
   }, 20000);
 });
 
-describe('a 404 renewal closes the player as deleted', () => {
-  it('closes with the notice when the renewal download reports the recording is gone', async () => {
-    const server = createFakeServer([makeRecording({ id: 'rec-gone-404' })], 10);
+describe('non-deletion edge cases stay accurate', () => {
+  it('keeps the player open with an error instead of "Recording deleted" when download returns 404 while listed', async () => {
+    const server = createFakeServer([makeRecording({ id: 'rec-404-listed' })], 10);
+    server.failNextInline404 = true;
     const { toasts } = renderWithProviders({ server });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: 'Play' }));
     await screen.findByRole('dialog');
-    const video = await findVideo();
-    await waitFor(() => expect(video.getAttribute('src')).toContain('rec-gone-404-'));
 
-    // The recording vanishes server-side; the cached row stays until a refetch.
-    server.recordings = [];
-    fireEvent.error(video);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy());
+    expect(deletedToasts(toasts)).toHaveLength(0);
+    expectAbsent(screen.queryByRole('status'));
+  }, 20000);
 
+  it('closes playback on meeting switch without requesting the old recording under the new meeting', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-switch-a' })], 10);
+    const { view, toasts, tree } = renderLivePanel(server, fakeWs);
+    await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+
+    await act(async () => {
+      view.rerender(tree('meeting-other'));
+      await tick();
+    });
     await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
-    expect(deletedToasts(toasts)).toHaveLength(1);
+    expect(server.downloadMeetingIds.filter((id) => id === 'meeting-other')).toHaveLength(0);
+    expect(deletedToasts(toasts)).toHaveLength(0);
+    expectAbsent(screen.queryByRole('status'));
+  }, 20000);
+
+  it('surfaces the remote-delete notice and closes confirm dialog when a frame arrives during a failing local delete', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-race-del' })], 10);
+    let releaseDelete!: () => void;
+    server.heldDeleteGate = new Promise<void>((resolve) => {
+      releaseDelete = resolve;
+    });
+    server.failNextDelete = true;
+    const { toasts } = renderLivePanel(server, fakeWs, true);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await screen.findByText(/42:04/);
+    const playingRow = rowContaining(/42:04/);
+    await user.click(within(playingRow).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+
+    fireEvent.click(within(playingRow).getByRole('button', { name: 'Delete', hidden: true }));
+    const dialogs = await screen.findAllByRole('dialog');
+    const confirm = dialogs.find((d) => d.textContent?.includes('Delete recording?'));
+    if (!confirm) throw new Error('confirm dialog not found');
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(server.deleteCalls).toContain('rec-race-del'));
+
+    // Remote delete lands while our local DELETE is in flight, then our local DELETE fails.
+    server.recordings = [];
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-race-del'));
+      await tick();
+    });
+    await act(async () => {
+      releaseDelete();
+      await tick();
+    });
+
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
     expect(screen.getByRole('status').textContent).toContain('Recording deleted');
+    expect(deletedToasts(toasts)).toHaveLength(1);
+    expect(toasts.filter((t) => t.title === 'Delete failed')).toHaveLength(0);
   }, 20000);
 });

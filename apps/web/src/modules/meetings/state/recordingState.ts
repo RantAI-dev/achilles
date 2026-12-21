@@ -133,10 +133,16 @@ export function markRecordingConsented(recordingId: string): void {
   notify();
 }
 
+const MAX_REMOTELY_DELETED_KEYS = 256;
+
 export function recordRemoteRecordingDeleted(meetingId: string, recordingId: string): void {
   if (!meetingId || !recordingId) return;
   const key = `${meetingId}:${recordingId}`;
   if (remotelyDeletedRecordingKeys.has(key)) return;
+  if (remotelyDeletedRecordingKeys.size >= MAX_REMOTELY_DELETED_KEYS) {
+    const oldest = remotelyDeletedRecordingKeys.values().next().value;
+    if (oldest !== undefined) remotelyDeletedRecordingKeys.delete(oldest);
+  }
   remotelyDeletedRecordingKeys.add(key);
   notify();
 }
