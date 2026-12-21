@@ -248,7 +248,7 @@ function linkKeyOf(opened: OpenedShareLink, openSeq: number = opens): string {
 }
 
 /** Drops the waiting re-ask and its timer. An in-flight ask settles on its own guards. */
-function cancelPendingFrameAsks(): void {
+export function cancelPendingFrameAsks(): void {
   if (frameAskTimer) {
     clearTimeout(frameAskTimer);
     frameAskTimer = null;
