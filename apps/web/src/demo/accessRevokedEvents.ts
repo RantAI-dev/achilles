@@ -102,6 +102,36 @@ export function spacePeople(
     .map(([userId]) => userId);
 }
 
+/**
+ * The people who opened a file through one of `creatorIds`' live share links: each opener
+ * gets the hint with that link's asset id, as the server's handler frames them. A creator
+ * who keeps sharing another way loses no viewer — the tab's re-ask by link id decides.
+ */
+export function publishShareLinkOpenerHints(
+  store: DemoStore,
+  orgId: string,
+  creatorIds: Iterable<string>
+): void {
+  const creators = new Set(creatorIds);
+  if (creators.size === 0) return;
+  const nowMs = Date.now();
+  const byAsset = new Map<string, Set<string>>();
+  for (const link of store.workspace.shareLinks) {
+    if (link.orgId !== orgId || !creators.has(link.createdBy)) continue;
+    if (link.revokedAt !== null || isShareLinkExpired(link, nowMs)) continue;
+    const asset = store.workspace.assets.get(link.assetId);
+    if (!asset || asset.orgId !== orgId || asset.trashedAt !== null) continue;
+    const users = byAsset.get(asset.id) ?? new Set<string>();
+    byAsset.set(asset.id, users);
+    for (const use of store.workspace.shareLinkUses) {
+      if (use.orgId === orgId && use.linkId === link.id) users.add(use.userId);
+    }
+  }
+  for (const [assetId, users] of byAsset) {
+    publishRevoked(store, orgId, users, 'permission.revoked', { assetId });
+  }
+}
+
 /** People who held a Space only through its old visibility/team: frame each with the Space id. */
 export function publishSpacePeopleRemoved(
   store: DemoStore,
@@ -109,7 +139,9 @@ export function publishSpacePeopleRemoved(
   spaceId: string,
   userIds: Iterable<string>
 ): void {
-  publishRevoked(store, orgId, userIds, 'permission.revoked', { spaceId });
+  const people = [...userIds];
+  publishRevoked(store, orgId, people, 'permission.revoked', { spaceId });
+  publishShareLinkOpenerHints(store, orgId, people);
 }
 
 /** Everyone with an access path to one asset: owner, direct and group grantees, Space people. */
@@ -135,14 +167,14 @@ export function publishGrantRevoked(
   subjectType: string,
   subjectId: string
 ): void {
-  const data = { assetId };
-  if (subjectType === 'group') {
-    publishRevoked(store, orgId, groupMembers(store, subjectId), 'permission.revoked', data);
-  } else if (subjectType === 'team') {
-    publishRevoked(store, orgId, teamMembers(store, subjectId), 'permission.revoked', data);
-  } else {
-    publishRevoked(store, orgId, [subjectId], 'permission.revoked', data);
-  }
+  const recipients =
+    subjectType === 'group'
+      ? groupMembers(store, subjectId)
+      : subjectType === 'team'
+        ? teamMembers(store, subjectId)
+        : [subjectId];
+  publishRevoked(store, orgId, recipients, 'permission.revoked', { assetId });
+  publishShareLinkOpenerHints(store, orgId, recipients);
 }
 
 /** A Space member was removed: frame that person with the Space id. */
@@ -153,6 +185,7 @@ export function publishSpaceMemberRemoved(
   userId: string
 ): void {
   publishRevoked(store, orgId, [userId], 'permission.revoked', { spaceId });
+  publishShareLinkOpenerHints(store, orgId, [userId]);
 }
 
 /** An asset left a Space: frame the old Space's people with the asset id. */
@@ -163,9 +196,9 @@ export function publishAssetMovedFrom(
   fromSpaceId: string | null
 ): void {
   if (!fromSpaceId) return;
-  publishRevoked(store, orgId, spacePeople(store, orgId, fromSpaceId), 'permission.revoked', {
-    assetId,
-  });
+  const people = spacePeople(store, orgId, fromSpaceId);
+  publishRevoked(store, orgId, people, 'permission.revoked', { assetId });
+  publishShareLinkOpenerHints(store, orgId, people);
 }
 
 /** An asset was trashed: frame everyone with access to it, and the viewers of each of its
@@ -185,4 +218,5 @@ export function publishAssetTrashed(store: DemoStore, asset: AssetRecord): void 
 /** A team or user-group member was removed: frame that person with no ids. */
 export function publishMembershipRevoked(store: DemoStore, orgId: string, userId: string): void {
   publishRevoked(store, orgId, [userId], 'permission.revoked', {});
+  publishShareLinkOpenerHints(store, orgId, [userId]);
 }

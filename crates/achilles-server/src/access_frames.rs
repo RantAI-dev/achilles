@@ -19,6 +19,15 @@
 //! on return, reconnect and `resync` is the backstop, and a missed frame only delays the
 //! close. Nobody outside those sets is framed, so a frame never tells a stranger that an asset
 //! or Space exists.
+//!
+//! Share-link openers ride along: the same deletion may have taken a link creator's right to
+//! share (deactivation deletes their org tuples; a Space, team or group removal deletes the
+//! tuple that let them share), and a person who opened the file only through that creator's
+//! link holds no tuple this expansion can find. So the named principal, or the certain people
+//! of a userset or Space deletion, also count as candidate creators: everyone with a use row
+//! for one of their live links gets the frame with that link's asset id — an id they already
+//! saw when they opened it. The frame stays a hint: the tab asks again by link id and only a
+//! refusal closes it, so a creator who keeps sharing another way loses no viewer.
 
 use achilles_db::BoxFuture;
 use achilles_db::outbox::{ClaimedOutboxRow, Delivery, OutboxAggregateHandler, OutboxError};
@@ -70,6 +79,19 @@ const USERSET_MEMBERS_SQL: &str = "SELECT subject_id, \
      WHERE p1.org_id = $1 AND p1.object_type = $2 AND p1.object_id = $3 AND p1.relation = $4 \
        AND p1.subject_relation IS NOT NULL";
 
+/// The openers of the candidate creators' live links: one row per opener per asset. Live
+/// means neither revoked nor expired, on an asset that is not trashed — a tab cannot be open
+/// through any other link. The org's live-links index (`org_id` first) bounds the scan to
+/// this org's live links. Binds: org, creator ids.
+const LINK_OPENERS_SQL: &str = "SELECT l.asset_id, u.user_id \
+    FROM workspace_share_links l \
+    JOIN workspace_share_link_uses u ON u.org_id = l.org_id AND u.link_id = l.id \
+    JOIN workspace_assets a ON a.org_id = l.org_id AND a.id = l.asset_id \
+    WHERE l.org_id = $1 AND l.created_by = ANY($2) \
+      AND l.revoked_at IS NULL AND (l.expires_at IS NULL OR l.expires_at > now()) \
+      AND a.trashed_at IS NULL \
+    ORDER BY l.asset_id, u.user_id";
+
 /// Routes `permission.revoked` rows (`permission_tuple` aggregate) to the people the deleted
 /// tuple may have cut off.
 pub struct PermissionRevokedHandler;
@@ -80,13 +102,6 @@ pub struct AssetTrashedHandler;
 impl OutboxAggregateHandler for PermissionRevokedHandler {
     fn aggregate_type(&self) -> &'static str {
         "permission_tuple"
-    }
-
-    // False only for a principal-subject row: that path parses the payload and runs no SQL
-    // (see `principal_deliveries`, which takes no connection), so it cannot abort the batch.
-    // Every expanded row queries and keeps the savepoint.
-    fn in_savepoint(&self, row: &ClaimedOutboxRow) -> bool {
-        !is_principal_revocation(row)
     }
 
     fn deliveries<'a>(
@@ -120,9 +135,7 @@ fn uuid_field(payload: &Value, field: &str) -> Option<Uuid> {
     str_field(payload, field).and_then(|text| Uuid::parse_str(text).ok())
 }
 
-/// Whether a `permission.revoked` row names one principal in its payload. The one predicate
-/// both `in_savepoint` and the deliveries branch use, so the no-SQL path and the savepoint
-/// opt-out cannot drift apart.
+/// Whether a `permission.revoked` row names one principal in its payload.
 fn is_principal_revocation(row: &ClaimedOutboxRow) -> bool {
     str_field(&row.payload, "subjectKind") == Some("principal")
 }
@@ -176,6 +189,66 @@ fn framed(org: Uuid, users: Vec<Uuid>, data: Value) -> Vec<Delivery> {
             data: data.clone(),
         })
         .collect()
+}
+
+/// The `(person, asset)` pairs the main deliveries already frame with that asset id, so an
+/// opener who also lost their own grant on it is framed once, not twice.
+fn asset_framed(deliveries: &[Delivery]) -> std::collections::HashSet<(Uuid, Uuid)> {
+    deliveries
+        .iter()
+        .filter_map(|delivery| {
+            let asset = delivery.data.get("assetId")?.as_str()?;
+            Some((delivery.user_id, Uuid::parse_str(asset).ok()?))
+        })
+        .collect()
+}
+
+/// Frames every opener of one candidate creator's live links with the link's asset id,
+/// grouped by asset so `framed` dedups a person who opened the same file through two links
+/// and flags a multi-person frame broad. The creators are the certain people of the row (the
+/// named principal included): one whose tuples all predate it. An opener already framed with
+/// the same asset id keeps that one frame.
+async fn link_opener_deliveries(
+    conn: &mut PgConnection,
+    org: Uuid,
+    creators: &[Uuid],
+    already_framed: &std::collections::HashSet<(Uuid, Uuid)>,
+) -> Result<Vec<Delivery>, OutboxError> {
+    if creators.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(Uuid, Uuid)> = sqlx::query_as(LINK_OPENERS_SQL)
+        .bind(org)
+        .bind(creators)
+        .fetch_all(&mut *conn)
+        .await?;
+    let mut by_asset: std::collections::BTreeMap<Uuid, Vec<Uuid>> =
+        std::collections::BTreeMap::new();
+    for (asset_id, user_id) in rows {
+        if !already_framed.contains(&(user_id, asset_id)) {
+            by_asset.entry(asset_id).or_default().push(user_id);
+        }
+    }
+    let mut deliveries = Vec::new();
+    for (asset_id, users) in by_asset {
+        deliveries.extend(framed(
+            org,
+            users,
+            json!({ "assetId": asset_id.to_string() }),
+        ));
+    }
+    Ok(deliveries)
+}
+
+/// The one candidate creator a principal payload names, or none for another subject kind.
+fn principal_creator(payload: &Value) -> Vec<Uuid> {
+    match (
+        str_field(payload, "subjectType"),
+        uuid_field(payload, "subjectId"),
+    ) {
+        (Some("user" | "guest"), Some(user_id)) => vec![user_id],
+        _ => Vec::new(),
+    }
 }
 
 async fn userset_members(
@@ -285,18 +358,11 @@ fn frame_data(payload: &Value) -> Value {
     }
 }
 
-/// The principal path: the payload names the person, so this runs no SQL — it takes no
-/// connection at all, which keeps a later query from slipping into the one path the
-/// dispatcher runs without a savepoint (see `in_savepoint`).
+/// The principal path: the payload names the person, so the frame itself needs no query.
+/// The caller still runs the opener expansion for that person, which queries — so these
+/// rows keep the dispatcher's savepoint like every other.
 fn principal_deliveries(org: Uuid, payload: &Value) -> Vec<Delivery> {
-    let users = match (
-        str_field(payload, "subjectType"),
-        uuid_field(payload, "subjectId"),
-    ) {
-        (Some("user" | "guest"), Some(user_id)) => vec![user_id],
-        _ => Vec::new(),
-    };
-    framed(org, users, frame_data(payload))
+    framed(org, principal_creator(payload), frame_data(payload))
 }
 
 async fn revoked_deliveries(
@@ -309,7 +375,12 @@ async fn revoked_deliveries(
         return Ok(Vec::new());
     };
     if is_principal_revocation(row) {
-        return Ok(principal_deliveries(org, payload));
+        let mut deliveries = principal_deliveries(org, payload);
+        let creators = principal_creator(payload);
+        deliveries.extend(
+            link_opener_deliveries(conn, org, &creators, &asset_framed(&deliveries)).await?,
+        );
+        return Ok(deliveries);
     }
     let rows = match (
         str_field(payload, "subjectKind"),
@@ -335,7 +406,11 @@ async fn revoked_deliveries(
         _ => Vec::new(),
     };
     let (certain, uncertain) = partition(rows);
-    Ok(framed_split(org, certain, uncertain, frame_data(payload)))
+    let data = frame_data(payload);
+    let mut deliveries = framed_split(org, certain.clone(), uncertain, data);
+    deliveries
+        .extend(link_opener_deliveries(conn, org, &certain, &asset_framed(&deliveries)).await?);
+    Ok(deliveries)
 }
 
 async fn trashed_deliveries(
