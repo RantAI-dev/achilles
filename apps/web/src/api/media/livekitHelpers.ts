@@ -10,6 +10,7 @@ import {
   type MeetingReaction,
 } from './mediaSession';
 import { PRESENCE_TTL_MS, type PresenceHints } from './roomPresence';
+import type { LinkTransport } from './localLinkMonitor';
 
 export interface LiveKitModule {
   ConnectionState: typeof ConnectionState;
@@ -190,6 +191,76 @@ export function mapDisconnectReason(
       return 'network';
     default:
       return 'unknown';
+  }
+}
+
+/**
+ * True when a participant disconnect explains nothing: no reason was sent (the client
+ * maps `UNKNOWN_REASON` to none), or the link itself failed. Every intentional reason
+ * (client initiated, removed, duplicate identity, room ended, rejected, SIP failure)
+ * is false, so those people leave stage at once instead of being held as lost.
+ */
+export function isAbruptDisconnectReason(
+  lk: LiveKitModule,
+  reason: DisconnectReason | undefined
+): boolean {
+  if (reason === undefined) return true;
+  const reasons = lk.DisconnectReason;
+  return (
+    reason === reasons.UNKNOWN_REASON ||
+    reason === reasons.SIGNAL_CLOSE ||
+    reason === reasons.MIGRATION ||
+    reason === reasons.STATE_MISMATCH
+  );
+}
+
+/**
+ * Whether a disconnected remote keeps a lost placeholder: an abrupt drop, no goodbye
+ * packet, and nobody already back in the room under the same user. A rejoin under a
+ * new identity makes the placeholder redundant, so no grace timer runs for it.
+ */
+export function shouldHoldDisconnectedParticipant(
+  lk: LiveKitModule,
+  participant: { identity: string; metadata?: string },
+  disconnectReason: DisconnectReason | undefined,
+  activeRemotes: Iterable<{ identity: string; metadata?: string }>,
+  saidGoodbye: boolean
+): boolean {
+  if (saidGoodbye) return false;
+  if (!isAbruptDisconnectReason(lk, disconnectReason)) return false;
+  const userId = resolveUserId(participant.identity, participant.metadata);
+  for (const remote of activeRemotes) {
+    if (
+      remote.identity !== participant.identity &&
+      resolveUserId(remote.identity, remote.metadata) === userId
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** The room's publisher and subscriber transports, when the engine has created them. */
+export function liveKitTransports(room: {
+  engine?: { pcManager?: { publisher?: LinkTransport; subscriber?: LinkTransport } };
+}): LinkTransport[] {
+  const pcManager = room.engine?.pcManager;
+  const transports = [pcManager?.publisher, pcManager?.subscriber];
+  return transports.filter((t): t is LinkTransport => t !== undefined);
+}
+
+/** Appends held lost placeholders that are not already represented by a live participant. */
+export function appendHeldPlaceholders(
+  participants: MediaParticipantState[],
+  held: MediaParticipantState[],
+  saidGoodbye: (identity: string) => boolean
+): void {
+  const knownUserIds = new Set(participants.map((p) => p.userId));
+  for (const placeholder of held) {
+    if (saidGoodbye(placeholder.identity)) continue;
+    if (knownUserIds.has(placeholder.userId)) continue;
+    participants.push(placeholder);
+    knownUserIds.add(placeholder.userId);
   }
 }
 

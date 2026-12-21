@@ -1,15 +1,18 @@
 import { requireDeviceSwitched, toDeviceOptions } from './deviceOptions';
 import {
+  appendHeldPlaceholders,
   cancelExpiringTimer,
   clearTimerMap,
   disableLocalScreenShare,
   handleRoomDataReceived,
   isRecorderParticipant,
+  liveKitTransports,
   mapConnectionState,
   mapDisconnectReason,
   participantState,
   rebindTrackBinding,
   resolveUserId,
+  shouldHoldDisconnectedParticipant,
   type TrackBinding,
 } from './livekitHelpers';
 import {
@@ -26,6 +29,7 @@ import {
 } from './mediaSession';
 import { createConnectionQualityTracker } from './connectionQuality';
 import { createDisconnectGrace } from './disconnectGrace';
+import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { createPresenceHints } from './roomPresence';
@@ -64,6 +68,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let isRecording = Boolean(room.isRecording);
       let reconnectEpoch = 0;
       let sawReconnecting = false;
+      let localLinkDown = false;
 
       function buildSnapshot(): MediaSessionSnapshot {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
@@ -96,14 +101,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         // A hint's userId comes from the roster lookup, but it still never stands in for someone
         // already in the room: the connected row wins.
         const knownUserIds = new Set(participants.map((p) => p.userId));
-        // Someone who dropped abruptly stays here as a lost placeholder for the grace
-        // window, unless they said goodbye or are back under another identity.
-        for (const held of disconnectGrace.list()) {
-          if (presence.hasLeft(held.identity)) continue;
-          if (knownUserIds.has(held.userId)) continue;
-          participants.push(held);
-          knownUserIds.add(held.userId);
-        }
+        // Abrupt drops stay as lost placeholders until the grace window ends.
+        appendHeldPlaceholders(participants, disconnectGrace.list(), (id) => presence.hasLeft(id));
         for (const hint of presence.liveAnnounced()) {
           if (hint.identity.startsWith('EG_')) continue;
           if (room.remoteParticipants.has(hint.identity) || knownUserIds.has(hint.userId)) continue;
@@ -191,14 +190,25 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       };
 
       // A dead link carries no quality update, so your own lost mark comes from your own
-      // reconnecting state. Reconnected clears every mark, this one included.
+      // state: the room reconnecting, or the transport monitor below seeing ICE go silent.
       const markLocalLost = (): void => {
         if (leaving || leftByUser) return;
+        localLinkDown = true;
         qualityTracker.observe(room.localParticipant.identity, 'lost');
       };
 
+      const linkMonitor = createLocalLinkMonitor({
+        transports: () => liveKitTransports(room),
+        onDown: () => markLocalLost(),
+        onUp: () => {
+          localLinkDown = false;
+          qualityTracker.clear(room.localParticipant.identity);
+        },
+      });
+
       const handleReconnected = (): void => {
         sawReconnecting = false;
+        localLinkDown = false;
         qualityTracker.clearAll();
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
@@ -243,6 +253,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        // While your own link is down a buffered poor/good cannot overwrite your lost mark.
+        const locallyDown = localLinkDown && participant.identity === room.localParticipant.identity;
+        if (locallyDown && quality !== 'lost') return;
         qualityTracker.observeParticipant(quality, participant, lk.ParticipantKind?.EGRESS);
       });
 
@@ -255,6 +268,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         presence.clear();
         qualityTracker.clearAll();
         disconnectGrace.clearAll();
+        linkMonitor.stop();
         clearPresenceTimers();
         emit();
       });
@@ -302,15 +316,13 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       room.on(lk.RoomEvent.Reconnected, handleReconnected);
 
-      room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
+      room.on(lk.RoomEvent.ParticipantDisconnected, (participant, disconnectReason) => {
         if (isRecorderParticipant(lk, participant)) return;
-        // A goodbye packet means a clean leave; anything else is a drop, held on stage
-        // as a lost placeholder until the grace window ends or the person is back.
-        if (presence.hasLeft(participant.identity)) {
-          disconnectGrace.release(participant.identity);
-        } else {
-          disconnectGrace.hold(participant.identity);
-        }
+        const keepOnStage = shouldHoldDisconnectedParticipant(
+          lk, participant, disconnectReason, room.remoteParticipants.values(), presence.hasLeft(participant.identity)
+        );
+        if (keepOnStage) disconnectGrace.hold(participant.identity);
+        else disconnectGrace.release(participant.identity);
         qualityTracker.clear(participant.identity);
         presence.forget(participant.identity);
         cancelExpiringTimer(announcedTimers, participant.identity);
@@ -387,6 +399,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       );
 
       await room.connect(options.serverUrl, options.token);
+      localLinkDown = false;
+      linkMonitor.start();
       stopPageLeave = disconnectOnPageHide(room);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
       isRecording = Boolean(room.isRecording);
@@ -534,6 +548,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           leaving = true;
           qualityTracker.dispose();
           disconnectGrace.clearAll();
+          linkMonitor.stop();
           clearTimerMap(reactionTimers);
           clearPresenceTimers();
           // Say goodbye while still connected; bounded so a stuck send never blocks the leave.
