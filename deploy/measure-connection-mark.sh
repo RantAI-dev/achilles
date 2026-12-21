@@ -16,7 +16,7 @@
 #   --repeat <n>          repeat every scenario n times (default: 1)
 #   --hold <seconds>      shaping duration override (default: 60 s; cut20: 20 s)
 #   --recover <seconds>   clear-network sampling after each scenario (default: 45)
-#   --out <dir>           samples.csv, summary.md and PNG captures (default: /tmp/w3128-worker/run-<utc>)
+#   --out <dir>           samples.csv, summary.md and PNG captures (default: private mktemp dir)
 #
 # Output: summary.md (Markdown table) in the out dir, also printed at the end.
 # Exit 0 when every scenario run produced a summary row. All containers, the network and the
@@ -25,13 +25,16 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-PREFIX="achilles-w3128-cm"
+RUN_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+PREFIX="achilles-w3128-cm-${RUN_TOKEN}"
 NET="${PREFIX}-net"
 PG_NAME="${PREFIX}-pg"
 PROBE_NAME="${PREFIX}-probe"
 LK_NAME="${PREFIX}-livekit"
 HOST_NAME="${PREFIX}-chrome-host"
 SHAPED_NAME="${PREFIX}-chrome-shaped"
+TC_SHAPED_NAME="${PREFIX}-tc-shaped"
+TC_LIVEKIT_NAME="${PREFIX}-tc-livekit"
 IMG_PG="pgvector/pgvector:pg16"
 IMG_LK="livekit/livekit-server:v1.13.11"
 IMG_CHROME="achilles-w3128-shaped-chrome:local"
@@ -42,12 +45,11 @@ SCENARIOS="loss10,loss30,rate400,cut20"
 REPEAT="1"
 HOLD=""
 RECOVER="45"
-OUT="/tmp/w3128-worker/run-$(date -u +%Y%m%dT%H%M%SZ)"
+OUT=""
+DRIVER_PID=""
 SERVER_PID=""
 VITE_PID=""
 TMP_DIR=""
-TC_SHAPED_NAME="${PREFIX}-tc-shaped"
-TC_LIVEKIT_NAME="${PREFIX}-tc-livekit"
 CREATED_CONTAINERS=()
 CREATED_NETWORK=""
 
@@ -83,14 +85,30 @@ SCENARIOS="$(take --scenarios "${ORIG_ARGS[@]}")"; [ -n "${SCENARIOS}" ] || SCEN
 REPEAT="$(take --repeat "${ORIG_ARGS[@]}")"; [ -n "${REPEAT}" ] || REPEAT="1"
 HOLD="$(take --hold "${ORIG_ARGS[@]}")"
 RECOVER="$(take --recover "${ORIG_ARGS[@]}")"; [ -n "${RECOVER}" ] || RECOVER="45"
-OUT="$(take --out "${ORIG_ARGS[@]}")"; [ -n "${OUT}" ] || OUT="/tmp/w3128-worker/run-$(date -u +%Y%m%dT%H%M%SZ)"
+OUT="$(take --out "${ORIG_ARGS[@]}")"
 
 # shellcheck disable=SC2329 # cleanup is invoked only by the EXIT trap below
 cleanup() {
   local rc=$?
-  trap - EXIT
-  if [ -n "${SERVER_PID}" ]; then kill "${SERVER_PID}" 2>/dev/null || true; fi
-  if [ -n "${VITE_PID}" ]; then kill "${VITE_PID}" 2>/dev/null || true; fi
+  trap - EXIT INT TERM
+  if [ -n "${DRIVER_PID}" ]; then
+    kill "${DRIVER_PID}" 2>/dev/null || true
+    wait "${DRIVER_PID}" 2>/dev/null || true
+  fi
+  if [ -n "${SERVER_PID}" ]; then
+    kill "${SERVER_PID}" 2>/dev/null || true
+    wait "${SERVER_PID}" 2>/dev/null || true
+  fi
+  if [ -n "${VITE_PID}" ]; then
+    kill "${VITE_PID}" 2>/dev/null || true
+    wait "${VITE_PID}" 2>/dev/null || true
+  fi
+  # Include any tc sidecars the driver actually created (written only after docker run succeeded).
+  if [ -n "${TMP_DIR}" ] && [ -f "${TMP_DIR}/created-sidecars.txt" ]; then
+    while IFS= read -r sidecar; do
+      [ -n "${sidecar}" ] && CREATED_CONTAINERS+=("${sidecar}")
+    done < "${TMP_DIR}/created-sidecars.txt"
+  fi
   # Remove only what this invocation created, never a name another run may own.
   if [ "${#CREATED_CONTAINERS[@]}" -gt 0 ]; then
     docker rm -fv "${CREATED_CONTAINERS[@]}" >/dev/null 2>&1 || true
@@ -137,17 +155,24 @@ fi
 
 # Preconditions passed; only now may the trap remove what this run creates.
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-mkdir -p "${OUT}" /tmp/w3128-worker
-TMP_DIR="$(mktemp -d /tmp/w3128-worker/cm.XXXXXX)"
+if [ -z "${OUT}" ]; then
+  OUT="$(mktemp -d "${TMPDIR:-/tmp}/achilles-cm-out.XXXXXX")"
+else
+  mkdir -p "${OUT}"
+fi
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/achilles-cm-tmp.XXXXXX")"
 
 docker network create "${NET}" >/dev/null
 CREATED_NETWORK="${NET}"
-GW_IP="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "${NET}")"
-VITE_PORT="$(python3 -c 'import socket; s = socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1]); s.close()')"
-WEB_ORIGIN="http://${GW_IP}:${VITE_PORT}"
-echo "measure-connection-mark: gateway=${GW_IP} vite=${VITE_PORT} out=${OUT}"
-echo "measure-connection-mark: dev server is reachable on all interfaces (0.0.0.0:8080) for the length of this run"
+GATEWAY_IP="$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' "${NET}")"
+[ -n "${GATEWAY_IP}" ] || die "could not determine Docker bridge gateway IP for ${NET}"
+VITE_PORT="$(python3 -c 'import socket, sys; s = socket.socket(); s.bind((sys.argv[1], 0)); print(s.getsockname()[1]); s.close()' "${GATEWAY_IP}")"
+WEB_ORIGIN="http://${GATEWAY_IP}:${VITE_PORT}"
+echo "measure-connection-mark: prefix=${PREFIX} gateway=${GATEWAY_IP} vite=${VITE_PORT} out=${OUT}"
+echo "measure-connection-mark: fixture API bound to ${GATEWAY_IP}:8080 and Vite to ${GATEWAY_IP}:${VITE_PORT} (Docker bridge only)"
 
 docker run -d --name "${PG_NAME}" --network "${NET}" \
   -e POSTGRES_USER=achilles -e POSTGRES_PASSWORD=achilles-dev-pg-password -e POSTGRES_DB=achilles \
@@ -178,7 +203,7 @@ keys:
 webhook:
   api_key: ${LK_KEY}
   urls:
-    - http://${GW_IP}:8080/internal/webhooks/livekit
+    - http://${GATEWAY_IP}:8080/internal/webhooks/livekit
 EOF
 docker run -d --name "${LK_NAME}" --network "${NET}" --ip "${LK_IP}" -p 127.0.0.1:7880:7880 \
   -v "${TMP_DIR}:/cm-config:ro" "${IMG_LK}" --config /cm-config/livekit.yaml >/dev/null
@@ -189,8 +214,16 @@ if [ "$(grep 'node_ip:' "${TMP_DIR}/livekit.yaml")" != "  node_ip: ${LK_IP}" ]; 
 fi
 wait_http "http://127.0.0.1:7880/" 30 || die "LiveKit signalling did not come up on 127.0.0.1:7880"
 
+# Clear any inherited app, test-S3, or AWS settings so seed-dev and achilles-server can never
+# touch an external S3/R2 bucket or staging credentials.
+for env_prefix in ACHILLES_ TEST_S3_ AWS_; do
+  while IFS= read -r env_var; do
+    unset "${env_var}"
+  done < <(compgen -v "${env_prefix}" || true)
+done
+
 export DATABASE_URL="postgres://achilles:achilles-dev-pg-password@${PG_IP}:5432/achilles"
-export ACHILLES_HOST="0.0.0.0"
+export ACHILLES_HOST="${GATEWAY_IP}"
 export PORT="8080"
 export ACHILLES_ENV="development"
 export ACHILLES_COOKIE_SECURE="false"
@@ -200,15 +233,35 @@ export ACHILLES_WS_ALLOWED_ORIGINS="${WEB_ORIGIN}"
 export ACHILLES_LIVEKIT_URL="http://${LK_IP}:7880"
 export ACHILLES_LIVEKIT_API_KEY="${LK_KEY}"
 export ACHILLES_LIVEKIT_API_SECRET="${LK_SECRET}"
-export ACHILLES_LIVEKIT_PUBLIC_URL="ws://${GW_IP}:${VITE_PORT}"
+export ACHILLES_LIVEKIT_PUBLIC_URL="ws://${GATEWAY_IP}:${VITE_PORT}"
 
 "${SERVER_BIN}" migrate || die "migrate failed"
 "${SERVER_BIN}" seed-dev "${REPO_ROOT}/apps/web/src/demo/fixtures" || die "seed-dev failed (photos are skipped without S3)"
 "${SERVER_BIN}" >"${TMP_DIR}/server.log" 2>&1 &
 SERVER_PID=$!
-wait_http "http://127.0.0.1:8080/ready" 60 || { tail -20 "${TMP_DIR}/server.log" >&2; die "server did not become ready"; }
+wait_http "http://${GATEWAY_IP}:8080/ready" 60 || { tail -20 "${TMP_DIR}/server.log" >&2; die "server did not become ready"; }
 
-(cd "${REPO_ROOT}/apps/web" && VITE_API_MODE=api VITE_HYBRID_DEMO=true bun run dev --host "${GW_IP}" --port "${VITE_PORT}" --strictPort) >"${TMP_DIR}/vite.log" 2>&1 &
+# Point Vite's /v1 proxy at the bridge-bound API server instead of localhost:8080.
+# Use .mts so Vite bundles the out-of-tree config as ESM matching apps/web/package.json.
+cat > "${TMP_DIR}/vite.config.mts" <<EOF
+import baseConfig from "${REPO_ROOT}/apps/web/vite.config.ts";
+export default async (env: { command: "build" | "serve"; mode: string }) => {
+  const cfg = typeof baseConfig === "function" ? await baseConfig(env) : baseConfig;
+  return {
+    ...cfg,
+    server: {
+      ...cfg.server,
+      proxy: {
+        ...cfg.server?.proxy,
+        "/v1": { ...cfg.server?.proxy?.["/v1"], target: "http://${GATEWAY_IP}:8080" },
+      },
+    },
+  };
+};
+EOF
+
+(cd "${REPO_ROOT}/apps/web" && bun run sync-docs) >/dev/null
+(cd "${REPO_ROOT}/apps/web" && exec env VITE_API_MODE=api VITE_HYBRID_DEMO=true bun ./node_modules/vite/bin/vite.js --config "${TMP_DIR}/vite.config.mts" --host "${GATEWAY_IP}" --port "${VITE_PORT}" --strictPort) >"${TMP_DIR}/vite.log" 2>&1 &
 VITE_PID=$!
 wait_http "${WEB_ORIGIN}/" 60 || { tail -20 "${TMP_DIR}/vite.log" >&2; die "Vite did not come up"; }
 
@@ -271,12 +324,19 @@ DRIVER_ARGS=(
 )
 if [ -n "${HOLD}" ]; then DRIVER_ARGS+=(--hold "${HOLD}"); fi
 
-CREATED_CONTAINERS+=("${TC_SHAPED_NAME}" "${TC_LIVEKIT_NAME}")
 echo "measure-connection-mark: running driver (host=${HOST_IP} shaped=${SHAPED_IP} scenarios=${SCENARIOS} repeat=${REPEAT})"
 DRIVER_RC=0
-CM_SHAPED_CONTAINER="${SHAPED_NAME}" CM_LIVEKIT_CONTAINER="${LK_NAME}" CM_SHAPED_IP="${SHAPED_IP}" \
+CM_SHAPED_CONTAINER="${SHAPED_NAME}" \
+  CM_LIVEKIT_CONTAINER="${LK_NAME}" \
+  CM_TC_SHAPED_SIDECAR="${TC_SHAPED_NAME}" \
+  CM_TC_LIVEKIT_SIDECAR="${TC_LIVEKIT_NAME}" \
+  CM_CREATED_SIDECARS_FILE="${TMP_DIR}/created-sidecars.txt" \
+  CM_SHAPED_IP="${SHAPED_IP}" \
   CM_IMAGE="${IMG_CHROME}" \
-  bun "${REPO_ROOT}/deploy/lib/connection_mark_driver.ts" "${DRIVER_ARGS[@]}" || DRIVER_RC=$?
+  bun "${REPO_ROOT}/deploy/lib/connection_mark_driver.ts" "${DRIVER_ARGS[@]}" &
+DRIVER_PID=$!
+wait "${DRIVER_PID}" || DRIVER_RC=$?
+DRIVER_PID=""
 
 # Keep the server and Vite logs with the evidence; the trap deletes the temp dir they live in.
 cp "${TMP_DIR}/server.log" "${OUT}/server.log" 2>/dev/null || true
