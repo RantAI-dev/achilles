@@ -209,7 +209,7 @@ impl WorkspaceService {
         // already in place when may_trash_on judges the caller below.
         // A Space deleted while the asset sat in Trash (the delete lands in a later slice)
         // leaves `space_id` pointing at nothing; the asset returns to the owner's My Drive,
-        // and only its owner passes may_trash_on for a Space that is gone.
+        // so only the owner may restore it even if stale Space tuples remain.
         let fell_back = match row.space_id {
             Some(space_id) => {
                 let locked: Option<Uuid> = sqlx::query_scalar(
@@ -223,7 +223,9 @@ impl WorkspaceService {
             }
             None => false,
         };
-        if !self.may_trash_on(&mut tx, caller, &row).await? {
+        if (fell_back && row.owner_id != caller.user_id)
+            || !self.may_trash_on(&mut tx, caller, &row).await?
+        {
             return Err(WorkspaceError::PermissionDenied);
         }
         lock_org_storage(&mut tx, caller.org_id).await?;
