@@ -83,7 +83,8 @@ describe('recording template page', () => {
       paint = resolve;
     });
     const { logs } = renderTemplate(room, { waitForPaint: () => painted });
-    await waitFor(() => expect(document.querySelector('main')?.getAttribute('data-phase')).toBe('live'));
+    await frames();
+    expect(document.querySelector('main')?.getAttribute('data-phase')).toBe('live');
     expect(logs).toEqual([]);
     await act(async () => {
       paint();
@@ -99,7 +100,7 @@ describe('recording template page', () => {
     };
     const { logs } = renderTemplate(room);
     await waitFor(() => expect(logs).toContain(START_RECORDING));
-    await waitFor(() => expect(document.querySelectorAll('audio')).toHaveLength(1));
+    await frames();
     expect(logs).toEqual([START_RECORDING]);
     const audio = document.querySelectorAll('audio');
     expect(audio).toHaveLength(1);

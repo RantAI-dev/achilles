@@ -216,7 +216,8 @@ describe('phone shell', () => {
     const option = (await screen.findAllByRole('option'))[1];
     expect(drawer.contains(option)).toBe(true);
     fireEvent.click(option);
-    await waitFor(() => expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true'));
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(screen.getByRole('button', { name: /^Open menu/, hidden: true }).getAttribute('aria-expanded')).toBe('true');
   });
 
   it('takes focus into the drawer, and gives it back to the menu button', async () => {

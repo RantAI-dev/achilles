@@ -90,6 +90,7 @@ describe('SessionGate edge cases', () => {
 
     fail = true;
     await client.refetchQueries({ queryKey: ['auth', 'me'] });
+    await tick(10);
     expectAbsent(screen.queryByText('Could not reach the server.'));
     expect(screen.getByText('shell 1')).toBeTruthy();
     expect(mounts).toBe(1);
