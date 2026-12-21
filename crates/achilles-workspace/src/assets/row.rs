@@ -247,4 +247,28 @@ impl WorkspaceService {
             .check_on(conn, org, &subject, &relation, &object)
             .await?)
     }
+
+    /// The caller's live membership judged on `conn` inside their transaction: the
+    /// caller refreshed with the current org role, and whether that membership is
+    /// active. A plain read, never a lock on the membership row, so judging it
+    /// after the asset lock cannot cycle against an admin transaction locking the
+    /// membership first. A missing membership refreshes nothing and is not active.
+    pub(crate) async fn live_caller_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+    ) -> Result<(WorkspaceCaller, bool), WorkspaceError> {
+        let found =
+            achilles_contacts::find_membership(&mut *conn, caller.org_id, caller.user_id).await?;
+        Ok(match found {
+            Some(membership) => (
+                WorkspaceCaller {
+                    role: membership.role,
+                    ..caller.clone()
+                },
+                membership.status == achilles_contacts::MembershipStatus::Active,
+            ),
+            None => (caller.clone(), false),
+        })
+    }
 }

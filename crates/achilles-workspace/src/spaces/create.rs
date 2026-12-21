@@ -143,6 +143,34 @@ impl WorkspaceService {
                 .execute(&mut *tx)
                 .await?;
         }
+        // A Team Space rejudges standing under that lock, on this transaction: a
+        // lead transfer or admin demotion committed while this request waited for
+        // the team row is what answers, so an outgoing lead cannot create the
+        // Space after losing lead standing. The KEY SHARE above conflicts with
+        // the transfer's team row lock, so the two serialize here.
+        if input.visibility == SpaceVisibility::Team
+            && let Some(team_id) = input.team_id
+        {
+            let membership =
+                achilles_contacts::find_membership(&mut *tx, caller.org_id, caller.user_id).await?;
+            let admin_live = membership.as_ref().is_some_and(|found| {
+                matches!(found.role, OrgRole::Owner | OrgRole::Admin)
+                    && found.status == achilles_contacts::MembershipStatus::Active
+            });
+            if !admin_live {
+                let live = match &membership {
+                    Some(found) => WorkspaceCaller {
+                        role: found.role,
+                        ..caller.clone()
+                    },
+                    None => caller.clone(),
+                };
+                if !self.check_team_on(&mut tx, &live, team_id, "lead").await? {
+                    return Err(WorkspaceError::PermissionDenied);
+                }
+                team_lead = true;
+            }
+        }
         sqlx::query(
             "INSERT INTO workspace_spaces \
              (id, org_id, name, description, visibility, default_access, team_id, \

@@ -56,16 +56,24 @@ pub const EMPTY_TRASH_PAGE_SPACES_SQL: &str = "SELECT id, \
 
 /// The guest form of [`EMPTY_TRASH_PAGE_SQL`]: the same owner keyset predicate (the
 /// index condition is unchanged), plus the standing filter the Trash view applies to a
-/// guest's own Space assets — My Drive, a viewable Space (`$6`), or a direct grant to
-/// one of the caller's principals (`$7`/`$8`). A revoked guest's Space copy never
-/// enters the walk, so it is not examined, held-counted or refused-counted either; the
-/// locked-row `may_trash_on` re-judgment in `purge_once_for` still guards races.
+/// guest's own assets — a direct viewer tuple in My Drive (which a pre-demotion asset
+/// lacks under the guest subject), a viewable Space (`$6`) inside a Space, or a direct
+/// grant to one of the caller's principals (`$7`/`$8`). A revoked guest's Space copy
+/// never enters the walk, so it is not examined, held-counted or refused-counted
+/// either; the locked-row `may_trash_on` re-judgment in `purge_once_for` still guards
+/// races.
 pub const EMPTY_TRASH_GUEST_PAGE_SQL: &str = "SELECT a.id, \
      to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
      FROM workspace_assets a \
      WHERE a.org_id = $1 AND a.owner_id = $2 AND a.trashed_at IS NOT NULL \
        AND (a.trashed_at, a.id) < ($3::timestamptz, $4::uuid) \
-       AND (a.space_id IS NULL OR a.space_id = ANY($6::uuid[]) OR EXISTS ( \
+       AND ((a.space_id IS NULL AND EXISTS ( \
+         SELECT 1 FROM permission_tuples t \
+         WHERE t.org_id = a.org_id AND t.object_type = 'asset' AND t.object_id = a.id \
+           AND t.relation = 'viewer' AND t.subject_relation IS NULL \
+           AND (t.subject_type, t.subject_id) IN \
+               (SELECT unnest($7::text[]), unnest($8::uuid[])))) \
+        OR a.space_id = ANY($6::uuid[]) OR EXISTS ( \
          SELECT 1 FROM workspace_asset_grants g \
          WHERE g.org_id = a.org_id AND g.asset_id = a.id \
            AND (g.subject_type, g.subject_id) IN \

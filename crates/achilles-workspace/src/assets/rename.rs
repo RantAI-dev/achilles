@@ -4,7 +4,7 @@ use serde_json::json;
 use uuid::Uuid;
 
 use crate::WorkspaceService;
-use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_live_asset};
+use crate::assets::row::{AssetRowLock, fetch_asset_row};
 use crate::assets::view::load_view;
 use crate::assets::{AssetView, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
@@ -26,19 +26,32 @@ impl WorkspaceService {
         }
         let title = valid_title(&title)?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
-        let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
-        // Judged again under the row lock, in the pre-lock precedence: a grant
-        // downgraded or revoked while this request waited for the lock is what
-        // answers, on this transaction's connection.
+        // The row is locked without the live check, so the fresh judgments below
+        // answer in precedence order: unseen after a revoke while waiting is 404,
+        // never 409 for a trashed asset the caller can no longer view.
+        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Update)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        // Judged again under the row lock, on this transaction: the caller's live
+        // membership and role, then viewer, Trash, active standing and editor. A
+        // downgrade, demotion or deactivation committed while this request waited
+        // for the lock is what answers.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        let ctx = WorkspaceContext::new(&live, self.perm.as_ref(), &self.hooks);
         if !self
-            .check_asset_on(&mut tx, caller, asset_id, "viewer")
+            .check_asset_on(&mut tx, &live, asset_id, "viewer")
             .await?
         {
             return Err(WorkspaceError::NotFound);
         }
+        if row.trashed_at.is_some() {
+            return Err(WorkspaceError::AssetTrashed);
+        }
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         if !self
-            .check_asset_on(&mut tx, caller, asset_id, "editor")
+            .check_asset_on(&mut tx, &live, asset_id, "editor")
             .await?
         {
             return Err(WorkspaceError::PermissionDenied);
@@ -53,15 +66,14 @@ impl WorkspaceService {
         .bind(asset_id)
         .execute(&mut *tx)
         .await?;
-        caller
-            .audit(
-                &mut tx,
-                "workspace.asset_renamed",
-                "asset",
-                asset_id,
-                json!({ "from": from, "to": title }),
-            )
-            .await?;
+        live.audit(
+            &mut tx,
+            "workspace.asset_renamed",
+            "asset",
+            asset_id,
+            json!({ "from": from, "to": title }),
+        )
+        .await?;
         let updated = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;

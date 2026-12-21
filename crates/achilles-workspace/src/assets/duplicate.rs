@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
-use crate::assets::row::{lock_live_asset_shared, lock_organization_shared};
+use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::view::{AccessContext, guest_copy_refused, load_view_with_access};
 use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
@@ -31,27 +31,37 @@ impl WorkspaceService {
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
         }
-        let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
-        // The access context is loaded before the transaction and its duplicate hook: the
-        // hook locks the org row, and afterwards this request must need no second pool
-        // connection for the permission listings in its answer view.
-        let access = AccessContext::load_from_pool(&self.pool, &ctx).await?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The organization is locked before the source row, the order every duplicate hook assumes.
         lock_organization_shared(&mut tx, caller.org_id).await?;
-        let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
-        // Judged again under the source lock: viewer revoked while this request
-        // waited for it refuses here, on this transaction's connection.
+        // The row is locked without the live check, so the fresh judgments below
+        // answer in precedence order: unseen after a revoke while waiting is 404,
+        // never 409 for a trashed asset the caller can no longer view.
+        let source = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Share)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        // Judged again under the source lock, on this transaction: the caller's live
+        // membership and role, then viewer, Trash and active standing. A revocation,
+        // demotion or deactivation committed while this request waited for the lock
+        // is what answers, and every check below runs as the live caller.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        let ctx = WorkspaceContext::new(&live, self.perm.as_ref(), &self.hooks);
         if !self
-            .check_asset_on(&mut tx, caller, asset_id, "viewer")
+            .check_asset_on(&mut tx, &live, asset_id, "viewer")
             .await?
         {
             return Err(WorkspaceError::NotFound);
         }
+        if source.trashed_at.is_some() {
+            return Err(WorkspaceError::AssetTrashed);
+        }
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let dest_space = match source.space_id {
             Some(space_id)
                 if self
-                    .check_space_on(&mut tx, caller, space_id, "editor")
+                    .check_space_on(&mut tx, &live, space_id, "editor")
                     .await? =>
             {
                 Some(space_id)
@@ -60,9 +70,9 @@ impl WorkspaceService {
         };
         // A guest duplicating a Space asset also needs viewer on that Space, so an
         // editor-only guest never falls back to a My Drive copy (`guest_copy_refused`).
-        let space_viewer = match (caller.is_guest(), source.space_id) {
+        let space_viewer = match (live.is_guest(), source.space_id) {
             (true, Some(space_id)) => {
-                self.check_space_on(&mut tx, caller, space_id, "viewer")
+                self.check_space_on(&mut tx, &live, space_id, "viewer")
                     .await?
             }
             _ => false,
@@ -70,8 +80,8 @@ impl WorkspaceService {
         // Before the title check and create_asset, so the refusal wins over 400 /title,
         // the quota guard and the missing-hook conflict.
         if guest_copy_refused(
-            caller.is_guest(),
-            source.owner_id == caller.user_id,
+            live.is_guest(),
+            source.owner_id == live.user_id,
             source.space_id.is_some(),
             space_viewer,
             dest_space.is_some(),
@@ -116,19 +126,22 @@ impl WorkspaceService {
                 source_asset_id: asset_id,
                 new_asset_id: copy.id,
                 kind: source.kind,
-                actor: caller.hook_actor(),
+                actor: live.hook_actor(),
             },
         )
         .await?;
-        caller
-            .audit(
-                &mut tx,
-                "workspace.asset_duplicated",
-                "asset",
-                copy.id,
-                json!({ "sourceAssetId": asset_id }),
-            )
-            .await?;
+        live.audit(
+            &mut tx,
+            "workspace.asset_duplicated",
+            "asset",
+            copy.id,
+            json!({ "sourceAssetId": asset_id }),
+        )
+        .await?;
+        // Loaded fresh on this transaction after the copy, as the live caller: a
+        // Space granted while this request waited on the source lock is already
+        // visible in the answer, and no second pool connection is needed.
+        let access = AccessContext::load(&mut tx, &ctx).await?;
         let view = load_view_with_access(&mut tx, &ctx, &access, &copy).await?;
         tx.commit().await?;
         // The hook may have written an asset.content_updated outbox row.
