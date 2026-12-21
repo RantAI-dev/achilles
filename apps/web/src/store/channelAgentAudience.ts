@@ -66,11 +66,15 @@ export interface ChannelAuditFields {
   retrievedAssetIds: string[];
 }
 
+export const REDACTED_CHANNEL_SHARED_PROMPT = '[Channel request]';
+export const REDACTED_CHANNEL_PRIVATE_PROMPT = '[Channel request answered privately]';
+
 /**
  * The broadly visible audit fields for a channel invocation. Shared: only the
- * posted intersection ids, an allowed outcome, and the raw prompt. Private
+ * posted intersection ids, an allowed outcome, and a redacted prompt so a
+ * caller's prompt naming a refused file never leaks to audit viewers. Private
  * fallback: nothing caller-scoped at all — no retrieved ids, no filtered
- * outcome, and no prompt that could name a refused file.
+ * outcome, and no raw prompt.
  */
 export function channelAuditFields(args: {
   deliverShared: boolean;
@@ -78,11 +82,12 @@ export function channelAuditFields(args: {
   callerRetrievedAssetIds: string[];
   prompt: string;
 }): ChannelAuditFields {
+  void args.prompt;
   if (args.deliverShared) {
     return {
       outcome: 'allowed',
       reason: channelAuditReason(args.sharedAssetIds.length),
-      prompt: args.prompt,
+      prompt: REDACTED_CHANNEL_SHARED_PROMPT,
       retrievedAssetIds: [...args.sharedAssetIds],
     };
   }
@@ -90,7 +95,7 @@ export function channelAuditFields(args: {
   return {
     outcome: 'blocked',
     reason: 'Answered privately to caller.',
-    prompt: '[Channel request answered privately]',
+    prompt: REDACTED_CHANNEL_PRIVATE_PROMPT,
     retrievedAssetIds: [],
   };
 }
@@ -98,24 +103,40 @@ export function channelAuditFields(args: {
 const DIRTY_REASON_WORDING =
   /suppressed|withheld|blocked|refused|confidential|restricted|excluded|omitted|zero-leak/i;
 
+function isVerifiedCleanChannelAudit(entry: AgentAuditEntry): boolean {
+  if ((entry.blockedAssetIds?.length ?? 0) > 0) return false;
+  if (DIRTY_REASON_WORDING.test(entry.reason)) return false;
+  if (entry.outcome === 'allowed') {
+    return entry.prompt === REDACTED_CHANNEL_SHARED_PROMPT;
+  }
+  if (entry.outcome === 'blocked') {
+    return (
+      (entry.retrievedAssetIds?.length ?? 0) === 0 &&
+      (entry.prompt === REDACTED_CHANNEL_PRIVATE_PROMPT ||
+        entry.prompt === REDACTED_CHANNEL_SHARED_PROMPT)
+    );
+  }
+  return false;
+}
+
 /**
- * Sanitizes persisted channel audit entries on hydration: old rows recorded
- * refused ids, a filtered outcome, and refusal wording that a broadly
- * visible audit surface must never show again. Non-channel entries are
- * returned untouched, and a clean channel reason is kept as-is.
+ * Sanitizes persisted channel audit entries on hydration: any legacy channel
+ * row whose shared delivery and prompt redaction cannot be established is
+ * redacted completely (no caller-only ids, no raw prompt, no filtered outcome,
+ * no refusal wording). Non-channel entries are returned untouched.
  */
 export function sanitizeChannelAuditLogs(entries: AgentAuditEntry[]): AgentAuditEntry[] {
   return entries.map((entry) => {
     if (!entry.channelId) return entry;
-    const retrieved = entry.retrievedAssetIds ?? [];
-    const outcome: AgentAuditOutcome =
-      entry.outcome === 'filtered' ? (retrieved.length > 0 ? 'allowed' : 'blocked') : entry.outcome;
-    const reason = DIRTY_REASON_WORDING.test(entry.reason)
-      ? retrieved.length > 0
-        ? channelAuditReason(retrieved.length)
-        : 'No sources retrieved for the channel audience.'
-      : entry.reason;
-    return { ...entry, outcome, reason, blockedAssetIds: [] };
+    if (isVerifiedCleanChannelAudit(entry)) return entry;
+    return {
+      ...entry,
+      outcome: 'blocked',
+      prompt: REDACTED_CHANNEL_SHARED_PROMPT,
+      reason: 'No sources retrieved for the channel audience.',
+      retrievedAssetIds: [],
+      blockedAssetIds: [],
+    };
   });
 }
 

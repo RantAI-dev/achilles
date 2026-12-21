@@ -192,18 +192,18 @@ describe('Door 2 gate', () => {
 });
 
 describe('channelAuditFields', () => {
-  it('shared entries record only posted ids with an allowed outcome', () => {
+  it('shared entries record only posted ids with an allowed outcome and redacted prompt', () => {
     expect(
       channelAuditFields({
         deliverShared: true,
         sharedAssetIds: [GUIDE],
         callerRetrievedAssetIds: [GUIDE, PILOT],
-        prompt: 'Summarize both',
+        prompt: 'Summarize both including the secret pilot',
       })
     ).toEqual({
       outcome: 'allowed',
       reason: 'Retrieved 1 asset(s) for the channel audience.',
-      prompt: 'Summarize both',
+      prompt: '[Channel request]',
       retrievedAssetIds: [GUIDE],
     });
   });
@@ -233,7 +233,7 @@ describe('sanitizeChannelAuditLogs', () => {
     invokedByUserId: ALEX,
     surface: 'chat-group',
     channelId: FIXTURE_CHANNEL,
-    prompt: 'q',
+    prompt: 'Summarize secret pilot doc',
     outcome: 'filtered',
     reason: 'Suppressed 2 docs via confidential blocked intersection.',
     retrievedAssetIds: [],
@@ -241,36 +241,51 @@ describe('sanitizeChannelAuditLogs', () => {
     timestamp: '09:00:00',
   };
 
-  it('strips blocked ids and normalizes filtered channel entries', () => {
+  it('redacts legacy channel entries whose shared delivery cannot be established', () => {
     const [blocked] = sanitizeChannelAuditLogs([base]);
     expect(blocked.outcome).toBe('blocked');
+    expect(blocked.prompt).toBe('[Channel request]');
+    expect(blocked.retrievedAssetIds).toEqual([]);
     expect(blocked.blockedAssetIds).toEqual([]);
     expect(blocked.reason).toBe('No sources retrieved for the channel audience.');
 
-    const [allowed] = sanitizeChannelAuditLogs([
-      { ...base, id: 'a2', retrievedAssetIds: [GUIDE, PILOT] },
+    // Legacy private fallback or filtered row with caller-only retrieved ids is redacted, not relabeled allowed.
+    const [legacyWithIds] = sanitizeChannelAuditLogs([
+      {
+        ...base,
+        id: 'a2',
+        outcome: 'allowed',
+        reason: 'Retrieved 2 asset(s) for the channel audience.',
+        retrievedAssetIds: [GUIDE, PILOT],
+        blockedAssetIds: [],
+      },
     ]);
-    expect(allowed.outcome).toBe('allowed');
-    expect(allowed.reason).toBe('Retrieved 2 asset(s) for the channel audience.');
+    expect(legacyWithIds.outcome).toBe('blocked');
+    expect(legacyWithIds.prompt).toBe('[Channel request]');
+    expect(legacyWithIds.retrievedAssetIds).toEqual([]);
+    expect(legacyWithIds.blockedAssetIds).toEqual([]);
+    expect(legacyWithIds.reason).toBe('No sources retrieved for the channel audience.');
   });
 
-  it('leaves non-channel entries untouched and keeps clean channel reasons', () => {
+  it('leaves non-channel entries untouched and preserves already-redacted clean channel entries', () => {
     const [priv] = sanitizeChannelAuditLogs([
       { ...base, channelId: undefined, surface: 'agents-playground' },
     ]);
     expect(priv).toEqual({ ...base, channelId: undefined, surface: 'agents-playground' });
 
-    const [clean] = sanitizeChannelAuditLogs([
+    const [cleanShared] = sanitizeChannelAuditLogs([
       {
         ...base,
         outcome: 'allowed',
+        prompt: '[Channel request]',
         reason: 'Retrieved 1 asset(s) for the channel audience.',
         retrievedAssetIds: [GUIDE],
-        blockedAssetIds: [PILOT],
+        blockedAssetIds: [],
       },
     ]);
-    expect(clean.outcome).toBe('allowed');
-    expect(clean.reason).toBe('Retrieved 1 asset(s) for the channel audience.');
-    expect(clean.blockedAssetIds).toEqual([]);
+    expect(cleanShared.outcome).toBe('allowed');
+    expect(cleanShared.prompt).toBe('[Channel request]');
+    expect(cleanShared.retrievedAssetIds).toEqual([GUIDE]);
+    expect(cleanShared.blockedAssetIds).toEqual([]);
   });
 });
