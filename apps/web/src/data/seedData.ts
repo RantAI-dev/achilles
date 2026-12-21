@@ -2643,7 +2643,7 @@ export const SEED_AGENT_AUDIT_LOGS: AgentAuditEntry[] = [
     prompt: '[Channel request]',
     outcome: 'blocked',
     reason: 'No sources retrieved for the channel audience.',
-    retrievedAssetIds: [], blockedAssetIds: [],
+    retrievedAssetIds: [], blockedAssetIds: [], channelAudienceVerified: true,
     timestamp: '09:38:44',
   },
   {
@@ -2674,7 +2674,7 @@ export const SEED_AGENT_AUDIT_LOGS: AgentAuditEntry[] = [
     prompt: '[Channel request]',
     outcome: 'allowed',
     reason: 'Retrieved 1 asset(s) for the channel audience.',
-    retrievedAssetIds: ['0db64d98-e0dd-50f0-9ef7-1ca6b4477998'], blockedAssetIds: [],
+    retrievedAssetIds: ['0db64d98-e0dd-50f0-9ef7-1ca6b4477998'], blockedAssetIds: [], channelAudienceVerified: true,
     timestamp: '10:04:22',
   },
   {
@@ -2690,7 +2690,7 @@ export const SEED_AGENT_AUDIT_LOGS: AgentAuditEntry[] = [
     prompt: '[Channel request]',
     outcome: 'blocked',
     reason: 'No sources retrieved for the channel audience.',
-    retrievedAssetIds: [], blockedAssetIds: [],
+    retrievedAssetIds: [], blockedAssetIds: [], channelAudienceVerified: true,
     timestamp: '10:11:03',
   },
 ];
