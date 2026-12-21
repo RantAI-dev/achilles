@@ -158,6 +158,7 @@ export interface WorkspaceAsset {
   updatedAt: string;
   starred: boolean;
   aiExcluded?: boolean;
+  spaceScope?: 'my_drive' | 'visible_space' | 'hidden_space';
   linkAccess: 'private' | 'org' | 'guest';
   disableDownload: boolean;
   linkExpiryDays?: number;

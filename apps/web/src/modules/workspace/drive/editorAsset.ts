@@ -89,7 +89,7 @@ export function toEditorAsset(
       ownerId: response.owner.id,
       updatedAt: response.updatedAt,
       starred: response.isStarred,
-      aiExcluded: content.aiExcluded,
+      aiExcluded: response.aiExcluded === true || content.aiExcluded === true,
       linkAccess: 'private',
       disableDownload: false,
       guests: [],

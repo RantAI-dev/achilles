@@ -2052,6 +2052,26 @@ export interface paths {
         patch: operations["rename_asset"];
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/ai-exclusion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Sets one live asset's per-file AI exclusion. Org owners and admins who can
+         *     already view the asset only; a caller who cannot view it reads `404`.
+         */
+        patch: operations["update_asset_ai_exclusion"];
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/download": {
         parameters: {
             query?: never;
@@ -2699,6 +2719,8 @@ export interface components {
         /** @description One asset as the API returns it. */
         AssetResponse: {
             access: components["schemas"]["AssetAccessResponse"];
+            /** @description Whether AI governance excludes this file per-file. */
+            aiExcluded: boolean;
             createdAt: string;
             currentVersion?: null | components["schemas"]["CurrentVersionResponse"];
             fileSummary?: null | components["schemas"]["FileSummaryResponse"];
@@ -2708,6 +2730,11 @@ export interface components {
             owner: components["schemas"]["AssetOwnerResponse"];
             purgeAt?: string | null;
             space?: null | components["schemas"]["AssetSpaceResponse"];
+            /**
+             * @description `my_drive`, `visible_space` (then `space` is populated) or `hidden_space`
+             *     (the asset sits in a Space the caller cannot view; `space` stays `null`).
+             */
+            spaceScope: string;
             title: string;
             trashedAt?: string | null;
             updatedAt: string;
@@ -3750,6 +3777,10 @@ export interface components {
          * @enum {string}
          */
         ParticipantRoleResponse: "host" | "participant";
+        /** @description Request body to set one asset's per-file AI exclusion. The flag is required. */
+        PatchAiExclusionRequest: {
+            aiExcluded?: boolean | null;
+        };
         /** @description Request body to rename an asset. */
         PatchAssetRequest: {
             title?: string | null;
@@ -14142,6 +14173,78 @@ export interface operations {
                 };
             };
             /** @description The caller may not edit this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_asset_ai_exclusion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchAiExclusionRequest"];
+            };
+        };
+        responses: {
+            /** @description Asset AI exclusion updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetResponse"];
+                };
+            };
+            /** @description Invalid asset id or aiExcluded */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not an org owner or admin */
             403: {
                 headers: {
                     [name: string]: unknown;

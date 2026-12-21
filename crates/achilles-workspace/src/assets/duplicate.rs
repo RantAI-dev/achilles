@@ -84,6 +84,8 @@ impl WorkspaceService {
                 kind: source.kind,
                 title,
                 space_id: dest_space,
+                // A copy of an AI-excluded file stays excluded: duplicating never bypasses it.
+                ai_excluded: source.ai_excluded,
                 source: AssetCreateSource::Duplicate {
                     source_asset_id: asset_id,
                 },

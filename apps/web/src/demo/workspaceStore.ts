@@ -51,6 +51,7 @@ export interface AssetRecord {
   purgeAt: string | null;
   createdAt: string;
   updatedAt: string;
+  aiExcluded: boolean;
 }
 
 /** The role one direct grant gives on an asset, weakest first. */
@@ -171,6 +172,7 @@ export class WorkspaceStore {
         purgeAt: null,
         createdAt: now,
         updatedAt: now,
+        aiExcluded: false,
       });
       for (const userId of a.starredBy) this.stars.add(starKey(orgId, userId, a.id));
     }

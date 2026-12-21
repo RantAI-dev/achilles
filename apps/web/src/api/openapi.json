@@ -12371,6 +12371,96 @@
         }
       }
     },
+    "/v1/workspace/assets/{assetId}/ai-exclusion": {
+      "patch": {
+        "tags": [],
+        "summary": "Sets one live asset's per-file AI exclusion. Org owners and admins who can\nalready view the asset only; a caller who cannot view it reads `404`.",
+        "operationId": "update_asset_ai_exclusion",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchAiExclusionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Asset AI exclusion updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id or aiExcluded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an org owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asset is trashed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/assets/{assetId}/download": {
       "get": {
         "tags": [],
@@ -15791,11 +15881,17 @@
           "isStarred",
           "createdAt",
           "updatedAt",
-          "access"
+          "access",
+          "aiExcluded",
+          "spaceScope"
         ],
         "properties": {
           "access": {
             "$ref": "#/components/schemas/AssetAccessResponse"
+          },
+          "aiExcluded": {
+            "type": "boolean",
+            "description": "Whether AI governance excludes this file per-file."
           },
           "createdAt": {
             "type": "string"
@@ -15849,6 +15945,10 @@
                 "$ref": "#/components/schemas/AssetSpaceResponse"
               }
             ]
+          },
+          "spaceScope": {
+            "type": "string",
+            "description": "`my_drive`, `visible_space` (then `space` is populated) or `hidden_space`\n(the asset sits in a Space the caller cannot view; `space` stays `null`)."
           },
           "title": {
             "type": "string"
@@ -19652,6 +19752,19 @@
           "host",
           "participant"
         ]
+      },
+      "PatchAiExclusionRequest": {
+        "type": "object",
+        "description": "Request body to set one asset's per-file AI exclusion. The flag is required.",
+        "properties": {
+          "aiExcluded": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "PatchAssetRequest": {
         "type": "object",

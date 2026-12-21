@@ -15,6 +15,7 @@ export type AssetAccessResponse = components['schemas']['AssetAccessResponse'];
 export type AssetPageResponse = components['schemas']['AssetPageResponse'];
 export type CreateAssetRequest = components['schemas']['CreateAssetRequest'];
 export type PatchAssetRequest = components['schemas']['PatchAssetRequest'];
+export type PatchAiExclusionRequest = components['schemas']['PatchAiExclusionRequest'];
 export type DuplicateAssetRequest = components['schemas']['DuplicateAssetRequest'];
 export type MoveAssetRequest = components['schemas']['MoveAssetRequest'];
 export type AssetGrantResponse = components['schemas']['AssetGrantResponse'];
@@ -197,6 +198,14 @@ export function createAsset(t: Transport, body: CreateAssetRequest): Promise<Ass
 
 export function renameAsset(t: Transport, assetId: string, body: PatchAssetRequest): Promise<AssetResponse> {
   return t.request<AssetResponse>({ method: 'PATCH', path: assetPath(assetId), body });
+}
+
+export function updateAssetAiExclusion(
+  t: Transport,
+  assetId: string,
+  body: PatchAiExclusionRequest,
+): Promise<AssetResponse> {
+  return t.request<AssetResponse>({ method: 'PATCH', path: `${assetPath(assetId)}/ai-exclusion`, body });
 }
 
 export function duplicateAsset(t: Transport, assetId: string, body: DuplicateAssetRequest): Promise<AssetResponse> {
