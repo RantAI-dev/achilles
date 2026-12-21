@@ -29,13 +29,13 @@ use achilles_core::error_codes::ErrorCode;
 use achilles_crdt::CrdtDuplicateHook;
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::WorkspaceError;
-use achilles_workspace::assets::CreateAssetInput;
+use achilles_workspace::assets::{AssetRole, CreateAssetInput, GrantSubject, set_principal_role};
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::lists::{AssetListQuery, AssetSort, View};
 use achilles_workspace::spaces::{CreateSpace, DefaultAccess, SpaceVisibility};
 use achilles_workspace::storage::PgUploadReservationReleaser;
-use achilles_workspace::{WorkspaceHooks, WorkspaceService};
+use achilles_workspace::{WorkspaceContext, WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
 use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
@@ -175,6 +175,51 @@ async fn grant_guest_space(pool: &PgPool, org_id: Uuid, space_id: Uuid, guest: U
         .await
         .unwrap();
     }
+}
+
+/// One direct grant on an asset for the guest subject, through the one grant writer.
+async fn grant_guest_asset(
+    pool: &PgPool,
+    owner: &WorkspaceCaller,
+    asset: Uuid,
+    guest_id: Uuid,
+    role: AssetRole,
+) {
+    let perm = PgPermissionService::new(pool.clone());
+    let hooks = WorkspaceHooks::default();
+    let ctx = WorkspaceContext::new(owner, &perm, &hooks);
+    let mut tx = pool.begin().await.unwrap();
+    set_principal_role(
+        &mut tx,
+        &ctx,
+        asset,
+        GrantSubject::Guest(guest_id),
+        Some(role),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+async fn drop_guest_space_relation(
+    pool: &PgPool,
+    org_id: Uuid,
+    space_id: Uuid,
+    guest: Uuid,
+    relation: &str,
+) {
+    sqlx::query(
+        "DELETE FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'space' AND object_id = $2 AND relation = $3 \
+           AND subject_type = 'guest' AND subject_id = $4",
+    )
+    .bind(org_id)
+    .bind(space_id)
+    .bind(relation)
+    .bind(guest)
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 async fn revoke_guest_space(pool: &PgPool, org_id: Uuid, space_id: Uuid, guest: Uuid) {
@@ -428,6 +473,130 @@ async fn a_member_turned_guest_sees_no_duplicate_on_an_own_asset_in_a_closed_spa
         code_of(&err).as_str(),
         "not_found",
         "the duplicate request agrees with the view: {err:?}"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_viewer_only_guest_owner_cannot_duplicate_a_space_asset_into_my_drive() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let svc = service(pool.clone());
+    let owner_id = member(&pool, org_id, OrgRole::Owner).await;
+    let guest_id = member(&pool, org_id, OrgRole::Guest).await;
+    let owner = caller(owner_id, org_id, OrgRole::Owner);
+    let guest = caller(guest_id, org_id, OrgRole::Guest);
+
+    let space_id = company_space(&svc, &owner, "Shared", DefaultAccess::View).await;
+    grant_guest_space(&pool, org_id, space_id, guest_id).await;
+    let owned = doc(&svc, &guest, "Guest owned", Some(space_id)).await;
+    // Downgrade the guest to viewer-only on the Space: owning the asset is not enough
+    // to copy it out, because the copy would land in My Drive.
+    drop_guest_space_relation(&pool, org_id, space_id, guest_id, "editor").await;
+
+    let view = svc.get_asset(&guest, owned).await.unwrap();
+    assert!(
+        !view.access.can_duplicate,
+        "a viewer-only guest owner offers no duplicate: {:?}",
+        view.access
+    );
+    assert!(
+        !view.access.can_move,
+        "a viewer-only guest owner offers no move: {:?}",
+        view.access
+    );
+    let before = svc
+        .list_assets(&guest, &query(View::MyDrive, None), None)
+        .await
+        .unwrap();
+    let err = svc.duplicate_asset(&guest, owned, None).await.unwrap_err();
+    assert_eq!(
+        code_of(&err).as_str(),
+        "permission_denied",
+        "duplicating a Space asset into My Drive is refused even for its owner: {err:?}"
+    );
+    let after = svc
+        .list_assets(&guest, &query(View::MyDrive, None), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        after.data.len(),
+        before.data.len(),
+        "no copy landed in My Drive"
+    );
+    // A direct viewer grant on someone else's Space asset does not rescue it either:
+    // the guest is viewer-only on the Space, so the copy would land in My Drive.
+    let owners = doc(&svc, &owner, "Owner in space", Some(space_id)).await;
+    grant_guest_asset(&pool, &owner, owners, guest_id, AssetRole::Viewer).await;
+    let granted_view = svc.get_asset(&guest, owners).await.unwrap();
+    assert!(
+        !granted_view.access.can_duplicate,
+        "a granted viewer-only guest offers no duplicate: {:?}",
+        granted_view.access
+    );
+    let err = svc.duplicate_asset(&guest, owners, None).await.unwrap_err();
+    assert_eq!(
+        code_of(&err).as_str(),
+        "permission_denied",
+        "a direct grant never puts a guest copy in the Space: {err:?}"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_revoked_guest_copy_stays_in_the_space_trash() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let svc = service(pool.clone());
+    let owner_id = member(&pool, org_id, OrgRole::Owner).await;
+    let guest_id = member(&pool, org_id, OrgRole::Guest).await;
+    let owner = caller(owner_id, org_id, OrgRole::Owner);
+    let guest = caller(guest_id, org_id, OrgRole::Guest);
+
+    let space_id = company_space(&svc, &owner, "Shared", DefaultAccess::View).await;
+    grant_guest_space(&pool, org_id, space_id, guest_id).await;
+    let source = doc(&svc, &owner, "Source", Some(space_id)).await;
+    let copy = svc.duplicate_asset(&guest, source, None).await.unwrap();
+    svc.trash_asset(&guest, copy.id).await.unwrap();
+    let listed = svc
+        .list_assets(&guest, &query(View::Trash, None), None)
+        .await
+        .unwrap();
+    assert!(
+        listed.data.iter().any(|view| view.id == copy.id),
+        "the guest sees their copy in Trash while they hold the Space"
+    );
+
+    revoke_guest_space(&pool, org_id, space_id, guest_id).await;
+
+    let listed = svc
+        .list_assets(&guest, &query(View::Trash, None), None)
+        .await
+        .unwrap();
+    assert!(
+        !listed.data.iter().any(|view| view.id == copy.id),
+        "the revoked guest copy leaves the Trash list"
+    );
+    let outcome = svc.empty_trash(&guest, 500, None).await.unwrap();
+    assert_eq!(
+        outcome.purged_count, 0,
+        "Empty Trash purges nothing for the revoked guest: {outcome:?}"
+    );
+    let kept = svc.get_asset(&owner, copy.id).await.unwrap();
+    assert!(
+        kept.trashed_at.is_some(),
+        "the copy stays trashed for the Space managers"
+    );
+    assert_eq!(
+        kept.space.as_ref().map(|space| space.id),
+        Some(space_id),
+        "the copy stays in its Space"
     );
 
     pool.close().await;

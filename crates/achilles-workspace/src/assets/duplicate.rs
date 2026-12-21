@@ -16,10 +16,11 @@ use crate::hooks::AssetCreateSource;
 impl WorkspaceService {
     /// Duplicates one live asset the caller can view: a new row owned by the caller in
     /// the source Space (when they can edit there) or their My Drive, content copied by
-    /// the registered hook. No hook for the kind is `409 conflict`. A guest who does not
-    /// own the source and whose copy would land in My Drive is refused before the title
-    /// check, the quota and the hook lookup (`guest_copy_refused`): the copy would stay
-    /// in the organization after the guest's access ends.
+    /// the registered hook. No hook for the kind is `409 conflict`. A guest never copies
+    /// into My Drive (`guest_copy_refused`, before the title check, the quota and the
+    /// hook lookup): a Space source needs Space viewer and editor so the copy stays in
+    /// the Space, a My Drive source needs ownership — the copy would otherwise stay in
+    /// the organization after the guest's access ends.
     pub async fn duplicate_asset(
         &self,
         caller: &WorkspaceCaller,
@@ -49,11 +50,22 @@ impl WorkspaceService {
             }
             _ => None,
         };
+        // A guest duplicating a Space asset also needs viewer on that Space, so an
+        // editor-only guest never falls back to a My Drive copy (`guest_copy_refused`).
+        let space_viewer = match (caller.is_guest(), source.space_id) {
+            (true, Some(space_id)) => {
+                self.check_space_on(&mut tx, caller, space_id, "viewer")
+                    .await?
+            }
+            _ => false,
+        };
         // Before the title check and create_asset, so the refusal wins over 400 /title,
         // the quota guard and the missing-hook conflict.
         if guest_copy_refused(
             caller.is_guest(),
             source.owner_id == caller.user_id,
+            source.space_id.is_some(),
+            space_viewer,
             dest_space.is_some(),
         ) {
             return Err(WorkspaceError::PermissionDenied);
