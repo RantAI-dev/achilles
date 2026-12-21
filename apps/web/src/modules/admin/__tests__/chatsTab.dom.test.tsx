@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { ChatsTab } from '../ChatsTab';
 import { eligibleOwnerChoices } from '../AssignOwnerDialog';
 
@@ -162,12 +163,12 @@ describe('Admin Chats tab: row actions', () => {
     await user.click(await screen.findByRole('button', { name: 'Assign owner' }));
     const dialog = await screen.findByRole('dialog', { name: 'Assign an owner to Launch' });
     // The shared Select, not a native <select>.
-    expect(dialog.querySelector('select')).toBeNull();
+    expectAbsent(dialog.querySelector('select'));
     const picker = within(dialog).getByRole('combobox', { name: 'New owner' });
     expect(picker.textContent).toContain('Assign to me');
 
     await user.click(picker);
-    expect(screen.queryByRole('option', { name: 'Gail Guest' })).toBeNull();
+    expectAbsent(screen.queryByRole('option', { name: 'Gail Guest' }));
     await user.click(await screen.findByRole('option', { name: 'Grace Hopper' }));
     expect(within(dialog).getByRole('combobox', { name: 'New owner' }).textContent).toContain('Grace Hopper');
     await user.click(within(dialog).getByRole('button', { name: 'Assign owner' }));
@@ -187,7 +188,7 @@ describe('Admin Chats tab: assign-owner dialog per row', () => {
     await user.click(within(dialog).getByRole('combobox', { name: 'New owner' }));
     await user.click(await screen.findByRole('option', { name: 'Grace Hopper' }));
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
     await user.click(second);
     const next = await screen.findByRole('dialog', { name: 'Assign an owner to Payroll' });

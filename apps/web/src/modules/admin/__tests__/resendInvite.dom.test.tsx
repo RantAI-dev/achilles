@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
 import { SessionGate } from '../../../auth/SessionGate';
 import { envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { UsersTab } from '../UsersTab';
 
 interface AdminUser {
@@ -97,13 +98,13 @@ describe('Resend invite action in Admin Users', () => {
     expect(within(invitedRow).getByRole('button', { name: 'Resend invite' })).toBeTruthy();
 
     const activeRow = await row('Grace Hopper');
-    expect(within(activeRow).queryByRole('button', { name: 'Resend invite' })).toBeNull();
+    expectAbsent(within(activeRow).queryByRole('button', { name: 'Resend invite' }));
 
     const deactivatedRow = await row('Charles Babbage');
-    expect(within(deactivatedRow).queryByRole('button', { name: 'Resend invite' })).toBeNull();
+    expectAbsent(within(deactivatedRow).queryByRole('button', { name: 'Resend invite' }));
 
     const selfRow = await row(ME.user.displayName);
-    expect(within(selfRow).queryByRole('button', { name: 'Resend invite' })).toBeNull();
+    expectAbsent(within(selfRow).queryByRole('button', { name: 'Resend invite' }));
   });
 
   it('posts to resend-invite and shows a success toast', async () => {

@@ -9,6 +9,7 @@ import { chatKeys, chatQueryClient } from '../../../api/queries/chatKeys';
 import { meetingKeys } from '../../../api/queries/meetingKeys';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CallLayer } from '../CallLayer';
 import { CallsContext, idleCallsValue, type CallsValue } from '../callsContext';
 import { initialCallState } from '../state/callRing';
@@ -111,6 +112,6 @@ describe('CallLayer call view', () => {
 
     rerender(<Shell page="Chat" calls={connectedCalls('0193c1a0-0000-7000-8000-00000000c499')} />);
     expect(await screen.findByRole('button', { name: 'Expand call' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Minimize call' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Minimize call' }));
   });
 });

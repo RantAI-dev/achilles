@@ -1,5 +1,6 @@
 import { describe, expect, it, mock } from 'bun:test';
 import { fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { TaskListTable } from '../TaskListTable';
 import { TriageEmpty } from '../TaskTriage';
 import { countOpenProjectIssues, provenanceColumn, reportedProvenance } from '../taskProvenance';
@@ -89,7 +90,7 @@ describe('triage empty state', () => {
 
   it('only offers to report when no project is scoped', () => {
     render(<TriageEmpty onShowAll={() => {}} onReport={() => {}} />);
-    expect(screen.queryByRole('button', { name: 'Show all projects' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Show all projects' }));
     expect(screen.getByRole('button', { name: /Report issue/ })).toBeTruthy();
   });
 });

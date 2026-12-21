@@ -6,6 +6,7 @@ import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../api/RuntimeProvider';
 import type { RoomResponse } from '../../../api/clients/calendar';
 import { API_ONLY, envelope, scriptedRuntime, tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { RoomsSection } from '../RoomsSection';
 
 const AT = '2026-11-11T08:30:00.000Z';
@@ -125,7 +126,7 @@ describe('RoomsSection', () => {
     expect(screen.getByText('12 seats')).toBeTruthy();
     expect(screen.getByText('4K Display')).toBeTruthy();
     expect(screen.getByText('Approval required')).toBeTruthy();
-    expect(screen.queryByText('Old Annex')).toBeNull();
+    expectAbsent(screen.queryByText('Old Annex'));
 
     await user.click(screen.getByRole('switch', { name: 'Show archived' }));
     expect(await screen.findByText('Old Annex')).toBeTruthy();
@@ -209,8 +210,8 @@ describe('RoomsSection', () => {
 
     expect(await screen.findByText('Room A · Boardroom')).toBeTruthy();
     expect(screen.getByText('Read only')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'New Room' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit Room A · Boardroom' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Archive Room A · Boardroom' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'New Room' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Edit Room A · Boardroom' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Archive Room A · Boardroom' }));
   });
 });

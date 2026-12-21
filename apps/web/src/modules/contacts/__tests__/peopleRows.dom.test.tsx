@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { PRODUCT_DEPARTMENT_ID, mountDirectory } from './directoryHarness';
 
 describe('people rows and the profile panel', () => {
@@ -14,8 +15,8 @@ describe('people rows and the profile panel', () => {
   it('hides Message and New group chat when chat is off', async () => {
     mountDirectory({ capabilities: ['contacts', 'contacts.departments'] });
     await screen.findByText('Jordan Lee');
-    expect(screen.queryByRole('button', { name: 'Message Jordan Lee' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /New group chat/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Message Jordan Lee' }));
+    expectAbsent(screen.queryByRole('button', { name: /New group chat/ }));
   }, 15000);
 
   it('opens the profile beside the list, moves to a linked person, and closes on Esc', async () => {
@@ -29,7 +30,7 @@ describe('people rows and the profile panel', () => {
     expect(await screen.findByRole('complementary', { name: 'Chris Walker profile' })).toBeTruthy();
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('complementary', { name: /profile$/ })).toBeNull();
+    expectAbsent(screen.queryByRole('complementary', { name: /profile$/ }));
   }, 15000);
 
   it('keeps the department of a person opened from Reports to', async () => {
@@ -55,7 +56,7 @@ describe('people rows and the profile panel', () => {
 
     fireEvent.keyDown(window, { key: 'Escape' });
     await tick(20);
-    expect(screen.queryByRole('complementary', { name: /profile$/ })).toBeNull();
+    expectAbsent(screen.queryByRole('complementary', { name: /profile$/ }));
     expect(document.activeElement).toBe(row);
   }, 15000);
 
@@ -75,7 +76,7 @@ describe('people rows and the profile panel', () => {
       routes: { 'GET /v1/user-groups?limit=200': () => new Promise<Response>(() => {}) },
     });
     await tick(300);
-    expect(screen.queryByText('No contacts yet.')).toBeNull();
+    expectAbsent(screen.queryByText('No contacts yet.'));
     expect(screen.getByRole('heading', { level: 1, name: 'Groups' })).toBeTruthy();
     expect(screen.getByText('Loading people')).toBeTruthy();
   }, 15000);
