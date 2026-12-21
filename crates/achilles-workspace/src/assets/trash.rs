@@ -120,7 +120,14 @@ impl WorkspaceService {
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         lock_organization_shared(&mut tx, caller.org_id).await?;
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
-        if !self.may_trash_on(&mut tx, caller, &row).await? {
+        // Judged again under the row lock, as the live caller, for the same
+        // reason as in purge: a demotion or deactivation committed while this
+        // request waited for the row is what answers.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        if !self.may_trash_on(&mut tx, &live, &row).await? {
             return Err(WorkspaceError::PermissionDenied);
         }
         lock_org_storage(&mut tx, caller.org_id).await?;
@@ -231,8 +238,15 @@ impl WorkspaceService {
             }
             None => false,
         };
-        if (fell_back && (row.owner_id != caller.user_id || caller.is_guest()))
-            || !self.may_trash_on(&mut tx, caller, &row).await?
+        // The live caller answers here too: a demotion or deactivation committed
+        // while this request waited for the asset or Space lock is what answers,
+        // so fell_back and may_trash_on judge the current role, not the stale one.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        if (fell_back && (row.owner_id != caller.user_id || live.is_guest()))
+            || !self.may_trash_on(&mut tx, &live, &row).await?
         {
             return Err(WorkspaceError::PermissionDenied);
         }

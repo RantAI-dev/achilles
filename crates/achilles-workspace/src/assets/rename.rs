@@ -33,9 +33,10 @@ impl WorkspaceService {
             .await?
             .ok_or(WorkspaceError::NotFound)?;
         // Judged again under the row lock, on this transaction: the caller's live
-        // membership and role, then viewer, Trash, active standing and editor. A
+        // membership and role, then viewer, active standing, Trash and editor. A
         // downgrade, demotion or deactivation committed while this request waited
-        // for the lock is what answers.
+        // for the lock is what answers; a deactivated caller who keeps a viewer
+        // grant is refused here, never answered 409 for the trashed row.
         let (live, active) = self.live_caller_on(&mut tx, caller).await?;
         let ctx = WorkspaceContext::new(&live, self.perm.as_ref(), &self.hooks);
         if !self
@@ -44,11 +45,11 @@ impl WorkspaceService {
         {
             return Err(WorkspaceError::NotFound);
         }
-        if row.trashed_at.is_some() {
-            return Err(WorkspaceError::AssetTrashed);
-        }
         if !active {
             return Err(WorkspaceError::PermissionDenied);
+        }
+        if row.trashed_at.is_some() {
+            return Err(WorkspaceError::AssetTrashed);
         }
         if !self
             .check_asset_on(&mut tx, &live, asset_id, "editor")

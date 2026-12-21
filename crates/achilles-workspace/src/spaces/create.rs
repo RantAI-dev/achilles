@@ -144,32 +144,28 @@ impl WorkspaceService {
                 .await?;
         }
         // A Team Space rejudges standing under that lock, on this transaction: a
-        // lead transfer or admin demotion committed while this request waited for
-        // the team row is what answers, so an outgoing lead cannot create the
-        // Space after losing lead standing. The KEY SHARE above conflicts with
-        // the transfer's team row lock, so the two serialize here.
+        // lead transfer, an admin demotion or a deactivation committed while this
+        // request waited for the team row is what answers, so an outgoing lead
+        // cannot create the Space after losing lead standing. The KEY SHARE
+        // above conflicts with the transfer's team row lock, so the two
+        // serialize here. Active standing is unconditional (a deactivated lead's
+        // retained `team#lead` tuple never passes), and the creation policy is
+        // re-evaluated with the live role, so a caller who lost admin standing
+        // under `admins_only` is refused even while still leading the team.
         if input.visibility == SpaceVisibility::Team
             && let Some(team_id) = input.team_id
         {
-            let membership =
-                achilles_contacts::find_membership(&mut *tx, caller.org_id, caller.user_id).await?;
-            let admin_live = membership.as_ref().is_some_and(|found| {
-                matches!(found.role, OrgRole::Owner | OrgRole::Admin)
-                    && found.status == achilles_contacts::MembershipStatus::Active
-            });
-            if !admin_live {
-                let live = match &membership {
-                    Some(found) => WorkspaceCaller {
-                        role: found.role,
-                        ..caller.clone()
-                    },
-                    None => caller.clone(),
-                };
-                if !self.check_team_on(&mut tx, &live, team_id, "lead").await? {
-                    return Err(WorkspaceError::PermissionDenied);
-                }
-                team_lead = true;
+            let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+            if !active {
+                return Err(WorkspaceError::PermissionDenied);
             }
+            if !self.caller_can_create_on(&mut tx, &live, policy).await? {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            if !live.is_org_admin() && !self.check_team_on(&mut tx, &live, team_id, "lead").await? {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            team_lead = !live.is_org_admin();
         }
         sqlx::query(
             "INSERT INTO workspace_spaces \
