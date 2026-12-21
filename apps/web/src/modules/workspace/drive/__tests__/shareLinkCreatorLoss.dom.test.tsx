@@ -4,11 +4,13 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import { demoRuntime } from '../../../../api/demoRuntime';
+import { ApiError } from '../../../../api/errors';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
 import { resetShareLinkSession } from '../../shareLinkOpened';
 import {
   ALEX_ID,
   CHRIS_ID,
+  ELENA_ID,
   JORDAN_ID,
   MAYA_ID,
   resetDemo,
@@ -115,6 +117,29 @@ async function removeSpaceMember(spaceId: string, userId: string): Promise<void>
 /** A `permission.revoked` hint naming `assetId`, as the server frames an opener. */
 function revokedHint(assetId: string, id: string) {
   return { type: 'event', event: { id, type: 'permission.revoked', data: { assetId } } };
+}
+
+/** Holds the first by-id ask for `linkId` until released; later asks pass through. */
+function holdFirstAskFor(linkId: string) {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let held = false;
+  const rewrite: DemoRewrite = async (req, body) => {
+    const reqBody = req.body as { linkId?: string } | undefined;
+    if (
+      req.method === 'POST' &&
+      req.path.endsWith('/share-links/open') &&
+      reqBody?.linkId === linkId &&
+      !held
+    ) {
+      held = true;
+      await gate;
+    }
+    return body;
+  };
+  return { rewrite, release: () => release(), wasHeld: () => held };
 }
 
 /** The by-id re-ask ids among the recorded requests, in order. */
@@ -240,7 +265,9 @@ describe('a share-link tab whose creator loses share rights', () => {
     expect(askedLinkIds(recorded)).toHaveLength(1);
   });
 
-  it('falls back to an earlier opened link for the same file, then closes when it is revoked too', async () => {
+  // In-session multi-link fallback: both opens happened via setOpenedShareLink in one
+  // session (a full-page /share/ navigation starts with empty session memory, no fallback).
+  it('falls back to an earlier link opened in this session for the same file, then closes when it is revoked too', async () => {
     const { assetId, spaceId } = await spaceDocWithManagers([CHRIS_ID, JORDAN_ID]);
     const chrisLink = await createLinkAs(CHRIS_ID, assetId);
     const jordanLink = await createLinkAs(JORDAN_ID, assetId);
@@ -269,5 +296,169 @@ describe('a share-link tab whose creator loses share rights', () => {
     await waitFor(() =>
       expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0)
     );
+  });
+
+  it('a hint arriving while a fallback probe is in flight rechecks the promoted link', async () => {
+    const { assetId, spaceId } = await spaceDocWithManagers([CHRIS_ID, JORDAN_ID]);
+    const chrisLink = await createLinkAs(CHRIS_ID, assetId);
+    const jordanLink = await createLinkAs(JORDAN_ID, assetId);
+    mountShareLink(MAYA_ID, chrisLink.token, []);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    cleanup();
+
+    const hold = holdFirstAskFor(chrisLink.id);
+    const fake = fakeWsTransport();
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(MAYA_ID, jordanLink.token, recorded, hold.rewrite, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    // Jordan's link is refused; the probe of Chris's fallback link is held in flight.
+    await removeSpaceMember(spaceId, JORDAN_ID);
+    act(() => fake.emit(revokedHint(assetId, 'e-jordan')));
+    await waitFor(() => expect(hold.wasHeld()).toBe(true));
+    // Chris loses the Space too, and a hint lands while the probe answer is held.
+    await removeSpaceMember(spaceId, CHRIS_ID);
+    act(() => fake.emit(revokedHint(assetId, 'e-chris-during-probe')));
+    hold.release();
+    // The stale probe promotes Chris, then the counted hint rechecks and closes.
+    expect(await screen.findByText('This share link was revoked.')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0)
+    );
+    expect(askedLinkIds(recorded)).toEqual([jordanLink.id, chrisLink.id, chrisLink.id]);
+  });
+
+  it('a share_link.revoked for the fallback arriving mid-probe prevents its promotion', async () => {
+    const { assetId, spaceId } = await spaceDocWithManagers([CHRIS_ID, JORDAN_ID, ELENA_ID]);
+    const elenaLink = await createLinkAs(ELENA_ID, assetId);
+    const chrisLink = await createLinkAs(CHRIS_ID, assetId);
+    const jordanLink = await createLinkAs(JORDAN_ID, assetId);
+    mountShareLink(MAYA_ID, elenaLink.token, []);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    cleanup();
+    mountShareLink(MAYA_ID, chrisLink.token, []);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    cleanup();
+
+    const hold = holdFirstAskFor(chrisLink.id);
+    const fake = fakeWsTransport();
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(MAYA_ID, jordanLink.token, recorded, hold.rewrite, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    await removeSpaceMember(spaceId, JORDAN_ID);
+    act(() => fake.emit(revokedHint(assetId, 'e-jordan')));
+    await waitFor(() => expect(hold.wasHeld()).toBe(true));
+    // Chris's link is revoked while its probe answer is held: it must not be promoted.
+    act(() => {
+      fake.emit({
+        type: 'event',
+        event: {
+          id: 'e-revoke-chris',
+          type: 'share_link.revoked',
+          data: { shareLinkId: chrisLink.id, assetId, reason: 'revoked' },
+        },
+      });
+    });
+    hold.release();
+    // The walk continues to Elena's link, which still admits.
+    await waitFor(() =>
+      expect(askedLinkIds(recorded)).toEqual([jordanLink.id, chrisLink.id, elenaLink.id])
+    );
+    expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(0);
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC }).length).toBeGreaterThan(0);
+
+    // The current link is Elena's now: losing her closes, though Chris's creator still could share.
+    await removeSpaceMember(spaceId, ELENA_ID);
+    act(() => fake.emit(revokedHint(assetId, 'e-elena')));
+    expect(await screen.findByText('This share link was revoked.')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0)
+    );
+  });
+
+  it('reopening the same link while a recheck is in flight keeps the new open hint', async () => {
+    const { assetId, spaceId, linkId, token } = await linkedByChris();
+    const hold = holdFirstAskFor(linkId);
+    const fake = fakeWsTransport();
+    mountShareLink(MAYA_ID, token, [], hold.rewrite, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    act(() => fake.emit(revokedHint(assetId, 'e-first')));
+    await waitFor(() => expect(hold.wasHeld()).toBe(true));
+
+    // The same link opens again (a new open attempt) while the first ask is still held.
+    cleanup();
+    const fake2 = fakeWsTransport();
+    mountShareLink(MAYA_ID, token, [], hold.rewrite, { ws: fake2.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    await removeChrisFromSpace(spaceId);
+    act(() => fake2.emit(revokedHint(assetId, 'e-second')));
+    // The new open's hint closes the file without waiting for the stale first ask.
+    expect(await screen.findByText('This share link was revoked.')).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0)
+    );
+    hold.release();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    });
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+    expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(1);
+  });
+
+  it('a transient error on the newest fallback continues to an older link and retains it', async () => {
+    const { assetId, spaceId } = await spaceDocWithManagers([CHRIS_ID, JORDAN_ID, ELENA_ID]);
+    const elenaLink = await createLinkAs(ELENA_ID, assetId);
+    const chrisLink = await createLinkAs(CHRIS_ID, assetId);
+    const jordanLink = await createLinkAs(JORDAN_ID, assetId);
+    mountShareLink(MAYA_ID, elenaLink.token, []);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    cleanup();
+    mountShareLink(MAYA_ID, chrisLink.token, []);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    cleanup();
+
+    let failChrisOnce = true;
+    const rewrite: DemoRewrite = (req, body) => {
+      const reqBody = req.body as { linkId?: string } | undefined;
+      if (
+        failChrisOnce &&
+        req.method === 'POST' &&
+        req.path.endsWith('/share-links/open') &&
+        reqBody?.linkId === chrisLink.id
+      ) {
+        failChrisOnce = false;
+        throw new ApiError({ status: 500, code: 'internal_error', message: 'Boom.' });
+      }
+      return body;
+    };
+    const fake = fakeWsTransport();
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(MAYA_ID, jordanLink.token, recorded, rewrite, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    // Jordan refused, Chris's probe fails transiently: Elena's older link is promoted.
+    await removeSpaceMember(spaceId, JORDAN_ID);
+    act(() => fake.emit(revokedHint(assetId, 'e-jordan')));
+    await waitFor(() =>
+      expect(askedLinkIds(recorded)).toEqual([jordanLink.id, chrisLink.id, elenaLink.id])
+    );
+    expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(0);
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC }).length).toBeGreaterThan(0);
+
+    // Chris was retained: when Elena's link is refused, Chris's link is probed again and stays.
+    await removeSpaceMember(spaceId, ELENA_ID);
+    act(() => fake.emit(revokedHint(assetId, 'e-elena')));
+    await waitFor(() =>
+      expect(askedLinkIds(recorded)).toEqual([
+        jordanLink.id,
+        chrisLink.id,
+        elenaLink.id,
+        elenaLink.id,
+        chrisLink.id,
+      ])
+    );
+    expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(0);
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC }).length).toBeGreaterThan(0);
   });
 });
