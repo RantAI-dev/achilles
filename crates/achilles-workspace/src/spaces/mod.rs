@@ -292,11 +292,16 @@ pub(crate) fn space_row_of(row: SpaceRowTuple) -> SpaceRow {
 }
 
 /// The `workspace_spaces` columns every Space read returns, in `SpaceRowTuple` order; a
-/// macro so the three reads below share one literal spelling.
+/// macro so the three reads below share one literal spelling. `is_team_default` is computed
+/// on read — the stored flag OR any team's `default_space_id` link — because that is the
+/// predicate the Space delete refuses on, and a link written with the flag clear must still
+/// read as a team default on every door.
 macro_rules! space_columns {
     () => {
         "org_id, id, name, description, visibility, default_access, team_id, \
-         is_team_default, icon, \
+         (is_team_default OR EXISTS (SELECT 1 FROM teams t \
+          WHERE t.org_id = workspace_spaces.org_id \
+            AND t.default_space_id = workspace_spaces.id)) AS is_team_default, icon, \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at"
     };

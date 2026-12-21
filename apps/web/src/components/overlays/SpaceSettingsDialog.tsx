@@ -87,7 +87,10 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
 }) => {
   const { currentUser, teams } = useAchilles();
   const updateSpace = useUpdateSpace();
-  const pending = updateSpace.isPending;
+  // The delete runs in the section below; while it is in flight the dialog must neither
+  // close (its refusal would be lost) nor save over it.
+  const [deleting, setDeleting] = useState(false);
+  const pending = updateSpace.isPending || deleting;
 
   const spaceQuery = useWorkspaceSpace(spaceId, { enabled: open && Boolean(spaceId) });
   const space = spaceQuery.data ?? null;
@@ -219,7 +222,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
     <Dialog
       open={open && Boolean(spaceId)}
       onOpenChange={(next) => {
-        // While the save runs, closing would lose its refusal; the dialog stays until it answers.
+        // While a save or the delete runs, closing would lose its refusal; the dialog stays until it answers.
         if (!next && pending) return;
         onOpenChange(next);
       }}
@@ -418,7 +421,12 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                 {/* Outside the form: Enter in the people filter must not save the settings. */}
                 <SpaceMembersList spaceId={space.id} spaceName={space.name} />
                 {space.access.canManage && (
-                  <SpaceDeleteSection space={space} onDeleted={() => onOpenChange(false)} />
+                  <SpaceDeleteSection
+                    key={space.id}
+                    space={space}
+                    onDeleted={() => onOpenChange(false)}
+                    onPendingChange={setDeleting}
+                  />
                 )}
               </div>
 
