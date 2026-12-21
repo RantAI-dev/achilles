@@ -31,6 +31,15 @@ pub enum WorkspaceError {
     /// A legal hold covers the asset; it cannot be purged from Trash.
     #[error("asset under legal hold")]
     AssetLegalHold,
+    /// The Space is still a team's default Space.
+    #[error("space is a team default")]
+    SpaceTeamDefault,
+    /// The Space still contains assets, Trash included.
+    #[error("space is not empty")]
+    SpaceNotEmpty,
+    /// A legal hold covers the Space; it cannot be deleted.
+    #[error("space under legal hold")]
+    SpaceLegalHold,
     /// The email or group a share names matches no active person or group of the org. One answer
     /// for every reason, so the API does not show who is in the org.
     #[error("share recipient not found")]
@@ -86,6 +95,9 @@ impl From<WorkspaceError> for ApiError {
             }
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
             WorkspaceError::AssetLegalHold => Self::new(ErrorCode::AssetLegalHold),
+            WorkspaceError::SpaceTeamDefault => Self::new(ErrorCode::SpaceTeamDefault),
+            WorkspaceError::SpaceNotEmpty => Self::new(ErrorCode::SpaceNotEmpty),
+            WorkspaceError::SpaceLegalHold => Self::new(ErrorCode::SpaceLegalHold),
             WorkspaceError::ShareRecipientNotFound => Self::new(ErrorCode::ShareRecipientNotFound),
             WorkspaceError::ShareSelfGrant => Self::new(ErrorCode::ShareSelfGrant),
             WorkspaceError::ShareLinkExpired => Self::new(ErrorCode::ShareLinkExpired),

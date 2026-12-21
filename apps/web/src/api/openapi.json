@@ -14472,6 +14472,77 @@
           }
         }
       },
+      "delete": {
+        "tags": [],
+        "summary": "Permanently deletes an empty Space the caller manages.",
+        "operationId": "delete_space",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Space deleted"
+          },
+          "400": {
+            "description": "Invalid space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Space managers delete it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Space is a team default, still holds files, or is under a legal hold",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "tags": [],
         "summary": "Updates a Space the caller manages.",
@@ -21406,6 +21477,7 @@
           "description",
           "visibility",
           "defaultAccess",
+          "isTeamDefault",
           "icon",
           "createdAt",
           "updatedAt",
@@ -21429,6 +21501,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "isTeamDefault": {
+            "type": "boolean"
           },
           "name": {
             "type": "string"

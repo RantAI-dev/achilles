@@ -81,6 +81,10 @@ export function updateSpace(t: Transport, spaceId: string, body: PatchSpaceReque
   return t.request<SpaceResponse>({ method: 'PATCH', path: spacePath(spaceId), body });
 }
 
+export function deleteSpace(t: Transport, spaceId: string): Promise<void> {
+  return t.request<void>({ method: 'DELETE', path: spacePath(spaceId) });
+}
+
 export function listSpaceRecovery(t: Transport, signal?: AbortSignal): Promise<SpaceRecoveryResponse[]> {
   return fetchAllPages<SpaceRecoveryResponse>(t, `${SPACES}/recovery`, LIST_PAGE_SIZE, signal);
 }

@@ -4,17 +4,14 @@
 
 use achilles_auth::OrgRole;
 use achilles_contacts::{MembershipStatus, Page};
-use achilles_perm::{
-    ObjectRef, ObjectType, Relation, Subject, SubjectType, Tuple, TupleSubject, Userset,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
 use super::{
     Space, SpaceAccess, SpaceAccessRole, SpaceMemberRole, SpaceMemberState, SpaceVisibility,
-    apply_space_tuples, fetch_member_states, fetch_space, fetch_space_for_update, parse_limit,
-    to_space,
+    apply_space_tuples, existing_space_tuples, fetch_member_states, fetch_space,
+    fetch_space_for_update, parse_limit, to_space,
 };
 use crate::WorkspaceService;
 use crate::caller::WorkspaceCaller;
@@ -237,53 +234,7 @@ impl WorkspaceService {
         // old_tuples from workspace_space_members: that writes any missing manager tuple
         // (even when the recovering admin already held a diverged member row) and removes
         // any stale team/org tuples from a legacy broken Space in one pass.
-        let existing_rows: Vec<(String, String, Uuid, Option<String>)> = sqlx::query_as(
-            "SELECT relation, subject_type, subject_id, subject_relation \
-             FROM permission_tuples \
-             WHERE org_id = $1 AND object_type = 'space' AND object_id = $2",
-        )
-        .bind(row.org_id)
-        .bind(row.id)
-        .fetch_all(&mut *tx)
-        .await?;
-        let space_ref = ObjectRef::new(ObjectType::new("space")?, row.id)?;
-        let mut old_tuples: Vec<Tuple> = Vec::with_capacity(existing_rows.len());
-        for (relation_name, subject_type, subject_id, subject_relation) in existing_rows {
-            let Ok(relation) = Relation::new(&relation_name) else {
-                continue;
-            };
-            let subject = match subject_relation {
-                Some(rel_name) => {
-                    match (ObjectType::new(&subject_type), Relation::new(&rel_name)) {
-                        (Ok(obj_type), Ok(sub_rel)) => {
-                            ObjectRef::new(obj_type, subject_id).ok().map(|object| {
-                                TupleSubject::Userset(Userset {
-                                    object,
-                                    relation: sub_rel,
-                                })
-                            })
-                        }
-                        _ => None,
-                    }
-                }
-                None => match SubjectType::parse(&subject_type) {
-                    Some(kind) => Subject::new(kind, subject_id)
-                        .ok()
-                        .map(TupleSubject::Subject),
-                    None => ObjectType::new(&subject_type)
-                        .ok()
-                        .and_then(|obj_type| ObjectRef::new(obj_type, subject_id).ok())
-                        .map(TupleSubject::Object),
-                },
-            };
-            if let Some(subject) = subject {
-                old_tuples.push(Tuple {
-                    object: space_ref.clone(),
-                    relation,
-                    subject,
-                });
-            }
-        }
+        let old_tuples = existing_space_tuples(&mut *tx, row.org_id, row.id).await?;
         let deleted =
             apply_space_tuples(&mut tx, caller, &old_tuples, &space_tuples(&new_state)).await?;
         caller

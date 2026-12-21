@@ -29,6 +29,7 @@ import {
 } from './workspaceSpaceMembers';
 import {
   handleCreateSpace,
+  handleDeleteSpace,
   handleGetSpace,
   handleListSpaceRecovery,
   handleListSpaces,
@@ -57,7 +58,7 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/spaces', true, { GET: handleListSpaces, POST: handleCreateSpace }],
   ['/v1/workspace/spaces/recovery', true, { GET: handleListSpaceRecovery }],
   ['/v1/workspace/spaces/:spaceId/recover', true, { POST: handleRecoverSpace }],
-  ['/v1/workspace/spaces/:spaceId', true, { GET: handleGetSpace, PATCH: handleUpdateSpace }],
+  ['/v1/workspace/spaces/:spaceId', true, { GET: handleGetSpace, PATCH: handleUpdateSpace, DELETE: handleDeleteSpace }],
   ['/v1/workspace/spaces/:spaceId/members', true, { GET: handleListSpaceMembers }],
   [
     '/v1/workspace/spaces/:spaceId/members/:userId',

@@ -3,6 +3,7 @@ import { useAccess } from '../AccessProvider';
 import { useFeatureTransport, useSessionEpoch } from '../RuntimeProvider';
 import {
   createSpace,
+  deleteSpace,
   getSpace,
   getWorkspaceSettings,
   listSpaceMembers,
@@ -191,6 +192,23 @@ export function useRemoveSpaceMember() {
       mutationFn: ({ spaceId, userId }: { spaceId: string; userId: string }) =>
         removeSpaceMember(transport, spaceId, userId),
       onSuccess: () => invalidateSpaceReads(queryClient, epoch),
+    },
+    queryClient
+  );
+}
+
+export function useDeleteSpace() {
+  const transport = useFeatureTransport('workspace');
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+
+  return useMutation(
+    {
+      mutationFn: (spaceId: string) => deleteSpace(transport, spaceId),
+      onSuccess: (_data, spaceId) => {
+        queryClient.removeQueries({ queryKey: workspaceKeys.space(epoch, spaceId) });
+        void invalidateSpaceReads(queryClient, epoch);
+      },
     },
     queryClient
   );
