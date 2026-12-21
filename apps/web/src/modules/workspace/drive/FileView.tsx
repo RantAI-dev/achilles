@@ -6,6 +6,7 @@ import { useWorkspaceQueryClient } from '../../../api/queries/workspaceKeys';
 import { useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
 import { formatBytes } from '../../../lib/formatBytes';
+import { AiExcludedBadge } from './AiExcludedBadge';
 import { FilePreview } from './FilePreview';
 import { isShareLinkEndError, useMintFileDownload, type MintFileDownload } from './useAssetDownload';
 import { invalidateAssetRead } from './useAssetRecheck';
@@ -77,7 +78,10 @@ export const FileView: React.FC<FileViewProps> = ({ asset, shareLinkId, linkEnd,
           Back to Drive
         </Button>
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold text-foreground">{filename}</h1>
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="min-w-0 truncate text-base font-semibold text-foreground">{filename}</h1>
+            {asset.aiExcluded && <AiExcludedBadge />}
+          </div>
           {meta && <p className="truncate text-xs text-muted-foreground">{meta}</p>}
         </div>
         <Button

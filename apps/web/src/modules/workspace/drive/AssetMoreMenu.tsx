@@ -1,6 +1,7 @@
 import React from 'react';
 import { Menu } from '@base-ui/react/menu';
 import {
+  BotOff,
   Copy,
   Download,
   ExternalLink,
@@ -23,11 +24,15 @@ interface AssetMoreMenuProps {
   showProjects: boolean;
   /** Whether the server would let this caller trash the asset; Move to Trash follows it. */
   canTrash?: boolean;
+  /** Whether this caller may set the asset's AI exclusion (org owner or admin, live asset). */
+  canToggleAiExclusion?: boolean;
+  /** Whether an AI-exclusion PATCH for this asset is already in flight. */
+  aiExclusionPending?: boolean;
   actions: DriveAssetActions;
 }
 
 const itemClass =
-  'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent';
+  'flex items-center gap-2 rounded-md px-2.5 py-1.5 text-sm font-medium text-foreground cursor-pointer outline-none data-[highlighted]:bg-accent data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed';
 
 /**
  * The "More actions" menu on a list row or a grid card. What it offers is what the server's
@@ -38,6 +43,8 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
   compact = false,
   showProjects,
   canTrash = false,
+  canToggleAiExclusion = false,
+  aiExclusionPending = false,
   actions,
 }) => {
   const target = {
@@ -104,6 +111,16 @@ export const AssetMoreMenu: React.FC<AssetMoreMenuProps> = ({
               <Star className="h-4 w-4 text-muted-foreground" />
               <span>{a.isStarred ? 'Unstar' : 'Star'}</span>
             </Menu.Item>
+            {canToggleAiExclusion && (
+              <Menu.Item
+                onClick={() => actions.toggleAiExclusion({ id: a.id, aiExcluded: a.aiExcluded })}
+                disabled={aiExclusionPending}
+                className={itemClass}
+              >
+                <BotOff className="h-4 w-4 text-muted-foreground" />
+                <span>{a.aiExcluded ? 'Include in AI' : 'Exclude from AI'}</span>
+              </Menu.Item>
+            )}
             {canTrash && (
               <Menu.Item onClick={() => actions.trash(a)} className={itemClass}>
                 <Trash2 className="h-4 w-4 text-muted-foreground" />

@@ -97,6 +97,7 @@ const actions: DriveAssetActions = {
   duplicate: () => {},
   download: () => {},
   trash: () => {},
+  toggleAiExclusion: () => {},
 };
 
 function gridElement(assets: AssetResponse[], extra?: ReactNode) {
