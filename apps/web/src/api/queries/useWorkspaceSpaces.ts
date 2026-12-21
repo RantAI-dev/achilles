@@ -206,8 +206,23 @@ export function useDeleteSpace() {
     {
       mutationFn: (spaceId: string) => deleteSpace(transport, spaceId),
       onSuccess: (_data, spaceId) => {
-        queryClient.removeQueries({ queryKey: workspaceKeys.space(epoch, spaceId) });
-        void invalidateSpaceReads(queryClient, epoch);
+        // Prune the deleted Space itself instead of invalidating by prefix: the settings
+        // dialog and its members list are still unmounting here, and a prefix invalidation
+        // would refetch their detail and members reads into a 404. Only the Space list
+        // (exact) refetches, so sidebars drop the deleted Space at once.
+        queryClient.setQueryData<SpaceResponse[]>(workspaceKeys.spaces(epoch), (old) =>
+          old ? old.filter((s) => s.id !== spaceId) : old
+        );
+        void queryClient.cancelQueries({ queryKey: workspaceKeys.space(epoch, spaceId), exact: true });
+        void queryClient.cancelQueries({ queryKey: workspaceKeys.members(epoch, spaceId), exact: true });
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.spaces(epoch), exact: true });
+        // Removing an active query recreates it under its observer and refetches the
+        // deleted Space. The caller closes the dialog right after this mutates, so the
+        // removal waits one tick for those observers to unmount first.
+        setTimeout(() => {
+          queryClient.removeQueries({ queryKey: workspaceKeys.space(epoch, spaceId), exact: true });
+          queryClient.removeQueries({ queryKey: workspaceKeys.members(epoch, spaceId), exact: true });
+        }, 0);
       },
     },
     queryClient

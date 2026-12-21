@@ -494,6 +494,28 @@ async fn a_space_named_as_a_team_default_refuses_until_unlinked() {
     .await
     .unwrap();
 
+    // The stored flag stays false here: reads must still report the team default from
+    // the link alone, exactly as the delete refusal below judges it.
+    let shown = env
+        .ws
+        .get_space(&env.caller(&owner), space_id)
+        .await
+        .unwrap();
+    assert!(shown.is_team_default, "a linked team default reads as one");
+    let listed = env
+        .ws
+        .list_spaces(&env.caller(&owner), None, None, None)
+        .await
+        .unwrap();
+    assert!(
+        listed
+            .data
+            .iter()
+            .find(|s| s.id == space_id)
+            .is_some_and(|s| s.is_team_default),
+        "the list reports the linked team default too"
+    );
+
     let refused = env.ws.delete_space(&env.caller(&owner), space_id).await;
     assert!(
         matches!(refused, Err(WorkspaceError::SpaceTeamDefault)),
@@ -506,6 +528,12 @@ async fn a_space_named_as_a_team_default_refuses_until_unlinked() {
         .execute(&env.db.pool)
         .await
         .unwrap();
+    let unlinked = env
+        .ws
+        .get_space(&env.caller(&owner), space_id)
+        .await
+        .unwrap();
+    assert!(!unlinked.is_team_default, "unlinking clears the read too");
     env.ws
         .delete_space(&env.caller(&owner), space_id)
         .await
