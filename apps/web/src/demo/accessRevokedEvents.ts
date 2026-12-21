@@ -115,21 +115,37 @@ export function publishShareLinkOpenerHints(
   const creators = new Set(creatorIds);
   if (creators.size === 0) return;
   const nowMs = Date.now();
-  const byAsset = new Map<string, Set<string>>();
+  // One frame per person: an opener of several assets gets one bare hint, as the server
+  // coalesces its deliveries into one (its frames share one row id, so a second would drop).
+  const assetsByUser = new Map<string, Set<string>>();
   for (const link of store.workspace.shareLinks) {
     if (link.orgId !== orgId || !creators.has(link.createdBy)) continue;
     if (link.revokedAt !== null || isShareLinkExpired(link, nowMs)) continue;
     const asset = store.workspace.assets.get(link.assetId);
     if (!asset || asset.orgId !== orgId || asset.trashedAt !== null) continue;
-    const users = byAsset.get(asset.id) ?? new Set<string>();
-    byAsset.set(asset.id, users);
     for (const use of store.workspace.shareLinkUses) {
-      if (use.orgId === orgId && use.linkId === link.id) users.add(use.userId);
+      if (use.orgId !== orgId || use.linkId !== link.id) continue;
+      const assets = assetsByUser.get(use.userId) ?? new Set<string>();
+      assets.add(asset.id);
+      assetsByUser.set(use.userId, assets);
+    }
+  }
+  const byAsset = new Map<string, Set<string>>();
+  const bare: string[] = [];
+  for (const [userId, assets] of assetsByUser) {
+    if (assets.size === 1) {
+      const assetId = [...assets][0]!;
+      const users = byAsset.get(assetId) ?? new Set<string>();
+      users.add(userId);
+      byAsset.set(assetId, users);
+    } else {
+      bare.push(userId);
     }
   }
   for (const [assetId, users] of byAsset) {
     publishRevoked(store, orgId, users, 'permission.revoked', { assetId });
   }
+  if (bare.length > 0) publishRevoked(store, orgId, bare, 'permission.revoked', {});
 }
 
 /** People who held a Space only through its old visibility/team: frame each with the Space id. */

@@ -218,4 +218,26 @@ describe('demo share-link creator-loss frames', () => {
       { type: 'permission.revoked', data: { spaceId } },
     ]);
   });
+
+  it('a link opener of two assets gets one coalesced bare frame, not one per asset', async () => {
+    const { person, call, listen, framesOf, makeAsset, makeSpace, spaceManager, openedLink } = setup();
+    const admin = await person('owner');
+    const owner = await person();
+    const creator = await person();
+    const viewer = await person();
+    const spaceId = makeSpace(owner, 'private');
+    spaceManager(spaceId, owner, creator);
+    const first = await makeAsset(owner, spaceId);
+    const second = await makeAsset(owner, spaceId);
+    await openedLink(creator, viewer, first);
+    await openedLink(creator, viewer, second);
+    const viewerFrames = listen(viewer);
+
+    const res = await call(admin, 'POST', `/v1/admin/users/${creator.userId}/deactivate`);
+    expect(res.status).toBe(200);
+    // One bare hint: a per-asset frame each would carry the same row's stamp on the server.
+    expect(framesOf(viewerFrames, 'permission.revoked')).toEqual([
+      { type: 'permission.revoked', data: {} },
+    ]);
+  });
 });

@@ -526,3 +526,169 @@ async fn a_revoked_or_expired_link_frames_no_opener() {
     );
     db.finish().await;
 }
+
+/// Adds a second asset whose live link the same creator made and the same viewer opened.
+async fn second_opened_asset(w: &World) -> Uuid {
+    let owner: Uuid =
+        sqlx::query_scalar("SELECT owner_id FROM workspace_assets WHERE org_id = $1 AND id = $2")
+            .bind(w.org)
+            .bind(w.asset)
+            .fetch_one(&w.pool)
+            .await
+            .unwrap();
+    let asset = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id) \
+         VALUES ($1, $2, 'doc', 'Second', $3, $4)",
+    )
+    .bind(asset)
+    .bind(w.org)
+    .bind(owner)
+    .bind(w.space)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    let link = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO workspace_share_links \
+         (id, org_id, asset_id, token_hash, role, audience, created_by) \
+         VALUES ($1, $2, $3, $4, 'viewer', 'members', $5)",
+    )
+    .bind(link)
+    .bind(w.org)
+    .bind(asset)
+    .bind(vec![11u8; 32])
+    .bind(w.creator)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_share_link_uses (org_id, link_id, user_id) VALUES ($1, $2, $3)",
+    )
+    .bind(w.org)
+    .bind(link)
+    .bind(w.viewer)
+    .execute(&w.pool)
+    .await
+    .unwrap();
+    asset
+}
+
+#[tokio::test]
+async fn one_viewer_opening_two_assets_gets_one_coalesced_frame_per_row() {
+    let (db, w) = world().await;
+    // The dispatcher stamps every delivery of this row with the row id, and the client drops
+    // a second frame with an id it already saw: two deliveries for the viewer would lose one.
+    let _second = second_opened_asset(&w).await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            &w.pool,
+            w.org,
+            payload(
+                &w,
+                "principal",
+                "org",
+                w.org,
+                "member",
+                "user",
+                w.creator,
+                None,
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        frames_for(&got, w.viewer),
+        [json!({ "broad": true })],
+        "one bare broad hint for the two opened assets: {got:?}"
+    );
+    assert_eq!(frames_for(&got, w.creator), [json!({})]);
+    assert_eq!(got.len(), 2, "one delivery per person: {got:?}");
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_main_and_opener_frame_for_one_person_coalesce_to_one_bare_hint() {
+    let (db, w) = world().await;
+    // The viewer is a team member too: the row frames them for the Space and, as an opener
+    // of the creator's link, for the asset. One delivery must survive the coalescing.
+    tuple(
+        &w.pool, w.org, "team", w.team, "member", "user", w.viewer, None,
+    )
+    .await;
+    let got = deliveries(
+        &w.pool,
+        &row(
+            &w.pool,
+            w.org,
+            payload(
+                &w,
+                "userset",
+                "space",
+                w.space,
+                "editor",
+                "team",
+                w.team,
+                Some("member"),
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(
+        frames_for(&got, w.viewer),
+        [json!({ "broad": true })],
+        "main and opener frames coalesce to one bare broad hint: {got:?}"
+    );
+    assert_eq!(
+        frames_for(&got, w.creator),
+        [json!({ "spaceId": w.space.to_string(), "broad": true })]
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn an_unrelated_object_type_frames_no_opener() {
+    let (db, w) = world().await;
+    // A tuple on an object no share creator can hold standing through: the person is still
+    // framed as before, but no link opener is.
+    let got = deliveries(
+        &w.pool,
+        &row(
+            &w.pool,
+            w.org,
+            payload(
+                &w,
+                "principal",
+                "room",
+                Uuid::now_v7(),
+                "member",
+                "user",
+                w.creator,
+                None,
+            ),
+        )
+        .await,
+    )
+    .await;
+    assert!(frames_for(&got, w.viewer).is_empty(), "opener: {got:?}");
+    assert_eq!(frames_for(&got, w.creator), [json!({})]);
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn the_live_creator_index_exists() {
+    let (db, w) = world().await;
+    let found: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM pg_indexes \
+         WHERE schemaname = 'public' AND tablename = 'workspace_share_links' \
+           AND indexname = 'idx_workspace_share_links_live_creator'",
+    )
+    .fetch_one(&w.pool)
+    .await
+    .unwrap();
+    assert_eq!(found, 1);
+    db.finish().await;
+}

@@ -81,9 +81,9 @@ const USERSET_MEMBERS_SQL: &str = "SELECT subject_id, \
 
 /// The openers of the candidate creators' live links: one row per opener per asset. Live
 /// means neither revoked nor expired, on an asset that is not trashed — a tab cannot be open
-/// through any other link. The org's live-links index (`org_id` first) bounds the scan to
-/// this org's live links. Binds: org, creator ids.
-const LINK_OPENERS_SQL: &str = "SELECT l.asset_id, u.user_id \
+/// through any other link. The live-creator index bounds the scan to the candidates' live
+/// links. Binds: org, creator ids.
+const LINK_OPENERS_SQL: &str = "SELECT DISTINCT l.asset_id, u.user_id \
     FROM workspace_share_links l \
     JOIN workspace_share_link_uses u ON u.org_id = l.org_id AND u.link_id = l.id \
     JOIN workspace_assets a ON a.org_id = l.org_id AND a.id = l.asset_id \
@@ -240,6 +240,71 @@ async fn link_opener_deliveries(
     Ok(deliveries)
 }
 
+/// Whether the revoked tuple's object can hold a share creator's standing: org membership,
+/// an asset, Space, team or group grant. Any other object (a call, a room) cannot take the
+/// right to share away, so its row frames no link opener.
+fn object_can_affect_creator(payload: &Value) -> bool {
+    matches!(
+        str_field(payload, "objectType"),
+        Some("org" | "asset" | "space" | "team" | "group")
+    )
+}
+
+/// One delivery per person per row. The dispatcher stamps every delivery of a row with the
+/// row id and the client drops a second frame bearing an id it already saw, so a person
+/// framed twice by one row (their own grant and a link opener's, or two opened assets) would
+/// lose the second frame silently. Several deliveries for one person collapse to the one
+/// asset they all name, or to a bare hint when they name more (or a Space, or nothing);
+/// `"broad"` survives from any merged delivery, and a bare collapse is broad when the row
+/// frames more than one person.
+fn coalesced(deliveries: Vec<Delivery>) -> Vec<Delivery> {
+    let people: std::collections::HashSet<Uuid> = deliveries.iter().map(|d| d.user_id).collect();
+    let several_people = people.len() > 1;
+    let mut by_user: std::collections::BTreeMap<Uuid, Vec<Delivery>> =
+        std::collections::BTreeMap::new();
+    for delivery in deliveries {
+        by_user.entry(delivery.user_id).or_default().push(delivery);
+    }
+    let mut out = Vec::with_capacity(by_user.len());
+    for (user_id, mut mine) in by_user {
+        if mine.len() == 1 {
+            out.push(mine.remove(0));
+            continue;
+        }
+        let broad = mine
+            .iter()
+            .any(|d| d.data.get("broad") == Some(&Value::Bool(true)));
+        let assets: std::collections::BTreeSet<&str> = mine
+            .iter()
+            .filter_map(|d| d.data.get("assetId").and_then(Value::as_str))
+            .collect();
+        let all_asset = mine.iter().all(|d| d.data.get("assetId").is_some());
+        let mut data = if all_asset && assets.len() == 1 {
+            let asset = assets.iter().next().copied().unwrap_or_default();
+            json!({ "assetId": asset })
+        } else {
+            json!({})
+        };
+        let insert_broad =
+            broad || (data.as_object().is_some_and(|o| o.is_empty()) && several_people);
+        match data.as_object_mut() {
+            Some(object) if insert_broad => {
+                object.insert("broad".to_owned(), Value::Bool(true));
+            }
+            _ => {}
+        }
+        let Some(first) = mine.first() else {
+            continue;
+        };
+        out.push(Delivery {
+            org_id: first.org_id,
+            user_id,
+            data,
+        });
+    }
+    out
+}
+
 /// The one candidate creator a principal payload names, or none for another subject kind.
 fn principal_creator(payload: &Value) -> Vec<Uuid> {
     match (
@@ -376,11 +441,13 @@ async fn revoked_deliveries(
     };
     if is_principal_revocation(row) {
         let mut deliveries = principal_deliveries(org, payload);
-        let creators = principal_creator(payload);
-        deliveries.extend(
-            link_opener_deliveries(conn, org, &creators, &asset_framed(&deliveries)).await?,
-        );
-        return Ok(deliveries);
+        if object_can_affect_creator(payload) {
+            let creators = principal_creator(payload);
+            deliveries.extend(
+                link_opener_deliveries(conn, org, &creators, &asset_framed(&deliveries)).await?,
+            );
+        }
+        return Ok(coalesced(deliveries));
     }
     let rows = match (
         str_field(payload, "subjectKind"),
@@ -408,9 +475,11 @@ async fn revoked_deliveries(
     let (certain, uncertain) = partition(rows);
     let data = frame_data(payload);
     let mut deliveries = framed_split(org, certain.clone(), uncertain, data);
-    deliveries
-        .extend(link_opener_deliveries(conn, org, &certain, &asset_framed(&deliveries)).await?);
-    Ok(deliveries)
+    if object_can_affect_creator(payload) {
+        deliveries
+            .extend(link_opener_deliveries(conn, org, &certain, &asset_framed(&deliveries)).await?);
+    }
+    Ok(coalesced(deliveries))
 }
 
 async fn trashed_deliveries(
