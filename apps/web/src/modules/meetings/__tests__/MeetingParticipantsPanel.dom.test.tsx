@@ -208,6 +208,36 @@ describe('MeetingParticipantsPanel connection quality', () => {
     expect(badge?.getAttribute('aria-live')).toBe('polite');
   });
 
+  it('shows your own lost mark in your row while you are reconnecting, and clears it after', () => {
+    panel(meeting(), {
+      isHost: true,
+      snapshot: roomSnapshot('reconnecting', [ALEX_ID, JORDAN_ID], { [ALEX_ID]: 'lost' }),
+    });
+    expect(screen.getByText('Connection lost').parentElement?.getAttribute('aria-live')).toBe('polite');
+    cleanup();
+    panel(meeting(), {
+      isHost: true,
+      snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]),
+    });
+    expectAbsent(screen.queryByText('Connection lost'));
+  });
+
+  it('keeps a dropped person in the list with Connection lost while held, then clears it', () => {
+    panel(meeting(), {
+      isHost: true,
+      snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID], { [JORDAN_ID]: 'lost' }),
+    });
+    expect(screen.getByText('Connection lost')).toBeTruthy();
+    expect(statusOf(jordan)).toBe('Connected');
+    cleanup();
+    panel(meeting(), {
+      isHost: true,
+      snapshot: roomSnapshot('connected', [ALEX_ID]),
+    });
+    expectAbsent(screen.queryByText('Connection lost'));
+    expect(statusOf(jordan)).toBe('Invited');
+  });
+
   it('shows no mark when no connection quality is reported', () => {
     panel(meeting(), { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]) });
     expectAbsent(screen.queryByText('Poor connection'));

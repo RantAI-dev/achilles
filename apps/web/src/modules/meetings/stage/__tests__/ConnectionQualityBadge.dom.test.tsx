@@ -121,6 +121,71 @@ describe('StageTile connection quality', () => {
     expect(screen.getByText('Connection lost')).toBeTruthy();
   });
 
+  it('shows your own lost mark on your stage tile while reconnecting and clears it on recovery', () => {
+    const media = fakeMedia([person('me', { isLocal: true, connectionQuality: 'lost' })]);
+    const lost = person('me', { isLocal: true, connectionQuality: 'lost' });
+    const { rerender } = render(
+      <StageTile
+        participant={lost}
+        user={userFor('me')}
+        session={media.session}
+        reactions={[]}
+        isHostParticipant={false}
+        variant="grid"
+        pinned={false}
+        tileHeight={180}
+      />
+    );
+    expect(screen.getByText('Connection lost').parentElement?.getAttribute('aria-live')).toBe('polite');
+    rerender(
+      <StageTile
+        participant={person('me', { isLocal: true })}
+        user={userFor('me')}
+        session={media.session}
+        reactions={[]}
+        isHostParticipant={false}
+        variant="grid"
+        pinned={false}
+        tileHeight={180}
+      />
+    );
+    expectAbsent(screen.queryByText('Connection lost'));
+    expectAbsent(screen.queryByRole('img', { name: 'Connection lost' }));
+  });
+
+  it('keeps a held remote placeholder on stage with its lost mark until the person is back', () => {
+    const media = fakeMedia([
+      person('ana', { micOn: false, cameraOn: false, connectionQuality: 'lost' }),
+    ]);
+    const held = person('ana', { micOn: false, cameraOn: false, connectionQuality: 'lost' });
+    const { rerender } = render(
+      <StageTile
+        participant={held}
+        user={userFor('ana')}
+        session={media.session}
+        reactions={[]}
+        isHostParticipant={false}
+        variant="grid"
+        pinned={false}
+        tileHeight={180}
+      />
+    );
+    expect(screen.getByText('Connection lost')).toBeTruthy();
+    rerender(
+      <StageTile
+        participant={person('ana')}
+        user={userFor('ana')}
+        session={media.session}
+        reactions={[]}
+        isHostParticipant={false}
+        variant="grid"
+        pinned={false}
+        tileHeight={180}
+      />
+    );
+    expectAbsent(screen.queryByText('Connection lost'));
+  });
+
   it('shows no mark when the connection is fine', () => {
     tile(person('ana'), 180);
     expectAbsent(screen.queryByText('Poor connection'));

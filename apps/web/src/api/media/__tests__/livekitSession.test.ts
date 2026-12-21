@@ -865,4 +865,218 @@ describe('createLiveKitAdapter screen share sound and connection quality', () =>
     expect(session.getSnapshot().participants.find((p) => p.isLocal)?.screenShareAudioOn).toBe(false);
     await session.leave();
   });
+
+  it('marks your own connection lost while reconnecting, with no quality event', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Reconnecting);
+    expect(session.getSnapshot().connection).toBe('reconnecting');
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('lost');
+    jest.advanceTimersByTime(10000);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('lost');
+    room.emit(RoomEvent.Reconnected);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBeUndefined();
+    jest.useRealTimers();
+    await session.leave();
+  });
+
+  it('marks your own connection lost on the reconnecting event and clears it once connected again', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.Reconnecting);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('lost');
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Connected);
+    await Promise.resolve();
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBeUndefined();
+    await session.leave();
+  });
+
+  it('shows no own lost mark for Connecting or a plain Connected', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Connecting);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBeUndefined();
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.Connected);
+    await Promise.resolve();
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBeUndefined();
+    await session.leave();
+  });
+
+  it('upgrades your own shown poor mark to lost while reconnecting', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    room.emit(RoomEvent.ConnectionQualityChanged, 'poor', room.localParticipant);
+    jest.advanceTimersByTime(3000);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('poor');
+    room.emit(RoomEvent.ConnectionStateChanged, ConnectionState.SignalReconnecting);
+    expect(session.getSnapshot().participants.find((p) => p.isLocal)?.connectionQuality).toBe('lost');
+    jest.useRealTimers();
+    await session.leave();
+  });
+
+  it('keeps a lost placeholder on stage when a remote drops abruptly', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    jordan.isMicrophoneEnabled = true;
+    jordan.isCameraEnabled = true;
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+
+    const held = session
+      .getSnapshot()
+      .participants.filter((p) => p.identity === 'jordan-lee');
+    expect(held).toHaveLength(1);
+    expect(held[0].connectionQuality).toBe('lost');
+    expect(held[0].micOn).toBe(false);
+    expect(held[0].cameraOn).toBe(false);
+    expect(held[0].isLocal).toBe(false);
+    jest.useRealTimers();
+    await session.leave();
+  });
+
+  it('restores the person in place when they rejoin within the grace window, with no duplicate', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.emit(RoomEvent.ConnectionQualityChanged, 'lost', jordan);
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(1);
+
+    jordan.isMicrophoneEnabled = true;
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+
+    const back = session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee');
+    expect(back).toHaveLength(1);
+    expect(back[0].micOn).toBe(true);
+    expect(back[0].connectionQuality).toBeUndefined();
+
+    jest.advanceTimersByTime(60000);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(1);
+    jest.useRealTimers();
+    await session.leave();
+  });
+
+  it('removes the placeholder when the grace window expires without a rejoin', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+    expect(
+      session.getSnapshot().participants.find((p) => p.identity === 'jordan-lee')?.connectionQuality
+    ).toBe('lost');
+
+    jest.advanceTimersByTime(29999);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(1);
+    jest.advanceTimersByTime(1);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(0);
+    jest.useRealTimers();
+    await session.leave();
+  });
+
+  it('holds no placeholder when the person said goodbye before leaving', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+
+    const encoder = new TextEncoder();
+    room.emit(
+      RoomEvent.DataReceived,
+      encoder.encode(JSON.stringify({ state: 'left' })),
+      jordan,
+      undefined,
+      MEDIA_TOPICS.presence
+    );
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(0);
+    await session.leave();
+  });
+
+  it('clears held placeholders on leave, so nothing resurfaces afterwards', async () => {
+    jest.useFakeTimers();
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(1);
+
+    jest.useRealTimers();
+    await session.leave();
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(0);
+    jest.useFakeTimers();
+    jest.advanceTimersByTime(60000);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(0);
+    jest.useRealTimers();
+  });
+
+  it('clears held placeholders when the room disconnects', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const jordan = new FakeParticipant('jordan-lee');
+    room.remoteParticipants.set(jordan.identity, jordan);
+    room.emit(RoomEvent.ParticipantConnected, jordan);
+    room.remoteParticipants.delete(jordan.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, jordan);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(1);
+
+    room.emit(RoomEvent.Disconnected, DisconnectReason.ROOM_DELETED);
+    expect(session.getSnapshot().connection).toBe('disconnected');
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'jordan-lee')
+    ).toHaveLength(0);
+  });
+
+  it('holds no placeholder for a recorder disconnecting', async () => {
+    const session = await createLiveKitAdapter().connect(baseOptions);
+    const room = FakeRoom.lastInstance!;
+    const recorder = new FakeParticipant('EG_room-1');
+    room.remoteParticipants.set(recorder.identity, recorder);
+    room.emit(RoomEvent.ParticipantConnected, recorder);
+    room.remoteParticipants.delete(recorder.identity);
+    room.emit(RoomEvent.ParticipantDisconnected, recorder);
+    expect(
+      session.getSnapshot().participants.filter((p) => p.identity === 'EG_room-1')
+    ).toHaveLength(0);
+    await session.leave();
+  });
 });
