@@ -111,7 +111,7 @@ describe('recordings list', () => {
     }).format(new Date('2026-12-14T15:00:00.000Z'));
     expect(screen.getByText(expectedZoneDate)).toBeTruthy();
     if (utcDate !== expectedZoneDate) {
-      expect(screen.queryByText(utcDate)).toBeNull();
+      expectAbsent(screen.queryByText(utcDate));
     }
 
     await user.click(screen.getByRole('button', { name: 'Load more' }));
@@ -123,7 +123,7 @@ describe('recordings list', () => {
     expect(await screen.findByText(olderDate)).toBeTruthy();
     expect(screen.getByText(/0:06/)).toBeTruthy();
     expect(screen.getByText(/39 KB/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Load more' }));
   }, 15000);
 
   it('shows the empty state when the meeting has no recordings', async () => {
@@ -287,9 +287,9 @@ describe('recordings on ended, past and expired stage views', () => {
     const view = await renderStage(server, makeStageMeeting({ status: 'ended' }), 'idle');
     expect(await screen.findByText('This meeting has ended')).toBeTruthy();
     expect(await screen.findByText('Stopping...')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Play' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Play' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Download' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Delete' }));
     view.unmount();
   }, 15000);
 
@@ -374,7 +374,7 @@ describe('recording player dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(server.downloadCalls).toHaveLength(4));
     await waitFor(() => expect(video.getAttribute('src')).toContain('rec-err-4.mp4'));
-    await waitFor(() => expect(screen.queryByText(/playback link expired/i)).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText(/playback link expired/i)));
   }, 20000);
 
   it('downloads from the player dialog with the attachment disposition', async () => {
@@ -453,7 +453,7 @@ describe('recording player dialog', () => {
 
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(video.getAttribute('src')).not.toContain('rec-renewfail-1.mp4'));
-    await waitFor(() => expect(screen.queryByText('Storage refused the download.')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Storage refused the download.')));
   }, 15000);
 
   it('aborts a renewal on close and revokes the URL it resolves to, without swapping src', async () => {
@@ -473,14 +473,14 @@ describe('recording player dialog', () => {
       await waitFor(() => expect(server.downloadCalls).toHaveLength(2));
 
       await user.keyboard('{Escape}');
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
       release();
       await waitFor(() => expect(urls.created).toHaveLength(2));
       const lateSrc = urls.created[1];
       await waitFor(() => expect(urls.revoked).toContain(lateSrc));
       expect(urls.revoked).toContain(firstSrc);
-      expect(document.querySelector('video')).toBeNull();
+      expectAbsent(document.querySelector('video'));
     } finally {
       urls.restore();
     }
@@ -522,7 +522,7 @@ describe('recording download and host delete', () => {
     renderWithProviders({ server, isHost: true });
 
     expect(await screen.findByText('Processing...')).toBeTruthy();
-    expect(within(rowContaining('Processing...')).queryByRole('button', { name: 'Delete' })).toBeNull();
+    expectAbsent(within(rowContaining('Processing...')).queryByRole('button', { name: 'Delete' }));
 
     const readyRow = rowContaining(/42:04/);
     await user.click(within(readyRow).getByRole('button', { name: 'Delete' }));
@@ -531,7 +531,7 @@ describe('recording download and host delete', () => {
     expect(within(dialog).getByText(/permanently deletes/)).toBeTruthy();
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(server.deleteCalls).toEqual([]);
     expect(screen.getByText(/42:04/)).toBeTruthy();
 
@@ -539,7 +539,7 @@ describe('recording download and host delete', () => {
     const confirmDialog = await screen.findByRole('dialog');
     await user.click(within(confirmDialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(server.deleteCalls).toEqual(['rec-del']));
-    await waitFor(() => expect(screen.queryByText(/42:04/)).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText(/42:04/)));
     expect(await screen.findByText('Processing...')).toBeTruthy();
   }, 20000);
 
@@ -655,7 +655,7 @@ describe('recording capability off (flag-off parity)', () => {
 
       const barEl = document.querySelector<HTMLElement>('[data-controls]');
       if (!barEl) throw new Error('no control bar');
-      expect(within(barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(barEl).queryByRole('button', { name: 'Start recording' }));
       expect(within(barEl).getByRole('button', { name: 'Recordings' })).toBeTruthy();
 
       // Play still works.
@@ -665,7 +665,7 @@ describe('recording capability off (flag-off parity)', () => {
 
       // Download still works.
       await user.click(screen.getByRole('button', { name: 'Close dialog' }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
       await user.click(screen.getByRole('button', { name: 'Download' }));
       await waitFor(() => expect(capture.clicked).toHaveLength(1));
       expect(server.downloadCalls.some((c) => c.disposition === 'attachment')).toBe(true);

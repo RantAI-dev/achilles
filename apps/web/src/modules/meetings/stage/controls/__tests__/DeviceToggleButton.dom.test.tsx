@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { MediaDeviceOption, MediaSession } from '../../../../../api/media/mediaSession';
 import { seedWorkspaceDataSource } from '../../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../../store/AchillesContext';
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { DeviceToggleButton } from '../DeviceToggleButton';
 import { expectNamedButtons } from './testUtils';
 
@@ -57,7 +58,7 @@ function renderButton(props: Partial<Parameters<typeof DeviceToggleButton>[0]> &
 describe('DeviceToggleButton', () => {
   it('hides the chevron when the session cannot list devices', () => {
     renderButton({ session: fakeSession({ withDevices: false }).session });
-    expect(screen.queryByRole('button', { name: 'Choose microphone' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Choose microphone' }));
     expect(screen.getByRole('button', { name: 'Turn off microphone' })).toBeTruthy();
   });
 

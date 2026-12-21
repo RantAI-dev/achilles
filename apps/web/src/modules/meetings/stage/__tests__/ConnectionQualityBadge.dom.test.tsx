@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { ConnectionQualityBadge } from '../ConnectionQualityBadge';
 import { StageTile } from '../StageTile';
 import { fakeMedia, person, userFor } from './stageFixtures';
@@ -15,7 +16,7 @@ describe('ConnectionQualityBadge', () => {
     expect(text.parentElement?.getAttribute('aria-live')).toBeNull();
     expect(text.parentElement?.getAttribute('role')).toBeNull();
     expect(text.parentElement?.getAttribute('aria-label')).toBeNull();
-    expect(screen.queryByRole('img', { name: 'Poor connection' })).toBeNull();
+    expectAbsent(screen.queryByRole('img', { name: 'Poor connection' }));
   });
 
   it('names another person lost connection, quietly', () => {
@@ -39,7 +40,7 @@ describe('ConnectionQualityBadge', () => {
     render(<ConnectionQualityBadge quality="poor" isLocal={false} iconOnly />);
     const badge = screen.getByRole('img', { name: 'Poor connection' });
     expect(badge.getAttribute('aria-live')).toBeNull();
-    expect(screen.queryByText('Poor connection')).toBeNull();
+    expectAbsent(screen.queryByText('Poor connection'));
   });
 
   it('keeps the polite live region on your own icon-only mark', () => {
@@ -81,13 +82,13 @@ describe('StageTile connection quality', () => {
   it('shows only the icon on a short tile', () => {
     tile(person('ana', { connectionQuality: 'lost' }), 60, 'strip');
     expect(screen.getByRole('img', { name: 'Connection lost' })).toBeTruthy();
-    expect(screen.queryByText('Connection lost')).toBeNull();
+    expectAbsent(screen.queryByText('Connection lost'));
   });
 
   it('shows only the icon on a narrow tile under 220 px wide', () => {
     tile(person('ana', { connectionQuality: 'poor' }), 180, 'grid', 180);
     expect(screen.getByRole('img', { name: 'Poor connection' })).toBeTruthy();
-    expect(screen.queryByText('Poor connection')).toBeNull();
+    expectAbsent(screen.queryByText('Poor connection'));
   });
 
   it('shows the words on a wide tile', () => {
@@ -98,13 +99,13 @@ describe('StageTile connection quality', () => {
   it('shows only the icon on the floating self tile', () => {
     tile(person('me', { isLocal: true, connectionQuality: 'poor' }), 99, 'self', 176);
     expect(screen.getByRole('img', { name: 'Your connection is poor' })).toBeTruthy();
-    expect(screen.queryByText('Your connection is poor')).toBeNull();
+    expectAbsent(screen.queryByText('Your connection is poor'));
   });
 
   it('hides the mark on a tile under 56 px tall', () => {
     tile(person('ana', { connectionQuality: 'lost' }), 40, 'strip', 72);
-    expect(screen.queryByRole('img', { name: 'Connection lost' })).toBeNull();
-    expect(screen.queryByText('Connection lost')).toBeNull();
+    expectAbsent(screen.queryByRole('img', { name: 'Connection lost' }));
+    expectAbsent(screen.queryByText('Connection lost'));
   });
 
   it('shows your own lost mark on your tile, announced politely', () => {
@@ -122,9 +123,9 @@ describe('StageTile connection quality', () => {
 
   it('shows no mark when the connection is fine', () => {
     tile(person('ana'), 180);
-    expect(screen.queryByText('Poor connection')).toBeNull();
-    expect(screen.queryByText('Connection lost')).toBeNull();
-    expect(screen.queryByRole('img', { name: 'Poor connection' })).toBeNull();
-    expect(screen.queryByRole('img', { name: 'Connection lost' })).toBeNull();
+    expectAbsent(screen.queryByText('Poor connection'));
+    expectAbsent(screen.queryByText('Connection lost'));
+    expectAbsent(screen.queryByRole('img', { name: 'Poor connection' }));
+    expectAbsent(screen.queryByRole('img', { name: 'Connection lost' }));
   });
 });

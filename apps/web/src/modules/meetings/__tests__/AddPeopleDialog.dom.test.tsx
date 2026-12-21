@@ -9,6 +9,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createDemoRuntime } from '../../../demo';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AddPeopleDialog } from '../AddPeopleDialog';
 import {
   ALEX_ID,
@@ -70,8 +71,8 @@ describe('AddPeopleDialog', () => {
     mountDialog(demo, await fetchDetail(demo, id), () => {});
 
     expect(await screen.findByRole('checkbox', { name: 'Maya Patel' })).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: 'Jordan Lee' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Alex Morgan' })).toBeNull();
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Jordan Lee' }));
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Alex Morgan' }));
   });
 
   it('narrows the list by search, and says so when nobody matches', async () => {
@@ -82,7 +83,7 @@ describe('AddPeopleDialog', () => {
     await screen.findByRole('checkbox', { name: 'Maya Patel' });
     await userEvent.type(screen.getByRole('textbox', { name: 'Search people' }), 'chris');
     expect(screen.getByRole('checkbox', { name: 'Chris Walker' })).toBeTruthy();
-    expect(screen.queryByRole('checkbox', { name: 'Maya Patel' })).toBeNull();
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Maya Patel' }));
 
     await userEvent.clear(screen.getByRole('textbox', { name: 'Search people' }));
     await userEvent.type(screen.getByRole('textbox', { name: 'Search people' }), 'zzzz');

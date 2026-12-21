@@ -8,6 +8,7 @@ import { createDemoRuntime } from '../../../demo';
 import { DemoStore } from '../../../demo/store';
 import MAYA_FIXTURE from '../../../demo/fixtures/users.json';
 import type { MeetingDetail } from '../../../api/clients/meetings';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingControlBar } from '../MeetingControlBar';
 import type { MeetingSessionState } from '../state/useMeetingSession';
 import { AchillesProvider } from '../../../store/AchillesContext';
@@ -112,12 +113,12 @@ describe('an expired meeting', () => {
     expect(screen.getAllByText('Expired').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole('heading', { name: 'This meeting link has expired' })).toBeTruthy();
     expect(screen.getByText('Links close 30 days after the event ends.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Back to room details' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Back to room details' }));
 
-    expect(within(bar()).queryByRole('button', { name: 'Join meeting' })).toBeNull();
-    expect(within(bar()).queryByRole('button', { name: /microphone/ })).toBeNull();
-    expect(within(bar()).queryByRole('button', { name: /camera/ })).toBeNull();
-    expect(within(bar()).queryByRole('button', { name: 'Host controls' })).toBeNull();
+    expectAbsent(within(bar()).queryByRole('button', { name: 'Join meeting' }));
+    expectAbsent(within(bar()).queryByRole('button', { name: /microphone/ }));
+    expectAbsent(within(bar()).queryByRole('button', { name: /camera/ }));
+    expectAbsent(within(bar()).queryByRole('button', { name: 'Host controls' }));
     expect(within(bar()).getByRole('button', { name: 'Participants' })).toBeTruthy();
     expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy();
     expectEveryButtonNamed(bar());
@@ -125,19 +126,19 @@ describe('an expired meeting', () => {
     // Participants panel: readable, and none of the host management actions.
     expect(screen.getAllByText(new RegExp(`^${ALEX_NAME}`)).length).toBeGreaterThan(0);
     expect(screen.getAllByText(new RegExp(`^${JORDAN_NAME}`)).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /add people/i })).toBeNull();
-    expect(screen.queryByText('Add people from the calendar event')).toBeNull();
-    expect(screen.queryByRole('button', { name: new RegExp(`Admit ${JORDAN_NAME}`) })).toBeNull();
-    expect(screen.queryByRole('button', { name: new RegExp(`Deny ${JORDAN_NAME}`) })).toBeNull();
-    expect(screen.queryByRole('button', { name: new RegExp(`Mute ${JORDAN_NAME}`) })).toBeNull();
-    expect(screen.queryByRole('button', { name: new RegExp(`Remove ${JORDAN_NAME}`) })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /add people/i }));
+    expectAbsent(screen.queryByText('Add people from the calendar event'));
+    expectAbsent(screen.queryByRole('button', { name: new RegExp(`Admit ${JORDAN_NAME}`) }));
+    expectAbsent(screen.queryByRole('button', { name: new RegExp(`Deny ${JORDAN_NAME}`) }));
+    expectAbsent(screen.queryByRole('button', { name: new RegExp(`Mute ${JORDAN_NAME}`) }));
+    expectAbsent(screen.queryByRole('button', { name: new RegExp(`Remove ${JORDAN_NAME}`) }));
 
     // Chat panel: the expired notice, messages readable, no composer.
     const { default: userEvent } = await import('@testing-library/user-event');
     const user = userEvent.setup();
     await user.click(within(bar()).getByRole('button', { name: 'Chat' }));
     expect(await screen.findByText('This meeting link has expired. You can still read the chat.')).toBeTruthy();
-    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull();
+    expectAbsent(screen.queryByRole('textbox', { name: 'Message' }));
   });
 
   it('an attendee also sees the expired view and a readable roster with no management actions', async () => {
@@ -149,9 +150,9 @@ describe('an expired meeting', () => {
     expect(await screen.findByRole('heading', { name: 'Expired for guests' })).toBeTruthy();
 
     expect(screen.getByRole('heading', { name: 'This meeting link has expired' })).toBeTruthy();
-    expect(within(bar()).queryByRole('button', { name: 'Join meeting' })).toBeNull();
+    expectAbsent(within(bar()).queryByRole('button', { name: 'Join meeting' }));
     expect(screen.getByText(new RegExp(`^${ALEX_NAME}`))).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /add people/i })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /add people/i }));
   });
 });
 
@@ -245,6 +246,6 @@ describe('a connected person past the limit', () => {
     expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn off microphone' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Turn off camera' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
   });
 });

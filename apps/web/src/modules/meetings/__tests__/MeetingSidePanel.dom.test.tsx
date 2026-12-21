@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingSidePanel, MeetingSidePanelDrawer, type MeetingPanel } from '../MeetingSidePanel';
 
 afterEach(cleanup);
@@ -40,7 +41,7 @@ describe('MeetingSidePanel desktop focus return', () => {
       }
       render(<Harness />);
       await user.click(screen.getByRole('button', { name: CLOSE_LABEL[panel] }));
-      expect(screen.queryByRole('button', { name: CLOSE_LABEL[panel] })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: CLOSE_LABEL[panel] }));
       expect(document.activeElement).toBe(screen.getByRole('button', { name: panel }));
     });
   }
@@ -73,7 +74,7 @@ describe('MeetingSidePanelDrawer sheet focus return', () => {
       fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
       // This DOM has no CSS animation engine, so the animationend a browser fires is sent by hand.
       fireEvent.animationEnd(dialog);
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
       expect(document.activeElement).toBe(screen.getByRole('button', { name: panel }));
     });
   }

@@ -7,6 +7,7 @@ import type { MediaSession, MediaSessionSnapshot } from '../../../api/media/medi
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createDemoRuntime } from '../../../demo';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingControlBar } from '../MeetingControlBar';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { MeetingSessionState } from '../state/useMeetingSession';
@@ -58,7 +59,7 @@ describe('meeting control bar, before and after join', () => {
     expect(within(bar()).getByRole('button', { name: 'Join meeting' })).toBeTruthy();
     expect(within(bar()).getByRole('button', { name: 'Participants' }).getAttribute('aria-pressed')).toBe('true');
     expect(within(bar()).getByRole('button', { name: 'Host controls' })).toBeTruthy();
-    expect(within(bar()).queryByRole('button', { name: 'Leave meeting' })).toBeNull();
+    expectAbsent(within(bar()).queryByRole('button', { name: 'Leave meeting' }));
     expectEveryButtonNamed(bar());
   });
 
@@ -86,7 +87,7 @@ describe('meeting control bar, before and after join', () => {
       expect(screen.getByRole('region', { name: 'Stage' }).getAttribute('data-mode')).toBe('gallery');
     });
     await user.click(screen.getByRole('button', { name: 'Layout' }));
-    expect(screen.queryByRole('menuitem', { name: 'Picture in picture' })).toBeNull();
+    expectAbsent(screen.queryByRole('menuitem', { name: 'Picture in picture' }));
     await user.keyboard('{Escape}');
   });
 
@@ -139,12 +140,12 @@ describe('meeting control bar, before and after join', () => {
     expect(screen.getByRole('button', { name: 'Close participants' })).toBeTruthy();
 
     await user.click(toggle);
-    expect(screen.queryByRole('button', { name: 'Close participants' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Close participants' }));
     expect(screen.getByRole('button', { name: 'Participants' }).getAttribute('aria-pressed')).toBe('false');
 
     await user.click(screen.getByRole('button', { name: 'Participants' }));
     await user.click(screen.getByRole('button', { name: 'Close participants' }));
-    expect(screen.queryByRole('button', { name: 'Close participants' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Close participants' }));
   });
 
   it('a meeting with notes opens the Notes panel by default, and the Notes button closes it', async () => {
@@ -156,7 +157,7 @@ describe('meeting control bar, before and after join', () => {
     expect(screen.getByRole('button', { name: 'Notes' }).getAttribute('aria-pressed')).toBe('true');
 
     await user.click(screen.getByRole('button', { name: 'Close notes' }));
-    expect(screen.queryByRole('button', { name: 'Close notes' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Close notes' }));
   });
 
   it('below 640 px the centre keeps mic, camera and Leave, and the rest moves into More', async () => {
@@ -169,8 +170,8 @@ describe('meeting control bar, before and after join', () => {
 
       expect(within(bar()).getByRole('button', { name: 'Turn off microphone' })).toBeTruthy();
       expect(within(bar()).getByRole('button', { name: 'More' })).toBeTruthy();
-      expect(within(bar()).queryByRole('button', { name: 'Share screen' })).toBeNull();
-      expect(within(bar()).queryByRole('button', { name: 'React' })).toBeNull();
+      expectAbsent(within(bar()).queryByRole('button', { name: 'Share screen' }));
+      expectAbsent(within(bar()).queryByRole('button', { name: 'React' }));
 
       await user.click(screen.getByRole('button', { name: 'More' }));
       expect(await screen.findByRole('menuitem', { name: 'Share screen' })).toBeTruthy();

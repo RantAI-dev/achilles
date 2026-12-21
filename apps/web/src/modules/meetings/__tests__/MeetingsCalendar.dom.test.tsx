@@ -14,6 +14,7 @@ import { DemoStore } from '../../../demo/store';
 import { addDays, getTodayIso } from '../../../lib/schedule';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingsModule } from '../MeetingsModule';
 import { setActiveMeetingId } from '../state/meetingsNav';
 
@@ -128,7 +129,7 @@ describe('MeetingsModule and the calendar', () => {
     await user.click(await screen.findByRole('button', { name: 'Host controls' }));
     expect(await screen.findByRole('menuitem', { name: 'Turn off lobby' })).toBeTruthy();
     await user.keyboard('{Escape}');
-    expect(screen.queryByText('Meeting created, calendar event not added')).toBeNull();
+    expectAbsent(screen.queryByText('Meeting created, calendar event not added'));
   });
 
   it('says the event was saved without a meeting when meetings are unavailable', async () => {
@@ -160,7 +161,7 @@ describe('MeetingsModule and the calendar', () => {
         timeout: 4000,
       })
     ).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Vendor renewal retro' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Vendor renewal retro' }));
   });
 
   it('says the meeting could not be added when a busy server answers with a short Retry-After', async () => {
@@ -197,7 +198,7 @@ describe('MeetingsModule and the calendar', () => {
     expect(
       await screen.findByText('The server is busy. Try again shortly.', undefined, { timeout: 4000 })
     ).toBeTruthy();
-    expect(screen.queryByText('Event saved without an Achilles Meeting: meetings are not available on this server right now.')).toBeNull();
+    expectAbsent(screen.queryByText('Event saved without an Achilles Meeting: meetings are not available on this server right now.'));
   });
 
   it('still says meetings are missing when the unavailable answer carries Retry-After 60', async () => {
@@ -229,7 +230,7 @@ describe('MeetingsModule and the calendar', () => {
         timeout: 4000,
       })
     ).toBeTruthy();
-    expect(screen.queryByText('Event saved, but the Achilles Meeting could not be added.')).toBeNull();
+    expectAbsent(screen.queryByText('Event saved, but the Achilles Meeting could not be added.'));
   });
 
   it('says so when the calendar event is refused, before any meeting is created', async () => {
@@ -258,6 +259,6 @@ describe('MeetingsModule and the calendar', () => {
     await user.click(screen.getByRole('button', { name: 'Create Meeting' }));
 
     expect(await screen.findByText('Could not add to calendar')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Northstar pilot check-in' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Northstar pilot check-in' }));
   });
 });

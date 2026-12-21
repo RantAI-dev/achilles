@@ -7,6 +7,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { MeetingsSidebarSection } from '../../../components/layout/MeetingsSidebarSection';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingsModule } from '../MeetingsModule';
 import { readMeetingChatSeenSeq } from '../chat/meetingChatSeen';
 import { createDemoRuntime } from '../../../demo';
@@ -171,7 +172,7 @@ describe('meeting chat panel on the page', () => {
       expectEveryButtonNamed(bar());
 
       await user.click(screen.getByRole('button', { name: 'Close chat' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Close chat' })));
       expect(document.activeElement).toBe(chatButton);
 
       // Reopen (focus lands in the box again), then Escape closes and returns focus.
@@ -180,7 +181,7 @@ describe('meeting chat panel on the page', () => {
       const reopenedBox = screen.getByLabelText('Message');
       await waitFor(() => expect(document.activeElement).toBe(reopenedBox), ASYNC_FIND_TIMEOUT);
       await user.keyboard('{Escape}');
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Close chat' })));
       expect(document.activeElement).toBe(chatButton);
     } finally {
       restore();
@@ -196,7 +197,7 @@ describe('meeting chat panel on the page', () => {
       const participantsButton = within(bar()).getByRole('button', { name: 'Participants' });
       await user.click(await screen.findByRole('button', { name: 'Close participants' }));
       await waitFor(() =>
-        expect(screen.queryByRole('button', { name: 'Close participants' })).toBeNull()
+        expectAbsent(screen.queryByRole('button', { name: 'Close participants' }))
       );
       expect(document.activeElement).toBe(participantsButton);
 
@@ -204,7 +205,7 @@ describe('meeting chat panel on the page', () => {
       expect(await screen.findByRole('button', { name: 'Close participants' })).toBeTruthy();
       await user.keyboard('{Escape}');
       await waitFor(() =>
-        expect(screen.queryByRole('button', { name: 'Close participants' })).toBeNull()
+        expectAbsent(screen.queryByRole('button', { name: 'Close participants' }))
       );
       expect(document.activeElement).toBe(participantsButton);
     } finally {
@@ -222,7 +223,7 @@ describe('meeting chat panel on the page', () => {
       expect(await screen.findByRole('button', { name: 'Close notes' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
       await user.click(screen.getByRole('button', { name: 'Close notes' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Close notes' })).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Close notes' })));
       expect(document.activeElement).toBe(within(bar()).getByRole('button', { name: 'Notes' }));
     } finally {
       restore();
@@ -306,7 +307,7 @@ describe('meeting chat panel on the page', () => {
         expect(detail.isChatEnabled).toBe(true);
       });
       await waitFor(() =>
-        expect(screen.queryByText('Chat is off for everyone else.')).toBeNull()
+        expectAbsent(screen.queryByText('Chat is off for everyone else.'))
       );
     } finally {
       restore();
@@ -355,10 +356,10 @@ describe('meeting chat panel on the page', () => {
       setActiveMeetingId(call.id);
 
       expect(await screen.findByRole('heading', { name: 'Choice Call' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-      expect(within(bar()).queryByRole('button', { name: 'Chat' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull();
+      expectAbsent(within(bar()).queryByRole('button', { name: 'Chat' }));
+      expectAbsent(screen.queryByRole('button', { name: 'Close chat' }));
       // No preview region either: a call has no meeting chat at all.
-      expect(document.querySelector('[data-stage-box] [aria-live="polite"]')).toBeNull();
+      expectAbsent(document.querySelector('[data-stage-box] [aria-live="polite"]'));
     } finally {
       restore();
     }
@@ -397,7 +398,7 @@ describe('meeting chat unread and preview on the page', () => {
       await user.click(previewText);
       expect(await screen.findByRole('button', { name: 'Close chat' })).toBeTruthy();
       await waitFor(() =>
-        expect(document.querySelector('[data-meeting-chat-preview]')).toBeNull()
+        expectAbsent(document.querySelector('[data-meeting-chat-preview]'))
       );
       await waitFor(() => expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy());
       expect(stageAnnouncementRegion().textContent).toBe('');
@@ -430,7 +431,7 @@ describe('meeting chat unread and preview on the page', () => {
       expect(screen.queryByText('panel peer hello')).toBeTruthy();
 
       await user.click(screen.getByRole('button', { name: 'Close chat' }));
-      await waitFor(() => expect(screen.queryByRole('button', { name: 'Close chat' })).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Close chat' })));
       expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy();
       await waitFor(() => expect(readMeetingChatSeenSeq(undefined, ALEX_ID, created.id)).toBe(1));
 
@@ -503,7 +504,7 @@ describe('meeting chat unread and preview on the page', () => {
 
       setActiveMeetingId(other.id);
       expect(await screen.findByRole('heading', { name: 'Preview Switch Target' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-      await waitFor(() => expect(screen.queryByText('switch preview hello')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByText('switch preview hello')));
       expect(stageAnnouncementRegion().textContent).toBe('');
       expect(within(bar()).getByRole('button', { name: 'Chat' })).toBeTruthy();
 

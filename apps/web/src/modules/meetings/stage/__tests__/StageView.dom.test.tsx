@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MediaParticipantState, MediaSession } from '../../../../api/media/mediaSession';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { StageView, type StageViewProps } from '../StageView';
 import { fitGrid, floatingSelfWidth, galleryPositions, maxGridTiles, type StageViewState } from '../stageLayout';
 import { useStageViewState } from '../useStageViewState';
@@ -114,7 +115,7 @@ describe('StageView layouts', () => {
   it('gives the floating self view no minimize button in the compact window, where the tile is too small for it', () => {
     render(<Harness participants={[ME, ANA]} size={{ width: 320, height: 180 }} compact />);
     expect(slot('self')).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Minimize my view' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Minimize my view' }));
   });
 
   it('sizes the floating self view from the main tile and leaves room for the main name pill', () => {
@@ -141,7 +142,7 @@ describe('StageView layouts', () => {
     );
     expect(root().getAttribute('data-layout')).toBe('speaker');
     expect(root().getAttribute('data-mode')).toBe('speaker');
-    expect(screen.queryByRole('button', { name: /^Options for/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /^Options for/ }));
   });
 });
 
@@ -168,7 +169,7 @@ describe('StageView controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show my view' }));
     expect(slot('self')).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Show my view' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Show my view' }));
   });
 
   it('minimizes my view from the floating self view', () => {
@@ -182,7 +183,7 @@ describe('StageView controls', () => {
     render(<Harness participants={[ME, ANA]} />);
     const selfWrapper = slot('self')[0].parentElement as HTMLElement;
     expect(selfWrapper.querySelector('button[aria-label="Minimize my view"]')).not.toBeNull();
-    expect(screen.queryByRole('button', { name: 'Options for Alex Rahman' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Options for Alex Rahman' }));
     expect(screen.getByRole('button', { name: 'Options for Ana Putri' })).toBeTruthy();
   });
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { StageTile } from '../StageTile';
 import { ANA, ME, fakeMedia, person, userFor } from './stageFixtures';
 
@@ -40,8 +41,8 @@ describe('StageTile', () => {
   it('labels the small floating self view "You" with no host suffix, at the bottom left', () => {
     tile({ participant: ME, isHostParticipant: true, variant: 'self' });
     expect(screen.getByText('You')).toBeTruthy();
-    expect(screen.queryByText('Alex Rahman (You)')).toBeNull();
-    expect(screen.queryByText('Host')).toBeNull();
+    expectAbsent(screen.queryByText('Alex Rahman (You)'));
+    expectAbsent(screen.queryByText('Host'));
     const pill = screen.getByText('You').closest('div');
     expect(pill?.className).toContain('bottom-1');
     expect(pill?.className).toContain('left-1');
@@ -55,13 +56,13 @@ describe('StageTile', () => {
   it('shows a mic-on state on every tile, not only when muted', () => {
     tile({ participant: person('ana', { micOn: true }) });
     expect(screen.getByRole('img', { name: 'Ana Putri mic on' })).toBeTruthy();
-    expect(screen.queryByLabelText('Ana Putri muted')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Ana Putri muted'));
   });
 
   it('shows a muted state and no mic-on state when the mic is off', () => {
     tile({ participant: person('ana', { micOn: false }) });
     expect(screen.getByRole('img', { name: 'Ana Putri muted' })).toBeTruthy();
-    expect(screen.queryByRole('img', { name: 'Ana Putri mic on' })).toBeNull();
+    expectAbsent(screen.queryByRole('img', { name: 'Ana Putri mic on' }));
   });
 
   it('shows the mic state on the floating self view too', () => {
@@ -79,7 +80,7 @@ describe('StageTile', () => {
 
   it('shows an avatar and no video while the camera is off', () => {
     const { container, media } = tile({ participant: person('ana', { cameraOn: false }) });
-    expect(container.querySelector('video')).toBeNull();
+    expectAbsent(container.querySelector('video'));
     expect(screen.getByText('AP')).toBeTruthy();
     expect(media.attached).toHaveLength(0);
   });
@@ -92,7 +93,7 @@ describe('StageTile', () => {
 
   it('never renders an audio element', () => {
     const { container } = tile({ participant: ANA });
-    expect(container.querySelector('audio')).toBeNull();
+    expectAbsent(container.querySelector('audio'));
   });
 
   it('pins from the tile menu and unpins when already pinned', async () => {
@@ -118,7 +119,7 @@ describe('StageTile', () => {
 
   it('has no tile menu when compact, and uses the small avatar', () => {
     tile({ participant: person('ana', { cameraOn: false }), onTogglePin: () => {}, compact: true });
-    expect(screen.queryByRole('button', { name: 'Options for Ana Putri' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Options for Ana Putri' }));
   });
 
   it('shows the hand badge and only this person\'s latest reaction', () => {
@@ -131,7 +132,7 @@ describe('StageTile', () => {
     });
     expect(screen.getByLabelText('Ana Putri raised hand')).toBeTruthy();
     expect(screen.getByLabelText('Ana Putri reacted 🎉')).toBeTruthy();
-    expect(screen.queryByLabelText(/reacted 👏/)).toBeNull();
+    expectAbsent(screen.queryByLabelText(/reacted 👏/));
   });
 
   it('gives every button an accessible name, with the menu open', async () => {

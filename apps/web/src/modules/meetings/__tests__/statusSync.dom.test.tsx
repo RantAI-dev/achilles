@@ -12,6 +12,7 @@ import { createFakeBrowserWs, tick } from '../../../api/__tests__/fakeSocket';
 import { MeetingsSidebarSection } from '../../../components/layout/MeetingsSidebarSection';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { UserProfile } from '../../../types/achilles';
 import { MeetingStage } from '../MeetingStage';
 import { DEFAULT_STAGE_VIEW } from '../stage/stageLayout';
@@ -284,7 +285,7 @@ describe('meeting status sync (meeting.status_changed)', () => {
     try {
       // The sidebar row starts on the seeded idle badge; the ended label is nowhere yet.
       expect(await screen.findByText('Not started')).toBeTruthy();
-      expect(screen.queryByText('Ended · Event cancelled')).toBeNull();
+      expectAbsent(screen.queryByText('Ended · Event cancelled'));
 
       await act(async () => {
         await h.receive(

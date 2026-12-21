@@ -16,6 +16,7 @@ import { createDemoRuntime } from '../../../demo';
 import { DemoStore } from '../../../demo/store';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingControlBar } from '../MeetingControlBar';
 import { MeetingStage } from '../MeetingStage';
 import { RecordingIndicator } from '../RecordingIndicator';
@@ -196,7 +197,7 @@ describe('host Record and Stop control (wide bar)', () => {
       const start = within(barEl).getByRole('button', { name: 'Start recording' });
       await user.click(start);
       expect(calls.start).toBe(1);
-      expect(within(barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      expectAbsent(within(barEl).queryByRole('button', { name: 'Stop recording' }));
       expectEveryButtonNamed(barEl);
     } finally {
       restore();
@@ -210,7 +211,7 @@ describe('host Record and Stop control (wide bar)', () => {
       const active = renderBar({ recordingActive: true, recordingStatus: 'recording' });
       await user.click(within(active.barEl).getByRole('button', { name: 'Stop recording' }));
       expect(active.calls.stop).toBe(1);
-      expect(within(active.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(active.barEl).queryByRole('button', { name: 'Start recording' }));
       active.view.unmount();
 
       const stopping = renderBar({
@@ -234,8 +235,8 @@ describe('host Record and Stop control (wide bar)', () => {
       const btn = within(saving.barEl).getByRole('button', { name: 'Saving recording…' });
       expect((btn as HTMLButtonElement).disabled).toBe(true);
       expect(btn.textContent).toContain('Saving recording…');
-      expect(within(saving.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
-      expect(within(saving.barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      expectAbsent(within(saving.barEl).queryByRole('button', { name: 'Start recording' }));
+      expectAbsent(within(saving.barEl).queryByRole('button', { name: 'Stop recording' }));
       expectEveryButtonNamed(saving.barEl);
       saving.view.unmount();
     } finally {
@@ -247,24 +248,24 @@ describe('host Record and Stop control (wide bar)', () => {
     const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
     try {
       const nonHost = renderBar({ isHost: false });
-      expect(within(nonHost.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(nonHost.barEl).queryByRole('button', { name: 'Start recording' }));
       nonHost.view.unmount();
 
       const attendeeSaving = renderBar({ isHost: false, recordingFinishing: true });
-      expect(within(attendeeSaving.barEl).queryByRole('button', { name: 'Saving recording…' })).toBeNull();
+      expectAbsent(within(attendeeSaving.barEl).queryByRole('button', { name: 'Saving recording…' }));
       attendeeSaving.view.unmount();
 
       const call = renderBar({ meeting: makeMeeting({ kind: 'call' }), recordingActive: true, recordingStatus: 'recording' });
-      expect(within(call.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
-      expect(within(call.barEl).queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      expectAbsent(within(call.barEl).queryByRole('button', { name: 'Start recording' }));
+      expectAbsent(within(call.barEl).queryByRole('button', { name: 'Stop recording' }));
       call.view.unmount();
 
       const idle = renderBar({ meeting: makeMeeting({ status: 'idle' }) });
-      expect(within(idle.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(idle.barEl).queryByRole('button', { name: 'Start recording' }));
       idle.view.unmount();
 
       const capabilityOff = renderBar({ canRecord: false });
-      expect(within(capabilityOff.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(capabilityOff.barEl).queryByRole('button', { name: 'Start recording' }));
       capabilityOff.view.unmount();
 
       const capabilityOffActive = renderBar({
@@ -286,7 +287,7 @@ describe('host Record and Stop control (wide bar)', () => {
         sessionState: connectedState({ phase: 'idle', session: null, snapshot: null }),
         meeting: makeMeeting({ status: 'idle' }),
       });
-      expect(within(preJoin.barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(preJoin.barEl).queryByRole('button', { name: 'Start recording' }));
       preJoin.view.unmount();
     } finally {
       restore();
@@ -300,7 +301,7 @@ describe('host Record and Stop control (narrow bar, More menu)', () => {
     try {
       const user = userEvent.setup();
       const { calls, barEl } = renderBar();
-      expect(within(barEl).queryByRole('button', { name: 'Start recording' })).toBeNull();
+      expectAbsent(within(barEl).queryByRole('button', { name: 'Start recording' }));
       await user.click(within(barEl).getByRole('button', { name: 'More' }));
       const item = await screen.findByRole('menuitem', { name: 'Record' });
       fireEvent.click(item);
@@ -343,8 +344,8 @@ describe('host Record and Stop control (narrow bar, More menu)', () => {
       await user.click(within(finishing.barEl).getByRole('button', { name: 'More' }));
       const item = await screen.findByRole('menuitem', { name: 'Saving recording…' });
       expect(item.getAttribute('aria-disabled')).toBe('true');
-      expect(screen.queryByRole('menuitem', { name: 'Record' })).toBeNull();
-      expect(screen.queryByRole('menuitem', { name: 'Stop recording' })).toBeNull();
+      expectAbsent(screen.queryByRole('menuitem', { name: 'Record' }));
+      expectAbsent(screen.queryByRole('menuitem', { name: 'Stop recording' }));
       finishing.view.unmount();
 
       const after = renderBar();
@@ -399,7 +400,7 @@ describe('Recordings panel toggle', () => {
     const restore = stubMatchMedia({ '(min-width: 640px)': true, '(min-width: 1024px)': true });
     try {
       const call = renderBar({ meeting: makeMeeting({ kind: 'call' }) });
-      expect(within(call.barEl).queryByRole('button', { name: 'Recordings' })).toBeNull();
+      expectAbsent(within(call.barEl).queryByRole('button', { name: 'Recordings' }));
       call.view.unmount();
     } finally {
       restore();
@@ -442,7 +443,7 @@ describe('REC indicator', () => {
     );
     const badge = screen.getByLabelText('Recording stopping');
     expect(badge.textContent).toContain('Stopping');
-    expect(badge.querySelector('.animate-pulse')).toBeNull();
+    expectAbsent(badge.querySelector('.animate-pulse'));
     stopping.unmount();
   });
 
@@ -519,7 +520,7 @@ describe('refused start and unexpected end toasts', () => {
     // Nothing else changed: still connected, still offered Record, no Stop appeared.
     expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Stop recording' }));
   }, 30000);
 
   it('503 recording_busy with Retry-After: 60 toasts a plain message and leaves meeting state unchanged', async () => {
@@ -562,7 +563,7 @@ describe('refused start and unexpected end toasts', () => {
     // Meeting state stays unchanged: still connected, Record still offered, Stop absent.
     expect(screen.getByRole('button', { name: 'Leave meeting' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Stop recording' }));
 
     // Also verify retryAfter formatting variants and fallback.
     expect(
@@ -731,8 +732,8 @@ describe('REC mark after stop while the LiveKit flag lags', () => {
       });
     });
 
-    await waitFor(() => expect(screen.queryByLabelText('Recording in progress')).toBeNull());
-    expect(screen.queryByLabelText('Recording stopping')).toBeNull();
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Recording in progress')));
+    expectAbsent(screen.queryByLabelText('Recording stopping'));
 
     resetRecordingConsent();
     fakeWs.ws.disconnect();
@@ -818,15 +819,15 @@ describe('REC mark after stop while the LiveKit flag lags', () => {
         });
       });
 
-      await waitFor(() => expect(screen.queryByLabelText('Recording in progress')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByLabelText('Recording in progress')));
       const savingBtn = screen.getByRole('button', { name: 'Saving recording…' });
       expect((savingBtn as HTMLButtonElement).disabled).toBe(true);
-      expect(screen.queryByRole('button', { name: 'Start recording' })).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Stop recording' })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: 'Start recording' }));
+      expectAbsent(screen.queryByRole('button', { name: 'Stop recording' }));
 
       view.rerender(<Tree snapshot={droppedSnapshot} />);
       await waitFor(() => expect(screen.getByRole('button', { name: 'Start recording' })).toBeTruthy());
-      expect(screen.queryByRole('button', { name: 'Saving recording…' })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: 'Saving recording…' }));
       view.unmount();
     } finally {
       restore();
