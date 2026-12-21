@@ -11,6 +11,8 @@ interface SpaceDeleteSectionProps {
   onDeleted: () => void;
   /** Reports the in-flight delete so the host dialog can refuse to close or save meanwhile. */
   onPendingChange?: (pending: boolean) => void;
+  /** A settings save is in flight: the delete must not run beside it. */
+  saving?: boolean;
 }
 
 /** The actionable line for a refused delete, by the server's error code. */
@@ -38,6 +40,7 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({
   space,
   onDeleted,
   onPendingChange,
+  saving = false,
 }) => {
   const { selectedSpaceId, driveSection, setSelectedSpaceId, setDriveSection, setActiveAssetId } =
     useAchilles();
@@ -50,6 +53,16 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({
   // only a Space that is still the selected one gets its navigation reset.
   const liveSelection = useRef({ selectedSpaceId, driveSection });
   liveSelection.current = { selectedSpaceId, driveSection };
+  // Whether this section is still the mounted one when the delete answers. The host
+  // keys the section by Space, so switching Spaces unmounts it mid-flight; its stale
+  // resolution must then neither reset the newer Space's selection nor close its dialog.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const pending = deleteSpace.isPending;
   useEffect(() => {
@@ -62,10 +75,11 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({
   const armed = confirmation === space.name && !space.isTeamDefault;
 
   const handleDelete = async () => {
-    if (!armed || pending) return;
+    if (!armed || pending || saving) return;
     setError(null);
     try {
       await deleteSpace.mutateAsync(space.id);
+      if (!mountedRef.current) return;
       const live = liveSelection.current;
       if (live.selectedSpaceId === space.id) {
         setSelectedSpaceId(null);
@@ -74,6 +88,7 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({
       }
       onDeleted();
     } catch (err) {
+      if (!mountedRef.current) return;
       setError(deleteRefusalText(err));
     }
   };
@@ -114,7 +129,7 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({
         type="button"
         variant="destructive"
         size="sm"
-        disabled={!armed || pending}
+        disabled={!armed || pending || saving}
         onClick={() => void handleDelete()}
       >
         Delete Space

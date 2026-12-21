@@ -534,6 +534,19 @@ async fn a_space_named_as_a_team_default_refuses_until_unlinked() {
         .await
         .unwrap();
     assert!(!unlinked.is_team_default, "unlinking clears the read too");
+    let unlinked_list = env
+        .ws
+        .list_spaces(&env.caller(&owner), None, None, None)
+        .await
+        .unwrap();
+    assert!(
+        unlinked_list
+            .data
+            .iter()
+            .find(|s| s.id == space_id)
+            .is_some_and(|s| !s.is_team_default),
+        "the list stops reporting the team default too"
+    );
     env.ws
         .delete_space(&env.caller(&owner), space_id)
         .await

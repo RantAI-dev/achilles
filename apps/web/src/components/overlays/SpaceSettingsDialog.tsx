@@ -426,6 +426,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                     space={space}
                     onDeleted={() => onOpenChange(false)}
                     onPendingChange={setDeleting}
+                    saving={updateSpace.isPending}
                   />
                 )}
               </div>
