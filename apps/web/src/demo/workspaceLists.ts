@@ -118,7 +118,11 @@ export function decodeWorkspaceCursor(raw: string, scope: string): Keyset | null
   } catch {
     return null;
   }
-  if (typeof payload !== 'object' || payload === null) return null;
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null;
+  const keys = Object.keys(payload);
+  if (keys.length !== 4 || keys.some((key) => key !== 'v' && key !== 'scope' && key !== 'k' && key !== 'id')) {
+    return null;
+  }
   const p = payload as Partial<CursorPayload>;
   const keysOk = Array.isArray(p.k) && p.k.every((part) => typeof part === 'string');
   if (p.v !== 1 || p.scope !== scope || !keysOk || typeof p.id !== 'string') return null;

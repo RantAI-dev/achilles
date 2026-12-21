@@ -847,7 +847,9 @@ async fn a_caller_deactivated_while_waiting_for_the_space_lock_is_refused_recove
     env.deactivate(&creator).await;
 
     let mut holder = env.db.pool.begin().await.unwrap();
-    sqlx::query("SELECT id FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR UPDATE")
+    // FOR KEY SHARE conflicts with FOR UPDATE (and does not conflict with FOR NO KEY UPDATE),
+    // proving recover_space takes the full FOR UPDATE lock before rechecking the caller.
+    sqlx::query("SELECT id FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
         .bind(env.org)
         .bind(space.id)
         .execute(&mut *holder)
@@ -980,6 +982,56 @@ async fn recovery_judges_managers_from_tuples_not_member_rows() {
         recovered.access.can_manage,
         "the recovering owner manages it"
     );
+    let read_back = env
+        .ws
+        .get_space(&env.caller(&owner), row_only.id)
+        .await
+        .unwrap();
+    assert!(
+        read_back.access.can_manage,
+        "subsequent Space read confirms real manager tuple access"
+    );
+
+    // Same divergence when the recovering admin ALREADY has a manager member row
+    // whose manager tuple is missing: diffing against actual DB tuples restores it.
+    let self_row_only = env
+        .ws
+        .create_space(
+            &env.caller(&owner),
+            CreateSpace {
+                name: "Self Row Only".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: Vec::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "DELETE FROM permission_tuples \
+         WHERE object_type = 'space' AND object_id = $1",
+    )
+    .bind(self_row_only.id)
+    .execute(&env.db.pool)
+    .await
+    .unwrap();
+    env.ws
+        .recover_space(&env.caller(&owner), self_row_only.id)
+        .await
+        .unwrap();
+    let self_read_back = env
+        .ws
+        .get_space(&env.caller(&owner), self_row_only.id)
+        .await
+        .unwrap();
+    assert!(
+        self_read_back.access.can_manage,
+        "recovering admin with pre-existing diverged member row regains real Space access"
+    );
     env.finish().await;
 }
 
@@ -1000,10 +1052,14 @@ async fn recovery_cursor_rejects_foreign_malformed_and_unknown_field_cursors() {
     let unknown_field = encode(serde_json::json!({
         "v": 1, "scope": "space_recovery", "k": "Handbook", "id": Uuid::now_v7(), "extra": 1,
     }));
+    let empty_key = encode(serde_json::json!({
+        "v": 1, "scope": "space_recovery", "k": "", "id": Uuid::now_v7(),
+    }));
     for (label, cursor) in [
         ("foreign spaces cursor", foreign.as_str()),
         ("missing scope", no_scope.as_str()),
         ("unknown field", unknown_field.as_str()),
+        ("empty key", empty_key.as_str()),
         ("garbage", "!!!not-base64!!!"),
     ] {
         let err = env
