@@ -21,6 +21,22 @@ fn invalid_cursor() -> WorkspaceError {
     WorkspaceError::field("/cursor", "invalid", "Cursor is invalid.")
 }
 
+/// Only a private Space has member rows: the guard `set_space_member` judges
+/// before the lock and again on the locked row.
+fn check_member_role_fits_visibility(
+    role: SpaceMemberRole,
+    visibility: SpaceVisibility,
+) -> Result<(), WorkspaceError> {
+    if role == SpaceMemberRole::Member && visibility != SpaceVisibility::Private {
+        return Err(WorkspaceError::field(
+            "/role",
+            "invalid",
+            "Only a private Space has member rows.",
+        ));
+    }
+    Ok(())
+}
+
 fn manager_count(members: &[SpaceMemberState]) -> usize {
     members
         .iter()
@@ -117,13 +133,7 @@ impl WorkspaceService {
         let existing = fetch_space(&self.pool, caller.org_id, space_id, false)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        if role == SpaceMemberRole::Member && existing.visibility != SpaceVisibility::Private {
-            return Err(WorkspaceError::field(
-                "/role",
-                "invalid",
-                "Only a private Space has member rows.",
-            ));
-        }
+        check_member_role_fits_visibility(role, existing.visibility)?;
         let membership = require_eligible(
             &self.pool,
             caller.org_id,
@@ -152,6 +162,9 @@ impl WorkspaceService {
         {
             return Err(WorkspaceError::PermissionDenied);
         }
+        // The visibility guard above read the unlocked row: a visibility change
+        // committed before this lock was granted answers here, on the locked row.
+        check_member_role_fits_visibility(role, row.visibility)?;
         let mut members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
         let old_state = space_state(&row, members.clone());
         if row.visibility == SpaceVisibility::Private
