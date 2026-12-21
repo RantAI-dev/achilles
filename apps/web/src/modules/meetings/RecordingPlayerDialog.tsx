@@ -5,7 +5,7 @@ import {
   triggerRecordingDownload,
   type MeetingRecordingResponse,
 } from '../../api/clients/meetingRecordings';
-import { formatUserFacingError } from '../../api/errors';
+import { formatUserFacingError, isApiError } from '../../api/errors';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
@@ -37,6 +37,15 @@ export interface RecordingPlayerDialogProps {
   viewerZone: string;
   showToast?: RecordingToast;
   onClose: () => void;
+  /** Where focus goes when the Play button that opened the dialog is gone (remote delete). */
+  focusFallbackTarget?: () => HTMLElement | null;
+  /** The download endpoint reports the playing recording is gone (404): close as deleted. */
+  onRecordingGone?: () => void;
+}
+
+/** A 404 from the download endpoint: the recording no longer exists, whatever the list cache says. */
+function isRecordingGone(err: unknown): boolean {
+  return isApiError(err) && err.status === 404;
 }
 
 /**
@@ -51,6 +60,8 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   viewerZone,
   showToast,
   onClose,
+  focusFallbackTarget,
+  onRecordingGone,
 }) => {
   const transport = useFeatureTransport('meetings');
   const runtime = useRuntime();
@@ -78,6 +89,10 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   meetingIdRef.current = meetingId;
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
+  const focusFallbackRef = useRef(focusFallbackTarget);
+  focusFallbackRef.current = focusFallbackTarget;
+  const recordingGoneRef = useRef(onRecordingGone);
+  recordingGoneRef.current = onRecordingGone;
 
   const open = recording !== null;
   const recordingId = recording?.id ?? null;
@@ -112,6 +127,10 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         setSrc(resolved.src);
       } catch (err) {
         if (cancelled || controller.signal.aborted) return;
+        if (isRecordingGone(err)) {
+          recordingGoneRef.current?.();
+          return;
+        }
         setPlaybackError(
           formatUserFacingError(err, 'Could not load the recording. Please try again.')
         );
@@ -132,7 +151,8 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
     };
   }, [recordingId]);
 
-  // Return focus to the Play button that opened the dialog, and release the playback URL on close.
+  // Return focus to the Play button that opened the dialog (or the panel fallback when that
+  // button is gone), and release the playback URL on close.
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       triggerRef.current =
@@ -149,7 +169,14 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
       setSrc(undefined);
       const trigger = triggerRef.current;
       triggerRef.current = null;
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      } else {
+        // The trigger left the DOM (its row was deleted remotely): land on a surviving
+        // control in the panel instead of dropping focus to document.body.
+        const fallback = focusFallbackRef.current?.();
+        if (fallback?.isConnected) fallback.focus({ preventScroll: true });
+      }
     }
     wasOpenRef.current = open;
   }, [open]);
@@ -221,9 +248,13 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
       setLoadSeq((seq) => seq + 1);
     } catch (err) {
       if (!controller.signal.aborted) {
-        setPlaybackError(
-          formatUserFacingError(err, 'Could not refresh the playback link. Use Try again to keep watching.')
-        );
+        if (isRecordingGone(err)) {
+          recordingGoneRef.current?.();
+        } else {
+          setPlaybackError(
+            formatUserFacingError(err, 'Could not refresh the playback link. Use Try again to keep watching.')
+          );
+        }
       }
     } finally {
       if (renewAbortRef.current === controller) {
