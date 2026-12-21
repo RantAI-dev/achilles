@@ -407,4 +407,42 @@ describe('non-deletion edge cases stay accurate', () => {
     expect(deletedToasts(toasts)).toHaveLength(0);
     expect(toasts.filter((t) => t.title === 'Delete failed')).toHaveLength(0);
   }, 20000);
+
+  it('emits no stale remote-delete toast if the panel unmounts before the local delete fails', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-unmount-race' })], 10);
+    let releaseDelete!: () => void;
+    server.heldDeleteGate = new Promise<void>((resolve) => {
+      releaseDelete = resolve;
+    });
+    server.failNextDelete = true;
+    const { view, toasts } = renderLivePanel(server, fakeWs, true);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await screen.findByText(/42:04/);
+    const playingRow = rowContaining(/42:04/);
+    await user.click(within(playingRow).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+
+    fireEvent.click(within(playingRow).getByRole('button', { name: 'Delete', hidden: true }));
+    const dialogs = await screen.findAllByRole('dialog');
+    const confirm = dialogs.find((d) => d.textContent?.includes('Delete recording?'));
+    if (!confirm) throw new Error('confirm dialog not found');
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(server.deleteCalls).toContain('rec-unmount-race'));
+
+    server.recordings = [];
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-unmount-race'));
+      await tick();
+    });
+    view.unmount();
+    await act(async () => {
+      releaseDelete();
+      await tick();
+    });
+
+    expect(deletedToasts(toasts)).toHaveLength(0);
+    expect(toasts.filter((t) => t.title === 'Delete failed')).toHaveLength(0);
+  }, 20000);
 });

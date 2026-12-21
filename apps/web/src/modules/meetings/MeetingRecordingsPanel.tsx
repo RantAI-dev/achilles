@@ -116,7 +116,7 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [remoteDeletedNotice, setRemoteDeletedNotice] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const activeMeetingIdRef = useRef(meetingId);
+  const activeMeetingIdRef = useRef<string | null>(meetingId);
   activeMeetingIdRef.current = meetingId;
   // Bumps when the server confirms a recording delete over the live socket, so the effect below
   // re-runs on the frame itself rather than only when the list query changes.
@@ -165,10 +165,14 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   }, [playing, recordings, query.isSuccess, query.hasNextPage, meetingId, showToast, recordingStateVersion]);
 
   useEffect(() => {
+    activeMeetingIdRef.current = meetingId;
     seenPlayingRef.current = null;
     setPlayingEntry(null);
     setPendingDelete(null);
     setRemoteDeletedNotice(false);
+    return () => {
+      activeMeetingIdRef.current = null;
+    };
   }, [meetingId]);
 
   const handlePlay = (recording: MeetingRecordingResponse) => {
