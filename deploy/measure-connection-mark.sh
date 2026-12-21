@@ -100,8 +100,10 @@ OUT="$(take --out "${ORIG_ARGS[@]}")"
 # shellcheck disable=SC2329 # cleanup is invoked only by the EXIT trap below
 cleanup() {
   local rc=$?
+  local interrupted=0
   trap - EXIT INT TERM
   if [ -n "${DRIVER_PID}" ]; then
+    interrupted=1
     # Signal the driver's whole process group so any in-flight docker child stops too.
     kill -TERM -- "-${DRIVER_PID}" 2>/dev/null || kill -TERM "${DRIVER_PID}" 2>/dev/null || true
     wait "${DRIVER_PID}" 2>/dev/null || true
@@ -121,12 +123,27 @@ cleanup() {
       [ -n "${sidecar}" ] && CREATED_CONTAINERS+=("${sidecar}")
     done < "${TMP_DIR}/created-sidecars.txt"
   fi
+  local labeled_ids=()
   while IFS= read -r labeled_id; do
     [ -n "${labeled_id}" ] && CREATED_CONTAINERS+=("${labeled_id}")
   done < <(docker ps -aq --filter "label=achilles.w3128.run=${RUN_TOKEN}" 2>/dev/null || true)
   # Remove only what this invocation created, never a name another run may own.
   if [ "${#CREATED_CONTAINERS[@]}" -gt 0 ]; then
     docker rm -fv "${CREATED_CONTAINERS[@]}" >/dev/null 2>&1 || true
+  fi
+  # If killed mid-run, Docker Engine may finish an already-accepted container create shortly
+  # after the client disconnects; settle briefly and re-sweep only this run's label.
+  if [ "${interrupted}" -eq 1 ] || [ "${rc}" -ne 0 ]; then
+    for _ in 1 2 3; do
+      sleep 0.5
+      labeled_ids=()
+      while IFS= read -r labeled_id; do
+        [ -n "${labeled_id}" ] && labeled_ids+=("${labeled_id}")
+      done < <(docker ps -aq --filter "label=achilles.w3128.run=${RUN_TOKEN}" 2>/dev/null || true)
+      if [ "${#labeled_ids[@]}" -gt 0 ]; then
+        docker rm -fv "${labeled_ids[@]}" >/dev/null 2>&1 || true
+      fi
+    done
   fi
   if [ -n "${CREATED_NETWORK}" ]; then docker network rm "${CREATED_NETWORK}" >/dev/null 2>&1 || true; fi
   if [ -n "${TMP_DIR}" ] && [ -d "${TMP_DIR}" ]; then rm -rf "${TMP_DIR}"; fi
