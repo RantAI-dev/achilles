@@ -10,6 +10,9 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[path = "asset_lock_auth_pg/live_standing.rs"]
+mod live_standing;
+
 #[path = "asset_lock_auth_pg/team_space.rs"]
 mod team_space;
 

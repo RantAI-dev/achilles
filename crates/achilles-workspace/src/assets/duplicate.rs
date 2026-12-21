@@ -41,9 +41,11 @@ impl WorkspaceService {
             .await?
             .ok_or(WorkspaceError::NotFound)?;
         // Judged again under the source lock, on this transaction: the caller's live
-        // membership and role, then viewer, Trash and active standing. A revocation,
-        // demotion or deactivation committed while this request waited for the lock
-        // is what answers, and every check below runs as the live caller.
+        // membership and role, then viewer and active standing, before Trash. A
+        // revocation, demotion or deactivation committed while this request waited
+        // for the lock is what answers, and every check below runs as the live
+        // caller; a deactivated caller who keeps a viewer grant is refused here,
+        // never answered 409 for the trashed row.
         let (live, active) = self.live_caller_on(&mut tx, caller).await?;
         let ctx = WorkspaceContext::new(&live, self.perm.as_ref(), &self.hooks);
         if !self
@@ -52,11 +54,11 @@ impl WorkspaceService {
         {
             return Err(WorkspaceError::NotFound);
         }
-        if source.trashed_at.is_some() {
-            return Err(WorkspaceError::AssetTrashed);
-        }
         if !active {
             return Err(WorkspaceError::PermissionDenied);
+        }
+        if source.trashed_at.is_some() {
+            return Err(WorkspaceError::AssetTrashed);
         }
         let dest_space = match source.space_id {
             Some(space_id)

@@ -460,7 +460,14 @@ impl WorkspaceService {
         else {
             return Ok(PurgeOutcome::Gone);
         };
-        if !self.may_trash_on(&mut tx, caller, &row).await? {
+        // Judged again under the row lock, as the live caller: a member demoted
+        // to guest or deactivated while this attempt waited for the row is not
+        // authorized through the stale member owner shortcut in may_trash_on.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        if !self.may_trash_on(&mut tx, &live, &row).await? {
             return Err(WorkspaceError::PermissionDenied);
         }
         let actor = caller.hook_actor();
