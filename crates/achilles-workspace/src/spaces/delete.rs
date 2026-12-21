@@ -39,7 +39,14 @@ impl WorkspaceService {
             .await?
             .ok_or(WorkspaceError::NotFound)?;
         // The checks above ran before this lock: standing committed while this request
-        // waited is judged here, on this transaction.
+        // waited is judged here, on this transaction, in the same viewer-404-then-
+        // denied-403 precedence as the pre-lock checks.
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
         let membership =
             achilles_contacts::find_membership(&mut *tx, caller.org_id, caller.user_id).await?;
         let caller_is_active = membership.is_some_and(|found| {
@@ -47,12 +54,6 @@ impl WorkspaceService {
         });
         if !caller_is_active {
             return Err(WorkspaceError::PermissionDenied);
-        }
-        if !self
-            .check_space_on(&mut tx, caller, space_id, "viewer")
-            .await?
-        {
-            return Err(WorkspaceError::NotFound);
         }
         if !self
             .check_space_on(&mut tx, caller, space_id, "manager")

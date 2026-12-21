@@ -432,7 +432,7 @@ export function handleDeleteSpace(ctx: RequestContext): Response {
     const [keyOrg, keySpace] = key.split('\u0000');
     if (keyOrg === caller.orgId && keySpace === space.id) ctx.store.workspace.guestSpaceAccess.delete(key);
   }
-  ctx.store.audit(caller.orgId, 'workspace.space_deleted', 'space', space.id, { visibility, name });
+  ctx.store.audit(caller.orgId, 'workspace.space_deleted', 'space', space.id, { visibility, name }, caller.userId);
   publishSpacePeopleRemoved(ctx.store, caller.orgId, space.id, people);
   return noContentResponse(ctx.requestId);
 }

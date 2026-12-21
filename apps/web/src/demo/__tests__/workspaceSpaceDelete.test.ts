@@ -10,6 +10,7 @@ function userByEmail(email: string): string {
   return usersFixture.find((u) => u.email === email)!.id;
 }
 
+const ALEX = userByEmail('alex@rantai.test');
 const MAYA = userByEmail('maya@rantai.test');
 const DAVID = userByEmail('david@rantai.test');
 const TAYLOR = userByEmail('taylor@northstar.test');
@@ -98,6 +99,7 @@ describe('deleting a Space on the demo door', () => {
     );
     expect(audit).toHaveLength(1);
     expect(audit[0]?.metadata).toEqual({ visibility: 'private', name: 'Delete Me' });
+    expect(audit[0]?.actorId).toBe(ALEX);
     expect(
       mayaFrames.some((f) => f.type === 'permission.revoked' && f.data.spaceId === space),
     ).toBe(true);

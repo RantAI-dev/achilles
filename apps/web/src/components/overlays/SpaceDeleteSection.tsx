@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { SpaceResponse } from '../../api/clients/workspace';
 import { formatMutationError, isApiError } from '../../api/errors';
 import { useDeleteSpace } from '../../api/queries/useWorkspaceSpaces';
@@ -9,6 +9,8 @@ interface SpaceDeleteSectionProps {
   space: SpaceResponse;
   /** Called after the server confirms the deletion, so the dialog can close. */
   onDeleted: () => void;
+  /** Reports the in-flight delete so the host dialog can refuse to close or save meanwhile. */
+  onPendingChange?: (pending: boolean) => void;
 }
 
 /** The actionable line for a refused delete, by the server's error code. */
@@ -32,16 +34,31 @@ function deleteRefusalText(err: unknown): string {
  * sees it. Typing the Space's exact name arms the delete; a team-default Space explains
  * why it cannot go yet, and a refusal the server still returns shows its remedy.
  */
-export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({ space, onDeleted }) => {
-  const { selectedSpaceId, setSelectedSpaceId } = useAchilles();
+export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({
+  space,
+  onDeleted,
+  onPendingChange,
+}) => {
+  const { selectedSpaceId, driveSection, setSelectedSpaceId, setDriveSection, setActiveAssetId } =
+    useAchilles();
   const deleteSpace = useDeleteSpace();
   const [confirmation, setConfirmation] = useState('');
   const [error, setError] = useState<string | null>(null);
   const inputId = useId();
+  // The selection as it stands when the delete answers, not as it stood when the click
+  // started: the user may have moved elsewhere while the request was in flight, and
+  // only a Space that is still the selected one gets its navigation reset.
+  const liveSelection = useRef({ selectedSpaceId, driveSection });
+  liveSelection.current = { selectedSpaceId, driveSection };
+
+  const pending = deleteSpace.isPending;
+  useEffect(() => {
+    onPendingChange?.(pending);
+    return () => onPendingChange?.(false);
+  }, [pending, onPendingChange]);
 
   if (!space.access.canManage) return null;
 
-  const pending = deleteSpace.isPending;
   const armed = confirmation === space.name && !space.isTeamDefault;
 
   const handleDelete = async () => {
@@ -49,7 +66,12 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({ space, o
     setError(null);
     try {
       await deleteSpace.mutateAsync(space.id);
-      if (selectedSpaceId === space.id) setSelectedSpaceId(null);
+      const live = liveSelection.current;
+      if (live.selectedSpaceId === space.id) {
+        setSelectedSpaceId(null);
+        if (live.driveSection === 'wiki') setDriveSection('all');
+        setActiveAssetId(null);
+      }
       onDeleted();
     } catch (err) {
       setError(deleteRefusalText(err));
@@ -65,7 +87,7 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({ space, o
         </p>
       </div>
       {space.isTeamDefault && (
-        <p role="status" className="text-xs leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           This Space is a team&apos;s default Space. Unlink it from the team before deleting it.
         </p>
       )}
@@ -81,6 +103,7 @@ export const SpaceDeleteSection: React.FC<SpaceDeleteSectionProps> = ({ space, o
         <input
           id={inputId}
           type="text"
+          aria-label={`Type ${space.name} to confirm`}
           value={confirmation}
           disabled={pending || space.isTeamDefault}
           onChange={(e) => setConfirmation(e.target.value)}
