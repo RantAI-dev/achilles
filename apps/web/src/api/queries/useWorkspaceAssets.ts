@@ -16,7 +16,7 @@ import {
   type CreateAssetRequest,
   type DuplicateAssetRequest,
   type MoveAssetRequest,
-  type PatchAiExclusionRequest,
+  type UpdateAiExclusionRequest,
   type PatchAssetRequest,
 } from '../clients/workspace';
 import { invalidateAssetReads, useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from './workspaceKeys';
@@ -98,7 +98,7 @@ export function useUpdateAssetAiExclusion() {
 
   return useMutation(
     {
-      mutationFn: ({ assetId, body }: { assetId: string; body: PatchAiExclusionRequest }) =>
+      mutationFn: ({ assetId, body }: { assetId: string; body: UpdateAiExclusionRequest }) =>
         updateAssetAiExclusion(transport, assetId, body),
       onSuccess: () => invalidateAssetReads(queryClient, epoch),
     },

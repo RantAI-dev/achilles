@@ -722,6 +722,61 @@ describe('explicit AI metadata over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain('excluded-file');
   });
 
+  it('never claims live KPI charts for an unseeded server deck', () => {
+    mount(withFolders([]));
+    seedBases([
+      assetRow({ id: 'server-deck', kind: 'slide', title: 'Launch deck', space: null, spaceScope: 'my_drive' }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Launch deck'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Launch deck');
+    expect(reply.content).not.toContain('live KPI charts');
+    expect(reply.citations?.map((c) => c.entityId)).toContain('server-deck');
+  });
+
+  it('reports the server-carried owner name for an owner outside the local directory', () => {
+    mount(withFolders([]));
+    seedBases([
+      assetRow({
+        id: 'outside-owned',
+        title: 'Outside notes',
+        owner: { id: 'unknown-owner-id', displayName: 'Custom Person' },
+        space: null,
+        spaceScope: 'my_drive',
+      }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Outside notes'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Custom Person');
+    expect(reply.content).not.toContain('Alex Morgan');
+    expect(reply.citations?.map((c) => c.entityId)).toContain('outside-owned');
+  });
+
+  it('keeps an owned hidden-Space file out of an unbound personal agent My Drive scope', () => {
+    mount(withFolders([]));
+    seedBases([
+      assetRow({ id: 'own-hidden', title: 'Own hidden notes', space: null, spaceScope: 'hidden_space' }),
+    ]);
+    let created: ReturnType<typeof ctx.createAgent>;
+    act(() => {
+      created = ctx.createAgent({
+        name: 'Personal Helper',
+        visibility: 'personal',
+        instructions: 'Answer from my files only.',
+      });
+    });
+    act(() =>
+      ctx.invokeAgentPrompt({
+        agentId: created!.id,
+        prompt: 'Summarize Own hidden notes',
+        surface: 'agents-playground',
+      })
+    );
+    const messages = ctx.agentPlaygroundMessages[`${ctx.currentUser.id}:${created!.id}`] ?? [];
+    const reply = messages[messages.length - 1];
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain('own-hidden');
+  });
+
   it('answers a budget question about an unseeded server sheet from metadata only', () => {
     mount(withFolders([]));
     seedBases([

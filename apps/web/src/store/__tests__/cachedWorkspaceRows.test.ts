@@ -7,6 +7,7 @@ import { resetAssetContent, setAssetContent } from '../assetContent';
 import {
   budgetTopicAnswer,
   mapAsset,
+  mentionedAssetDetail,
   readCachedWorkspaceRows,
   serverRetrievalCheck,
 } from '../cachedWorkspaceRows';
@@ -547,6 +548,49 @@ describe('serverRetrievalCheck', () => {
     expect(answer).toContain('Alex Morgan');
     expect(answer).not.toContain('$24,500');
     expect(answer).not.toContain('=(B7-C7)/B7');
+  });
+
+  it('never puts a hidden-Space row in My Drive', () => {
+    const hidden = mapAsset(
+      assetRow({ id: 'server-only-file', title: 'Grant notes', space: null, spaceScope: 'hidden_space' })
+    );
+    expect(hidden.driveSection).toBe('shared-drives');
+    const mine = mapAsset(
+      assetRow({ id: 'server-only-file', title: 'Personal notes', space: null, spaceScope: 'my_drive' })
+    );
+    expect(mine.driveSection).toBe('my-drive');
+  });
+
+  it('fails closed when the Space shape does not match the scope strictly', () => {
+    const withoutSpace = (patch: Partial<AssetResponse>) => {
+      const row = { ...assetRow(patch) } as Partial<AssetResponse>;
+      delete row.space;
+      return row as AssetResponse;
+    };
+    for (const row of [
+      withoutSpace({ spaceScope: 'my_drive', space: null }),
+      withoutSpace({ spaceScope: 'hidden_space', space: null }),
+      assetRow({ spaceScope: 'visible_space', space: {} as AssetResponse['space'] }),
+    ]) {
+      const mapped = mapAsset(row);
+      expect(mapped.spaceScope).toBeUndefined();
+      expect(mapped.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(mapped, [space({})], [])).toEqual({
+        allowed: false,
+        reason: 'confidential_excluded',
+      });
+    }
+  });
+
+  it('quotes slide KPI charts only for a seeded deck', () => {
+    const seeded = mapAsset(
+      assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', kind: 'slide', title: 'Seeded deck' })
+    );
+    expect(mentionedAssetDetail(seeded, 0)).toContain('live KPI charts');
+    const serverOnly = mapAsset(
+      assetRow({ id: 'server-only-deck', kind: 'slide', title: 'Server deck', space: null, spaceScope: 'my_drive' })
+    );
+    expect(mentionedAssetDetail(serverOnly, 0)).toBe('');
   });
 
   it('denies a file in an AI-excluded folder', () => {

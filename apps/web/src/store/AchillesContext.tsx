@@ -138,11 +138,12 @@ import {
 import {
   budgetTopicAnswer,
   canAgentRetrieveServerAsset,
-  hasSeededContent,
   keepExistingOrListedIds,
+  mentionedAssetDetail,
   pickArchiveBaseId,
   pickExecutiveBriefAsset,
   readCachedWorkspaceRows,
+  resolveAssetOwnerName,
   serverRetrievalCheck,
 } from './cachedWorkspaceRows';
 import {
@@ -3456,25 +3457,19 @@ export const AchillesProvider: React.FC<{
           effectiveScope === 'files'
         ) {
           const targetAsset = allowedAssets[0];
-          const owner = getUserById(targetAsset.ownerId);
+          const ownerName = resolveAssetOwnerName(targetAsset, (id) => users.find((u) => u.id === id)?.name);
           const space = targetAsset.spaceId
             ? cachedSpaces.find((s) => s.id === targetAsset.spaceId)
             : undefined;
-          const extraDetail =
-            targetAsset.type === 'base'
-              ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === targetAsset.id).length} initiatives** across Backlog, In Progress, Review, and Done.`
-              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget' && hasSeededContent(targetAsset.id)
-                ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
-                : targetAsset.type === 'doc' && targetAsset.embeddedBaseId
-                  ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
-                  : targetAsset.type === 'slide'
-                    ? `\n\nIncludes live KPI charts linked to Workspace Bases${targetAsset.guests.length > 0 ? `, with cover notes from **${targetAsset.guests[0].name}**` : ''}.`
-                    : '';
+          const extraDetail = mentionedAssetDetail(
+            targetAsset,
+            baseRecords.filter((r) => r.tableId === targetAsset.id).length
+          );
           reply = {
             id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
-            content: `**${targetAsset.title}**\n\n${targetAsset.description}${extraDetail}\n\nOwner: **${owner.name}** · Updated ${targetAsset.updatedAt}${space ? ` · Space: **${space.name}**` : ''}${projectNote}`,
+            content: `**${targetAsset.title}**\n\n${targetAsset.description}${extraDetail}\n\nOwner: **${ownerName}** · Updated ${targetAsset.updatedAt}${space ? ` · Space: **${space.name}**` : ''}${projectNote}`,
             citations: filterCitations([
               { label: targetAsset.title, module: 'workspace', entityId: targetAsset.id },
             ]),
@@ -3545,7 +3540,7 @@ export const AchillesProvider: React.FC<{
               id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
-              content: budgetTopicAnswer(budgetAsset, getUserById(budgetAsset.ownerId).name, projectNote),
+              content: budgetTopicAnswer(budgetAsset, resolveAssetOwnerName(budgetAsset, (id) => users.find((u) => u.id === id)?.name), projectNote),
               citations: filterCitations(budgetCitations),
             };
           }

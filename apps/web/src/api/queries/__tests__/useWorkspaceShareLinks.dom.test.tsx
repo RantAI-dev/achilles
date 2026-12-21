@@ -66,6 +66,8 @@ function opened(): OpenedShareLinkResponse {
       title: 'Draft',
       owner: { id: 'u-owner', displayName: 'Owner' },
       space: null,
+      aiExcluded: false,
+      spaceScope: 'my_drive',
       isStarred: false,
       createdAt: '2026-11-11T08:30:00.000Z',
       updatedAt: '2026-11-11T08:30:00.000Z',

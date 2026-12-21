@@ -2734,7 +2734,7 @@ export interface components {
              * @description `my_drive`, `visible_space` (then `space` is populated) or `hidden_space`
              *     (the asset sits in a Space the caller cannot view; `space` stays `null`).
              */
-            spaceScope: string;
+            spaceScope: components["schemas"]["SpaceScopeResponse"];
             title: string;
             trashedAt?: string | null;
             updatedAt: string;
@@ -3777,10 +3777,6 @@ export interface components {
          * @enum {string}
          */
         ParticipantRoleResponse: "host" | "participant";
-        /** @description Request body to set one asset's per-file AI exclusion. The flag is required. */
-        PatchAiExclusionRequest: {
-            aiExcluded?: boolean | null;
-        };
         /** @description Request body to rename an asset. */
         PatchAssetRequest: {
             title?: string | null;
@@ -4256,6 +4252,12 @@ export interface components {
             updatedAt: string;
             visibility: string;
         };
+        /**
+         * @description Where an asset sits for this caller: in My Drive, in a Space the caller can view
+         *     (`space` populated), or in a Space the caller cannot view (`space` stays `null`).
+         * @enum {string}
+         */
+        SpaceScopeResponse: "my_drive" | "visible_space" | "hidden_space";
         /** @description Request body for `POST /v1/calls`. */
         StartCallRequest: {
             clientId: string;
@@ -4324,6 +4326,13 @@ export interface components {
         UnreadCountResponse: {
             /** Format: int64 */
             unreadCount: number;
+        };
+        /**
+         * @description Request body to set one asset's per-file AI exclusion. The flag is required and
+         *     must be a boolean: a missing, null, or non-boolean value is `400 invalid_request`.
+         */
+        UpdateAiExclusionRequest: {
+            aiExcluded: boolean;
         };
         /** @description Request body for `PUT /v1/notification-settings`. */
         UpdateNotificationSettingsRequest: {
@@ -14213,7 +14222,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PatchAiExclusionRequest"];
+                "application/json": components["schemas"]["UpdateAiExclusionRequest"];
             };
         };
         responses: {

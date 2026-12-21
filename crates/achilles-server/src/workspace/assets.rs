@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use super::{
     AssetAccessResponse, AssetOwnerResponse, AssetPageResponse, AssetResponse, AssetSpaceResponse,
-    FileSummaryResponse, field_error, parse_uuid, query_value, read_json, workspace_caller,
+    FileSummaryResponse, field_error, parse_uuid, query_value, read_json, read_json_exact,
+    workspace_caller,
 };
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
@@ -44,7 +45,7 @@ use crate::org::{OrgCaller, OrgState};
         EmptyTrashResponse,
         CreateAssetRequest,
         PatchAssetRequest,
-        PatchAiExclusionRequest,
+        UpdateAiExclusionRequest,
         DuplicateAssetRequest,
         MoveAssetRequest,
         AssetResponse,
@@ -127,12 +128,12 @@ pub(crate) struct DuplicateAssetRequest {
     pub title: Option<String>,
 }
 
-/// Request body to set one asset's per-file AI exclusion. The flag is required.
-#[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
+/// Request body to set one asset's per-file AI exclusion. The flag is required and
+/// must be a boolean: a missing, null, or non-boolean value is `400 invalid_request`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PatchAiExclusionRequest {
-    #[serde(default)]
-    pub ai_excluded: Option<bool>,
+pub(crate) struct UpdateAiExclusionRequest {
+    pub ai_excluded: bool,
 }
 
 /// Request body to move an asset: a Space id, or explicit `null` for My Drive.
@@ -662,7 +663,7 @@ pub(crate) async fn restore_asset(
     patch,
     path = "/v1/workspace/assets/{assetId}/ai-exclusion",
     params(("assetId" = String, Path, description = "Asset id")),
-    request_body = PatchAiExclusionRequest,
+    request_body = UpdateAiExclusionRequest,
     responses(
         (status = 200, description = "Asset AI exclusion updated", body = AssetResponse),
         (status = 400, description = "Invalid asset id or aiExcluded", body = ErrorEnvelope),
@@ -683,17 +684,11 @@ pub(crate) async fn update_asset_ai_exclusion(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let request: PatchAiExclusionRequest = match read_json(&headers, body).await {
+    let request: UpdateAiExclusionRequest = match read_json_exact(&headers, body).await {
         Ok(request) => request,
         Err(err) => return err.into_response(),
     };
-    let Some(ai_excluded) = request.ai_excluded else {
-        return ApiError::from(field_error(
-            "/aiExcluded",
-            "aiExcluded is required and must be true or false.",
-        ))
-        .into_response();
-    };
+    let ai_excluded = request.ai_excluded;
     let caller = workspace_caller(&caller);
     match state
         .workspace_service()
@@ -822,5 +817,38 @@ mod tests {
     #[test]
     fn accepts_plain_search_text() {
         assert!(error_fields("/?view=my_drive&q=Handbook").is_empty());
+    }
+
+    async fn ai_exclusion_body(
+        body: &str,
+    ) -> Result<UpdateAiExclusionRequest, achilles_core::error::ApiError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json"),
+        );
+        read_json_exact(&headers, Body::from(body.to_owned())).await
+    }
+
+    #[tokio::test]
+    async fn ai_exclusion_body_refuses_non_object_missing_null_and_duplicate() {
+        for body in [
+            "[true]",
+            "{}",
+            "{\"aiExcluded\":null}",
+            "{\"aiExcluded\":\"yes\"}",
+            "{\"aiExcluded\":true,\"extra\":1}",
+            "{\"aiExcluded\":true,\"aiExcluded\":false}",
+        ] {
+            let result = ai_exclusion_body(body).await;
+            assert!(
+                result.is_err(),
+                "expected refusal for {body}, got {result:?}"
+            );
+            let err = result.unwrap_err();
+            assert_eq!(err.code().as_str(), "invalid_request", "{body}");
+        }
+        let ok = ai_exclusion_body("{\"aiExcluded\":true}").await.unwrap();
+        assert!(ok.ai_excluded);
     }
 }
