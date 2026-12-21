@@ -9,6 +9,7 @@ import { API_ONLY, envelope, scriptedRuntime, tick, type Route } from '../../../
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AdminModule } from '../AdminModule';
 import { CalendarSettingsCard } from '../CalendarSettingsCard';
 
@@ -204,9 +205,9 @@ describe('CalendarSettingsCard', () => {
 
     expect(await screen.findByText('Read only')).toBeTruthy();
     expect((await screen.findByLabelText('Work start') as HTMLInputElement).disabled).toBe(true);
-    expect(screen.queryByRole('button', { name: 'Save settings' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add Holiday' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Remove Christmas Day' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Save settings' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Add Holiday' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Remove Christmas Day' }));
     view.unmount();
 
     // When calendar.settings is absent, AdminModule hides both settings and rooms.
@@ -235,7 +236,7 @@ describe('CalendarSettingsCard', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Teams & Spaces' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: /Calendar, Working Hours/ })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Meeting Rooms' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: /Calendar, Working Hours/ }));
+    expectAbsent(screen.queryByRole('heading', { name: 'Meeting Rooms' }));
   });
 });

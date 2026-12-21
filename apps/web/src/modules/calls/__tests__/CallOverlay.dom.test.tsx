@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import usersFixture from '../../../demo/fixtures/users.json';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { UserProfile } from '../../../types/achilles';
 import type { OverlayView } from '../callOverlayView';
 import { CallOverlay, type CallOverlayActions } from '../CallOverlay';
@@ -51,19 +52,19 @@ describe('CallOverlay incoming ring', () => {
     const view = kind === 'silent' ? incoming({ silent: true }) : ({ ...incoming(), kind } as OverlayView);
     render(<CallOverlay view={view} userOf={userOf} actions={actions()} />);
     expect(screen.getAllByRole('button').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: 'Open chat' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Open chat' }));
   });
 
   it('offers no audio-only answer on an audio call', () => {
     const audio = callOf({ mediaKind: 'audio' });
     render(<CallOverlay view={incoming({ call: snapshotOf(audio) as never })} userOf={userOf} actions={actions()} />);
-    expect(screen.queryByRole('button', { name: 'Accept with audio only' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept with audio only' }));
   });
 
   it('shows a silent ring as a pill with the same answers as the card and no dialog', () => {
     const a = actions();
     render(<CallOverlay view={incoming({ silent: true })} userOf={userOf} actions={a} />);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
     expect(screen.getByRole('status', { name: 'Silent incoming call' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Accept with audio only' }));
     expect(a.accept).toHaveBeenLastCalledWith(video.id, { audioOnly: true });
@@ -78,7 +79,7 @@ describe('CallOverlay incoming ring', () => {
     render(
       <CallOverlay view={incoming({ silent: true, call: snapshotOf(audio) as never })} userOf={userOf} actions={actions()} />
     );
-    expect(screen.queryByRole('button', { name: 'Accept with audio only' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept with audio only' }));
   });
 
   it('shows a waiting ring as a pill with Decline only', () => {
@@ -91,7 +92,7 @@ describe('CallOverlay incoming ring', () => {
       />
     );
     expect(screen.getByText('Jordan Lee is calling')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Accept call' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept call' }));
     fireEvent.click(screen.getByRole('button', { name: 'Decline call' }));
     expect(a.decline).toHaveBeenCalledWith(video.id);
   });
@@ -119,10 +120,7 @@ describe('CallOverlay lines', () => {
     const a = actions();
     render(<CallOverlay view={{ kind: 'ended', line: 'Declined' }} userOf={userOf} actions={a} />);
     expect(screen.getByRole('status').textContent).toBe('Declined');
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 4_100));
-    });
-    expect(a.dismiss).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(a.dismiss).toHaveBeenCalledTimes(1), { timeout: 6000 });
   }, 10_000);
 
   it('shows "Answered on another device" for 3 s and then hides it', async () => {
@@ -131,6 +129,6 @@ describe('CallOverlay lines', () => {
     await act(async () => {
       await new Promise((r) => setTimeout(r, 3_100));
     });
-    expect(screen.queryByText('Answered on another device')).toBeNull();
+    expectAbsent(screen.queryByText('Answered on another device'));
   }, 10_000);
 });

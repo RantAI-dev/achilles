@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { EventResponse } from '../../../api/clients/calendar';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { homeMeetingsTodayCount } from '../homeMeetingCount';
 import { HomeSchedule } from '../HomeSide';
 import { buildHomeSchedule } from '../useHomeSchedule';
@@ -78,8 +79,8 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
 
     // No live meeting yet: the cancelled event does not pose as live and offers no Join.
     const view = render(<HomeSchedule {...props([])} />);
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Cancelled sync' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
+    expectAbsent(screen.queryByRole('heading', { name: 'Cancelled sync' }));
     expect(homeMeetingsTodayCount(schedule.today, [], todayIso, 'UTC')).toBe(0);
 
     // The meeting is running behind the cancelled event: the focus card carries it, once.
@@ -108,8 +109,8 @@ describe('Home live widget with a cancelled event whose meeting is running', () 
 
     // The meeting has ended: no Join, no focus, no count; the cancelled row remains.
     view.rerender(<HomeSchedule {...props([])} />);
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Cancelled sync' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
+    expectAbsent(screen.queryByRole('heading', { name: 'Cancelled sync' }));
     expect(screen.getByText('Cancelled sync').className).toContain('line-through');
     expect(screen.getByText('Cancelled')).toBeTruthy();
     expect(
@@ -163,7 +164,7 @@ describe('one live meeting shared by two of today occurrences', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Standing sync' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Cancelled sync' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Cancelled sync' }));
     fireEvent.click(screen.getByRole('button', { name: 'Join meeting' }));
     expect(joined).toEqual([MEETING_ID]);
     const rowTitle = screen.getByText('Cancelled sync');
