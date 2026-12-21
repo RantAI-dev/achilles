@@ -156,9 +156,15 @@ pub fn asset_owner_tuples(
     };
     let mut tuples = Vec::new();
     // The owner's `editor` tuple exists only in My Drive: in a Space, editing comes from
-    // the Space through the `parent` tuple.
+    // the Space through the `parent` tuple. A guest owner in a Space holds only `owner`:
+    // viewer and commenter come through the Space, so losing Space access ends access
+    // to the guest's own Space assets (a duplicate copy included).
     let relations: &[&str] = if space_id.is_some() {
-        &["owner", "commenter", "viewer"]
+        if owner.is_guest() {
+            &["owner"]
+        } else {
+            &["owner", "commenter", "viewer"]
+        }
     } else {
         &["owner", "editor", "commenter", "viewer"]
     };

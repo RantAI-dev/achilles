@@ -152,12 +152,16 @@ export function assetRelation(store: DemoStore, asset: AssetRecord, caller: Call
   const space = spaceOf(store, caller.orgId, asset.spaceId);
   const spaceRel = space ? spaceRelation(store, space, caller) : undefined;
   const grantRole = asset.orgId === caller.orgId ? directGrantRole(store, caller.orgId, asset.id, caller) : undefined;
+  // A guest owner's standing inside a Space comes through the Space or a grant, never
+  // from ownership alone: the server's owner tuples there name only `owner`, and rows
+  // left from before a demotion name the `user` subject a guest is not.
+  const ownerViewer = owner && !(caller.role === 'guest' && asset.spaceId !== null);
   return {
     owner,
     space,
     spaceRel,
     grantRole,
-    viewer: asset.orgId === caller.orgId && (owner || (spaceRel?.viewer ?? false) || grantRole !== undefined),
+    viewer: asset.orgId === caller.orgId && (ownerViewer || (spaceRel?.viewer ?? false) || grantRole !== undefined),
   };
 }
 
@@ -196,9 +200,10 @@ export function assetAccess(store: DemoStore, asset: AssetRecord, caller: Caller
   return {
     role,
     canRename: (rel.owner && asset.spaceId === null) || inEditor || rel.grantRole === 'editor',
-    canMove: guest ? rel.owner : rel.space ? inEditor : rel.owner,
+    // A guest moves only their own My Drive assets; a guest-owned asset in a Space stays.
+    canMove: guest ? rel.owner && asset.spaceId === null : rel.space ? inEditor : rel.owner,
     canShare: guest ? false : rel.owner ? true : !rel.space ? false : isPrivate ? inManager : inManager || inEditor,
-    canDuplicate: guest ? rel.owner || inEditor : rel.owner || inViewer || rel.grantRole !== undefined,
+    canDuplicate: guest ? rel.viewer && (rel.owner || inEditor) : rel.owner || inViewer || rel.grantRole !== undefined,
   };
 }
 

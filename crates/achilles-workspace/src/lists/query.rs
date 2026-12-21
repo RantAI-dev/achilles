@@ -248,7 +248,13 @@ pub fn list_sql(view: View, sort: AssetSort, after_cursor: bool) -> String {
         View::MyDrive => "a.owner_id = $2 AND a.space_id IS NULL".to_owned(),
         View::Space => "a.space_id = $3".to_owned(),
         View::SharedWithMe => format!("a.owner_id <> $2 AND {GRANT_EXISTS}"),
-        View::Starred => format!("(a.owner_id = $2 OR a.space_id = ANY($7) OR {GRANT_EXISTS})"),
+        // A guest owner row alone is no viewer standing inside a Space (its tuples name
+        // the guest subject only as `owner`, or the old `user` subject after a demotion):
+        // a viewable Space (`$7`) or a grant still surfaces the asset.
+        View::Starred => format!(
+            "((a.owner_id = $2 AND NOT ('guest' = ANY($8::text[]) AND a.space_id IS NOT NULL)) \
+             OR a.space_id = ANY($7) OR {GRANT_EXISTS})"
+        ),
         // Only what the caller may restore: their own assets, plus any asset in a Space
         // they manage (`$14`).
         View::Trash => "a.owner_id = $2 OR a.space_id = ANY($14)".to_owned(),
