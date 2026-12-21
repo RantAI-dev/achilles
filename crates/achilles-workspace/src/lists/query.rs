@@ -229,6 +229,15 @@ const GRANT_EXISTS: &str = "EXISTS (SELECT 1 FROM workspace_asset_grants g \
       AND (g.subject_type, g.subject_id) IN \
           (SELECT unnest($8::text[]), unnest($9::uuid[])))";
 
+/// A direct `viewer` tuple exists for any of the caller's principals (`$8`/`$9`):
+/// a guest-created My Drive asset carries one under the guest subject, while a
+/// pre-demotion asset carries only the old `user` tuples.
+const VIEWER_TUPLE_EXISTS: &str = "EXISTS (SELECT 1 FROM permission_tuples t \
+    WHERE t.org_id = a.org_id AND t.object_type = 'asset' AND t.object_id = a.id \
+      AND t.relation = 'viewer' AND t.subject_relation IS NULL \
+      AND (t.subject_type, t.subject_id) IN \
+          (SELECT unnest($8::text[]), unnest($9::uuid[])))";
+
 /// The Space sort expression (`$7` is the viewable Space ids): an unseen Space sorts
 /// like My Drive and its name never reaches a cursor.
 const SPACE_KEY: &str = "CASE WHEN a.space_id = ANY($7) THEN s.name ELSE '' END";
@@ -258,14 +267,17 @@ pub fn list_sql(view: View, sort: AssetSort, after_cursor: bool) -> String {
              OR a.space_id = ANY($7) OR {GRANT_EXISTS})"
         ),
         // Only what the caller may restore: their own assets, plus any asset in a Space
-        // they manage (`$14`). A guest's own Space asset lists only with viewer standing
-        // on its Space (`$7`) or a direct grant, as in Starred: a revoked guest copy
-        // stays in the Space's Trash for its managers. The viewer and grant branches sit
-        // inside the owner branch, so another owner's trashed asset never lists here.
+        // they manage (`$14`). A guest's own asset lists only with viewer standing: on
+        // its Space (`$7`) or a direct grant inside a Space, as in Starred, and a direct
+        // viewer tuple in My Drive, which a pre-demotion asset lacks under the guest
+        // subject. A revoked guest copy stays in the Space's Trash for its managers.
+        // The viewer and grant branches sit inside the owner branch, so another owner's
+        // trashed asset never lists here.
         View::Trash => format!(
-            "((a.owner_id = $2 AND (NOT ('guest' = ANY($8::text[]) AND a.space_id IS NOT NULL) \
+            "((a.owner_id = $2 AND (NOT ('guest' = ANY($8::text[])) \
              OR a.space_id = ANY($7) \
-             OR {GRANT_EXISTS})) \
+             OR {GRANT_EXISTS} \
+             OR {VIEWER_TUPLE_EXISTS})) \
              OR a.space_id = ANY($14))"
         ),
     };

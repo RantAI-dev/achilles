@@ -75,9 +75,11 @@ fn add_ref(by_blob: &mut HashMap<Uuid, (i64, i32)>, blob_id: Uuid, size: i64, co
 impl WorkspaceService {
     /// Whether `caller` may trash or restore `row`: its owner, or a manager of its Space.
     /// In My Drive only the owner ever qualifies; a direct editor grant does not. A guest
-    /// owner inside a Space qualifies only with viewer standing on the asset (through the
-    /// Space or a direct grant): a revoked guest copy stays in the Space's Trash for its
-    /// managers, so Empty Trash and purge judge the same standing here.
+    /// owner qualifies only with viewer standing on the asset (through the Space or a
+    /// direct grant in a Space, a direct viewer tuple in My Drive): a revoked guest copy
+    /// stays in the Space's Trash for its managers, and a member turned guest holds no
+    /// guest viewer tuple on a pre-demotion My Drive asset, so Empty Trash and purge
+    /// judge the same standing here.
     pub(crate) async fn may_trash_on(
         &self,
         conn: &mut PgConnection,
@@ -85,7 +87,7 @@ impl WorkspaceService {
         row: &AssetRow,
     ) -> Result<bool, WorkspaceError> {
         if row.owner_id == caller.user_id {
-            if caller.is_guest() && row.space_id.is_some() {
+            if caller.is_guest() {
                 return self.check_asset_on(conn, caller, row.id, "viewer").await;
             }
             return Ok(true);

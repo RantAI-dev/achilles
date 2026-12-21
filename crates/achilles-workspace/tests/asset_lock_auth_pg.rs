@@ -10,6 +10,9 @@
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
+#[path = "asset_lock_auth_pg/team_space.rs"]
+mod team_space;
+
 use std::future::Future;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -21,10 +24,13 @@ use achilles_auth::org_tuples::org_role_tuples;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtDuplicateHook;
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
-use achilles_workspace::assets::{AssetRole, CreateAssetInput, GrantSubject, set_principal_role};
+use achilles_workspace::assets::{
+    AssetRole, CreateAssetInput, GrantSubject, SpaceScope, set_principal_role,
+};
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::lists::{AssetListQuery, AssetSort, View};
+use achilles_workspace::spaces::{CreateSpace, SpaceVisibility};
 use achilles_workspace::storage::PgUploadReservationReleaser;
 use achilles_workspace::{WorkspaceContext, WorkspaceError, WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
@@ -454,6 +460,8 @@ async fn a_member_turned_guest_has_no_duplicate_offer_on_a_pre_demotion_my_drive
     let person_id = env.person(OrgRole::Member).await;
     let member = env.caller(person_id, OrgRole::Member);
     let asset = env.my_drive_doc(&member, "Mine").await;
+    let trashed_asset = env.my_drive_doc(&member, "Mine trashed").await;
+    env.ws.trash_asset(&member, trashed_asset).await.unwrap();
     let before = env.ws.get_asset(&member, asset).await.unwrap();
     assert!(
         before.access.can_duplicate,
@@ -505,6 +513,60 @@ async fn a_member_turned_guest_has_no_duplicate_offer_on_a_pre_demotion_my_drive
         "the view agrees with the duplicate request: {:?}",
         shown.access
     );
+    assert!(
+        !shown.access.can_rename && !shown.access.can_move,
+        "no rename or move is offered on the pre-demotion asset either: {:?}",
+        shown.access
+    );
+    let trash_listed = env
+        .ws
+        .list_assets(
+            &guest,
+            &AssetListQuery {
+                view: View::Trash,
+                space_id: None,
+                q: None,
+                kinds: Vec::new(),
+                owner_id: None,
+                sort: AssetSort::default(),
+                limit: 50,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        !trash_listed
+            .data
+            .iter()
+            .any(|view| view.id == trashed_asset),
+        "the pre-demotion trashed asset never lists in the demoted guest's Trash"
+    );
+    let outcome = env.ws.empty_trash(&guest, 500, None).await.unwrap();
+    assert_eq!(
+        outcome.purged_count, 0,
+        "Empty Trash purges nothing: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.skipped_refused_count, 0,
+        "the pre-demotion asset is not even examined: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.skipped_held_count, 0,
+        "nothing is held: {outcome:?}"
+    );
+    let surviving: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspace_assets          WHERE org_id = $1 AND id = $2 AND trashed_at IS NOT NULL)",
+    )
+    .bind(env.org)
+    .bind(trashed_asset)
+    .fetch_one(&env.pool)
+    .await
+    .unwrap();
+    assert!(
+        surviving,
+        "the pre-demotion asset survives Empty Trash trashed"
+    );
     let err = env.ws.get_asset(&guest, asset).await.unwrap_err();
     assert!(
         matches!(err, WorkspaceError::NotFound),
@@ -528,6 +590,310 @@ async fn a_member_turned_guest_has_no_duplicate_offer_on_a_pre_demotion_my_drive
         .await
         .unwrap();
     assert_ne!(copy.id, mine, "the guest duplicate lands as a new asset");
+    env.ws.trash_asset(&born_guest, mine).await.unwrap();
+    let guest_trash = env
+        .ws
+        .list_assets(
+            &born_guest,
+            &AssetListQuery {
+                view: View::Trash,
+                space_id: None,
+                q: None,
+                kinds: Vec::new(),
+                owner_id: None,
+                sort: AssetSort::default(),
+                limit: 50,
+            },
+            None,
+        )
+        .await
+        .unwrap();
+    assert!(
+        guest_trash.data.iter().any(|view| view.id == mine),
+        "a genuine guest's trashed My Drive asset lists in Trash"
+    );
+    let outcome = env.ws.empty_trash(&born_guest, 500, None).await.unwrap();
+    assert_eq!(
+        outcome.purged_count, 1,
+        "a genuine guest still purges their own My Drive asset: {outcome:?}"
+    );
 
+    env.finish().await;
+}
+
+/// The committed deactivation of one membership: `deactivated_at` set, tuples left
+/// in place, so only the live-membership judgment can refuse the waiting caller.
+async fn deactivate(pool: &PgPool, org: Uuid, user: Uuid) {
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(org)
+        .bind(user)
+        .execute(pool)
+        .await
+        .unwrap();
+}
+
+/// Runs `future` against the held asset row: waits until it blocks, commits
+/// `revoke`, then trashes the row inside the holder transaction (which already
+/// holds the row lock), releases it, and returns the result.
+async fn staged_trash<T, F, R>(
+    pool: &PgPool,
+    org: Uuid,
+    asset_id: Uuid,
+    revoke: R,
+    future: F,
+) -> Result<T, WorkspaceError>
+where
+    T: Send + 'static,
+    F: Future<Output = Result<T, WorkspaceError>> + Send + 'static,
+    R: Future<Output = ()> + Send + 'static,
+{
+    let mut holder = hold_asset_lock(pool, org, asset_id).await;
+    let task = tokio::spawn(future);
+    wait_until_blocked_count(pool, 1).await;
+    revoke.await;
+    sqlx::query(
+        "UPDATE workspace_assets \
+         SET trashed_at = now(), purge_at = now() + interval '30 days' \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org)
+    .bind(asset_id)
+    .execute(&mut *holder)
+    .await
+    .unwrap();
+    holder.commit().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), task)
+        .await
+        .expect("the staged call finished")
+        .expect("the staged call task panicked")
+}
+
+/// Direct viewer and editor tuples for one user on one Space, as a Space grant
+/// written while a request waits would leave them.
+async fn grant_space_editor(pool: &PgPool, org: Uuid, space_id: Uuid, user: Uuid) {
+    let mut tx = pool.begin().await.unwrap();
+    for relation in ["viewer", "editor"] {
+        sqlx::query(
+            "INSERT INTO permission_tuples \
+             (id, org_id, object_type, object_id, relation, subject_type, subject_id, \
+              subject_relation) \
+             VALUES ($1, $2, 'space', $3, $4, 'user', $5, NULL) \
+             ON CONFLICT DO NOTHING",
+        )
+        .bind(Uuid::now_v7())
+        .bind(org)
+        .bind(space_id)
+        .bind(relation)
+        .bind(user)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_rename_by_a_deactivated_editor_waiting_for_the_asset_lock_is_refused() {
+    let env = Env::new().await;
+    let owner_id = env.person(OrgRole::Owner).await;
+    let editor_id = env.person(OrgRole::Member).await;
+    let owner = env.caller(owner_id, OrgRole::Owner);
+    let editor = env.caller(editor_id, OrgRole::Member);
+    let asset = env.my_drive_doc(&owner, "Original").await;
+    env.grant_user(&owner, asset, editor_id, AssetRole::Editor)
+        .await;
+
+    let pool = env.pool.clone();
+    let revoke_pool = env.pool.clone();
+    let spawned = service(env.pool.clone());
+    let org = env.org;
+    let result = staged(
+        &pool,
+        org,
+        asset,
+        async move { deactivate(&revoke_pool, org, editor_id).await },
+        async move {
+            spawned
+                .rename_asset(&editor, asset, "Renamed".to_owned())
+                .await
+        },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(WorkspaceError::PermissionDenied)),
+        "a deactivated editor cannot rename, got {result:?}"
+    );
+    assert_eq!(title_of(&env.pool, org, asset).await, "Original");
+    assert_eq!(
+        audit_count(&env.pool, "workspace.asset_renamed", asset).await,
+        0
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_duplicate_by_a_deactivated_viewer_waiting_for_the_asset_lock_is_refused() {
+    let env = Env::new().await;
+    let owner_id = env.person(OrgRole::Owner).await;
+    let viewer_id = env.person(OrgRole::Member).await;
+    let owner = env.caller(owner_id, OrgRole::Owner);
+    let viewer = env.caller(viewer_id, OrgRole::Member);
+    let asset = env.my_drive_doc(&owner, "Original").await;
+    env.grant_user(&owner, asset, viewer_id, AssetRole::Viewer)
+        .await;
+    let before = asset_count(&env.pool, env.org).await;
+
+    let pool = env.pool.clone();
+    let revoke_pool = env.pool.clone();
+    let spawned = service(env.pool.clone());
+    let org = env.org;
+    let result = staged(
+        &pool,
+        org,
+        asset,
+        async move { deactivate(&revoke_pool, org, viewer_id).await },
+        async move { spawned.duplicate_asset(&viewer, asset, None).await },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(WorkspaceError::PermissionDenied)),
+        "a deactivated viewer cannot duplicate, got {result:?}"
+    );
+    assert_eq!(asset_count(&env.pool, env.org).await, before);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_rename_revoked_and_trashed_while_waiting_is_not_found_not_trashed() {
+    let env = Env::new().await;
+    let owner_id = env.person(OrgRole::Owner).await;
+    let editor_id = env.person(OrgRole::Member).await;
+    let owner = env.caller(owner_id, OrgRole::Owner);
+    let editor = env.caller(editor_id, OrgRole::Member);
+    let asset = env.my_drive_doc(&owner, "Original").await;
+    env.grant_user(&owner, asset, editor_id, AssetRole::Editor)
+        .await;
+    let pool = env.pool.clone();
+    let revoke_pool = env.pool.clone();
+    let spawned = service(env.pool.clone());
+    let org = env.org;
+    let result = staged_trash(
+        &pool,
+        org,
+        asset,
+        async move { revoke_grant(&revoke_pool, org, asset, editor_id).await },
+        async move {
+            spawned
+                .rename_asset(&editor, asset, "Renamed".to_owned())
+                .await
+        },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(WorkspaceError::NotFound)),
+        "revoked and trashed answers 404, never 409: {result:?}"
+    );
+    assert_eq!(
+        audit_count(&env.pool, "workspace.asset_renamed", asset).await,
+        0
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_duplicate_revoked_and_trashed_while_waiting_is_not_found_not_trashed() {
+    let env = Env::new().await;
+    let owner_id = env.person(OrgRole::Owner).await;
+    let viewer_id = env.person(OrgRole::Member).await;
+    let owner = env.caller(owner_id, OrgRole::Owner);
+    let viewer = env.caller(viewer_id, OrgRole::Member);
+    let asset = env.my_drive_doc(&owner, "Original").await;
+    env.grant_user(&owner, asset, viewer_id, AssetRole::Viewer)
+        .await;
+    let before = asset_count(&env.pool, env.org).await;
+    let pool = env.pool.clone();
+    let revoke_pool = env.pool.clone();
+    let spawned = service(env.pool.clone());
+    let org = env.org;
+    let result = staged_trash(
+        &pool,
+        org,
+        asset,
+        async move { revoke_grant(&revoke_pool, org, asset, viewer_id).await },
+        async move { spawned.duplicate_asset(&viewer, asset, None).await },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(WorkspaceError::NotFound)),
+        "revoked and trashed answers 404, never 409: {result:?}"
+    );
+    assert_eq!(asset_count(&env.pool, env.org).await, before);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_duplicate_granted_space_editor_while_waiting_answers_a_fresh_view() {
+    let env = Env::new().await;
+    let owner_id = env.person(OrgRole::Owner).await;
+    let member_id = env.person(OrgRole::Member).await;
+    let owner = env.caller(owner_id, OrgRole::Owner);
+    let member = env.caller(member_id, OrgRole::Member);
+    let space_id = env
+        .ws
+        .create_space(
+            &owner,
+            CreateSpace {
+                name: "Shared".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Company,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: Vec::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    let source = env
+        .ws
+        .create_asset(
+            &owner,
+            CreateAssetInput {
+                kind: AssetKind::Doc,
+                title: "Source".to_owned(),
+                space_id: Some(space_id),
+            },
+        )
+        .await
+        .unwrap()
+        .id;
+    env.grant_user(&owner, source, member_id, AssetRole::Viewer)
+        .await;
+    let pool = env.pool.clone();
+    let grant_pool = env.pool.clone();
+    let spawned = service(env.pool.clone());
+    let org = env.org;
+    let result = staged(
+        &pool,
+        org,
+        source,
+        async move { grant_space_editor(&grant_pool, org, space_id, member_id).await },
+        async move { spawned.duplicate_asset(&member, source, None).await },
+    )
+    .await;
+    let copy = result.expect("the duplicate lands in the newly granted Space");
+    assert_eq!(
+        copy.space.as_ref().map(|space| space.id),
+        Some(space_id),
+        "the copy stays in the Space: {copy:?}"
+    );
+    assert_eq!(copy.space_scope, SpaceScope::VisibleSpace);
+    assert!(
+        copy.access.can_rename && copy.access.can_move,
+        "the answer carries fresh Space editor flags: {:?}",
+        copy.access
+    );
     env.finish().await;
 }
