@@ -368,6 +368,8 @@ describe('recovering a locked Space on the demo door', () => {
       encodeWorkspaceCursor(recoveryScope, { k: [''], id: validId }),
       // Valid key with non-UUID id.
       encodeWorkspaceCursor(recoveryScope, { k: ['Handbook'], id: 'not-a-uuid' }),
+      // Missing scope.
+      encodeRaw({ v: 1, k: ['Handbook'], id: validId }),
       // Unknown extra field.
       encodeRaw({ v: 1, scope: recoveryScope, k: ['Handbook'], id: validId, extra: 1 }),
       '!!!not-base64!!!',
