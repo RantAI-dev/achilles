@@ -588,6 +588,22 @@ async fn a_revoked_guest_copy_stays_in_the_space_trash() {
         outcome.purged_count, 0,
         "Empty Trash purges nothing for the revoked guest: {outcome:?}"
     );
+    assert_eq!(
+        outcome.skipped_refused_count, 0,
+        "the revoked copy is not even examined by the walk: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.skipped_held_count, 0,
+        "the revoked copy never reaches the holds read: {outcome:?}"
+    );
+    assert_eq!(
+        outcome.failed_count, 0,
+        "no failed purge attempt for the revoked guest: {outcome:?}"
+    );
+    assert!(
+        !outcome.has_more,
+        "nothing remains for the revoked guest: {outcome:?}"
+    );
     let kept = svc.get_asset(&owner, copy.id).await.unwrap();
     assert!(
         kept.trashed_at.is_some(),

@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::WorkspaceHooks;
 use crate::WorkspaceService;
+use crate::assets::purge_page::{EMPTY_TRASH_GUEST_PAGE_SQL, TrashScope};
 use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::trash::asset_blob_refs;
 use crate::assets::trash_summary::{
@@ -26,6 +27,8 @@ use crate::assets::trash_summary::{
     lock_trash_call_shared, record_walk_summary, trash_summary_recorded,
 };
 use crate::assets::view::AccessContext;
+
+pub use crate::assets::purge_page::{EMPTY_TRASH_PAGE_SPACES_SQL, EMPTY_TRASH_PAGE_SQL};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode, is_rfc3339};
@@ -129,54 +132,6 @@ const EMPTY_TRASH_TIME_BUDGET: Duration = Duration::from_secs(10);
 /// locks in canonical order, and 5 s each would let one attempt overrun the budget
 /// by the sum of every wait.
 const EMPTY_TRASH_ATTEMPT_LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '2s'";
-
-/// One page of the caller's own Empty Trash candidates in `(trashed_at, id)` keyset
-/// order, newest first, for a caller who manages no Space. The cursor bound is a plain
-/// row comparison with no `IS NULL` alternative: wrapped in an `OR`, the planner keeps
-/// it out of the index condition under a generic plan and filters rows the index scan
-/// walks past on every page. The first page binds `+infinity` and the nil uuid, so the
-/// bound admits every trashed row and stays an index condition from the start. The
-/// owner predicate is part of the index condition on
-/// `idx_workspace_assets_org_owner_trashed_at`, so under a generic plan the scan reads
-/// only this owner's index entries instead of walking the org's whole Trash behind
-/// `idx_workspace_assets_org_trashed_at` and filtering everyone else's rows out.
-pub const EMPTY_TRASH_PAGE_SQL: &str = "SELECT a.id, \
-     to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-     FROM workspace_assets a \
-     WHERE a.org_id = $1 AND a.owner_id = $2 AND a.trashed_at IS NOT NULL \
-       AND (a.trashed_at, a.id) < ($3::timestamptz, $4::uuid) \
-     ORDER BY a.trashed_at DESC, a.id DESC LIMIT $5";
-
-/// One page of Empty Trash candidates for a caller who manages Spaces: the owner's own
-/// branch on the owner index, unioned with a per-Space lateral branch over the managed
-/// Spaces (`owner_id <> $2` keeps the branches disjoint, so no row is read twice), each
-/// branch keyset-bounded and limited to one page, merged newest first. The merge needs
-/// at most one page from each branch — and at most one page from any one Space, because
-/// the merged page is one page — so a merged short page means every branch ran out. The
-/// lateral reads each Space through the partial
-/// `idx_workspace_assets_org_space_trashed_at` index with its own keyset bound and
-/// limit: a managed Space with no trashed rows (or only old ones) costs one index
-/// descent, instead of the whole-org scan a single `space_id = ANY(...)` branch walks
-/// when the managed Spaces' rows sit behind the org's Trash in keyset order. The
-/// `owner_id <> $2` filter can only remove the caller's own rows in those Spaces,
-/// which the owner branch already returned.
-pub const EMPTY_TRASH_PAGE_SPACES_SQL: &str = "SELECT id, \
-     to_char(trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-     FROM ( \
-       (SELECT a.id AS id, a.trashed_at AS trashed_at FROM workspace_assets a \
-        WHERE a.org_id = $1 AND a.owner_id = $2 AND a.trashed_at IS NOT NULL \
-          AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
-        ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) \
-       UNION ALL \
-       (SELECT s.id AS id, s.trashed_at AS trashed_at \
-        FROM unnest($3::uuid[]) AS sp(space_id) \
-        CROSS JOIN LATERAL ( \
-          SELECT a.id, a.trashed_at FROM workspace_assets a \
-          WHERE a.org_id = $1 AND a.space_id = sp.space_id AND a.owner_id <> $2 \
-            AND a.trashed_at IS NOT NULL \
-            AND (a.trashed_at, a.id) < ($4::timestamptz, $5::uuid) \
-          ORDER BY a.trashed_at DESC, a.id DESC LIMIT $6) s) \
-     ) merged ORDER BY trashed_at DESC, id DESC LIMIT $6";
 
 /// The audit actor a hook actor records as: the user or guest, or the system for a job.
 fn audit_actor(actor: &HookActor) -> Result<Actor, WorkspaceError> {
@@ -398,7 +353,7 @@ struct WalkAttempt {
 }
 
 /// One Empty Trash walk's inputs: the caller, its page cursor and attempt limit, the
-/// call deadline inputs, the managed Spaces read for it, and its call id.
+/// call deadline inputs, the candidate scope read for it, and its call id.
 struct TrashWalk<'a> {
     caller: &'a WorkspaceCaller,
     limit: usize,
@@ -406,7 +361,7 @@ struct TrashWalk<'a> {
     started: tokio::time::Instant,
     budget: Duration,
     deadline: tokio::time::Instant,
-    manageable: &'a [Uuid],
+    scope: &'a TrashScope,
     call_id: Uuid,
     /// The database-clock start the summary windows read from, set by the
     /// schedule transaction once it runs; `None` until then (and forever on a
@@ -595,7 +550,7 @@ impl WorkspaceService {
         let cursor = trash_cursor(cursor)?;
         let started = tokio::time::Instant::now();
         let deadline = started + budget;
-        let manageable = self.manageable_space_ids(caller).await?;
+        let scope = self.trash_scope(caller).await?;
         let call_id = Uuid::now_v7();
         self.empty_trash_walk(TrashWalk {
             caller,
@@ -604,7 +559,7 @@ impl WorkspaceService {
             started,
             budget,
             deadline,
-            manageable: &manageable,
+            scope: &scope,
             call_id,
             started_at_ms: None,
         })
@@ -627,7 +582,7 @@ impl WorkspaceService {
             started,
             budget,
             deadline,
-            manageable,
+            scope,
             call_id,
             mut started_at_ms,
         } = walk;
@@ -648,7 +603,7 @@ impl WorkspaceService {
                 timed_out = true;
                 break;
             }
-            let page = match self.trash_page(caller, manageable, cursor.as_ref()).await {
+            let page = match self.trash_page(caller, scope, cursor.as_ref()).await {
                 Ok(page) => page,
                 Err(err) if outcome.purged_count > 0 => {
                     log_read_failure(caller.org_id, "trash_page", &err);
@@ -780,7 +735,7 @@ impl WorkspaceService {
             outcome.has_more = true;
         } else if !exhausted {
             match self
-                .trash_has_more(caller, manageable, cursor.as_ref(), deadline)
+                .trash_has_more(caller, scope, cursor.as_ref(), deadline)
                 .await
             {
                 Ok(more) => outcome.has_more = more,
@@ -885,18 +840,16 @@ impl WorkspaceService {
         Ok(started_at_ms)
     }
 
-    /// The Spaces the caller manages, read in its own committed transaction, so
-    /// `empty_trash` itself opens no transaction before the walk.
-    async fn manageable_space_ids(
-        &self,
-        caller: &WorkspaceCaller,
-    ) -> Result<Vec<Uuid>, WorkspaceError> {
+    /// The caller's candidate scope (managed Spaces, plus a guest's viewable Spaces
+    /// and principals), read in its own committed transaction, so `empty_trash`
+    /// itself opens no transaction before the walk.
+    async fn trash_scope(&self, caller: &WorkspaceCaller) -> Result<TrashScope, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let access = AccessContext::load(&mut tx, &ctx).await?;
-        let ids: Vec<Uuid> = access.manager_space_ids.iter().copied().collect();
+        let scope = TrashScope::from_access(caller.is_guest(), &access);
         tx.commit().await?;
-        Ok(ids)
+        Ok(scope)
     }
 
     /// One keyset page of the caller's Trash candidates, newest `trashed_at` first, as
@@ -904,7 +857,7 @@ impl WorkspaceService {
     async fn trash_page(
         &self,
         caller: &WorkspaceCaller,
-        manageable: &[Uuid],
+        scope: &TrashScope,
         cursor: Option<&(String, Uuid)>,
     ) -> Result<Vec<(Uuid, String)>, WorkspaceError> {
         let (after_at, after_id) = match cursor {
@@ -913,7 +866,20 @@ impl WorkspaceService {
         };
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let limit = i64::try_from(EMPTY_TRASH_PAGE).unwrap_or(i64::MAX);
-        let query = if manageable.is_empty() {
+        // A guest's page carries the standing filter, so a revoked guest's Space copy
+        // is never fetched, examined or counted; the locked-row re-judgment in
+        // `purge_once_for` still guards a right lost mid-walk.
+        let query = if scope.guest_page() {
+            sqlx::query_as::<_, (Uuid, String)>(EMPTY_TRASH_GUEST_PAGE_SQL)
+                .bind(caller.org_id)
+                .bind(caller.user_id)
+                .bind(after_at)
+                .bind(after_id)
+                .bind(limit)
+                .bind(&scope.guest_viewable)
+                .bind(&scope.guest_types)
+                .bind(&scope.guest_ids)
+        } else if scope.manageable.is_empty() {
             sqlx::query_as::<_, (Uuid, String)>(EMPTY_TRASH_PAGE_SQL)
                 .bind(caller.org_id)
                 .bind(caller.user_id)
@@ -924,7 +890,7 @@ impl WorkspaceService {
             sqlx::query_as::<_, (Uuid, String)>(EMPTY_TRASH_PAGE_SPACES_SQL)
                 .bind(caller.org_id)
                 .bind(caller.user_id)
-                .bind(manageable)
+                .bind(&scope.manageable)
                 .bind(after_at)
                 .bind(after_id)
                 .bind(limit)
@@ -959,7 +925,7 @@ impl WorkspaceService {
     async fn trash_has_more(
         &self,
         caller: &WorkspaceCaller,
-        manageable: &[Uuid],
+        scope: &TrashScope,
         cursor: Option<&(String, Uuid)>,
         deadline: tokio::time::Instant,
     ) -> Result<bool, WorkspaceError> {
@@ -969,7 +935,7 @@ impl WorkspaceService {
             if probed >= EMPTY_TRASH_MAX_SCANNED || tokio::time::Instant::now() >= deadline {
                 return Ok(true);
             }
-            let page = self.trash_page(caller, manageable, cursor.as_ref()).await?;
+            let page = self.trash_page(caller, scope, cursor.as_ref()).await?;
             let Some(last) = page.last().cloned() else {
                 return Ok(false);
             };

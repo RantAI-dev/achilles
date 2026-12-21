@@ -7,6 +7,7 @@ pub mod grants;
 pub mod moving;
 pub mod principals;
 pub mod purge;
+pub mod purge_page;
 pub mod rename;
 pub mod row;
 pub mod sharing;

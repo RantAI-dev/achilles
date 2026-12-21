@@ -220,8 +220,18 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     expect(await listIds(fetch, taylor, 'trash')).not.toContain(copy.id);
     const emptyRes = await call(fetch, taylor, 'POST', '/v1/workspace/trash/empty');
     expect(emptyRes.status).toBe(200);
-    const outcome = (await emptyRes.json()) as { purgedCount: number };
+    const outcome = (await emptyRes.json()) as {
+      purgedCount: number;
+      skippedHeldCount: number;
+      skippedRefusedCount: number;
+      failedCount: number;
+      hasMore: boolean;
+    };
     expect(outcome.purgedCount).toBe(0);
+    expect(outcome.skippedRefusedCount).toBe(0);
+    expect(outcome.skippedHeldCount).toBe(0);
+    expect(outcome.failedCount).toBe(0);
+    expect(outcome.hasMore).toBe(false);
     const kept = await getAsset(fetch, alex, copy.id);
     expect(kept.trashedAt).not.toBeNull();
     expect(kept.space?.id).toBe(spaceId);
