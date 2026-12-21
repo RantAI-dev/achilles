@@ -51,7 +51,7 @@ function parseArgs(argv: string[]): Opts {
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  const unknown = rawScenarios.filter((s) => !(s in SCENARIO_PARAMS));
+  const unknown = rawScenarios.filter((s) => !Object.prototype.hasOwnProperty.call(SCENARIO_PARAMS, s));
   if (unknown.length > 0) {
     throw new Error(
       `unknown scenario(s): ${unknown.join(", ")} (valid: ${Object.keys(SCENARIO_PARAMS).join(", ")})`,
@@ -460,6 +460,7 @@ async function main(): Promise<number> {
       process.env.CM_IMAGE ?? "achilles-w3128-shaped-chrome:local",
       createdSidecars,
       createdSidecarsFile,
+      process.env.CM_RUN_TOKEN || undefined,
     );
     try {
       await login(host, opts.webOrigin, "alex@rantai.test");

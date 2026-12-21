@@ -69,10 +69,15 @@ take() {
 }
 
 ORIG_ARGS=("$@")
+SCENARIOS_SET=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --help | -h) usage; exit 0 ;;
-    --server-bin | --scenarios | --repeat | --hold | --recover | --out)
+    --scenarios)
+      [ $# -ge 2 ] || { echo "measure-connection-mark: $1 needs a value" >&2; exit 2; }
+      SCENARIOS_SET=1
+      shift 2 ;;
+    --server-bin | --repeat | --hold | --recover | --out)
       [ $# -ge 2 ] || { echo "measure-connection-mark: $1 needs a value" >&2; exit 2; }
       shift 2 ;;
     *) echo "measure-connection-mark: unknown argument $1" >&2; usage >&2; exit 2 ;;
@@ -81,7 +86,12 @@ done
 
 SERVER_BIN="$(take --server-bin "${ORIG_ARGS[@]}")"
 [ -n "${SERVER_BIN}" ] || SERVER_BIN="${HOME}/.cache/achilles-target-w3128/debug/achilles-server"
-SCENARIOS="$(take --scenarios "${ORIG_ARGS[@]}")"; [ -n "${SCENARIOS}" ] || SCENARIOS="loss10,loss30,rate400,cut20"
+if [ "${SCENARIOS_SET}" -eq 1 ]; then
+  SCENARIOS="$(take --scenarios "${ORIG_ARGS[@]}")"
+  [ -n "${SCENARIOS}" ] || { echo "measure-connection-mark: --scenarios cannot be empty" >&2; exit 2; }
+else
+  SCENARIOS="loss10,loss30,rate400,cut20"
+fi
 REPEAT="$(take --repeat "${ORIG_ARGS[@]}")"; [ -n "${REPEAT}" ] || REPEAT="1"
 HOLD="$(take --hold "${ORIG_ARGS[@]}")"
 RECOVER="$(take --recover "${ORIG_ARGS[@]}")"; [ -n "${RECOVER}" ] || RECOVER="45"
@@ -92,7 +102,8 @@ cleanup() {
   local rc=$?
   trap - EXIT INT TERM
   if [ -n "${DRIVER_PID}" ]; then
-    kill "${DRIVER_PID}" 2>/dev/null || true
+    # Signal the driver's whole process group so any in-flight docker child stops too.
+    kill -TERM -- "-${DRIVER_PID}" 2>/dev/null || kill -TERM "${DRIVER_PID}" 2>/dev/null || true
     wait "${DRIVER_PID}" 2>/dev/null || true
   fi
   if [ -n "${SERVER_PID}" ]; then
@@ -103,12 +114,16 @@ cleanup() {
     kill "${VITE_PID}" 2>/dev/null || true
     wait "${VITE_PID}" 2>/dev/null || true
   fi
-  # Include any tc sidecars the driver actually created (written only after docker run succeeded).
+  # Include any tc sidecars this run created, both by ownership file and by per-run Docker label
+  # (covers SIGTERM arriving mid-docker-run before the ownership file is written).
   if [ -n "${TMP_DIR}" ] && [ -f "${TMP_DIR}/created-sidecars.txt" ]; then
     while IFS= read -r sidecar; do
       [ -n "${sidecar}" ] && CREATED_CONTAINERS+=("${sidecar}")
     done < "${TMP_DIR}/created-sidecars.txt"
   fi
+  while IFS= read -r labeled_id; do
+    [ -n "${labeled_id}" ] && CREATED_CONTAINERS+=("${labeled_id}")
+  done < <(docker ps -aq --filter "label=achilles.w3128.run=${RUN_TOKEN}" 2>/dev/null || true)
   # Remove only what this invocation created, never a name another run may own.
   if [ "${#CREATED_CONTAINERS[@]}" -gt 0 ]; then
     docker rm -fv "${CREATED_CONTAINERS[@]}" >/dev/null 2>&1 || true
@@ -331,9 +346,10 @@ CM_SHAPED_CONTAINER="${SHAPED_NAME}" \
   CM_TC_SHAPED_SIDECAR="${TC_SHAPED_NAME}" \
   CM_TC_LIVEKIT_SIDECAR="${TC_LIVEKIT_NAME}" \
   CM_CREATED_SIDECARS_FILE="${TMP_DIR}/created-sidecars.txt" \
+  CM_RUN_TOKEN="${RUN_TOKEN}" \
   CM_SHAPED_IP="${SHAPED_IP}" \
   CM_IMAGE="${IMG_CHROME}" \
-  bun "${REPO_ROOT}/deploy/lib/connection_mark_driver.ts" "${DRIVER_ARGS[@]}" &
+  setsid bun "${REPO_ROOT}/deploy/lib/connection_mark_driver.ts" "${DRIVER_ARGS[@]}" &
 DRIVER_PID=$!
 wait "${DRIVER_PID}" || DRIVER_RC=$?
 DRIVER_PID=""
