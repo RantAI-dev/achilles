@@ -263,17 +263,26 @@ pub struct AssetView {
     pub file_summary: Option<FileSummaryView>,
 }
 
-/// Whether a guest may not copy this asset into My Drive: a guest who does not own the
-/// source and whose copy would land there (`dest_is_space` false: the source is in My
-/// Drive, or the guest is not an editor of its Space). A direct editor grant on the asset
-/// does not put the copy in a Space, so it never counts. Both `duplicate_asset` and
-/// `can_duplicate` here read this one rule, so they cannot drift apart.
+/// Whether a guest may not copy this asset into My Drive. A guest duplicating a Space
+/// asset needs viewer and editor on that same Space, so the copy stays in the Space —
+/// ownership, and a direct grant on the asset, never put the copy in the Space by
+/// themselves. A guest duplicating a My Drive asset needs to own it. Both
+/// `duplicate_asset` and `can_duplicate` here read this one rule, so they cannot drift.
 pub(crate) const fn guest_copy_refused(
     is_guest: bool,
     is_owner: bool,
-    dest_is_space: bool,
+    source_in_space: bool,
+    space_viewer: bool,
+    space_editor: bool,
 ) -> bool {
-    is_guest && !is_owner && !dest_is_space
+    if !is_guest {
+        return false;
+    }
+    if source_in_space {
+        !(space_viewer && space_editor)
+    } else {
+        !is_owner
+    }
 }
 
 /// Computes one asset's view from the request context, its row, the caller's direct
@@ -281,8 +290,9 @@ pub(crate) const fn guest_copy_refused(
 ///
 /// The flags are the permission checks evaluated without a per-row read, so they agree
 /// with `check` (acceptance A14): `can_rename` is `editor` on the asset and
-/// `can_duplicate` is `viewer`, except that a guest who does not own the source and is
-/// not an editor of its Space never duplicates into My Drive (`guest_copy_refused`).
+/// `can_duplicate` is `viewer`, except a guest never duplicates into My Drive
+/// (`guest_copy_refused`: a Space source needs Space viewer and editor, a My Drive
+/// source needs ownership).
 /// A guest's ownership inside a Space counts only with Space viewer or grant standing
 /// under the guest subject: pre-demotion owner tuples name the `user` subject, so a
 /// member turned guest holds no viewer there, and a revoked guest copy is out of reach.
@@ -344,8 +354,15 @@ pub fn asset_view(
     let has_viewer = (owner && (!ctx.caller_is_guest || space_id.is_none()))
         || in_viewer_space
         || grant_role.is_some();
-    let can_duplicate =
-        !trashed && !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space) && has_viewer;
+    let can_duplicate = !trashed
+        && !guest_copy_refused(
+            ctx.caller_is_guest,
+            owner,
+            space_id.is_some(),
+            in_viewer_space,
+            in_editor_space,
+        )
+        && has_viewer;
 
     let space = match (space_id, &row.space_name) {
         (Some(id), Some(name)) if ctx.viewer_space_ids.contains(&id) => Some(AssetSpace {

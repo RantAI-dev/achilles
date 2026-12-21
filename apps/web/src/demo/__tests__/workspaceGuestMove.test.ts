@@ -23,6 +23,7 @@ interface AssetLike {
   id: string;
   owner: { id: string };
   space: { id: string } | null;
+  trashedAt: string | null;
   access: { role: string; canMove: boolean; canDuplicate: boolean };
 }
 
@@ -175,5 +176,54 @@ describe('a guest copy in a Space cannot move out and dies with Space access', (
     expect(dup.status).toBe(404);
     expect((await errorOf(dup)).code).toBe('not_found');
     expect(await listIds(fetch, maya, 'starred')).not.toContain(asset.id);
+  });
+
+  test('a guest with a direct asset grant and Space editor but no Space viewer cannot duplicate', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const spaceId = await createSpace(fetch, alex, 'Shared', 'view');
+    const source = await createDoc(fetch, alex, 'Source', spaceId);
+    const grantRes = await call(fetch, alex, 'POST', `/v1/workspace/assets/${source.id}/grants`, {
+      email: 'taylor@northstar.test',
+      role: 'viewer',
+    });
+    expect(grantRes.status).toBe(201);
+    // Editor on the Space without viewer on it: the direct grant lets the guest read
+    // the asset, but a Space copy needs both Space relations and never lands in My Drive.
+    store.workspace.guestSpaceAccess.set(guestSpaceKey(ORG_ID, spaceId, TAYLOR), { viewer: false, editor: true });
+    const before = await listIds(fetch, taylor, 'my_drive');
+
+    expect((await getAsset(fetch, taylor, source.id)).access.canDuplicate).toBe(false);
+    const res = await duplicate(fetch, taylor, source.id);
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('permission_denied');
+    expect(await listIds(fetch, taylor, 'my_drive')).toEqual(before);
+  });
+
+  test('a revoked guest copy stays in the Space Trash and Empty Trash purges nothing', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const spaceId = await createSpace(fetch, alex, 'Shared', 'view');
+    grantGuest(store, spaceId, TAYLOR);
+    const source = await createDoc(fetch, alex, 'Source', spaceId);
+    const dupRes = await duplicate(fetch, taylor, source.id);
+    expect(dupRes.status).toBe(201);
+    const copy = (await dupRes.json()) as AssetLike;
+    const trashRes = await call(fetch, taylor, 'POST', `/v1/workspace/assets/${copy.id}/trash`);
+    expect(trashRes.status).toBe(200);
+    expect(await listIds(fetch, taylor, 'trash')).toContain(copy.id);
+
+    revokeGuest(store, spaceId, TAYLOR);
+
+    expect(await listIds(fetch, taylor, 'trash')).not.toContain(copy.id);
+    const emptyRes = await call(fetch, taylor, 'POST', '/v1/workspace/trash/empty');
+    expect(emptyRes.status).toBe(200);
+    const outcome = (await emptyRes.json()) as { purgedCount: number };
+    expect(outcome.purgedCount).toBe(0);
+    const kept = await getAsset(fetch, alex, copy.id);
+    expect(kept.trashedAt).not.toBeNull();
+    expect(kept.space?.id).toBe(spaceId);
   });
 });

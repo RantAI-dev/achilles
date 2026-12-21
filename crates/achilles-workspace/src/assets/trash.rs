@@ -74,7 +74,10 @@ fn add_ref(by_blob: &mut HashMap<Uuid, (i64, i32)>, blob_id: Uuid, size: i64, co
 
 impl WorkspaceService {
     /// Whether `caller` may trash or restore `row`: its owner, or a manager of its Space.
-    /// In My Drive only the owner ever qualifies; a direct editor grant does not.
+    /// In My Drive only the owner ever qualifies; a direct editor grant does not. A guest
+    /// owner inside a Space qualifies only with viewer standing on the asset (through the
+    /// Space or a direct grant): a revoked guest copy stays in the Space's Trash for its
+    /// managers, so Empty Trash and purge judge the same standing here.
     pub(crate) async fn may_trash_on(
         &self,
         conn: &mut PgConnection,
@@ -82,6 +85,9 @@ impl WorkspaceService {
         row: &AssetRow,
     ) -> Result<bool, WorkspaceError> {
         if row.owner_id == caller.user_id {
+            if caller.is_guest() && row.space_id.is_some() {
+                return self.check_asset_on(conn, caller, row.id, "viewer").await;
+            }
             return Ok(true);
         }
         match row.space_id {
@@ -208,6 +214,7 @@ impl WorkspaceService {
         }
         // A Space deleted while the asset sat in Trash (the delete lands in a later slice)
         // leaves `space_id` pointing at nothing; the asset returns to the owner's My Drive.
+        // A guest's asset never relocates to My Drive that way.
         let fell_back = match row.space_id {
             Some(space_id) => {
                 let locked: Option<Uuid> = sqlx::query_scalar(
@@ -221,6 +228,9 @@ impl WorkspaceService {
             }
             None => false,
         };
+        if fell_back && caller.is_guest() {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         lock_org_storage(&mut tx, caller.org_id).await?;
         for (blob_id, size, count) in asset_blob_refs(&mut tx, caller.org_id, asset_id).await? {
             shift_blob_to_live(&mut tx, caller.org_id, blob_id, size, count).await?;
