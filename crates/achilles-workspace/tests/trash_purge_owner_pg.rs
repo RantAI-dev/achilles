@@ -350,7 +350,14 @@ async fn empty_trash_merges_owned_and_managed_space_rows_across_pages() {
     .await
     .unwrap();
 
-    let emptied = svc.empty_trash(&me, 500, None).await.unwrap();
+    // One call must purge all 450 rows: the production 10 s budget is a wall clock, and under
+    // parallel PG load the walk can cross it mid-purge (partial count, has_more) without any
+    // merge defect. Budget expiry itself is covered by the budget tests; this test proves the
+    // merged walk, so it takes an explicit generous budget.
+    let emptied = svc
+        .empty_trash_within(&me, 500, None, Duration::from_secs(300))
+        .await
+        .unwrap();
     assert_eq!(
         emptied.purged_count, total,
         "both branches purged across pages, each row once"
