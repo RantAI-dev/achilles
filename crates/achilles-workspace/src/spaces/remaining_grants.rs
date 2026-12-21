@@ -208,6 +208,7 @@ impl WorkspaceService {
             purge_at: None,
             created_at: String::new(),
             updated_at: String::new(),
+            ai_excluded: false,
         };
         access.can_share(&asset)
     }

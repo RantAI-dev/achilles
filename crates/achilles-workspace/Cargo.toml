@@ -136,5 +136,11 @@ name = "guest_move_pg"
 path = "tests/guest_move_pg.rs"
 required-features = ["pg-tests"]
 
+# Per-file AI exclusion and the hidden-Space marker, against PostgreSQL.
+[[test]]
+name = "ai_exclusion_pg"
+path = "tests/ai_exclusion_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

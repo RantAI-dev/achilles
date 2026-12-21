@@ -1,5 +1,6 @@
 //! Assets: rows in My Drive or in a Space, owned by one person, shared by direct grants.
 
+pub mod ai_exclusion;
 pub mod create;
 pub mod document_access;
 pub mod duplicate;
@@ -31,7 +32,7 @@ pub use sharing::{
     AssetGrant, CreateGrant, GrantList, GrantSubjectType, GrantSubjectView, GrantTarget, GrantWrite,
 };
 pub use trash_summary::register_job_handlers;
-pub use view::{AccessContext, AssetView, asset_view};
+pub use view::{AccessContext, AssetView, SpaceScope, asset_view};
 
 /// One row of `workspace_assets` with the names list and get queries join in.
 /// `space_name` is set only when the caller may view the Space; timestamps are
@@ -50,6 +51,7 @@ pub struct AssetRow {
     pub purge_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+    pub ai_excluded: bool,
 }
 
 /// Input to the HTTP asset create: a new empty asset in My Drive or in a Space.
@@ -81,5 +83,6 @@ pub struct NewAsset {
     pub kind: AssetKind,
     pub title: String,
     pub space_id: Option<Uuid>,
+    pub ai_excluded: bool,
     pub source: crate::hooks::AssetCreateSource,
 }

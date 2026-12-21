@@ -163,6 +163,7 @@ struct RawListRow {
     file_content_type: Option<String>,
     file_has_thumbnail: Option<bool>,
     file_version_id: Option<Uuid>,
+    ai_excluded: bool,
 }
 
 struct ListRow {
@@ -213,6 +214,7 @@ fn list_row_of(row: RawListRow) -> ListRow {
             purge_at: row.purge_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            ai_excluded: row.ai_excluded,
         },
         updated_sort_key: row.updated_sort_key,
         space_sort_key: row.space_sort_key,
@@ -331,7 +333,8 @@ pub fn list_sql(view: View, sort: AssetSort, after_cursor: bool) -> String {
          b.size AS file_size_bytes, b.content_type AS file_content_type, \
          CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
            AS file_has_thumbnail, \
-         fv.id AS file_version_id \
+         fv.id AS file_version_id, \
+         a.ai_excluded AS ai_excluded \
          FROM workspace_assets a \
          JOIN users u ON u.id = a.owner_id \
          LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \

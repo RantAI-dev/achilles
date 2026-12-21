@@ -235,6 +235,8 @@ export function toAssetResponse(
     title: asset.title,
     owner: { id: asset.ownerId, displayName: owner?.displayName ?? '' },
     space,
+    aiExcluded: asset.aiExcluded,
+    spaceScope: asset.spaceId === null ? 'my_drive' : space !== null ? 'visible_space' : 'hidden_space',
     isStarred: store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id)),
     createdAt: asset.createdAt,
     updatedAt: asset.updatedAt,

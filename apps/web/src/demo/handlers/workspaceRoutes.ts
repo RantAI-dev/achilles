@@ -6,6 +6,7 @@ import {
   handleListAssets,
   handleMoveAsset,
   handleRenameAsset,
+  handleUpdateAssetAiExclusion,
 } from './workspaceAssets';
 import { handleStarAsset, handleUnstarAsset } from './workspaceAssetStars';
 import { handleCreateGrant, handleDeleteGrant, handleListGrants, handleUpdateGrant } from './workspaceGrants';
@@ -67,6 +68,7 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/settings', true, { GET: handleGetWorkspaceSettings, PATCH: handlePatchWorkspaceSettings }],
   ['/v1/workspace/assets', true, { GET: handleListAssets, POST: handleCreateAsset }],
   ['/v1/workspace/assets/:assetId', true, { GET: handleGetAsset, PATCH: handleRenameAsset, DELETE: handlePurgeAsset }],
+  ['/v1/workspace/assets/:assetId/ai-exclusion', true, { PATCH: handleUpdateAssetAiExclusion }],
   ['/v1/workspace/assets/:assetId/trash', true, { POST: handleTrashAsset }],
   ['/v1/workspace/assets/:assetId/restore', true, { POST: handleRestoreAsset }],
   ['/v1/workspace/trash/empty', true, { POST: handleEmptyTrash }],

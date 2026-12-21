@@ -241,6 +241,28 @@ pub struct FileSummaryView {
     pub has_thumbnail: bool,
 }
 
+/// Where an asset sits for this caller, without naming a Space they cannot view:
+/// `my_drive` (no Space), `visible_space` (the caller views the Space, so `space`
+/// is populated) or `hidden_space` (the asset is in a Space the caller cannot view,
+/// so `space` stays `None` and no Space id or name reaches the wire).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpaceScope {
+    MyDrive,
+    VisibleSpace,
+    HiddenSpace,
+}
+
+impl SpaceScope {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::MyDrive => "my_drive",
+            Self::VisibleSpace => "visible_space",
+            Self::HiddenSpace => "hidden_space",
+        }
+    }
+}
+
 /// One asset as the API returns it, already judged for this caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetView {
@@ -261,6 +283,11 @@ pub struct AssetView {
     /// The file summary on list rows and single reads; `None` for every non-file asset
     /// and for a file with no current version.
     pub file_summary: Option<FileSummaryView>,
+    /// Whether AI governance excludes this file per-file; always present on the wire.
+    pub ai_excluded: bool,
+    /// The asset's Space scope for this caller; `visible_space` populates `space`,
+    /// `hidden_space` never does.
+    pub space_scope: SpaceScope,
 }
 
 /// Whether a guest may not copy this asset into My Drive. A guest duplicating a Space
@@ -371,6 +398,11 @@ pub fn asset_view(
         }),
         _ => None,
     };
+    let space_scope = match space_id {
+        None => SpaceScope::MyDrive,
+        Some(id) if ctx.viewer_space_ids.contains(&id) => SpaceScope::VisibleSpace,
+        Some(_) => SpaceScope::HiddenSpace,
+    };
 
     AssetView {
         id: row.id,
@@ -393,6 +425,8 @@ pub fn asset_view(
         },
         current_version: None,
         file_summary: None,
+        ai_excluded: row.ai_excluded,
+        space_scope,
     }
 }
 

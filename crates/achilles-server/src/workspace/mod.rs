@@ -313,6 +313,11 @@ pub(crate) struct AssetResponse {
     /// The file summary for a file asset with a current version; `null` for every other
     /// kind. Present on list rows too, unlike `currentVersion`.
     pub file_summary: Option<FileSummaryResponse>,
+    /// Whether AI governance excludes this file per-file.
+    pub ai_excluded: bool,
+    /// `my_drive`, `visible_space` (then `space` is populated) or `hidden_space`
+    /// (the asset sits in a Space the caller cannot view; `space` stays `null`).
+    pub space_scope: String,
 }
 
 impl From<AssetView> for AssetResponse {
@@ -334,6 +339,8 @@ impl From<AssetView> for AssetResponse {
             access: AssetAccessResponse::from(asset.access),
             current_version: asset.current_version.map(CurrentVersionResponse::from),
             file_summary: asset.file_summary.map(FileSummaryResponse::from),
+            ai_excluded: asset.ai_excluded,
+            space_scope: asset.space_scope.as_str().to_owned(),
         }
     }
 }
