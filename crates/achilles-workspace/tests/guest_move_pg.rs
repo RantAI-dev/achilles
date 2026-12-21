@@ -602,3 +602,129 @@ async fn a_revoked_guest_copy_stays_in_the_space_trash() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn a_guests_trash_lists_only_their_own_assets() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let svc = service(pool.clone());
+    let owner_id = member(&pool, org_id, OrgRole::Owner).await;
+    let guest_id = member(&pool, org_id, OrgRole::Guest).await;
+    let owner = caller(owner_id, org_id, OrgRole::Owner);
+    let guest = caller(guest_id, org_id, OrgRole::Guest);
+
+    let space_id = company_space(&svc, &owner, "Shared", DefaultAccess::View).await;
+    grant_guest_space(&pool, org_id, space_id, guest_id).await;
+    // Someone else's trashed asset in a Space the guest views.
+    let others = doc(&svc, &owner, "Others trashed", Some(space_id)).await;
+    svc.trash_asset(&owner, others).await.unwrap();
+    // Someone else's trashed My Drive asset carrying a direct grant to the guest.
+    let granted = doc(&svc, &owner, "Granted trashed", None).await;
+    grant_guest_asset(&pool, &owner, granted, guest_id, AssetRole::Viewer).await;
+    svc.trash_asset(&owner, granted).await.unwrap();
+    // The guest's own trashed asset.
+    let mine = doc(&svc, &guest, "Mine trashed", None).await;
+    svc.trash_asset(&guest, mine).await.unwrap();
+
+    let listed = svc
+        .list_assets(&guest, &query(View::Trash, None), None)
+        .await
+        .unwrap();
+    let ids: Vec<Uuid> = listed.data.iter().map(|view| view.id).collect();
+    assert!(
+        ids.contains(&mine),
+        "the guest's own trashed asset lists: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&others),
+        "another owner's Space trashed asset never lists for the guest: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&granted),
+        "a granted trashed asset owned by someone else never lists for the guest: {ids:?}"
+    );
+
+    pool.close().await;
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_guest_restore_of_an_orphaned_space_asset_is_refused() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org_id = org(&pool).await;
+    let svc = service(pool.clone());
+    let owner_id = member(&pool, org_id, OrgRole::Owner).await;
+    let guest_id = member(&pool, org_id, OrgRole::Guest).await;
+    let owner = caller(owner_id, org_id, OrgRole::Owner);
+    let guest = caller(guest_id, org_id, OrgRole::Guest);
+
+    let space_id = company_space(&svc, &owner, "Shared", DefaultAccess::View).await;
+    grant_guest_space(&pool, org_id, space_id, guest_id).await;
+    let source = doc(&svc, &owner, "Source", Some(space_id)).await;
+    let copy = svc.duplicate_asset(&guest, source, None).await.unwrap();
+    svc.trash_asset(&guest, copy.id).await.unwrap();
+    // A direct viewer grant keeps the guest's viewer standing on the copy (inserted
+    // beside the tuples, as a grant written while someone else owned the asset would be).
+    sqlx::query(
+        "INSERT INTO workspace_asset_grants (id, org_id, asset_id, subject_type, subject_id, role, granted_by) \
+         VALUES ($1, $2, $3, 'guest', $4, 'viewer', $5)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org_id)
+    .bind(copy.id)
+    .bind(guest_id)
+    .bind(owner_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+         (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) \
+         VALUES ($1, $2, 'asset', $3, 'viewer', 'guest', $4, NULL)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org_id)
+    .bind(copy.id)
+    .bind(guest_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Orphan the copy: its Space row is gone, a state the FK otherwise forbids.
+    let orphan = Uuid::now_v7();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("SET LOCAL session_replication_role = 'replica'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE workspace_assets SET space_id = $1 WHERE org_id = $2 AND id = $3")
+        .bind(orphan)
+        .bind(org_id)
+        .bind(copy.id)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let err = svc.restore_asset(&guest, copy.id).await.unwrap_err();
+    assert_eq!(
+        code_of(&err).as_str(),
+        "permission_denied",
+        "a guest orphan restore is refused, never relocated to My Drive: {err:?}"
+    );
+    let row: (Option<Uuid>, Option<String>) = sqlx::query_as(
+        "SELECT space_id, to_char(trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+         FROM workspace_assets WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(copy.id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row.0, Some(orphan), "the copy was not relocated");
+    assert!(row.1.is_some(), "the copy stays trashed");
+
+    pool.close().await;
+    db.finish().await;
+}
