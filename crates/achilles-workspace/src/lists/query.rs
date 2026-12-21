@@ -258,12 +258,13 @@ pub fn list_sql(view: View, sort: AssetSort, after_cursor: bool) -> String {
         // Only what the caller may restore: their own assets, plus any asset in a Space
         // they manage (`$14`). A guest's own Space asset lists only with viewer standing
         // on its Space (`$7`) or a direct grant, as in Starred: a revoked guest copy
-        // stays in the Space's Trash for its managers.
+        // stays in the Space's Trash for its managers. The viewer and grant branches sit
+        // inside the owner branch, so another owner's trashed asset never lists here.
         View::Trash => format!(
-            "((a.owner_id = $2 AND NOT ('guest' = ANY($8::text[]) AND a.space_id IS NOT NULL)) \
-             OR a.space_id = ANY($14) \
-             OR ('guest' = ANY($8::text[]) AND a.space_id = ANY($7)) \
-             OR ('guest' = ANY($8::text[]) AND {GRANT_EXISTS}))"
+            "((a.owner_id = $2 AND (NOT ('guest' = ANY($8::text[]) AND a.space_id IS NOT NULL) \
+             OR a.space_id = ANY($7) \
+             OR {GRANT_EXISTS})) \
+             OR a.space_id = ANY($14))"
         ),
     };
     let trash_filter = if view == View::Trash {
