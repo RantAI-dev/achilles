@@ -7,9 +7,13 @@
 // cases run on both doors in tests/contract/workspace-guest-duplicate.contract.test.ts, and the
 // Space cases here put the guest on an asset inside a Space through the store and a direct grant.
 import { describe, expect, test } from 'bun:test';
+import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
+import { guestSpaceKey } from '../workspaceStore';
+
+const ORG_ID = orgFixture.id;
 
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
 const MAYA = usersFixture.find((u) => u.email === 'maya@rantai.test')!.id;
@@ -312,6 +316,9 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
     const record = store.workspace.assets.get(seed.id)!;
     const ownedId = crypto.randomUUID();
     store.workspace.assets.set(ownedId, { ...record, id: ownedId, title: 'Guest in space', ownerId: TAYLOR, spaceId });
+    // The guest's standing in the Space is the viewer tuple: ownership alone does not
+    // make a guest a viewer of a Space asset (the server names only `owner` there).
+    store.workspace.guestSpaceAccess.set(guestSpaceKey(ORG_ID, spaceId, TAYLOR), { viewer: true, editor: false });
 
     expect((await fetched(fetch, taylor, ownedId)).access.canDuplicate).toBe(true);
     const res = await duplicate(fetch, taylor, ownedId, {});

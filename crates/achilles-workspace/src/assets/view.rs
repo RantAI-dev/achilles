@@ -283,6 +283,9 @@ pub(crate) const fn guest_copy_refused(
 /// with `check` (acceptance A14): `can_rename` is `editor` on the asset and
 /// `can_duplicate` is `viewer`, except that a guest who does not own the source and is
 /// not an editor of its Space never duplicates into My Drive (`guest_copy_refused`).
+/// A guest's ownership inside a Space counts only with Space viewer or grant standing
+/// under the guest subject: pre-demotion owner tuples name the `user` subject, so a
+/// member turned guest holds no viewer there, and a revoked guest copy is out of reach.
 /// A trashed asset refuses every mutation with `409 asset_trashed`, so all four flags
 /// read false there; reading it and restoring it stay available.
 /// A My Drive owner holds an explicit `editor` tuple; in a Space, editing comes through
@@ -329,16 +332,20 @@ pub fn asset_view(
             || grant_role == Some(AssetRole::Editor));
     let can_move = !trashed
         && (if ctx.caller_is_guest {
-            owner
+            owner && space_id.is_none()
         } else if space_id.is_some() {
             in_editor_space
         } else {
             owner
         });
     let can_share = !trashed && ctx.can_share(row);
-    let can_duplicate = !trashed
-        && !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space)
-        && (owner || in_viewer_space || grant_role.is_some());
+    // Viewer standing the duplicate request's `check` would see: a guest owner in a
+    // Space needs a viewer Space or a grant under the guest subject (see the doc above).
+    let has_viewer = (owner && (!ctx.caller_is_guest || space_id.is_none()))
+        || in_viewer_space
+        || grant_role.is_some();
+    let can_duplicate =
+        !trashed && !guest_copy_refused(ctx.caller_is_guest, owner, in_editor_space) && has_viewer;
 
     let space = match (space_id, &row.space_name) {
         (Some(id), Some(name)) if ctx.viewer_space_ids.contains(&id) => Some(AssetSpace {
