@@ -40,6 +40,14 @@ impl WorkspaceService {
         // The organization is locked before the source row, the order every duplicate hook assumes.
         lock_organization_shared(&mut tx, caller.org_id).await?;
         let source = lock_live_asset_shared(&mut tx, caller.org_id, asset_id).await?;
+        // Judged again under the source lock: viewer revoked while this request
+        // waited for it refuses here, on this transaction's connection.
+        if !self
+            .check_asset_on(&mut tx, caller, asset_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
         let dest_space = match source.space_id {
             Some(space_id)
                 if self

@@ -534,6 +534,14 @@ pub(crate) async fn run_list(
 
     let grants = grant_roles(conn, caller.org_id, &rows, &principal_types, &principal_ids).await?;
     let stars = starred_ids(conn, caller.org_id, caller.user_id, &rows).await?;
+    // Only a guest caller's owner standing reads direct viewer tuples (see
+    // `assets::view`): a pre-demotion My Drive asset carries none under the
+    // guest subject, so its row offers no duplicate the request would refuse.
+    let guest_viewers = if access.caller_is_guest {
+        guest_viewer_tuples(conn, caller.org_id, &rows, &principal_types, &principal_ids).await?
+    } else {
+        HashSet::new()
+    };
     let data = rows
         .iter()
         .map(|entry| {
@@ -542,6 +550,7 @@ pub(crate) async fn run_list(
                 &entry.row,
                 grants.get(&entry.row.id).copied(),
                 stars.contains(&entry.row.id),
+                guest_viewers.contains(&entry.row.id),
             );
             view.file_summary = entry.file_summary.clone();
             view
@@ -584,6 +593,35 @@ async fn grant_roles(
             .or_insert(role);
     }
     Ok(best)
+}
+
+/// The listed assets carrying a direct `viewer` tuple for any of the caller's
+/// principals: a guest owner's standing on their My Drive assets (see `run_list`).
+async fn guest_viewer_tuples(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    rows: &[ListRow],
+    principal_types: &[&str],
+    principal_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, WorkspaceError> {
+    if rows.is_empty() || principal_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<Uuid> = rows.iter().map(|entry| entry.row.id).collect();
+    let held: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT object_id FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'asset' AND relation = 'viewer' \
+           AND subject_relation IS NULL AND object_id = ANY($2) \
+           AND (subject_type, subject_id) IN \
+               (SELECT unnest($3::text[]), unnest($4::uuid[]))",
+    )
+    .bind(org_id)
+    .bind(&ids)
+    .bind(principal_types)
+    .bind(principal_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(held.into_iter().collect())
 }
 
 /// The subset of the listed assets the caller starred.

@@ -154,5 +154,11 @@ name = "space_delete_pg"
 path = "tests/space_delete_pg.rs"
 required-features = ["pg-tests"]
 
+# Authorization rechecked under the asset row lock, and the demoted-guest My Drive offer.
+[[test]]
+name = "asset_lock_auth_pg"
+path = "tests/asset_lock_auth_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

@@ -8,6 +8,9 @@ mod pg;
 #[path = "postgres/idempotency.rs"]
 mod idempotency;
 
+#[path = "postgres/lead_lock.rs"]
+mod lead_lock;
+
 use std::sync::Arc;
 
 use achilles_auth::OrgRole;
