@@ -1,6 +1,8 @@
-import type { Conversation, Member } from '../api/clients/chat';
-import { canViewApproval, canViewAsset, canViewMeeting, canViewProject } from '../lib/permissions';
+import { demoRuntime } from '../api/demoRuntime';
+import { canViewApproval, canViewMeeting, canViewProject } from '../lib/permissions';
 import type {
+  AgentAuditEntry,
+  AgentAuditOutcome,
   AgentDefinition,
   AiExcludedFolder,
   ApprovalRequest,
@@ -18,65 +20,103 @@ import { canAgentRetrieveServerAsset, serverRetrievalCheck } from './cachedWorks
 /**
  * Who may read a channel invocation's answer, and what that answer may say.
  *
- * A channel answer is shared with every current member, so it may use only
- * Workspace files every active member may read. Anything less — an unknown
- * channel, a roster that cannot be read whole, a member with no profile —
- * falls back to the caller's private view alone. Member ids are never
- * silently dropped and partial ("some members can") access never counts.
+ * Door 1 resolves the audience against the live demo store through the
+ * sanctioned demoRuntime door — never a cached roster — and Door 2 (the real
+ * server, or an api-only build with no demo runtime) has no endpoint that
+ * resolves channel members and their Workspace rights together, so a channel
+ * invocation there is always answered to the caller alone.
  */
-export type ChannelAudience = { kind: 'shared'; members: UserProfile[] } | { kind: 'private' };
-
-export function resolveChannelAudience(args: {
+export function liveChannelSharedAssetIds(args: {
   isDemoMode: boolean;
   channelId?: string;
   callerId: string;
-  conversations: Conversation[] | undefined;
-  members: Member[] | undefined;
-  users: UserProfile[];
-}): ChannelAudience {
-  // Door 2 (the real server) has no endpoint that resolves a channel's
-  // members and their Workspace rights together, so a channel invocation
-  // there is answered to the caller alone, never posted to the channel.
-  if (!args.isDemoMode || !args.channelId) return { kind: 'private' };
-  const conversation = args.conversations?.find((c) => c.id === args.channelId);
-  if (!conversation || !args.members || args.members.length === 0) return { kind: 'private' };
-  // A short roster is an unread roster: someone is missing and unnamed.
-  if (conversation.memberCount > 0 && args.members.length !== conversation.memberCount) {
-    return { kind: 'private' };
+  candidateAssetIds: string[];
+}): string[] | null {
+  if (!args.isDemoMode || !args.channelId || !demoRuntime?.resolveChannelWorkspaceIntersection) {
+    return null;
   }
-  const active: UserProfile[] = [];
-  for (const row of args.members) {
-    const user = args.users.find((u) => u.id === row.userId);
-    if (!user) return { kind: 'private' };
-    // Confirmed inactive rows (removed or deactivated members) do not
-    // restrict the answer; every active member, guests included, does.
-    if (row.isActive && !active.some((u) => u.id === user.id)) active.push(user);
-  }
-  if (active.length === 0 || !active.some((u) => u.id === args.callerId)) {
-    return { kind: 'private' };
-  }
-  return { kind: 'shared', members: active };
+  const resolved = demoRuntime.resolveChannelWorkspaceIntersection(
+    args.channelId,
+    args.callerId,
+    args.candidateAssetIds
+  );
+  return resolved.kind === 'shared' && resolved.assetIds.length > 0 ? resolved.assetIds : null;
 }
 
 /**
- * The exact audience intersection of the caller's allowed assets: an asset
- * stays only when every active channel member may read it and no governance
- * exclusion applies. Rights are judged from the rows already listed, so a
- * Space whose other members' grants no listed row proves is closed to this
- * answer — failing closed is the point.
+ * The caller's allowed assets that are also in the live audience intersection,
+ * with the governance exclusion check applied on top of the live result.
  */
 export function intersectAssetsForChannelAudience(
   callerAllowed: WorkspaceAsset[],
-  members: UserProfile[],
+  sharedAssetIds: readonly string[],
   spaces: WorkspaceSpace[],
-  teams: Team[],
   aiExcludedFolders: AiExcludedFolder[]
 ): WorkspaceAsset[] {
+  const ids = new Set(sharedAssetIds);
   return callerAllowed.filter(
-    (asset) =>
-      serverRetrievalCheck(asset, spaces, aiExcludedFolders).allowed &&
-      members.every((member) => canViewAsset(member, asset, spaces, teams))
+    (asset) => ids.has(asset.id) && serverRetrievalCheck(asset, spaces, aiExcludedFolders).allowed
   );
+}
+
+export interface ChannelAuditFields {
+  outcome: AgentAuditOutcome;
+  reason: string;
+  prompt: string;
+  retrievedAssetIds: string[];
+}
+
+/**
+ * The broadly visible audit fields for a channel invocation. Shared: only the
+ * posted intersection ids, an allowed outcome, and the raw prompt. Private
+ * fallback: nothing caller-scoped at all — no retrieved ids, no filtered
+ * outcome, and no prompt that could name a refused file.
+ */
+export function channelAuditFields(args: {
+  deliverShared: boolean;
+  sharedAssetIds: string[];
+  callerRetrievedAssetIds: string[];
+  prompt: string;
+}): ChannelAuditFields {
+  if (args.deliverShared) {
+    return {
+      outcome: 'allowed',
+      reason: channelAuditReason(args.sharedAssetIds.length),
+      prompt: args.prompt,
+      retrievedAssetIds: [...args.sharedAssetIds],
+    };
+  }
+  void args.callerRetrievedAssetIds;
+  return {
+    outcome: 'blocked',
+    reason: 'Answered privately to caller.',
+    prompt: '[Channel request answered privately]',
+    retrievedAssetIds: [],
+  };
+}
+
+const DIRTY_REASON_WORDING =
+  /suppressed|withheld|blocked|refused|confidential|restricted|excluded|omitted|zero-leak/i;
+
+/**
+ * Sanitizes persisted channel audit entries on hydration: old rows recorded
+ * refused ids, a filtered outcome, and refusal wording that a broadly
+ * visible audit surface must never show again. Non-channel entries are
+ * returned untouched, and a clean channel reason is kept as-is.
+ */
+export function sanitizeChannelAuditLogs(entries: AgentAuditEntry[]): AgentAuditEntry[] {
+  return entries.map((entry) => {
+    if (!entry.channelId) return entry;
+    const retrieved = entry.retrievedAssetIds ?? [];
+    const outcome: AgentAuditOutcome =
+      entry.outcome === 'filtered' ? (retrieved.length > 0 ? 'allowed' : 'blocked') : entry.outcome;
+    const reason = DIRTY_REASON_WORDING.test(entry.reason)
+      ? retrieved.length > 0
+        ? channelAuditReason(retrieved.length)
+        : 'No sources retrieved for the channel audience.'
+      : entry.reason;
+    return { ...entry, outcome, reason, blockedAssetIds: [] };
+  });
 }
 
 /** A shared channel answer names only approved files: no folders, no refusals. */
