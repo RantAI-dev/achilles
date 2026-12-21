@@ -36,18 +36,21 @@ export async function createTcSidecars(
   image: string,
   createdSidecars: string[],
   createdFile?: string,
+  runToken?: string,
 ): Promise<void> {
   const targets: [string, string][] = [
     [shapedSidecar, shapedContainer],
     [livekitSidecar, livekitContainer],
   ];
   for (const [name, target] of targets) {
-    await dockerCmd([
-      "run", "-d", "--name", name,
+    const args = ["run", "-d", "--name", name];
+    if (runToken) args.push("--label", `achilles.w3128.run=${runToken}`);
+    args.push(
       "--network", `container:${target}`,
       "--cap-add", "NET_ADMIN",
       "--entrypoint", "sleep", image, "infinity",
-    ]);
+    );
+    await dockerCmd(args);
     createdSidecars.push(name);
     if (createdFile) appendFileSync(createdFile, `${name}\n`);
   }

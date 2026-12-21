@@ -49,11 +49,14 @@ function firstMark(samples: Sample[], key: MarkKey, fromTs: number, toTs: number
   return samples.find((s) => s.ts >= fromTs && s.ts <= toTs && MARK_OF(s, key) !== "") ?? null;
 }
 
-/** A mark only counts as cleared while the person is present in that view and unmarked. */
+/**
+ * A tile mark only counts as cleared while the person's tile is present and unmarked;
+ * hostList tracks only the list badge (the sampler does not separately record roster-row presence).
+ */
 export function presentFor(key: MarkKey, s: Sample): boolean {
-  return key === "hostTile" || key === "hostList"
-    ? s.hostOk && s.inMeeting
-    : s.ownOk && s.ownInMeeting;
+  if (key === "hostTile") return s.hostOk && s.inMeeting;
+  if (key === "hostList") return s.hostOk;
+  return s.ownOk && s.ownInMeeting;
 }
 
 /**
@@ -102,13 +105,10 @@ export function computeLongestGapMs(samples: Sample[], appliedTs: number, clearT
         s.frames >= prev.frames &&
         s.lastFrame >= prev.lastFrame &&
         s.pageNow >= prev.pageNow;
-      if (sameTimeline && s.lastFrame > prev.lastFrame) {
-        const pollSpan = s.pageNow - prev.pageNow;
-        // Only count inter-sample lastFrame delta when a single frame arrived OR polls ran
-        // promptly (<= 1 s apart), so a slow poll during healthy playback never looks frozen.
-        if (s.frames === prev.frames + 1 || pollSpan <= 1000) {
-          longest = Math.max(longest, s.lastFrame - prev.lastFrame);
-        }
+      if (sameTimeline && s.frames === prev.frames + 1 && s.lastFrame > prev.lastFrame) {
+        // Exactly one frame arrived between samples, so lastFrame - prev.lastFrame is its true gap.
+        // Multi-frame jumps during healthy playback are excluded; open stalls are tracked via pageNow - lastFrame.
+        longest = Math.max(longest, s.lastFrame - prev.lastFrame);
       }
     }
     prev = s;
@@ -131,7 +131,12 @@ export function findVideoResumed(samples: Sample[], clearTs: number): Sample | n
       prevValid = s;
       continue;
     }
-    if (s.videoGen > 0 && prevValid.videoGen > 0 && s.videoGen !== prevValid.videoGen) {
+    const reset =
+      (s.videoGen > 0 && prevValid.videoGen > 0 && s.videoGen !== prevValid.videoGen) ||
+      s.pageNow < prevValid.pageNow ||
+      s.lastFrame < prevValid.lastFrame ||
+      s.frames < prevValid.frames;
+    if (reset) {
       if (s.frames > 0 || s.lastFrame > 0) return s;
       prevValid = s;
       continue;
