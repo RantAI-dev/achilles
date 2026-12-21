@@ -5312,6 +5312,7 @@ export const AchillesProvider: React.FC<{
           reason: auditReason,
           retrievedAssetIds: channelFields?.retrievedAssetIds ?? retrievedAssetIds,
           blockedAssetIds: channelFields ? [] : blockedAssetIds,
+          ...(channelFields ? { channelAudienceVerified: true } : {}),
           timestamp,
         };
         setAgentAuditLogs((prev) => [entry, ...prev]);

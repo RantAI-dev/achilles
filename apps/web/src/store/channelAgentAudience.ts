@@ -104,6 +104,7 @@ const DIRTY_REASON_WORDING =
   /suppressed|withheld|blocked|refused|confidential|restricted|excluded|omitted|zero-leak/i;
 
 function isVerifiedCleanChannelAudit(entry: AgentAuditEntry): boolean {
+  if (entry.channelAudienceVerified !== true) return false;
   if ((entry.blockedAssetIds?.length ?? 0) > 0) return false;
   if (DIRTY_REASON_WORDING.test(entry.reason)) return false;
   if (entry.outcome === 'allowed') {
@@ -121,9 +122,9 @@ function isVerifiedCleanChannelAudit(entry: AgentAuditEntry): boolean {
 
 /**
  * Sanitizes persisted channel audit entries on hydration: any legacy channel
- * row whose shared delivery and prompt redaction cannot be established is
- * redacted completely (no caller-only ids, no raw prompt, no filtered outcome,
- * no refusal wording). Non-channel entries are returned untouched.
+ * row lacking the explicit `channelAudienceVerified` marker (or failing the
+ * clean-row invariants) is redacted completely so legacy caller-only ids or
+ * raw prompts can never leak. Non-channel entries are returned untouched.
  */
 export function sanitizeChannelAuditLogs(entries: AgentAuditEntry[]): AgentAuditEntry[] {
   return entries.map((entry) => {
@@ -136,6 +137,7 @@ export function sanitizeChannelAuditLogs(entries: AgentAuditEntry[]): AgentAudit
       reason: 'No sources retrieved for the channel audience.',
       retrievedAssetIds: [],
       blockedAssetIds: [],
+      channelAudienceVerified: true,
     };
   });
 }

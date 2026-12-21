@@ -265,9 +265,26 @@ describe('sanitizeChannelAuditLogs', () => {
     expect(legacyWithIds.retrievedAssetIds).toEqual([]);
     expect(legacyWithIds.blockedAssetIds).toEqual([]);
     expect(legacyWithIds.reason).toBe('No sources retrieved for the channel audience.');
+    // Legacy row whose raw prompt happens to match '[Channel request]' (without
+    // channelAudienceVerified) is still redacted and never preserved as allowed.
+    const [legacyCoincidentPrompt] = sanitizeChannelAuditLogs([
+      {
+        ...base,
+        id: 'a3',
+        outcome: 'allowed',
+        prompt: '[Channel request]',
+        reason: 'Retrieved 1 asset(s) for the channel audience.',
+        retrievedAssetIds: [GUIDE],
+        blockedAssetIds: [],
+      },
+    ]);
+    expect(legacyCoincidentPrompt.outcome).toBe('blocked');
+    expect(legacyCoincidentPrompt.retrievedAssetIds).toEqual([]);
+    expect(legacyCoincidentPrompt.blockedAssetIds).toEqual([]);
+    expect(legacyCoincidentPrompt.channelAudienceVerified).toBe(true);
   });
 
-  it('leaves non-channel entries untouched and preserves already-redacted clean channel entries', () => {
+  it('leaves non-channel entries untouched and preserves verified clean channel entries', () => {
     const [priv] = sanitizeChannelAuditLogs([
       { ...base, channelId: undefined, surface: 'agents-playground' },
     ]);
@@ -281,6 +298,7 @@ describe('sanitizeChannelAuditLogs', () => {
         reason: 'Retrieved 1 asset(s) for the channel audience.',
         retrievedAssetIds: [GUIDE],
         blockedAssetIds: [],
+        channelAudienceVerified: true,
       },
     ]);
     expect(cleanShared.outcome).toBe('allowed');

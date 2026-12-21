@@ -659,6 +659,8 @@ export interface AgentAuditEntry {
   reason: string;
   retrievedAssetIds: string[];
   blockedAssetIds: string[];
+  /** Explicit post-redaction marker on channel audits so legacy rows never pass as verified. */
+  channelAudienceVerified?: boolean;
   timestamp: string;
 }
 
