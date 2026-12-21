@@ -88,6 +88,10 @@ name = "access_frames_pg"
 required-features = ["pg-tests"]
 
 [[test]]
+name = "share_link_creator_frames_pg"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "meetings_pg"
 required-features = ["pg-tests"]
 

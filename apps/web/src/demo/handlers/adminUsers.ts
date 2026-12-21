@@ -25,6 +25,7 @@ import {
 } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller, validateDisplayName } from './auth';
 import { publishMemberUpdatedForUser } from './chatEvents';
+import { publishShareLinkOpenerHints } from '../accessRevokedEvents';
 import { handOverOwnedChannels } from './chatRoles';
 import { queueMemberDeactivated } from '../callsClosers';
 import { randomUuid } from '../../lib/randomUuid';
@@ -265,6 +266,8 @@ export function handleDeactivateUser(ctx: RequestContext): Response {
   ctx.store.revokeOrgSessions(targetUser.id, caller.orgId);
   ctx.store.audit(caller.orgId, 'member.deactivated', 'user', targetUser.id);
   handOverOwnedChannels(ctx.store, caller.orgId, targetUser.id);
+  // Their live share links stop working with the membership: open tabs re-read at once.
+  publishShareLinkOpenerHints(ctx.store, caller.orgId, [targetUser.id]);
   queueMemberDeactivated(ctx.store, caller.orgId, targetUser.id);
   publishMemberUpdatedForUser(ctx.store, caller.orgId, targetUser.id, false);
 

@@ -50,6 +50,8 @@ export const MAX_TIMER_MS = 2_147_483_647;
 
 /** The end date an ask is under way for: one ask per reached end date, never a loop. */
 let askedEndKey: string | null = null;
+/** The link an after-a-hint ask is under way for: hints arriving together ask once. */
+let frameAskKey: string | null = null;
 let generation = 0;
 /** Counts opens, so an answer asked for by an earlier open cannot touch or end a later one. */
 let opens = 0;
@@ -101,6 +103,7 @@ function endOpenedShareLink(message: string): void {
 
 export function setOpenedShareLink(opened: OpenedShareLink): void {
   askedEndKey = null;
+  frameAskKey = null;
   opens += 1;
   state = { opened, ended: null };
   emit();
@@ -128,6 +131,7 @@ export function shareLinkGeneration(): number {
 export function resetShareLinkSession(): void {
   generation += 1;
   askedEndKey = null;
+  frameAskKey = null;
   if (state === NOTHING) return;
   state = NOTHING;
   emit();
@@ -194,6 +198,94 @@ function endShareLink(frame: unknown): void {
   );
 }
 
+/** Takes a fresh open answer into the opened copy: asset, link role and end date together. */
+function applyShareLinkAnswer(
+  current: OpenedShareLink,
+  answer: Awaited<ReturnType<typeof openShareLink>>
+): void {
+  if (!state.opened) return;
+  // A star taken off while the question was out is newer than the answer.
+  const unstarred = current.asset.isStarred && !state.opened.asset.isStarred;
+  state = {
+    opened: {
+      ...state.opened,
+      asset: unstarred ? { ...answer.asset, isStarred: false } : answer.asset,
+      linkRole: answer.link.role,
+      expiresAt: answer.link.expiresAt ?? null,
+    },
+    ended: state.ended,
+  };
+  emit();
+}
+
+/**
+ * Whether one `permission.revoked` hint can reach the opened file: it names this asset, this
+ * asset's Space, or neither (a bare hint — the frame is never the decision, the re-ask is).
+ */
+function frameAsksShareLinkRecheck(frame: unknown, opened: OpenedShareLink): boolean {
+  const obj = asRecord(frame);
+  if (obj?.type !== 'event') return false;
+  const event = asRecord(obj.event);
+  if (event?.type !== 'permission.revoked') return false;
+  const data = asRecord(event.data);
+  const frameAssetId = data && typeof data.assetId === 'string' ? data.assetId : null;
+  if (frameAssetId !== null && frameAssetId !== opened.assetId) return false;
+  const frameSpaceId = data && typeof data.spaceId === 'string' ? data.spaceId : null;
+  const openedSpaceId = opened.asset.space?.id ?? null;
+  if (frameSpaceId !== null && openedSpaceId !== null && frameSpaceId !== openedSpaceId) return false;
+  return true;
+}
+
+/**
+ * A revocation hint for the opened file: the creator may have lost the right to share, which
+ * no tuple of this person's names. Ask again by link id — answered keeps the file (the link
+ * still admits, or its end moved), refused ends what the link gave. Any other failure leaves
+ * the file as it is; the reconnect path ends the link view on its own.
+ */
+function recheckOpenedShareLink(
+  frame: unknown,
+  transport: Parameters<typeof openShareLink>[0]
+): void {
+  const current = state.opened;
+  if (!current || !frameAsksShareLinkRecheck(frame, current)) return;
+  const key = `${current.linkId}|${current.epoch}|${current.userId}`;
+  if (frameAskKey === key) return;
+  frameAskKey = key;
+  const askedGeneration = generation;
+  const askedOpens = opens;
+  const sameTab = () =>
+    generation === askedGeneration &&
+    opens === askedOpens &&
+    state.opened?.linkId === current.linkId &&
+    state.opened?.epoch === current.epoch &&
+    state.opened?.userId === current.userId;
+  openShareLink(transport, { linkId: current.linkId })
+    .then((answer) => {
+      if (frameAskKey === key) frameAskKey = null;
+      if (!sameTab() || !state.opened) return;
+      const answerEnd = answer.link.expiresAt ? Date.parse(answer.link.expiresAt) : NaN;
+      if (!Number.isNaN(answerEnd) && answerEnd <= Date.now()) {
+        endOpenedShareLink(SHARE_LINK_EXPIRED_MESSAGE);
+        return;
+      }
+      askedEndKey = null;
+      applyShareLinkAnswer(current, answer);
+    })
+    .catch((err: unknown) => {
+      if (frameAskKey === key) frameAskKey = null;
+      if (!sameTab()) return;
+      if (
+        isApiError(err, 'share_link_revoked') ||
+        isApiError(err, 'not_found') ||
+        isApiError(err, 'permission_denied')
+      ) {
+        endOpenedShareLink('This share link was revoked.');
+      } else if (isApiError(err, 'share_link_expired')) {
+        endOpenedShareLink(SHARE_LINK_EXPIRED_MESSAGE);
+      }
+    });
+}
+
 /**
  * Follows the link's end for as long as the shell is there, whichever module is on screen: its
  * frames, missed frames after a drop or a resync, and its end by time. Why it ended is forgotten once
@@ -211,9 +303,12 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
 
   useEffect(() => {
     if (!ws) return;
-    const offFrame = ws.onFrame(endShareLink);
+    const offFrame = ws.onFrame((frame) => {
+      endShareLink(frame);
+      recheckOpenedShareLink(frame, transport);
+    });
     return offFrame;
-  }, [ws]);
+  }, [ws, transport]);
 
   // Frames may be lost from here: what the link gave ends, and normal access alone keeps the file.
   useConnectionRestored(() => endOpenedShareLink(SHARE_LINK_CONNECTION_LOST_MESSAGE));
@@ -251,18 +346,7 @@ export function useShareLinkEnds(activeAssetId: string | null): void {
             return;
           }
           askedEndKey = null;
-          // A star taken off while the question was out is newer than the answer.
-          const unstarred = current.asset.isStarred && !state.opened.asset.isStarred;
-          state = {
-            opened: {
-              ...state.opened,
-              asset: unstarred ? { ...answer.asset, isStarred: false } : answer.asset,
-              linkRole: answer.link.role,
-              expiresAt: answer.link.expiresAt ?? null,
-            },
-            ended: state.ended,
-          };
-          emit();
+          applyShareLinkAnswer(current, answer);
         })
         .catch((err: unknown) => {
           if (!sameTab()) return;
