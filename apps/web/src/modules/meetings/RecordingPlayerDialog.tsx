@@ -5,7 +5,7 @@ import {
   triggerRecordingDownload,
   type MeetingRecordingResponse,
 } from '../../api/clients/meetingRecordings';
-import { formatUserFacingError, isApiError } from '../../api/errors';
+import { formatUserFacingError } from '../../api/errors';
 import { useFeatureTransport, useRuntime } from '../../api/RuntimeProvider';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
@@ -39,13 +39,6 @@ export interface RecordingPlayerDialogProps {
   onClose: () => void;
   /** Where focus goes when the Play button that opened the dialog is gone (remote delete). */
   focusFallbackTarget?: () => HTMLElement | null;
-  /** The download endpoint reports the playing recording is gone (404): close as deleted. */
-  onRecordingGone?: () => void;
-}
-
-/** A 404 from the download endpoint: the recording no longer exists, whatever the list cache says. */
-function isRecordingGone(err: unknown): boolean {
-  return isApiError(err) && err.status === 404;
 }
 
 /**
@@ -61,7 +54,6 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   showToast,
   onClose,
   focusFallbackTarget,
-  onRecordingGone,
 }) => {
   const transport = useFeatureTransport('meetings');
   const runtime = useRuntime();
@@ -91,8 +83,6 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   recordingRef.current = recording;
   const focusFallbackRef = useRef(focusFallbackTarget);
   focusFallbackRef.current = focusFallbackTarget;
-  const recordingGoneRef = useRef(onRecordingGone);
-  recordingGoneRef.current = onRecordingGone;
 
   const open = recording !== null;
   const recordingId = recording?.id ?? null;
@@ -127,10 +117,6 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
         setSrc(resolved.src);
       } catch (err) {
         if (cancelled || controller.signal.aborted) return;
-        if (isRecordingGone(err)) {
-          recordingGoneRef.current?.();
-          return;
-        }
         setPlaybackError(
           formatUserFacingError(err, 'Could not load the recording. Please try again.')
         );
@@ -248,13 +234,9 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
       setLoadSeq((seq) => seq + 1);
     } catch (err) {
       if (!controller.signal.aborted) {
-        if (isRecordingGone(err)) {
-          recordingGoneRef.current?.();
-        } else {
-          setPlaybackError(
-            formatUserFacingError(err, 'Could not refresh the playback link. Use Try again to keep watching.')
-          );
-        }
+        setPlaybackError(
+          formatUserFacingError(err, 'Could not refresh the playback link. Use Try again to keep watching.')
+        );
       }
     } finally {
       if (renewAbortRef.current === controller) {

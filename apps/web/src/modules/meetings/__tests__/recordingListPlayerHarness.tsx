@@ -37,16 +37,21 @@ export interface FakeRecordingServer {
   recordings: MeetingRecordingResponse[];
   pageSize: number;
   downloadCalls: Array<{ recordingId: string; disposition: string }>;
+  downloadMeetingIds: string[];
   deleteCalls: string[];
   downloadSeq: number;
   nextExpiresAt: string;
   useDemoUrls: boolean;
   failNextInlineDownload: boolean;
+  failNextInline404: boolean;
   gatedExternalFetch: Promise<void> | null;
   // While set, every list request waits on it, so a refetch can be held open.
   heldListGate: Promise<void> | null;
   // While true, every list request fails with 503, so a refetch after a delete errors.
   failList: boolean;
+  // While set, DELETE waits on it before returning or failing.
+  heldDeleteGate: Promise<void> | null;
+  failNextDelete: boolean;
 }
 
 export function createFakeServer(recordings: MeetingRecordingResponse[], pageSize = 2): FakeRecordingServer {
@@ -54,14 +59,18 @@ export function createFakeServer(recordings: MeetingRecordingResponse[], pageSiz
     recordings: [...recordings],
     pageSize,
     downloadCalls: [],
+    downloadMeetingIds: [],
     deleteCalls: [],
     downloadSeq: 0,
     nextExpiresAt: new Date(Date.now() + 600_000).toISOString(),
     useDemoUrls: false,
     failNextInlineDownload: false,
+    failNextInline404: false,
     gatedExternalFetch: null,
     heldListGate: null,
     failList: false,
+    heldDeleteGate: null,
+    failNextDelete: false,
   };
 }
 
@@ -72,6 +81,8 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
       const query = new URLSearchParams(queryPart ?? '');
       const segments = pathPart.split('/').filter(Boolean);
       // /v1/meetings/{id}/recordings[/{rid}[/download]]
+      const meetingsAt = segments.indexOf('meetings');
+      const reqMeetingId = meetingsAt >= 0 ? segments[meetingsAt + 1] ?? '' : '';
       const recordingsAt = segments.indexOf('recordings');
       const recordingId = recordingsAt >= 0 ? segments[recordingsAt + 1] : undefined;
 
@@ -90,7 +101,12 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
       if (req.method === 'GET' && pathPart.endsWith('/download') && recordingId) {
         const disposition = query.get('disposition') ?? 'inline';
         server.downloadCalls.push({ recordingId, disposition });
+        server.downloadMeetingIds.push(reqMeetingId);
         server.downloadSeq += 1;
+        if (disposition === 'inline' && server.failNextInline404) {
+          server.failNextInline404 = false;
+          throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
+        }
         const recording = server.recordings.find((r) => r.id === recordingId);
         if (!recording) throw new ApiError({ status: 404, code: 'not_found', message: 'Not found.' });
         if (disposition === 'inline' && server.failNextInlineDownload) {
@@ -112,6 +128,11 @@ export function createFakeRuntime(server: FakeRecordingServer, ws?: RuntimeHandl
 
       if (req.method === 'DELETE' && recordingId) {
         server.deleteCalls.push(recordingId);
+        if (server.heldDeleteGate) await server.heldDeleteGate;
+        if (server.failNextDelete) {
+          server.failNextDelete = false;
+          throw new ApiError({ status: 500, code: 'internal', message: 'Delete failed.' });
+        }
         server.recordings = server.recordings.filter((r) => r.id !== recordingId);
         return undefined as T;
       }
