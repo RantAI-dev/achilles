@@ -3,7 +3,7 @@
 // A direct editor grant reads `editor` like a Space editor does, but it is neither.
 import { describe, expect, it } from 'bun:test';
 import type { SpaceResponse } from '../../../../api/clients/workspace';
-import { mayRestoreAsset, mayTrashAsset } from '../driveTypes';
+import { mayRestoreAsset, mayToggleAssetAiExclusion, mayTrashAsset } from '../driveTypes';
 
 const SPACE_ID = 'space-1';
 
@@ -85,5 +85,27 @@ describe('mayRestoreAsset', () => {
   it('a viewer or guest who does not own the asset may not restore it', () => {
     expect(mayRestoreAsset(inSpace('viewer', TRASHED), spaces(false))).toBe(false);
     expect(mayRestoreAsset(inMyDrive('viewer', TRASHED), spaces(false))).toBe(false);
+  });
+});
+
+// The AI-exclusion PATCH rule as the server judges it: an active org owner or admin on a
+// live asset. Space roles never enter it, so a Space manager who is only a member may not.
+describe('mayToggleAssetAiExclusion', () => {
+  const live = { trashedAt: null };
+  const trashed = { trashedAt: '2026-01-02T00:00:00.000Z' };
+
+  it('owner and admin may toggle a live asset', () => {
+    expect(mayToggleAssetAiExclusion('owner', live)).toBe(true);
+    expect(mayToggleAssetAiExclusion('admin', live)).toBe(true);
+  });
+
+  it('member and guest may not', () => {
+    expect(mayToggleAssetAiExclusion('member', live)).toBe(false);
+    expect(mayToggleAssetAiExclusion('guest', live)).toBe(false);
+  });
+
+  it('nobody may toggle a trashed asset', () => {
+    expect(mayToggleAssetAiExclusion('owner', trashed)).toBe(false);
+    expect(mayToggleAssetAiExclusion('admin', trashed)).toBe(false);
   });
 });

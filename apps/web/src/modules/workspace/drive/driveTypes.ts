@@ -1,5 +1,5 @@
 import type { SpaceResponse } from '../../../api/clients/workspace';
-import type { WorkspaceAssetType } from '../../../types/achilles';
+import type { OrgRole, WorkspaceAssetType } from '../../../types/achilles';
 
 /** The type filter of the Drive toolbar: every editor kind, plain files, or no filter. */
 export type DriveTypeFilter = 'all' | WorkspaceAssetType | 'file';
@@ -46,6 +46,7 @@ export interface DriveAssetActions {
   duplicate: (asset: { id: string }) => void;
   download: (asset: { id: string }) => void;
   trash: (asset: { id: string; title: string }) => void;
+  toggleAiExclusion: (asset: { id: string; aiExcluded: boolean }) => void;
 }
 
 /** The shape both Trash rules judge: its Trash stamp, its Space and the caller's role on it. */
@@ -81,4 +82,15 @@ export function mayTrashAsset(asset: TrashRuleAsset, spacesById: ReadonlyMap<str
 export function mayRestoreAsset(asset: TrashRuleAsset, spacesById: ReadonlyMap<string, SpaceResponse>): boolean {
   if (!asset.trashedAt) return false;
   return mayTrashOrRestore(asset, spacesById);
+}
+
+/**
+ * Whether the caller may set this asset's AI exclusion, as the server judges the PATCH:
+ * an org owner or admin on a live asset (the server re-reads the membership under the row
+ * lock, so a demoted admin is refused there). Viewer standing is already proven by the
+ * asset being listed or open, which is all the server asks besides the org role.
+ */
+export function mayToggleAssetAiExclusion(orgRole: OrgRole, asset: { trashedAt?: string | null }): boolean {
+  if (asset.trashedAt) return false;
+  return orgRole === 'owner' || orgRole === 'admin';
 }

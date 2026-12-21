@@ -4,13 +4,14 @@ import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { useAllAssetContent } from '../../../store/assetContent';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
-import type { BaseRecord, TaskProject, UserProfile } from '../../../types/achilles';
+import type { BaseRecord, OrgRole, TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetThumbnailPreview } from '../components/AssetThumbnailPreview';
+import { AiExcludedBadge } from './AiExcludedBadge';
 import { AssetMoreMenu } from './AssetMoreMenu';
 import { DriveGridThumbnail } from './DriveGridThumbnail';
 import { AssetKindIcon, ModifiedLabel, fileSummaryLabel, placeLabel } from './driveCells';
 import { toEditorAsset } from './editorAsset';
-import { EMPTY_SPACES, mayTrashAsset, type DriveAssetActions } from './driveTypes';
+import { EMPTY_SPACES, mayToggleAssetAiExclusion, mayTrashAsset, type DriveAssetActions } from './driveTypes';
 
 interface DriveFileGridProps {
   assets: AssetResponse[];
@@ -25,6 +26,10 @@ interface DriveFileGridProps {
   currentUserId: string;
   /** The caller's Spaces by id, for who may trash a card; empty until they load. */
   spacesById?: ReadonlyMap<string, SpaceResponse>;
+  /** The caller's org role, for who may toggle AI exclusion; a member until the caller names one. */
+  orgRole?: OrgRole;
+  /** Assets whose AI-exclusion PATCH is in flight, so their menu item disables. */
+  aiExclusionPendingIds?: ReadonlySet<string>;
 }
 
 /** The grid layout of the Drive browser: one card per file, straight from the server. */
@@ -38,6 +43,8 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
   usersById,
   currentUserId,
   spacesById,
+  orgRole = 'member',
+  aiExclusionPendingIds,
 }) => {
   const allContent = useAllAssetContent();
   return (
@@ -114,6 +121,8 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                 compact
                 showProjects={showProjects}
                 canTrash={mayTrashAsset(a, spacesById ?? EMPTY_SPACES)}
+                canToggleAiExclusion={mayToggleAssetAiExclusion(orgRole, a)}
+                aiExclusionPending={aiExclusionPendingIds?.has(a.id) ?? false}
                 actions={actions}
               />
             </div>
@@ -142,6 +151,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                   <span className="truncate">{placeLabel(a.owner.id, currentUserId)}</span>
                 </span>
               )}
+              {a.aiExcluded && <AiExcludedBadge />}
               {showProjects &&
                 assetProjects.slice(0, 2).map((proj) => (
                   <Tooltip key={proj.id} content={proj.name} side="top">

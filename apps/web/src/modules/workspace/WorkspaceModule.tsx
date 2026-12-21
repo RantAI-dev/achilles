@@ -39,6 +39,7 @@ import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
 import { TrashedAssetView } from './drive/TrashedAssetView';
+import { useDriveAiExclusion } from './drive/useDriveAiExclusion';
 import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
 import { useDriveUploads } from './uploads/driveUploadsHook';
@@ -226,6 +227,7 @@ export const WorkspaceModule: React.FC = () => {
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
+  const { toggleAiExclusion, pendingIds: aiExclusionPendingIds } = useDriveAiExclusion();
   const { createFile } = useCreateFile();
   const failToast = (title: string, err: unknown) =>
     showToast(title, formatMutationError(err), 'info');
@@ -261,6 +263,7 @@ export const WorkspaceModule: React.FC = () => {
     },
     download: downloadAsset,
     trash: driveTrash.trash,
+    toggleAiExclusion,
   };
 
   // Share opens for one asset id, from the list, a card, a menu, or an open file's header.
@@ -553,6 +556,8 @@ export const WorkspaceModule: React.FC = () => {
                 usersById={usersById}
                 currentUserId={currentUser.id}
                 spacesById={spacesById}
+                orgRole={currentUser.orgRole}
+                aiExclusionPendingIds={aiExclusionPendingIds}
                 sortable={!isRecent}
                 sortKey={sort.key}
                 sortDir={sort.dir}
@@ -569,6 +574,8 @@ export const WorkspaceModule: React.FC = () => {
                 usersById={usersById}
                 currentUserId={currentUser.id}
                 spacesById={spacesById}
+                orgRole={currentUser.orgRole}
+                aiExclusionPendingIds={aiExclusionPendingIds}
               />
             )}
             {!isRecent && !isTrash && hasNextPage && (
