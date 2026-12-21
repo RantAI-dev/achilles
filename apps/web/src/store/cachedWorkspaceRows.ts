@@ -52,7 +52,8 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
     typeof row.space === 'object' &&
     typeof row.space?.id === 'string' &&
     row.space.id.length > 0 &&
-    typeof row.space?.name === 'string';
+    typeof row.space?.name === 'string' &&
+    row.space.name.trim().length > 0;
   const spaceScope =
     scope === 'my_drive' && row.space === null
       ? 'my_drive'
@@ -292,14 +293,15 @@ export function mentionedAssetDetail(asset: WorkspaceAsset, initiativeCount: num
 }
 
 /**
- * The owner's display name for a summary: the local directory when it knows the owner,
- * else the name the server row carried. Never a stand-in person.
+ * The owner's display name for a summary: the name the server row carried when present,
+ * else the local directory when it knows the owner. Never a stand-in person.
  */
 export function resolveAssetOwnerName(
   asset: WorkspaceAsset,
   lookup: (userId: string) => string | undefined
 ): string {
-  return lookup(asset.ownerId) ?? asset.ownerDisplayName ?? asset.ownerId;
+  const rowName = asset.ownerDisplayName?.trim();
+  return (rowName && rowName.length > 0 ? rowName : undefined) ?? lookup(asset.ownerId) ?? asset.ownerId;
 }
 
 /**

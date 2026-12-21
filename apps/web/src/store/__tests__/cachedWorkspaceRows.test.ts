@@ -9,6 +9,7 @@ import {
   mapAsset,
   mentionedAssetDetail,
   readCachedWorkspaceRows,
+  resolveAssetOwnerName,
   serverRetrievalCheck,
 } from '../cachedWorkspaceRows';
 
@@ -571,6 +572,8 @@ describe('serverRetrievalCheck', () => {
       withoutSpace({ spaceScope: 'my_drive', space: null }),
       withoutSpace({ spaceScope: 'hidden_space', space: null }),
       assetRow({ spaceScope: 'visible_space', space: {} as AssetResponse['space'] }),
+      assetRow({ spaceScope: 'visible_space', space: { id: 'space-1', name: '' } }),
+      assetRow({ spaceScope: 'visible_space', space: { id: 'space-1', name: '   ' } }),
     ]) {
       const mapped = mapAsset(row);
       expect(mapped.spaceScope).toBeUndefined();
@@ -580,6 +583,20 @@ describe('serverRetrievalCheck', () => {
         reason: 'confidential_excluded',
       });
     }
+  });
+
+  it('prefers the server row owner displayName over a conflicting directory name', () => {
+    const withServerName = mapAsset(
+      assetRow({ owner: { id: 'u-owner', displayName: 'Server Owner' } })
+    );
+    expect(resolveAssetOwnerName(withServerName, () => 'Stale Directory Name')).toBe(
+      'Server Owner'
+    );
+    const withBlankName = mapAsset(
+      assetRow({ owner: { id: 'u-owner', displayName: '   ' } })
+    );
+    expect(resolveAssetOwnerName(withBlankName, () => 'Directory Owner')).toBe('Directory Owner');
+    expect(resolveAssetOwnerName(withBlankName, () => undefined)).toBe('u-owner');
   });
 
   it('quotes slide KPI charts only for a seeded deck', () => {
