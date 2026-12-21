@@ -1,9 +1,12 @@
 //! Team PATCH (behaviour 16), including the default Space link.
 //!
-//! Lock order: the team row first (`FOR UPDATE`), then the old and the new
-//! Space by id (`FOR NO KEY UPDATE`, the lock every Space mutation takes).
-//! Access and validity are read only after those locks, so a Space made
-//! private or moved to another team between a check and the lock is refused.
+//! Lock order: the team row first (`FOR UPDATE`), then Spaces by id
+//! (`FOR NO KEY UPDATE`, the lock every Space mutation takes): the old and the
+//! new default Space on a relink, and every Space of this team on a lead
+//! change, because a Space mutation racing the lead transfer reads the lead
+//! standing under its own Space lock. Access and validity are read only after
+//! those locks, so a Space made private or moved to another team between a
+//! check and the lock is refused.
 //! A retryable failure (the shared rule of `achilles-db`, as in team delete)
 //! reruns the whole transaction at most three times within five seconds; a
 //! failed COMMIT is `CommitUnknown` and is never rerun, because it may have
@@ -185,15 +188,34 @@ impl TeamService {
         }
 
         // Lock the old and the new Space by id, then read their visibility and team
-        // under the locks: a Space changed meanwhile is seen as it now is.
+        // under the locks: a Space changed meanwhile is seen as it now is. A lead
+        // change with no relink locks every Space of this team the same way, in
+        // the same ascending id order, before the `team#lead` tuples are rewritten
+        // below: a Space mutation between a check and the tuple write would
+        // otherwise judge the lead standing this call is replacing.
         let mut spaces: BTreeMap<Uuid, Option<(String, Option<Uuid>)>> = BTreeMap::new();
-        if parsed.default_space_id.is_some() {
+        let mut link_ids: Vec<Uuid> = Vec::new();
+        if parsed.default_space_id.is_some() || new_lead_id != old_lead_id {
             let mut ids: Vec<Uuid> = Vec::new();
-            if let Some(old_id) = old_default_space_id {
-                ids.push(old_id);
+            if parsed.default_space_id.is_some() {
+                if let Some(old_id) = old_default_space_id {
+                    ids.push(old_id);
+                    link_ids.push(old_id);
+                }
+                if let Some(Some(new_id)) = parsed.default_space_id {
+                    ids.push(new_id);
+                    link_ids.push(new_id);
+                }
             }
-            if let Some(Some(new_id)) = parsed.default_space_id {
-                ids.push(new_id);
+            if new_lead_id != old_lead_id {
+                let team_space_ids: Vec<Uuid> = sqlx::query_scalar(
+                    "SELECT id FROM workspace_spaces WHERE org_id = $1 AND team_id = $2",
+                )
+                .bind(caller.org_id)
+                .bind(team_id)
+                .fetch_all(&mut *tx)
+                .await?;
+                ids.extend(team_space_ids);
             }
             ids.sort_unstable();
             ids.dedup();
@@ -290,7 +312,7 @@ impl TeamService {
         // A call that repeats the link it already has changes neither Space.
         let relinked = new_default_space_id != old_default_space_id;
         for (&space_id, row) in &spaces {
-            if !relinked || row.is_none() {
+            if !relinked || row.is_none() || !link_ids.contains(&space_id) {
                 continue;
             }
             sqlx::query(

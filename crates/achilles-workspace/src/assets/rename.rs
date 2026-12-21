@@ -28,6 +28,21 @@ impl WorkspaceService {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
+        // Judged again under the row lock, in the pre-lock precedence: a grant
+        // downgraded or revoked while this request waited for the lock is what
+        // answers, on this transaction's connection.
+        if !self
+            .check_asset_on(&mut tx, caller, asset_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self
+            .check_asset_on(&mut tx, caller, asset_id, "editor")
+            .await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let from = row.title.clone();
         sqlx::query(
             "UPDATE workspace_assets SET title = $1, updated_at = now() \
