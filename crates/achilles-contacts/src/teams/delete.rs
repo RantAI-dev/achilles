@@ -125,20 +125,21 @@ impl TeamService {
             tuples.push(team_tuple(obj, "member", user_id)?);
         }
 
-        PgTupleWriter::delete(&mut tx, org, audit_ctx, &tuples).await?;
-
-        // The team row lock is already held, so this takes teams ->
-        // workspace_spaces in the canonical order. The lead is read from the
-        // locked team row inside the detach, before the row goes below; the
-        // Space itself stays and becomes private there.
+        // The Space detach runs before the team's own tuples go: the team row lock
+        // is already held, so this takes teams -> workspace_spaces in the canonical
+        // order, the lead is read from the locked team row inside the detach, and
+        // the Space itself stays and becomes private there — a failure anywhere in
+        // this transaction still rolls the whole delete back together.
         let actor = achilles_core::workspace_hooks::HookActor {
             user_id: Some(caller.user_id),
             is_guest: caller.is_guest(),
             request_id: caller.request_id.clone(),
         };
         self.space_provisioner
-            .detach_team_space(&mut *tx, caller.org_id, team_id, &actor)
+            .detach_team_space(&mut tx, caller.org_id, team_id, &actor)
             .await?;
+
+        PgTupleWriter::delete(&mut tx, org, audit_ctx, &tuples).await?;
 
         sqlx::query("DELETE FROM teams WHERE id = $1 AND org_id = $2")
             .bind(team_id)

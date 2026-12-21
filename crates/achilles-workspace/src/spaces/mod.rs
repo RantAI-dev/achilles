@@ -354,6 +354,31 @@ where
     Ok(row.map(space_row_of))
 }
 
+const SPACE_SELECT_FOR_UPDATE: &str = concat!(
+    "SELECT ",
+    space_columns!(),
+    " FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR UPDATE"
+);
+
+/// One Space row locked `FOR UPDATE` until the caller's transaction ends. Recovery takes
+/// this stronger lock (not `FOR NO KEY UPDATE`) so its caller-and-tuple rechecks under
+/// the lock cannot be raced by a key-share-only holder.
+pub(crate) async fn fetch_space_for_update<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    space_id: Uuid,
+) -> Result<Option<SpaceRow>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let row: Option<SpaceRowTuple> = sqlx::query_as::<_, SpaceRowTuple>(SPACE_SELECT_FOR_UPDATE)
+        .bind(org_id)
+        .bind(space_id)
+        .fetch_optional(executor)
+        .await?;
+    Ok(row.map(space_row_of))
+}
+
 /// The Space's member rows in `user_id` order, as `space_tuples` reads them.
 pub(crate) async fn fetch_member_states<'e, E>(
     executor: E,

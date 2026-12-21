@@ -334,7 +334,17 @@ export function handleListSpaceRecovery(ctx: RequestContext): Response {
   let after = null;
   if (query.values.has('cursor')) {
     after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
-    if (after === null) errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+    // The key must be exactly one non-empty name with a UUID id: an empty key, a
+    // non-UUID id, or another list's cursor shape is a 400, never a silent first page.
+    if (
+      after === null ||
+      after.k.length !== 1 ||
+      after.k[0] === '' ||
+      parseUuid(after.id) === null
+    ) {
+      errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+      after = null;
+    }
   }
   if (errors.length > 0 || !limit.ok) return invalid(ctx.requestId, errors);
 
@@ -366,6 +376,11 @@ export function handleRecoverSpace(ctx: RequestContext): Response {
   const legacyBroken = space.visibility === 'team' && space.teamId === null;
   const levelsBefore = spaceAccessLevels(ctx.store, caller.orgId, space.id);
   upsertSpaceManager(ctx.store, caller.orgId, space.id, caller.userId);
+  // Mirror of the server clearing is_team_default: no team keeps this Space as its
+  // default afterwards, so later visibility edits are not refused as a team default.
+  for (const team of ctx.store.teams.values()) {
+    if (team.defaultSpaceId === space.id) team.defaultSpaceId = null;
+  }
   space.visibility = 'private';
   space.teamId = null;
   space.updatedAt = ctx.store.nowIso();

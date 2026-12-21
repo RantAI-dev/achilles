@@ -19,7 +19,7 @@ use achilles_core::meetings::BoxFuture;
 use achilles_core::team_events::{TeamEventsError, TeamEventsRemoval};
 use achilles_perm::{OrgId, PermissionService, PgPermissionService, PgTupleWriter};
 use achilles_workspace::assets::CreateAssetInput;
-use achilles_workspace::spaces::{CreateSpace, SpaceMemberRole, SpaceVisibility};
+use achilles_workspace::spaces::{CreateSpace, SpaceMemberRole, SpaceVisibility, UpdateSpace};
 use achilles_workspace::team_space::PgTeamSpaceProvisioner;
 use achilles_workspace::{WorkspaceCaller, WorkspaceError, WorkspaceHooks, WorkspaceService};
 use pg::TestDb;
@@ -93,6 +93,10 @@ impl Env {
     }
 
     async fn person(&self, role: OrgRole, display_name: &str) -> Person {
+        self.person_with_status(role, display_name, "active").await
+    }
+
+    async fn person_with_status(&self, role: OrgRole, display_name: &str, status: &str) -> Person {
         let id = Uuid::now_v7();
         let email = format!("{}@detach.test", id.simple());
         let role_text = match role {
@@ -103,10 +107,11 @@ impl Env {
         };
         sqlx::query(
             "INSERT INTO users (id, display_name, password_hash, status) \
-             VALUES ($1, $2, 'test-hash', 'active')",
+             VALUES ($1, $2, 'test-hash', $3)",
         )
         .bind(id)
         .bind(display_name)
+        .bind(status)
         .execute(&self.db.pool)
         .await
         .unwrap();
@@ -500,6 +505,12 @@ async fn a_legacy_team_space_without_a_team_is_listed_and_recovered_to_private()
         ("team", None),
         "the legacy locked shape"
     );
+    // A stale default flag would make every later visibility edit a 409; recovery clears it.
+    sqlx::query("UPDATE workspace_spaces SET is_team_default = true WHERE id = $1")
+        .bind(legacy.id)
+        .execute(&env.db.pool)
+        .await
+        .unwrap();
 
     let denied = env
         .ws
@@ -540,8 +551,9 @@ async fn a_legacy_team_space_without_a_team_is_listed_and_recovered_to_private()
         "the recovering owner manages it"
     );
 
-    let (visibility, space_team, _) = env.space_row(legacy.id).await;
+    let (visibility, space_team, is_default) = env.space_row(legacy.id).await;
     assert_eq!((visibility.as_str(), space_team), ("private", None));
+    assert!(!is_default, "recovery clears the stale team-default flag");
     let members = env.member_rows(legacy.id).await;
     assert!(
         members.contains(&(owner.id, "manager".to_owned())),
@@ -566,6 +578,21 @@ async fn a_legacy_team_space_without_a_team_is_listed_and_recovered_to_private()
     .await
     .unwrap();
     assert_eq!(recovered_audits, 1, "the recovery is audited");
+
+    // With the flag cleared, a later visibility edit is no longer refused as a team default.
+    let edited = env
+        .ws
+        .update_space(
+            &env.caller(&owner),
+            legacy.id,
+            UpdateSpace {
+                visibility: Some(SpaceVisibility::Company),
+                ..UpdateSpace::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited.visibility, SpaceVisibility::Company);
 
     let again = env
         .ws
@@ -681,5 +708,313 @@ async fn an_orphaned_private_space_is_recovered_and_a_healthy_one_is_refused() {
         members.contains(&(admin.id, "manager".to_owned())),
         "the recovering admin is a direct manager: {members:?}"
     );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn an_invited_lead_does_not_suppress_the_deleting_admin_fallback() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner, "Owner").await;
+    // Still invited: cannot sign in, so cannot act as the Space's manager either.
+    let lead = env
+        .person_with_status(OrgRole::Member, "Lead", "invited")
+        .await;
+    let member = env.person(OrgRole::Member, "Member").await;
+    let (team_id, space_id) = env.create_team(&owner, &lead, &[member], true).await;
+    let space_id = space_id.expect("autoSpace creates the team Space");
+
+    env.team_service()
+        .delete(&env.contacts_caller(&owner), team_id, &NoEvents)
+        .await
+        .unwrap();
+
+    let (visibility, space_team, _) = env.space_row(space_id).await;
+    assert_eq!((visibility.as_str(), space_team), ("private", None));
+    let members = env.member_rows(space_id).await;
+    assert!(
+        members.contains(&(owner.id, "manager".to_owned())),
+        "the deleting admin is the fallback manager: {members:?}"
+    );
+    assert!(
+        !members.contains(&(lead.id, "manager".to_owned())),
+        "the invited lead is not counted as an active manager: {members:?}"
+    );
+    let view = env
+        .ws
+        .get_space(&env.caller(&owner), space_id)
+        .await
+        .unwrap();
+    assert!(
+        view.access.can_manage,
+        "the deleting admin manages the Space"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn a_private_space_whose_only_manager_is_invited_needs_recovery() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner, "Owner").await;
+    let invited = env
+        .person_with_status(OrgRole::Admin, "Invited", "invited")
+        .await;
+    // The invited admin creates the Space themself: they are its only manager.
+    let space = env
+        .ws
+        .create_space(
+            &env.caller(&invited),
+            CreateSpace {
+                name: "Invited Only".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: Vec::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+
+    let page = env
+        .ws
+        .list_space_recovery(&env.caller(&owner), None, None)
+        .await
+        .unwrap();
+    assert!(
+        page.data.iter().any(|c| c.id == space.id),
+        "a Space whose only manager is invited is listed"
+    );
+    let recovered = env
+        .ws
+        .recover_space(&env.caller(&owner), space.id)
+        .await
+        .unwrap();
+    assert!(
+        recovered.access.can_manage,
+        "the recovering owner manages it"
+    );
+    env.finish().await;
+}
+
+/// Waits until some other backend is blocked on a lock held by this test's pool.
+async fn wait_until_blocked(pool: &PgPool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock' \
+               AND pid <> pg_backend_pid()",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if waiting >= 1 {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the recover call never blocked on the held Space lock"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_caller_deactivated_while_waiting_for_the_space_lock_is_refused_recovery() {
+    let env = Env::new().await;
+    let admin = env.person(OrgRole::Admin, "Admin").await;
+    let creator = env.person(OrgRole::Admin, "Creator").await;
+    // An orphaned private Space: its only manager (the creator) is deactivated.
+    let space = env
+        .ws
+        .create_space(
+            &env.caller(&creator),
+            CreateSpace {
+                name: "Orphaned".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: Vec::new(),
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    env.deactivate(&creator).await;
+
+    let mut holder = env.db.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR UPDATE")
+        .bind(env.org)
+        .bind(space.id)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+
+    let ws = env.ws.clone();
+    let caller = env.caller(&admin);
+    let spawned = tokio::spawn(async move { ws.recover_space(&caller, space.id).await });
+    wait_until_blocked(&env.db.pool).await;
+
+    // Deactivated while the recover call waits on the lock: judged under the lock.
+    env.deactivate(&admin).await;
+    holder.commit().await.unwrap();
+
+    let err = spawned.await.unwrap().unwrap_err();
+    assert!(
+        matches!(err, WorkspaceError::PermissionDenied),
+        "a caller deactivated while waiting is refused: {err:?}"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn recovery_judges_managers_from_tuples_not_member_rows() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner, "Owner").await;
+    let creator = env.person(OrgRole::Admin, "Creator").await;
+    let keeper = env.person(OrgRole::Member, "Keeper").await;
+
+    // Member rows gone, manager tuples still there: someone active can still act.
+    let tuple_only = env
+        .ws
+        .create_space(
+            &env.caller(&creator),
+            CreateSpace {
+                name: "Tuple Only".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: vec![keeper.id],
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM workspace_space_members WHERE space_id = $1")
+        .bind(tuple_only.id)
+        .execute(&env.db.pool)
+        .await
+        .unwrap();
+
+    // Member row there, manager tuple gone: nobody can actually act.
+    let row_only = env
+        .ws
+        .create_space(
+            &env.caller(&creator),
+            CreateSpace {
+                name: "Row Only".to_owned(),
+                description: None,
+                visibility: SpaceVisibility::Private,
+                default_access: None,
+                team_id: None,
+                icon: None,
+                manager_ids: vec![keeper.id],
+                member_ids: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    sqlx::query(
+        "DELETE FROM permission_tuples \
+         WHERE object_type = 'space' AND object_id = $1 AND relation = 'manager' \
+           AND subject_type = 'user' AND subject_id = $2",
+    )
+    .bind(row_only.id)
+    .bind(keeper.id)
+    .execute(&env.db.pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "DELETE FROM permission_tuples \
+         WHERE object_type = 'space' AND object_id = $1 AND relation = 'manager' \
+           AND subject_type = 'user' AND subject_id = $2",
+    )
+    .bind(row_only.id)
+    .bind(creator.id)
+    .execute(&env.db.pool)
+    .await
+    .unwrap();
+    sqlx::query("DELETE FROM workspace_space_members WHERE space_id = $1 AND user_id = $2")
+        .bind(row_only.id)
+        .bind(creator.id)
+        .execute(&env.db.pool)
+        .await
+        .unwrap();
+
+    let page = env
+        .ws
+        .list_space_recovery(&env.caller(&owner), None, None)
+        .await
+        .unwrap();
+    let ids: Vec<Uuid> = page.data.iter().map(|c| c.id).collect();
+    assert!(
+        !ids.contains(&tuple_only.id),
+        "an active manager tuple keeps the Space out of recovery: {ids:?}"
+    );
+    assert!(
+        ids.contains(&row_only.id),
+        "a member row without a manager tuple does not keep the Space out: {ids:?}"
+    );
+
+    let refused = env
+        .ws
+        .recover_space(&env.caller(&owner), tuple_only.id)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, WorkspaceError::Conflict(_)),
+        "recovering the tuple-held Space is a conflict: {refused:?}"
+    );
+    let recovered = env
+        .ws
+        .recover_space(&env.caller(&owner), row_only.id)
+        .await
+        .unwrap();
+    assert!(
+        recovered.access.can_manage,
+        "the recovering owner manages it"
+    );
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn recovery_cursor_rejects_foreign_malformed_and_unknown_field_cursors() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner, "Owner").await;
+    let encode = |value: serde_json::Value| {
+        achilles_workspace::lists::cursor::encode_payload(&value).unwrap()
+    };
+    // The ordinary Spaces list cursor shape: {v, s, k, id} with no recovery scope.
+    let foreign = encode(serde_json::json!({
+        "v": 1, "s": "name", "k": "Handbook", "id": Uuid::now_v7(),
+    }));
+    let no_scope = encode(serde_json::json!({
+        "v": 1, "k": "Handbook", "id": Uuid::now_v7(),
+    }));
+    let unknown_field = encode(serde_json::json!({
+        "v": 1, "scope": "space_recovery", "k": "Handbook", "id": Uuid::now_v7(), "extra": 1,
+    }));
+    for (label, cursor) in [
+        ("foreign spaces cursor", foreign.as_str()),
+        ("missing scope", no_scope.as_str()),
+        ("unknown field", unknown_field.as_str()),
+        ("garbage", "!!!not-base64!!!"),
+    ] {
+        let err = env
+            .ws
+            .list_space_recovery(&env.caller(&owner), None, Some(cursor))
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, WorkspaceError::Invalid(_)),
+            "{label} is a 400 cursor error: {err:?}"
+        );
+    }
     env.finish().await;
 }

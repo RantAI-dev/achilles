@@ -82,8 +82,9 @@ fn from_contacts(err: &achilles_contacts::ContactsError) -> TeamSpaceError {
     }
 }
 
-/// The membership of `user_id` when it may hold a Space: found in this org, not a guest,
-/// not deactivated (invited allowed), the same rule Space member writes apply.
+/// The membership of `user_id` when it may act as a Space manager: found in this org,
+/// not a guest, strictly active. An invited person cannot sign in yet, so counting them
+/// would suppress the fallback grant and leave the Space locked for everyone active.
 async fn eligible_membership(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -92,7 +93,7 @@ async fn eligible_membership(
     let found = achilles_contacts::find_membership(&mut *conn, org_id, user_id)
         .await
         .map_err(|err| from_contacts(&err))?;
-    Ok(found.filter(|m| m.role != OrgRole::Guest && m.status != MembershipStatus::Deactivated))
+    Ok(found.filter(|m| m.role != OrgRole::Guest && m.status == MembershipStatus::Active))
 }
 
 /// How many member rows effectively manage a private Space and may still act: a manager

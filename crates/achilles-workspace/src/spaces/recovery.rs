@@ -3,7 +3,7 @@
 //! such a Space, and a healthy private Space is never offered for takeover.
 
 use achilles_auth::OrgRole;
-use achilles_contacts::Page;
+use achilles_contacts::{MembershipStatus, Page};
 use achilles_perm::{ObjectRef, ObjectType, Relation, Tuple, TupleSubject, Userset};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -11,7 +11,8 @@ use uuid::Uuid;
 
 use super::{
     Space, SpaceAccess, SpaceAccessRole, SpaceMemberRole, SpaceMemberState, SpaceVisibility,
-    apply_space_tuples, fetch_member_states, fetch_space, parse_limit, space_state, to_space,
+    apply_space_tuples, fetch_member_states, fetch_space, fetch_space_for_update, parse_limit,
+    space_state, to_space,
 };
 use crate::WorkspaceService;
 use crate::caller::WorkspaceCaller;
@@ -29,32 +30,35 @@ pub struct SpaceRecoveryCandidate {
     pub asset_count: i64,
 }
 
-/// One recovery list cursor: the last row's name (`k`) and id.
+/// The only cursor scope this list mints or accepts, so a cursor from another list
+/// (the Spaces list, say) is refused instead of paging recovery by a foreign key.
+const RECOVERY_CURSOR_SCOPE: &str = "space_recovery";
+
+/// One recovery list cursor: its scope, the last row's name (`k`) and id.
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RecoveryCursor {
     v: u32,
+    scope: String,
     k: String,
     id: Uuid,
 }
 
 const NOT_ELIGIBLE: &str = "This Space does not need recovery.";
 
-/// Whether one member row effectively manages a private Space and its person may still act:
-/// a manager row, or a member row an org owner or admin holds, not a guest, not deactivated.
-async fn member_is_active_manager(
-    conn: &mut sqlx::PgConnection,
-    org_id: Uuid,
-    member: &SpaceMemberState,
-) -> Result<bool, WorkspaceError> {
-    if member.role != SpaceMemberRole::Manager && !member.org_admin {
-        return Ok(false);
-    }
-    let membership = achilles_contacts::find_membership(&mut *conn, org_id, member.user_id).await?;
-    Ok(membership.is_some_and(|found| {
-        found.role != OrgRole::Guest
-            && found.status != achilles_contacts::MembershipStatus::Deactivated
-    }))
-}
+/// Whether an active non-guest person holds a direct manager tuple on this Space. Judged
+/// from `permission_tuples` — the authority every Workspace check reads — not from member
+/// rows, which can diverge from the tuples in either direction. Invited and deactivated
+/// people hold no usable standing, so only a strictly active person counts.
+const ACTIVE_MANAGER_TUPLE_SQL: &str = "\
+    SELECT EXISTS( \
+      SELECT 1 FROM permission_tuples pt \
+      JOIN org_members om ON om.org_id = pt.org_id AND om.user_id = pt.subject_id \
+      JOIN users u ON u.id = pt.subject_id \
+      WHERE pt.org_id = $1 AND pt.object_type = 'space' AND pt.object_id = $2 \
+        AND pt.relation = 'manager' AND pt.subject_type = 'user' \
+        AND pt.subject_relation IS NULL \
+        AND om.role <> 'guest' AND om.deactivated_at IS NULL AND u.status = 'active')";
 
 impl WorkspaceService {
     /// Lists the Spaces in the caller's org that need recovery, by name. Owner or admin
@@ -71,7 +75,7 @@ impl WorkspaceService {
             None => None,
             Some(raw) => {
                 let page: RecoveryCursor = decode_payload(raw)?;
-                if page.v != CURSOR_VERSION {
+                if page.v != CURSOR_VERSION || page.scope != RECOVERY_CURSOR_SCOPE {
                     return Err(WorkspaceError::field(
                         "/cursor",
                         "invalid",
@@ -93,14 +97,14 @@ impl WorkspaceService {
              WHERE s.org_id = $1 AND (\
                (s.visibility = 'team' AND s.team_id IS NULL) \
                OR (s.visibility = 'private' AND NOT EXISTS (\
-                 SELECT 1 FROM workspace_space_members m \
-                 JOIN org_members om ON om.org_id = m.org_id AND om.user_id = m.user_id \
-                 JOIN users u ON u.id = m.user_id \
-                 WHERE m.org_id = s.org_id AND m.space_id = s.id \
-                   AND (m.role = 'manager' OR m.org_admin) \
-                   AND om.role <> 'guest' \
-                   AND om.deactivated_at IS NULL \
-                   AND u.status IN ('active', 'invited')))) \
+                 SELECT 1 FROM permission_tuples pt \
+                 JOIN org_members om ON om.org_id = pt.org_id AND om.user_id = pt.subject_id \
+                 JOIN users u ON u.id = pt.subject_id \
+                 WHERE pt.org_id = s.org_id AND pt.object_type = 'space' AND pt.object_id = s.id \
+                   AND pt.relation = 'manager' AND pt.subject_type = 'user' \
+                   AND pt.subject_relation IS NULL \
+                   AND om.role <> 'guest' AND om.deactivated_at IS NULL \
+                   AND u.status = 'active'))) \
              AND ($2::text IS NULL OR (s.name, s.id) > ($2::text, $3::uuid)) \
              ORDER BY s.name ASC, s.id ASC LIMIT $4",
         )
@@ -130,6 +134,7 @@ impl WorkspaceService {
             match data.last() {
                 Some(last) => Some(encode_payload(&RecoveryCursor {
                     v: CURSOR_VERSION,
+                    scope: RECOVERY_CURSOR_SCOPE.to_owned(),
                     k: last.name.clone(),
                     id: last.id,
                 })?),
@@ -151,21 +156,31 @@ impl WorkspaceService {
     ) -> Result<Space, WorkspaceError> {
         caller.require_org_admin()?;
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
+        let row = fetch_space_for_update(&mut *tx, caller.org_id, space_id)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        // The caller's standing is judged again under the lock, on this transaction:
+        // a demotion or deactivation committed while this request waited for the row
+        // refuses here, where the committed membership is what answers.
+        let caller_membership =
+            achilles_contacts::find_membership(&mut *tx, caller.org_id, caller.user_id).await?;
+        let caller_is_active_admin = caller_membership.is_some_and(|found| {
+            matches!(found.role, OrgRole::Owner | OrgRole::Admin)
+                && found.status == MembershipStatus::Active
+        });
+        if !caller_is_active_admin {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let mut members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
         let old_state = space_state(&row, members.clone());
-        // Eligibility is judged again on the locked row: a Space repaired or given a
-        // manager while this request waited answers with the conflict, never a takeover.
+        // Eligibility is judged again on the locked row and its tuples: a Space repaired
+        // or given a manager while this request waited answers with the conflict.
         let legacy_broken = row.visibility == SpaceVisibility::Team && row.team_id.is_none();
-        let mut has_active_manager = false;
-        for member in &members {
-            if member_is_active_manager(&mut tx, caller.org_id, member).await? {
-                has_active_manager = true;
-                break;
-            }
-        }
+        let has_active_manager: bool = sqlx::query_scalar(ACTIVE_MANAGER_TUPLE_SQL)
+            .bind(caller.org_id)
+            .bind(space_id)
+            .fetch_one(&mut *tx)
+            .await?;
         let eligible =
             legacy_broken || (row.visibility == SpaceVisibility::Private && !has_active_manager);
         if !eligible {
@@ -192,7 +207,8 @@ impl WorkspaceService {
         };
         sqlx::query(
             "UPDATE workspace_spaces \
-             SET visibility = 'private', team_id = NULL, updated_at = now() \
+             SET visibility = 'private', team_id = NULL, is_team_default = false, \
+                 updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(row.org_id)
