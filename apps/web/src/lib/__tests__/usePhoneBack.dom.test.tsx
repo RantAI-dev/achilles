@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { usePhoneBack } from '../usePhoneBack';
 
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+
 function Page({ name, open, onClose }: { name: string; open: boolean; onClose: () => void }) {
   usePhoneBack(open, onClose);
   return open ? <p>{name}</p> : null;
@@ -40,13 +42,13 @@ afterEach(() => {
 describe('usePhoneBack', () => {
   it('keeps a page that opens as another closes, and Back then closes it', async () => {
     render(<Pages />);
-    await waitFor(() => expect(screen.getByText('menu')).toBeTruthy());
+    await settle();
+    expect(screen.getByText('menu')).toBeTruthy();
 
     act(() => swap());
-    await waitFor(() => {
-      expectAbsent(screen.queryByText('menu'));
-      expect(screen.getByText('thread')).toBeTruthy();
-    });
+    await settle();
+    expectAbsent(screen.queryByText('menu'));
+    expect(screen.getByText('thread')).toBeTruthy();
 
     await act(async () => window.history.back());
     await waitFor(() => expectAbsent(screen.queryByText('thread')));
