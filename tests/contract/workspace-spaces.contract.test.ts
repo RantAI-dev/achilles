@@ -243,7 +243,7 @@ describeContract("workspace-spaces", (target) => {
     expect(Object.keys(ownerList).sort()).toEqual(["data", "nextCursor"]);
     expectCamelCaseKeys(ownerList);
     expect(Object.keys(company).sort()).toEqual(
-      ["access", "createdAt", "defaultAccess", "description", "icon", "id", "name", "teamId", "updatedAt", "visibility"].sort(),
+      ["access", "createdAt", "defaultAccess", "description", "icon", "id", "isTeamDefault", "name", "teamId", "updatedAt", "visibility"].sort(),
     );
 
     // Settings: the default policy, the caller's own flag, an unknown policy, and a member who cannot change it.
