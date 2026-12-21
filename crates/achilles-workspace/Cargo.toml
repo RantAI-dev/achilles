@@ -142,5 +142,11 @@ name = "team_space_detach_pg"
 path = "tests/team_space_detach_pg.rs"
 required-features = ["pg-tests"]
 
+# Deleting an empty Space: manager-only, empty-only, legally-held and team-default refusals.
+[[test]]
+name = "space_delete_pg"
+path = "tests/space_delete_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

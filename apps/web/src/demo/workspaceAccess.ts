@@ -92,6 +92,7 @@ export function toSpaceResponse(store: DemoStore, space: SpaceRecord, caller: Ca
     visibility: space.visibility,
     defaultAccess: space.defaultAccess,
     teamId: space.teamId,
+    isTeamDefault: [...store.teams.values()].some((t) => t.orgId === space.orgId && t.defaultSpaceId === space.id),
     icon: space.icon,
     createdAt: space.createdAt,
     updatedAt: space.updatedAt,

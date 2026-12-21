@@ -19,6 +19,7 @@ import {
 import { Select, type SelectOption } from '../ui/select';
 import { SPACE_ICON_OPTIONS, SpaceIcon } from '../ui/SpaceIcon';
 import { Tooltip } from '../ui/tooltip';
+import { SpaceDeleteSection } from './SpaceDeleteSection';
 import { SpaceMembersList } from './SpaceMembersList';
 
 interface SpaceSettingsDialogProps {
@@ -416,6 +417,9 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
 
                 {/* Outside the form: Enter in the people filter must not save the settings. */}
                 <SpaceMembersList spaceId={space.id} spaceName={space.name} />
+                {space.access.canManage && (
+                  <SpaceDeleteSection space={space} onDeleted={() => onOpenChange(false)} />
+                )}
               </div>
 
               <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">

@@ -1,7 +1,7 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
-import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery, parseUuid } from '../http';
-import { publishSpacePeopleRemoved, spaceAccessLevels } from '../accessRevokedEvents';
+import { errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
+import { publishSpacePeopleRemoved, spaceAccessLevels, spacePeople } from '../accessRevokedEvents';
 import { isOrgAdmin, mayCreateIn, spaceOf, spaceRelation, toSpaceResponse, type SpaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import { activeManagerCount, upsertSpaceManager } from '../workspaceTeamSpaces';
@@ -398,4 +398,41 @@ export function handleRecoverSpace(ctx: RequestContext): Response {
       .map(([userId]) => userId)
   );
   return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
+}
+
+/**
+ * Permanently deletes one empty Space the caller manages, mirroring the server: unseen is
+ * 404, seen-but-unmanaged (a guest included) is 403, and a team-default or non-empty Space
+ * (Trash included) is its own 409 in that order. The demo has no legal holds, so the
+ * server's `space_legal_hold` answer has no demo counterpart.
+ */
+export function handleDeleteSpace(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const spaceId = parseUuid(ctx.params.spaceId ?? '');
+  if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  const seen = viewedSpace(ctx, caller, spaceId);
+  if (!seen) return errorResponse('not_found', ctx.requestId);
+  if (!seen.rel.manager) return errorResponse('permission_denied', ctx.requestId);
+  const { space } = seen;
+
+  if (isTeamDefault(ctx, space)) return errorResponse('space_team_default', ctx.requestId);
+  for (const asset of ctx.store.workspace.assets.values()) {
+    if (asset.orgId === caller.orgId && asset.spaceId === space.id) {
+      return errorResponse('space_not_empty', ctx.requestId);
+    }
+  }
+
+  const people = spacePeople(ctx.store, caller.orgId, space.id);
+  const { visibility, name } = space;
+  ctx.store.workspace.spaces.delete(space.id);
+  ctx.store.workspace.spaceMembers = ctx.store.workspace.spaceMembers.filter((m) => m.spaceId !== space.id);
+  for (const key of [...ctx.store.workspace.guestSpaceAccess.keys()]) {
+    const [keyOrg, keySpace] = key.split('\u0000');
+    if (keyOrg === caller.orgId && keySpace === space.id) ctx.store.workspace.guestSpaceAccess.delete(key);
+  }
+  ctx.store.audit(caller.orgId, 'workspace.space_deleted', 'space', space.id, { visibility, name });
+  publishSpacePeopleRemoved(ctx.store, caller.orgId, space.id, people);
+  return noContentResponse(ctx.requestId);
 }

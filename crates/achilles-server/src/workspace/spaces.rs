@@ -31,6 +31,7 @@ use crate::org::{OrgCaller, OrgState};
         create_space,
         get_space,
         update_space,
+        delete_space,
         list_space_members,
         set_space_member,
         remove_space_member,
@@ -65,7 +66,9 @@ pub(super) fn router() -> Router<OrgState> {
         )
         .route(
             "/v1/workspace/spaces/{spaceId}",
-            axum::routing::get(get_space).patch(update_space),
+            axum::routing::get(get_space)
+                .patch(update_space)
+                .delete(delete_space),
         )
         .route(
             "/v1/workspace/spaces/{spaceId}/members",
@@ -571,6 +574,40 @@ pub(crate) async fn update_space(
         .await
     {
         Ok(space) => (StatusCode::OK, Json(SpaceResponse::from(space))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Permanently deletes an empty Space the caller manages.
+#[utoipa::path(
+    delete,
+    path = "/v1/workspace/spaces/{spaceId}",
+    params(("spaceId" = String, Path, description = "Space id")),
+    responses(
+        (status = 204, description = "Space deleted"),
+        (status = 400, description = "Invalid space id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Only Space managers delete it", body = ErrorEnvelope),
+        (status = 404, description = "Space not found or not viewable", body = ErrorEnvelope),
+        (status = 409, description = "The Space is a team default, still holds files, or is under a legal hold", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn delete_space(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_space_id): Path<String>,
+) -> Response {
+    let space_id = match parse_uuid("/spaceId", &raw_space_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .delete_space(&caller, space_id)
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
