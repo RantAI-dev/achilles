@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -136,7 +137,7 @@ describe('New group opened from New chat', () => {
       const closes: boolean[] = [];
       let backs = 0;
       mountDialog(() => ({ data: [], nextCursor: null }), { onOpenChange: (o) => closes.push(o), onBack: () => (backs += 1) });
-      expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: 'Cancel' }));
       // The phone header comes first; the desktop footer, hidden on a phone, says the same.
       fireEvent.click((await screen.findAllByRole('button', { name: 'Back' }))[0]);
       expect(backs).toBe(1);
@@ -151,7 +152,7 @@ describe('New group opened from New chat', () => {
     try {
       mountDialog(() => ({ data: [], nextCursor: null }));
       expect((await screen.findAllByRole('button', { name: 'Cancel' })).length).toBeGreaterThan(0);
-      expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: 'Back' }));
     } finally {
       restore();
     }

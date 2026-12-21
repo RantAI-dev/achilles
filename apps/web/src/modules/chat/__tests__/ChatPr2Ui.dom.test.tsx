@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -192,7 +193,7 @@ describe('ReactionPicker', () => {
     await user.keyboard('{Enter}');
 
     expect(selected).toEqual(['🚀']);
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'All reactions' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('group', { name: 'All reactions' })));
   });
 });
 
@@ -211,7 +212,7 @@ describe('ThreadSummary & ThreadPanel', () => {
         }}
       />
     );
-    expect(screen.queryByRole('button')).toBeNull();
+    expectAbsent(screen.queryByRole('button'));
 
     rerender(
       <ThreadSummary
@@ -311,7 +312,7 @@ describe('ThreadSummary & ThreadPanel', () => {
 
     // First Esc closes the thread panel, keeping the conversation open.
     fireEvent.keyDown(screen.getByLabelText('Message input'), { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Thread' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('complementary', { name: 'Thread' })));
     expect(chatNav.getSnapshot().activeConversationId).not.toBeNull();
 
     // Second Esc closes the room.
@@ -382,7 +383,7 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
       </TooltipProvider>
     );
     // A failed load must not read as an empty room.
-    expect(screen.queryByText('No pinned messages')).toBeNull();
+    expectAbsent(screen.queryByText('No pinned messages'));
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retried).toBe(1);
 
@@ -441,8 +442,8 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
 
     expect(screen.getByLabelText('React')).toBeTruthy();
     expect(screen.getByLabelText('Reply in thread')).toBeTruthy();
-    expect(screen.queryByLabelText('Pin message')).toBeNull();
-    expect(screen.queryByLabelText('Unpin message')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Pin message'));
+    expectAbsent(screen.queryByLabelText('Unpin message'));
     expect(screen.getByText('Pinned by Alex Morgan')).toBeTruthy();
 
     rerender(
@@ -504,7 +505,7 @@ describe('PinnedPanel, pins, guests, and list preview', () => {
 
     expect(screen.getByText('First top level')).toBeTruthy();
     expect(screen.getByText('Second top level')).toBeTruthy();
-    expect(screen.queryByText('Hidden reply')).toBeNull();
+    expectAbsent(screen.queryByText('Hidden reply'));
 
     const bubbles = screen.getAllByTestId('message-bubble');
     expect(bubbles.map((b) => b.getAttribute('data-position'))).toEqual(['first', 'last']);

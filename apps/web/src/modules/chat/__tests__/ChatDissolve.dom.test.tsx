@@ -5,6 +5,7 @@ import { QueryClient } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { chatKeys } from '../../../api/queries/chatKeys';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -52,7 +53,7 @@ async function menuLabels(user: ReturnType<typeof userEvent.setup>): Promise<str
   await user.click(trigger);
   const labels = (await screen.findAllByRole('menuitem')).map((item) => item.textContent ?? '');
   await user.keyboard('{Escape}');
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByRole('menu')));
   return labels;
 }
 
@@ -113,7 +114,7 @@ describe('Dissolve group confirm flow', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Dissolve group' }));
     const dialog = await screen.findByRole('dialog', { name: `Dissolve ${GROUP_NAME}?` });
     await user.click(within(dialog).getByRole('button', { name: 'Dissolve group' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: `Dissolve ${GROUP_NAME}?` })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: `Dissolve ${GROUP_NAME}?` })));
   });
 });
 
@@ -152,6 +153,6 @@ describe('Dissolved event toast', () => {
     act(() => handler.handleFrame(left('c-theirs')));
 
     expect(await screen.findByText(/Dissolved By Someone Else was dissolved/)).toBeTruthy();
-    expect(screen.queryByText(/Dissolved By Me was dissolved/)).toBeNull();
+    expectAbsent(screen.queryByText(/Dissolved By Me was dissolved/));
   });
 });

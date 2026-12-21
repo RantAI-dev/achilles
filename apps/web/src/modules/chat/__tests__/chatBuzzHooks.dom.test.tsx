@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { sendMessage, type Conversation, type Member, type Message } from '../../../api/clients/chat';
 import {
@@ -683,7 +684,7 @@ describe('useBuzz hooks', () => {
     buzzShouldFail = false;
     await user.click(screen.getByRole('button', { name: 'Send Buzz' }));
     await waitFor(() => {
-      expect(screen.queryByText('Send Urgent Buzz')).toBeNull();
+      expectAbsent(screen.queryByText('Send Urgent Buzz'));
     });
   });
 });

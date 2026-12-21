@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { Transport, TransportRequest } from '../../../api/http';
@@ -190,7 +191,7 @@ describe('DetailsPins', () => {
     const { rerender } = render(<DetailsPins pins={pins} nameOf={() => 'Alice'} timeZone="UTC" canManage onShowAll={() => {}} />);
     expect(screen.getByRole('button', { name: 'Manage pinned' })).toBeTruthy();
     rerender(<DetailsPins pins={pins} nameOf={() => 'Alice'} timeZone="UTC" canManage={false} onShowAll={() => {}} />);
-    expect(screen.queryByRole('button', { name: 'Manage pinned' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Manage pinned' }));
   });
 });
 

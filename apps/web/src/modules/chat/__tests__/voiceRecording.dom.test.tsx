@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -132,7 +133,7 @@ describe('recording a voice message', () => {
     await screen.findByText('Slide to cancel');
     fireEvent.pointerMove(mic(), { ...AT, clientX: 180 });
     expect(track.live).toBe(false);
-    expect(screen.queryByText('Slide to cancel')).toBeNull();
+    expectAbsent(screen.queryByText('Slide to cancel'));
 
     track.live = true;
     fireEvent.pointerUp(mic(), AT);
@@ -222,7 +223,7 @@ describe('recording a voice message', () => {
     fireEvent.click(mic(), { detail: 0 });
     expect((await screen.findByRole('alert')).textContent).toContain('Microphone is blocked');
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
-    expect(screen.queryByRole('alert')).toBeNull();
+    expectAbsent(screen.queryByRole('alert'));
   });
 
   it('drops the recording and frees the microphone when the room is left', async () => {

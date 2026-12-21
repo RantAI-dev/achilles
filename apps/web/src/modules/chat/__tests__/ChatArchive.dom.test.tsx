@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member } from '../../../api/clients/chat';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
@@ -104,7 +105,7 @@ async function menuLabels(user: ReturnType<typeof userEvent.setup>): Promise<str
   await user.click(trigger);
   const labels = (await screen.findAllByRole('menuitem')).map((item) => item.textContent ?? '');
   await user.keyboard('{Escape}');
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByRole('menu')));
   return labels;
 }
 
@@ -167,7 +168,7 @@ describe('Archive group menu', () => {
     ).toBeTruthy();
 
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(archived).toBe(0);
 
     await user.click(screen.getByRole('button', { name: 'Conversation options' }));
@@ -189,7 +190,7 @@ describe('Archive group menu', () => {
     const item = await screen.findByRole('menuitem', { name: 'Archive group' });
     expect(item.getAttribute('aria-disabled') ?? item.getAttribute('data-disabled')).not.toBeNull();
     await user.click(item);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
     expect(archived).toBe(0);
   });
 
@@ -212,7 +213,7 @@ describe('Archive group menu', () => {
     await act(async () => {
       finish(true);
     });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
   });
 
   it('keeps the confirm dialog open and usable after a failed archive', async () => {
@@ -229,7 +230,7 @@ describe('Archive group menu', () => {
     );
     expect(screen.getByRole('dialog')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
   });
 
   it('shows Unarchive on an archived group and runs it without a confirm dialog', async () => {
@@ -241,11 +242,11 @@ describe('Archive group menu', () => {
 
     await user.click(screen.getByRole('button', { name: 'Conversation options' }));
     expect(await screen.findByRole('menuitem', { name: 'Unarchive group' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Archive group' })).toBeNull();
+    expectAbsent(screen.queryByRole('menuitem', { name: 'Archive group' }));
     await user.click(screen.getByRole('menuitem', { name: 'Unarchive group' }));
 
     expect(unarchived).toBe(1);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
   });
 });
 
@@ -331,10 +332,10 @@ describe('Archived room', () => {
         </RoomArchivedProvider>
       </TooltipProvider>
     );
-    expect(screen.queryByRole('button', { name: 'Pin message' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Buzz' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Reply in thread' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'React' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Pin message' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Buzz' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Reply in thread' }));
+    expectAbsent(screen.queryByRole('button', { name: 'React' }));
     expect((screen.getByRole('button', { name: /👍 1/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
@@ -468,7 +469,7 @@ describe('Pending message in an archived room', () => {
         <PendingMessageBubble pending={failed} onRetry={() => {}} />
       </RoomArchivedProvider>
     );
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Retry' }));
     expect(screen.getByText('Failed to send')).toBeTruthy();
   });
 });
@@ -487,7 +488,7 @@ describe('Archived room in the chat module', () => {
       `This group was archived by ${CHRIS_NAME}`
     );
     expect(screen.getByTestId('archived-composer-notice')).toBeTruthy();
-    expect(screen.queryByLabelText('Message input')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Message input'));
   });
 
   it('keeps the composer and no banner for an active group', async () => {
@@ -496,7 +497,7 @@ describe('Archived room in the chat module', () => {
     await openRoom(user);
 
     expect(await screen.findByLabelText('Message input')).toBeTruthy();
-    expect(screen.queryByTestId('archived-room-banner')).toBeNull();
+    expectAbsent(screen.queryByTestId('archived-room-banner'));
   });
 
   it('marks archived groups in the conversation list', async () => {
@@ -552,11 +553,11 @@ describe('Archived room in the chat module', () => {
     await openRoom(user);
     await user.click(await screen.findByRole('button', { name: 'Details' }));
     expect(await screen.findByRole('list', { name: 'Members' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add members' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add members' }));
 
     act(() => chatNav.openMembersDialog());
     await new Promise((r) => setTimeout(r, 20));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
     act(() => chatNav.reset());
   });
 });

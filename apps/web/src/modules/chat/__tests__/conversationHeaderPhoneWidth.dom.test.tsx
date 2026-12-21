@@ -2,6 +2,7 @@
 // Truncation is CSS only, so the full title stays in the DOM.
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import type { UserProfile } from '../../../types/achilles';
@@ -62,6 +63,6 @@ describe('ConversationHeader at a phone width', () => {
     renderHeader(conv());
     expect(screen.getByRole('button', { name: 'Back to conversations' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Conversation options' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Conversation options' }));
   });
 });

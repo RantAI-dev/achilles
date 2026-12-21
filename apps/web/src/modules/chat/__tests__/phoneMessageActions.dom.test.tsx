@@ -1,6 +1,7 @@
 // Touch has no hover, so holding a message opens its actions and pulling it right replies.
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { RoomArchivedProvider } from '../ArchivedRoom';
 import { MessageContextMenu, type MessageMenuActions } from '../MessageContextMenu';
 import type { ChatMessage } from '../mentionBuzzTypes';
@@ -65,8 +66,8 @@ describe('a message on a phone', () => {
     const bubble = mount({ onReply: () => {}, onReact: () => {}, onTogglePin: () => {} }, true);
     await hold(bubble);
     expect(screen.getByRole('button', { name: 'Copy text' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Reply' })).toBeNull();
-    expect(screen.queryByRole('group', { name: 'Reactions' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Reply' }));
+    expectAbsent(screen.queryByRole('group', { name: 'Reactions' }));
   });
 
   it('replies when pulled far enough, and not from the screen edge or on a short pull', () => {

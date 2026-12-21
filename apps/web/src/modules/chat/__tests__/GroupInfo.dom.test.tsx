@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member } from '../../../api/clients/chat';
 import { listMembers } from '../../../api/clients/chat';
 import { ApiError } from '../../../api/errors';
@@ -156,7 +157,7 @@ async function menuItemsFor(user: ReturnType<typeof userEvent.setup>, name: stri
   const items = await screen.findAllByRole('menuitem');
   const labels = items.map((item) => item.textContent ?? '');
   await user.keyboard('{Escape}');
-  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByRole('menu')));
   return labels;
 }
 
@@ -203,7 +204,7 @@ describe('Group info member menu', () => {
     for (const caller of [MEMBER.userId, GUEST.userId]) {
       const view = renderPanel(caller, state.members, makeRuntime(state).runtime);
       for (const who of [OWNER, ADMIN, MEMBER, GUEST, EXTERNAL]) {
-        expect(screen.queryByRole('button', { name: `Options for ${who.displayName}` })).toBeNull();
+        expectAbsent(screen.queryByRole('button', { name: `Options for ${who.displayName}` }));
       }
       view.unmount();
     }
@@ -252,7 +253,7 @@ describe('Group info actions', () => {
         )
       ).toBe(true)
     );
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
   });
 
   it('confirms removal with a dialog that names the person, then sends the DELETE', async () => {
@@ -347,7 +348,7 @@ describe('Owner leave with a handover', () => {
     const item = (await screen.findByText('Leave group')).closest('[role="menuitem"]');
     expect(item?.getAttribute('aria-disabled')).toBe('true');
     await user.click(await screen.findByText('Leave group'));
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
     expect(calls).toEqual([]);
   });
 

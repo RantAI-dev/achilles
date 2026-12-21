@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { Conversation } from '../../../api/clients/chat';
 import type { Transport, TransportRequest } from '../../../api/http';
@@ -334,7 +335,7 @@ describe('Back on a phone with Details, pins or a thread open', () => {
     await settle();
     expect(pathname()).toBe('/chat');
     await back();
-    expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+    expectAbsent(screen.queryByText(UNAVAILABLE));
     expect(pathname()).toBe('/chat');
   });
 });

@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import userEvent from '@testing-library/user-event';
 import { Toaster } from 'sonner';
 import { useState } from 'react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Message, QuotedMessage } from '../../../api/clients/chat';
 import { sendMessage } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -329,7 +330,7 @@ describe('the reply bar over a real send', () => {
     await user.type(screen.getByLabelText('Message input'), 'a quoted reply');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
-      expect(screen.queryByTestId('quote-reply-bar')).toBeNull();
+      expectAbsent(screen.queryByTestId('quote-reply-bar'));
     });
     const wire = JSON.parse(screen.getByTestId('wire').textContent ?? '[]');
     expect(wire).toHaveLength(2);

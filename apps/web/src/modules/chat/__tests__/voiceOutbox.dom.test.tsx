@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient } from '@tanstack/react-query';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Message } from '../../../api/clients/chat';
 import { ApiError } from '../../../api/errors';
 import type { Transport, TransportRequest } from '../../../api/http';
@@ -38,9 +39,9 @@ describe('voice outbox', () => {
     act(() => sendVoice('c1', { take: take(), deps, keepFailed: false, send: () => new Promise((r) => (sent = r)) }));
     expect(screen.getByRole('group', { name: 'Voice message, 0:05' })).toBeTruthy();
     rerender(<Outbox scope="c2" />);
-    expect(screen.queryByTestId('outgoing-voice')).toBeNull();
+    expectAbsent(screen.queryByTestId('outgoing-voice'));
     rerender(<Outbox scope="c1" shown />);
-    await waitFor(() => expect(screen.queryByTestId('outgoing-voice')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByTestId('outgoing-voice')));
     await act(async () => sent({ id: 'm-1' }));
   });
 
@@ -54,7 +55,7 @@ describe('voice outbox', () => {
     };
     act(() => sendVoice('t1', { take: take(), deps, keepFailed: true, send }));
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(screen.queryByTestId('outgoing-voice')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByTestId('outgoing-voice')));
     expect(blobs).toEqual(['v-1', 'v-1']);
   });
 
@@ -113,7 +114,7 @@ describe('a voice reply in a thread that the server refuses', () => {
 
     answer = 'accept';
     fireEvent.click(again);
-    await waitFor(() => expect(screen.queryByTestId('outgoing-voice')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByTestId('outgoing-voice')));
     expect(posts).toHaveLength(2);
     expect(pending()).toEqual([]);
     const messages = qc.getQueryData<MessageLog>(chatKeys.messages(1, 'c1'))?.messages as Message[];
