@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -152,6 +152,9 @@ describe('ContactsModule team Space menu item', () => {
         return answer();
       });
       await waitFor(() => expect(answered).toBe(true));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       await openTeamMenu();
       expect(await screen.findByRole('menuitem', { name: /Manage team/ })).toBeTruthy();
       // Neither the server's name nor any name from the sample data.

@@ -317,6 +317,7 @@ describe('CallDock open chat', () => {
     chatNav.setOpenThread(rootId);
     mountDock({ conversations: [{ id: DM_CONVERSATION_ID, kind: 'dm' }] });
     fireEvent.click(await screen.findByRole('button', { name: 'Open chat' }));
+    await new Promise((resolve) => setTimeout(resolve, 60));
 
     const inputs = ['Message input', 'Thread reply input'].map((name) => {
       const input = document.createElement('input');
