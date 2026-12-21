@@ -4,7 +4,9 @@
 
 use achilles_auth::OrgRole;
 use achilles_contacts::{MembershipStatus, Page};
-use achilles_perm::{ObjectRef, ObjectType, Relation, Tuple, TupleSubject, Userset};
+use achilles_perm::{
+    ObjectRef, ObjectType, Relation, Subject, SubjectType, Tuple, TupleSubject, Userset,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
@@ -12,7 +14,7 @@ use uuid::Uuid;
 use super::{
     Space, SpaceAccess, SpaceAccessRole, SpaceMemberRole, SpaceMemberState, SpaceVisibility,
     apply_space_tuples, fetch_member_states, fetch_space, fetch_space_for_update, parse_limit,
-    space_state, to_space,
+    to_space,
 };
 use crate::WorkspaceService;
 use crate::caller::WorkspaceCaller;
@@ -75,7 +77,10 @@ impl WorkspaceService {
             None => None,
             Some(raw) => {
                 let page: RecoveryCursor = decode_payload(raw)?;
-                if page.v != CURSOR_VERSION || page.scope != RECOVERY_CURSOR_SCOPE {
+                if page.v != CURSOR_VERSION
+                    || page.scope != RECOVERY_CURSOR_SCOPE
+                    || page.k.is_empty()
+                {
                     return Err(WorkspaceError::field(
                         "/cursor",
                         "invalid",
@@ -172,7 +177,6 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
         let mut members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
-        let old_state = space_state(&row, members.clone());
         // Eligibility is judged again on the locked row and its tuples: a Space repaired
         // or given a manager while this request waited answers with the conflict.
         let legacy_broken = row.visibility == SpaceVisibility::Team && row.team_id.is_none();
@@ -229,36 +233,55 @@ impl WorkspaceService {
         .bind(caller.user_id)
         .execute(&mut *tx)
         .await?;
-        // A legacy Space's team tuples name a team its row no longer names, so the
-        // state diff cannot see them; read them from the tuple table and delete them
-        // beside the diff, or the dead team would still grant through the stale rows.
-        let mut old_tuples = space_tuples(&old_state);
-        if legacy_broken {
-            let stale: Vec<(String, Uuid, Option<String>)> = sqlx::query_as(
-                "SELECT relation, subject_id, subject_relation FROM permission_tuples \
-                 WHERE org_id = $1 AND object_type = 'space' AND object_id = $2 \
-                   AND subject_type = 'team' AND relation IN ('member', 'manager')",
-            )
-            .bind(row.org_id)
-            .bind(row.id)
-            .fetch_all(&mut *tx)
-            .await?;
-            for (relation_name, team_id, subject_relation) in stale {
-                if let (Some(space_ref), Some(team_ref), Some(relation), Some(subject)) = (
-                    ObjectRef::new(ObjectType::new("space")?, row.id).ok(),
-                    ObjectRef::new(ObjectType::new("team")?, team_id).ok(),
-                    Relation::new(&relation_name).ok(),
-                    subject_relation.and_then(|name| Relation::new(&name).ok()),
-                ) {
-                    old_tuples.push(Tuple {
-                        object: space_ref,
-                        relation,
-                        subject: TupleSubject::Userset(Userset {
-                            object: team_ref,
-                            relation: subject,
-                        }),
-                    });
+        // Diff against the Space's actual permission_tuples rows rather than synthesizing
+        // old_tuples from workspace_space_members: that writes any missing manager tuple
+        // (even when the recovering admin already held a diverged member row) and removes
+        // any stale team/org tuples from a legacy broken Space in one pass.
+        let existing_rows: Vec<(String, String, Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT relation, subject_type, subject_id, subject_relation \
+             FROM permission_tuples \
+             WHERE org_id = $1 AND object_type = 'space' AND object_id = $2",
+        )
+        .bind(row.org_id)
+        .bind(row.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let space_ref = ObjectRef::new(ObjectType::new("space")?, row.id)?;
+        let mut old_tuples: Vec<Tuple> = Vec::with_capacity(existing_rows.len());
+        for (relation_name, subject_type, subject_id, subject_relation) in existing_rows {
+            let Ok(relation) = Relation::new(&relation_name) else {
+                continue;
+            };
+            let subject = match subject_relation {
+                Some(rel_name) => {
+                    match (ObjectType::new(&subject_type), Relation::new(&rel_name)) {
+                        (Ok(obj_type), Ok(sub_rel)) => {
+                            ObjectRef::new(obj_type, subject_id).ok().map(|object| {
+                                TupleSubject::Userset(Userset {
+                                    object,
+                                    relation: sub_rel,
+                                })
+                            })
+                        }
+                        _ => None,
+                    }
                 }
+                None => match SubjectType::parse(&subject_type) {
+                    Some(kind) => Subject::new(kind, subject_id)
+                        .ok()
+                        .map(TupleSubject::Subject),
+                    None => ObjectType::new(&subject_type)
+                        .ok()
+                        .and_then(|obj_type| ObjectRef::new(obj_type, subject_id).ok())
+                        .map(TupleSubject::Object),
+                },
+            };
+            if let Some(subject) = subject {
+                old_tuples.push(Tuple {
+                    object: space_ref.clone(),
+                    relation,
+                    subject,
+                });
             }
         }
         let deleted =

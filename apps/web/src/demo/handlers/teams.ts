@@ -440,9 +440,9 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
   // manager, and the deleting admin is the fallback when nobody active remains.
   const leadId = team.leadId;
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
+    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId, leadId, auth.caller.userId);
     ctx.store.teams.delete(teamId);
     ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
-    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId, leadId, auth.caller.userId);
   });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);

@@ -128,6 +128,7 @@ describe('AdminModule Space recovery section', () => {
     });
 
     const alert = await screen.findByText(/Could not load locked Spaces/, {}, { timeout: 3000 });
+    expect(alert.getAttribute('role')).toBe('alert');
     expect(alert.textContent).toContain('Could not load locked Spaces');
     failList = false;
     await userEvent.click(screen.getByRole('button', { name: 'Retry' }));

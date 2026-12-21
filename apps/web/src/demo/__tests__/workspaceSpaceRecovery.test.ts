@@ -199,6 +199,39 @@ describe('deleting a team on the demo door', () => {
       data: { shareLinkId: link.id, assetId, reason: 'role_lowered' },
     });
   });
+
+  test('deleting a team frames active openers of a team-member creator share link', async () => {
+    const { store, fetch } = demo();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const david = await login(fetch, 'david@rantai.test');
+    const hannah = await login(fetch, 'hannah@rantai.test');
+    const { team, space } = await createTeamSpace(fetch, alex, MAYA, [DAVID]);
+    const assetRes = await call(fetch, alex, 'POST', '/v1/workspace/assets', {
+      kind: 'doc',
+      title: 'Team member shared plan',
+      spaceId: space,
+    });
+    expect(assetRes.status).toBe(201);
+    const assetId = ((await assetRes.json()) as { id: string }).id;
+
+    // David (a non-admin team member) creates a share link; Hannah opens it.
+    const linkRes = await call(fetch, david, 'POST', `/v1/workspace/assets/${assetId}/share-links`, {
+      role: 'viewer',
+      audience: 'members',
+    });
+    expect(linkRes.status).toBe(201);
+    const link = (await linkRes.json()) as { id: string; token: string };
+    const openRes = await call(fetch, hannah, 'POST', '/v1/workspace/share-links/open', { token: link.token });
+    expect(openRes.status).toBe(200);
+
+    const hannahFrames = listen(store, HANNAH);
+    expect((await call(fetch, alex, 'DELETE', `/v1/teams/${team}`)).status).toBe(204);
+
+    expect(hannahFrames).toContainEqual({
+      type: 'share_link.revoked',
+      data: { shareLinkId: link.id, assetId, reason: 'role_lowered' },
+    });
+  });
 });
 
 describe('recovering a locked Space on the demo door', () => {
@@ -323,14 +356,20 @@ describe('recovering a locked Space on the demo door', () => {
     const { fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const recoveryScope = listScope({ recovery: 'spaces' });
+    const validId = '0193b2c4-0000-7000-8000-0000000000aa';
+    const encodeRaw = (obj: unknown) =>
+      Buffer.from(JSON.stringify(obj), 'utf8').toString('base64url');
     const cases = [
       // The ordinary Spaces list cursor (its own scope), replayed here.
-      encodeWorkspaceCursor(listScope({ sort: 'name' }), {
-        k: ['Handbook'],
-        id: '0193b2c4-0000-7000-8000-0000000000aa',
-      }),
-      // Recovery scope, but an empty key and a non-UUID id.
-      encodeWorkspaceCursor(recoveryScope, { k: [], id: 'not-a-uuid' }),
+      encodeWorkspaceCursor(listScope({ sort: 'name' }), { k: ['Handbook'], id: validId }),
+      // Empty key array with valid UUID.
+      encodeWorkspaceCursor(recoveryScope, { k: [], id: validId }),
+      // Empty key string with valid UUID.
+      encodeWorkspaceCursor(recoveryScope, { k: [''], id: validId }),
+      // Valid key with non-UUID id.
+      encodeWorkspaceCursor(recoveryScope, { k: ['Handbook'], id: 'not-a-uuid' }),
+      // Unknown extra field.
+      encodeRaw({ v: 1, scope: recoveryScope, k: ['Handbook'], id: validId, extra: 1 }),
       '!!!not-base64!!!',
     ];
     for (const cursor of cases) {
