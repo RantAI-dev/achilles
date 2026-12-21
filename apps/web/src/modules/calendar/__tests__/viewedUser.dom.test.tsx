@@ -3,6 +3,7 @@ import { act, cleanup, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { PERSON, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 
 const CHIP = "Showing Chris Morgan's calendar";
@@ -29,14 +30,14 @@ describe('viewed user chip', () => {
     await user.click(screen.getByRole('button', { name: 'Clear' }));
 
     expect(useCalendarUiStore.getState().viewedUserId).toBeNull();
-    expect(screen.queryByText(CHIP)).toBeNull();
+    expectAbsent(screen.queryByText(CHIP));
   });
 
   it('is absent when no person is being viewed', async () => {
     mountCalendar();
     await ready();
     await tick(20);
-    expect(screen.queryByText(/Showing .* calendar/)).toBeNull();
+    expectAbsent(screen.queryByText(/Showing .* calendar/));
   });
 });
 

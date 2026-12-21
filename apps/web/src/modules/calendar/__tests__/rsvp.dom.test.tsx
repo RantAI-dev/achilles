@@ -8,6 +8,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 import { MEETINGS_UNAVAILABLE_TOAST } from '../useConferenceLink';
 
@@ -252,7 +253,7 @@ describe('answering an invitation', () => {
     await waitFor(() => expect(callsTo(calls, 'POST', `${EVENT_PATH}/rsvp`).length).toBe(1));
     const sent = callsTo(calls, 'POST', `${EVENT_PATH}/rsvp`)[0].body as Record<string, unknown>;
     expect(sent).toEqual({ rsvp: 'accepted' });
-    expect(screen.queryByRole('group', { name: 'Scope' })).toBeNull();
+    expectAbsent(screen.queryByRole('group', { name: 'Scope' }));
   });
 
   it('the current answer is pressed', async () => {
@@ -274,7 +275,7 @@ describe('answering an invitation', () => {
     await user.click(await screen.findByRole('button', { name: 'Decline' }));
 
     expect(await screen.findByRole('button', { name: /All events/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /This and following/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /This and following/ }));
     await user.click(screen.getByRole('button', { name: /This event/ }));
 
     await waitFor(() => expect(callsTo(calls, 'POST', `${EVENT_PATH}/rsvp`).length).toBe(1));
@@ -321,9 +322,9 @@ describe('answering an invitation', () => {
     await user.click(await screen.findByText('Weekly product sync'));
 
     expect(await screen.findByRole('button', { name: 'Edit' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    expect(screen.queryByText('Going?')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Propose new time' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept' }));
+    expectAbsent(screen.queryByText('Going?'));
+    expectAbsent(screen.queryByRole('button', { name: 'Propose new time' }));
   });
 });
 
@@ -450,7 +451,7 @@ describe('attendees and proposals', () => {
     expect(list.textContent).toContain('Ada Lovelace · Awaiting reply');
     expect(screen.getByText('Proposed Tue 8 Dec, 11:00–12:00')).toBeTruthy();
     // The organizer sees the proposal and the button to take it.
-    expect(screen.queryByRole('button', { name: 'Use this time' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Use this time' }));
   });
 
   it('the organizer moves a single event to a proposal with one PATCH', async () => {
@@ -541,7 +542,7 @@ describe('reminders', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Weekly product sync'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    expect(screen.queryByRole('combobox', { name: 'Reminder' })).toBeNull();
+    expectAbsent(screen.queryByRole('combobox', { name: 'Reminder' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
@@ -561,8 +562,8 @@ describe('reminders', () => {
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     expect(await screen.findByText('Reminders apply to the whole series')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /This event/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /This and following/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /This event/ }));
+    expectAbsent(screen.queryByRole('button', { name: /This and following/ }));
     const all = screen.getByRole('button', { name: /All events/ });
     await waitFor(() => expect((all as HTMLButtonElement).disabled).toBe(false));
     await user.click(all);
@@ -593,7 +594,7 @@ describe('Achilles Meeting on the event form', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Weekly product sync'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    expect(screen.queryByRole('switch', { name: 'Add Achilles Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('switch', { name: 'Add Achilles Meeting' }));
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
 
     await waitFor(() => expect(callsTo(calls, 'PATCH', EVENT_PATH).length).toBe(1));
@@ -605,7 +606,7 @@ describe('Achilles Meeting on the event form', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await screen.findByLabelText('Title');
-    expect(screen.queryByRole('switch', { name: 'Add Achilles Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('switch', { name: 'Add Achilles Meeting' }));
   });
 
   it('turning the switch on creates the event without a conference, then adds the meeting', async () => {
@@ -657,7 +658,7 @@ describe('Achilles Meeting on the event form', () => {
 
     expect(await screen.findByText(MEETINGS_UNAVAILABLE_TOAST)).toBeTruthy();
     expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: /New Event/ })));
   });
 
   it('a 503 with a short Retry-After is a busy server and shows the could-not-add toast', async () => {
@@ -674,9 +675,9 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
 
     expect(await screen.findByText('Event saved, but the Achilles Meeting could not be added.')).toBeTruthy();
-    expect(screen.queryByText(MEETINGS_UNAVAILABLE_TOAST)).toBeNull();
+    expectAbsent(screen.queryByText(MEETINGS_UNAVAILABLE_TOAST));
     expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: /New Event/ })));
   });
 
   it('a 503 with Retry-After 60 still means meetings are missing on this server', async () => {
@@ -693,9 +694,9 @@ describe('Achilles Meeting on the event form', () => {
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
 
     expect(await screen.findByText(MEETINGS_UNAVAILABLE_TOAST)).toBeTruthy();
-    expect(screen.queryByText('Event saved, but the Achilles Meeting could not be added.')).toBeNull();
+    expectAbsent(screen.queryByText('Event saved, but the Achilles Meeting could not be added.'));
     expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /New Event/ })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: /New Event/ })));
   });
 
   it('turning the switch on with "This and following" adds the meeting to the series the save returned', async () => {
@@ -753,15 +754,15 @@ describe('without calendar.rsvp', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Weekly product sync'));
     expect(await screen.findByRole('button', { name: 'Close event details' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Accept' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Propose new time' })).toBeNull();
-    expect(screen.queryByRole('list', { name: 'Attendees' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Propose new time' }));
+    expectAbsent(screen.queryByRole('list', { name: 'Attendees' }));
     await user.click(screen.getByRole('button', { name: 'Close event details' }));
 
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     await user.type(await screen.findByLabelText('Title'), 'Design review');
-    expect(screen.queryByRole('combobox', { name: 'Reminder' })).toBeNull();
-    expect(screen.queryByRole('switch', { name: 'Add Achilles Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('combobox', { name: 'Reminder' }));
+    expectAbsent(screen.queryByRole('switch', { name: 'Add Achilles Meeting' }));
     await user.click(screen.getByRole('button', { name: 'Schedule Event' }));
 
     await waitFor(() => expect(callsTo(calls, 'POST', '/v1/calendar/events').length).toBe(1));

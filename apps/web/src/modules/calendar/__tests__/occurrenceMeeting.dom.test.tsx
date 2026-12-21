@@ -8,6 +8,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 
 const AT = '2026-12-01T00:00:00.000Z';
@@ -317,7 +318,7 @@ describe('split and series scopes', () => {
     await saveWithScope(user, /This and following/);
 
     await waitFor(() => expect(patchesTo(calls, EVENT_PATH).length).toBe(1));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Edit Event/ })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: /Edit Event/ })));
     expect(patchBody(calls, EVENT_PATH)).toMatchObject({ editScope: 'following', instanceStart: K0, conference: null });
     expect(conferenceCallList(calls)).toEqual([]);
   });
