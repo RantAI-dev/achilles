@@ -14254,6 +14254,75 @@
         }
       }
     },
+    "/v1/workspace/spaces/recovery": {
+      "get": {
+        "tags": [],
+        "summary": "Lists Spaces needing recovery for org owners and admins, by name.",
+        "operationId": "list_space_recovery",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, maximum 100)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spaces needing recovery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceRecoveryPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners and admins recover Spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/spaces/{spaceId}": {
       "get": {
         "tags": [],
@@ -14833,6 +14902,86 @@
           },
           "404": {
             "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/spaces/{spaceId}/recover": {
+      "post": {
+        "tags": [],
+        "summary": "Takes over one locked Space, making the caller a direct manager of it.",
+        "operationId": "recover_space",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Space recovered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners and admins recover Spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Space does not need recovery",
             "content": {
               "application/json": {
                 "schema": {
@@ -21095,6 +21244,56 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "SpaceRecoveryPageResponse": {
+        "type": "object",
+        "description": "A page of Spaces needing recovery, by name.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceRecoveryResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SpaceRecoveryResponse": {
+        "type": "object",
+        "description": "One locked Space an org owner or admin may take over.",
+        "required": [
+          "id",
+          "name",
+          "visibility",
+          "legacyBroken",
+          "assetCount"
+        ],
+        "properties": {
+          "assetCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "legacyBroken": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
           }
         }
       },

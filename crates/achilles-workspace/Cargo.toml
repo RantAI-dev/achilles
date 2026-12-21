@@ -136,5 +136,11 @@ name = "guest_move_pg"
 path = "tests/guest_move_pg.rs"
 required-features = ["pg-tests"]
 
+# Team deletion converts team Spaces to private Spaces; recovery repairs locked Spaces.
+[[test]]
+name = "team_space_detach_pg"
+path = "tests/team_space_detach_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

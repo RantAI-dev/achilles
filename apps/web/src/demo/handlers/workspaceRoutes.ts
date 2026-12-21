@@ -26,7 +26,14 @@ import {
   handleRemoveSpaceMember,
   handleSetSpaceMember,
 } from './workspaceSpaceMembers';
-import { handleCreateSpace, handleGetSpace, handleListSpaces, handleUpdateSpace } from './workspaceSpaces';
+import {
+  handleCreateSpace,
+  handleGetSpace,
+  handleListSpaceRecovery,
+  handleListSpaces,
+  handleRecoverSpace,
+  handleUpdateSpace,
+} from './workspaceSpaces';
 import {
   handleAttachWorkspaceFile,
   handleCreateWorkspaceUpload,
@@ -47,6 +54,8 @@ type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 /** `[pattern, caller, methods]` rows that `transport.ts` turns into routes; `'json'` marks axum's `Json` extractor. */
 export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler | [RouteHandler, 'json']>][] = [
   ['/v1/workspace/spaces', true, { GET: handleListSpaces, POST: handleCreateSpace }],
+  ['/v1/workspace/spaces/recovery', true, { GET: handleListSpaceRecovery }],
+  ['/v1/workspace/spaces/:spaceId/recover', true, { POST: handleRecoverSpace }],
   ['/v1/workspace/spaces/:spaceId', true, { GET: handleGetSpace, PATCH: handleUpdateSpace }],
   ['/v1/workspace/spaces/:spaceId/members', true, { GET: handleListSpaceMembers }],
   [

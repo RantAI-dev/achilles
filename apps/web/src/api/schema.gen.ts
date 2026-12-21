@@ -2350,6 +2350,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/spaces/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists Spaces needing recovery for org owners and admins, by name. */
+        get: operations["list_space_recovery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/spaces/{spaceId}": {
         parameters: {
             query?: never;
@@ -2438,6 +2455,23 @@ export interface paths {
          *     finished call removes nothing and audits nothing twice.
          */
         post: operations["remove_all_remaining_direct_grants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/spaces/{spaceId}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes over one locked Space, making the caller a direct manager of it. */
+        post: operations["recover_space"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4163,6 +4197,20 @@ export interface components {
         SpacePageResponse: {
             data: components["schemas"]["SpaceResponse"][];
             nextCursor?: string | null;
+        };
+        /** @description A page of Spaces needing recovery, by name. */
+        SpaceRecoveryPageResponse: {
+            data: components["schemas"]["SpaceRecoveryResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One locked Space an org owner or admin may take over. */
+        SpaceRecoveryResponse: {
+            /** Format: int64 */
+            assetCount: number;
+            id: string;
+            legacyBroken: boolean;
+            name: string;
+            visibility: string;
         };
         /** @description One Space as the API returns it. */
         SpaceResponse: {
@@ -15631,6 +15679,58 @@ export interface operations {
             };
         };
     };
+    list_space_recovery: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Spaces needing recovery */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceRecoveryPageResponse"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners and admins recover Spaces */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_space: {
         parameters: {
             query?: never;
@@ -16071,6 +16171,74 @@ export interface operations {
             };
             /** @description Space not found or not viewable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    recover_space: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space recovered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceResponse"];
+                };
+            };
+            /** @description Invalid space id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners and admins recover Spaces */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The Space does not need recovery */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

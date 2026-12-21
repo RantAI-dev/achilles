@@ -2,6 +2,7 @@
 
 pub mod create;
 pub mod members;
+pub mod recovery;
 pub mod remaining_grants;
 pub mod update;
 

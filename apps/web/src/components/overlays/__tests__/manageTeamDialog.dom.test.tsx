@@ -398,7 +398,7 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Delete Team' }));
     expect(
       within(dialog2).getByText(
-        "Projects and Spaces will remain intact. Team Spaces stay intact but lose team access and their team link. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
+        "Projects and Spaces remain intact. This team's Spaces become private Spaces: their files stay, and the team lead and existing direct Space managers keep access — you may lose access to them at once. Other team members who only had access through this team lose access. Company Spaces are unchanged. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
       )
     ).toBeTruthy();
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Confirm Delete' }));

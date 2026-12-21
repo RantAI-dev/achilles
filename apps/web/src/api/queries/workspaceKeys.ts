@@ -12,6 +12,7 @@ export const workspaceKeys = {
   spaces: (epoch: number) => ['workspace', epoch, 'spaces'] as const,
   space: (epoch: number, spaceId: string) => ['workspace', epoch, 'spaces', 'detail', spaceId] as const,
   members: (epoch: number, spaceId: string) => ['workspace', epoch, 'spaces', 'members', spaceId] as const,
+  recovery: (epoch: number) => ['workspace', epoch, 'spaces', 'recovery'] as const,
   settings: (epoch: number) => ['workspace', epoch, 'settings'] as const,
   assets: (epoch: number) => ['workspace', epoch, 'assets'] as const,
   assetList: (epoch: number, query: AssetListQuery) => ['workspace', epoch, 'assets', 'list', query] as const,

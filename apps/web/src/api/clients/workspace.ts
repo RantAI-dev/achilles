@@ -32,6 +32,7 @@ export type OpenedShareLinkResponse = components['schemas']['OpenedShareLinkResp
 export type RemainingDirectGrantResponse = components['schemas']['RemainingDirectGrantResponse'];
 export type RemainingDirectGrantPageResponse = components['schemas']['RemainingDirectGrantPageResponse'];
 export type RemoveAllRemainingGrantsResponse = components['schemas']['RemoveAllRemainingGrantsResponse'];
+export type SpaceRecoveryResponse = components['schemas']['SpaceRecoveryResponse'];
 export type EmptyTrashResponse = components['schemas']['EmptyTrashResponse'];
 export type WorkspaceStorageResponse = components['schemas']['WorkspaceStorageResponse'];
 
@@ -77,6 +78,14 @@ export function createSpace(t: Transport, body: CreateSpaceRequest): Promise<Spa
 
 export function updateSpace(t: Transport, spaceId: string, body: PatchSpaceRequest): Promise<SpaceResponse> {
   return t.request<SpaceResponse>({ method: 'PATCH', path: spacePath(spaceId), body });
+}
+
+export function listSpaceRecovery(t: Transport, signal?: AbortSignal): Promise<SpaceRecoveryResponse[]> {
+  return fetchAllPages<SpaceRecoveryResponse>(t, `${SPACES}/recovery`, LIST_PAGE_SIZE, signal);
+}
+
+export function recoverSpace(t: Transport, spaceId: string): Promise<SpaceResponse> {
+  return t.request<SpaceResponse>({ method: 'POST', path: `${spacePath(spaceId)}/recover` });
 }
 
 export function listSpaceMembers(t: Transport, spaceId: string, signal?: AbortSignal): Promise<SpaceMemberResponse[]> {

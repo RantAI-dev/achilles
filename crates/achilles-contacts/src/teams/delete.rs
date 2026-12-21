@@ -128,8 +128,9 @@ impl TeamService {
         PgTupleWriter::delete(&mut tx, org, audit_ctx, &tuples).await?;
 
         // The team row lock is already held, so this takes teams ->
-        // workspace_spaces in the canonical order. The Space itself stays,
-        // with its team tuples gone and team_id set NULL by the FK below.
+        // workspace_spaces in the canonical order. The lead is read from the
+        // locked team row inside the detach, before the row goes below; the
+        // Space itself stays and becomes private there.
         let actor = achilles_core::workspace_hooks::HookActor {
             user_id: Some(caller.user_id),
             is_guest: caller.is_guest(),
