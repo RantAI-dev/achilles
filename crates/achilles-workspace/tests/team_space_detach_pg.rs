@@ -1055,11 +1055,19 @@ async fn recovery_cursor_rejects_foreign_malformed_and_unknown_field_cursors() {
     let empty_key = encode(serde_json::json!({
         "v": 1, "scope": "space_recovery", "k": "", "id": Uuid::now_v7(),
     }));
+    let invalid_uuid = encode(serde_json::json!({
+        "v": 1, "scope": "space_recovery", "k": "Handbook", "id": "not-a-uuid",
+    }));
+    let wrong_scope = encode(serde_json::json!({
+        "v": 1, "scope": "spaces", "k": "Handbook", "id": Uuid::now_v7(),
+    }));
     for (label, cursor) in [
         ("foreign spaces cursor", foreign.as_str()),
         ("missing scope", no_scope.as_str()),
+        ("wrong scope", wrong_scope.as_str()),
         ("unknown field", unknown_field.as_str()),
         ("empty key", empty_key.as_str()),
+        ("invalid uuid", invalid_uuid.as_str()),
         ("garbage", "!!!not-base64!!!"),
     ] {
         let err = env
