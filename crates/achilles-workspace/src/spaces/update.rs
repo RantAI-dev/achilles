@@ -181,6 +181,21 @@ impl WorkspaceService {
         let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        // The checks above ran before this lock: a manager removal committed while
+        // this request waited for the row (or before it asked for it) is judged
+        // here, on this transaction, so the committed removal is what answers.
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "manager")
+            .await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let mut members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
         let old_state = space_state(&row, members.clone());
 
