@@ -116,6 +116,8 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [remoteDeletedNotice, setRemoteDeletedNotice] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
+  const activeMeetingIdRef = useRef(meetingId);
+  activeMeetingIdRef.current = meetingId;
   // Bumps when the server confirms a recording delete over the live socket, so the effect below
   // re-runs on the frame itself rather than only when the list query changes.
   const recordingStateVersion = useSyncExternalStore(subscribeRecordingState, getRecordingStateVersion);
@@ -219,12 +221,13 @@ export const MeetingRecordingsPanel: React.FC<MeetingRecordingsPanelProps> = ({
       const closedSilently = silentlyClosedOnLocalDeleteRef.current.delete(target.id);
       if (isRecordingRemotelyDeleted(targetMeetingId, target.id)) {
         setPendingDelete((current) => (current?.id === target.id ? null : current));
-        if (closedSilently) {
+        if (closedSilently && activeMeetingIdRef.current === targetMeetingId) {
           setRemoteDeletedNotice(true);
           showToast?.('Recording deleted', 'This recording was deleted, so the player closed.', 'info');
         }
         return;
       }
+      if (activeMeetingIdRef.current !== targetMeetingId) return;
       showToast?.(
         'Delete failed',
         formatUserFacingError(err, 'Could not delete the recording. Please try again.'),

@@ -364,4 +364,47 @@ describe('non-deletion edge cases stay accurate', () => {
     expect(deletedToasts(toasts)).toHaveLength(1);
     expect(toasts.filter((t) => t.title === 'Delete failed')).toHaveLength(0);
   }, 20000);
+
+  it('shows no stale remote-delete notice or toast if the user switched meetings before the local delete failed', async () => {
+    const fakeWs = createFakeBrowserWs();
+    const server = createFakeServer([makeRecording({ id: 'rec-switch-race' })], 10);
+    let releaseDelete!: () => void;
+    server.heldDeleteGate = new Promise<void>((resolve) => {
+      releaseDelete = resolve;
+    });
+    server.failNextDelete = true;
+    const { view, toasts, tree } = renderLivePanel(server, fakeWs, true);
+    const socket = await fakeWs.connectAndOpen();
+    const user = userEvent.setup();
+    await screen.findByText(/42:04/);
+    const playingRow = rowContaining(/42:04/);
+    await user.click(within(playingRow).getByRole('button', { name: 'Play' }));
+    await screen.findByRole('dialog');
+
+    fireEvent.click(within(playingRow).getByRole('button', { name: 'Delete', hidden: true }));
+    const dialogs = await screen.findAllByRole('dialog');
+    const confirm = dialogs.find((d) => d.textContent?.includes('Delete recording?'));
+    if (!confirm) throw new Error('confirm dialog not found');
+    await user.click(within(confirm).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(server.deleteCalls).toContain('rec-switch-race'));
+
+    server.recordings = [];
+    await act(async () => {
+      socket.receive(deletedFrame(MEETING_ID, 'rec-switch-race'));
+      await tick();
+    });
+    await act(async () => {
+      view.rerender(tree('meeting-other'));
+      await tick();
+    });
+    await act(async () => {
+      releaseDelete();
+      await tick();
+    });
+
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expectAbsent(screen.queryByRole('status'));
+    expect(deletedToasts(toasts)).toHaveLength(0);
+    expect(toasts.filter((t) => t.title === 'Delete failed')).toHaveLength(0);
+  }, 20000);
 });
