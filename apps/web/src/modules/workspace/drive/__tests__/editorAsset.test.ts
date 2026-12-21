@@ -13,6 +13,8 @@ function serverAsset(overrides: Partial<AssetResponse> = {}, role = 'editor', ca
     title: 'Q4 Product Launch Plan',
     owner: { id: OWNER_ID, displayName: 'Alex' },
     space: { id: SPACE_ID, name: 'Engineering' },
+    aiExcluded: false,
+    spaceScope: 'visible_space',
     isStarred: true,
     createdAt: '2026-12-01T08:00:00.000Z',
     updatedAt: '2026-12-16T09:30:00.000Z',
@@ -116,8 +118,15 @@ describe('toEditorAsset', () => {
     expect(asset.backingBaseId).toBeUndefined();
     expect(asset.embeddedBaseId).toBeUndefined();
     expect(asset.sheetCells).toBeUndefined();
-    expect(asset.aiExcluded).toBeUndefined();
+    expect(asset.aiExcluded).toBe(false);
     expect(rights.canEdit).toBe(true);
+  });
+
+  test('the server per-file AI flag reaches the editor asset without content', () => {
+    const { asset } = toEditorAsset(serverAsset({ aiExcluded: true }), undefined)!;
+    expect(asset.aiExcluded).toBe(true);
+    const fromContent = toEditorAsset(serverAsset(), { aiExcluded: true })!;
+    expect(fromContent.asset.aiExcluded).toBe(true);
   });
 
   test('carries the rights of the viewer\'s role with the asset', () => {

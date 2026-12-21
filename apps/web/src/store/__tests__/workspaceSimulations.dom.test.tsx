@@ -46,17 +46,41 @@ function spaceRow(patch: Partial<SpaceResponse>): SpaceResponse {
 }
 
 function assetRow(patch: Partial<AssetResponse>): AssetResponse {
-  return {
+  const row: AssetResponse = {
     id: HANDBOOK,
     kind: 'doc',
     title: 'Employee handbook',
     owner: { id: '94bcde57-5863-5a56-8dac-48bc39c90cef', displayName: 'Alex Morgan' },
     space: { id: HANDBOOK_SPACE, name: 'Company handbook' },
+    aiExcluded: false,
+    spaceScope: 'visible_space',
     isStarred: false,
     createdAt: AT,
     updatedAt: AT,
     access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: true },
     ...patch,
+  };
+  if (patch.spaceScope === undefined) {
+    row.spaceScope = row.space ? 'visible_space' : 'hidden_space';
+  }
+  return row;
+}
+
+/** A pre-flag row: no explicit AI metadata, as an older server would send. */
+function legacyRow(patch: Partial<AssetResponse>): AssetResponse {
+  const row = { ...assetRow(patch) } as Partial<AssetResponse>;
+  delete row.aiExcluded;
+  delete row.spaceScope;
+  return row as AssetResponse;
+}
+
+function withFolders(folders: { id: string; name: string; department: string; itemCount: number; excluded: boolean }[]) {
+  return {
+    ...seedWorkspaceDataSource,
+    loadInitialSnapshot: () => ({
+      ...seedWorkspaceDataSource.loadInitialSnapshot(),
+      aiExcludedFolders: folders,
+    }),
   };
 }
 
@@ -203,9 +227,20 @@ describe('Copilot over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId)).toContain(SEEDED_DOC);
   });
 
-  it('does not cite a listed file with no content entry', () => {
+  it('cites a listed file with no content entry when the server row explicitly allows it', () => {
     mount();
     seedCache();
+    act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Employee handbook');
+    expect(reply.content).not.toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId)).toContain(HANDBOOK);
+  });
+
+  it('does not cite a listed file whose row carries no explicit AI metadata', () => {
+    mount();
+    seedCache();
+    seedBases([legacyRow({})]);
     act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
     const reply = lastAssistant();
     expect(reply.content).toContain('Access Restricted');
@@ -215,6 +250,7 @@ describe('Copilot over cached server rows', () => {
   it('still refuses that file after a runtime content entry is written for it', () => {
     mount();
     seedCache();
+    seedBases([legacyRow({})]);
     act(() => ctx.sendCopilotPrompt('Summarize Employee handbook'));
     expect(lastAssistant().content).toContain('Access Restricted');
     try {
@@ -394,9 +430,10 @@ describe('agent knowledge scope over cached server rows', () => {
     expect(reply.citations?.map((c) => c.entityId)).toContain(SEEDED_DOC);
   });
 
-  it('reports a listed file with no content entry as excluded', () => {
+  it('reports a listed file with no explicit AI metadata as excluded', () => {
     mount();
     seedCache();
+    seedBases([legacyRow({})]);
     let created: ReturnType<typeof ctx.createAgent>;
     act(() => {
       created = ctx.createAgent({
@@ -620,5 +657,88 @@ describe('approval archive Base from cached server rows', () => {
       });
     });
     expect(created?.archiveBaseId).toBeUndefined();
+  });
+});
+
+describe('explicit AI metadata over cached server rows', () => {
+  const RULE = [
+    { id: 'f-legal', name: 'Legal & Contracts', department: 'Legal', itemCount: 1, excluded: true },
+  ];
+
+  it('cites a direct grant into a hidden Space when no folder rule is active', () => {
+    mount(withFolders([]));
+    seedBases([
+      assetRow({ id: 'grant-notes', title: 'Grant notes', space: null, spaceScope: 'hidden_space' }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Grant notes'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Grant notes');
+    expect(reply.content).not.toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId)).toContain('grant-notes');
+  });
+
+  it('refuses that hidden-Space grant while any folder rule is active', () => {
+    mount(withFolders(RULE));
+    seedBases([
+      assetRow({ id: 'grant-notes', title: 'Grant notes', space: null, spaceScope: 'hidden_space' }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Grant notes'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain('grant-notes');
+  });
+
+  it('never mistakes an own file in a Space left behind for My Drive', () => {
+    mount(withFolders(RULE));
+    seedBases([
+      assetRow({ id: 'left-notes', title: 'Left behind notes', space: null, spaceScope: 'hidden_space' }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Left behind notes'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain('left-notes');
+  });
+
+  it('cites a proven My Drive file even while an unrelated folder rule is active', () => {
+    mount(withFolders(RULE));
+    seedBases([
+      assetRow({ id: 'my-notes', title: 'Personal notes', space: null, spaceScope: 'my_drive' }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Personal notes'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Personal notes');
+    expect(reply.content).not.toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId)).toContain('my-notes');
+  });
+
+  it('refuses a per-file AI-excluded server file even with no folder rules', () => {
+    mount(withFolders([]));
+    seedBases([
+      assetRow({ id: 'excluded-file', title: 'Secret draft', aiExcluded: true }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('Summarize Secret draft'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('Access Restricted');
+    expect(reply.citations?.map((c) => c.entityId) ?? []).not.toContain('excluded-file');
+  });
+
+  it('answers a budget question about an unseeded server sheet from metadata only', () => {
+    mount(withFolders([]));
+    seedBases([
+      assetRow({
+        id: 'budget-2027',
+        kind: 'sheet',
+        title: '2027 Budget Draft',
+        space: null,
+        spaceScope: 'my_drive',
+      }),
+    ]);
+    act(() => ctx.sendCopilotPrompt('What is our budget status?'));
+    const reply = lastAssistant();
+    expect(reply.content).toContain('2027 Budget Draft');
+    expect(reply.content).toContain('Alex Morgan');
+    expect(reply.content).not.toContain('$24,500');
+    expect(reply.content).not.toContain('=(B7-C7)/B7');
+    expect(reply.citations?.map((c) => c.entityId)).toContain('budget-2027');
   });
 });

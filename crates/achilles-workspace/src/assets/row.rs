@@ -25,6 +25,7 @@ type AssetRowTuple = (
     Option<String>,
     String,
     String,
+    bool,
 );
 
 fn asset_row_of(row: AssetRowTuple) -> AssetRow {
@@ -43,6 +44,7 @@ fn asset_row_of(row: AssetRowTuple) -> AssetRow {
         purge_at: row.9,
         created_at: row.10,
         updated_at: row.11,
+        ai_excluded: row.12,
     }
 }
 
@@ -55,7 +57,8 @@ macro_rules! asset_columns {
          to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS trashed_at, \
          to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS purge_at, \
          to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at"
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+         a.ai_excluded AS ai_excluded"
     };
 }
 

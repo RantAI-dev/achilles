@@ -142,5 +142,11 @@ name = "team_space_detach_pg"
 path = "tests/team_space_detach_pg.rs"
 required-features = ["pg-tests"]
 
+# Per-file AI exclusion and the hidden-Space marker, against PostgreSQL.
+[[test]]
+name = "ai_exclusion_pg"
+path = "tests/ai_exclusion_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

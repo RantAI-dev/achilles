@@ -136,7 +136,9 @@ import {
   snapshotsEqual,
 } from './helpers';
 import {
+  budgetTopicAnswer,
   canAgentRetrieveServerAsset,
+  hasSeededContent,
   keepExistingOrListedIds,
   pickArchiveBaseId,
   pickExecutiveBriefAsset,
@@ -3461,7 +3463,7 @@ export const AchillesProvider: React.FC<{
           const extraDetail =
             targetAsset.type === 'base'
               ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === targetAsset.id).length} initiatives** across Backlog, In Progress, Review, and Done.`
-              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget'
+              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget' && hasSeededContent(targetAsset.id)
                 ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
                 : targetAsset.type === 'doc' && targetAsset.embeddedBaseId
                   ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
@@ -3543,8 +3545,7 @@ export const AchillesProvider: React.FC<{
               id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
-              content:
-                `Based on **${budgetAsset.title}**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n\`=(B7-C7)/B7\`${projectNote}`,
+              content: budgetTopicAnswer(budgetAsset, getUserById(budgetAsset.ownerId).name, projectNote),
               citations: filterCitations(budgetCitations),
             };
           }

@@ -13,11 +13,13 @@ import {
   parseUuid,
   trimWhitespace,
 } from '../http';
+import { computeMembershipStatus } from '../store';
 import {
   assetAccess,
   assetRelation,
   canViewAsset,
   canViewSpace,
+  isOrgAdmin,
   spaceOf,
   spaceRelation,
   toAssetResponse,
@@ -43,6 +45,7 @@ const CREATE_KEYS = new Set(['kind', 'spaceId', 'title']);
 const RENAME_KEYS = new Set(['title']);
 const DUPLICATE_KEYS = new Set(['title']);
 const MOVE_KEYS = new Set(['spaceId']);
+const AI_EXCLUSION_KEYS = new Set(['aiExcluded']);
 
 function invalid(requestId: string, errors: FieldError[]): Response {
   return errorResponse('invalid_request', requestId, { errors });
@@ -83,6 +86,7 @@ export function newAsset(ctx: RequestContext, caller: CallerContext, kind: strin
     purgeAt: null,
     createdAt: now,
     updatedAt: now,
+    aiExcluded: false,
   };
 }
 
@@ -297,6 +301,8 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   const spaceId =
     caller.role === 'guest' && asset.spaceId !== null ? asset.spaceId : seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
+  // A copy of an AI-excluded file stays excluded: duplicating never bypasses it.
+  copy.aiExcluded = asset.aiExcluded;
   ctx.store.workspace.assets.set(copy.id, copy);
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   // A duplicated file copy shares the source version's blobs (and its thumbnail).
@@ -364,5 +370,37 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   asset.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'workspace.asset_moved', 'asset', asset.id, { fromSpaceId, toSpaceId });
   publishAssetMovedFrom(ctx.store, caller.orgId, asset.id, fromSpaceId);
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
+}
+
+export async function handleUpdateAssetAiExclusion(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
+  const shape = collectUnknownFields(obj, AI_EXCLUSION_KEYS);
+  if (typeof obj.aiExcluded !== 'boolean') {
+    shape.push(fieldError('/aiExcluded', 'invalid', 'aiExcluded is required and must be true or false.'));
+  }
+  if (shape.length > 0) return invalid(ctx.requestId, shape);
+
+  const caller = auth.caller;
+  // No admin bypass: an asset the caller cannot view is 404, admin or not.
+  const asset = viewedAsset(ctx.store, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (asset.trashedAt !== null) return trashed(ctx.requestId);
+  if (!isOrgAdmin(caller.role) || computeMembershipStatus(caller.user, caller.membership) !== 'active') {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  const from = asset.aiExcluded;
+  const to = obj.aiExcluded as boolean;
+  if (from !== to) {
+    asset.aiExcluded = to;
+    asset.updatedAt = ctx.store.nowIso();
+    ctx.store.audit(caller.orgId, 'workspace.asset_ai_exclusion_updated', 'asset', asset.id, { from, to });
+  }
   return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
 }
