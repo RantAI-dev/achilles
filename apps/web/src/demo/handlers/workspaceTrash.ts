@@ -16,10 +16,13 @@ const EMPTY_TRASH_SCOPE = 'empty_trash';
 /**
  * Whether `caller` may trash, restore or purge `asset`: its owner, or a manager of its Space
  * (crates/achilles-workspace/src/assets/trash.rs `may_trash_on`). A direct editor grant never
- * qualifies, and in My Drive only the owner does.
+ * qualifies, and in My Drive only the owner does. A guest owner inside a Space qualifies only
+ * with viewer standing on the asset (through the Space or a direct grant), so a revoked guest
+ * copy stays in the Space's Trash for its managers.
  */
 export function mayTrashAsset(store: RequestContext['store'], asset: AssetRecord, caller: CallerContext): boolean {
   const rel = assetRelation(store, asset, caller);
+  if (caller.role === 'guest' && rel.owner && asset.spaceId !== null) return rel.viewer;
   return rel.owner || (rel.space !== undefined && rel.spaceRel?.manager === true);
 }
 
@@ -113,6 +116,8 @@ export function handleRestoreAsset(ctx: RequestContext): Response {
   if (!mayTrashAsset(ctx.store, asset, caller)) return errorResponse('permission_denied', ctx.requestId);
 
   const fellBack = asset.spaceId !== null && spaceOf(ctx.store, caller.orgId, asset.spaceId) === undefined;
+  // A guest's asset never relocates to My Drive when its Space is gone.
+  if (fellBack && caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
   const fromSpaceId = asset.spaceId;
   if (fellBack) asset.spaceId = null;
   asset.trashedAt = null;

@@ -145,9 +145,11 @@ export function handleListAssets(ctx: RequestContext): Response {
     if (asset.orgId !== caller.orgId) continue;
     if (view === 'trash') {
       // Only what the caller may restore: their own assets, plus any in a Space they manage.
+      // A guest's own Space asset lists only with viewer standing (Space viewer or a grant).
       if (asset.trashedAt === null) continue;
       const rel = assetRelation(ctx.store, asset, caller);
       if (!rel.owner && rel.spaceRel?.manager !== true) continue;
+      if (caller.role === 'guest' && rel.owner && asset.spaceId !== null && !rel.viewer) continue;
     } else {
       if (asset.trashedAt !== null) continue;
       if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
@@ -290,7 +292,10 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
     return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
   }
   const seen = asset.spaceId !== null ? viewedSpace(ctx, caller, asset.spaceId) : null;
-  const spaceId = seen?.rel.editor ? asset.spaceId : null;
+  // A guest duplicating a Space asset passed the canDuplicate gate above (viewer and
+  // editor on that Space), so the copy stays in the Space and never falls back to My Drive.
+  const spaceId =
+    caller.role === 'guest' && asset.spaceId !== null ? asset.spaceId : seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
   ctx.store.workspace.assets.set(copy.id, copy);
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);

@@ -130,5 +130,11 @@ name = "space_manager_lock_pg"
 path = "tests/space_manager_lock_pg.rs"
 required-features = ["pg-tests"]
 
+# A guest's duplicate copy in a Space cannot move out to My Drive, against PostgreSQL.
+[[test]]
+name = "guest_move_pg"
+path = "tests/guest_move_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true

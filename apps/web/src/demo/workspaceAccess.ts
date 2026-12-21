@@ -180,8 +180,8 @@ export function viewedAsset(store: DemoStore, caller: CallerContext, assetId: st
  * The access an asset grants the caller, as the server's `asset_view` computes it: the role
  * is the strongest of owner, Space and direct grants; a direct editor grant renames and any
  * direct grant duplicates, but grants never confer share or move rights by themselves. A guest
- * who does not own the asset duplicates it only in a Space they edit: a copy into their My Drive
- * would outlive their access where no admin can see it, and a direct grant does not count.
+ * never duplicates into My Drive: a Space asset needs viewer and editor on that Space (the
+ * copy stays there), a My Drive asset needs ownership; a direct grant on the asset never counts.
  */
 export function assetAccess(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetResponse['access'] {
   const rel = assetRelation(store, asset, caller);
@@ -203,7 +203,11 @@ export function assetAccess(store: DemoStore, asset: AssetRecord, caller: Caller
     // A guest moves only their own My Drive assets; a guest-owned asset in a Space stays.
     canMove: guest ? rel.owner && asset.spaceId === null : rel.space ? inEditor : rel.owner,
     canShare: guest ? false : rel.owner ? true : !rel.space ? false : isPrivate ? inManager : inManager || inEditor,
-    canDuplicate: guest ? rel.viewer && (rel.owner || inEditor) : rel.owner || inViewer || rel.grantRole !== undefined,
+    canDuplicate: guest
+      ? asset.spaceId === null
+        ? rel.owner
+        : inViewer && inEditor
+      : rel.owner || inViewer || rel.grantRole !== undefined,
   };
 }
 
