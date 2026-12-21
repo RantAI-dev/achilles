@@ -138,6 +138,20 @@ impl WorkspaceService {
         let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        // Re-judged under the Space lock on this transaction, as in `update_space`:
+        // a manager removal committed before the lock was granted refuses here.
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "manager")
+            .await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let mut members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
         let old_state = space_state(&row, members.clone());
         if row.visibility == SpaceVisibility::Private
@@ -228,6 +242,23 @@ impl WorkspaceService {
         let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        // Removing another member still needs the manager role under the Space
+        // lock, judged on this transaction exactly as the pre-lock check judged
+        // it: a removal committed before the lock was granted refuses here.
+        // Removing oneself needs no manager role, before or after the lock.
+        if caller.user_id != user_id
+            && !self
+                .check_space_on(&mut tx, caller, space_id, "manager")
+                .await?
+        {
+            if self
+                .check_space_on(&mut tx, caller, space_id, "viewer")
+                .await?
+            {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            return Err(WorkspaceError::NotFound);
+        }
         let members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
         let old_state = space_state(&row, members.clone());
         let target = members

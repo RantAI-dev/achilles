@@ -124,5 +124,11 @@ name = "document_access_pg"
 path = "tests/document_access_pg.rs"
 required-features = ["pg-tests"]
 
+# A manager role removed while a Space mutation waits for the Space row lock.
+[[test]]
+name = "space_manager_lock_pg"
+path = "tests/space_manager_lock_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
