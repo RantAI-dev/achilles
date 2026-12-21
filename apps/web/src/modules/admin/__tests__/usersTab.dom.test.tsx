@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { UsersTab } from '../UsersTab';
 
 interface AdminUser {
@@ -120,12 +121,12 @@ describe('Admin Users tab', () => {
     await userEvent.type(within(dialog).getByLabelText('Display name'), 'Katherine Johnson');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Send invite' }));
     expect(within(dialog).getByText('Enter a valid email address, like name@company.com.')).toBeTruthy();
-    expect(within(dialog).queryByText('Enter a display name.')).toBeNull();
+    expectAbsent(within(dialog).queryByText('Enter a display name.'));
     expect(calls.some((c) => c.key === 'POST /v1/admin/users/invites')).toBe(false);
 
     // Typing in the field clears its error.
     await userEvent.type(within(dialog).getByLabelText('Email'), '@example.test');
-    expect(within(dialog).queryByText(/valid email address/)).toBeNull();
+    expectAbsent(within(dialog).queryByText(/valid email address/));
   });
 
   it('rejects emails the browser type=email rule rejects and accepts a plain one', async () => {
@@ -185,7 +186,7 @@ describe('Admin Users tab', () => {
       },
     });
     const own = await row(ME.user.displayName);
-    expect(within(own).queryByRole('button', { name: 'Deactivate' })).toBeNull();
+    expectAbsent(within(own).queryByRole('button', { name: 'Deactivate' }));
 
     await userEvent.click(within(await row('Grace Hopper')).getByRole('button', { name: 'Deactivate' }));
     expect(calls.some((c) => c.key === `POST /v1/admin/users/${GRACE.id}/deactivate`)).toBe(true);
@@ -219,8 +220,8 @@ describe('Admin Users tab', () => {
     // Grace reports to Alan now, so Grace is not offered as Alan's manager, and Alan is not offered to himself.
     await userEvent.click(within(await row('Alan Turing')).getByLabelText('Manager for Alan Turing'));
     await screen.findByRole('option', { name: 'No manager' });
-    expect(screen.queryByRole('option', { name: GRACE.displayName })).toBeNull();
-    expect(screen.queryByRole('option', { name: ALAN.displayName })).toBeNull();
+    expectAbsent(screen.queryByRole('option', { name: GRACE.displayName }));
+    expectAbsent(screen.queryByRole('option', { name: ALAN.displayName }));
   });
 
   it('shows the server refusal at the manager picker, and clears it when the manager changes', async () => {
@@ -245,12 +246,12 @@ describe('Admin Users tab', () => {
     expect(alert.textContent).toContain('That would make a reporting loop.');
     // It sits under the manager picker, not under the name.
     expect(alert.closest('td')?.contains(within(alanRow).getByLabelText('Manager for Alan Turing'))).toBe(true);
-    expect(within(alanRow).getByText('Alan Turing').closest('td')?.querySelector('[role="alert"]')).toBeNull();
+    expectAbsent(within(alanRow).getByText('Alan Turing').closest('td')?.querySelector('[role="alert"]'));
     // The refused value is not kept: the picker shows the old manager again.
     expect(within(alanRow).getByLabelText('Manager for Alan Turing').textContent).toContain('No manager');
 
     await userEvent.click(within(alanRow).getByLabelText('Manager for Alan Turing'));
     await userEvent.click(await screen.findByRole('option', { name: 'No manager' }));
-    await waitFor(() => expect(within(alanRow).queryByRole('alert')).toBeNull());
+    await waitFor(() => expectAbsent(within(alanRow).queryByRole('alert')));
   });
 });
