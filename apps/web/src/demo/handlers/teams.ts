@@ -436,10 +436,13 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
   const formerMembers = ctx.store.teamMembers
     .filter((tm) => tm.orgId === auth.caller.orgId && tm.teamId === teamId)
     .map((tm) => tm.userId);
+  // Captured before the team row goes: the lead carries the team's Spaces as a direct
+  // manager, and the deleting admin is the fallback when nobody active remains.
+  const leadId = team.leadId;
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
     ctx.store.teams.delete(teamId);
     ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
-    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId);
+    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId, leadId, auth.caller.userId);
   });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);

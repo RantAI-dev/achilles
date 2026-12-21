@@ -2,6 +2,7 @@
 
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceError;
+use achilles_workspace::spaces::recovery::SpaceRecoveryCandidate;
 use achilles_workspace::spaces::remaining_grants::RemainingDirectGrant;
 use achilles_workspace::spaces::{
     CreateSpace, DefaultAccess, SpaceIcon, SpaceMemberRole, SpaceVisibility, UpdateSpace,
@@ -35,6 +36,8 @@ use crate::org::{OrgCaller, OrgState};
         remove_space_member,
         list_remaining_direct_grants,
         remove_all_remaining_direct_grants,
+        list_space_recovery,
+        recover_space,
     ),
     components(schemas(
         CreateSpaceRequest,
@@ -48,6 +51,8 @@ use crate::org::{OrgCaller, OrgState};
         RemainingDirectGrantResponse,
         RemainingDirectGrantPageResponse,
         RemoveAllRemainingGrantsResponse,
+        SpaceRecoveryResponse,
+        SpaceRecoveryPageResponse,
     ))
 )]
 pub(super) struct SpacesDoc;
@@ -77,6 +82,14 @@ pub(super) fn router() -> Router<OrgState> {
         .route(
             "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all",
             axum::routing::post(remove_all_remaining_direct_grants),
+        )
+        .route(
+            "/v1/workspace/spaces/recovery",
+            axum::routing::get(list_space_recovery),
+        )
+        .route(
+            "/v1/workspace/spaces/{spaceId}/recover",
+            axum::routing::post(recover_space),
         )
 }
 
@@ -118,6 +131,38 @@ pub(crate) struct RemainingDirectGrantPageResponse {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoveAllRemainingGrantsResponse {
     pub removed_count: i64,
+    pub next_cursor: Option<String>,
+}
+
+/// One locked Space an org owner or admin may take over.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceRecoveryResponse {
+    pub id: String,
+    pub name: String,
+    pub visibility: String,
+    #[schema(value_type = bool)]
+    pub legacy_broken: bool,
+    pub asset_count: i64,
+}
+
+impl From<SpaceRecoveryCandidate> for SpaceRecoveryResponse {
+    fn from(candidate: SpaceRecoveryCandidate) -> Self {
+        Self {
+            id: candidate.id.to_string(),
+            name: candidate.name,
+            visibility: candidate.visibility.as_str().to_owned(),
+            legacy_broken: candidate.legacy_broken,
+            asset_count: candidate.asset_count,
+        }
+    }
+}
+
+/// A page of Spaces needing recovery, by name.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SpaceRecoveryPageResponse {
+    pub data: Vec<SpaceRecoveryResponse>,
     pub next_cursor: Option<String>,
 }
 
@@ -342,6 +387,84 @@ pub(crate) async fn list_spaces(
             }),
         )
             .into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Lists Spaces needing recovery for org owners and admins, by name.
+#[utoipa::path(
+    get,
+    path = "/v1/workspace/spaces/recovery",
+    params(
+        ("limit" = Option<String>, Query, description = "Page size (default 50, maximum 100)"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous page"),
+    ),
+    responses(
+        (status = 200, description = "Spaces needing recovery", body = SpaceRecoveryPageResponse),
+        (status = 400, description = "Invalid limit or cursor", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Only org owners and admins recover Spaces", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn list_space_recovery(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    uri: Uri,
+) -> Response {
+    let limit = query_value(&uri, "limit");
+    let cursor = query_value(&uri, "cursor");
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .list_space_recovery(&caller, limit.as_deref(), cursor.as_deref())
+        .await
+    {
+        Ok(page) => (
+            StatusCode::OK,
+            Json(SpaceRecoveryPageResponse {
+                data: page
+                    .data
+                    .into_iter()
+                    .map(SpaceRecoveryResponse::from)
+                    .collect(),
+                next_cursor: page.next_cursor,
+            }),
+        )
+            .into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Takes over one locked Space, making the caller a direct manager of it.
+#[utoipa::path(
+    post,
+    path = "/v1/workspace/spaces/{spaceId}/recover",
+    params(("spaceId" = String, Path, description = "Space id")),
+    responses(
+        (status = 200, description = "Space recovered", body = SpaceResponse),
+        (status = 400, description = "Invalid space id", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "Only org owners and admins recover Spaces", body = ErrorEnvelope),
+        (status = 404, description = "Space not found", body = ErrorEnvelope),
+        (status = 409, description = "The Space does not need recovery", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn recover_space(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_space_id): Path<String>,
+) -> Response {
+    let space_id = match parse_uuid("/spaceId", &raw_space_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .recover_space(&caller, space_id)
+        .await
+    {
+        Ok(space) => (StatusCode::OK, Json(SpaceResponse::from(space))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }

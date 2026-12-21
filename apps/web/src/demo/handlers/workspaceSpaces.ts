@@ -4,6 +4,7 @@ import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery
 import { publishSpacePeopleRemoved, spaceAccessLevels } from '../accessRevokedEvents';
 import { isOrgAdmin, mayCreateIn, spaceOf, spaceRelation, toSpaceResponse, type SpaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
+import { activeManagerCount, upsertSpaceManager } from '../workspaceTeamSpaces';
 import type { SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from '../workspaceStore';
 import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
@@ -292,5 +293,94 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
         .map(([userId]) => userId)
     );
   }
+  return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
+}
+
+type SpaceRecoveryResponse = components['schemas']['SpaceRecoveryResponse'];
+
+/** Whether the Space is locked: a legacy team Space with no team, or a private Space with no active manager. */
+function spaceNeedsRecovery(ctx: RequestContext, space: SpaceRecord): boolean {
+  if (space.visibility === 'team' && space.teamId === null) return true;
+  if (space.visibility !== 'private') return false;
+  return activeManagerCount(ctx.store, space) === 0;
+}
+
+function recoveryResponse(ctx: RequestContext, space: SpaceRecord): SpaceRecoveryResponse {
+  let assetCount = 0;
+  for (const asset of ctx.store.workspace.assets.values()) {
+    if (asset.spaceId === space.id && asset.trashedAt === null) assetCount += 1;
+  }
+  return {
+    id: space.id,
+    name: space.name,
+    visibility: space.visibility,
+    legacyBroken: space.visibility === 'team' && space.teamId === null,
+    assetCount,
+  };
+}
+
+/** Lists locked Spaces for an org owner or admin, by name. A healthy private Space never appears. */
+export function handleListSpaceRecovery(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  if (!isOrgAdmin(caller.role)) return errorResponse('permission_denied', ctx.requestId);
+
+  const query = parseRawQuery(ctx.rawQuery);
+  const errors: FieldError[] = [];
+  const limit = parseWorkspaceLimit(query.values.get('limit'));
+  if (!limit.ok) errors.push(limit.error);
+  const scope = listScope({ recovery: 'spaces' });
+  let after = null;
+  if (query.values.has('cursor')) {
+    after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
+    if (after === null) errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+  }
+  if (errors.length > 0 || !limit.ok) return invalid(ctx.requestId, errors);
+
+  const rows: KeyedRow<SpaceRecoveryResponse>[] = [];
+  for (const space of ctx.store.workspace.spaces.values()) {
+    if (space.orgId !== caller.orgId || !spaceNeedsRecovery(ctx, space)) continue;
+    rows.push({ id: space.id, k: [space.name], item: recoveryResponse(ctx, space) });
+  }
+  const page = keysetPage(rows, false, after, limit.limit);
+  const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
+  return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
+}
+
+/** Takes over one locked Space: the caller becomes a direct manager and a legacy team Space becomes private. */
+export function handleRecoverSpace(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const spaceId = parseUuid(ctx.params.spaceId ?? '');
+  if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  if (!isOrgAdmin(caller.role)) return errorResponse('permission_denied', ctx.requestId);
+  const space = orgSpace(ctx, caller, spaceId);
+  if (!space) return errorResponse('not_found', ctx.requestId);
+  if (!spaceNeedsRecovery(ctx, space)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This Space does not need recovery.' });
+  }
+
+  const fromVisibility = space.visibility;
+  const legacyBroken = space.visibility === 'team' && space.teamId === null;
+  const levelsBefore = spaceAccessLevels(ctx.store, caller.orgId, space.id);
+  upsertSpaceManager(ctx.store, caller.orgId, space.id, caller.userId);
+  space.visibility = 'private';
+  space.teamId = null;
+  space.updatedAt = ctx.store.nowIso();
+  ctx.store.audit(caller.orgId, 'workspace.space_recovered', 'space', space.id, {
+    fromVisibility,
+    legacyBroken,
+  });
+  const levelsAfter = spaceAccessLevels(ctx.store, caller.orgId, space.id);
+  publishSpacePeopleRemoved(
+    ctx.store,
+    caller.orgId,
+    space.id,
+    [...levelsBefore]
+      .filter(([userId, level]) => (levelsAfter.get(userId) ?? 0) < level)
+      .map(([userId]) => userId)
+  );
   return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
 }

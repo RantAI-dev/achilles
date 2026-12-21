@@ -38,7 +38,7 @@ import { Switch } from '../../components/ui/switch';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { AiProviderMode } from '../../types/achilles';
-import { AdminSpacesList, SpaceCreationPolicyCard } from './AdminSpacesSection';
+import { AdminSpacesList, SpaceCreationPolicyCard, SpaceRecoverySection } from './AdminSpacesSection';
 import { CalendarSettingsCard } from './CalendarSettingsCard';
 import { RoomsSection } from './RoomsSection';
 import { CreateTeamDialog } from './CreateTeamDialog';
@@ -456,7 +456,8 @@ export const AdminModule: React.FC = () => {
                 </div>
               </div>
 
-              {/* Spaces Overview Table */}
+              {/* Spaces needing recovery, then the Spaces Overview Table */}
+              {canWorkspace && <SpaceRecoverySection />}
               {canWorkspace && (
                 <AdminSpacesList
                   teams={teams}

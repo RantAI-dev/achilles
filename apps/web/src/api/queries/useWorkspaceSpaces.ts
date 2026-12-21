@@ -6,7 +6,9 @@ import {
   getSpace,
   getWorkspaceSettings,
   listSpaceMembers,
+  listSpaceRecovery,
   listSpaces,
+  recoverSpace,
   removeSpaceMember,
   setSpaceMember,
   updateSpace,
@@ -16,6 +18,7 @@ import {
   type PatchWorkspaceSettingsRequest,
   type SetSpaceMemberRequest,
   type SpaceMemberResponse,
+  type SpaceRecoveryResponse,
   type SpaceResponse,
   type WorkspaceSettingsResponse,
 } from '../clients/workspace';
@@ -72,6 +75,24 @@ export function useSpaceMembers(spaceId: string | null | undefined, options?: { 
       queryKey: workspaceKeys.members(epoch, spaceId ?? ''),
       queryFn: ({ signal }) => listSpaceMembers(transport, spaceId!, signal),
       enabled: Boolean(spaceId) && (options?.enabled ?? true) && canAccess('workspace'),
+      retry: workspaceReadRetry(queryClient),
+    },
+    queryClient
+  );
+}
+
+/** Locked Spaces an org owner or admin may take over. Refused for everyone else. */
+export function useSpaceRecovery(options?: { enabled?: boolean }) {
+  const transport = useFeatureTransport('workspace');
+  const { canAccess } = useAccess();
+  const epoch = useSessionEpoch();
+  const queryClient = useWorkspaceQueryClient();
+
+  return useQuery<SpaceRecoveryResponse[]>(
+    {
+      queryKey: workspaceKeys.recovery(epoch),
+      queryFn: ({ signal }) => listSpaceRecovery(transport, signal),
+      enabled: (options?.enabled ?? true) && canAccess('workspace'),
       retry: workspaceReadRetry(queryClient),
     },
     queryClient
@@ -170,6 +191,23 @@ export function useRemoveSpaceMember() {
       mutationFn: ({ spaceId, userId }: { spaceId: string; userId: string }) =>
         removeSpaceMember(transport, spaceId, userId),
       onSuccess: () => invalidateSpaceReads(queryClient, epoch),
+    },
+    queryClient
+  );
+}
+
+export function useRecoverSpace() {
+  const transport = useFeatureTransport('workspace');
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+
+  return useMutation(
+    {
+      mutationFn: (spaceId: string) => recoverSpace(transport, spaceId),
+      onSuccess: (data) => {
+        seedSpace(queryClient, epoch, data);
+        void invalidateSpaceReads(queryClient, epoch);
+      },
     },
     queryClient
   );
