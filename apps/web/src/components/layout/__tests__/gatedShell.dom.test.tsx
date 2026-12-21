@@ -8,6 +8,7 @@ import type { WorkspaceDataSource } from '../../../data/dataSource';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { TooltipProvider } from '../../ui/tooltip';
 import { AchillesShell } from '../AchillesShell';
 
@@ -83,31 +84,31 @@ describe('gated shell, api mode with nothing backed', () => {
     expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
     expect(railModules()).toEqual([]);
     // The Chat context sidebar.
-    expect(screen.queryByRole('heading', { name: 'Messenger' })).toBeNull();
-    expect(screen.queryByLabelText('New Conversation')).toBeNull();
-    expect(screen.queryByLabelText('Hide module menu')).toBeNull();
-    expect(screen.queryByLabelText('Show module menu')).toBeNull();
-    expect(screen.queryByText('Live Prototype')).toBeNull();
-    expect(screen.queryByText('Requirements & Architecture')).toBeNull();
-    expect(screen.queryByLabelText('Search workspace')).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Search/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Copilot/ })).toBeNull();
-    expect(screen.queryByLabelText('Project scope')).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Messenger' }));
+    expectAbsent(screen.queryByLabelText('New Conversation'));
+    expectAbsent(screen.queryByLabelText('Hide module menu'));
+    expectAbsent(screen.queryByLabelText('Show module menu'));
+    expectAbsent(screen.queryByText('Live Prototype'));
+    expectAbsent(screen.queryByText('Requirements & Architecture'));
+    expectAbsent(screen.queryByLabelText('Search workspace'));
+    expectAbsent(screen.queryByRole('button', { name: /^Search/ }));
+    expectAbsent(screen.queryByRole('button', { name: /^Copilot/ }));
+    expectAbsent(screen.queryByLabelText('Project scope'));
   });
 
   it('at /docs/architecture shows the empty state, not the docs viewer', () => {
     mount({ path: '/docs/architecture', config: API_ONLY });
     expect(screen.getByText('Nothing is available here yet.')).toBeTruthy();
-    expect(screen.queryByText('Requirements & Architecture')).toBeNull();
-    expect(screen.queryByText('Live Prototype')).toBeNull();
+    expectAbsent(screen.queryByText('Requirements & Architecture'));
+    expectAbsent(screen.queryByText('Live Prototype'));
   });
 
   it('offers Sign out, and no persona list or Reset Demo Data, in the profile menu', async () => {
     mount({ path: '/', config: API_ONLY });
     await openProfileMenu();
     expect(screen.getByText('Sign out')).toBeTruthy();
-    expect(screen.queryByText('Reset Demo Data')).toBeNull();
-    expect(screen.queryByText(OTHER_PERSONA)).toBeNull();
+    expectAbsent(screen.queryByText('Reset Demo Data'));
+    expectAbsent(screen.queryByText(OTHER_PERSONA));
   });
 });
 
@@ -120,9 +121,9 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
     // AdminModule is lazy; a loaded full suite can take over a second to resolve it.
     expect(await screen.findByRole('heading', { name: 'Teams & Spaces' }, { timeout: 4000 })).toBeTruthy();
     for (const hidden of ['Security & DLP', 'SSO & Directory Sync', 'AI Governance', 'Audit Logs']) {
-      expect(screen.queryByText(hidden)).toBeNull();
+      expectAbsent(screen.queryByText(hidden));
     }
-    expect(screen.queryByRole('heading', { name: /Data Loss Prevention/ })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: /Data Loss Prevention/ }));
   });
 
   it('offers only the Tasks item in the palette Quick Actions', async () => {
@@ -133,7 +134,7 @@ describe('gated shell, api mode with tasks and the Admin Teams tab backed', () =
   it('shows a member who is not an org admin only Tasks', () => {
     mount({ path: '/admin', config: API_ONLY, features: FEATURES, dataSource: asUser(MEMBER.id) });
     expect(railModules()).toEqual(['Tasks']);
-    expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
+    expectAbsent(screen.queryByText('Nothing is available here yet.'));
   });
 });
 
@@ -144,7 +145,7 @@ describe('gated shell, demo door', () => {
       expect(railModules()).toEqual(MODULE_LABELS);
       expect(screen.getByRole('button', { name: /^Search or jump to/ })).toBeTruthy();
       expect(screen.getByRole('button', { name: /^Copilot/ })).toBeTruthy();
-      expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
+      expectAbsent(screen.queryByText('Nothing is available here yet.'));
       await openProfileMenu();
       expect(screen.getByRole('button', { name: 'Requirements & Architecture' })).toBeTruthy();
       view.unmount();
@@ -157,6 +158,6 @@ describe('gated shell, demo door', () => {
     expect(screen.getByText('Reset Demo Data')).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /Switch persona/ }));
     expect(screen.getByText(OTHER_PERSONA)).toBeTruthy();
-    expect(screen.queryByText('Sign out')).toBeNull();
+    expectAbsent(screen.queryByText('Sign out'));
   });
 });
