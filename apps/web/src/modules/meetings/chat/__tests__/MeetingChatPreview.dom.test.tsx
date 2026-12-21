@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MeetingMessage } from '../../../../api/clients/meetings';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import type { UserProfile } from '../../../../types/achilles';
 import usersFixture from '../../../../demo/fixtures/users.json';
 import {
@@ -153,7 +154,7 @@ describe('MeetingChatPreview', () => {
     const harness = makeHarness();
     const view = renderPreview(harness, { liveMessage: msg({ seq: 1 }) });
     rerenderPreview(view, harness, { liveMessage: null });
-    expect(view.container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expectAbsent(view.container.querySelector('[data-meeting-chat-preview]'));
     expect(announcementRegion(view.container).textContent).toBe('');
   });
 
@@ -167,7 +168,7 @@ describe('MeetingChatPreview', () => {
     );
     expect(card(view.container)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Dismiss message preview' }));
-    expect(view.container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expectAbsent(view.container.querySelector('[data-meeting-chat-preview]'));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Chat' }));
   });
 
@@ -180,7 +181,7 @@ describe('MeetingChatPreview', () => {
     expect(card(container).className).toContain('w-[min(320px,55%)]');
     expect(screen.getByText('hello there').className).toContain('line-clamp-2');
     expect(card(container).hasAttribute('data-controls')).toBe(false);
-    expect(container.querySelector('[data-controls]')).toBeNull();
+    expectAbsent(container.querySelector('[data-controls]'));
     expect(document.activeElement).toBe(document.body);
 
     const region = announcementRegion(container);
@@ -202,7 +203,7 @@ describe('MeetingChatPreview', () => {
     expect(harness.timers.pending.size).toBe(1);
 
     rerenderPreview(view, harness, { liveMessage: msg({ seq: 2, body: 'second live' }) });
-    expect(screen.queryByText('first live')).toBeNull();
+    expectAbsent(screen.queryByText('first live'));
     expect(screen.getByText('second live')).toBeTruthy();
     expect(region.textContent).toBe(`${PEER.name}: second live`);
     expect(region.firstChild).not.toBe(firstSpan);
@@ -215,8 +216,8 @@ describe('MeetingChatPreview', () => {
     expect(screen.getByText('brief hello')).toBeTruthy();
 
     harness.timers.fireNext();
-    expect(screen.queryByText('brief hello')).toBeNull();
-    expect(container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expectAbsent(screen.queryByText('brief hello'));
+    expectAbsent(container.querySelector('[data-meeting-chat-preview]'));
     expect(harness.timers.pending.size).toBe(0);
   });
 
@@ -231,7 +232,7 @@ describe('MeetingChatPreview', () => {
     fireEvent.pointerLeave(card(container));
     expect(harness.timers.delays).toEqual([5000]);
     harness.timers.fireNext();
-    expect(screen.queryByText('hover me')).toBeNull();
+    expectAbsent(screen.queryByText('hover me'));
   });
 
   it('waits while focus is in it, then the clock runs again on blur', async () => {
@@ -249,8 +250,8 @@ describe('MeetingChatPreview', () => {
     fireEvent.focusOut(dismiss, { relatedTarget: null });
     expect(harness.timers.delays).toEqual([5000]);
     harness.timers.fireNext();
-    expect(screen.queryByText('focus me')).toBeNull();
-    expect(container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expectAbsent(screen.queryByText('focus me'));
+    expectAbsent(container.querySelector('[data-meeting-chat-preview]'));
   });
 
   it('clicking opens Chat and the button dismisses', async () => {
@@ -263,56 +264,56 @@ describe('MeetingChatPreview', () => {
     expect(screen.getByText('click to open')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Dismiss message preview' }));
-    expect(screen.queryByText('click to open')).toBeNull();
+    expectAbsent(screen.queryByText('click to open'));
     expect(harness.timers.pending.size).toBe(0);
   });
 
   it('does not show while Chat is open, and closing the panel does not resurrect it', () => {
     const harness = makeHarness();
     const view = renderPreview(harness, { liveMessage: msg({ seq: 1, body: 'panel is open' }), panelOpen: true });
-    expect(screen.queryByText('panel is open')).toBeNull();
+    expectAbsent(screen.queryByText('panel is open'));
     expect(announcementRegion(view.container).textContent).toBe('');
     expect(harness.timers.pending.size).toBe(0);
 
     rerenderPreview(view, harness, { liveMessage: msg({ seq: 1, body: 'panel is open' }), panelOpen: false });
-    expect(screen.queryByText('panel is open')).toBeNull();
+    expectAbsent(screen.queryByText('panel is open'));
 
     // Arrived while closed, then the panel opens: gone at once, stage region silent, no return.
     const harness2 = makeHarness();
     const view2 = renderPreview(harness2, { liveMessage: msg({ seq: 5, body: 'seen in stage' }) });
     expect(screen.getByText('seen in stage')).toBeTruthy();
     rerenderPreview(view2, harness2, { liveMessage: msg({ seq: 5, body: 'seen in stage' }), panelOpen: true });
-    expect(screen.queryByText('seen in stage')).toBeNull();
+    expectAbsent(screen.queryByText('seen in stage'));
     expect(announcementRegion(view2.container).textContent).toBe('');
     rerenderPreview(view2, harness2, { liveMessage: msg({ seq: 5, body: 'seen in stage' }), panelOpen: false });
-    expect(screen.queryByText('seen in stage')).toBeNull();
+    expectAbsent(screen.queryByText('seen in stage'));
   });
 
   it('does not show for the own message, or when nothing arrived live', () => {
     const harness = makeHarness();
     const view = renderPreview(harness, { liveMessage: msg({ seq: 1, senderId: SELF.id, body: 'my own words' }) });
-    expect(screen.queryByText('my own words')).toBeNull();
+    expectAbsent(screen.queryByText('my own words'));
     expect(announcementRegion(view.container).textContent).toBe('');
     expect(harness.timers.pending.size).toBe(0);
 
     // A load or a catch-up never becomes a live message, so the preview stays empty.
     rerenderPreview(view, harness, { liveMessage: null });
-    expect(view.container.querySelector('[data-meeting-chat-preview]')).toBeNull();
+    expectAbsent(view.container.querySelector('[data-meeting-chat-preview]'));
   });
 
   it('does not show before the person joined, and a disconnect removes it at once', () => {
     const harness = makeHarness();
     const view = renderPreview(harness, { liveMessage: msg({ seq: 1, body: 'before join' }), connected: false });
-    expect(screen.queryByText('before join')).toBeNull();
+    expectAbsent(screen.queryByText('before join'));
 
     rerenderPreview(view, harness, { liveMessage: msg({ seq: 1, body: 'before join' }), connected: true });
-    expect(screen.queryByText('before join')).toBeNull();
+    expectAbsent(screen.queryByText('before join'));
 
     const harness2 = makeHarness();
     const view2 = renderPreview(harness2, { liveMessage: msg({ seq: 2, body: 'while connected' }) });
     expect(screen.getByText('while connected')).toBeTruthy();
     rerenderPreview(view2, harness2, { liveMessage: msg({ seq: 2, body: 'while connected' }), connected: false });
-    expect(screen.queryByText('while connected')).toBeNull();
+    expectAbsent(screen.queryByText('while connected'));
     expect(harness2.timers.pending.size).toBe(0);
   });
 
@@ -322,13 +323,13 @@ describe('MeetingChatPreview', () => {
     expect(screen.getByText('until kicked')).toBeTruthy();
 
     rerenderPreview(view, harness, { liveMessage: msg({ seq: 1, body: 'until kicked' }), canPreview: false });
-    expect(screen.queryByText('until kicked')).toBeNull();
+    expectAbsent(screen.queryByText('until kicked'));
     expect(announcementRegion(view.container).textContent).toBe('');
     expect(harness.timers.pending.size).toBe(0);
 
     // And one that arrives after the kick never shows.
     rerenderPreview(view, harness, { liveMessage: msg({ seq: 2, body: 'after kick' }), canPreview: false });
-    expect(screen.queryByText('after kick')).toBeNull();
+    expectAbsent(screen.queryByText('after kick'));
   });
 
   it('a fresh mount for another meeting starts from nothing (the switch case)', () => {
@@ -338,7 +339,7 @@ describe('MeetingChatPreview', () => {
     first.unmount();
 
     renderPreview(harness, { liveMessage: null });
-    expect(screen.queryByText('first meeting words')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Dismiss message preview' })).toBeNull();
+    expectAbsent(screen.queryByText('first meeting words'));
+    expectAbsent(screen.queryByRole('button', { name: 'Dismiss message preview' }));
   });
 });

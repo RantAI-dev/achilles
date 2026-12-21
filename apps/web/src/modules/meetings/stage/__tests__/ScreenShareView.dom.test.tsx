@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { ScreenShareView } from '../ScreenShareView';
 import { ME, fakeMedia, person } from './stageFixtures';
 
@@ -52,7 +53,7 @@ describe('ScreenShareView', () => {
     const silentView = render(
       <ScreenShareView screen={silent} sharerName="Alex Rahman" session={silentMedia.session} width={400} height={300} />
     );
-    expect(screen.queryByText('Sharing with audio')).toBeNull();
+    expectAbsent(screen.queryByText('Sharing with audio'));
     silentView.unmount();
 
     const sounding = { ...ME, screenSharing: true, screenShareAudioOn: true };
@@ -70,7 +71,7 @@ describe('ScreenShareView', () => {
       <ScreenShareView screen={me} sharerName="Alex Rahman" session={media.session} width={400} height={300} />
     );
     expect(screen.getByText('You are presenting')).toBeTruthy();
-    expect(container.querySelector('video')).toBeNull();
+    expectAbsent(container.querySelector('video'));
     expect(media.attached).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Stop sharing' }));
     expect(media.screenShare).toEqual([false]);

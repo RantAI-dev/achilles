@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { UserProfile } from '../../../types/achilles';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { MeetingParticipantsPanel } from '../MeetingParticipantsPanel';
@@ -76,16 +77,16 @@ describe('MeetingParticipantsPanel not let in', () => {
 
   it('shows nobody but the host the group', () => {
     panel(meetingWithRejected(), false);
-    expect(screen.queryByRole('heading', { name: 'Not let in' })).toBeNull();
-    expect(screen.queryByRole('button', { name: `Let in ${taylorName}` })).toBeNull();
-    expect(screen.queryByText(taylorName)).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Not let in' }));
+    expectAbsent(screen.queryByRole('button', { name: `Let in ${taylorName}` }));
+    expectAbsent(screen.queryByText(taylorName));
   });
 
   it('hides the group on a closed meeting and in a call', () => {
     panel(meetingWithRejected({ status: 'ended' }), true);
-    expect(screen.queryByRole('heading', { name: 'Not let in' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Not let in' }));
     cleanup();
     panel(meetingWithRejected({ kind: 'call' }), true);
-    expect(screen.queryByRole('heading', { name: 'Not let in' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Not let in' }));
   });
 });

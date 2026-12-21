@@ -17,6 +17,7 @@ import {
   type RuntimeHandle,
 } from '../../../../api/RuntimeProvider';
 import type { WsState, WsTransport } from '../../../../api/ws';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import type { UserProfile } from '../../../../types/achilles';
 import { getDraftSnapshot, setDraftText } from '../../../chat/state/composerDrafts';
 import { MeetingChatPanel } from '../MeetingChatPanel';
@@ -568,7 +569,7 @@ describe('useMeetingChat', () => {
 
     await waitFor(() => expect(screen.getByText('Could not load messages.')).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
-    expect(screen.queryByText('unsent before 404')).toBeNull();
+    expectAbsent(screen.queryByText('unsent before 404'));
     expect(getDraftSnapshot(draftKey).text).toBe('');
   });
 

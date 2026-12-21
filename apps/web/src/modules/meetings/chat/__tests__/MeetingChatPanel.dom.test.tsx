@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MeetingDetail, MeetingMessage } from '../../../../api/clients/meetings';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import type { UserProfile } from '../../../../types/achilles';
 import usersFixture from '../../../../demo/fixtures/users.json';
 import { getMeetingChatAccess } from '../meetingChatAccess';
@@ -264,7 +265,7 @@ describe('MeetingChatList rendering', () => {
     const link = screen.getByRole('link');
     expect(link.getAttribute('href')).toBe('https://example.com/x');
     expect(link.getAttribute('rel') ?? '').toContain('noopener');
-    expect(document.querySelector('strong')).toBeNull();
+    expectAbsent(document.querySelector('strong'));
     expect(screen.getByText(/See/)).toBeTruthy();
     expect(document.body.textContent).toContain('**bold**');
 
@@ -299,7 +300,7 @@ describe('MeetingChatList rendering', () => {
     });
     expect(screen.getAllByText(/Session 1 ·/)).toHaveLength(1);
     expect(screen.getAllByText(/Session 3 ·/)).toHaveLength(1);
-    expect(screen.queryByText(/Session 2 ·/)).toBeNull();
+    expectAbsent(screen.queryByText(/Session 2 ·/));
     expect(screen.getAllByText('You').length).toBeGreaterThan(0);
     expect(screen.getAllByText(HOST.name).length).toBeGreaterThan(0);
     // 03:00Z is 10:00 in Asia/Jakarta.
@@ -442,7 +443,7 @@ describe('MeetingChatList unsent rows', () => {
       },
     ];
     renderPanel({ chatOverrides: { unsent } });
-    expect(screen.queryByRole('button', { name: /try again/i })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /try again/i }));
     expect(screen.getByRole('button', { name: /remove/i })).toBeTruthy();
     expect(screen.getByText('This message could not be sent. Remove it and write it again.')).toBeTruthy();
   });
@@ -502,7 +503,7 @@ describe('MeetingChatPanel access states', () => {
     });
     expect(screen.getByText('This meeting has ended. You can still read the chat.')).toBeTruthy();
     expect(screen.getByText('before the end')).toBeTruthy();
-    expect(screen.queryByLabelText('Message')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Message'));
   });
 
   it('idle: reads with the not-running notice and no box', () => {
@@ -513,7 +514,7 @@ describe('MeetingChatPanel access states', () => {
     });
     expect(screen.getByText('The meeting is not running. You can write when it starts.')).toBeTruthy();
     expect(screen.getByText('earlier session')).toBeTruthy();
-    expect(screen.queryByLabelText('Message')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Message'));
   });
 
   it('lobby: earlier sessions read, no box, and an empty lobby says when messages show', () => {
@@ -524,13 +525,13 @@ describe('MeetingChatPanel access states', () => {
     });
     expect(screen.getByText('You can write when the host lets you in.')).toBeTruthy();
     expect(screen.getByText('session four')).toBeTruthy();
-    expect(screen.queryByLabelText('Message')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Message'));
     withHistory.view.unmount();
 
     const emptyWaiting = makeMeeting({ participants: participantWith('pending') });
     renderPanel({ meeting: emptyWaiting });
     expect(screen.getByText('Messages show here when the host lets you in.')).toBeTruthy();
-    expect(screen.queryByLabelText('Message')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Message'));
     cleanup();
 
     // No lobby to wait in between sessions and after the end.
@@ -550,8 +551,8 @@ describe('MeetingChatPanel access states', () => {
     expect(
       screen.getByText("You can't read this chat because the host removed you or did not let you in.")
     ).toBeTruthy();
-    expect(screen.queryByText('must not show')).toBeNull();
-    expect(screen.queryByLabelText('Message')).toBeNull();
+    expectAbsent(screen.queryByText('must not show'));
+    expectAbsent(screen.queryByLabelText('Message'));
   });
 });
 

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { MeetingDetail } from '../../../api/clients/meetings';
 import type { MediaConnectionState, MediaSessionSnapshot } from '../../../api/media/mediaSession';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { UserProfile } from '../../../types/achilles';
 import usersFixture from '../../../demo/fixtures/users.json';
 import { MeetingParticipantsPanel } from '../MeetingParticipantsPanel';
@@ -72,24 +73,24 @@ describe('MeetingParticipantsPanel add people', () => {
 
   it('shows no Add people button to a participant who is not the host', () => {
     panel(meeting(), { isHost: false, onAddPeople: () => {} });
-    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add people' }));
   });
 
   it('hides Add people for an ended meeting, a call and a meeting with no add handler', () => {
     panel(meeting({ status: 'ended' }), { isHost: true, onAddPeople: () => {} });
-    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add people' }));
     cleanup();
     panel(meeting({ kind: 'call' }), { isHost: true, onAddPeople: () => {} });
-    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add people' }));
     cleanup();
     panel(meeting(), { isHost: true });
-    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add people' }));
   });
 
   it('swaps the button for a calendar hint on a calendar-linked meeting, and opens the event', () => {
     const onOpenCalendarEvent = mock(() => {});
     panel(meeting({ calendarEventId: 'ev-1' }), { isHost: true, onAddPeople: () => {}, onOpenCalendarEvent });
-    expect(screen.queryByRole('button', { name: 'Add people' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add people' }));
     expect(screen.getByText('Add people from the calendar event')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Open event' }));
     expect(onOpenCalendarEvent).toHaveBeenCalledTimes(1);
@@ -97,7 +98,7 @@ describe('MeetingParticipantsPanel add people', () => {
 
   it('shows no calendar hint to a participant who is not the host', () => {
     panel(meeting({ calendarEventId: 'ev-1' }), { isHost: false, onAddPeople: () => {} });
-    expect(screen.queryByText('Add people from the calendar event')).toBeNull();
+    expectAbsent(screen.queryByText('Add people from the calendar event'));
   });
 });
 
@@ -114,13 +115,13 @@ describe('MeetingParticipantsPanel roster status', () => {
     );
     expect(screen.getByText('Not joined')).toBeTruthy();
     expect(screen.getByText('Invited')).toBeTruthy();
-    expect(screen.queryByText('Connected')).toBeNull();
+    expectAbsent(screen.queryByText('Connected'));
   });
 
   it('reads a connected row as "Connected", whatever the role', () => {
     panel(meeting(), { isHost: true, onAddPeople: () => {} });
     expect(screen.getByText('Connected')).toBeTruthy();
-    expect(screen.queryByText('Not joined')).toBeNull();
+    expectAbsent(screen.queryByText('Not joined'));
   });
 });
 
@@ -160,7 +161,7 @@ describe('MeetingParticipantsPanel presence', () => {
   it('shows a person in the host\'s room as Connected before the meeting detail catches up', () => {
     panel(meeting(), { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]) });
     expect(statusOf(jordan)).toBe('Connected');
-    expect(screen.queryByText('Invited')).toBeNull();
+    expectAbsent(screen.queryByText('Invited'));
   });
 
   it('shows a person who left the host\'s room as Invited before the meeting detail catches up', () => {
@@ -209,8 +210,8 @@ describe('MeetingParticipantsPanel connection quality', () => {
 
   it('shows no mark when no connection quality is reported', () => {
     panel(meeting(), { isHost: true, snapshot: roomSnapshot('connected', [ALEX_ID, JORDAN_ID]) });
-    expect(screen.queryByText('Poor connection')).toBeNull();
-    expect(screen.queryByText('Your connection is poor')).toBeNull();
+    expectAbsent(screen.queryByText('Poor connection'));
+    expectAbsent(screen.queryByText('Your connection is poor'));
     expect(screen.queryByText(jordan, { exact: false })).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
 import { createDemoRuntime } from '../../../demo';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import { PortalContainerContext } from '../../../components/ui/portalContainer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingRecordingsPanel } from '../MeetingRecordingsPanel';
 import { RecordingConsentDialog } from '../RecordingConsentDialog';
 import { setActiveMeetingId } from '../state/meetingsNav';
@@ -149,7 +150,7 @@ describe('recording consent dialog accessibility', () => {
       fireEvent.animationEnd(closing);
       fireEvent.transitionEnd(closing);
     }
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('alertdialog')));
   }, 15000);
 
   it('names only the microphone when only the microphone will turn back on', async () => {
@@ -158,8 +159,8 @@ describe('recording consent dialog accessibility', () => {
     expect(
       screen.getByText('Choosing Stay will turn on your microphone according to your settings.')
     ).toBeTruthy();
-    expect(screen.queryByText(/camera according/)).toBeNull();
-    expect(screen.queryByText(/screen share was stopped/)).toBeNull();
+    expectAbsent(screen.queryByText(/camera according/));
+    expectAbsent(screen.queryByText(/screen share was stopped/));
   }, 15000);
 });
 
@@ -241,7 +242,7 @@ describe('recording player dialog accessibility', () => {
     });
 
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(document.activeElement).toBe(play);
   }, 20000);
 });
@@ -276,11 +277,11 @@ describe('desktop panel Escape and the consent dialog', () => {
       expect(page.getByRole('alertdialog')).toBeTruthy();
 
       consent.view.unmount();
-      await waitFor(() => expect(page.queryByRole('alertdialog')).toBeNull());
+      await waitFor(() => expectAbsent(page.queryByRole('alertdialog')));
 
       await user.keyboard('{Escape}');
       await waitFor(() =>
-        expect(document.querySelector('[aria-label="Close participants"]')).toBeNull()
+        expectAbsent(document.querySelector('[aria-label="Close participants"]'))
       );
     } finally {
       restore();

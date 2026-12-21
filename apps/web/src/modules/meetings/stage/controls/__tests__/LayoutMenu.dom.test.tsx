@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { DEFAULT_STAGE_VIEW, type StageViewState } from '../../stageLayout';
 import { LayoutMenu } from '../LayoutMenu';
 import { expectNamedButtons } from './testUtils';
@@ -44,7 +45,7 @@ describe('LayoutMenu', () => {
       <LayoutMenu view={DEFAULT_STAGE_VIEW} onViewChange={mock(() => {})} />
     );
     await openMenu();
-    expect(screen.queryByRole('menuitem', { name: 'Picture in picture' })).toBeNull();
+    expectAbsent(screen.queryByRole('menuitem', { name: 'Picture in picture' }));
     unmount();
 
     render(

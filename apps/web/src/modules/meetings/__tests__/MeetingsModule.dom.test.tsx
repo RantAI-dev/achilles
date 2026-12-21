@@ -17,6 +17,7 @@ import usersFixture from '../../../demo/fixtures/users.json';
 import { clearPersistedWorkspace } from '../../../data/persistence';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingControlBar } from '../MeetingControlBar';
 import { MeetingsModule } from '../MeetingsModule';
 import { useMeetingsCalendarBridge } from '../state/calendarBridge';
@@ -292,7 +293,7 @@ describe('MeetingsModule on the demo door', () => {
     await user.click(denyBtn);
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: `Admit ${JORDAN_NAME}` })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: `Admit ${JORDAN_NAME}` }));
     }, POLL_WAIT);
 
     // Now Jordan tries to join and sees the not-admitted view: a fresh join
@@ -313,7 +314,7 @@ describe('MeetingsModule on the demo door', () => {
         ASYNC_FIND_TIMEOUT
       )
     ).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'The host declined your request' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'The host declined your request' }));
   }, 15000);
 
   it('a removed participant who clicks Join sees the not-admitted view, not declined', async () => {
@@ -351,7 +352,7 @@ describe('MeetingsModule on the demo door', () => {
         ASYNC_FIND_TIMEOUT
       )
     ).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'The host declined your request' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'The host declined your request' }));
   }, 15000);
 
   it('host participant list shows mic status and offers Mute only while the mic is on', async () => {
@@ -369,8 +370,8 @@ describe('MeetingsModule on the demo door', () => {
     expect(await screen.findByRole('heading', { name: 'Mic List Room' })).toBeTruthy();
 
     // Before joining there is no media session, so no mic status shows.
-    expect(screen.queryByLabelText('Microphone on')).toBeNull();
-    expect(screen.queryByLabelText('Microphone off')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Microphone on'));
+    expectAbsent(screen.queryByLabelText('Microphone off'));
 
     // The host joins; Jordan is on the simulated stage with his mic on. Scope the mic
     // assertions to Jordan's roster row: the stage or the host's own row also carries mic
@@ -398,7 +399,7 @@ describe('MeetingsModule on the demo door', () => {
     // Muting Jordan flips his status to off and removes the Mute action.
     await user.click(muteBtn);
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` }));
     }, POLL_WAIT);
     expect(
       await within(jordanRow as HTMLElement).findByLabelText('Microphone off', undefined, {
@@ -426,17 +427,17 @@ describe('MeetingsModule on the demo door', () => {
 
     expect(await screen.findByRole('heading', { name: 'Standup Room' })).toBeTruthy();
     // Non-host sees no host controls.
-    expect(screen.queryByRole('button', { name: 'Lock meeting' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Turn on lobby' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Mute everyone' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'End meeting for all' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Host controls' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Lock meeting' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Turn on lobby' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Mute everyone' }));
+    expectAbsent(screen.queryByRole('button', { name: 'End meeting for all' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Host controls' }));
 
     await user.click(await screen.findByRole('button', { name: 'Join meeting' }, ASYNC_FIND_TIMEOUT));
     expect(await screen.findByRole('button', { name: 'Leave meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
 
     // Jordan is not the host: no Host controls after join either.
-    expect(screen.queryByRole('button', { name: 'Host controls' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Host controls' }));
 
     // Host mutes Jordan -> Jordan sees "The host muted your microphone".
     await postDemo(demo, ALEX_ID, `/v1/meetings/${created.id}/participants/${JORDAN_ID}/mute`);
@@ -833,10 +834,10 @@ describe('Meetings plan scenarios', () => {
     mountMeetings(createDemoRuntime(), TAYLOR_ID);
 
     expect(await screen.findByRole('heading', { name: 'Northstar enterprise pilot kickoff' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'New Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'New Meeting' }));
     // The meeting has snapshot notes, so the panel renders; guests get no push button.
     expect(await screen.findByText('Minutes')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Push to Tasks' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Push to Tasks' }));
   }, 15000);
 
   it('a second Push to Tasks click creates no second task, and the pushed set resets on reset', async () => {
@@ -882,8 +883,8 @@ describe('Meetings plan scenarios', () => {
     setActiveMeetingId(created.id);
     mountMeetings(demo, ALEX_ID);
     expect(await screen.findByRole('heading', { name: 'No Notes Yet' })).toBeTruthy();
-    expect(screen.queryByText('Minutes')).toBeNull();
-    expect(screen.queryByText('Transcript')).toBeNull();
+    expectAbsent(screen.queryByText('Minutes'));
+    expectAbsent(screen.queryByText('Transcript'));
 
     cleanup();
     resetAllStores();
@@ -940,7 +941,7 @@ describe('Meetings plan scenarios', () => {
 
     // With Jordan's mic off, the panel offers no Mute for him (it only shows
     // while his mic is on), so the per-person Mute click is gone; remove him.
-    expect(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: `Mute ${JORDAN_NAME}` }));
     await user.click(await screen.findByRole('button', { name: `Remove ${JORDAN_NAME}` }, ASYNC_FIND_TIMEOUT));
     await waitFor(async () => {
       const detail = await getDemoDetail(demo, ALEX_ID, created.id);
@@ -968,7 +969,7 @@ describe('Meetings plan scenarios', () => {
     expect(screen.getByRole('button', { name: 'Turn on microphone' })).toBeTruthy();
     await user.click(await screen.findByRole('button', { name: 'Turn on microphone' }, ASYNC_FIND_TIMEOUT));
     await waitFor(() => {
-      expect(screen.queryByLabelText(`${ALEX_NAME} muted`)).toBeNull();
+      expectAbsent(screen.queryByLabelText(`${ALEX_NAME} muted`));
     }, POLL_WAIT);
 
     await user.click(await screen.findByRole('button', { name: 'Turn off camera' }, ASYNC_FIND_TIMEOUT));
@@ -986,7 +987,7 @@ describe('Meetings plan scenarios', () => {
     expect(await screen.findByLabelText(`${ALEX_NAME} raised hand`, ASYNC_FIND_TIMEOUT)).toBeTruthy();
     await user.click(await screen.findByRole('button', { name: 'Lower hand' }, ASYNC_FIND_TIMEOUT));
     await waitFor(() => {
-      expect(screen.queryByLabelText(`${ALEX_NAME} raised hand`)).toBeNull();
+      expectAbsent(screen.queryByLabelText(`${ALEX_NAME} raised hand`));
     }, POLL_WAIT);
     expect(screen.getByRole('button', { name: 'Raise hand' })).toBeTruthy();
   }, 15000);
