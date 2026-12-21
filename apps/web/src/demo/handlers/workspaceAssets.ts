@@ -336,9 +336,11 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
 
-  // The source: a guest's asset and a My Drive asset move by their owner; a Space asset needs editor there.
+  // The source: a guest moves only their own My Drive assets (a guest-owned Space asset
+  // stays in its Space); a My Drive asset moves by its owner; a Space asset needs editor there.
   const rel = assetRelation(ctx.store, asset, caller);
-  const fromOk = caller.role === 'guest' || asset.spaceId === null ? rel.owner : rel.spaceRel?.editor === true;
+  const fromOk =
+    caller.role === 'guest' ? rel.owner && asset.spaceId === null : asset.spaceId === null ? rel.owner : rel.spaceRel?.editor === true;
   if (!fromOk) return errorResponse('permission_denied', ctx.requestId);
 
   const toSpaceId = obj.spaceId as string | null;
