@@ -67,14 +67,13 @@ async fn a_non_owner_cannot_restore_when_the_space_is_gone() {
     let (owner, manager, space_id) = env.manager_space().await;
     let asset_id = env.trashed_asset_in(&owner, space_id).await;
     let pool = env.db.pool.clone();
-    // Simulate the later Space deletion, tuples included, as a future delete
-    // would leave it (replication off, since the FK is NO ACTION meanwhile).
+    // Delete only the Space row (leaving stale manager tuples intact) so the
+    // initial viewer check passes and restore_asset reaches the fell_back guard
+    // (replication off, since the FK is NO ACTION meanwhile).
     let mut conn = pool.acquire().await.unwrap();
     let org = env.org;
     sqlx::raw_sql(sqlx::AssertSqlSafe(format!(
         "SET session_replication_role = replica; \
-         DELETE FROM permission_tuples WHERE org_id = '{org}' AND object_type = 'space' \
-           AND object_id = '{space_id}'; \
          DELETE FROM workspace_spaces WHERE org_id = '{org}' AND id = '{space_id}'; \
          SET session_replication_role = DEFAULT"
     )))
@@ -84,10 +83,7 @@ async fn a_non_owner_cannot_restore_when_the_space_is_gone() {
     drop(conn);
     let result = env.ws.restore_asset(&env.caller(&manager), asset_id).await;
     assert!(
-        matches!(
-            result,
-            Err(WorkspaceError::NotFound | WorkspaceError::PermissionDenied)
-        ),
+        matches!(result, Err(WorkspaceError::PermissionDenied)),
         "a non-owner cannot restore into My Drive when the Space is gone, got {result:?}"
     );
     let (trashed, pointing_at): (bool, Option<Uuid>) = sqlx::query_as(
