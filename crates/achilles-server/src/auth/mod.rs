@@ -38,7 +38,7 @@ pub const CAPABILITIES: &[&str] = &[
     "calendar.rsvp",
     "calendar.notifications",
     "workspace",
-    "docs-comments",
+    "docs.comments",
 ];
 
 /// Everything the auth endpoints and their middleware need.

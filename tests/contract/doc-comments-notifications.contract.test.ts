@@ -66,7 +66,7 @@ async function quietGrant(t: ContractTarget, owner: Person, assetId: string, who
 
 const restricted = { isRestricted: true, preview: null, target: null, actorId: null, isRead: false };
 
-describeContract("docs-comments", (target) => {
+describeContract("docs.comments", (target) => {
   describe("notifications", () => {
     test("N1: a mention in a new thread notifies the person once, never the author", async () => {
       const t = target();

@@ -40,7 +40,7 @@ Trash are judged again inside the write transaction, after its locks.
 
 ## Routes
 
-All under `/v1/docs/{assetId}`. A server that has them lists the capability `docs-comments`.
+All under `/v1/docs/{assetId}`. A server that has them lists the capability `docs.comments`.
 
 | Route | Answer |
 |---|---|
