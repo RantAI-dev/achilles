@@ -80,6 +80,25 @@ describeContract("crdt-versions", (target) => {
       expect(text).not.toContain("Budget");
     });
 
+    test("22: a client of the old generation that sends all its offline edits at once learns 4409 every time", async () => {
+      const { owner, asset } = await ownedDoc(target());
+      const a = await joinAndWrite(target(), owner, asset.id, "Goals for the quarter");
+      const first = await nameLive(target(), owner, asset.id, "First draft");
+      await json(await send(target(), owner, asset.id, first.id), 200);
+      await a.socket.expectClose(4409);
+      // The server refuses the HELLO while these are still on their way to it.
+      const edits = Array.from({ length: 24 }, (_, i) => editOf(a.doc, () => appendParagraph(a.doc, `Typed offline ${i} `.repeat(4_000))));
+      for (let round = 0; round < 10; round++) {
+        const late = new DocSocket(`${CRDT}/${asset.id}/ws`, WEB_ORIGIN, target().openSocket);
+        await late.opened;
+        late.auth(await docTicket(target(), owner, asset.id));
+        late.hello(1, Y.encodeStateVector(a.doc));
+        for (const edit of edits) late.update(1, edit);
+        await late.expectClose(4409);
+      }
+      expect(await contentOf(target(), owner, asset.id)).not.toContain("Typed offline");
+    });
+
     test("18: a repeated restore is 409 and changes nothing, and a stale generation closes no socket", async () => {
       const { owner, asset } = await ownedDoc(target());
       const first = await nameLive(target(), owner, asset.id, "Kickoff");

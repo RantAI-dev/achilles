@@ -5,6 +5,14 @@
 pub mod access;
 pub mod boot;
 pub mod handlers;
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod linger_tests;
 pub(crate) mod restore;
 pub(crate) mod revocation;
 #[cfg(all(test, feature = "pg-tests"))]

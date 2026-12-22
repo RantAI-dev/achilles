@@ -1,10 +1,18 @@
 //! Adapter from axum's `WebSocket` to `achilles_collab::DocTransport`. Unlike the gateway
 //! transport, binary payloads are carried: a document frame is binary.
 
+use std::time::Duration;
+
 use achilles_collab::transport::{
     BoxFuture, DocInbound, DocOutbound, DocTransport, TransportClosed,
 };
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
+
+/// How long a closed socket waits for the client's own close.
+pub(super) const LINGER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How much a closed socket reads and throws away before it stops waiting.
+pub(super) const LINGER_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// One inbound axum message as the document socket reads it. `None` once the peer has gone:
 /// a close frame, a transport error, or the end of the stream.
