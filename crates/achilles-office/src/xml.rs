@@ -44,15 +44,40 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
     // quick-xml reports mismatched ends but not elements left open at EOF; depth catches those.
     let mut depth: u32 = 0;
     let mut seen_root = false;
+    let mut seen_any_token = false;
+    let mut seen_decl = false;
     loop {
-        match reader.read_event() {
-            Ok(Event::Eof) => {
+        let event = match reader.read_event() {
+            Ok(event) => event,
+            Err(_) => return Err(OfficeError::Invalid),
+        };
+        if let Event::Decl(decl) = &event {
+            // The XML declaration is only legal as the very first token of the document.
+            if seen_any_token || seen_decl {
+                return Err(OfficeError::Invalid);
+            }
+            seen_decl = true;
+            match decl.encoding() {
+                Some(Ok(value)) => {
+                    if !value.eq_ignore_ascii_case(b"UTF-8")
+                        && !value.eq_ignore_ascii_case(b"US-ASCII")
+                    {
+                        return Err(OfficeError::Invalid);
+                    }
+                }
+                Some(Err(_)) => return Err(OfficeError::Invalid),
+                None => {}
+            }
+        }
+        seen_any_token = true;
+        match event {
+            Event::Eof => {
                 return match (depth, seen_root) {
                     (0, true) => Ok(()),
                     _ => Err(OfficeError::Invalid),
                 };
             }
-            Ok(Event::Start(start)) => {
+            Event::Start(start) => {
                 if depth == 0 {
                     if seen_root {
                         return Err(OfficeError::Invalid);
@@ -62,7 +87,7 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
                 depth = depth.saturating_add(1);
                 check_attributes(&start)?;
             }
-            Ok(Event::Empty(start)) => {
+            Event::Empty(start) => {
                 if depth == 0 {
                     if seen_root {
                         return Err(OfficeError::Invalid);
@@ -71,20 +96,28 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
                 }
                 check_attributes(&start)?;
             }
-            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
-            Ok(Event::DocType(_)) => return Err(OfficeError::UnsafeXml),
-            Ok(Event::GeneralRef(reference)) => {
+            Event::End(_) => depth = depth.saturating_sub(1),
+            Event::DocType(_) => return Err(OfficeError::UnsafeXml),
+            Event::GeneralRef(reference) => {
                 if !is_predefined_or_numeric(&reference) {
                     return Err(OfficeError::UnsafeXml);
                 }
             }
-            Ok(Event::Text(text)) => {
+            Event::Text(text) => {
+                if depth == 0
+                    && !text
+                        .iter()
+                        .all(|byte| matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+                {
+                    return Err(OfficeError::Invalid);
+                }
                 if contains_unsafe_entity(&text) {
                     return Err(OfficeError::UnsafeXml);
                 }
             }
-            Ok(_) => {}
-            Err(_) => return Err(OfficeError::Invalid),
+            Event::CData(_) if depth == 0 => return Err(OfficeError::Invalid),
+            Event::CData(_) => {}
+            _ => {}
         }
     }
 }
@@ -169,7 +202,43 @@ fn check_attributes(start: &BytesStart<'_>) -> Result<(), OfficeError> {
 /// Whether `reference` (the bytes between `&` and `;`) is a predefined entity or a numeric
 /// character reference.
 fn is_predefined_or_numeric(reference: &[u8]) -> bool {
-    matches!(reference, b"amp" | b"lt" | b"gt" | b"quot" | b"apos") || reference.starts_with(b"#")
+    matches!(reference, b"amp" | b"lt" | b"gt" | b"quot" | b"apos")
+        || is_valid_numeric_char_ref(reference)
+}
+
+/// Whether `reference` (the bytes between `&` and `;`) is a numeric character reference to
+/// a valid XML 1.0 `Char`: `#` + decimal digits, or strictly lowercase `#x` + hex digits,
+/// parsing to a `u32` inside the XML 1.0 character ranges. `&#0;`, `&#xD800;`, `&#X41;`
+/// and overflows are not references a safe document may carry.
+fn is_valid_numeric_char_ref(reference: &[u8]) -> bool {
+    let (radix, digits) = match reference.strip_prefix(b"#x") {
+        Some(hex) => (16, hex),
+        None => match reference.strip_prefix(b"#") {
+            Some(decimal) => (10, decimal),
+            None => return false,
+        },
+    };
+    if digits.is_empty() {
+        return false;
+    }
+    let valid_digits = if radix == 16 {
+        digits.iter().all(|byte| byte.is_ascii_hexdigit())
+    } else {
+        digits.iter().all(|byte| byte.is_ascii_digit())
+    };
+    if !valid_digits {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(digits) else {
+        return false;
+    };
+    let Ok(code_point) = u32::from_str_radix(text, radix) else {
+        return false;
+    };
+    matches!(
+        code_point,
+        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+    )
 }
 
 /// The strict attribute scan: every `&` must immediately start a predefined entity
@@ -203,23 +272,13 @@ fn valid_reference_at(after_amp: &[u8]) -> Option<usize> {
             return Some(entity.len());
         }
     }
-    let digits = after_amp.strip_prefix(b"#")?;
-    let (is_hex, digits) = match digits.split_first() {
-        Some((b'x' | b'X', rest)) => (true, rest),
-        _ => (false, digits),
-    };
-    let end = digits.iter().position(|byte| *byte == b';')?;
-    let number = digits.get(..end)?;
-    if number.is_empty() {
+    if !after_amp.starts_with(b"#") {
         return None;
     }
-    let valid = if is_hex {
-        number.iter().all(|byte| byte.is_ascii_hexdigit())
-    } else {
-        number.iter().all(|byte| byte.is_ascii_digit())
-    };
-    if valid {
-        Some(after_amp.len() - digits.len() + end + 1)
+    let end = after_amp.iter().position(|byte| *byte == b';')?;
+    let reference = after_amp.get(..end)?;
+    if is_valid_numeric_char_ref(reference) {
+        Some(end + 1)
     } else {
         None
     }
@@ -306,7 +365,7 @@ mod tests {
         );
         assert!(attribute_has_unsafe_entity(b"a & b"));
         assert!(attribute_has_unsafe_entity(b"&#xZZ;"));
-        assert!(!attribute_has_unsafe_entity(b"&amp; &#233; &#x1F;"));
+        assert!(!attribute_has_unsafe_entity(b"&amp; &#233; &#x41;"));
     }
 
     #[test]
@@ -382,6 +441,80 @@ mod tests {
         }
         at_cap.push_str("/>");
         assert!(validate_xml(at_cap.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn content_outside_the_root_is_whitespace_only() {
+        assert_eq!(validate_xml(b"hello<a/>"), Err(OfficeError::Invalid));
+        assert_eq!(validate_xml(b"<a/>trailing"), Err(OfficeError::Invalid));
+        assert_eq!(
+            validate_xml(b"<![CDATA[x]]><a/>"),
+            Err(OfficeError::Invalid)
+        );
+        assert!(validate_xml(b"  <a><![CDATA[x]]></a>\n").is_ok());
+        assert!(validate_xml(b"<a/>  \n").is_ok());
+    }
+
+    #[test]
+    fn xml_declaration_must_be_the_first_token() {
+        assert_eq!(
+            validate_xml(b" <?xml version=\"1.0\"?><a/>"),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(b"<!-- c --><?xml version=\"1.0\"?><a/>"),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(b"<a/><?xml version=\"1.0\"?>"),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(b"<?xml version=\"1.0\"?><?xml version=\"1.0\"?><a/>"),
+            Err(OfficeError::Invalid)
+        );
+        assert!(validate_xml(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><a/>").is_ok());
+    }
+
+    #[test]
+    fn numeric_references_must_be_xml_chars_in_text_and_attributes() {
+        for bad in [
+            b"<a>&#0;</a>".as_slice(),
+            b"<a>&#xD800;</a>".as_slice(),
+            b"<a>&#x110000;</a>".as_slice(),
+            b"<a>&#abc;</a>".as_slice(),
+            b"<a>&#;</a>".as_slice(),
+            b"<a>&#X41;</a>".as_slice(),
+            b"<a>&#8;</a>".as_slice(),
+            b"<a>&#xFFFE;</a>".as_slice(),
+            b"<a>&#99999999999;</a>".as_slice(),
+        ] {
+            assert_eq!(
+                validate_xml(bad),
+                Err(OfficeError::UnsafeXml),
+                "{}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+        for bad_attr in [
+            b"<a b=\"&#0;\"/>".as_slice(),
+            b"<a b=\"&#xD800;\"/>".as_slice(),
+            b"<a b=\"&#X41;\"/>".as_slice(),
+            b"<a b=\"&#x110000;\"/>".as_slice(),
+        ] {
+            assert_eq!(
+                validate_xml(bad_attr),
+                Err(OfficeError::UnsafeXml),
+                "{}",
+                String::from_utf8_lossy(bad_attr)
+            );
+        }
+        assert!(validate_xml(b"<a>&#9;&#x1F600;&#233;</a>").is_ok());
+        assert!(validate_xml(b"<a b=\"&#x41;&#65;\"/>").is_ok());
+        assert!(is_valid_numeric_char_ref(b"#x1F600"));
+        assert!(!is_valid_numeric_char_ref(b"#X41"));
+        assert!(!is_valid_numeric_char_ref(b"#0"));
+        assert!(!is_valid_numeric_char_ref(b"#xD800"));
     }
 
     #[test]

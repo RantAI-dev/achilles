@@ -1,9 +1,10 @@
 //! The import job service: enqueue, run, read, cancel and lease recovery, org-scoped.
 //!
-//! Lock order in every mutating transaction: `organizations FOR KEY SHARE` first, then the
-//! job row `FOR UPDATE` (and, at enqueue, `blobs FOR SHARE` between them). Taking the org
-//! row first matches org deletion's cascade order, so deletion can never deadlock a job
-//! transaction.
+//! Lock order in every mutating transaction is one global order: `organizations
+//! FOR KEY SHARE`, then `workspace_org_storage` (through the quota guard), then `blobs`,
+//! then the job row. Taking the org row first matches org deletion's cascade order, and
+//! the org-storage row second matches the canonical workspace lock order, so no three-way
+//! deadlock opens between a job transaction, a quota release and a blob delete.
 //!
 //! Terminal transitions are the delicate part. `succeeded`, `failed` and `cancelled` each
 //! happen in one transaction that locks the job row, verifies the claim, writes the new
@@ -99,7 +100,8 @@ const JOB_COLUMNS: &str = "id, org_id, created_by, source_blob_id, format, targe
     trunc(extract(epoch FROM updated_at) * 1000)::bigint AS updated_ms, \
     trunc(extract(epoch FROM started_at) * 1000)::bigint AS started_ms, \
     trunc(extract(epoch FROM finished_at) * 1000)::bigint AS finished_ms, \
-    trunc(extract(epoch FROM lease_expires_at) * 1000)::bigint AS lease_ms";
+    trunc(extract(epoch FROM lease_expires_at) * 1000)::bigint AS lease_ms, \
+    claim_id, active_source_blob_id";
 
 const UNIQUE_VIOLATION: &str = "23505";
 
@@ -140,6 +142,7 @@ impl OfficeImportService {
         if !lock_org_key_share(&mut tx, org_id).await? {
             return Err(OfficeError::NotFound);
         }
+        self.quota_guard.lock_org_storage(&mut tx, org_id).await?;
         let blob = sqlx::query(
             "SELECT uploaded_by, status FROM blobs \
              WHERE org_id = $1 AND id = $2 FOR SHARE",
@@ -162,8 +165,9 @@ impl OfficeImportService {
         let id = Uuid::now_v7();
         let inserted = sqlx::query(
             "INSERT INTO office_import_jobs \
-             (id, org_id, created_by, source_blob_id, format, target_space_id, status, request_id) \
-             VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7)",
+             (id, org_id, created_by, source_blob_id, format, target_space_id, status, request_id, \
+              active_source_blob_id) \
+             VALUES ($1, $2, $3, $4, $5, $6, 'queued', $7, $4)",
         )
         .bind(id)
         .bind(org_id)
@@ -227,19 +231,32 @@ impl OfficeImportService {
                 .await?
                 .ok_or(OfficeError::NotFound);
         };
-        let claim_token = job.lease_expires_at_ms;
+        let claim_id = job
+            .claim_id
+            .ok_or_else(|| OfficeError::Internal("claimed job has no claim id".to_owned()))?;
 
-        let prepared_future = CatchUnwind {
-            inner: Box::pin(handler.prepare(&job)),
-        };
-        let prepared_outcome = match prepared_future.await {
-            Ok(Ok(prepared)) => Ok(prepared),
-            Ok(Err(err)) => Err(err),
+        // The construction call itself is guarded too: a handler that panics before
+        // returning its future settles exactly like one that panics while polling.
+        let constructed =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.prepare(&job)));
+        let prepared_outcome = match constructed {
             Err(_panicked) => Err(OfficeError::Internal(
                 "office import handler panicked during prepare".to_owned(),
             )),
+            Ok(future) => {
+                let prepared_future = CatchUnwind {
+                    inner: Box::pin(future),
+                };
+                match prepared_future.await {
+                    Ok(Ok(prepared)) => Ok(prepared),
+                    Ok(Err(err)) => Err(err),
+                    Err(_panicked) => Err(OfficeError::Internal(
+                        "office import handler panicked during prepare".to_owned(),
+                    )),
+                }
+            }
         };
-        self.settle(org_id, job_id, claim_token, prepared_outcome, handler)
+        self.settle(org_id, job_id, claim_id, prepared_outcome, handler)
             .await
     }
 
@@ -256,6 +273,7 @@ impl OfficeImportService {
         if !lock_org_key_share(&mut tx, org_id).await? {
             return Err(OfficeError::NotFound);
         }
+        self.quota_guard.lock_org_storage(&mut tx, org_id).await?;
         let job = lock_job(&mut tx, org_id, job_id).await?;
         let Some(job) = job else {
             return Err(OfficeError::NotFound);
@@ -266,7 +284,7 @@ impl OfficeImportService {
         sqlx::query(
             "UPDATE office_import_jobs \
              SET status = 'cancelled', finished_at = now(), lease_expires_at = NULL, \
-                 updated_at = now() \
+                 claim_id = NULL, active_source_blob_id = NULL, updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(org_id)
@@ -292,11 +310,12 @@ impl OfficeImportService {
         if !lock_org_key_share(&mut tx, org_id).await? {
             return Err(OfficeError::NotFound);
         }
+        self.quota_guard.lock_org_storage(&mut tx, org_id).await?;
         // The column list is a fixed constant; values stay bound parameters.
         let rows = sqlx::query(AssertSqlSafe(format!(
             "SELECT {JOB_COLUMNS} FROM office_import_jobs \
-             WHERE org_id = $1 AND status = 'running' AND lease_expires_at <= now() \
-             FOR UPDATE"
+             WHERE org_id = $1 AND status = 'running' AND lease_expires_at <= clock_timestamp() \
+             ORDER BY id FOR UPDATE"
         )))
         .bind(org_id)
         .fetch_all(&mut *tx)
@@ -305,7 +324,6 @@ impl OfficeImportService {
         for row in rows {
             let job = job_from_row(row)?;
             let err = OfficeError::Internal("office import job lease expired".to_owned());
-            log_internal_failure(&job, &err);
             self.fail_in_tx(&mut tx, &job, &err).await?;
             self.release_source(&mut tx, org_id, job.source_blob_id)
                 .await?;
@@ -315,9 +333,10 @@ impl OfficeImportService {
         Ok(settled)
     }
 
-    /// Moves `queued -> running`, or reclaims a `running` job whose lease expired, under
-    /// the row lock, stamping a fresh lease. `None` means the job was not claimable
-    /// (missing, live-`running`, cancelled, or terminal); callers re-read for the view.
+    /// Moves `queued -> running`, or reclaims a `running` job whose lease has expired
+    /// against the live clock, stamping a fresh `claim_id` and lease in the same update.
+    /// `None` means the job was not claimable (missing, live-`running`, cancelled, or
+    /// terminal); callers re-read for the view.
     async fn claim(
         &self,
         org_id: Uuid,
@@ -327,32 +346,26 @@ impl OfficeImportService {
         if !lock_org_key_share(&mut tx, org_id).await? {
             return Ok(None);
         }
-        let job = lock_job(&mut tx, org_id, job_id).await?;
-        let Some(job) = job else {
-            return Ok(None);
-        };
-        let now_ms: i64 = sqlx::query_scalar(
-            "SELECT trunc(extract(epoch FROM clock_timestamp()) * 1000)::bigint",
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        let expired = job.lease_expires_at_ms.is_none_or(|lease| lease <= now_ms);
-        let claimable = job.status == OfficeImportJobStatus::Queued
-            || (job.status == OfficeImportJobStatus::Running && expired);
-        if !claimable {
-            return Ok(None);
-        }
-        sqlx::query(
+        self.quota_guard.lock_org_storage(&mut tx, org_id).await?;
+        let claim_id = Uuid::now_v7();
+        let updated = sqlx::query(
             "UPDATE office_import_jobs \
-             SET status = 'running', started_at = now(), \
-                 lease_expires_at = now() + make_interval(secs => $3), updated_at = now() \
-             WHERE org_id = $1 AND id = $2",
+             SET status = 'running', started_at = clock_timestamp(), claim_id = $3, \
+                 lease_expires_at = clock_timestamp() + make_interval(secs => $4), \
+                 updated_at = clock_timestamp() \
+             WHERE org_id = $1 AND id = $2 \
+               AND (status = 'queued' \
+                    OR (status = 'running' AND lease_expires_at <= clock_timestamp()))",
         )
         .bind(org_id)
         .bind(job_id)
+        .bind(claim_id)
         .bind(self.lease_ttl.as_secs_f64())
         .execute(&mut *tx)
         .await?;
+        if updated.rows_affected() == 0 {
+            return Ok(None);
+        }
         let claimed = lock_job(&mut tx, org_id, job_id).await?;
         tx.commit().await?;
         Ok(claimed)
@@ -366,7 +379,7 @@ impl OfficeImportService {
         &self,
         org_id: Uuid,
         job_id: Uuid,
-        claim_token: Option<i64>,
+        claim_id: Uuid,
         prepared_outcome: Result<PreparedImport, OfficeError>,
         handler: &dyn OfficeImportHandler,
     ) -> Result<OfficeImportJobView, OfficeError> {
@@ -374,14 +387,36 @@ impl OfficeImportService {
         if !lock_org_key_share(&mut tx, org_id).await? {
             return Err(OfficeError::NotFound);
         }
+        self.quota_guard.lock_org_storage(&mut tx, org_id).await?;
         let job = lock_job(&mut tx, org_id, job_id).await?;
         let Some(job) = job else {
             return Err(OfficeError::NotFound);
         };
         let claim_matches =
-            job.status == OfficeImportJobStatus::Running && job.lease_expires_at_ms == claim_token;
+            job.status == OfficeImportJobStatus::Running && job.claim_id == Some(claim_id);
         if !claim_matches {
             return Ok(job.view());
+        }
+        let expired: bool = sqlx::query_scalar(
+            "SELECT lease_expires_at <= clock_timestamp() \
+             FROM office_import_jobs WHERE org_id = $1 AND id = $2",
+        )
+        .bind(org_id)
+        .bind(job_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if expired {
+            // Our claim is live but its lease ran out during prepare: settle nothing and
+            // release nothing. Recovery (or a fresh reclaim) owns the job from here.
+            let err = OfficeError::Internal("office import job lease expired".to_owned());
+            log_internal_failure(&job, &err);
+            tracing::warn!(
+                org_id = %org_id,
+                job_id = %job_id,
+                request_id = %job.request_id,
+                "office import job lease expired at settlement; left for recovery"
+            );
+            return Err(err);
         }
         match prepared_outcome {
             Err(err) => {
@@ -393,6 +428,7 @@ impl OfficeImportService {
                         "UPDATE office_import_jobs \
                              SET status = 'succeeded', result_asset_id = $3, \
                                  finished_at = now(), lease_expires_at = NULL, \
+                                 claim_id = NULL, active_source_blob_id = NULL, \
                                  updated_at = now() \
                              WHERE org_id = $1 AND id = $2",
                     )
@@ -429,7 +465,7 @@ impl OfficeImportService {
             "UPDATE office_import_jobs \
              SET status = 'failed', error_code = $3, error_message = $4, \
                  error_status = $5, finished_at = now(), lease_expires_at = NULL, \
-                 updated_at = now() \
+                 claim_id = NULL, active_source_blob_id = NULL, updated_at = now() \
              WHERE org_id = $1 AND id = $2",
         )
         .bind(job.org_id)
@@ -593,5 +629,7 @@ fn job_from_row(row: PgRow) -> Result<OfficeImportJob, OfficeError> {
         started_at_ms: row.try_get("started_ms")?,
         finished_at_ms: row.try_get("finished_ms")?,
         lease_expires_at_ms: row.try_get("lease_ms")?,
+        claim_id: row.try_get("claim_id")?,
+        active_source_blob_id: row.try_get("active_source_blob_id")?,
     })
 }
