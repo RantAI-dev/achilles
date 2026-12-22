@@ -17,7 +17,7 @@ use crate::access::DocRole;
 use crate::outbox::{Outbox, PushError};
 use crate::protocol::{
     CLOSE_INVALID_FRAME, CLOSE_STALE_GENERATION, CLOSE_TRY_AGAIN_LATER, Close, ServerFrame,
-    encode_server_frame,
+    encode_comments_frame, encode_server_frame,
 };
 
 /// One socket that is a member of the room.
@@ -246,6 +246,13 @@ impl Room {
             // join cleared. Removing it bare would leave an empty room that never ends.
             self.leave(conn);
         }
+    }
+
+    /// Sends the `COMMENTS` hint to every member who may read comments, by the role the room
+    /// holds now. A member whose queue is full misses it: a client refetches anyway.
+    pub(crate) fn on_comments(&mut self, json: Vec<u8>) {
+        let frame: Arc<[u8]> = encode_comments_frame(&json).into();
+        let _ = self.fan_out(&frame, None, |member| member.role >= DocRole::Commenter);
     }
 
     /// A socket is gone: it leaves the room, and the others hear of it when it had set awareness.

@@ -185,6 +185,22 @@ impl RoomManager {
             .collect()
     }
 
+    /// Tells the open room of `asset_id`, if there is one, that a comment thread changed. It
+    /// never opens a room and never waits: a hint with no room to go to is dropped.
+    pub fn hint_comments(&self, org_id: Uuid, asset_id: Uuid, thread_id: Uuid, change: &str) {
+        let senders =
+            lock(&self.shared.rooms).senders(|asset, org| asset == asset_id && org == org_id);
+        if senders.is_empty() {
+            return;
+        }
+        let json = serde_json::json!({ "threadId": thread_id.to_string(), "change": change })
+            .to_string()
+            .into_bytes();
+        for (_, tx) in senders {
+            let _ = tx.send(RoomMsg::Comments { json: json.clone() });
+        }
+    }
+
     /// Closes every member of `asset_id` with 4409 and drops the room, without a checkpoint
     /// (plan item 19).
     pub async fn close_asset(&self, asset_id: Uuid) {
