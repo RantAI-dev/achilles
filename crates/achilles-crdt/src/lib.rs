@@ -20,6 +20,7 @@ mod state;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod versions;
 mod wire;
 mod worker;
 
@@ -43,6 +44,10 @@ pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::CrdtStore;
+pub use versions::{
+    Version, VersionAuthor, VersionChange, VersionCursor, VersionDenied, VersionError,
+    VersionGuard, VersionPage, VersionScope,
+};
 pub use wire::{
     AnyValues, Wid, WireBlock, WireBlockKind, WireClient, WireContent, WireDeleteClient, WireError,
     WireItem, WireParent, WireTypeRef, WireUpdate,
