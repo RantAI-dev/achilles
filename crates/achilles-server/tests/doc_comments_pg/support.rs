@@ -311,6 +311,10 @@ pub fn comment_uri(asset: Uuid, comment: Uuid) -> String {
     format!("{DOCS}/{asset}/comments/{comment}")
 }
 
+pub fn candidates_uri(asset: Uuid) -> String {
+    format!("{DOCS}/{asset}/mention-candidates")
+}
+
 pub fn mentions_uri(asset: Uuid) -> String {
     format!("{DOCS}/{asset}/mentions")
 }
@@ -370,13 +374,21 @@ impl World {
     }
 
     pub async fn member(&self, email: &str) -> Person {
+        self.invited(email, OrgRole::Member).await
+    }
+
+    pub async fn guest(&self, email: &str) -> Person {
+        self.invited(email, OrgRole::Guest).await
+    }
+
+    async fn invited(&self, email: &str, role: OrgRole) -> Person {
         invite_cookie(
             &self.db.pool,
             &self.auth,
             self.org_id,
             self.owner.id,
             email,
-            OrgRole::Member,
+            role,
         )
         .await
     }
