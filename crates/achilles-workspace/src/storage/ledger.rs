@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use super::failure::{hook_failure, invariant};
 use crate::error::WorkspaceError;
+use crate::files::{storage_limit_reached, within_limit};
 
 /// The three byte counters of one org's `workspace_org_storage` row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,6 +295,114 @@ async fn adjust_ledger(
         )));
     }
     Ok(())
+}
+
+/// Writes one reservation and adds its size to `reserved_bytes`. The caller holds the org row
+/// `FOR UPDATE` and has judged the quota. The reservation's key to `blobs` raises 23503 for a
+/// blob that is gone.
+pub(super) async fn insert_reservation(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+    size_bytes: i64,
+    ttl_secs: f64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO workspace_upload_reservations (org_id, blob_id, size_bytes, expires_at) \
+         VALUES ($1, $2, $3, now() + $4 * interval '1 second')",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .bind(size_bytes)
+    .bind(ttl_secs)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE workspace_org_storage \
+         SET reserved_bytes = reserved_bytes + $2, updated_at = now() \
+         WHERE org_id = $1",
+    )
+    .bind(org_id)
+    .bind(size_bytes)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Gives the blob's reservation at least one more hour; `false` when it has none.
+pub(super) async fn extend_reservation(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE workspace_upload_reservations \
+         SET expires_at = GREATEST(expires_at, now() + interval '1 hour'), updated_at = now() \
+         WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Counts a ready blob that may be counted by nothing yet, as a document image registered from
+/// a plain upload is. A blob with a reservation keeps it for at least another hour; one with a
+/// Drive reference or a pin is counted already; any other gets a one hour reservation if it fits
+/// `limit`. The caller holds the org row `FOR UPDATE` with the counters in `storage`. A blob that
+/// `blob.reclaim` has just deleted is `NotFound`.
+pub(crate) async fn reserve_uncounted(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    storage: &OrgStorage,
+    blob_id: Uuid,
+    size_bytes: i64,
+    limit: u64,
+    contributors: &[Arc<dyn StorageQuotaContributor<PgConnection>>],
+) -> Result<(), WorkspaceError> {
+    if extend_reservation(conn, org_id, blob_id).await? {
+        return Ok(());
+    }
+    let referenced: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = $2)",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_one(&mut *conn)
+    .await?;
+    if referenced || is_pinned(conn, org_id, blob_id).await? {
+        return Ok(());
+    }
+    let used = used_bytes(conn, org_id, storage, contributors).await?;
+    // A compaction takes no org lock, so it may have pinned the blob since the first look. Then
+    // `used` can already hold these bytes, and judging them again would refuse an image that fits.
+    if is_pinned(conn, org_id, blob_id).await? {
+        return Ok(());
+    }
+    if !within_limit(used, size_bytes, limit) {
+        return Err(storage_limit_reached());
+    }
+    insert_reservation(conn, org_id, blob_id, size_bytes, 3600.0)
+        .await
+        .map_err(|err| match err.as_database_error() {
+            Some(db) if db.is_foreign_key_violation() => WorkspaceError::NotFound,
+            _ => WorkspaceError::Database(err),
+        })
+}
+
+async fn is_pinned(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    blob_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM crdt_snapshot_blob_pins WHERE org_id = $1 AND blob_id = $2)",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_one(&mut *conn)
+    .await
 }
 
 /// Consumes one blob's upload reservation: deletes its row and lowers `reserved_bytes` by its

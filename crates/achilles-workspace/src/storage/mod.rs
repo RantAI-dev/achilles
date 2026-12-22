@@ -18,7 +18,8 @@
 //!
 //! Doc and Slide image uploads reserve through the same upload-init route. Compaction
 //! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
-//! to the `CrdtStore` constructor at boot.
+//! to the `CrdtStore` constructor at boot. Registering an image on a Doc or Slide
+//! ([`crate::files::images`]) reserves a blob that nothing counts yet.
 //!
 //! Every function here runs on the caller's connection, inside the caller's transaction, and never
 //! begins or commits one, except [`prune_expired_committed`], [`retry_after_prune`] and
@@ -42,11 +43,11 @@ mod retry;
 
 pub use asset_guard::QuotaAssetCreateGuard;
 pub use blob_guard::{PgBlobQuotaGuard, PgUploadReservationReleaser};
-pub(crate) use ledger::lock_organization_row;
 pub use ledger::{
     OrgStorage, apply_ref_delta, lock_org_storage, shift_blob_to_live, shift_blob_to_trashed,
     take_reservation, used_bytes,
 };
+pub(crate) use ledger::{lock_organization_row, reserve_uncounted};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
 pub use purge_trash::{
     PURGE_TRASH_FIRST_DELAY, PURGE_TRASH_INTERVAL, PURGE_TRASH_PAGE_SQL, PurgeTrashReport,

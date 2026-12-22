@@ -1,5 +1,6 @@
 //! Duplicating an asset through the one registered duplicate hook for its kind.
 
+use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::AssetDuplicate;
 use serde_json::json;
 use uuid::Uuid;
@@ -11,12 +12,13 @@ use crate::assets::view::{AccessContext, guest_copy_refused, load_view_with_acce
 use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
+use crate::files::images::copy_registrations;
 use crate::hooks::AssetCreateSource;
 
 impl WorkspaceService {
     /// Duplicates one live asset the caller can view: a new row owned by the caller in
     /// the source Space (when they can edit there) or their My Drive, content copied by
-    /// the registered hook. No hook for the kind is `409 conflict`. A guest never copies
+    /// the registered hook, and the images of a Doc or Slide registered on the copy. No hook for the kind is `409 conflict`. A guest never copies
     /// into My Drive (`guest_copy_refused`, before the title check, the quota and the
     /// hook lookup): a Space source needs Space viewer and editor so the copy stays in
     /// the Space, a My Drive source needs ownership — the copy would otherwise stay in
@@ -132,6 +134,9 @@ impl WorkspaceService {
             },
         )
         .await?;
+        if matches!(source.kind, AssetKind::Doc | AssetKind::Slide) {
+            copy_registrations(&mut tx, caller.org_id, asset_id, copy.id, live.user_id).await?;
+        }
         live.audit(
             &mut tx,
             "workspace.asset_duplicated",
