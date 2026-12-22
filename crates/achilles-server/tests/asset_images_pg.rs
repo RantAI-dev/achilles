@@ -11,7 +11,9 @@ mod pg;
 #[path = "asset_images_pg/support.rs"]
 mod support;
 
+use achilles_auth::OrgRole;
 use achilles_crdt::CompactKind;
+use achilles_workspace::{WorkspaceCaller, WorkspaceError};
 use axum::http::StatusCode;
 use support::{Editor, LIMIT, SIZE, World, call, commit, download, error_code, exec, paste};
 use uuid::Uuid;
@@ -511,5 +513,43 @@ async fn a_group_removal_waits_until_a_running_duplicate_has_copied_the_images()
     world
         .ok(download(&member, source, blob), StatusCode::NOT_FOUND)
         .await;
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_download_refuses_a_viewer_deactivated_after_the_session_check() {
+    let world = World::new().await;
+    let member = world.member("mira@acme.test").await;
+    let (asset, blob) = world.source().await;
+    let unseen = world.doc().await;
+    world.grant(asset, "mira@acme.test", "viewer").await;
+    let service = world.workspace();
+    // What the session check handed the request, before the deactivation committed.
+    let caller = WorkspaceCaller {
+        user_id: member.id,
+        org_id: world.org_id,
+        role: OrgRole::Member,
+        request_id: None,
+    };
+    service
+        .resolve_image_download(&caller, asset, blob)
+        .await
+        .unwrap();
+
+    let deactivate = "UPDATE org_members SET deactivated_at = now() \
+                      WHERE org_id = $1 AND user_id = $2";
+    assert_eq!(world.exec(deactivate, &[world.org_id, member.id]).await, 1);
+
+    let refused = service.resolve_image_download(&caller, asset, blob).await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::PermissionDenied)),
+        "{refused:?}"
+    );
+    // Without a view the answer stays 404.
+    let refused = service.resolve_image_download(&caller, unseen, blob).await;
+    assert!(
+        matches!(refused, Err(WorkspaceError::NotFound)),
+        "{refused:?}"
+    );
     world.finish().await;
 }

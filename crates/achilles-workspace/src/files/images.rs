@@ -170,11 +170,17 @@ impl WorkspaceService {
         sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
             .execute(&mut *tx)
             .await?;
+        // The membership is read in this snapshot: a grant outlives a deactivation that landed
+        // after the session check.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
         if !self
-            .check_asset_on(&mut tx, caller, asset_id, "viewer")
+            .check_asset_on(&mut tx, &live, asset_id, "viewer")
             .await?
         {
             return Err(WorkspaceError::NotFound);
+        }
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
         }
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
