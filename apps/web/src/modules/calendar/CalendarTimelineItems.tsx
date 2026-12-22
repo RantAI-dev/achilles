@@ -238,13 +238,14 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
                     : running
                       ? `${COLOR_BAR[ev!.color]} ${TONE_BLOCK_NOW}`
                       : COLOR_STYLES[ev!.color]
-              } ${isOpen ? 'ring-2 ring-[var(--ce-bar)] shadow-lg' : ''
+              } ${isOpen ? 'ring-2 ring-[var(--ce-bar,var(--ring))] shadow-lg' : ''
               }`}
             >
               <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-[var(--ce-bar)]" />
 
               <TimelineCardBody
                 title={displayTitle}
+                filled={running}
                 event={ev}
                 room={room}
                 oneLine={oneLine}

@@ -100,10 +100,23 @@ describe('stackedBoxes', () => {
     expect(stackedBoxes(both, s)).toEqual(both.map((one) => scaledBox(one, s)));
   });
 
-  test('stops moving cards before they sit at the wrong time', () => {
-    const rush = [0, 1, 2, 3, 4, 5].map((i) => seg(9 + i / 12, 9 + (i + 1) / 12));
-    stackedBoxes(rush, s).forEach((box, i) => {
-      expect(box.topPx - scaledBox(rush[i], s).topPx).toBeLessThanOrEqual(24);
-    });
+  const quarters = (from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => seg(from + i / 4, from + (i + 1) / 4));
+
+  test('keeps a chain that would move a card too far at its own time, in time order', () => {
+    const rush = quarters(9, 5);
+    expect(stackedBoxes(rush, s)).toEqual(rush.map((one) => scaledBox(one, s)));
+    const short = quarters(9, 3);
+    const tops = stackedBoxes(short, s).map((box) => box.topPx);
+    expect(tops).toEqual([...tops].sort((a, b) => a - b));
+    expect(tops[2] - scaledBox(short[2], s).topPx).toBeLessThanOrEqual(24);
+  });
+
+  test('never pushes a chain over the late fold or past midnight', () => {
+    const late = quarters(17, 4);
+    expect(stackedBoxes(late, s)).toEqual(late.map((one) => scaledBox(one, s)));
+    const open = buildHourScale(9, 18, { early: true, late: false }, 52);
+    const night = quarters(23, 4);
+    expect(stackedBoxes(night, open)).toEqual(night.map((one) => scaledBox(one, open)));
   });
 });

@@ -107,25 +107,38 @@ export function scaledBox(segment: CalendarSegment, scale: HourScale): { topPx: 
  * The drawn boxes of one day's segments. A card grown to MIN_CARD_PX can reach into the next event,
  * which starts after it ended: that one moves down to sit under it as its own line, instead of both
  * splitting the day into narrow columns. Segments that really overlap in time keep their place
- * and share the day in columns.
+ * and share the day in columns. A chain of moved cards that would move one too far, or run past
+ * the end of the open hours (a fold or midnight), stays where its events are and shares columns.
  */
 export function stackedBoxes(
   segments: readonly CalendarSegment[],
   scale: HourScale
 ): { topPx: number; heightPx: number }[] {
   const boxes = segments.map((segment) => scaledBox(segment, scale));
+  const drawn = [...boxes];
   const order = segments.map((_, i) => i).sort((a, b) => segments[a].startHour - segments[b].startHour || a - b);
+  // Each moved card joins the chain of the card it sits under.
+  const chain = segments.map((_, i) => i);
+  const root = (i: number): number => (chain[i] === i ? i : (chain[i] = root(chain[i])));
   order.forEach((i, at) => {
-    const { topPx, heightPx } = boxes[i];
-    let top = topPx;
+    let top = boxes[i].topPx;
+    let under = -1;
     for (const j of order.slice(0, at)) {
-      if (segments[j].endHour <= segments[i].startHour) top = Math.max(top, boxes[j].topPx + boxes[j].heightPx + 1);
+      const below = drawn[j].topPx + drawn[j].heightPx + 1;
+      if (segments[j].endHour <= segments[i].startHour && below > top) [top, under] = [below, j];
     }
-    if (top === topPx || top - topPx > MAX_SHIFT_PX) return;
+    if (under < 0) return;
     // The card still ends where its event does, unless that leaves less than one line.
-    boxes[i] = { topPx: top, heightPx: Math.max(MIN_CARD_PX, topPx + heightPx - top) };
+    drawn[i] = { topPx: top, heightPx: Math.max(MIN_CARD_PX, boxes[i].topPx + boxes[i].heightPx - top) };
+    chain[root(i)] = root(under);
   });
-  return boxes;
+  const end = scale.late ? scale.y(scale.late.from) : scale.totalPx;
+  const broken = new Set(
+    order
+      .filter((i) => drawn[i].topPx - boxes[i].topPx > MAX_SHIFT_PX || drawn[i].topPx + drawn[i].heightPx > end)
+      .map(root)
+  );
+  return drawn.map((box, i) => (broken.has(root(i)) ? boxes[i] : box));
 }
 
 /** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */
