@@ -7,6 +7,7 @@ use achilles_workspace::assets::AssetRole;
 use achilles_workspace::lists::cursor::{
     CURSOR_VERSION, decode_payload, encode_payload, is_rfc3339,
 };
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -288,6 +289,16 @@ pub struct CandidateCursor {
     pub id: Uuid,
 }
 
+/// The one `400` of a cursor this list did not mint.
+fn bad_cursor() -> CommentsError {
+    CommentsError::field("cursor", "invalid", "Cursor is invalid.")
+}
+
+/// The shared decoder names the field `/cursor`; a query parameter is named bare.
+fn decode_cursor<T: DeserializeOwned>(raw: &str) -> Result<T, CommentsError> {
+    decode_payload(raw).map_err(|_| bad_cursor())
+}
+
 pub fn encode_thread_cursor(
     status: &str,
     created_at: &str,
@@ -306,13 +317,9 @@ pub fn decode_thread_cursor(
     raw: &str,
     expected_status: &str,
 ) -> Result<ThreadCursor, CommentsError> {
-    let cursor: ThreadCursor = decode_payload(raw)?;
+    let cursor: ThreadCursor = decode_cursor(raw)?;
     if cursor.v != CURSOR_VERSION || cursor.s != expected_status || !is_rfc3339(&cursor.k) {
-        return Err(CommentsError::field(
-            "cursor",
-            "invalid",
-            "Cursor is invalid.",
-        ));
+        return Err(bad_cursor());
     }
     Ok(cursor)
 }
@@ -335,13 +342,9 @@ pub fn decode_comment_cursor(
     raw: &str,
     expected_thread_id: Uuid,
 ) -> Result<CommentCursor, CommentsError> {
-    let cursor: CommentCursor = decode_payload(raw)?;
+    let cursor: CommentCursor = decode_cursor(raw)?;
     if cursor.v != CURSOR_VERSION || cursor.t != expected_thread_id || !is_rfc3339(&cursor.k) {
-        return Err(CommentsError::field(
-            "cursor",
-            "invalid",
-            "Cursor is invalid.",
-        ));
+        return Err(bad_cursor());
     }
     Ok(cursor)
 }
@@ -356,13 +359,9 @@ pub fn encode_candidate_cursor(name: &str, id: Uuid) -> Result<String, CommentsE
 }
 
 pub fn decode_candidate_cursor(raw: &str) -> Result<CandidateCursor, CommentsError> {
-    let cursor: CandidateCursor = decode_payload(raw)?;
+    let cursor: CandidateCursor = decode_cursor(raw)?;
     if cursor.v != CURSOR_VERSION {
-        return Err(CommentsError::field(
-            "cursor",
-            "invalid",
-            "Cursor is invalid.",
-        ));
+        return Err(bad_cursor());
     }
     Ok(cursor)
 }
@@ -508,5 +507,61 @@ mod tests {
             mention_notify_request_hash(Uuid::from_u128(11), &[u1, u2])
         );
         assert_ne!(m1, mention_notify_request_hash(asset, &[u1]));
+    }
+
+    fn forged<T: Serialize>(cursor: &T) -> String {
+        encode_payload(cursor).unwrap()
+    }
+
+    /// Every forged cursor is a `400` that names the `cursor` query parameter.
+    #[track_caller]
+    fn assert_bad_cursor<T: std::fmt::Debug>(decoded: Result<T, CommentsError>, what: &str) {
+        let err = achilles_core::error::ApiError::from(decoded.expect_err(what));
+        assert_eq!(err.status(), 400, "{what}");
+        let fields: Vec<&str> = err
+            .field_errors()
+            .iter()
+            .map(|e| e.field.as_str())
+            .collect();
+        assert_eq!(fields, ["cursor"], "{what}");
+    }
+
+    #[test]
+    fn a_forged_candidate_cursor_with_nul_in_the_name_is_refused() {
+        let raw = forged(&CandidateCursor {
+            v: CURSOR_VERSION,
+            name: "Ada\0".to_owned(),
+            id: Uuid::from_u128(1),
+        });
+        assert_bad_cursor(decode_candidate_cursor(&raw), "NUL in the name");
+        assert_bad_cursor(decode_candidate_cursor("not-a-cursor"), "garbage");
+    }
+
+    #[test]
+    fn a_forged_thread_or_comment_cursor_with_an_impossible_date_is_refused() {
+        let id = Uuid::from_u128(1);
+        for k in [
+            "2026-13-01T00:00:00Z",
+            "2026-02-30T00:00:00Z",
+            "99999-01-01T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "2026-12-01T00:00:00+16:00",
+            "2026-12-01T00:00:00Z\0",
+        ] {
+            let thread = forged(&ThreadCursor {
+                v: CURSOR_VERSION,
+                s: "open".to_owned(),
+                k: k.to_owned(),
+                id,
+            });
+            assert_bad_cursor(decode_thread_cursor(&thread, "open"), k);
+            let comment = forged(&CommentCursor {
+                v: CURSOR_VERSION,
+                t: id,
+                k: k.to_owned(),
+                id,
+            });
+            assert_bad_cursor(decode_comment_cursor(&comment, id), k);
+        }
     }
 }

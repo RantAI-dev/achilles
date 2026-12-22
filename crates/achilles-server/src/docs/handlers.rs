@@ -5,8 +5,7 @@
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::idempotency::extract_idempotency_header;
 use achilles_docs::comments::{
-    Anchor, CommentsError, CreateCommentInput, CreateThreadInput, EditCommentInput, MentionScope,
-    ThreadFilter,
+    Anchor, CreateCommentInput, CreateThreadInput, EditCommentInput, MentionScope, ThreadFilter,
 };
 use achilles_workspace::spaces::parse_limit;
 use axum::Json;
@@ -644,10 +643,4 @@ pub(crate) async fn notify_mentions(
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
-}
-
-/// Ensures `CommentsError` stays referenced for handler error mapping.
-#[allow(dead_code, reason = "compile-time check for error mapping")]
-fn _assert_error_mapping(err: CommentsError) -> ApiError {
-    ApiError::from(err)
 }
