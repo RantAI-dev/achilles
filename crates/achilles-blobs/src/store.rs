@@ -596,15 +596,15 @@ fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
 
 async fn read_bounded_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StoreError> {
     let mut out = Vec::new();
-    while let Some(frame_res) = body.frame().await {
+    // Checked before each wait: a server that sends the maximum and stalls is not waited for.
+    while out.len() < max_bytes {
+        let Some(frame_res) = body.frame().await else {
+            break;
+        };
         let frame = frame_res
             .map_err(|err| StoreError::Upstream(format!("response stream error: {err}")))?;
         if let Some(chunk) = frame.data_ref() {
-            let remaining = max_bytes.saturating_sub(out.len());
-            if remaining == 0 {
-                break;
-            }
-            let take = remaining.min(chunk.len());
+            let take = max_bytes.saturating_sub(out.len()).min(chunk.len());
             if let Some(slice) = chunk.get(..take) {
                 out.extend_from_slice(slice);
             }
@@ -855,6 +855,33 @@ mod tests {
         assert_eq!(head, b"0123456789");
         let sent = String::from_utf8(captured.await.unwrap()).unwrap();
         assert!(sent.contains("range: bytes=0-9\r\n"), "{sent}");
+    }
+
+    #[tokio::test]
+    async fn read_head_returns_at_its_maximum_without_waiting_for_more() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        // Ignores the range, sends exactly the maximum and then stalls with the socket open.
+        let server = tokio::spawn(async move {
+            let (mut sock, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf).await;
+            let _ = sock
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n0123456789")
+                .await;
+            std::future::pending::<()>().await;
+        });
+        let store = test_store(format!("http://{addr}"));
+        let read = store.read_head("k", 10);
+        let head = tokio::time::timeout(std::time::Duration::from_secs(2), read).await;
+        server.abort();
+        assert_eq!(
+            head.expect("the read waited for more"),
+            Ok(b"0123456789".to_vec())
+        );
     }
 
     #[tokio::test]
