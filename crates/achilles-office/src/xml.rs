@@ -6,22 +6,36 @@
 //! references — as [`OfficeError::UnsafeXml`] (`400 invalid_request`). Malformed XML that is
 //! not an attack is [`OfficeError::Invalid`], also `400`.
 //!
+//! Encoding boundary first: UTF-16/UTF-32 BOMs are refused, an optional UTF-8 BOM is
+//! stripped, the rest must be valid UTF-8, and an `encoding="..."` declaration other than
+//! UTF-8 or US-ASCII is refused. The document must then hold exactly one root element.
+//!
 //! quick-xml never expands entities itself; references surface as `Event::GeneralRef`, and the
-//! guard also scans text and attribute bytes for a reference the reader kept inline. The fast
-//! byte scan for `<!DOCTYPE`/`<!ENTITY` runs first so a payload is refused even before the
-//! event reader reaches it.
+//! guard also scans text and attribute bytes for a reference the reader kept inline. Attribute
+//! values are strict: every `&` must immediately start a predefined or numeric reference.
+//! Attribute checks run with quick-xml's own duplicate check off (`with_checks(false)`, which
+//! is quadratic), a per-element cap, and an `O(n)` hash set for duplicate names. The fast byte
+//! scan for `<!DOCTYPE`/`<!ENTITY` runs before the event reader so a payload is refused even
+//! before the reader reaches it.
+
+use std::collections::HashSet;
 
 use quick_xml::Reader;
-use quick_xml::events::Event;
+use quick_xml::events::{BytesStart, Event};
 
 use crate::error::OfficeError;
 
-/// Validates one XML document against the DTD/entity rules above.
+/// The most attributes one element may carry.
+pub const MAX_ATTRIBUTES_PER_ELEMENT: usize = 256;
+
+/// Validates one XML document against the rules above.
 pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
-    if contains_bytes(bytes, b"<!DOCTYPE") || contains_bytes(bytes, b"<!ENTITY") {
+    let text = decode_boundary(bytes)?;
+    if contains_bytes(text.as_bytes(), b"<!DOCTYPE") || contains_bytes(text.as_bytes(), b"<!ENTITY")
+    {
         return Err(OfficeError::UnsafeXml);
     }
-    let mut reader = Reader::from_reader(bytes);
+    let mut reader = Reader::from_str(text);
     // No entity expansion exists to switch off (quick-xml surfaces references instead of
     // expanding them); pin the strict checks so a future default change cannot loosen them.
     reader.config_mut().allow_dangling_amp = false;
@@ -29,23 +43,33 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
     reader.config_mut().check_end_names = true;
     // quick-xml reports mismatched ends but not elements left open at EOF; depth catches those.
     let mut depth: u32 = 0;
+    let mut seen_root = false;
     loop {
         match reader.read_event() {
             Ok(Event::Eof) => {
-                return if depth == 0 {
-                    Ok(())
-                } else {
-                    Err(OfficeError::Invalid)
+                return match (depth, seen_root) {
+                    (0, true) => Ok(()),
+                    _ => Err(OfficeError::Invalid),
                 };
             }
             Ok(Event::Start(start)) => {
-                depth = depth.saturating_add(1);
-                for attribute in start.attributes() {
-                    let attribute = attribute.map_err(|_| OfficeError::Invalid)?;
-                    if contains_unsafe_entity(&attribute.value) {
-                        return Err(OfficeError::UnsafeXml);
+                if depth == 0 {
+                    if seen_root {
+                        return Err(OfficeError::Invalid);
                     }
+                    seen_root = true;
                 }
+                depth = depth.saturating_add(1);
+                check_attributes(&start)?;
+            }
+            Ok(Event::Empty(start)) => {
+                if depth == 0 {
+                    if seen_root {
+                        return Err(OfficeError::Invalid);
+                    }
+                    seen_root = true;
+                }
+                check_attributes(&start)?;
             }
             Ok(Event::End(_)) => depth = depth.saturating_sub(1),
             Ok(Event::DocType(_)) => return Err(OfficeError::UnsafeXml),
@@ -59,18 +83,87 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
                     return Err(OfficeError::UnsafeXml);
                 }
             }
-            Ok(Event::Empty(start)) => {
-                for attribute in start.attributes() {
-                    let attribute = attribute.map_err(|_| OfficeError::Invalid)?;
-                    if contains_unsafe_entity(&attribute.value) {
-                        return Err(OfficeError::UnsafeXml);
-                    }
-                }
-            }
             Ok(_) => {}
             Err(_) => return Err(OfficeError::Invalid),
         }
     }
+}
+
+/// The encoding boundary: refuse UTF-16/UTF-32 BOMs, strip an optional UTF-8 BOM, require
+/// valid UTF-8, and refuse any declared encoding other than UTF-8 or US-ASCII.
+fn decode_boundary(bytes: &[u8]) -> Result<&str, OfficeError> {
+    for bom in [
+        &[0x00, 0x00, 0xFE, 0xFF][..],
+        &[0xFF, 0xFE, 0x00, 0x00][..],
+        &[0xFF, 0xFE][..],
+        &[0xFE, 0xFF][..],
+    ] {
+        if bytes.starts_with(bom) {
+            return Err(OfficeError::Invalid);
+        }
+    }
+    let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let text = std::str::from_utf8(rest).map_err(|_| OfficeError::Invalid)?;
+    check_declared_encoding(text)?;
+    Ok(text)
+}
+
+/// Inspects a leading `<?xml ...?>` declaration: only UTF-8 and US-ASCII encodings pass.
+fn check_declared_encoding(text: &str) -> Result<(), OfficeError> {
+    let Some(declaration) = text.strip_prefix("<?xml") else {
+        return Ok(());
+    };
+    let Some(end) = declaration.find("?>") else {
+        return Err(OfficeError::Invalid);
+    };
+    let declaration = declaration.get(..end).unwrap_or(declaration);
+    let Some(at) = declaration.find("encoding") else {
+        return Ok(());
+    };
+    let after_name = declaration.get(at + "encoding".len()..).unwrap_or("");
+    let after_name = after_name.trim_start();
+    let Some(after_equals) = after_name.strip_prefix('=') else {
+        return Err(OfficeError::Invalid);
+    };
+    let after_equals = after_equals.trim_start();
+    let quote = after_equals.chars().next().ok_or(OfficeError::Invalid)?;
+    if quote != '"' && quote != '\'' {
+        return Err(OfficeError::Invalid);
+    }
+    let value_start = after_equals.get(quote.len_utf8()..).unwrap_or("");
+    let Some(value_end) = value_start.find(quote) else {
+        return Err(OfficeError::Invalid);
+    };
+    let encoding = value_start.get(..value_end).unwrap_or("");
+    if encoding.eq_ignore_ascii_case("utf-8") || encoding.eq_ignore_ascii_case("us-ascii") {
+        Ok(())
+    } else {
+        Err(OfficeError::Invalid)
+    }
+}
+
+/// One element's attributes in linear time: cap the count, refuse duplicate names, and apply
+/// the strict attribute entity scan to every value.
+fn check_attributes(start: &BytesStart<'_>) -> Result<(), OfficeError> {
+    let mut attributes = start.attributes();
+    attributes.with_checks(false);
+    let mut seen: HashSet<&[u8]> = HashSet::new();
+    let mut count: usize = 0;
+    for attribute in &mut attributes {
+        let attribute = attribute.map_err(|_| OfficeError::Invalid)?;
+        count += 1;
+        if count > MAX_ATTRIBUTES_PER_ELEMENT {
+            return Err(OfficeError::Invalid);
+        }
+        let key: &[u8] = attribute.key.into_inner();
+        if !seen.insert(key) {
+            return Err(OfficeError::Invalid);
+        }
+        if attribute_has_unsafe_entity(&attribute.value) {
+            return Err(OfficeError::UnsafeXml);
+        }
+    }
+    Ok(())
 }
 
 /// Whether `reference` (the bytes between `&` and `;`) is a predefined entity or a numeric
@@ -79,11 +172,64 @@ fn is_predefined_or_numeric(reference: &[u8]) -> bool {
     matches!(reference, b"amp" | b"lt" | b"gt" | b"quot" | b"apos") || reference.starts_with(b"#")
 }
 
-/// Whether escaped text or an attribute value carries a non-predefined `&name;` reference.
+/// The strict attribute scan: every `&` must immediately start a predefined entity
+/// (`&amp;` and friends) or a well-formed numeric reference (`&#123;`, `&#x1F;`). A bare
+/// ampersand or any other name is unsafe, so `<foo a="fish & chips &xxe;"/>` is refused
+/// instead of slipping the lenient text scan past the first `&`.
+fn attribute_has_unsafe_entity(bytes: &[u8]) -> bool {
+    let mut rest = bytes;
+    while let Some((_, after_amp)) = split_at_first(rest, b'&') {
+        match valid_reference_at(after_amp) {
+            Some(consumed) => {
+                rest = after_amp.get(consumed..).unwrap_or(&[]);
+            }
+            None => return true,
+        }
+    }
+    false
+}
+
+/// If `after_amp` (the bytes right after `&`) starts a predefined or numeric reference,
+/// returns the length through its `;`.
+fn valid_reference_at(after_amp: &[u8]) -> Option<usize> {
+    for entity in [
+        b"amp;".as_slice(),
+        b"lt;".as_slice(),
+        b"gt;".as_slice(),
+        b"quot;".as_slice(),
+        b"apos;".as_slice(),
+    ] {
+        if after_amp.starts_with(entity) {
+            return Some(entity.len());
+        }
+    }
+    let digits = after_amp.strip_prefix(b"#")?;
+    let (is_hex, digits) = match digits.split_first() {
+        Some((b'x' | b'X', rest)) => (true, rest),
+        _ => (false, digits),
+    };
+    let end = digits.iter().position(|byte| *byte == b';')?;
+    let number = digits.get(..end)?;
+    if number.is_empty() {
+        return None;
+    }
+    let valid = if is_hex {
+        number.iter().all(|byte| byte.is_ascii_hexdigit())
+    } else {
+        number.iter().all(|byte| byte.is_ascii_digit())
+    };
+    if valid {
+        Some(after_amp.len() - digits.len() + end + 1)
+    } else {
+        None
+    }
+}
+
+/// Whether escaped text carries a non-predefined `&name;` reference. Text references surface
+/// as `GeneralRef` events, so this only catches a reference the reader kept inline.
 fn contains_unsafe_entity(bytes: &[u8]) -> bool {
     let mut rest = bytes;
-    while let Some((before, after_amp)) = split_at_first(rest, b'&') {
-        let _ = before;
+    while let Some((_, after_amp)) = split_at_first(rest, b'&') {
         match after_amp.iter().position(|&byte| byte == b';') {
             Some(end) => {
                 let name = after_amp.get(..end).unwrap_or(&[]);
@@ -149,9 +295,93 @@ mod tests {
     }
 
     #[test]
+    fn attribute_bare_ampersand_before_an_entity_is_refused() {
+        assert_eq!(
+            validate_xml(b"<foo a=\"fish & chips &xxe;\"/>"),
+            Err(OfficeError::UnsafeXml)
+        );
+        assert_eq!(
+            validate_xml(b"<foo a=\"fish & chips\"/>"),
+            Err(OfficeError::UnsafeXml)
+        );
+        assert!(attribute_has_unsafe_entity(b"a & b"));
+        assert!(attribute_has_unsafe_entity(b"&#xZZ;"));
+        assert!(!attribute_has_unsafe_entity(b"&amp; &#233; &#x1F;"));
+    }
+
+    #[test]
     fn malformed_xml_is_invalid_not_unsafe() {
         assert_eq!(validate_xml(b"<a><b></a>"), Err(OfficeError::Invalid));
         assert_eq!(validate_xml(b"<a>"), Err(OfficeError::Invalid));
+    }
+
+    #[test]
+    fn exactly_one_root_element_is_required() {
+        assert_eq!(validate_xml(b""), Err(OfficeError::Invalid));
+        assert_eq!(validate_xml(b"plain text"), Err(OfficeError::Invalid));
+        assert_eq!(validate_xml(b"<a/><b/>"), Err(OfficeError::Invalid));
+        assert_eq!(validate_xml(b"<a>x</a><b>y</b>"), Err(OfficeError::Invalid));
+        assert!(validate_xml(b"<?xml version=\"1.0\"?><!-- c --><a/>").is_ok());
+        assert!(validate_xml(b"<a>text</a>").is_ok());
+    }
+
+    #[test]
+    fn encoding_boundary_is_enforced() {
+        // UTF-16 LE / BE and UTF-32 BOMs.
+        assert_eq!(
+            validate_xml(&[0xFF, 0xFE, b'<', 0x00, b'a', 0x00]),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(&[0xFE, 0xFF, 0x00, b'<', 0x00, b'a']),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(&[0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, b'<']),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(&[0xFF, 0xFE, 0x00, 0x00, b'<', 0x00, 0x00, 0x00]),
+            Err(OfficeError::Invalid)
+        );
+        // A UTF-8 BOM is stripped and the document parses.
+        let mut bommed = vec![0xEF, 0xBB, 0xBF];
+        bommed.extend_from_slice(b"<a/>");
+        assert!(validate_xml(&bommed).is_ok());
+        // Invalid UTF-8 bytes never reach the reader.
+        assert_eq!(validate_xml(b"<a>\xFF\xFE</a>"), Err(OfficeError::Invalid));
+        // Declared encodings: UTF-8 and US-ASCII pass, anything else is refused.
+        assert!(validate_xml(b"<?xml version=\"1.0\" encoding=\"UTF-8\"?><a/>").is_ok());
+        assert!(validate_xml(b"<?xml version=\"1.0\" encoding='US-ASCII'?><a/>").is_ok());
+        assert_eq!(
+            validate_xml(b"<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><a/>"),
+            Err(OfficeError::Invalid)
+        );
+        assert_eq!(
+            validate_xml(b"<?xml version=\"1.0\" encoding=\"UTF-16\"?><a/>"),
+            Err(OfficeError::Invalid)
+        );
+    }
+
+    #[test]
+    fn duplicate_and_excess_attributes_are_refused() {
+        assert_eq!(
+            validate_xml(b"<a x=\"1\" x=\"2\"/>"),
+            Err(OfficeError::Invalid)
+        );
+        assert!(validate_xml(b"<a x=\"1\" y=\"2\"/>").is_ok());
+        let mut many = String::from("<a");
+        for index in 0..(MAX_ATTRIBUTES_PER_ELEMENT + 1) {
+            many.push_str(&format!(" a{index}=\"v\""));
+        }
+        many.push_str("/>");
+        assert_eq!(validate_xml(many.as_bytes()), Err(OfficeError::Invalid));
+        let mut at_cap = String::from("<a");
+        for index in 0..MAX_ATTRIBUTES_PER_ELEMENT {
+            at_cap.push_str(&format!(" a{index}=\"v\""));
+        }
+        at_cap.push_str("/>");
+        assert!(validate_xml(at_cap.as_bytes()).is_ok());
     }
 
     #[test]

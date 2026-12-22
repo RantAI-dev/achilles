@@ -165,6 +165,40 @@ fn path_traversal_entry_is_refused_as_invalid() {
     let backslash = stored_zip(&[("word\\..\\evil.xml", b"<evil/>".as_slice())]);
     let err = extract_safe_entries(&backslash, OfficeFormat::Docx).unwrap_err();
     assert_eq!(err, OfficeError::Invalid);
+
+    let separator = stored_zip(&[("word\\document.xml", b"<x/>".as_slice())]);
+    let err = extract_safe_entries(&separator, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::Invalid);
+    assert_eq!(err.status(), 400);
+
+    let dot_segment = stored_zip(&[("word/./document.xml", b"<x/>".as_slice())]);
+    let err = extract_safe_entries(&dot_segment, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::Invalid);
+    assert_eq!(err.status(), 400);
+}
+
+#[test]
+fn duplicate_entry_names_are_refused_as_invalid() {
+    let bytes = stored_zip(&[
+        ("word/document.xml", b"<a/>".as_slice()),
+        ("word/document.xml", b"<b/>".as_slice()),
+    ]);
+    let err = extract_safe_entries(&bytes, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::Invalid);
+    assert_eq!(err.status(), 400);
+    assert_eq!(err.code(), "invalid_request");
+}
+
+#[test]
+fn physical_count_over_the_cap_wins_over_duplicate_names() {
+    let entries: Vec<(&str, &[u8])> = (0..2_001)
+        .map(|_| ("word/document.xml", b"<x/>".as_slice()))
+        .collect();
+    let bytes = stored_zip(&entries);
+    let err = extract_safe_entries(&bytes, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::PayloadTooLarge);
+    assert_eq!(err.status(), 413);
+    assert_eq!(err.code(), "payload_too_large");
 }
 
 #[test]

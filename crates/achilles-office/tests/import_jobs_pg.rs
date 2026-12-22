@@ -1,71 +1,248 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
-//! `office_import_jobs` against PostgreSQL: enqueue, run, fail, cancel, the cancel/finish
-//! race, semaphore refusal, and org scoping. The source reservation release is the no-op
-//! guard here; what is proven is that exactly one `blob.reclaim` is scheduled, in the same
-//! settlement, by whichever transaction moves the job terminal first. Needs
-//! `--features pg-tests` and `TEST_DATABASE_URL`.
+//! `office_import_jobs` against PostgreSQL: enqueue ownership and readiness, the two-phase
+//! run, cancel racing `prepare`, a `prepare` panic, lease expiry recovery, semaphore
+//! refusal, and org scoping. Releases go through a recording guard so each settlement's
+//! exactly-once release is asserted directly. Needs `--features pg-tests` and
+//! `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use achilles_blobs::NoQuota;
+use achilles_blobs::{BlobError, BlobQuotaGuard, BoxFuture as BlobBoxFuture};
 use achilles_core::error_codes::ErrorCode;
 use achilles_db::BoxFuture;
 use achilles_office::OfficeError;
 use achilles_office::format::OfficeFormat;
-use achilles_office::jobs::{OfficeImportHandler, OfficeImportJob, OfficeImportService};
+use achilles_office::jobs::{
+    OfficeImportHandler, OfficeImportJob, OfficeImportService, PreparedImport,
+};
 use achilles_office::semaphore::OfficeSemaphore;
 use pg::TestDb;
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-struct FixedHandler {
-    outcome: Result<Option<Uuid>, OfficeError>,
+/// A quota guard that records every release, so tests prove exactly-once settlement.
+#[derive(Clone, Default)]
+struct RecordingGuard {
+    released: Arc<Mutex<Vec<Uuid>>>,
 }
 
-impl OfficeImportHandler for FixedHandler {
-    fn handle<'a>(
-        &'a self,
-        _job: &'a OfficeImportJob,
-    ) -> BoxFuture<'a, Result<Option<Uuid>, OfficeError>> {
-        Box::pin(async move { self.outcome.clone() })
+impl RecordingGuard {
+    fn released(&self) -> Vec<Uuid> {
+        self.released.lock().unwrap().clone()
     }
 }
 
-struct BlockingHandler {
-    entered: Arc<Notify>,
-    release: Arc<Notify>,
+impl BlobQuotaGuard for RecordingGuard {
+    fn reserve<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+        _size_bytes: i64,
+        _ttl: Duration,
+    ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        blob_id: Uuid,
+    ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            self.released.lock().unwrap().push(blob_id);
+            Ok(())
+        })
+    }
+
+    fn extend<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
-impl OfficeImportHandler for BlockingHandler {
-    fn handle<'a>(
+#[derive(Default)]
+struct Counters {
+    prepare: AtomicUsize,
+    commit: AtomicUsize,
+}
+
+struct OkHandler {
+    asset: Uuid,
+    counters: Arc<Counters>,
+}
+
+impl OfficeImportHandler for OkHandler {
+    fn prepare<'a>(
         &'a self,
         _job: &'a OfficeImportJob,
-    ) -> BoxFuture<'a, Result<Option<Uuid>, OfficeError>> {
+    ) -> BoxFuture<'a, Result<PreparedImport, OfficeError>> {
         Box::pin(async move {
-            self.entered.notify_one();
-            self.release.notified().await;
-            Ok(None)
+            self.counters.prepare.fetch_add(1, Ordering::SeqCst);
+            Ok(PreparedImport::new(()))
+        })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _job: &'a OfficeImportJob,
+        _prepared: PreparedImport,
+    ) -> BoxFuture<'a, Result<Uuid, OfficeError>> {
+        Box::pin(async move {
+            self.counters.commit.fetch_add(1, Ordering::SeqCst);
+            Ok(self.asset)
         })
     }
 }
 
-fn service(pool: PgPool, semaphore: Arc<OfficeSemaphore>) -> OfficeImportService {
-    OfficeImportService::new(pool, semaphore, Arc::new(NoQuota))
+struct PrepareFailHandler {
+    err: OfficeError,
+    counters: Arc<Counters>,
 }
 
-fn default_service(pool: PgPool) -> OfficeImportService {
+impl OfficeImportHandler for PrepareFailHandler {
+    fn prepare<'a>(
+        &'a self,
+        _job: &'a OfficeImportJob,
+    ) -> BoxFuture<'a, Result<PreparedImport, OfficeError>> {
+        Box::pin(async move {
+            self.counters.prepare.fetch_add(1, Ordering::SeqCst);
+            Err(self.err.clone())
+        })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _job: &'a OfficeImportJob,
+        _prepared: PreparedImport,
+    ) -> BoxFuture<'a, Result<Uuid, OfficeError>> {
+        Box::pin(async move {
+            self.counters.commit.fetch_add(1, Ordering::SeqCst);
+            Ok(Uuid::now_v7())
+        })
+    }
+}
+
+struct PanicPrepareHandler;
+
+impl OfficeImportHandler for PanicPrepareHandler {
+    fn prepare<'a>(
+        &'a self,
+        _job: &'a OfficeImportJob,
+    ) -> BoxFuture<'a, Result<PreparedImport, OfficeError>> {
+        Box::pin(async move { panic!("boom in prepare") })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _job: &'a OfficeImportJob,
+        _prepared: PreparedImport,
+    ) -> BoxFuture<'a, Result<Uuid, OfficeError>> {
+        Box::pin(async { Ok(Uuid::now_v7()) })
+    }
+}
+
+struct BlockingPrepareHandler {
+    entered: Arc<Notify>,
+    release: Arc<Notify>,
+    counters: Arc<Counters>,
+}
+
+impl OfficeImportHandler for BlockingPrepareHandler {
+    fn prepare<'a>(
+        &'a self,
+        _job: &'a OfficeImportJob,
+    ) -> BoxFuture<'a, Result<PreparedImport, OfficeError>> {
+        Box::pin(async move {
+            self.counters.prepare.fetch_add(1, Ordering::SeqCst);
+            self.entered.notify_one();
+            self.release.notified().await;
+            Ok(PreparedImport::new(()))
+        })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _job: &'a OfficeImportJob,
+        _prepared: PreparedImport,
+    ) -> BoxFuture<'a, Result<Uuid, OfficeError>> {
+        Box::pin(async move {
+            self.counters.commit.fetch_add(1, Ordering::SeqCst);
+            Ok(Uuid::now_v7())
+        })
+    }
+}
+
+/// Writes a row in `commit`, then fails: the savepoint must roll the write back.
+struct CommitFailHandler;
+
+impl OfficeImportHandler for CommitFailHandler {
+    fn prepare<'a>(
+        &'a self,
+        _job: &'a OfficeImportJob,
+    ) -> BoxFuture<'a, Result<PreparedImport, OfficeError>> {
+        Box::pin(async { Ok(PreparedImport::new(())) })
+    }
+
+    fn commit<'a>(
+        &'a self,
+        tx: &'a mut PgConnection,
+        _job: &'a OfficeImportJob,
+        _prepared: PreparedImport,
+    ) -> BoxFuture<'a, Result<Uuid, OfficeError>> {
+        Box::pin(async move {
+            sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Orphan')")
+                .bind(Uuid::now_v7())
+                .execute(&mut *tx)
+                .await
+                .map_err(|err| OfficeError::Internal(err.to_string()))?;
+            Err(OfficeError::PayloadTooLarge)
+        })
+    }
+}
+
+fn service(
+    pool: PgPool,
+    semaphore: Arc<OfficeSemaphore>,
+    guard: RecordingGuard,
+) -> OfficeImportService {
+    service_with_lease(pool, semaphore, guard, Duration::from_secs(60))
+}
+
+fn service_with_lease(
+    pool: PgPool,
+    semaphore: Arc<OfficeSemaphore>,
+    guard: RecordingGuard,
+    lease_ttl: Duration,
+) -> OfficeImportService {
+    OfficeImportService::new(pool, semaphore, Arc::new(guard), lease_ttl)
+}
+
+fn default_service(pool: PgPool, guard: RecordingGuard) -> OfficeImportService {
     service(
         pool,
         Arc::new(OfficeSemaphore::with_wait_timeout(
             4,
             Duration::from_secs(1),
         )),
+        guard,
     )
 }
 
@@ -90,6 +267,26 @@ async fn person(pool: &PgPool) -> Uuid {
     .await
     .unwrap();
     user
+}
+
+async fn blob(pool: &PgPool, org_id: Uuid, uploaded_by: Option<Uuid>, status: &str) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO blobs \
+         (id, org_id, sha256, size, content_type, filename, uploaded_by, status, storage_key, expires_at, uploaded_at) \
+         VALUES ($1, $2, decode('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'hex'), \
+                 3, 'application/zip', 'book.xlsx', $3, $4, \
+                 CASE WHEN $4 = 'ready' THEN 'office/' || $1::text END, now() + interval '1 hour', \
+                 CASE WHEN $4 = 'ready' THEN now() END)",
+    )
+    .bind(id)
+    .bind(org_id)
+    .bind(uploaded_by)
+    .bind(status)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
 }
 
 async fn reclaim_count(pool: &PgPool, org_id: Uuid, blob_id: Uuid) -> i64 {
@@ -130,8 +327,9 @@ async fn enqueue_creates_a_queued_view_with_nulls() {
     let db = TestDb::new().await;
     let org_id = org(&db.pool).await;
     let user = person(&db.pool).await;
-    let service = default_service(db.pool.clone());
-    let source = Uuid::now_v7();
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
 
     let view = service
         .enqueue_job(org_id, user, source, OfficeFormat::Docx, None, "req-202")
@@ -149,76 +347,125 @@ async fn enqueue_creates_a_queued_view_with_nulls() {
     let read_back = service.get_job(org_id, view.id).await.unwrap().unwrap();
     assert_eq!(read_back, view);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 0);
+    assert!(guard.released().is_empty());
     db.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn run_job_success_settles_and_schedules_one_reclaim() {
+async fn enqueue_refuses_foreign_unready_and_duplicate_source_blobs() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let other_org = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let other_user = person(&db.pool).await;
+    let service = default_service(db.pool.clone(), RecordingGuard::default());
+
+    // Another user's blob in the same org: not found, never leaked.
+    let theirs = blob(&db.pool, org_id, Some(other_user), "ready").await;
+    let err = service
+        .enqueue_job(org_id, user, theirs, OfficeFormat::Csv, None, "r1")
+        .await
+        .unwrap_err();
+    assert_eq!(err, OfficeError::NotFound);
+    assert_eq!(err.status(), 404);
+
+    // A blob in another org, even uploaded by the caller.
+    let foreign = blob(&db.pool, other_org, Some(user), "ready").await;
+    let err = service
+        .enqueue_job(org_id, user, foreign, OfficeFormat::Csv, None, "r2")
+        .await
+        .unwrap_err();
+    assert_eq!(err, OfficeError::NotFound);
+
+    // Missing entirely.
+    let err = service
+        .enqueue_job(org_id, user, Uuid::now_v7(), OfficeFormat::Csv, None, "r3")
+        .await
+        .unwrap_err();
+    assert_eq!(err, OfficeError::NotFound);
+
+    // Owned but not ready.
+    let pending = blob(&db.pool, org_id, Some(user), "pending").await;
+    let err = service
+        .enqueue_job(org_id, user, pending, OfficeFormat::Csv, None, "r4")
+        .await
+        .unwrap_err();
+    assert_eq!(err, OfficeError::Conflict);
+    assert_eq!(err.status(), 409);
+    assert_eq!(err.code(), ErrorCode::Conflict.as_str());
+
+    // One job per source blob: the second claim conflicts.
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    enqueue(&service, org_id, user, source).await;
+    let err = service
+        .enqueue_job(org_id, user, source, OfficeFormat::Xlsx, None, "r5")
+        .await
+        .unwrap_err();
+    assert_eq!(err, OfficeError::Conflict);
+    assert_eq!(err.status(), 409);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_job_success_settles_and_releases_once() {
     let db = TestDb::new().await;
     let org_id = org(&db.pool).await;
     let user = person(&db.pool).await;
-    let service = Arc::new(default_service(db.pool.clone()));
-    let source = Uuid::now_v7();
+    let guard = RecordingGuard::default();
+    let service = Arc::new(default_service(db.pool.clone(), guard.clone()));
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
     let job_id = enqueue(&service, org_id, user, source).await;
     let asset = Uuid::now_v7();
+    let counters = Arc::new(Counters::default());
+    let handler = OkHandler {
+        asset,
+        counters: Arc::clone(&counters),
+    };
 
-    let view = service
-        .run_job(
-            org_id,
-            job_id,
-            &FixedHandler {
-                outcome: Ok(Some(asset)),
-            },
-        )
-        .await
-        .unwrap();
+    let view = service.run_job(org_id, job_id, &handler).await.unwrap();
     assert_eq!(view.status.as_str(), "succeeded");
     assert_eq!(view.result_asset_id, Some(asset));
     assert_eq!(view.error, None);
     assert!(view.started_at.is_some());
     assert!(view.finished_at.is_some());
+    assert_eq!(guard.released(), vec![source]);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+    assert_eq!(counters.prepare.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.commit.load(Ordering::SeqCst), 1);
 
-    // A second run sees a terminal job, does not rerun the handler, and schedules nothing.
-    let again = service
-        .run_job(
-            org_id,
-            job_id,
-            &FixedHandler {
-                outcome: Err(OfficeError::PayloadTooLarge),
-            },
-        )
-        .await
-        .unwrap();
+    // A second run sees a terminal job and touches neither phase nor the guard.
+    let again = service.run_job(org_id, job_id, &handler).await.unwrap();
     assert_eq!(again.status.as_str(), "succeeded");
+    assert_eq!(counters.prepare.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.commit.load(Ordering::SeqCst), 1);
+    assert_eq!(guard.released(), vec![source]);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
     db.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn run_job_failure_stores_the_standard_error_and_schedules_one_reclaim() {
+async fn run_job_prepare_failure_stores_the_standard_error_and_releases_once() {
     let db = TestDb::new().await;
     let org_id = org(&db.pool).await;
     let user = person(&db.pool).await;
-    let service = default_service(db.pool.clone());
-    let source = Uuid::now_v7();
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
     let job_id = enqueue(&service, org_id, user, source).await;
+    let counters = Arc::new(Counters::default());
+    let handler = PrepareFailHandler {
+        err: OfficeError::PayloadTooLarge,
+        counters: Arc::clone(&counters),
+    };
 
-    let view = service
-        .run_job(
-            org_id,
-            job_id,
-            &FixedHandler {
-                outcome: Err(OfficeError::PayloadTooLarge),
-            },
-        )
-        .await
-        .unwrap();
+    let view = service.run_job(org_id, job_id, &handler).await.unwrap();
     assert_eq!(view.status.as_str(), "failed");
     let error = view.error.unwrap();
     assert_eq!(error.code, ErrorCode::PayloadTooLarge.as_str());
     assert_eq!(error.request_id, "req-import-1");
     assert!(!error.message.is_empty());
+    assert_eq!(counters.commit.load(Ordering::SeqCst), 0);
+    assert_eq!(guard.released(), vec![source]);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
 
     let stored_status: i16 =
@@ -232,51 +479,105 @@ async fn run_job_failure_stores_the_standard_error_and_schedules_one_reclaim() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cancel_queued_releases_once_and_is_idempotent() {
+async fn panic_in_prepare_settles_failed_internal_and_releases_once() {
     let db = TestDb::new().await;
     let org_id = org(&db.pool).await;
     let user = person(&db.pool).await;
-    let service = default_service(db.pool.clone());
-    let source = Uuid::now_v7();
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
     let job_id = enqueue(&service, org_id, user, source).await;
 
-    let cancelled = service.cancel_job(org_id, job_id).await.unwrap();
-    assert_eq!(cancelled.status.as_str(), "cancelled");
-    assert!(cancelled.finished_at.is_some());
-    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
-
-    let again = service.cancel_job(org_id, job_id).await.unwrap();
-    assert_eq!(again.status.as_str(), "cancelled");
-    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
-
-    // Running a cancelled job never invokes the handler and releases nothing more.
-    let settled = service
-        .run_job(
-            org_id,
-            job_id,
-            &FixedHandler {
-                outcome: Err(OfficeError::PayloadTooLarge),
-            },
-        )
+    let view = service
+        .run_job(org_id, job_id, &PanicPrepareHandler)
         .await
         .unwrap();
-    assert_eq!(settled.status.as_str(), "cancelled");
+    assert_eq!(view.status.as_str(), "failed");
+    let error = view.error.unwrap();
+    assert_eq!(error.code, ErrorCode::Internal.as_str());
+    assert_eq!(error.message, "Something went wrong on our side.");
+    assert_eq!(guard.released(), vec![source]);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
     db.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cancel_racing_a_running_handler_releases_exactly_once() {
+async fn commit_failure_rolls_back_handler_writes_before_failing() {
     let db = TestDb::new().await;
     let org_id = org(&db.pool).await;
     let user = person(&db.pool).await;
-    let service = Arc::new(default_service(db.pool.clone()));
-    let source = Uuid::now_v7();
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
     let job_id = enqueue(&service, org_id, user, source).await;
 
-    let handler = Arc::new(BlockingHandler {
+    let view = service
+        .run_job(org_id, job_id, &CommitFailHandler)
+        .await
+        .unwrap();
+    assert_eq!(view.status.as_str(), "failed");
+    assert_eq!(view.error.unwrap().code, "payload_too_large");
+    let orphans: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM organizations WHERE name = 'Orphan'")
+            .fetch_one(&db.pool)
+            .await
+            .unwrap();
+    assert_eq!(orphans, 0);
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_queued_releases_once_and_is_idempotent() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    let cancelled = service.cancel_job(org_id, job_id).await.unwrap();
+    assert_eq!(cancelled.status.as_str(), "cancelled");
+    assert!(cancelled.finished_at.is_some());
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+
+    let again = service.cancel_job(org_id, job_id).await.unwrap();
+    assert_eq!(again.status.as_str(), "cancelled");
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+
+    // Running a cancelled job invokes neither phase and releases nothing more.
+    let counters = Arc::new(Counters::default());
+    let handler = OkHandler {
+        asset: Uuid::now_v7(),
+        counters: Arc::clone(&counters),
+    };
+    let settled = service.run_job(org_id, job_id, &handler).await.unwrap();
+    assert_eq!(settled.status.as_str(), "cancelled");
+    assert_eq!(counters.prepare.load(Ordering::SeqCst), 0);
+    assert_eq!(counters.commit.load(Ordering::SeqCst), 0);
+    assert_eq!(guard.released(), vec![source]);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cancel_racing_prepare_never_calls_commit_and_releases_once() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = Arc::new(default_service(db.pool.clone(), guard.clone()));
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    let counters = Arc::new(Counters::default());
+    let handler = Arc::new(BlockingPrepareHandler {
         entered: Arc::new(Notify::new()),
         release: Arc::new(Notify::new()),
+        counters: Arc::clone(&counters),
     });
     let entered = Arc::clone(&handler.entered);
     let release = Arc::clone(&handler.release);
@@ -290,11 +591,79 @@ async fn cancel_racing_a_running_handler_releases_exactly_once() {
 
     let cancelled = service.cancel_job(org_id, job_id).await.unwrap();
     assert_eq!(cancelled.status.as_str(), "cancelled");
+    assert_eq!(guard.released(), vec![source]);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
 
     release.notify_one();
     let settled = running.await.unwrap().unwrap();
     assert_eq!(settled.status.as_str(), "cancelled");
+    assert_eq!(counters.prepare.load(Ordering::SeqCst), 1);
+    assert_eq!(counters.commit.load(Ordering::SeqCst), 0);
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn expired_running_lease_is_recovered_and_releases_once() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = Arc::new(service_with_lease(
+        db.pool.clone(),
+        Arc::new(OfficeSemaphore::with_wait_timeout(
+            4,
+            Duration::from_secs(1),
+        )),
+        guard.clone(),
+        Duration::from_secs(30),
+    ));
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    let handler = Arc::new(BlockingPrepareHandler {
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        counters: Arc::new(Counters::default()),
+    });
+    let entered = Arc::clone(&handler.entered);
+    let running_service = Arc::clone(&service);
+    let running = tokio::spawn(async move {
+        running_service
+            .run_job(org_id, job_id, handler.as_ref())
+            .await
+    });
+    entered.notified().await;
+
+    // The worker is stuck in prepare; expire its lease and recover the job.
+    sqlx::query(
+        "UPDATE office_import_jobs \
+         SET lease_expires_at = now() - interval '1 second' \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(job_id)
+    .execute(&db.pool)
+    .await
+    .unwrap();
+    let recovered = service.recover_expired_running_jobs(org_id).await.unwrap();
+    assert_eq!(recovered, 1);
+    let view = service.get_job(org_id, job_id).await.unwrap().unwrap();
+    assert_eq!(view.status.as_str(), "failed");
+    let error = view.error.unwrap();
+    assert_eq!(error.code, ErrorCode::Internal.as_str());
+    assert_eq!(error.message, "Something went wrong on our side.");
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+
+    // The stale worker settles nothing: its claim token no longer matches.
+    assert_eq!(
+        service.recover_expired_running_jobs(org_id).await.unwrap(),
+        0
+    );
+    running.abort();
+    assert_eq!(guard.released(), vec![source]);
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
     db.finish().await;
 }
@@ -304,19 +673,22 @@ async fn semaphore_timeout_leaves_the_job_queued_without_a_reclaim() {
     let db = TestDb::new().await;
     let org_id = org(&db.pool).await;
     let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
     let semaphore = Arc::new(OfficeSemaphore::with_wait_timeout(
         1,
         Duration::from_millis(50),
     ));
-    let service = service(db.pool.clone(), Arc::clone(&semaphore));
-    let source = Uuid::now_v7();
+    let service = service(db.pool.clone(), Arc::clone(&semaphore), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
     let job_id = enqueue(&service, org_id, user, source).await;
 
     let held = semaphore.acquire().await.unwrap();
-    let err = service
-        .run_job(org_id, job_id, &FixedHandler { outcome: Ok(None) })
-        .await
-        .unwrap_err();
+    let counters = Arc::new(Counters::default());
+    let handler = OkHandler {
+        asset: Uuid::now_v7(),
+        counters: Arc::clone(&counters),
+    };
+    let err = service.run_job(org_id, job_id, &handler).await.unwrap_err();
     assert_eq!(
         err,
         OfficeError::Overloaded {
@@ -325,9 +697,11 @@ async fn semaphore_timeout_leaves_the_job_queued_without_a_reclaim() {
     );
     assert_eq!(err.status(), 503);
     assert_eq!(err.code(), ErrorCode::Unavailable.as_str());
+    assert_eq!(counters.prepare.load(Ordering::SeqCst), 0);
 
     let view = service.get_job(org_id, job_id).await.unwrap().unwrap();
     assert_eq!(view.status.as_str(), "queued");
+    assert!(guard.released().is_empty());
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 0);
     drop(held);
     db.finish().await;
@@ -339,8 +713,9 @@ async fn jobs_are_org_scoped_for_read_and_cancel() {
     let org_id = org(&db.pool).await;
     let other_org = org(&db.pool).await;
     let user = person(&db.pool).await;
-    let service = default_service(db.pool.clone());
-    let source = Uuid::now_v7();
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
     let job_id = enqueue(&service, org_id, user, source).await;
 
     assert!(service.get_job(other_org, job_id).await.unwrap().is_none());
@@ -348,6 +723,7 @@ async fn jobs_are_org_scoped_for_read_and_cancel() {
     assert_eq!(err, OfficeError::NotFound);
     assert_eq!(err.status(), 404);
     assert_eq!(err.code(), ErrorCode::NotFound.as_str());
+    assert!(guard.released().is_empty());
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 0);
 
     let view = service.get_job(org_id, job_id).await.unwrap().unwrap();

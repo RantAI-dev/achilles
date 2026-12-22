@@ -14,7 +14,7 @@ pub use error::OfficeError;
 pub use format::{MAX_ZIP_ENTRIES, OfficeFormat, ZipLimits};
 pub use jobs::{
     OfficeImportHandler, OfficeImportJob, OfficeImportJobError, OfficeImportJobResponse,
-    OfficeImportJobStatus, OfficeImportJobView, OfficeImportService,
+    OfficeImportJobStatus, OfficeImportJobView, OfficeImportService, PreparedImport,
 };
 pub use semaphore::{OfficePermit, OfficeSemaphore, QUEUE_WAIT_TIMEOUT};
 pub use xml::validate_xml;
