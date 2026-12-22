@@ -340,7 +340,7 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
     // The frontier is cluster-wide: a parallel test's still-open transaction can hold
     // it below B for a while, so poll (bounded) until it passes and the cursor crosses.
     let mut crossed = progress.cursor() >= (b_tx, b_id);
-    for _ in 0..50 {
+    for _ in 0..200 {
         if crossed {
             break;
         }
