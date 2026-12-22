@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use achilles_core::asset_kind::AssetKind;
-use achilles_perm::{ObjectType, OrgId, Relation, Subject, SubjectType};
+use achilles_perm::{OrgId, Relation, Subject, SubjectType};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -135,7 +135,6 @@ impl WorkspaceService {
         let org = OrgId::new(org_id)?;
         let object = self.asset_object(asset_id)?;
         let relation = Relation::new(required_role.as_str())?;
-        let _ = ObjectType::new("asset")?;
         let mut holders = HashSet::with_capacity(rows.len());
         for (user_id, role_str) in rows {
             let kind = if role_str == "guest" {
