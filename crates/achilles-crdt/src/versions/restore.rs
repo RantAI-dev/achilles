@@ -270,10 +270,23 @@ async fn attempt_write(
                     tracing::warn!(asset_id = %asset, ?cause, "a restore ran past its lock limit");
                     Err(VersionError::Contended)
                 }
+                Ok(Err(err)) if clears_on_retry(&err) => {
+                    tracing::warn!(asset_id = %asset, error = %err, "a restore attempt is repeated");
+                    Ok(None)
+                }
                 Ok(Err(err)) => Err(err),
                 _ => Ok(None),
             }
         }
+    }
+}
+
+/// Whether a rolled back attempt may just run again, as when PostgreSQL ended it to break a deadlock.
+fn clears_on_retry(err: &VersionError) -> bool {
+    match err {
+        VersionError::Storage(CrdtError::Db(err)) => achilles_db::is_retryable_error(err),
+        VersionError::Storage(CrdtError::Hook(err)) => err.is_retryable,
+        _ => false,
     }
 }
 
