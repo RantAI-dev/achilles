@@ -479,3 +479,37 @@ async fn registrations_go_with_their_asset_and_with_their_organization() {
     assert_eq!(world.blobs(other).await, 0);
     world.finish().await;
 }
+
+#[tokio::test]
+async fn a_group_removal_waits_until_a_running_duplicate_has_copied_the_images() {
+    let world = World::new().await;
+    let member = world.member("mira@acme.test").await;
+    let (source, blob) = world.source().await;
+    let group = world.group_grant(source, &member, "viewer").await;
+
+    // The duplicate has judged the member and stops at its copy of the registrations.
+    let (mut holder, holder_pid) = world.holder().await;
+    exec(
+        &mut holder,
+        "LOCK TABLE workspace_asset_images IN ACCESS EXCLUSIVE MODE",
+        &[],
+    )
+    .await;
+    let uri = format!("/v1/workspace/assets/{source}/duplicate");
+    let request = call(&member, "POST", uri, Some(serde_json::json!({})));
+    let (duplicate_pid, duplicate) = world.behind(holder_pid, request).await;
+    let uri = format!("/v1/user-groups/{group}/members/{}", member.id);
+    let request = call(&world.owner, "DELETE", uri, None);
+    let (_, removal) = world.behind(duplicate_pid, request).await;
+    commit(holder).await;
+
+    let (status, body) = duplicate.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = removal.await.unwrap();
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(world.registrations(blob).await, 2);
+    world
+        .ok(download(&member, source, blob), StatusCode::NOT_FOUND)
+        .await;
+    world.finish().await;
+}
