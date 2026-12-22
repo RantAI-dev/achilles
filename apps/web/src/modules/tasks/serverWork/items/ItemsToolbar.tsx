@@ -1,5 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Columns3, Filter, Layers, List, Plus, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
+import {
+  CalendarRange,
+  Columns3,
+  Filter,
+  Layers,
+  List,
+  ListChecks,
+  Plus,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { SegmentedControl } from '../../../../components/ui/SegmentedControl';
 import { cn } from '../../../../lib/cn';
@@ -34,6 +46,7 @@ export interface ItemsToolbarProps {
   columns: ColumnPrefs;
   onColumnsChange: (columns: ColumnPrefs) => void;
   count: number;
+  countPending?: boolean;
   canCreate: boolean;
   onNewWork: () => void;
   projects: readonly WorkProject[];
@@ -41,6 +54,11 @@ export interface ItemsToolbarProps {
   teams: readonly TeamResponse[];
   people: readonly PersonOption[];
   observedTypeKeys: readonly string[];
+  savedViews?: React.ReactNode;
+  onBulkEdit?: () => void;
+  selectedCount?: number;
+  advancedActive?: boolean;
+  onResetAdvanced?: () => void;
 }
 
 function filterCaptions(filters: WorkFilterState, context: WorkListContext, projects: readonly WorkProject[], products: readonly WorkProduct[], teams: readonly TeamResponse[], people: readonly PersonOption[]) {
@@ -95,6 +113,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
   columns,
   onColumnsChange,
   count,
+  countPending = false,
   canCreate,
   onNewWork,
   projects,
@@ -102,6 +121,11 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
   teams,
   people,
   observedTypeKeys,
+  savedViews,
+  onBulkEdit,
+  selectedCount = 0,
+  advancedActive = false,
+  onResetAdvanced,
 }) => {
   const [filterOpen, setFilterOpen] = useState(false);
   const [displayOpen, setDisplayOpen] = useState(false);
@@ -176,6 +200,25 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Display
         </Button>
+        {onBulkEdit && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label="Bulk edit"
+            onClick={onBulkEdit}
+            className="max-md:h-11"
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            Bulk edit
+            {selectedCount > 0 && (
+              <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">
+                {selectedCount}
+              </span>
+            )}
+          </Button>
+        )}
+        {savedViews}
         <span className="flex-1" />
         <SegmentedControl
           ariaLabel="View"
@@ -185,13 +228,14 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
           options={[
             { value: 'List', label: 'List', icon: <List className="h-3.5 w-3.5" /> },
             { value: 'Board', label: 'Board', icon: <Columns3 className="h-3.5 w-3.5" /> },
+            { value: 'Timeline', label: 'Timeline', icon: <CalendarRange className="h-3.5 w-3.5" /> },
           ]}
         />
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
         <span className="tabular-nums" data-work-count>
-          {count} {count === 1 ? 'item' : 'items'}
+          {countPending ? 'Counting…' : `${count} ${count === 1 ? 'item' : 'items'}`}
         </span>
         {captions.map(({ key, caption }) => (
           <span
@@ -209,10 +253,13 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
             </button>
           </span>
         ))}
-        {activeCount > 0 && (
+        {(activeCount > 0 || advancedActive) && (
           <button
             type="button"
-            onClick={() => onFiltersChange({ ...DEFAULT_FILTERS })}
+            onClick={() => {
+              onFiltersChange({ ...DEFAULT_FILTERS });
+              if (advancedActive) onResetAdvanced?.();
+            }}
             className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />

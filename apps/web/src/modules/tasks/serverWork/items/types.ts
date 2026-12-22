@@ -1,4 +1,6 @@
-import type { WorkItemListQuery } from '../../../../api/clients/work/items';
+import type { PatchWorkItem, WorkItemListQuery } from '../../../../api/clients/work/items';
+
+export type WorkItemChanges = PatchWorkItem['changes'];
 
 export interface WorkScope {
   epoch: number;
@@ -6,7 +8,7 @@ export interface WorkScope {
   userId: string;
 }
 
-export type WorkLayout = 'List' | 'Board';
+export type WorkLayout = 'List' | 'Board' | 'Timeline';
 
 export type WorkSort = 'Due date' | 'Priority' | 'Title' | 'Key' | 'Recently updated';
 
@@ -75,6 +77,20 @@ const SORT_PARAM: Record<WorkSort, string> = {
   'Recently updated': '-updatedAt',
 };
 
+export function sortToParam(sort: WorkSort): string {
+  return SORT_PARAM[sort];
+}
+
+/** Restores the legacy sort control from a stored server sort key. */
+export function sortFromParam(raw: string): WorkSort {
+  const field = raw.startsWith('-') ? raw.slice(1) : raw;
+  if (field === 'priority') return 'Priority';
+  if (field === 'title') return 'Title';
+  if (field === 'key') return 'Key';
+  if (field === 'updatedAt') return 'Recently updated';
+  return 'Due date';
+}
+
 /** Maps local view filters and context props onto the server's list query. */
 export function buildListQuery(
   filters: WorkFilterState,
@@ -82,7 +98,7 @@ export function buildListQuery(
   sort: WorkSort,
   userId: string,
 ): WorkItemListQuery {
-  const query: WorkItemListQuery = { limit: WORK_PAGE_SIZE, sort: SORT_PARAM[sort] };
+  const query: WorkItemListQuery = { limit: WORK_PAGE_SIZE, sort: sortToParam(sort) };
   const q = filters.q.trim();
   if (q) query.q = q;
 

@@ -1,5 +1,6 @@
 import React from 'react';
 import { cn } from '../../../../lib/cn';
+import { Checkbox } from '../../../../components/ui/checkbox';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
@@ -26,6 +27,8 @@ export interface ItemsListProps {
   getRef: (id: string | null | undefined) => WorkRef | undefined;
   onOpen: (id: string) => void;
   caption?: string;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (id: string, checked: boolean) => void;
 }
 
 const HeadCell: React.FC<{ children: React.ReactNode; className?: string }> = ({ children, className }) => (
@@ -79,11 +82,18 @@ export const ItemsList: React.FC<ItemsListProps> = ({
   getRef,
   onOpen,
   caption = 'Work items',
+  selectedIds,
+  onToggleSelect,
 }) => (
   <div className="min-w-0 max-w-full overflow-x-auto rounded-lg border border-border bg-card">
     <table aria-label={caption} className="w-full min-w-[860px] border-collapse text-left">
       <thead className="border-b border-border bg-muted/30">
         <tr>
+          {onToggleSelect && (
+            <HeadCell className="w-10">
+              <span className="sr-only">Select</span>
+            </HeadCell>
+          )}
           <HeadCell>Key</HeadCell>
           <HeadCell>Title</HeadCell>
           <HeadCell>Type</HeadCell>
@@ -109,8 +119,20 @@ export const ItemsList: React.FC<ItemsListProps> = ({
           return (
             <tr
               key={item.id}
-              className="border-b border-border/70 transition-colors duration-150 last:border-b-0 hover:bg-hover"
+              className={cn(
+                'border-b border-border/70 transition-colors duration-150 last:border-b-0 hover:bg-hover',
+                selectedIds?.has(item.id) && 'bg-primary/5',
+              )}
             >
+              {onToggleSelect && (
+                <Cell className="w-10">
+                  <Checkbox
+                    checked={selectedIds?.has(item.id) ?? false}
+                    onCheckedChange={(checked) => onToggleSelect(item.id, checked)}
+                    aria-label={`Select ${item.key}`}
+                  />
+                </Cell>
+              )}
               <Cell className="whitespace-nowrap tabular-nums text-fg-3">{item.key}</Cell>
               <Cell className="max-w-[280px]">
                 <button
