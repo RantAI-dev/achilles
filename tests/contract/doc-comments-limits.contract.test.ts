@@ -60,7 +60,7 @@ const REFUSED: [string, string][] = [
   ["a byte after the assoc", anchor([1], [0], [0, 0])],
 ];
 
-describeContract("docs-comments", (target) => {
+describeContract("docs.comments", (target) => {
   describe("anchor numbers", () => {
     test("L1: every number of an anchor is bounded, the same way on both ends", async () => {
       const t = target();
