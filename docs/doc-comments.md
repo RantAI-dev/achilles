@@ -116,6 +116,8 @@ position of 1 to 128 bytes, the `generation` the client had, and `quotedText`, 1
 - Both ends must name an item. A position that names only a type or the root (the end of a paragraph
   or of the document) is refused with `400`, because it would never detach. Make the start with
   `assoc >= 0` and the end with `assoc < 0`.
+- Use `assoc` 0 and -1. The server takes only the range -128 to 127 and answers `400` on a larger
+  one, which Yjs would write.
 - The server decodes the bytes but does not check that the item exists: a client may comment on text
   whose update is not acknowledged yet.
 - The quote of a range is one function, used when creating and when comparing: the text between the
