@@ -2,6 +2,7 @@
 //! against one that holds the head. The guard double writes at exactly that point, so each
 //! interleaving is the same on every run. Written before the build; do not edit to make a test pass.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -11,8 +12,11 @@ use achilles_crdt::{
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::compaction_support::{self, Writer, append, head, join, snapshots, update_seqs};
+use crate::compaction_support::{
+    self, Writer, append, head, join, pins_of, snapshots, update_seqs,
+};
 use crate::duplicate_race::wait_for_lock_waits;
+use crate::support;
 use crate::version_support::{Allow, Between, Doc, bookkeeping};
 
 /// A write that appends one text update to the asset.
@@ -257,6 +261,63 @@ async fn naming_waits_for_a_writer_that_holds_the_head_and_then_sees_its_update(
     assert_eq!((row.last_seq, row.compacted_seq), (2, 2));
     assert_eq!(snapshots(doc.pool(), doc.asset).await.len(), 2);
     Arc::try_unwrap(doc).ok().unwrap().db.finish().await;
+}
+
+/// A `blob.reclaim` holds the blob's row, then its delete checks the pins. The merge that replaces a
+/// working snapshot must not have deleted the pin it waits on while it waits for that row itself.
+#[tokio::test]
+async fn a_reclaim_of_a_kept_blob_in_the_middle_of_a_merge_does_not_deadlock() {
+    for named in [true, false] {
+        let doc = Arc::new(Doc::new().await);
+        let blob = support::blob(doc.pool(), doc.org, 10).await;
+        let mut writer = Writer::default();
+        doc.write(&[writer.blob_entry("pic", blob)]).await;
+        doc.store
+            .compact(doc.asset, CompactKind::Working)
+            .await
+            .unwrap();
+        doc.write(&[writer.text("one")]).await;
+
+        let mut reclaim = doc.pool().begin().await.unwrap();
+        sqlx::query("SELECT 1 FROM blobs WHERE id = $1 FOR UPDATE")
+            .bind(blob)
+            .execute(&mut *reclaim)
+            .await
+            .unwrap();
+        let merging = tokio::spawn({
+            let doc = doc.clone();
+            async move {
+                if named {
+                    doc.name("Draft").await;
+                } else {
+                    doc.store
+                        .compact(doc.asset, CompactKind::Working)
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        wait_for_lock_waits(doc.pool(), 1).await;
+        support::expect_sqlstate(
+            sqlx::query("DELETE FROM blobs WHERE id = $1")
+                .bind(blob)
+                .execute(&mut *reclaim)
+                .await,
+            "23503",
+        );
+        reclaim.rollback().await.unwrap();
+
+        join(merging).await;
+        let row = head(doc.pool(), doc.asset).await.unwrap();
+        let current = row.current_snapshot_id.unwrap();
+        assert_eq!(
+            pins_of(doc.pool(), current).await,
+            BTreeSet::from([blob]),
+            "named: {named}"
+        );
+        assert_eq!(snapshots(doc.pool(), doc.asset).await.len(), 1);
+        Arc::try_unwrap(doc).ok().unwrap().db.finish().await;
+    }
 }
 
 #[tokio::test]
