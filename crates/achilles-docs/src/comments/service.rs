@@ -11,7 +11,7 @@ use achilles_db::idempotency::{
 use achilles_perm::PermissionService;
 use achilles_workspace::assets::AssetRole;
 use achilles_workspace::{WorkspaceCaller, WorkspaceService};
-use sqlx::PgPool;
+use sqlx::{PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -29,6 +29,8 @@ use super::{
     MentionScope, NoopThreadChangeNotifier, Thread, ThreadChange, ThreadChangeNotifier,
     ThreadFilter, ThreadPage,
 };
+
+const READ_ONLY_SQL: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 /// Service managing Docs comments, mentions, and candidate queries.
 #[derive(Clone)]
@@ -85,14 +87,25 @@ impl DocsCommentsService {
             .notify(org_id, asset_id, thread_id, change);
     }
 
-    /// Checks read access (`document_access`) for a Docs asset and minimum role.
-    pub(super) async fn require_read_access(
+    /// Opens the one snapshot of a read and judges access in it, so no row the read returns was
+    /// committed after the access it was judged on, a revoke included.
+    pub(super) async fn begin_read(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
         required_role: AssetRole,
-    ) -> Result<AssetRole, CommentsError> {
-        let info = self.workspace.document_access(caller, asset_id).await?;
+    ) -> Result<(Transaction<'static, Postgres>, AssetRole), CommentsError> {
+        let mut tx = achilles_db::begin_request(&self.pool)
+            .await
+            .map_err(CommentsError::Database)?;
+        sqlx::query(READ_ONLY_SQL)
+            .execute(&mut *tx)
+            .await
+            .map_err(CommentsError::Database)?;
+        let info = self
+            .workspace
+            .document_access_on(&mut tx, caller, asset_id)
+            .await?;
         let Some(info) = info else {
             return Err(CommentsError::NotFound);
         };
@@ -102,7 +115,7 @@ impl DocsCommentsService {
         if info.role < required_role {
             return Err(CommentsError::PermissionDenied);
         }
-        Ok(info.role)
+        Ok((tx, info.role))
     }
 
     /// Lists anchored comment threads on `asset_id` (newest first).
@@ -114,15 +127,12 @@ impl DocsCommentsService {
         limit: i64,
         cursor: Option<&str>,
     ) -> Result<ThreadPage, CommentsError> {
-        let role = self
-            .require_read_access(caller, asset_id, AssetRole::Commenter)
+        let (mut tx, role) = self
+            .begin_read(caller, asset_id, AssetRole::Commenter)
             .await?;
         let parsed_cursor = cursor
             .map(|raw| decode_thread_cursor(raw, filter.as_str()))
             .transpose()?;
-        let mut tx = achilles_db::begin_request(&self.pool)
-            .await
-            .map_err(CommentsError::Database)?;
         let page = store::list_threads(
             &mut tx,
             caller.org_id,
@@ -306,12 +316,9 @@ impl DocsCommentsService {
         asset_id: Uuid,
         thread_id: Uuid,
     ) -> Result<Thread, CommentsError> {
-        let role = self
-            .require_read_access(caller, asset_id, AssetRole::Commenter)
+        let (mut tx, role) = self
+            .begin_read(caller, asset_id, AssetRole::Commenter)
             .await?;
-        let mut tx = achilles_db::begin_request(&self.pool)
-            .await
-            .map_err(CommentsError::Database)?;
         let thread = store::fetch_thread(
             &mut tx,
             caller.org_id,
@@ -394,12 +401,9 @@ impl DocsCommentsService {
         limit: i64,
         cursor: Option<&str>,
     ) -> Result<CommentPage, CommentsError> {
-        let role = self
-            .require_read_access(caller, asset_id, AssetRole::Commenter)
+        let (mut tx, role) = self
+            .begin_read(caller, asset_id, AssetRole::Commenter)
             .await?;
-        let mut tx = achilles_db::begin_request(&self.pool)
-            .await
-            .map_err(CommentsError::Database)?;
         if !store::thread_exists(&mut tx, caller.org_id, asset_id, thread_id)
             .await
             .map_err(CommentsError::Database)?
@@ -578,12 +582,9 @@ impl DocsCommentsService {
         asset_id: Uuid,
         comment_id: Uuid,
     ) -> Result<Comment, CommentsError> {
-        let role = self
-            .require_read_access(caller, asset_id, AssetRole::Commenter)
+        let (mut tx, role) = self
+            .begin_read(caller, asset_id, AssetRole::Commenter)
             .await?;
-        let mut tx = achilles_db::begin_request(&self.pool)
-            .await
-            .map_err(CommentsError::Database)?;
         let comment = store::fetch_comment(
             &mut tx,
             caller.org_id,

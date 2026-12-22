@@ -79,7 +79,8 @@ impl DocsCommentsService {
         q: Option<&str>,
         cursor: Option<&str>,
     ) -> Result<CandidatePage, CommentsError> {
-        self.require_read_access(caller, asset_id, scope.caller_role())
+        let (mut tx, _) = self
+            .begin_read(caller, asset_id, scope.caller_role())
             .await?;
 
         let mut errors = Vec::new();
@@ -108,9 +109,6 @@ impl DocsCommentsService {
             return Err(CommentsError::Invalid(errors));
         }
 
-        let mut tx = achilles_db::begin_request(&self.pool)
-            .await
-            .map_err(CommentsError::Database)?;
         let fetch_limit = i64::try_from(CANDIDATE_ASK_LIMIT + 1).unwrap_or(201);
         let rows = store::fetch_mention_candidate_batch(
             &mut tx,

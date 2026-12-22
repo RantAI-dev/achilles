@@ -10,6 +10,8 @@ mod pg;
 #[path = "doc_comments_pg/support.rs"]
 mod support;
 
+use std::time::{Duration, Instant};
+
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -399,4 +401,84 @@ async fn no_comment_text_reaches_an_event_payload_or_the_audit_log() {
         assert_eq!(s.world.count(table, s.world.org_id).await, 0, "{table}");
     }
     s.world.finish().await;
+}
+
+/// Returns once PostgreSQL reports a backend waiting behind `writer`.
+async fn until_blocked_by(world: &World, writer: &mut PgConnection) {
+    let writer_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(writer)
+        .await
+        .unwrap();
+    // Under the request's 5 s lock wait.
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let sql =
+        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))";
+    while !sqlx::query_scalar::<_, bool>(sql)
+        .bind(writer_pid)
+        .fetch_one(&world.db.pool)
+        .await
+        .unwrap()
+    {
+        assert!(Instant::now() < deadline, "the read never waited");
+    }
+}
+
+#[tokio::test]
+async fn a_read_held_past_its_access_check_returns_nothing_written_after_a_revoke() {
+    for replies in [false, true] {
+        let s = shared().await;
+        let mut writer = s.world.writer().await;
+        let lock = "LOCK TABLE doc_comment_threads IN ACCESS EXCLUSIVE MODE";
+        exec(&mut writer, lock, &[]).await;
+
+        let uri = if replies {
+            replies_uri(s.asset, s.thread.id)
+        } else {
+            threads_uri(s.asset)
+        };
+        // Judges the member, then waits for the table.
+        let read = s.world.send(call(&s.member, "GET", uri, None));
+        let revoke_then_write = async {
+            until_blocked_by(&s.world, &mut writer).await;
+            delete_grant(&mut writer, s.asset, s.member.id).await;
+            let (org, asset, owner) = (s.world.org_id, s.asset, s.world.owner.id);
+            let thread = if replies {
+                s.thread.id
+            } else {
+                let thread = Uuid::now_v7();
+                exec(
+                    &mut writer,
+                    "INSERT INTO doc_comment_threads (id, org_id, asset_id, anchor_start, \
+                     anchor_end, generation, quoted_text, created_by) \
+                     VALUES ($1, $2, $3, '\\x00010000', '\\x00010000', 1, 'late quote', $4)",
+                    &[thread, org, asset, owner],
+                )
+                .await;
+                thread
+            };
+            exec(
+                &mut writer,
+                if replies {
+                    "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, \
+                     body) VALUES ($1, $2, $3, $4, false, $5, 'written after the revoke')"
+                } else {
+                    "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, \
+                     body) VALUES ($1, $2, $3, $4, true, $5, 'written after the revoke')"
+                },
+                &[Uuid::now_v7(), org, asset, thread, owner],
+            )
+            .await;
+            sqlx::query("COMMIT").execute(&mut writer).await.unwrap();
+        };
+        let ((status, body), ()) = tokio::join!(read, revoke_then_write);
+
+        assert_eq!(status, StatusCode::OK, "replies {replies}: {body}");
+        let text = body.to_string();
+        assert!(text.contains(BODY_MARKER), "replies {replies}: {text}");
+        assert!(
+            !text.contains("after the revoke"),
+            "replies {replies}: {text}"
+        );
+        s.world.finish().await;
+    }
 }

@@ -3,6 +3,7 @@
 //! route, the state route and the document socket, so the three cannot disagree.
 
 use achilles_core::asset_kind::AssetKind;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::WorkspaceService;
@@ -32,14 +33,36 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         asset_id: Uuid,
     ) -> Result<Option<DocumentAccessInfo>, WorkspaceError> {
-        // Checks before the transaction, like the other asset reads: no owner shortcut,
-        // because in a Space the owner holds commenter and viewer and editing comes
-        // from the Space; in My Drive the owner holds editor tuples.
-        let role = if self.check_asset(caller, asset_id, "editor").await? {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let info = self.document_access_on(&mut tx, caller, asset_id).await?;
+        tx.commit().await?;
+        Ok(info)
+    }
+
+    /// [`Self::document_access`] judged on `conn`, for a read that takes its rows in the same
+    /// transaction. It uses no other connection.
+    pub async fn document_access_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+    ) -> Result<Option<DocumentAccessInfo>, WorkspaceError> {
+        // No owner shortcut, because in a Space the owner holds commenter and viewer and
+        // editing comes from the Space; in My Drive the owner holds editor tuples.
+        let role = if self
+            .check_asset_on(conn, caller, asset_id, "editor")
+            .await?
+        {
             Some(AssetRole::Editor)
-        } else if self.check_asset(caller, asset_id, "commenter").await? {
+        } else if self
+            .check_asset_on(conn, caller, asset_id, "commenter")
+            .await?
+        {
             Some(AssetRole::Commenter)
-        } else if self.check_asset(caller, asset_id, "viewer").await? {
+        } else if self
+            .check_asset_on(conn, caller, asset_id, "viewer")
+            .await?
+        {
             Some(AssetRole::Viewer)
         } else {
             None
@@ -47,8 +70,7 @@ impl WorkspaceService {
         let Some(role) = role else {
             return Ok(None);
         };
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None).await?;
+        let row = fetch_asset_row(&mut *conn, caller.org_id, asset_id, AssetRowLock::None).await?;
         let Some(row) = row else {
             return Ok(None);
         };
@@ -58,14 +80,12 @@ impl WorkspaceService {
         let display_name: String =
             sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
                 .bind(caller.user_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *conn)
                 .await?;
-        let info = DocumentAccessInfo {
+        Ok(Some(DocumentAccessInfo {
             kind: row.kind,
             role,
             display_name,
-        };
-        tx.commit().await?;
-        Ok(Some(info))
+        }))
     }
 }

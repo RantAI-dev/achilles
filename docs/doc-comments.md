@@ -38,6 +38,9 @@ The order of answers:
 A write never commits after a revoke that committed first, direct or inherited: role, membership and
 Trash are judged again inside the write transaction, after its locks.
 
+A read judges access and reads its rows in one `REPEATABLE READ, READ ONLY` snapshot, so no answer
+holds a row committed after a revoke that answer did not see.
+
 ## Routes
 
 All under `/v1/docs/{assetId}`. A server that has them lists the capability `docs.comments`.
