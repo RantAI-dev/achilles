@@ -15,7 +15,10 @@ use uuid::Uuid;
 
 use super::Contributors;
 use super::failure::{hook_failure, invariant};
-use super::ledger::{lock_row, subtract_reserved, take_reservation, used_total};
+use super::ledger::{
+    extend_reservation, insert_reservation, lock_row, subtract_reserved, take_reservation,
+    used_total,
+};
 
 /// The Postgres `BlobQuotaGuard`: reserves against `workspace_org_storage` and
 /// `workspace_upload_reservations`.
@@ -63,27 +66,9 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
                 return Err(BlobError::StorageLimitReached);
             }
 
-            sqlx::query(
-                "INSERT INTO workspace_upload_reservations (org_id, blob_id, size_bytes, expires_at) \
-                 VALUES ($1, $2, $3, now() + $4 * interval '1 second')",
-            )
-            .bind(org_id)
-            .bind(blob_id)
-            .bind(size_bytes)
-            .bind(ttl.as_secs_f64())
-            .execute(&mut *conn)
-            .await
-            .map_err(internal)?;
-            sqlx::query(
-                "UPDATE workspace_org_storage \
-                 SET reserved_bytes = reserved_bytes + $2, updated_at = now() \
-                 WHERE org_id = $1",
-            )
-            .bind(org_id)
-            .bind(size_bytes)
-            .execute(&mut *conn)
-            .await
-            .map_err(internal)?;
+            insert_reservation(conn, org_id, blob_id, size_bytes, ttl.as_secs_f64())
+                .await
+                .map_err(internal)?;
             Ok(())
         })
     }
@@ -125,16 +110,26 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
         blob_id: Uuid,
     ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
         Box::pin(async move {
-            sqlx::query(
-                "UPDATE workspace_upload_reservations \
-                 SET expires_at = GREATEST(expires_at, now() + interval '1 hour'), updated_at = now() \
-                 WHERE org_id = $1 AND blob_id = $2",
-            )
-            .bind(org_id)
-            .bind(blob_id)
-            .execute(&mut *conn)
-            .await
-            .map_err(internal)?;
+            extend_reservation(conn, org_id, blob_id)
+                .await
+                .map_err(internal)?;
+            Ok(())
+        })
+    }
+
+    fn drop_registrations<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        blob_id: Uuid,
+    ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            sqlx::query("DELETE FROM workspace_asset_images WHERE org_id = $1 AND blob_id = $2")
+                .bind(org_id)
+                .bind(blob_id)
+                .execute(&mut *conn)
+                .await
+                .map_err(internal)?;
             Ok(())
         })
     }

@@ -10,7 +10,8 @@ use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
 
 /// Where a Workspace upload is headed: the caller's My Drive, one Space, or one Doc or Slide
-/// whose embedded images the upload carries (nothing attaches them; CRDT compaction pins).
+/// whose embedded images the upload carries (the client registers them, see
+/// [`super::images`]; CRDT compaction pins what the content names).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UploadTargetRef {
     Drive,
