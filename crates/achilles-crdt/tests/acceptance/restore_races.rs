@@ -4,8 +4,8 @@
 //! edit to make a test pass.
 
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use achilles_core::asset_kind::AssetKind;
@@ -13,9 +13,9 @@ use achilles_crdt::test_support::MapBlobsExtractor;
 use achilles_crdt::{
     BoxFuture, CommitSeam, CompactKind, CompactionExtractor, CrdtConfig, CrdtError, CrdtStore,
     ExtractError, ExtractedContent, INITIAL_GENERATION, RestoreOutcome, UnsettledRestore,
-    UpdateAck, VersionError,
+    UpdateAck, VersionChange, VersionDenied, VersionError, VersionGuard,
 };
-use sqlx::PgPool;
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
@@ -459,9 +459,87 @@ async fn an_edit_that_waits_for_the_last_attempt_is_refused_as_stale_and_every_a
     doc.db.finish().await;
 }
 
+/// A guard whose audit write hangs in the database, under the head lock. It reports the transaction's
+/// `(statement_timeout, lock_timeout, idle_in_transaction_session_timeout)` in milliseconds first.
+#[derive(Default)]
+struct Hang {
+    inner: Allow,
+    began: Notify,
+    timeouts: Mutex<Option<(i64, i64, i64)>>,
+}
+
+impl VersionGuard for Hang {
+    fn check<'a>(&'a self, conn: &'a mut PgConnection) -> BoxFuture<'a, Result<(), VersionDenied>> {
+        self.inner.check(conn)
+    }
+
+    fn record<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _change: &'a VersionChange,
+    ) -> BoxFuture<'a, Result<(), VersionDenied>> {
+        Box::pin(async move {
+            let timeouts = sqlx::query_as(
+                "SELECT max(setting::bigint) FILTER (WHERE name = 'statement_timeout'), \
+                 max(setting::bigint) FILTER (WHERE name = 'lock_timeout'), \
+                 max(setting::bigint) FILTER (WHERE name = 'idle_in_transaction_session_timeout') \
+                 FROM pg_settings",
+            )
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+            *self.timeouts.lock().unwrap() = Some(timeouts);
+            self.began.notify_one();
+            sqlx::query("SELECT pg_sleep(30)")
+                .execute(conn)
+                .await
+                .map_err(|err| VersionDenied::Failed(Box::new(err)))?;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_statement_over_the_limit_ends_on_the_first_attempt_and_the_waiting_edit_is_stored() {
+    let (doc, mut writer, version) = edited_after_a_version().await;
+    let late = writer.text(" late");
+    let store = compaction_support::store(doc.pool()).with_config(CrdtConfig {
+        restore_lock_limit: Duration::from_millis(1_000),
+        ..CrdtConfig::default()
+    });
+    let guard = Arc::new(Hang::default());
+    let restoring = tokio::spawn({
+        let (scope, guard) = (doc.scope(), guard.clone());
+        async move {
+            store
+                .restore_version(&scope, version, 1, guard.as_ref())
+                .await
+        }
+    });
+    wait(&guard.began).await;
+    // An append that waits for 5 s fails, so the acknowledgement proves that the head was freed.
+    let ack = compaction_support::store(doc.pool())
+        .append_updates(doc.org, doc.asset, 1, &[late.as_slice()])
+        .await
+        .unwrap();
+    assert_eq!((ack.generation, ack.last_seq), (1, 3));
+    let err = refused(join(restoring).await);
+    assert!(matches!(err, VersionError::Contended), "{err:?}");
+    assert_eq!(guard.inner.checks.load(Ordering::SeqCst), 1);
+    // PostgreSQL ends the transaction by itself too, also while nothing runs in it.
+    let (statement, lock, idle) = guard.timeouts.lock().unwrap().unwrap();
+    assert!((1..=1_000).contains(&statement), "{statement}");
+    assert!((1..=1_000).contains(&lock), "{lock}");
+    assert!((1..=1_500).contains(&idle), "{idle}");
+    assert_eq!(doc.text().await, "one two late");
+    assert_eq!(snapshots(doc.pool(), doc.asset).await.len(), 1);
+    doc.db.finish().await;
+}
+
 #[test]
-fn the_limit_is_below_the_time_an_append_waits_for_the_head() {
-    assert!(CrdtConfig::default().restore_lock_limit <= Duration::from_secs(3));
+fn twice_the_limit_is_below_the_time_an_append_waits_for_the_head() {
+    let limit = CrdtConfig::default().restore_lock_limit;
+    assert!(limit * 2 < Duration::from_secs(5), "{limit:?}");
 }
 
 // --- the lost reply ---
@@ -472,11 +550,20 @@ async fn wait(notify: &Notify) {
         .unwrap();
 }
 
+/// Keeps PostgreSQL from ending a transaction that a seam holds open for longer than a restore may.
+async fn hold_open(tx: &mut Transaction<'static, Postgres>) {
+    sqlx::query("SET LOCAL idle_in_transaction_session_timeout = 0")
+        .execute(&mut **tx)
+        .await
+        .unwrap();
+}
+
 /// Commits normally, but only once the test says so.
 fn slow_commit(started: Arc<Notify>, release: Arc<Notify>) -> CommitSeam {
-    Arc::new(move |tx| {
+    Arc::new(move |mut tx| {
         let (started, release) = (started.clone(), release.clone());
         Box::pin(async move {
+            hold_open(&mut tx).await;
             started.notify_one();
             release.notified().await;
             tx.commit().await
@@ -486,9 +573,10 @@ fn slow_commit(started: Arc<Notify>, release: Arc<Notify>) -> CommitSeam {
 
 /// Reports the reply lost at once. The transaction stays open until `release`, then lands or rolls back.
 fn lost_reply(started: Arc<Notify>, release: Arc<Notify>, lands: bool) -> CommitSeam {
-    Arc::new(move |tx| {
+    Arc::new(move |mut tx| {
         let (started, release) = (started.clone(), release.clone());
         Box::pin(async move {
+            hold_open(&mut tx).await;
             started.notify_one();
             tokio::spawn(async move {
                 release.notified().await;
@@ -589,13 +677,17 @@ async fn a_re_read_that_fails_leaves_the_restore_unsettled_until_it_is_asked_aga
         let RestoreOutcome::Unsettled(open) = join(restoring).await else {
             panic!("the restore has an answer it cannot know");
         };
+        let wake = Arc::new(Notify::new());
         let settling = tokio::spawn({
-            let (store, open) = (compaction_support::store(doc.pool()), open.clone());
+            let store = compaction_support::store(doc.pool()).with_outbox_wake(wake.clone());
+            let open = open.clone();
             async move { store.settle_restore(&open).await }
         });
         wait_for_lock_waits(doc.pool(), 1).await;
         release.notify_one();
         assert_eq!(join(settling).await.unwrap(), lands);
+        let woken = tokio::time::timeout(Duration::from_millis(100), wake.notified()).await;
+        assert_eq!(woken.is_ok(), lands);
         let UnsettledRestore {
             asset_id,
             generation,
