@@ -113,6 +113,7 @@ describe('contract target', () => {
       'contacts',
       'contacts.departments',
       'contacts.groups',
+      'docs.comments',
       'meetings',
       'meetings.host',
       'meetings.recording',
