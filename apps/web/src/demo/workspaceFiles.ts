@@ -15,6 +15,13 @@ export interface FileVersionRecord {
   createdAt: string;
 }
 
+/** One image registered on a Doc or Slide, as a `workspace_asset_images` row holds it. */
+export interface AssetImageRecord {
+  orgId: string;
+  width: number;
+  height: number;
+}
+
 /** Quota set aside by a Workspace upload-init until the blob attaches or expires. */
 export interface UploadReservationRecord {
   orgId: string;
@@ -32,6 +39,8 @@ export interface UploadReservationRecord {
 export class WorkspaceFilesStore {
   versionsByAsset = new Map<string, FileVersionRecord>();
   reservations = new Map<string, UploadReservationRecord>();
+  /** Registered images: asset id, then blob id. A registration alone never counts against quota. */
+  imagesByAsset = new Map<string, Map<string, AssetImageRecord>>();
   /** Per-org quota in bytes; mutable so tests can force the storage-limit refusal. */
   orgQuotaBytes = new Map<string, number>();
   /**
@@ -47,6 +56,7 @@ export class WorkspaceFilesStore {
   reset(): void {
     this.versionsByAsset.clear();
     this.reservations.clear();
+    this.imagesByAsset.clear();
     this.orgQuotaBytes.clear();
     this.ledgerAdjustments.clear();
     this.reclaimCounts.clear();
@@ -60,6 +70,24 @@ export class WorkspaceFilesStore {
 
   reclaimCount(orgId: string, blobId: string): number {
     return this.reclaimCounts.get(`${orgId}:${blobId}`) ?? 0;
+  }
+
+  addImage(assetId: string, blobId: string, image: AssetImageRecord): void {
+    const images = this.imagesByAsset.get(assetId) ?? new Map<string, AssetImageRecord>();
+    this.imagesByAsset.set(assetId, images.set(blobId, image));
+  }
+
+  imageRegistered(orgId: string, blobId: string): boolean {
+    for (const images of this.imagesByAsset.values()) {
+      if (images.get(blobId)?.orgId === orgId) return true;
+    }
+    return false;
+  }
+
+  /** A duplicated Doc or Slide keeps the source's images. */
+  copyImages(fromAssetId: string, toAssetId: string): void {
+    const images = this.imagesByAsset.get(fromAssetId);
+    if (images) this.imagesByAsset.set(toAssetId, new Map(images));
   }
 
   /**

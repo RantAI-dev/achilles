@@ -61,6 +61,12 @@ export function createWorkspaceContractHook(store: DemoStore) {
         reservedBytes: reservedBytes - raw.reservedBytes,
       });
     },
+    /** Makes a stored blob claim `sizeBytes`, as a lowered limit or a multipart upload would leave it. */
+    setBlobSize(blobId: string, sizeBytes: number): void {
+      const blob = store.chat.blobs.get(blobId);
+      if (!blob) throw new Error(`no blob ${blobId} to size`);
+      blob.sizeBytes = sizeBytes;
+    },
     /** The reserved size for one blob, or null when it has no reservation row. */
     reservationSize(orgId: string, blobId: string): number | null {
       const reservation = store.workspaceFiles.reservations.get(blobId);

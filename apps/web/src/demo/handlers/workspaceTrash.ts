@@ -47,6 +47,7 @@ function purgeOne(
   const ws = ctx.store.workspace;
   const before = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.workspaceFiles.versionsByAsset.delete(asset.id);
+  ctx.store.workspaceFiles.imagesByAsset.delete(asset.id);
   ws.grants = ws.grants.filter((g) => !(g.orgId === asset.orgId && g.assetId === asset.id));
   for (const key of [...ws.stars]) {
     if (key.split('\u0000')[2] === asset.id) ws.stars.delete(key);
