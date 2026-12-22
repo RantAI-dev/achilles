@@ -989,3 +989,29 @@ async fn reclaim_stops_at_a_reservation_that_appears_before_the_row_lock() {
     assert_eq!(registrations, 1, "the registration stays");
     f.finish().await;
 }
+
+#[tokio::test]
+async fn probing_a_raster_tells_a_missing_object_a_failing_store_and_a_slow_one_apart() {
+    let mock = MockS3::start(vec![
+        s3_raw("404 Not Found", &[], b""),
+        s3_raw("500 Internal Server Error", &[], b""),
+        MockS3Action::Hang,
+    ])
+    .await;
+    let f = real_s3_fixture(mock.endpoint(), Duration::from_millis(500)).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let blob_id = insert_blob_row(&f, org_id, user_id, "ready").await;
+
+    let missing = f.service.probe_raster(org_id, blob_id).await;
+    assert!(matches!(missing, Err(BlobError::NotFound)), "{missing:?}");
+    let failing = f.service.probe_raster(org_id, blob_id).await;
+    assert!(
+        matches!(failing, Err(BlobError::Upstream(_))),
+        "{failing:?}"
+    );
+    let slow = f.service.probe_raster(org_id, blob_id).await;
+    assert!(matches!(slow, Err(BlobError::Timeout)), "{slow:?}");
+    assert_eq!(mock.requests().len(), 3);
+    f.finish().await;
+}
