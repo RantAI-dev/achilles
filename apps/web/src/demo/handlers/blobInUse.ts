@@ -3,8 +3,9 @@ import type { RequestContext } from './auth';
 /**
  * Whether any demo record still references the blob: a Drive version or thumbnail, a chat
  * attachment (voice messages are attachments with duration/waveform), room media or its
- * thumbnail, a meeting recording, or an image registered on a Doc or Slide. The server answers the same question with the foreign keys
- * `blob.reclaim` relies on; the demo does not model CRDT snapshot pins.
+ * thumbnail, a meeting recording, or an image registered on a Doc or Slide. The server answers
+ * the same question with the foreign keys `blob.reclaim` relies on; the demo does not model CRDT
+ * snapshot pins.
  */
 export function demoBlobInUse(ctx: RequestContext, orgId: string, blobId: string): boolean {
   if (ctx.store.workspaceFiles.imageRegistered(orgId, blobId)) return true;

@@ -1,6 +1,7 @@
 //! Drive files: who may start a Workspace upload, attaching a ready blob as
 //! version 1 of a file asset, browser thumbnails on their own route, the Drive duplicate
-//! hook, and the images registered on a Doc or Slide. Every transaction here follows the canonical lock order
+//! hook, and the images registered on a Doc or Slide. Every transaction here follows the
+//! canonical lock order
 //! `organizations (FOR KEY SHARE) -> workspace_assets -> workspace_org_storage ->
 //! workspace_upload_reservations -> blobs -> workspace_blob_refs`, and every writer of the
 //! ledger locks the org's `workspace_org_storage` row before its delta.
