@@ -5,12 +5,15 @@
 
 use std::io;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use achilles_core::asset_kind::AssetKind;
+use achilles_crdt::test_support::MapBlobsExtractor;
 use achilles_crdt::{
-    BoxFuture, CommitSeam, CompactKind, INITIAL_GENERATION, RestoreOutcome, UnsettledRestore,
-    VersionError,
+    BoxFuture, CommitSeam, CompactKind, CompactionExtractor, CrdtConfig, CrdtError, CrdtStore,
+    ExtractError, ExtractedContent, INITIAL_GENERATION, RestoreOutcome, UnsettledRestore,
+    UpdateAck, VersionError,
 };
 use sqlx::PgPool;
 use tokio::sync::Notify;
@@ -322,6 +325,143 @@ async fn restores_appends_and_compactions_at_once_lose_no_acknowledged_update() 
     let state = doc.store.load_state(doc.org, doc.asset).await.unwrap();
     assert_eq!(key_names(&replay(&state)).len(), stored);
     Arc::try_unwrap(doc).ok().unwrap().db.finish().await;
+}
+
+// --- the last attempt, which merges under the head lock ---
+
+/// Extracts like the test extractor. While armed, a call reports that it began and then blocks its
+/// thread until the test lets it go.
+struct Stall {
+    inner: MapBlobsExtractor,
+    armed: AtomicBool,
+    began: Notify,
+    go: AtomicBool,
+}
+
+impl CompactionExtractor for Stall {
+    fn kind(&self) -> AssetKind {
+        self.inner.kind()
+    }
+
+    fn extract(&self, doc: &yrs::Doc) -> Result<ExtractedContent, ExtractError> {
+        if self.armed.load(Ordering::SeqCst) {
+            self.began.notify_one();
+            for _ in 0..1_000 {
+                if self.go.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        self.inner.extract(doc)
+    }
+}
+
+/// Starts a restore that someone types against before every attempt, stops its last merge under the
+/// head lock, and lets one more edit wait for that lock.
+async fn restore_stopped_under_the_lock(
+    limit: Duration,
+) -> (
+    Doc,
+    Uuid,
+    Arc<Stall>,
+    tokio::task::JoinHandle<RestoreOutcome>,
+    tokio::task::JoinHandle<Result<UpdateAck, CrdtError>>,
+) {
+    let (doc, mut writer, version) = edited_after_a_version().await;
+    let stall = Arc::new(Stall {
+        inner: MapBlobsExtractor::new(AssetKind::Doc),
+        armed: AtomicBool::new(false),
+        began: Notify::new(),
+        go: AtomicBool::new(false),
+    });
+    let store = CrdtStore::new(doc.pool().clone())
+        .with_extractor(stall.clone())
+        .with_config(CrdtConfig {
+            restore_lock_limit: limit,
+            ..CrdtConfig::default()
+        });
+    let updates = ["a", "b", "c", "d"]
+        .map(|chunk| writer.text(chunk))
+        .to_vec();
+    let late = writer.text("e");
+    let type_on = edits(&doc, updates, false);
+    let write: Write = Box::new({
+        let stall = stall.clone();
+        move |attempt| {
+            stall.armed.store(attempt == 3, Ordering::SeqCst);
+            type_on(attempt)
+        }
+    });
+    let scope = doc.scope();
+    let restoring = tokio::spawn(async move {
+        store
+            .restore_version(&scope, version, 1, &Between::new(4, write))
+            .await
+    });
+    wait(&stall.began).await;
+    let appending = tokio::spawn({
+        let (pool, org, asset) = (doc.pool().clone(), doc.org, doc.asset);
+        async move {
+            compaction_support::store(&pool)
+                .append_updates(org, asset, 1, &[late.as_slice()])
+                .await
+        }
+    });
+    wait_for_lock_waits(doc.pool(), 1).await;
+    (doc, version, stall, restoring, appending)
+}
+
+#[tokio::test]
+async fn a_last_attempt_over_its_limit_lets_the_waiting_edit_through_and_changes_nothing() {
+    let limit = Duration::from_millis(500);
+    let (doc, version, stall, restoring, appending) = restore_stopped_under_the_lock(limit).await;
+    // The merge still hangs, so only the limit can have freed the head.
+    let ack = join(appending).await.unwrap();
+    assert_eq!((ack.generation, ack.last_seq), (1, 7));
+    assert!(!restoring.is_finished(), "the call ends after its merge");
+    stall.go.store(true, Ordering::SeqCst);
+    let err = refused(join(restoring).await);
+    assert!(matches!(err, VersionError::Contended), "{err:?}");
+    assert_eq!(head(doc.pool(), doc.asset).await.unwrap().generation, 1);
+    let kept: Vec<Uuid> = snapshots(doc.pool(), doc.asset)
+        .await
+        .iter()
+        .map(|row| row.id)
+        .collect();
+    assert_eq!(kept, [version]);
+    assert_eq!(doc.text().await, "one twoabcde");
+    // Nobody types now, so the same call goes through.
+    let done = restored(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &Allow::default())
+            .await,
+    );
+    assert_eq!(done.generation, 2);
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn an_edit_that_waits_for_the_last_attempt_is_refused_as_stale_and_every_acknowledged_one_is_kept()
+ {
+    let limit = CrdtConfig::default().restore_lock_limit;
+    let (doc, _, stall, restoring, appending) = restore_stopped_under_the_lock(limit).await;
+    stall.go.store(true, Ordering::SeqCst);
+    let done = restored(join(restoring).await);
+    let err = join(appending).await.unwrap_err();
+    assert!(
+        matches!(err, CrdtError::StaleGeneration { current: 2 }),
+        "{err:?}"
+    );
+    assert_eq!(doc.text().await, "one");
+    let kept = text_of_version(&doc, done.previous_version_id.unwrap(), 2).await;
+    assert_eq!(kept, "one twoabcd");
+    doc.db.finish().await;
+}
+
+#[test]
+fn the_limit_is_below_the_time_an_append_waits_for_the_head() {
+    assert!(CrdtConfig::default().restore_lock_limit <= Duration::from_secs(3));
 }
 
 // --- the lost reply ---
