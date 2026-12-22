@@ -6,7 +6,8 @@
 //! removal. Any foreign key that still points at the blob keeps it: the handler names no other
 //! table. So every foreign key to `blobs` must stay `NO ACTION` or `RESTRICT` and not
 //! deferrable; an `ON DELETE CASCADE` or `SET NULL` key would let this job delete or clear the
-//! row that uses the blob instead of keeping the blob.
+//! row that uses the blob instead of keeping the blob. A row that only permits fetching the blob
+//! is not a use of it: the quota guard removes it through `drop_registrations`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -249,18 +250,13 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                 return Ok(());
             }
 
-            // The savepoint opens before the quota release and before the row lock, so a foreign
-            // key that still references the blob rolls the release back together with the delete
-            // attempt: a kept blob keeps its reservation. The release takes its locks in the
-            // canonical order (workspace tables before blobs), before `FOR UPDATE` locks this row.
+            // The savepoint opens before the row lock and the quota release, so a foreign key
+            // that still references the blob rolls the release back together with the delete
+            // attempt: a kept blob keeps its reservation.
             sqlx::raw_sql("SAVEPOINT blob_reclaim_delete")
                 .execute(&mut *conn)
                 .await
                 .map_err(retry)?;
-            if let Err(err) = self.quota_guard.release(&mut *conn, org_id, blob_id).await {
-                let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
-                return Err(quota_error(err));
-            }
 
             // Locks the row before the delete, so an attach that holds the row's share lock
             // finishes first and the foreign key check below sees its new reference.
@@ -285,6 +281,32 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                 return Ok(());
             };
 
+            // Read again under the row lock: a reservation may have committed since the read
+            // above, and deleting the row would cascade to it and leave `reserved_bytes` high.
+            // None can appear from here, because its foreign key needs this row. So the release
+            // below finds nothing and never waits for the org row while the blob row is held.
+            match self
+                .quota_guard
+                .has_reservation(&mut *conn, org_id, blob_id)
+                .await
+            {
+                Ok(false) => {}
+                Ok(true) => {
+                    rollback_blob_reclaim_savepoint(&mut *conn)
+                        .await
+                        .map_err(retry)?;
+                    return Ok(());
+                }
+                Err(err) => {
+                    let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                    return Err(quota_error(err));
+                }
+            }
+            if let Err(err) = self.quota_guard.release(&mut *conn, org_id, blob_id).await {
+                let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                return Err(quota_error(err));
+            }
+
             // Read the tuples first: the writer deletes only named tuples. Guests upload too, so
             // the uploader's user tuples alone would miss some.
             let tuples = match load_blob_tuples(&mut *conn, org_id, blob_id).await {
@@ -297,6 +319,15 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                     });
                 }
             };
+
+            if let Err(err) = self
+                .quota_guard
+                .drop_registrations(&mut *conn, org_id, blob_id)
+                .await
+            {
+                let _ = rollback_blob_reclaim_savepoint(&mut *conn).await;
+                return Err(quota_error(err));
+            }
 
             match delete_row_unless_referenced(&mut *conn, org_id, blob_id).await {
                 Ok(true) => {
@@ -323,7 +354,8 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                         .map_err(retry)?;
                 }
                 Ok(false) => {
-                    // Still referenced: rolling back to the outer savepoint undoes the release.
+                    // Still referenced: rolling back to the outer savepoint undoes the release and
+                    // brings the registrations back.
                     rollback_blob_reclaim_savepoint(&mut *conn)
                         .await
                         .map_err(retry)?;

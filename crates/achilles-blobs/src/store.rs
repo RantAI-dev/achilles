@@ -83,6 +83,20 @@ pub trait ObjectStore: Send + Sync {
         self.read_verified(key, max_bytes)
     }
 
+    /// Returns at most the first `max` bytes of `key`. Stores that cannot read a range return an
+    /// error, like [`ObjectStore::put`].
+    fn read_head<'a>(
+        &'a self,
+        _key: &'a str,
+        _max: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
+        Box::pin(async {
+            Err(StoreError::Upstream(
+                "read_head is not supported by this object store".to_owned(),
+            ))
+        })
+    }
+
     /// Deletes `key`. S3 answers a missing key with success, so a 404 here (no such bucket) is an
     /// error, never "already deleted".
     fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StoreError>>;
@@ -268,6 +282,29 @@ impl S3ObjectStore {
             content_type,
             content_disposition,
         })
+    }
+
+    async fn read_head_inner(&self, key: &str, max: usize) -> Result<Vec<u8>, StoreError> {
+        let Some(last) = max.checked_sub(1) else {
+            return Ok(Vec::new());
+        };
+        let range = format!("bytes=0-{last}");
+        let res = self
+            .send_signed(Method::GET, &self.object_path(key), &[("range", &range)])
+            .await?;
+        let status = res.status();
+        if status == StatusCode::NOT_FOUND {
+            return Err(StoreError::Missing);
+        }
+        // An empty object has no first byte to hand out.
+        if status == StatusCode::RANGE_NOT_SATISFIABLE {
+            return Ok(Vec::new());
+        }
+        if !status.is_success() {
+            return Err(StoreError::Upstream(format!("GET returned {status}")));
+        }
+        // A server that ignores the range answers 200 with everything, so the cap is applied here.
+        read_bounded_body(res.into_body(), max).await
     }
 
     async fn put_inner(
@@ -464,6 +501,14 @@ impl ObjectStore for S3ObjectStore {
         content_type: &'a str,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(self.put_inner(key, bytes, content_type, None))
+    }
+
+    fn read_head<'a>(
+        &'a self,
+        key: &'a str,
+        max: usize,
+    ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
+        Box::pin(self.read_head_inner(key, max))
     }
 
     fn put_with_content_disposition<'a>(
@@ -800,6 +845,16 @@ mod tests {
         );
         assert!(head.contains("authorization: AWS4-HMAC-SHA256 "), "{head}");
         assert!(raw.ends_with(&body), "the body follows the headers");
+    }
+
+    #[tokio::test]
+    async fn read_head_stops_at_its_maximum_when_the_server_ignores_the_range() {
+        let (ep, captured) =
+            capture_one(b"HTTP/1.1 200 OK\r\nContent-Length: 16\r\n\r\n0123456789abcdef").await;
+        let head = test_store(ep).read_head("k", 10).await.unwrap();
+        assert_eq!(head, b"0123456789");
+        let sent = String::from_utf8(captured.await.unwrap()).unwrap();
+        assert!(sent.contains("range: bytes=0-9\r\n"), "{sent}");
     }
 
     #[tokio::test]
