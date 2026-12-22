@@ -5,6 +5,7 @@
 pub mod access;
 pub mod boot;
 pub mod handlers;
+pub(crate) mod restore;
 pub(crate) mod revocation;
 mod transport;
 pub(crate) mod versions;
@@ -118,5 +119,9 @@ pub fn router() -> Router<CrdtState> {
         .route(
             "/v1/crdt/{assetId}/versions/{versionId}",
             patch(versions::name_document_version),
+        )
+        .route(
+            "/v1/crdt/{assetId}/versions/{versionId}/restore",
+            post(restore::restore_document_version),
         )
 }

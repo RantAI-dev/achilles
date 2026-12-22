@@ -8239,6 +8239,125 @@
         }
       }
     },
+    "/v1/crdt/{assetId}/versions/{versionId}/restore": {
+      "post": {
+        "tags": [
+          "crate::crdt::restore"
+        ],
+        "summary": "Makes one kept version the live state of the document.",
+        "operationId": "restore_document_version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "description": "Version ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The version that is live now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestoredDocumentVersion"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid assetId, versionId, expectedGeneration or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit the document, or the request origin is not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The document is not visible, or it has no kept version with this id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The document is at another generation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Too many merges at once, the document stayed busy, or the result of the commit is not known yet",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Seconds to wait before retrying"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/crdt/{assetId}/ws-ticket": {
       "post": {
         "tags": [
@@ -22715,6 +22834,44 @@
           }
         },
         "additionalProperties": false
+      },
+      "RestoreVersionRequest": {
+        "type": "object",
+        "required": [
+          "expectedGeneration"
+        ],
+        "properties": {
+          "expectedGeneration": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The generation the caller last saw, a whole number of at least 1.",
+            "minimum": 1
+          }
+        },
+        "additionalProperties": false
+      },
+      "RestoredDocumentVersion": {
+        "type": "object",
+        "required": [
+          "version",
+          "generation",
+          "previousVersionId"
+        ],
+        "properties": {
+          "generation": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "previousVersionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "$ref": "#/components/schemas/DocumentVersion"
+          }
+        }
       },
       "RoomAvailabilityRequestBody": {
         "type": "object",

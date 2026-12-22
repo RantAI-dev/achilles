@@ -1499,6 +1499,23 @@ export interface paths {
         patch: operations["name_document_version"];
         trace?: never;
     };
+    "/v1/crdt/{assetId}/versions/{versionId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes one kept version the live state of the document. */
+        post: operations["restore_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/crdt/{assetId}/ws-ticket": {
         parameters: {
             query?: never;
@@ -4320,6 +4337,19 @@ export interface components {
         /** @description Request body for resolving or reopening a comment thread. */
         ResolveThreadRequest: {
             isResolved: boolean;
+        };
+        RestoreVersionRequest: {
+            /**
+             * Format: int64
+             * @description The generation the caller last saw, a whole number of at least 1.
+             */
+            expectedGeneration: number;
+        };
+        RestoredDocumentVersion: {
+            /** Format: int64 */
+            generation: number;
+            previousVersionId: string | null;
+            version: components["schemas"]["DocumentVersion"];
         };
         RoomAvailabilityRequestBody: {
             /** Format: int64 */
@@ -11260,6 +11290,91 @@ export interface operations {
             /** @description The document is not visible, or it has no kept version with this id */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_document_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+                /** @description Version ID (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The version that is live now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredDocumentVersion"];
+                };
+            };
+            /** @description Invalid assetId, versionId, expectedGeneration or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is not visible, or it has no kept version with this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is at another generation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many merges at once, the document stayed busy, or the result of the commit is not known yet */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {
