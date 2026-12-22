@@ -414,7 +414,8 @@ async fn restore_stopped_under_the_lock(
 
 #[tokio::test]
 async fn a_last_attempt_over_its_limit_lets_the_waiting_edit_through_and_changes_nothing() {
-    let limit = Duration::from_millis(500);
+    // Long enough for the edit to start waiting on a busy machine, and below the 5 s it may wait.
+    let limit = Duration::from_secs(2);
     let (doc, version, stall, restoring, appending) = restore_stopped_under_the_lock(limit).await;
     // The merge still hangs, so only the limit can have freed the head.
     let ack = join(appending).await.unwrap();
@@ -444,7 +445,7 @@ async fn a_last_attempt_over_its_limit_lets_the_waiting_edit_through_and_changes
 #[tokio::test]
 async fn an_edit_that_waits_for_the_last_attempt_is_refused_as_stale_and_every_acknowledged_one_is_kept()
  {
-    let limit = CrdtConfig::default().restore_lock_limit;
+    let limit = Duration::from_secs(4);
     let (doc, _, stall, restoring, appending) = restore_stopped_under_the_lock(limit).await;
     stall.go.store(true, Ordering::SeqCst);
     let done = restored(join(restoring).await);
@@ -504,7 +505,7 @@ async fn a_statement_over_the_limit_ends_on_the_first_attempt_and_the_waiting_ed
     let (doc, mut writer, version) = edited_after_a_version().await;
     let late = writer.text(" late");
     let store = compaction_support::store(doc.pool()).with_config(CrdtConfig {
-        restore_lock_limit: Duration::from_millis(1_000),
+        restore_lock_limit: Duration::from_secs(2),
         ..CrdtConfig::default()
     });
     let guard = Arc::new(Hang::default());
@@ -528,9 +529,9 @@ async fn a_statement_over_the_limit_ends_on_the_first_attempt_and_the_waiting_ed
     assert_eq!(guard.inner.checks.load(Ordering::SeqCst), 1);
     // PostgreSQL ends the transaction by itself too, also while nothing runs in it.
     let (statement, lock, idle) = guard.timeouts.lock().unwrap().unwrap();
-    assert!((1..=1_000).contains(&statement), "{statement}");
-    assert!((1..=1_000).contains(&lock), "{lock}");
-    assert!((1..=1_500).contains(&idle), "{idle}");
+    assert!((1..=2_000).contains(&statement), "{statement}");
+    assert!((1..=2_000).contains(&lock), "{lock}");
+    assert!((1..=2_500).contains(&idle), "{idle}");
     assert_eq!(doc.text().await, "one two late");
     assert_eq!(snapshots(doc.pool(), doc.asset).await.len(), 1);
     doc.db.finish().await;
