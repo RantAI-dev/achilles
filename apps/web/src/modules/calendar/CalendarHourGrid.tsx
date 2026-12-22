@@ -17,7 +17,7 @@ export const HourLabels: React.FC<{
   hasSecondaryTz: boolean;
   formatSecondaryHour: (hour: number) => string;
   onToggleFold: (edge: FoldEdge) => void;
-  /** The current hour when today is on screen, else null. */
+  /** The current hour when today is on screen and its hour is open, else null. */
   nowHour: number | null;
 }> = ({ scale, hasSecondaryTz, formatSecondaryHour, onToggleFold, nowHour }) => {
   const { workStartHour, workEndHour } = scale;
@@ -70,7 +70,7 @@ export const HourLabels: React.FC<{
       {nowHour !== null && (
         <span
           data-now-pill
-          style={{ top: `${scale.y(nowHour)}px` }}
+          style={{ top: `${Math.min(Math.max(scale.y(nowHour), 9), scale.totalPx - 9)}px` }}
           className="pointer-events-none absolute right-1 z-10 -translate-y-1/2 rounded-[5px] bg-foreground px-[5px] text-[11px] font-semibold leading-[18px] tabular-nums text-background"
         >
           {formatHour(Math.floor(nowHour * 60) / 60)}

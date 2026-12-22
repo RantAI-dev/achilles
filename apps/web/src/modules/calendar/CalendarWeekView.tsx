@@ -11,7 +11,7 @@ import {
 import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
-import type { FoldEdge } from './hourScale';
+import { openNowHour, type FoldEdge } from './hourScale';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -115,14 +115,14 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
   const hasAnyAllDay = visibleWeekDates.some((iso) =>
     holidayByDate.has(iso) || events.some((ev) => ev.isAllDay && eventOccursOnDate(ev, iso))
   );
-  const shownNow = visibleWeekDates.includes(todayIso) ? nowHour : null;
+  const shownNow = visibleWeekDates.includes(todayIso) ? openNowHour(scale, nowHour) : null;
 
   return (
     <div
       ref={gridScroll.scrollRef}
       onScroll={gridScroll.onScroll}
       data-calendar-scroll="week"
-      className="flex-1 overflow-auto relative bg-background pb-[var(--phone-tab-clear,0px)] [overflow-anchor:none]"
+      className="flex-1 overflow-auto relative bg-background [overflow-anchor:none]"
     >
       {/* The week always fits the panel. Only a phone scrolls sideways, and there the hours stay put. */}
       <div className="max-md:min-w-[780px]">
@@ -144,11 +144,13 @@ export const CalendarWeekView: React.FC<CalendarWeekViewProps> = ({
               <div
                 key={iso}
                 onClick={() => onSelectDay(iso)}
-                className={`h-11 flex items-center px-2.5 border-r border-border last:border-r-0 cursor-pointer transition-colors duration-150 hover:bg-hover ${
+                className={`@container h-11 min-w-0 overflow-hidden flex items-center border-r border-border last:border-r-0 cursor-pointer transition-colors duration-150 hover:bg-hover ${
                   showNonWorkingDays && !workingDays.includes(getWeekday(iso)) ? 'bg-muted/40' : ''
                 }`}
               >
-                <DayHead iso={iso} isToday={iso === todayIso} isPast={iso < todayIso} />
+                <div className="w-full px-1 @min-[68px]:px-2.5">
+                  <DayHead iso={iso} isToday={iso === todayIso} isPast={iso < todayIso} />
+                </div>
               </div>
             ))}
           </div>

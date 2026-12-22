@@ -141,6 +141,12 @@ export function stackedBoxes(
   return drawn.map((box, i) => (broken.has(root(i)) ? boxes[i] : box));
 }
 
+/** The current hour where the grid draws it, or null inside a folded run, which has no line for it. */
+export function openNowHour(scale: HourScale, nowHour: number | null): number | null {
+  if (nowHour === null || (scale.early && nowHour < scale.early.to) || (scale.late && nowHour >= scale.late.from)) return null;
+  return nowHour;
+}
+
 /** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */
 export function foldCountText(events: number, busy: number): string {
   const counts = [events > 0 && `${events} ${events === 1 ? 'event' : 'events'}`, busy > 0 && `${busy} busy`];

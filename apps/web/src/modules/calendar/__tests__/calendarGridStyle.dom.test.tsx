@@ -11,6 +11,7 @@ import {
   teamBusyHandlers,
   timedEvent,
 } from './calendarFullDay.harness';
+import { useWorkHoursStore } from '../workHoursPrefs';
 import { openAllHours } from './openAllHours';
 
 beforeEach(() => {
@@ -44,6 +45,10 @@ describe('the day and week grid', () => {
     await mountView('day', '2026-12-15', { handlers: holidays });
     await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 09:00' });
     expect(document.querySelector('[data-allday-row]') === null).toBe(true);
+
+    cleanup();
+    await mountView('day', '2026-12-16', { handlers: holidays });
+    expect((await screen.findByTitle('Company day off: Founders Day')).closest('[data-allday-row]') === null).toBe(false);
   });
 
   it('puts the time in the hour column, and hides the hour label it would cover', async () => {
@@ -57,6 +62,27 @@ describe('the day and week grid', () => {
     expect(labels).not.toContain('10:00');
     expect(labels).toContain('11:00');
     expect(document.querySelectorAll('[data-now-line]')).toHaveLength(1);
+    // Every other day of the week gets the faint line.
+    const days = screen.getAllByRole('button', { name: /^Schedule on .* at 09:00$/ }).length;
+    expect(document.querySelectorAll('[data-now-faint]')).toHaveLength(days - 1);
+  });
+
+  it('keeps the time pill inside the grid at midnight', async () => {
+    setSystemTime(new Date('2026-12-15T00:00:00.000Z'));
+    await mountView('day', '2026-12-15');
+    await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 09:00' });
+    expect(document.querySelector<HTMLElement>('[data-now-pill]')?.style.top).toBe('9px');
+  });
+
+  it('shows no current time while it is inside a folded run', async () => {
+    useWorkHoursStore.setState({ fallback: { hours: null, folded: { early: true, late: true } } });
+    setSystemTime(new Date('2026-12-15T22:28:00.000Z'));
+    for (const view of ['day', 'week'] as const) {
+      cleanup();
+      await mountView(view, '2026-12-15');
+      await screen.findByRole('button', { name: 'Schedule on Tue, Dec 15 at 09:00' });
+      expect(document.querySelectorAll('[data-now-pill], [data-now-line], [data-now-faint]')).toHaveLength(0);
+    }
   });
 
   it('shows no current time in a week without today', async () => {

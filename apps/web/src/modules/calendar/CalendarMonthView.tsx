@@ -55,7 +55,7 @@ export const CalendarMonthView: React.FC<CalendarMonthViewProps> = ({
   const monthWeekdayLabels = weekStartsOn === 1 ? WEEKDAYS_MON_FIRST : WEEKDAYS_SUN_FIRST;
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 overflow-auto bg-background pb-[var(--phone-tab-clear,0px)]">
+    <div className="flex-1 flex flex-col min-h-0 overflow-auto bg-background">
       <div className="grid grid-cols-7 border-b border-border bg-card/85 sticky top-0 z-10 shrink-0">
         {monthWeekdayLabels.map((label, idx) => {
           const jsWeekday = weekStartsOn === 1 ? (idx + 1) % 7 : idx;
