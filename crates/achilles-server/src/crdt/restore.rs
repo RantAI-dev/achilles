@@ -225,3 +225,14 @@ pub(crate) async fn restore_document_version(
         Err(err) => err.into_response(),
     }
 }
+
+#[cfg(all(test, feature = "pg-tests"))]
+#[path = "restore_pg_tests.rs"]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod pg_tests;
