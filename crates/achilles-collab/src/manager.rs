@@ -205,13 +205,16 @@ impl RoomManager {
     /// (plan item 19).
     pub async fn close_asset(&self, asset_id: Uuid) {
         let senders = lock(&self.shared.rooms).senders(|asset, _| asset == asset_id);
-        ask_all(senders, |done| RoomMsg::CloseAsset { done }).await;
+        ask_all(senders, |done| RoomMsg::CloseAsset { below: None, done }).await;
     }
 
     /// [`close_asset`](Self::close_asset), but only a room whose generation is below `generation`. A
-    /// room that is still loading is judged once its load is in.
+    /// room that is still loading is judged once its load is in. A join queued behind the close is
+    /// not refused, because it may name the new generation: it goes to a new room.
     pub async fn close_asset_below(&self, asset_id: Uuid, generation: i64) {
-        let _not_built_yet = (asset_id, generation);
+        let senders = lock(&self.shared.rooms).senders(|asset, _| asset == asset_id);
+        let below = Some(generation);
+        ask_all(senders, |done| RoomMsg::CloseAsset { below, done }).await;
     }
 
     /// Drains the rooms at shutdown: each room is closed and checkpointed, and pending checkpoints
