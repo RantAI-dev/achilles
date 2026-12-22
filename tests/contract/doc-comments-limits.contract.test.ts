@@ -1,5 +1,5 @@
-// Docs comments at their edges: the numbers inside an anchor and the request body size. Both doors
-// must answer alike.
+// Docs comments at their edges: the numbers inside an anchor, the request body size and cursors used
+// on another list. Both doors must answer alike.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import {
@@ -8,6 +8,7 @@ import {
   docsPath,
   fieldsOf,
   granted,
+  listThreads,
   reply,
   send,
   threadInput,
@@ -126,6 +127,37 @@ describeContract("docs-comments", (target) => {
       const res = await send(t, owner, "POST", docsPath(assetId, "/comment-threads"), under);
       const envelope = await expectErrorEnvelope(res, "invalid_request");
       expect(fieldsOf(envelope)).toEqual(["/body"]);
+    });
+  });
+
+  describe("cursors", () => {
+    test("L4: a cursor works only on the thread and status that gave it", async () => {
+      const t = target();
+      const { owner, assetId } = await doc(t);
+      const first = await createThread(t, owner, assetId);
+      const second = await createThread(t, owner, assetId);
+      for (const thread of [first, second]) await reply(t, owner, assetId, thread.id);
+
+      const threads = await listThreads(t, owner, assetId, "?status=all&limit=1");
+      const threadCursor = encodeURIComponent(threads.nextCursor ?? "");
+      expect(threadCursor).not.toBe("");
+      const commentPath = (id: string) => docsPath(assetId, `/comment-threads/${id}/comments`);
+      const comments = await json<{ nextCursor: string }>(
+        await send(t, owner, "GET", `${commentPath(first.id)}?limit=1`),
+        200,
+      );
+      const commentCursor = encodeURIComponent(comments.nextCursor);
+
+      for (const path of [
+        docsPath(assetId, `/comment-threads?status=open&cursor=${threadCursor}`),
+        docsPath(assetId, `/comment-threads?status=resolved&cursor=${threadCursor}`),
+        docsPath(assetId, `/comment-threads?cursor=${threadCursor}`),
+        `${commentPath(second.id)}?cursor=${commentCursor}`,
+      ]) {
+        const envelope = await expectErrorEnvelope(await send(t, owner, "GET", path), "invalid_request");
+        expect(fieldsOf(envelope)).toEqual(["cursor"]);
+      }
+      expect((await send(t, owner, "GET", `${commentPath(first.id)}?cursor=${commentCursor}`)).status).toBe(200);
     });
   });
 });
