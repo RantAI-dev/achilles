@@ -6,10 +6,11 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use achilles_crdt::{
-    BoxFuture, CrdtStore, INITIAL_GENERATION, RestoreOutcome, Restored, Version, VersionChange,
-    VersionDenied, VersionError, VersionGuard, VersionScope,
+    BoxFuture, CrdtConfig, CrdtStore, INITIAL_GENERATION, RestoreOutcome, Restored, Version,
+    VersionChange, VersionDenied, VersionError, VersionGuard, VersionScope,
 };
 use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
@@ -34,7 +35,7 @@ impl Doc {
         let org = support::org(&db.pool).await;
         let actor = support::member(&db.pool, org).await;
         let asset = support::asset(&db.pool, org, actor, "doc").await;
-        let store = compaction_support::store(&db.pool);
+        let store = patient(compaction_support::store(&db.pool));
         Self {
             db,
             org,
@@ -83,6 +84,15 @@ impl Doc {
             &self.store.load_state(self.org, self.asset).await.unwrap(),
         ))
     }
+}
+
+/// `store` with time enough under the head lock, for the tests that are not about that limit: a busy
+/// machine must not end their restores.
+pub fn patient(store: CrdtStore) -> CrdtStore {
+    store.with_config(CrdtConfig {
+        restore_lock_limit: Duration::from_secs(30),
+        ..CrdtConfig::default()
+    })
 }
 
 /// A guard that allows every call and records what it was told.
