@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::downloads::{FileDownloadResponse, issue_download};
 use super::files::unavailable;
-use super::{parse_uuid, read_json, workspace_caller};
+use super::{parse_uuid, read_json_exact, workspace_caller};
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
 
@@ -81,6 +81,24 @@ fn answer(blob_id: Uuid, image: RegisteredImage) -> Response {
         .into_response()
 }
 
+/// The blob and the paste source of a request, naming every one that is not a UUID.
+fn parse_ids(request: &RegisterImageRequest) -> Result<(Uuid, Option<Uuid>), ApiError> {
+    let blob_id = parse_uuid("/blobId", &request.blob_id);
+    let source = request
+        .source_asset_id
+        .as_deref()
+        .map(|raw| parse_uuid("/sourceAssetId", raw))
+        .transpose();
+    match (blob_id, source) {
+        (Ok(blob_id), Ok(source)) => Ok((blob_id, source)),
+        (blob_id, source) => {
+            let errors = [blob_id.err(), source.err()];
+            let fields = errors.iter().flatten().flat_map(ApiError::field_errors);
+            Err(ApiError::invalid(fields.cloned().collect()))
+        }
+    }
+}
+
 /// Registers a ready blob as an image of a Doc or Slide, so its viewers can download it.
 #[utoipa::path(
     post,
@@ -116,20 +134,13 @@ pub(crate) async fn register_asset_image(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let request: RegisterImageRequest = match read_json(&headers, body).await {
+    let request: RegisterImageRequest = match read_json_exact(&headers, body).await {
         Ok(request) => request,
         Err(err) => return err.into_response(),
     };
-    let blob_id = match parse_uuid("/blobId", &request.blob_id) {
-        Ok(id) => id,
+    let (blob_id, source) = match parse_ids(&request) {
+        Ok(ids) => ids,
         Err(err) => return err.into_response(),
-    };
-    let source = match request.source_asset_id.as_deref() {
-        None => None,
-        Some(raw) => match parse_uuid("/sourceAssetId", raw) {
-            Ok(id) => Some(id),
-            Err(err) => return err.into_response(),
-        },
     };
     let ws_caller = workspace_caller(&caller);
     let service = state.workspace_service();

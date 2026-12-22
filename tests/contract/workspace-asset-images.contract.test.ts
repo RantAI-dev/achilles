@@ -22,6 +22,7 @@ import {
   docImage,
   downloadedBytes,
   FOUR_TYPES,
+  imagesPath,
   lateFrameJpeg,
   ownerWithDoc,
   type Picture,
@@ -90,6 +91,27 @@ describeContract("workspace-files", (target) => {
       expect((envelope.error.errors ?? []).map((error) => error.field), picture.why).toEqual(["/blobId"]);
       expect(await reservationSize(target(), owner.orgId, blobId), picture.why).toBeNull();
     }
+  });
+
+  test("an array body and a duplicated blobId are 400, and two bad ids are both named", async () => {
+    const { owner, assetId } = await ownerWithDoc(target());
+    const blobId = await plainImage(target(), owner);
+    const raw = (rawBody: string) => api(target(), "POST", imagesPath(assetId), { cookie: owner.cookie, rawBody });
+    const bodies: [string, string][] = [
+      ["an array", JSON.stringify([blobId])],
+      ["an array with a source", JSON.stringify([blobId, null])],
+      ["a duplicated key", `{"blobId":"${blobId}","blobId":"${blobId}"}`],
+    ];
+    for (const [name, body] of bodies) {
+      const res = await raw(body);
+      expect(res.status, name).toBe(400);
+      await expectErrorEnvelope(res, "invalid_request");
+    }
+    expect(await reservationSize(target(), owner.orgId, blobId)).toBeNull();
+
+    const res = await raw(JSON.stringify({ blobId: "diagram", sourceAssetId: "notes" }));
+    const envelope = await expectErrorEnvelope(res, "invalid_request");
+    expect((envelope.error.errors ?? []).map((error) => error.field)).toEqual(["/blobId", "/sourceAssetId"]);
   });
 
   test("another person's blob, another org's blob and an unknown id are one and the same 404", async () => {
