@@ -74,6 +74,12 @@ export function openNotificationTarget(
     navigateToEntity('workspace', n.target.id);
     return true;
   }
+  // A comment's target is the document, its parent; opening the thread itself waits for the editor.
+  if (n.target.type === 'doc_comment') {
+    if (!n.target.parentId) return false;
+    navigateToEntity('workspace', n.target.parentId);
+    return true;
+  }
   if (n.target.type === 'calendar_event') {
     // The Calendar reads the focus on mount, so the store is set before the module opens.
     useCalendarUiStore.getState().focusCalendarEvent(n.target.id, n.target.parentId);

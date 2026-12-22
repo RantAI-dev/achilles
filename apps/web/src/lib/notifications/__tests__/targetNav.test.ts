@@ -180,4 +180,28 @@ describe('openNotificationTarget for a meeting invite', () => {
     expect(getMeetingsNavSnapshot().activeMeetingId).toBe('m-7');
     setActiveMeetingId(null);
   });
+
+  it('opens the document of a comment and of a body mention in the workspace', () => {
+    const navigate = mock(() => {});
+    const comment = makeNotification({
+      kind: 'docs_comment_reply',
+      source: 'docs',
+      target: { type: 'doc_comment', id: 'comment-1', parentId: 'doc-1' },
+    });
+    const mention = makeNotification({
+      kind: 'docs_mention',
+      source: 'docs',
+      target: { type: 'asset', id: 'doc-2', parentId: null },
+    });
+
+    expect(openNotificationTarget(comment, navigate)).toBe(true);
+    expect(navigate).toHaveBeenLastCalledWith('workspace', 'doc-1');
+    expect(openNotificationTarget(mention, navigate)).toBe(true);
+    expect(navigate).toHaveBeenLastCalledWith('workspace', 'doc-2');
+
+    navigate.mockClear();
+    const orphan = { ...comment, target: { type: 'doc_comment', id: 'comment-1', parentId: null } };
+    expect(openNotificationTarget(orphan, navigate)).toBe(false);
+    expect(navigate).not.toHaveBeenCalled();
+  });
 });
