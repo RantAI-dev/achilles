@@ -15,15 +15,19 @@ use crate::lock_order::lock_organization;
 const HOOK: &str = "crdt";
 
 /// Snapshot bytes of the org (every kind and backend) plus each distinct pinned blob once. A blob
-/// that also has a `workspace_blob_refs` row is left out: the ledger counts it there (W4-2c
-/// Decision 14), so it counts once. The reads take no row lock, so a caller may run this while it
+/// that also has a `workspace_blob_refs` row or an upload reservation is left out: the ledger
+/// counts it there (W4-2c Decision 14; a compaction that pins takes no org lock, so it can run
+/// beside a request that reserves), so it counts once. The reads take no row lock, so a caller may run this while it
 /// holds the org's head rows.
 const USED_BYTES_SQL: &str = "SELECT \
      (SELECT COALESCE(SUM(s.size_bytes), 0) FROM crdt_snapshots s WHERE s.org_id = $1)::bigint \
      + (SELECT COALESCE(SUM(b.size), 0) FROM blobs b WHERE b.org_id = $1 AND EXISTS \
          (SELECT 1 FROM crdt_snapshot_blob_pins p WHERE p.org_id = b.org_id AND p.blob_id = b.id) \
          AND NOT EXISTS \
-         (SELECT 1 FROM workspace_blob_refs r WHERE r.org_id = b.org_id AND r.blob_id = b.id))::bigint";
+         (SELECT 1 FROM workspace_blob_refs r WHERE r.org_id = b.org_id AND r.blob_id = b.id) \
+         AND NOT EXISTS \
+         (SELECT 1 FROM workspace_upload_reservations v \
+          WHERE v.org_id = b.org_id AND v.blob_id = b.id))::bigint";
 
 const DELETE_HEAD_SQL: &str = "DELETE FROM crdt_heads WHERE org_id = $1 AND asset_id = $2";
 
