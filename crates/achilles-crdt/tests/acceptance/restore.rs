@@ -3,6 +3,7 @@
 //! edit to make a test pass.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use achilles_crdt::{
@@ -12,9 +13,10 @@ use achilles_crdt::{
 use uuid::Uuid;
 
 use crate::compaction_support::{
-    Writer, body_text, content_updated_rows, head, pending_blob, pins_of, reclaim_blobs, replay,
-    snapshots, update_seqs,
+    Writer, body_text, content_updated_rows, head, join, pending_blob, pins_of, reclaim_blobs,
+    replay, snapshots, update_seqs,
 };
+use crate::duplicate_race::wait_for_lock_waits;
 use crate::support::{self, Snap};
 use crate::version_support::{Allow, Doc, Refuse, bookkeeping, refused, restored};
 
@@ -156,6 +158,78 @@ async fn b20_a_working_head_without_pending_updates_is_promoted() {
     assert_eq!(kept.kind, "checkpoint");
     assert!(kept.superseded);
     doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn b20_a_promoted_head_that_waits_for_an_upload_is_checked_again_as_a_version() {
+    let doc = Doc::new().await;
+    let mut writer = Writer::default();
+    doc.write(&[writer.text("one")]).await;
+    let version = doc.name("First").await.id;
+    let uploading = pending_blob(doc.pool(), doc.org, 10).await;
+    doc.write(&[writer.blob_entry("pic", uploading)]).await;
+    doc.store
+        .compact(doc.asset, CompactKind::Working)
+        .await
+        .unwrap();
+    assert!(head(doc.pool(), doc.asset).await.unwrap().pins_incomplete);
+    let done = restored(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &Allow::default())
+            .await,
+    );
+    let kept = bookkeeping(doc.pool(), done.previous_version_id.unwrap()).await;
+    assert_eq!(kept.kind, "checkpoint");
+    assert!(kept.pins_incomplete);
+    assert!(!head(doc.pool(), doc.asset).await.unwrap().pins_incomplete);
+    doc.db.finish().await;
+}
+
+/// A `blob.reclaim` holds the blob's row, then its delete checks the pins. The restore must not have
+/// deleted the working head's pin while it waits for that row itself.
+#[tokio::test]
+async fn b20_a_reclaim_of_a_kept_blob_in_the_middle_of_a_restore_does_not_deadlock() {
+    let doc = Arc::new(Doc::new().await);
+    let mut writer = Writer::default();
+    doc.write(&[writer.text("one")]).await;
+    let version = doc.name("First").await.id;
+    let blob = support::blob(doc.pool(), doc.org, 10).await;
+    doc.write(&[writer.blob_entry("pic", blob)]).await;
+    doc.store
+        .compact(doc.asset, CompactKind::Working)
+        .await
+        .unwrap();
+    doc.write(&[writer.text(" two")]).await;
+
+    let mut reclaim = doc.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM blobs WHERE id = $1 FOR UPDATE")
+        .bind(blob)
+        .execute(&mut *reclaim)
+        .await
+        .unwrap();
+    let restoring = tokio::spawn({
+        let doc = doc.clone();
+        async move {
+            doc.store
+                .restore_version(&doc.scope(), version, 1, &Allow::default())
+                .await
+        }
+    });
+    wait_for_lock_waits(doc.pool(), 1).await;
+    support::expect_sqlstate(
+        sqlx::query("DELETE FROM blobs WHERE id = $1")
+            .bind(blob)
+            .execute(&mut *reclaim)
+            .await,
+        "23503",
+    );
+    reclaim.rollback().await.unwrap();
+    let done = restored(join(restoring).await);
+    assert_eq!(
+        pins_of(doc.pool(), done.previous_version_id.unwrap()).await,
+        BTreeSet::from([blob])
+    );
+    Arc::try_unwrap(doc).ok().unwrap().db.finish().await;
 }
 
 #[tokio::test]

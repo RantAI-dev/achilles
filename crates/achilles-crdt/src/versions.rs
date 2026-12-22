@@ -109,8 +109,8 @@ pub struct Restored {
     pub previous_version_id: Option<Uuid>,
 }
 
-/// How a restore ended. The caller owns the document's rooms, so it needs to know whether a commit was
-/// tried: after one, whatever its result, the rooms of the old generation must close.
+/// How a restore ended. The caller owns the document's rooms: once a restore landed, the rooms below
+/// its generation must close, and only those.
 #[derive(Debug)]
 pub enum RestoreOutcome {
     /// Nothing was committed and nothing changed.
@@ -211,6 +211,7 @@ impl CrdtStore {
     }
 
     /// Whether the commit of `restore` landed. Waits for its transaction to end, so the answer is final.
+    /// When it landed, this wakes the outbox dispatcher.
     pub async fn settle_restore(&self, restore: &UnsettledRestore) -> Result<bool, CrdtError> {
         restore::landed(self, restore).await
     }
