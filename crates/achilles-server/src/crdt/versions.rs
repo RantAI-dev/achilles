@@ -1,6 +1,6 @@
 //! The version history routes (`/v1/crdt/{assetId}/versions`): list, name the live state and name a
-//! kept version. Only an editor may use them, the list included; the two writes are judged again on
-//! their own transaction by [`Guard`].
+//! kept version. Restoring one is in `restore`. Only an editor may use them, the list included; every
+//! write is judged again on its own transaction by [`Guard`].
 
 use achilles_collab::transport::BoxFuture;
 use achilles_core::error::{ApiError, FieldError};
@@ -100,7 +100,7 @@ pub(crate) struct NameVersionRequest {
     name: serde_json::Value,
 }
 
-fn field_error(field: &str, message: &str) -> ApiError {
+pub(super) fn field_error(field: &str, message: &str) -> ApiError {
     ApiError::invalid(vec![FieldError {
         field: field.to_owned(),
         code: "invalid".to_owned(),
@@ -160,7 +160,7 @@ fn parse_page(uri: &Uri) -> Result<(i64, Option<VersionCursor>), ApiError> {
 }
 
 /// The access rule of every version route: the document routes' 404, then editors only.
-async fn require_editor(
+pub(super) async fn require_editor(
     state: &CrdtState,
     session: &Session,
     asset_id: Uuid,
@@ -173,7 +173,7 @@ async fn require_editor(
 }
 
 /// Judges and audits one write on the store's transaction.
-struct Guard {
+pub(super) struct Guard {
     workspace: WorkspaceService,
     caller: WorkspaceCaller,
     asset_id: Uuid,
@@ -209,6 +209,22 @@ impl VersionGuard for Guard {
                     .record_version_named_on(conn, &self.caller, self.asset_id, *version_id, name)
                     .await
                     .map_err(denied),
+                VersionChange::Restored {
+                    version_id,
+                    previous_version_id,
+                    generation,
+                } => self
+                    .workspace
+                    .record_version_restored_on(
+                        conn,
+                        &self.caller,
+                        self.asset_id,
+                        *version_id,
+                        *previous_version_id,
+                        *generation,
+                    )
+                    .await
+                    .map_err(denied),
                 // A change this server cannot audit must not commit.
                 _ => Err(VersionDenied::Failed("unknown version change".into())),
             }
@@ -216,7 +232,7 @@ impl VersionGuard for Guard {
     }
 }
 
-fn write_parts(
+pub(super) fn write_parts(
     state: &CrdtState,
     session: &Session,
     request_id: Option<Extension<RequestId>>,
@@ -236,7 +252,7 @@ fn write_parts(
     (scope, guard)
 }
 
-fn failure(err: VersionError) -> ApiError {
+pub(super) fn failure(err: VersionError) -> ApiError {
     match err {
         VersionError::NotFound | VersionError::Denied(VersionDenied::NotFound) => {
             ApiError::new(ErrorCode::NotFound)
@@ -244,6 +260,7 @@ fn failure(err: VersionError) -> ApiError {
         VersionError::Denied(VersionDenied::Forbidden) => {
             ApiError::new(ErrorCode::PermissionDenied)
         }
+        VersionError::StaleGeneration => ApiError::new(ErrorCode::Conflict),
         VersionError::Contended => {
             ApiError::new(ErrorCode::Unavailable).with_retry_after(RETRY_AFTER_SECONDS)
         }

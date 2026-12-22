@@ -34,6 +34,7 @@ use crate::ws::handlers::WsTicketResponse;
         crate::crdt::versions::list_document_versions,
         crate::crdt::versions::name_live_document_version,
         crate::crdt::versions::name_document_version,
+        crate::crdt::restore::restore_document_version,
     ),
     components(schemas(
         HealthBody,
@@ -64,6 +65,8 @@ use crate::ws::handlers::WsTicketResponse;
         crate::crdt::versions::DocumentVersionKind,
         crate::crdt::versions::DocumentVersionList,
         crate::crdt::versions::NameVersionRequest,
+        crate::crdt::restore::RestoreVersionRequest,
+        crate::crdt::restore::RestoredDocumentVersion,
     ))
 )]
 struct ApiDoc;
