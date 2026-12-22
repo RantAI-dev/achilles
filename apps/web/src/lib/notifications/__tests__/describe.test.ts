@@ -76,6 +76,17 @@ describe('describeNotification', () => {
     });
   });
 
+  it('titles the three docs kinds and keeps the server preview as the body', () => {
+    const titles = ['docs_comment_mention', 'docs_comment_reply', 'docs_mention'].map((kind) =>
+      describeNotification(makeNotification({ kind, preview: 'Rencana peluncuran' }), ALICE)
+    );
+    expect(titles).toEqual([
+      { title: 'Alice Chen mentioned you in a comment', body: 'Rencana peluncuran' },
+      { title: 'Alice Chen replied in a comment thread', body: 'Rencana peluncuran' },
+      { title: 'Alice Chen mentioned you in a document', body: 'Rencana peluncuran' },
+    ]);
+  });
+
   it('titles call_missed from the caller and shows the server preview as the body', () => {
     expect(
       describeNotification(
