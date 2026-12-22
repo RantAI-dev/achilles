@@ -211,3 +211,6 @@
 # W4-3 Docs acceptance tests: what a Docs document may hold.
 ^crates/achilles-docs/tests/(acceptance|blobs_pg|honest|hostile)\.rs$
 ^crates/achilles-docs/tests/fixtures/
+
+# W4-4 Docs comments: the two migrations and the acceptance tests, written before the build.
+^migrations/2027012409(0000_doc_comments|0100_notifications_doc_comment_index)\.sql$
