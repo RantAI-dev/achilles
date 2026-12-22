@@ -2,13 +2,16 @@
 //! between the read phase and the head lock, and plain SQL readers of the version columns. Written
 //! before the build; do not edit to make a test pass.
 
-use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use achilles_crdt::{
     BoxFuture, CrdtStore, INITIAL_GENERATION, RestoreOutcome, Restored, Version, VersionChange,
     VersionDenied, VersionError, VersionGuard, VersionScope,
 };
+use sqlx::postgres::PgPoolOptions;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
@@ -213,4 +216,62 @@ pub fn refused(outcome: RestoreOutcome) -> VersionError {
         RestoreOutcome::Refused(err) => err,
         other => panic!("the restore was not refused: {other:?}"),
     }
+}
+
+/// A pool whose connections pass through a relay. Once cut, what PostgreSQL answers is thrown away,
+/// as when the network drops it, and the connection stays open.
+pub struct Relay {
+    pub pool: PgPool,
+    is_cut: Arc<AtomicBool>,
+}
+
+impl Relay {
+    pub async fn start(pool: &PgPool) -> Self {
+        let options = pool.connect_options();
+        let server = (options.get_host().to_owned(), options.get_port());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let is_cut = Arc::new(AtomicBool::new(false));
+        std::thread::spawn({
+            let is_cut = is_cut.clone();
+            move || {
+                for client in listener.incoming() {
+                    let client = client.unwrap();
+                    let server = TcpStream::connect(&server).unwrap();
+                    pass(
+                        client.try_clone().unwrap(),
+                        server.try_clone().unwrap(),
+                        None,
+                    );
+                    pass(server, client, Some(is_cut.clone()));
+                }
+            }
+        });
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect_with((*options).clone().host("127.0.0.1").port(port))
+            .await
+            .unwrap();
+        Self { pool, is_cut }
+    }
+
+    pub fn cut(&self) {
+        self.is_cut.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Copies `from` to `to` on a thread until one of them ends, then ends the other.
+fn pass(mut from: TcpStream, mut to: TcpStream, is_cut: Option<Arc<AtomicBool>>) {
+    std::thread::spawn(move || {
+        let mut buffer = [0_u8; 16 * 1024];
+        while let Ok(count @ 1..) = from.read(&mut buffer) {
+            let is_dropped = is_cut
+                .as_ref()
+                .is_some_and(|is_cut| is_cut.load(Ordering::SeqCst));
+            if !is_dropped && to.write_all(&buffer[..count]).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(Shutdown::Both);
+    });
 }
