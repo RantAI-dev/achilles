@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { HOUR_HEIGHT, layoutSegments } from '../calendarSegments';
-import { foldCountText } from '../CalendarTimelineItems';
-import { FOLD_HEIGHT, buildHourScale, foldLabel, scaledBox } from '../hourScale';
+import { FOLD_HEIGHT, buildHourScale, foldCountText, foldLabel, scaledBox } from '../hourScale';
 import { fitHourHeight } from '../useFitHourHeight';
 
 const seg = (startHour: number, endHour: number) => ({ startHour, endHour, continuesBefore: false, continuesAfter: false });

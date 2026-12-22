@@ -52,7 +52,8 @@ it('the stretch leaves out the bottom padding of the scroller', () => {
   const scroller = document.body.appendChild(document.createElement('div'));
   scroller.style.paddingBottom = '96px';
   Object.defineProperty(scroller, 'clientHeight', { value: 1060 });
-  expect(renderHook(() => useFitHourHeight(scroller, 9, 64)).result.current).toBe(100);
+  const fitted = renderHook(() => useFitHourHeight(scroller, 9, 64)).result.current;
   scroller.remove();
   globalThis.ResizeObserver = saved;
+  expect(fitted).toBe(100);
 });
