@@ -2,6 +2,7 @@
 //! while a blob was still uploading does not pin it yet. Each poll pins what has become ready.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_core::asset_kind::AssetKind;
@@ -13,7 +14,7 @@ use crate::compact::prepare::{self, READ_ONLY_SQL};
 use crate::compact::{merge, pins, steps};
 use crate::config::CompactionPolicy;
 use crate::error::CrdtError;
-use crate::extract::ExtractError;
+use crate::extract::{CompactionExtractor, ExtractError};
 use crate::store::CrdtStore;
 
 const MINUTE: Duration = Duration::from_secs(60);
@@ -146,6 +147,14 @@ async fn referenced_blobs(store: &CrdtStore, version: &Due) -> Result<BTreeSet<U
             CrdtError::Extract(ExtractError(format!("no extractor for {}", version.kind)))
         })?;
     let bytes = content_of(store, version).await?;
+    extract_blobs(extractor, bytes).await
+}
+
+/// The blob ids the snapshot `bytes` name, replayed and extracted on a blocking thread.
+pub(super) async fn extract_blobs(
+    extractor: Arc<dyn CompactionExtractor>,
+    bytes: Vec<u8>,
+) -> Result<BTreeSet<Uuid>, CrdtError> {
     tokio::task::spawn_blocking(move || {
         let doc = merge::replay(Some(&bytes), &[])?;
         Ok::<_, CrdtError>(extractor.extract(&doc)?.blob_ids)

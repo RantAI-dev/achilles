@@ -63,9 +63,7 @@ pub(super) async fn live_state(
 ) -> Result<Version, VersionError> {
     for attempt in 0..ATTEMPTS {
         if attempt > 0 {
-            // The low bits of a v7 id are random.
-            let entropy = Uuid::now_v7().as_u64_pair().1;
-            tokio::time::sleep(retry_wait(attempt, entropy)).await;
+            back_off(attempt).await;
         }
         let read = state::read(store, scope).await?;
         if let Some(version) = keep(store, scope, name, guard, &read).await? {
@@ -241,7 +239,7 @@ async fn finish(
 }
 
 /// Locks one snapshot of the document and reads its kind and generation.
-async fn lock_version(
+pub(super) async fn lock_version(
     tx: &mut Tx,
     scope: &VersionScope,
     id: Uuid,
@@ -269,6 +267,13 @@ async fn set_name(
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+/// Waits before attempt `attempt` of a write that found the head moved.
+pub(super) async fn back_off(attempt: u32) {
+    // The low bits of a v7 id are random.
+    let entropy = Uuid::now_v7().as_u64_pair().1;
+    tokio::time::sleep(retry_wait(attempt, entropy)).await;
 }
 
 /// A short random wait that widens with each attempt, so two callers do not collide again.

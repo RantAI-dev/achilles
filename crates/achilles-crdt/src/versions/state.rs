@@ -1,8 +1,11 @@
-//! The read phase of naming the live state (plan P3): one REPEATABLE READ transaction reads the head,
-//! its snapshot and the pending updates, and the merge runs after it on a blocking thread.
+//! The read and merge that naming the live state and restoring share (plan P3): a transaction reads
+//! the head, its snapshot and the pending updates, and the merge runs on a blocking thread.
 
 use std::sync::Arc;
 
+use achilles_core::asset_kind::AssetKind;
+use sqlx::PgConnection;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::{VersionError, VersionScope};
@@ -32,7 +35,56 @@ pub(super) enum Content {
     Merged(Box<MergePlan>),
 }
 
-type Merge = (MergeInput, Arc<dyn CompactionExtractor>);
+pub(super) type Merge = (MergeInput, Arc<dyn CompactionExtractor>);
+
+/// A merge on its blocking thread.
+pub(super) type Merging = JoinHandle<Result<MergePlan, CrdtError>>;
+
+/// What a checkpoint merge of `head` needs, read on the caller's transaction. `None` when nothing is
+/// pending.
+pub(super) async fn pending_of(
+    store: &CrdtStore,
+    conn: &mut PgConnection,
+    asset_id: Uuid,
+    asset_kind: AssetKind,
+    head: HeadRead,
+) -> Result<Option<Merge>, VersionError> {
+    if head.last_seq <= head.compacted_seq {
+        return Ok(None);
+    }
+    let extractor = store
+        .extractors
+        .get(&asset_kind)
+        .cloned()
+        .ok_or(CrdtError::NoExtractor(asset_kind))?;
+    let updates = prepare::pending_updates(conn, &head, asset_id).await?;
+    let base = match head.current_snapshot_id {
+        Some(id) => Some(prepare::load_snapshot(conn, store, head.org_id, id).await?),
+        None => None,
+    };
+    let input = MergeInput {
+        head,
+        asset_id,
+        asset_kind,
+        kind: CompactKind::Checkpoint,
+        base,
+        updates,
+    };
+    Ok(Some((input, extractor)))
+}
+
+pub(super) fn start_merge(store: &CrdtStore, (input, extractor): Merge) -> Merging {
+    let config = store.config.clone();
+    tokio::task::spawn_blocking(move || prepare::build_merge(&input, extractor.as_ref(), &config))
+}
+
+/// The result of a merge. The handle stays with the caller, so a caller that stops waiting can still
+/// wait for the thread to end.
+pub(super) async fn merged(merging: &mut Merging) -> Result<MergePlan, CrdtError> {
+    merging
+        .await
+        .map_err(|err| CrdtError::Extract(ExtractError(format!("the merge task failed: {err}"))))?
+}
 
 /// The transaction of [`read`]: the head, and what a merge needs when updates are pending.
 async fn load(
@@ -53,28 +105,8 @@ async fn load(
     };
     let head = prepare::head_of(&mut tx, org_id, asset_id).await?;
     let pending = match head {
-        Some(head) if head.last_seq > head.compacted_seq => {
-            let extractor = store
-                .extractors
-                .get(&asset_kind)
-                .cloned()
-                .ok_or(CrdtError::NoExtractor(asset_kind))?;
-            let updates = prepare::pending_updates(&mut tx, &head, asset_id).await?;
-            let base = match head.current_snapshot_id {
-                Some(id) => Some(prepare::load_snapshot(&mut tx, store, org_id, id).await?),
-                None => None,
-            };
-            let input = MergeInput {
-                head,
-                asset_id,
-                asset_kind,
-                kind: CompactKind::Checkpoint,
-                base,
-                updates,
-            };
-            Some((input, extractor))
-        }
-        _ => None,
+        Some(head) => pending_of(store, &mut tx, asset_id, asset_kind, head).await?,
+        None => None,
     };
     tx.commit().await.map_err(CrdtError::from)?;
     Ok((head, pending))
@@ -87,16 +119,8 @@ pub(super) async fn read(
     let (head, pending) = load(store, scope).await?;
     let current = head.and_then(|head| head.current_snapshot_id);
     let content = match (pending, current) {
-        (Some((input, extractor)), _) => {
-            let config = store.config.clone();
-            let plan = tokio::task::spawn_blocking(move || {
-                prepare::build_merge(&input, extractor.as_ref(), &config)
-            })
-            .await
-            .map_err(|err| {
-                CrdtError::Extract(ExtractError(format!("the merge task failed: {err}")))
-            })??;
-            Content::Merged(Box::new(plan))
+        (Some(merge), _) => {
+            Content::Merged(Box::new(merged(&mut start_merge(store, merge)).await?))
         }
         (None, Some(id)) => Content::Settled(id),
         (None, None) => Content::Blank(blank(store)?),

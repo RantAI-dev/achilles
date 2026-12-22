@@ -328,8 +328,9 @@ pub(crate) struct ContentUpdated {
     pub(crate) generation: i64,
     pub(crate) snapshot_id: Uuid,
     pub(crate) compacted_seq: i64,
-    /// Why the row is written: `"working"` or `"checkpoint"` for a merge, `"duplicate"` for the
-    /// first snapshot of a duplicate's copy (see `duplicate.rs`).
+    /// Why the row is written: `"working"`, `"checkpoint"` or `"named"` for a merge, `"restore"` for a
+    /// restored version, `"duplicate"` for the first snapshot of a duplicate's copy (see
+    /// `duplicate.rs`).
     pub(crate) reason: &'static str,
 }
 
@@ -337,6 +338,15 @@ pub(crate) struct ContentUpdated {
 /// runs for it (plan item 11).
 pub(crate) async fn insert_content_updated(
     conn: &mut PgConnection,
+    event: &ContentUpdated,
+) -> Result<(), CrdtError> {
+    insert_content_updated_as(conn, Uuid::now_v7(), event).await
+}
+
+/// The same row under `id`, so its writer can later ask whether the row landed.
+pub(crate) async fn insert_content_updated_as(
+    conn: &mut PgConnection,
+    id: Uuid,
     event: &ContentUpdated,
 ) -> Result<(), CrdtError> {
     let payload = json!({
@@ -350,7 +360,7 @@ pub(crate) async fn insert_content_updated(
     insert_outbox_event(
         conn,
         &NewOutboxEvent {
-            id: Uuid::now_v7(),
+            id,
             org_id: Some(event.org_id),
             event_type: "asset.content_updated".to_owned(),
             aggregate_type: "asset".to_owned(),
