@@ -13,7 +13,6 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use uuid::Uuid;
 
 use super::types::{
     AnchorRequest, AnchorResponse, CandidatePageResponse, CandidateResponse, CommentAccessResponse,
@@ -24,7 +23,7 @@ use super::types::{
 use crate::body_limit::DOCS_BODY_MAX_BYTES;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
-use crate::workspace::{query_value, read_json_exact_within, workspace_caller};
+use crate::workspace::{parse_uuid, query_value, read_json_exact_within, workspace_caller};
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -61,16 +60,6 @@ use crate::workspace::{query_value, read_json_exact_within, workspace_caller};
     ))
 )]
 pub(super) struct DocsDoc;
-
-fn parse_path_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
-    Uuid::parse_str(raw).map_err(|_| {
-        ApiError::invalid(vec![FieldError {
-            field: field.to_owned(),
-            code: "invalid".to_owned(),
-            message: "Use a valid UUID.".to_owned(),
-        }])
-    })
-}
 
 async fn read_body<T: serde::de::DeserializeOwned>(
     headers: &HeaderMap,
@@ -130,7 +119,7 @@ pub(crate) async fn list_threads(
     Path(raw_asset_id): Path<String>,
     uri: Uri,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -187,7 +176,7 @@ pub(crate) async fn create_thread(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -239,11 +228,11 @@ pub(crate) async fn get_thread(
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_thread_id)): Path<(String, String)>,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let thread_id = match parse_path_uuid("/threadId", &raw_thread_id) {
+    let thread_id = match parse_uuid("/threadId", &raw_thread_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -284,11 +273,11 @@ pub(crate) async fn resolve_thread(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let thread_id = match parse_path_uuid("/threadId", &raw_thread_id) {
+    let thread_id = match parse_uuid("/threadId", &raw_thread_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -332,11 +321,11 @@ pub(crate) async fn list_comments(
     Path((raw_asset_id, raw_thread_id)): Path<(String, String)>,
     uri: Uri,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let thread_id = match parse_path_uuid("/threadId", &raw_thread_id) {
+    let thread_id = match parse_uuid("/threadId", &raw_thread_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -390,11 +379,11 @@ pub(crate) async fn create_comment(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let thread_id = match parse_path_uuid("/threadId", &raw_thread_id) {
+    let thread_id = match parse_uuid("/threadId", &raw_thread_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -440,11 +429,11 @@ pub(crate) async fn get_comment(
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_comment_id)): Path<(String, String)>,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let comment_id = match parse_path_uuid("/commentId", &raw_comment_id) {
+    let comment_id = match parse_uuid("/commentId", &raw_comment_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -485,11 +474,11 @@ pub(crate) async fn edit_comment(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let comment_id = match parse_path_uuid("/commentId", &raw_comment_id) {
+    let comment_id = match parse_uuid("/commentId", &raw_comment_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -535,11 +524,11 @@ pub(crate) async fn delete_comment(
     OrgCaller(caller): OrgCaller,
     Path((raw_asset_id, raw_comment_id)): Path<(String, String)>,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let comment_id = match parse_path_uuid("/commentId", &raw_comment_id) {
+    let comment_id = match parse_uuid("/commentId", &raw_comment_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -579,7 +568,7 @@ pub(crate) async fn mention_candidates(
     Path(raw_asset_id): Path<String>,
     uri: Uri,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
@@ -633,7 +622,7 @@ pub(crate) async fn notify_mentions(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let asset_id = match parse_path_uuid("/assetId", &raw_asset_id) {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
