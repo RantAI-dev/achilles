@@ -22,16 +22,9 @@ import {
   type SegmentRange,
 } from './calendarSegments';
 import { CancelledEventBadge } from './CancelledEventBadge';
-import { foldLabel, scaledBox, type FoldEdge, type HourScale } from './hourScale';
+import { foldCountText, foldLabel, scaledBox, type FoldEdge, type HourScale } from './hourScale';
 import { escapedAttributeValue } from './useGridScroll';
 
-/** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */
-export function foldCountText(events: number, busy: number): string {
-  const parts: string[] = [];
-  if (events > 0) parts.push(`${events} ${events === 1 ? 'event' : 'events'}`);
-  if (busy > 0) parts.push(`${busy} busy`);
-  return parts.join(' · ');
-}
 import { CANCELLED_CHIP_CLASS, isCancelledEvent } from './cancelledEvent';
 
 export { COLOR_BAR, COLOR_STYLES };

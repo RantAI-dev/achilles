@@ -98,6 +98,12 @@ export function scaledBox(segment: CalendarSegment, scale: HourScale): { topPx: 
   return { topPx: top + 2, heightPx: Math.max(32, scale.y(Math.max(from, to)) - top - 4) };
 }
 
+/** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */
+export function foldCountText(events: number, busy: number): string {
+  const counts = [events > 0 && `${events} ${events === 1 ? 'event' : 'events'}`, busy > 0 && `${busy} busy`];
+  return counts.filter(Boolean).join(' · ');
+}
+
 /** "00:00–09:00" for a fold. */
 export function foldLabel(fold: HourFold): string {
   const hh = (h: number) => `${String(h).padStart(2, '0')}:00`;
