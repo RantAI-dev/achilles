@@ -55,7 +55,7 @@ const SNAPSHOT_BYTES: u64 = 1;
 
 /// Pins `blob` to a working snapshot of `asset` of `SNAPSHOT_BYTES` bytes; returns nothing, the pin
 /// is the fact under test.
-async fn pin(pool: &PgPool, org: Uuid, asset: Uuid, blob: Uuid) {
+pub async fn pin(pool: &PgPool, org: Uuid, asset: Uuid, blob: Uuid) {
     let snapshot = support::insert_snapshot(pool, &Snap::new(org, asset, "working", 1)).await;
     support::insert_pin(pool, org, asset, snapshot, blob).await;
 }
@@ -128,7 +128,7 @@ async fn a_pinned_blob_with_a_refs_row_is_left_out_of_crdt_once_refs_comes_first
 
 /// Reserves `blob` for `size` bytes with plain SQL, as the guard does: the org row gets the bytes and
 /// the reservation row expires an hour from now.
-async fn reserve_row(pool: &PgPool, org: Uuid, blob: Uuid, size: i64) {
+pub async fn reserve_row(pool: &PgPool, org: Uuid, blob: Uuid, size: i64) {
     sqlx::query(
         "INSERT INTO workspace_org_storage (org_id, reserved_bytes) VALUES ($1, $2) \
          ON CONFLICT (org_id) DO UPDATE \

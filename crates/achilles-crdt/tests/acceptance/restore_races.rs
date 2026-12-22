@@ -3,6 +3,7 @@
 //! transaction open, so each interleaving is the same on every run. Written before the build; do not
 //! edit to make a test pass.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,15 +16,18 @@ use achilles_crdt::{
     ExtractError, ExtractedContent, INITIAL_GENERATION, RestoreOutcome, UnsettledRestore,
     UpdateAck, VersionChange, VersionDenied, VersionError, VersionGuard,
 };
+use achilles_workspace::storage::PgUploadReservationReleaser;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::compaction_support::{
-    self, Writer, append, body_text, content_updated_rows, head, join, key_names, replay,
+    self, Writer, append, body_text, content_updated_rows, head, join, key_names, pins_of, replay,
     restore_to_self, snapshots, update_seqs,
 };
 use crate::duplicate_race::wait_for_lock_waits;
+use crate::reservation_ledger::{pin, reserve_row};
+use crate::support;
 use crate::version_support::{Allow, Between, Doc, Relay, refused, restored};
 
 async fn edited_after_a_version() -> (Doc, Writer, Uuid) {
@@ -325,6 +329,68 @@ async fn restores_appends_and_compactions_at_once_lose_no_acknowledged_update() 
     let state = doc.store.load_state(doc.org, doc.asset).await.unwrap();
     assert_eq!(key_names(&replay(&state)).len(), stored);
     Arc::try_unwrap(doc).ok().unwrap().db.finish().await;
+}
+
+/// A purge of another document deletes a pin and then wants the storage row, a reclaim holds the blob
+/// and waits for that pin, and the restore holds the storage row and waits for the blob.
+#[tokio::test]
+async fn a_restore_ended_to_break_a_deadlock_runs_again() {
+    let (doc, mut writer, version) = edited_after_a_version().await;
+    let reserved = support::blob(doc.pool(), doc.org, 10).await;
+    let shared = support::blob(doc.pool(), doc.org, 10).await;
+    doc.write(&[
+        writer.blob_entry("a", reserved),
+        writer.blob_entry("b", shared),
+    ])
+    .await;
+    reserve_row(doc.pool(), doc.org, reserved, 10).await;
+    let other = support::asset(doc.pool(), doc.org, doc.actor, "doc").await;
+    pin(doc.pool(), doc.org, other, shared).await;
+
+    let mut purge = doc.pool().begin().await.unwrap();
+    sqlx::query("DELETE FROM crdt_snapshot_blob_pins WHERE asset_id = $1")
+        .bind(other)
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+    let mut reclaim = doc.pool().begin().await.unwrap();
+    let reclaiming = tokio::spawn(async move {
+        sqlx::query("DELETE FROM blobs WHERE id = $1")
+            .bind(shared)
+            .execute(&mut *reclaim)
+            .await
+            .map(|_| ())
+    });
+    wait_for_lock_waits(doc.pool(), 1).await;
+    // PostgreSQL looks for a deadlock once, 1 s into a wait. Past it, the reclaim is not the one ended.
+    tokio::time::sleep(Duration::from_millis(1_200)).await;
+    let guard = Arc::new(Allow::default());
+    let restoring = tokio::spawn({
+        let store = compaction_support::store(doc.pool())
+            .with_reservation_releaser(Arc::new(PgUploadReservationReleaser));
+        let (scope, guard) = (doc.scope(), guard.clone());
+        async move {
+            store
+                .restore_version(&scope, version, 1, guard.as_ref())
+                .await
+        }
+    });
+    wait_for_lock_waits(doc.pool(), 2).await;
+    sqlx::query("SELECT 1 FROM workspace_org_storage WHERE org_id = $1 FOR UPDATE")
+        .bind(doc.org)
+        .execute(&mut *purge)
+        .await
+        .unwrap();
+    purge.rollback().await.unwrap();
+    // The pin is back, so the key check keeps the blob.
+    support::expect_sqlstate(join(reclaiming).await, "23503");
+    let done = restored(join(restoring).await);
+    assert_eq!(guard.checks.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        pins_of(doc.pool(), done.previous_version_id.unwrap()).await,
+        BTreeSet::from([reserved, shared])
+    );
+    doc.db.finish().await;
 }
 
 // --- the last attempt, which merges under the head lock ---
