@@ -13,8 +13,8 @@ use achilles_crdt::{
 use uuid::Uuid;
 
 use crate::compaction_support::{
-    Writer, body_text, content_updated_rows, head, join, pending_blob, pins_of, reclaim_blobs,
-    replay, snapshots, update_seqs,
+    self, RecordingReleaser, Writer, body_text, content_updated_rows, head, join, make_ready,
+    pending_blob, pins_of, reclaim_blobs, replay, snapshots, update_seqs,
 };
 use crate::duplicate_race::wait_for_lock_waits;
 use crate::support::{self, Snap};
@@ -324,6 +324,64 @@ async fn b20_the_head_is_flagged_for_a_blob_the_target_lacks_only_while_the_blob
         assert!(!bookkeeping(doc.pool(), version).await.pins_incomplete);
         doc.db.finish().await;
     }
+}
+
+/// Left to the worker, the pin could be put off by restoring to and fro until the blob is reclaimed.
+#[tokio::test]
+async fn b20_a_blob_that_became_ready_is_pinned_by_the_restore_itself() {
+    let doc = Doc::new().await;
+    let releaser = RecordingReleaser::new();
+    let store = compaction_support::store(doc.pool()).with_reservation_releaser(releaser.clone());
+    let mut writer = Writer::default();
+    let uploaded = pending_blob(doc.pool(), doc.org, 10).await;
+    doc.write(&[writer.text("one"), writer.blob_entry("a", uploaded)])
+        .await;
+    let version = doc.name("With picture").await.id;
+    let replaced = support::blob(doc.pool(), doc.org, 10).await;
+    doc.write(&[writer.blob_remove("a"), writer.blob_entry("b", replaced)])
+        .await;
+    make_ready(doc.pool(), doc.org, uploaded).await;
+
+    let done = restored(
+        store
+            .restore_version(&doc.scope(), version, 1, &Allow::default())
+            .await,
+    );
+    let previous = done.previous_version_id.unwrap();
+    assert_eq!(
+        pins_of(doc.pool(), version).await,
+        BTreeSet::from([uploaded])
+    );
+    assert_eq!(
+        pins_of(doc.pool(), previous).await,
+        BTreeSet::from([replaced])
+    );
+    assert!(!head(doc.pool(), doc.asset).await.unwrap().pins_incomplete);
+    // One call for both, before any pin: a second one would lock the storage row after the blobs.
+    let calls = releaser.calls();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0].blob_ids, BTreeSet::from([uploaded, replaced]));
+    assert_eq!(calls[0].pins_visible, 0);
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn b20_a_blob_that_became_ready_is_pinned_also_when_nothing_was_pending() {
+    let doc = Doc::new().await;
+    let mut writer = Writer::default();
+    let blob = pending_blob(doc.pool(), doc.org, 10).await;
+    doc.write(&[writer.text("one"), writer.blob_entry("pic", blob)])
+        .await;
+    let version = doc.name("With picture").await.id;
+    make_ready(doc.pool(), doc.org, blob).await;
+    restored(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &Allow::default())
+            .await,
+    );
+    assert_eq!(pins_of(doc.pool(), version).await, BTreeSet::from([blob]));
+    assert!(!head(doc.pool(), doc.asset).await.unwrap().pins_incomplete);
+    doc.db.finish().await;
 }
 
 #[tokio::test]

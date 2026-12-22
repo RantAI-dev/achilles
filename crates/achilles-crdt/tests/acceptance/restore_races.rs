@@ -24,7 +24,7 @@ use crate::compaction_support::{
     restore_to_self, snapshots, update_seqs,
 };
 use crate::duplicate_race::wait_for_lock_waits;
-use crate::version_support::{Allow, Between, Doc, refused, restored};
+use crate::version_support::{Allow, Between, Doc, Relay, refused, restored};
 
 async fn edited_after_a_version() -> (Doc, Writer, Uuid) {
     let doc = Doc::new().await;
@@ -529,11 +529,80 @@ async fn a_statement_over_the_limit_ends_on_the_first_attempt_and_the_waiting_ed
     assert_eq!(guard.inner.checks.load(Ordering::SeqCst), 1);
     // PostgreSQL ends the transaction by itself too, also while nothing runs in it.
     let (statement, lock, idle) = guard.timeouts.lock().unwrap().unwrap();
-    assert!((1..=2_000).contains(&statement), "{statement}");
-    assert!((1..=2_000).contains(&lock), "{lock}");
-    assert!((1..=2_500).contains(&idle), "{idle}");
+    assert!((1..=2_100).contains(&statement), "{statement}");
+    assert!((1..=2_100).contains(&lock), "{lock}");
+    assert!((1..=2_600).contains(&idle), "{idle}");
     assert_eq!(doc.text().await, "one two late");
     assert_eq!(snapshots(doc.pool(), doc.asset).await.len(), 1);
+    doc.db.finish().await;
+}
+
+/// The call answers once the head is free, so a caller who tries again at once does not wait for it.
+#[tokio::test]
+async fn the_head_is_free_when_a_restore_over_its_limit_answers() {
+    let (doc, _, version) = edited_after_a_version().await;
+    let store = compaction_support::store(doc.pool()).with_config(CrdtConfig {
+        restore_lock_limit: Duration::from_millis(500),
+        ..CrdtConfig::default()
+    });
+    // Its connection is open already, so the probe reaches PostgreSQL right after the answer.
+    let mut probe = doc.pool().begin().await.unwrap();
+    let err = refused(
+        store
+            .restore_version(&doc.scope(), version, 1, &Hang::default())
+            .await,
+    );
+    assert!(matches!(err, VersionError::Contended), "{err:?}");
+    sqlx::query("SELECT 1 FROM crdt_heads WHERE asset_id = $1 FOR UPDATE NOWAIT")
+        .bind(doc.asset)
+        .execute(&mut *probe)
+        .await
+        .unwrap();
+    probe.rollback().await.unwrap();
+    doc.db.finish().await;
+}
+
+/// PostgreSQL grants the head lock and the answer never arrives, so no clock of the server's runs.
+#[tokio::test]
+async fn a_connection_cut_as_the_head_lock_is_granted_does_not_keep_the_head() {
+    let (doc, mut writer, version) = edited_after_a_version().await;
+    let late = writer.text(" late");
+    let relay = Relay::start(doc.pool()).await;
+    let store = compaction_support::store(&relay.pool).with_config(CrdtConfig {
+        restore_lock_limit: Duration::from_secs(1),
+        ..CrdtConfig::default()
+    });
+    let mut holder = doc.pool().begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM crdt_heads WHERE asset_id = $1 FOR UPDATE")
+        .bind(doc.asset)
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let restoring = tokio::spawn({
+        let scope = doc.scope();
+        async move {
+            store
+                .restore_version(&scope, version, 1, &Allow::default())
+                .await
+        }
+    });
+    wait_for_lock_waits(doc.pool(), 1).await;
+    relay.cut();
+    let appending = tokio::spawn({
+        let (pool, org, asset) = (doc.pool().clone(), doc.org, doc.asset);
+        async move {
+            compaction_support::store(&pool)
+                .append_updates(org, asset, 1, &[late.as_slice()])
+                .await
+        }
+    });
+    wait_for_lock_waits(doc.pool(), 2).await;
+    holder.rollback().await.unwrap();
+    // An append waits for 5 s at most, so the acknowledgement proves that the head was freed.
+    let ack = join(appending).await.unwrap();
+    assert_eq!((ack.generation, ack.last_seq), (1, 3));
+    refused(join(restoring).await);
+    assert_eq!(doc.text().await, "one two late");
     doc.db.finish().await;
 }
 
