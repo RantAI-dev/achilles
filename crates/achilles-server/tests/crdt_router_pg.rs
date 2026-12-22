@@ -463,6 +463,22 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
     }
     assert!(!held.is_empty(), "the state route has merge slots to hold");
 
+    let naming = Request::builder()
+        .method("POST")
+        .uri(format!("/v1/crdt/{}/versions", view.id))
+        .header(header::COOKIE, &owner_cookie)
+        .header(header::ORIGIN, WEB_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(r#"{"name":"Draft"}"#))
+        .unwrap();
+    let res = app.clone().oneshot(naming).await.unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::SERVICE_UNAVAILABLE,
+        "naming the live state merges too, so it needs a slot"
+    );
+    assert!(res.headers().contains_key(header::RETRY_AFTER));
+
     let (status, headers, body) = request_state(&app, &owner_cookie, view.id).await;
     assert_eq!(
         status,
