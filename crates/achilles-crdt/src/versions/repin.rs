@@ -145,16 +145,21 @@ async fn referenced_blobs(store: &CrdtStore, version: &Due) -> Result<BTreeSet<U
         .ok_or_else(|| {
             CrdtError::Extract(ExtractError(format!("no extractor for {}", version.kind)))
         })?;
-    let mut tx = begin_request(&store.pool).await?;
-    sqlx::query(READ_ONLY_SQL).execute(&mut *tx).await?;
-    let bytes = prepare::load_snapshot(&mut tx, store, version.org_id, version.id).await?;
-    tx.commit().await?;
+    let bytes = content_of(store, version).await?;
     tokio::task::spawn_blocking(move || {
         let doc = merge::replay(Some(&bytes), &[])?;
         Ok::<_, CrdtError>(extractor.extract(&doc)?.blob_ids)
     })
     .await
     .map_err(|err| CrdtError::Extract(ExtractError(format!("the extract task failed: {err}"))))?
+}
+
+async fn content_of(store: &CrdtStore, version: &Due) -> Result<Vec<u8>, CrdtError> {
+    let mut tx = begin_request(&store.pool).await?;
+    sqlx::query(READ_ONLY_SQL).execute(&mut *tx).await?;
+    let bytes = prepare::load_snapshot(&mut tx, store, version.org_id, version.id).await?;
+    tx.commit().await?;
+    Ok(bytes)
 }
 
 /// How long until the next check of a version superseded `age` ago. A cancelled ready upload is

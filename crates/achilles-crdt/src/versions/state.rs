@@ -1,14 +1,16 @@
 //! The read phase of naming the live state (plan P3): one REPEATABLE READ transaction reads the head,
 //! its snapshot and the pending updates, and the merge runs after it on a blocking thread.
 
+use std::sync::Arc;
+
 use uuid::Uuid;
 
 use super::{VersionError, VersionScope};
 use crate::INITIAL_GENERATION;
-use crate::compact::prepare::{self, MergeInput, READ_ONLY_SQL};
+use crate::compact::prepare::{self, HeadRead, MergeInput, READ_ONLY_SQL};
 use crate::compact::{CompactKind, MergePlan, merge};
 use crate::error::CrdtError;
-use crate::extract::ExtractError;
+use crate::extract::{CompactionExtractor, ExtractError};
 use crate::store::CrdtStore;
 
 /// What the read saw: the head values the write phase compares under the head lock, and the content.
@@ -30,10 +32,13 @@ pub(super) enum Content {
     Merged(Box<MergePlan>),
 }
 
-pub(super) async fn read(
+type Merge = (MergeInput, Arc<dyn CompactionExtractor>);
+
+/// The transaction of [`read`]: the head, and what a merge needs when updates are pending.
+async fn load(
     store: &CrdtStore,
     scope: &VersionScope,
-) -> Result<LiveState, VersionError> {
+) -> Result<(Option<HeadRead>, Option<Merge>), VersionError> {
     let asset_id = scope.asset_id;
     let mut tx = achilles_db::begin_request(&store.pool)
         .await
@@ -72,7 +77,14 @@ pub(super) async fn read(
         _ => None,
     };
     tx.commit().await.map_err(CrdtError::from)?;
+    Ok((head, pending))
+}
 
+pub(super) async fn read(
+    store: &CrdtStore,
+    scope: &VersionScope,
+) -> Result<LiveState, VersionError> {
+    let (head, pending) = load(store, scope).await?;
     let current = head.and_then(|head| head.current_snapshot_id);
     let content = match (pending, current) {
         (Some((input, extractor)), _) => {
