@@ -1464,6 +1464,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/crdt/{assetId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the kept versions of one document, newest first. */
+        get: operations["list_document_versions"];
+        put?: never;
+        /** Keeps the live state of one document as a named version. */
+        post: operations["name_live_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/crdt/{assetId}/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Names or renames one kept version. */
+        patch: operations["name_document_version"];
+        trace?: never;
+    };
     "/v1/crdt/{assetId}/ws-ticket": {
         parameters: {
             query?: never;
@@ -3214,6 +3249,26 @@ export interface components {
             data: components["schemas"]["DirectoryEntryResponse"][];
             nextCursor?: string | null;
         };
+        DocumentVersion: {
+            createdAt: string;
+            id: string;
+            isCurrent: boolean;
+            kind: components["schemas"]["DocumentVersionKind"];
+            name: string | null;
+            namedBy: null | components["schemas"]["DocumentVersionAuthor"];
+        };
+        DocumentVersionAuthor: {
+            displayName: string;
+            id: string;
+        };
+        /** @enum {string} */
+        DocumentVersionKind: "named" | "checkpoint";
+        DocumentVersionList: {
+            data: components["schemas"]["DocumentVersion"][];
+            /** Format: int64 */
+            generation: number;
+            nextCursor: string | null;
+        };
         /** @description Response body for `GET /v1/blobs/{id}/download`. */
         DownloadBlobResponse: {
             blob: components["schemas"]["BlobResource"];
@@ -3713,6 +3768,10 @@ export interface components {
         /** @description Request body to move an asset: a Space id, or explicit `null` for My Drive. */
         MoveAssetRequest: {
             spaceId: string | null;
+        };
+        NameVersionRequest: {
+            /** @description 1 to 120 characters after trimming, without control characters. */
+            name: string;
         };
         /** @description Keyset page of notifications. */
         NotificationPageResponse: {
@@ -10734,6 +10793,209 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying */
                     "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_document_versions: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 100) */
+                limit?: string;
+                /** @description The nextCursor of the page before */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersionList"];
+                };
+            };
+            /** @description Invalid assetId, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No view access, or the asset is missing, foreign, trashed, or of a kind with no handler */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    name_live_document_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NameVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The named version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description Invalid assetId, name or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No view access, or the asset is missing, foreign, trashed, or of a kind with no handler */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many merges at once, or the document changed during every attempt */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    name_document_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+                /** @description Version ID (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NameVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The named version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description Invalid assetId, versionId, name or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is not visible, or it has no kept version with this id */
+            404: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
