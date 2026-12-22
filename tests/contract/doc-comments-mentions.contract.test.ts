@@ -53,7 +53,7 @@ async function directory(t: ContractTarget) {
 
 const entry = (who: Person, displayName: string, isGuest = false) => ({ id: who.userId, displayName, isGuest });
 
-describeContract("docs-comments", (target) => {
+describeContract("docs.comments", (target) => {
   describe("mentions", () => {
     test("P1: an unknown id, another organization, a deactivated member, no access and a viewer get one identical refusal", async () => {
       const t = target();

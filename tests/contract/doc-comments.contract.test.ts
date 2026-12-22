@@ -111,7 +111,7 @@ async function expectUntouched(t: ContractTarget, s: Seeded): Promise<void> {
   expect((await listThreads(t, s.owner, s.assetId, "?status=all")).data.map((x) => x.id)).toEqual([s.thread.id]);
 }
 
-describeContract("docs-comments", (target) => {
+describeContract("docs.comments", (target) => {
   describe("role matrix", () => {
     test("M1: without view access every route is 404: no grant, another organization, a missing asset, another kind", async () => {
       const t = target();

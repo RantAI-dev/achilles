@@ -56,5 +56,5 @@ export const MIGRATED_MODULES: readonly string[] = [
   'workspace-files',
   'workspace-downloads',
   // Docs comment threads and mentions on both doors; the screens come with the editor.
-  'docs-comments',
+  'docs.comments',
 ];

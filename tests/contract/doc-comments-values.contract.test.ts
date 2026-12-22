@@ -44,7 +44,7 @@ async function expectFields(res: Response, ...fields: string[]): Promise<void> {
   expect(fieldsOf(envelope).sort()).toEqual([...fields].sort());
 }
 
-describeContract("docs-comments", (target) => {
+describeContract("docs.comments", (target) => {
   describe("shape and anchors", () => {
     test("V1: a new thread has exactly its fields, the anchor bytes as sent and the quote verbatim", async () => {
       const t = target();

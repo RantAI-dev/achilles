@@ -33,7 +33,7 @@ setDefaultTimeout(60_000);
 
 const key = () => `k-${Bun.randomUUIDv7()}`;
 
-describeContract("docs-comments", (target) => {
+describeContract("docs.comments", (target) => {
   describe("threads", () => {
     test("T1: a reply counts and reopens a resolved thread", async () => {
       const t = target();
