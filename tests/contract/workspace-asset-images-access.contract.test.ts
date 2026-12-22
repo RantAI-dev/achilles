@@ -81,6 +81,37 @@ describeContract("workspace-files", (target) => {
     await expectErrorEnvelope(await downloadImage(target(), stranger, assetId, blobId), "not_found");
   });
 
+  test("the owner of a document in a Space who may no longer edit that Space is 403", async () => {
+    const { owner: admin } = await ownerWithDoc(target());
+    const author = await person(target(), "member", admin.orgId);
+    const space = await json<{ id: string }>(
+      await api(target(), "POST", "/v1/workspace/spaces", {
+        cookie: admin.cookie,
+        body: { name: "Site reports", visibility: "private", defaultAccess: "view" },
+      }),
+      201,
+    );
+    const setRole = async (role: "manager" | "member") => {
+      const path = `/v1/workspace/spaces/${space.id}/members/${author.userId}`;
+      const res = await api(target(), "PUT", path, { cookie: admin.cookie, body: { role } });
+      expect(res.ok).toBe(true);
+    };
+    await setRole("manager");
+    const made = await json<{ id: string }>(
+      await api(target(), "POST", "/v1/workspace/assets", {
+        cookie: author.cookie,
+        body: { kind: "doc", title: "Weekly site report", spaceId: space.id },
+      }),
+      201,
+    );
+    const blobId = await plainImage(target(), author);
+    await registered(target(), author, made.id, blobId);
+
+    await setRole("member");
+    await expectErrorEnvelope(await register(target(), author, made.id, blobId), "permission_denied");
+    expect(await downloadedBytes(target(), author, made.id, blobId)).toEqual(png().bytes);
+  });
+
   test("a paste needs a live document the caller can view that has the image", async () => {
     const { owner, assetId: source } = await ownerWithDoc(target());
     const blobId = await docImage(target(), owner, source);
