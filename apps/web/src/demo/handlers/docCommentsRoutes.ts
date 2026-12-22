@@ -306,12 +306,12 @@ function handleDeleteComment(ctx: RequestContext): Response {
     deleted = store.dropThread(threadId);
     ctx.store.audit(orgId, 'docs.comment_thread_deleted', 'doc_comment_thread', threadId, {
       assetId, threadId, rootCommentId, authorId: comment.authorId,
-    });
+    }, userId);
   } else {
     store.comments.delete(commentId);
     ctx.store.audit(orgId, 'docs.comment_deleted', 'doc_comment', commentId, {
       assetId, threadId, commentId, authorId: comment.authorId,
-    });
+    }, userId);
   }
   recountDeletedComments(ctx.store, orgId, deleted);
   return noContentResponse(ctx.requestId);
