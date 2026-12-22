@@ -99,8 +99,12 @@ pub struct OfficeImportJob {
     pub updated_at_ms: i64,
     pub started_at_ms: Option<i64>,
     pub finished_at_ms: Option<i64>,
-    /// The running claim's expiry in epoch milliseconds; the claim token for settlement.
+    /// The running claim's expiry in epoch milliseconds.
     pub lease_expires_at_ms: Option<i64>,
+    /// The live claim's id while running; stale workers cannot settle under another id.
+    pub claim_id: Option<Uuid>,
+    /// The active source blob while queued/running (the FK that blocks blob deletion).
+    pub active_source_blob_id: Option<Uuid>,
 }
 
 impl OfficeImportJob {
@@ -144,11 +148,16 @@ mod tests {
     use super::*;
 
     fn job(status: OfficeImportJobStatus) -> OfficeImportJob {
+        let source_blob_id = Uuid::now_v7();
+        let active_source_blob_id = match status {
+            OfficeImportJobStatus::Queued | OfficeImportJobStatus::Running => Some(source_blob_id),
+            _ => None,
+        };
         OfficeImportJob {
             id: Uuid::now_v7(),
             org_id: Uuid::now_v7(),
             created_by: Uuid::now_v7(),
-            source_blob_id: Uuid::now_v7(),
+            source_blob_id,
             format: "xlsx".to_owned(),
             target_space_id: None,
             status,
@@ -165,6 +174,8 @@ mod tests {
             finished_at_ms: None,
             lease_expires_at_ms: (status == OfficeImportJobStatus::Running)
                 .then_some(1_796_292_060_500),
+            claim_id: (status == OfficeImportJobStatus::Running).then(Uuid::now_v7),
+            active_source_blob_id,
         }
     }
 

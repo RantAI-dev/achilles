@@ -251,6 +251,171 @@ fn both_attack_fixtures_are_refused_inside_every_zip_format() {
     }
 }
 
+fn eocd_pos(bytes: &[u8]) -> usize {
+    bytes
+        .windows(4)
+        .rposition(|window| window == [0x50, 0x4B, 0x05, 0x06])
+        .unwrap()
+}
+
+fn patch_eocd(bytes: &mut [u8], field_offset: usize, value: &[u8]) {
+    let at = eocd_pos(bytes) + field_offset;
+    bytes[at..at + value.len()].copy_from_slice(value);
+}
+
+/// A one-entry stored archive whose classic EOCD is replaced by a ZIP64 footer declaring
+/// `declared` entries over a directory that physically holds one.
+fn zip64_declaring(declared: u64) -> Vec<u8> {
+    let mut bytes = stored_zip(&[("word/document.xml", b"<x/>".as_slice())]);
+    let classic = eocd_pos(&bytes);
+    let cd_size = u32::from_le_bytes(bytes[classic + 12..classic + 16].try_into().unwrap());
+    let cd_offset = u32::from_le_bytes(bytes[classic + 16..classic + 20].try_into().unwrap());
+    bytes.truncate(classic);
+    let zip64_offset = bytes.len() as u64;
+    bytes.extend_from_slice(&0x0606_4B50_u32.to_le_bytes());
+    bytes.extend_from_slice(&44_u64.to_le_bytes());
+    bytes.extend_from_slice(&45_u16.to_le_bytes());
+    bytes.extend_from_slice(&45_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&declared.to_le_bytes());
+    bytes.extend_from_slice(&declared.to_le_bytes());
+    bytes.extend_from_slice(&u64::from(cd_size).to_le_bytes());
+    bytes.extend_from_slice(&u64::from(cd_offset).to_le_bytes());
+    bytes.extend_from_slice(&0x0706_4B50_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    bytes.extend_from_slice(&zip64_offset.to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&0x0605_4B50_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+    bytes.extend_from_slice(&0xFFFF_u16.to_le_bytes());
+    bytes.extend_from_slice(&0xFFFF_FFFF_u32.to_le_bytes());
+    bytes.extend_from_slice(&0xFFFF_FFFF_u32.to_le_bytes());
+    bytes.extend_from_slice(&0_u16.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn declared_count_over_the_cap_is_refused_before_any_walk() {
+    // Classic footer: zero-sized directory claiming 40,000 entries.
+    let mut classic = stored_zip(&[("word/document.xml", b"<x/>".as_slice())]);
+    patch_eocd(&mut classic, 8, &40_000_u16.to_le_bytes());
+    patch_eocd(&mut classic, 10, &40_000_u16.to_le_bytes());
+    patch_eocd(&mut classic, 12, &0_u32.to_le_bytes());
+    let err = extract_safe_entries(&classic, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::PayloadTooLarge);
+    assert_eq!(err.status(), 413);
+
+    // ZIP64 footer: 40,000,000 declared entries over one physical header.
+    let zip64 = zip64_declaring(40_000_000);
+    let err = extract_safe_entries(&zip64, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::PayloadTooLarge);
+    assert_eq!(err.status(), 413);
+    assert_eq!(err.code(), "payload_too_large");
+}
+
+#[test]
+fn declared_count_mismatch_and_multi_disk_are_invalid() {
+    // Directory covers one entry; the footer declares two.
+    let mut mismatch = stored_zip(&[("word/document.xml", b"<x/>".as_slice())]);
+    patch_eocd(&mut mismatch, 8, &2_u16.to_le_bytes());
+    patch_eocd(&mut mismatch, 10, &2_u16.to_le_bytes());
+    let err = extract_safe_entries(&mismatch, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::Invalid);
+    assert_eq!(err.status(), 400);
+
+    let mut multi_disk = stored_zip(&[("word/document.xml", b"<x/>".as_slice())]);
+    patch_eocd(&mut multi_disk, 4, &1_u16.to_le_bytes());
+    let err = extract_safe_entries(&multi_disk, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::Invalid);
+    assert_eq!(err.status(), 400);
+}
+
+/// An archive whose first entry's Unicode Path field (0x7075, in the Central Directory
+/// only) resolves to the second entry's raw name.
+fn unicode_override_zip() -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    let unicode_path = b"word/document.xml";
+    for (index, (name, path)) in [
+        ("a.xml", Some(unicode_path.as_slice())),
+        ("word/document.xml", None),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let _ = index;
+        let data: &[u8] = b"<x/>";
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        let size = data.len() as u32;
+        out.extend_from_slice(&0x0403_4B50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&size.to_le_bytes());
+        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(data);
+
+        let mut extra = Vec::new();
+        if let Some(path) = path {
+            extra.extend_from_slice(&0x7075_u16.to_le_bytes());
+            extra.extend_from_slice(&((5 + path.len()) as u16).to_le_bytes());
+            extra.push(1_u8);
+            extra.extend_from_slice(&crc32(name.as_bytes()).to_le_bytes());
+            extra.extend_from_slice(path);
+        }
+        central.extend_from_slice(&0x0201_4B50_u32.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&20_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&crc.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&size.to_le_bytes());
+        central.extend_from_slice(&(name.len() as u16).to_le_bytes());
+        central.extend_from_slice(&(extra.len() as u16).to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u16.to_le_bytes());
+        central.extend_from_slice(&0_u32.to_le_bytes());
+        central.extend_from_slice(&offset.to_le_bytes());
+        central.extend_from_slice(name.as_bytes());
+        central.extend_from_slice(&extra);
+    }
+    let central_offset = out.len() as u32;
+    let central_size = central.len() as u32;
+    out.extend_from_slice(&central);
+    out.extend_from_slice(&0x0605_4B50_u32.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&central_size.to_le_bytes());
+    out.extend_from_slice(&central_offset.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn unicode_path_override_of_another_entry_is_invalid() {
+    let bytes = unicode_override_zip();
+    let err = extract_safe_entries(&bytes, OfficeFormat::Docx).unwrap_err();
+    assert_eq!(err, OfficeError::Invalid);
+    assert_eq!(err.status(), 400);
+    assert_eq!(err.code(), "invalid_request");
+}
+
 #[test]
 fn csv_raw_size_cap_is_enforced() {
     assert!(check_raw_size(b"a,b,c", OfficeFormat::Csv).is_ok());

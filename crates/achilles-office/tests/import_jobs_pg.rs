@@ -138,6 +138,27 @@ impl OfficeImportHandler for PrepareFailHandler {
     }
 }
 
+/// Panics while constructing the future, before anything is returned to poll.
+struct SyncPanicPrepareHandler;
+
+impl OfficeImportHandler for SyncPanicPrepareHandler {
+    fn prepare<'a>(
+        &'a self,
+        _job: &'a OfficeImportJob,
+    ) -> BoxFuture<'a, Result<PreparedImport, OfficeError>> {
+        panic!("boom before the future exists")
+    }
+
+    fn commit<'a>(
+        &'a self,
+        _tx: &'a mut PgConnection,
+        _job: &'a OfficeImportJob,
+        _prepared: PreparedImport,
+    ) -> BoxFuture<'a, Result<Uuid, OfficeError>> {
+        Box::pin(async { Ok(Uuid::now_v7()) })
+    }
+}
+
 struct PanicPrepareHandler;
 
 impl OfficeImportHandler for PanicPrepareHandler {
@@ -728,5 +749,216 @@ async fn jobs_are_org_scoped_for_read_and_cancel() {
 
     let view = service.get_job(org_id, job_id).await.unwrap().unwrap();
     assert_eq!(view.status.as_str(), "queued");
+    db.finish().await;
+}
+
+async fn assert_blob_delete_blocked(pool: &PgPool, blob_id: Uuid) {
+    let err = sqlx::query("DELETE FROM blobs WHERE id = $1")
+        .bind(blob_id)
+        .execute(pool)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&err, sqlx::Error::Database(db) if db.code().as_deref() == Some("23503")),
+        "expected FK violation, got {err:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn active_job_blocks_source_blob_delete_until_terminal() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = Arc::new(default_service(db.pool.clone(), guard.clone()));
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    // Queued: the active-source FK keeps the blob (and cancel/reclaim honest).
+    assert_blob_delete_blocked(&db.pool, source).await;
+
+    // Running: still blocked.
+    let handler = Arc::new(BlockingPrepareHandler {
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        counters: Arc::new(Counters::default()),
+    });
+    let entered = Arc::clone(&handler.entered);
+    let release = Arc::clone(&handler.release);
+    let running_service = Arc::clone(&service);
+    let running = tokio::spawn(async move {
+        running_service
+            .run_job(org_id, job_id, handler.as_ref())
+            .await
+    });
+    entered.notified().await;
+    assert_blob_delete_blocked(&db.pool, source).await;
+
+    // Terminal (cancelled): the delete goes through.
+    service.cancel_job(org_id, job_id).await.unwrap();
+    release.notify_one();
+    let _ = running.await.unwrap().unwrap();
+    let deleted = sqlx::query("DELETE FROM blobs WHERE id = $1")
+        .bind(source)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(deleted.rows_affected(), 1);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn organization_delete_cascades_cleanly_with_a_queued_job() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let service = default_service(db.pool.clone(), RecordingGuard::default());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    enqueue(&service, org_id, user, source).await;
+
+    sqlx::query("DELETE FROM organizations WHERE id = $1")
+        .bind(org_id)
+        .execute(&db.pool)
+        .await
+        .unwrap();
+    let jobs: i64 = sqlx::query_scalar("SELECT count(*) FROM office_import_jobs WHERE org_id = $1")
+        .bind(org_id)
+        .fetch_one(&db.pool)
+        .await
+        .unwrap();
+    assert_eq!(jobs, 0);
+    db.finish().await;
+}
+
+async fn expire_lease(pool: &PgPool, org_id: Uuid, job_id: Uuid) {
+    sqlx::query(
+        "UPDATE office_import_jobs \
+         SET lease_expires_at = clock_timestamp() - interval '1 second' \
+         WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(job_id)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn expired_lease_at_settlement_refuses_commit_then_recovery_settles() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = Arc::new(default_service(db.pool.clone(), guard.clone()));
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    let counters = Arc::new(Counters::default());
+    let handler = Arc::new(BlockingPrepareHandler {
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        counters: Arc::clone(&counters),
+    });
+    let entered = Arc::clone(&handler.entered);
+    let release = Arc::clone(&handler.release);
+    let running_service = Arc::clone(&service);
+    let running = tokio::spawn(async move {
+        running_service
+            .run_job(org_id, job_id, handler.as_ref())
+            .await
+    });
+    entered.notified().await;
+    expire_lease(&db.pool, org_id, job_id).await;
+    release.notify_one();
+
+    let err = running.await.unwrap().unwrap_err();
+    assert!(matches!(err, OfficeError::Internal(_)), "{err:?}");
+    assert_eq!(err.status(), 500);
+    assert_eq!(counters.commit.load(Ordering::SeqCst), 0);
+    assert!(guard.released().is_empty());
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 0);
+    let view = service.get_job(org_id, job_id).await.unwrap().unwrap();
+    assert_eq!(view.status.as_str(), "running");
+
+    // Recovery settles the abandoned claim exactly once.
+    assert_eq!(
+        service.recover_expired_running_jobs(org_id).await.unwrap(),
+        1
+    );
+    let view = service.get_job(org_id, job_id).await.unwrap().unwrap();
+    assert_eq!(view.status.as_str(), "failed");
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn stale_worker_cannot_settle_after_a_reclaim() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = Arc::new(default_service(db.pool.clone(), guard.clone()));
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    let stale_counters = Arc::new(Counters::default());
+    let stale = Arc::new(BlockingPrepareHandler {
+        entered: Arc::new(Notify::new()),
+        release: Arc::new(Notify::new()),
+        counters: Arc::clone(&stale_counters),
+    });
+    let entered = Arc::clone(&stale.entered);
+    let release = Arc::clone(&stale.release);
+    let running_service = Arc::clone(&service);
+    let stale_run = tokio::spawn(async move {
+        running_service
+            .run_job(org_id, job_id, stale.as_ref())
+            .await
+    });
+    entered.notified().await;
+    expire_lease(&db.pool, org_id, job_id).await;
+
+    // A second worker reclaims with a fresh claim id and settles the job.
+    let fresh_counters = Arc::new(Counters::default());
+    let fresh = OkHandler {
+        asset: Uuid::now_v7(),
+        counters: Arc::clone(&fresh_counters),
+    };
+    let settled = service.run_job(org_id, job_id, &fresh).await.unwrap();
+    assert_eq!(settled.status.as_str(), "succeeded");
+    assert_eq!(guard.released(), vec![source]);
+
+    // The stale worker finishes prepare late: its settle must change nothing.
+    release.notify_one();
+    let late = stale_run.await.unwrap().unwrap();
+    assert_eq!(late.status.as_str(), "succeeded");
+    assert_eq!(stale_counters.commit.load(Ordering::SeqCst), 0);
+    assert_eq!(fresh_counters.commit.load(Ordering::SeqCst), 1);
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
+    db.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sync_panic_in_prepare_settles_failed_and_releases_once() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    let guard = RecordingGuard::default();
+    let service = default_service(db.pool.clone(), guard.clone());
+    let source = blob(&db.pool, org_id, Some(user), "ready").await;
+    let job_id = enqueue(&service, org_id, user, source).await;
+
+    let view = service
+        .run_job(org_id, job_id, &SyncPanicPrepareHandler)
+        .await
+        .unwrap();
+    assert_eq!(view.status.as_str(), "failed");
+    let error = view.error.unwrap();
+    assert_eq!(error.code, ErrorCode::Internal.as_str());
+    assert_eq!(error.message, "Something went wrong on our side.");
+    assert_eq!(guard.released(), vec![source]);
+    assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
     db.finish().await;
 }
