@@ -513,22 +513,10 @@ impl DocsCommentsService {
             store::list_thread_participants(&mut tx, access.caller.org_id, asset_id, thread_id)
                 .await
                 .map_err(CommentsError::Database)?;
-        let raw_reply_recipients =
+        // Not filtered by access here: the notification consumer drops whoever may no longer
+        // comment, without a permission query per participant under these locks.
+        let reply_recipients =
             reply_notification_recipients(prior_participants, access.caller.user_id, &mentions);
-        let reply_holders = self
-            .workspace
-            .document_role_holders(
-                &mut tx,
-                access.caller.org_id,
-                asset_id,
-                AssetRole::Commenter,
-                &raw_reply_recipients,
-            )
-            .await?;
-        let reply_recipients: Vec<Uuid> = raw_reply_recipients
-            .into_iter()
-            .filter(|id| reply_holders.contains(id))
-            .collect();
 
         store::insert_reply_and_reopen(
             &mut tx,
