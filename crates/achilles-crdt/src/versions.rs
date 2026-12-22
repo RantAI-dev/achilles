@@ -5,6 +5,7 @@
 mod list;
 mod name;
 pub(crate) mod repin;
+mod restore;
 mod state;
 
 use std::error::Error;
@@ -70,7 +71,17 @@ pub struct VersionPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum VersionChange {
-    Named { version_id: Uuid, name: String },
+    Named {
+        version_id: Uuid,
+        name: String,
+    },
+    Restored {
+        version_id: Uuid,
+        /// The kept version of the state that was replaced.
+        previous_version_id: Option<Uuid>,
+        /// The document's new generation.
+        generation: i64,
+    },
 }
 
 /// Why a guard stopped a call.
@@ -85,6 +96,41 @@ pub enum VersionDenied {
     /// The check or the audit row failed.
     #[error("the version guard failed")]
     Failed(#[source] Box<dyn Error + Send + Sync>),
+}
+
+/// A finished restore.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Restored {
+    /// The version that is the live state now, read from its locked row.
+    pub version: Version,
+    /// The document's new generation.
+    pub generation: i64,
+    /// The kept version of the state that was replaced. `None` when there was no state.
+    pub previous_version_id: Option<Uuid>,
+}
+
+/// How a restore ended. The caller owns the document's rooms, so it needs to know whether a commit was
+/// tried: after one, whatever its result, the rooms of the old generation must close.
+#[derive(Debug)]
+pub enum RestoreOutcome {
+    /// Nothing was committed and nothing changed.
+    Refused(VersionError),
+    /// A commit was tried and its result is known. An error means that it did not land.
+    Settled(Result<Restored, VersionError>),
+    /// The reply of the commit was lost, and so was the question whether it landed. Ask again with
+    /// [`CrdtStore::settle_restore`].
+    Unsettled(UnsettledRestore),
+}
+
+/// A restore whose commit may have landed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsettledRestore {
+    pub org_id: Uuid,
+    pub asset_id: Uuid,
+    /// The generation the document has if the commit landed.
+    pub generation: i64,
+    /// The restore's outbox row, which exists only if the commit landed.
+    pub(crate) outbox_id: Uuid,
 }
 
 /// Judges and records a version call on its own transaction. An error rolls the call back.
@@ -107,6 +153,9 @@ pub enum VersionError {
     /// The asset does not exist, or it has no kept version with that id.
     #[error("version not found")]
     NotFound,
+    /// The document's generation is not the one the caller expected.
+    #[error("the document is at another generation")]
+    StaleGeneration,
     /// The head moved before every attempt. The caller may try again.
     #[error("the document changed during every attempt")]
     Contended,
@@ -147,5 +196,22 @@ impl CrdtStore {
         guard: &dyn VersionGuard,
     ) -> Result<Version, VersionError> {
         name::live_state(self, scope, name, guard).await
+    }
+
+    /// Makes the kept version `version_id` the live state under a new generation and keeps the state it
+    /// replaces. `expected_generation` is the generation the caller last saw.
+    pub async fn restore_version(
+        &self,
+        scope: &VersionScope,
+        version_id: Uuid,
+        expected_generation: i64,
+        guard: &dyn VersionGuard,
+    ) -> RestoreOutcome {
+        restore::run(self, scope, version_id, expected_generation, guard).await
+    }
+
+    /// Whether the commit of `restore` landed. Waits for its transaction to end, so the answer is final.
+    pub async fn settle_restore(&self, restore: &UnsettledRestore) -> Result<bool, CrdtError> {
+        restore::landed(self, restore).await
     }
 }

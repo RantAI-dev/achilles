@@ -6,8 +6,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use achilles_crdt::{
-    BoxFuture, CrdtStore, INITIAL_GENERATION, Version, VersionChange, VersionDenied, VersionGuard,
-    VersionScope,
+    BoxFuture, CrdtStore, INITIAL_GENERATION, RestoreOutcome, Restored, Version, VersionChange,
+    VersionDenied, VersionError, VersionGuard, VersionScope,
 };
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
@@ -197,4 +197,20 @@ pub async fn bookkeeping(pool: &PgPool, snapshot: Uuid) -> Bookkeeping {
     .fetch_one(pool)
     .await
     .unwrap()
+}
+
+/// The result of a restore that must have succeeded.
+pub fn restored(outcome: RestoreOutcome) -> Restored {
+    match outcome {
+        RestoreOutcome::Settled(Ok(done)) => done,
+        other => panic!("the restore did not succeed: {other:?}"),
+    }
+}
+
+/// The error of a restore that must have been refused before a commit.
+pub fn refused(outcome: RestoreOutcome) -> VersionError {
+    match outcome {
+        RestoreOutcome::Refused(err) => err,
+        other => panic!("the restore was not refused: {other:?}"),
+    }
 }

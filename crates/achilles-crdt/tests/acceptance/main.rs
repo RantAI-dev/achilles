@@ -26,6 +26,8 @@ mod duplicate_rules;
 mod org_delete_race;
 mod quota_purge;
 mod reservation_ledger;
+mod restore;
+mod restore_races;
 mod schema;
 mod support;
 mod version_races;

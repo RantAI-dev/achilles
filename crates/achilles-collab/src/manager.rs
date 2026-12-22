@@ -208,6 +208,12 @@ impl RoomManager {
         ask_all(senders, |done| RoomMsg::CloseAsset { done }).await;
     }
 
+    /// [`close_asset`](Self::close_asset), but only a room whose generation is below `generation`. A
+    /// room that is still loading is judged once its load is in.
+    pub async fn close_asset_below(&self, asset_id: Uuid, generation: i64) {
+        let _not_built_yet = (asset_id, generation);
+    }
+
     /// Drains the rooms at shutdown: each room is closed and checkpointed, and pending checkpoints
     /// are awaited for at most `shutdown_checkpoint_wait` (plan item 16).
     pub async fn shutdown(&self) {

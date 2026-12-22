@@ -5,12 +5,21 @@ use std::sync::Arc;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::workspace_hooks::{NoopUploadReservationReleaser, UploadReservationReleaser};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::sync::Notify;
 
 use crate::config::CrdtConfig;
 use crate::extract::CompactionExtractor;
+use crate::handler::BoxFuture;
 use crate::snapshot::{PgSnapshotStore, SnapshotStore};
+
+/// Replaces the commit of a restore, so a test can lose its reply while the transaction settles.
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(Transaction<'static, Postgres>) -> BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
 
 /// Appends Yjs updates to an asset's head and reads its state back. Snapshot bytes go through the
 /// [`SnapshotStore`], compaction through the registered extractors.
@@ -21,6 +30,7 @@ pub struct CrdtStore {
     pub(crate) releaser: Arc<dyn UploadReservationReleaser<PgConnection>>,
     pub(crate) config: CrdtConfig,
     pub(crate) outbox_wake: Option<Arc<Notify>>,
+    pub(crate) commit_seam: Option<CommitSeam>,
 }
 
 impl CrdtStore {
@@ -34,6 +44,7 @@ impl CrdtStore {
             releaser: Arc::new(NoopUploadReservationReleaser),
             config: CrdtConfig::default(),
             outbox_wake: None,
+            commit_seam: None,
         }
     }
 
@@ -67,6 +78,13 @@ impl CrdtStore {
     /// Wakes the outbox dispatcher after a compaction commits.
     pub fn with_outbox_wake(mut self, wake: Arc<Notify>) -> Self {
         self.outbox_wake = Some(wake);
+        self
+    }
+
+    /// Installs the commit seam of the commit-outcome tests. Production wiring never sets it.
+    #[doc(hidden)]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
         self
     }
 }

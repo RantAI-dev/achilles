@@ -1,0 +1,467 @@
+//! A restore against a writer that lands between its read and the head lock, and against a commit whose
+//! reply is lost. The guard double writes at exactly that point, and the commit seam holds the
+//! transaction open, so each interleaving is the same on every run. Written before the build; do not
+//! edit to make a test pass.
+
+use std::io;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use achilles_crdt::{
+    BoxFuture, CommitSeam, CompactKind, INITIAL_GENERATION, RestoreOutcome, UnsettledRestore,
+    VersionError,
+};
+use sqlx::PgPool;
+use tokio::sync::Notify;
+use uuid::Uuid;
+
+use crate::compaction_support::{
+    self, Writer, append, body_text, content_updated_rows, head, join, key_names, replay,
+    restore_to_self, snapshots, update_seqs,
+};
+use crate::duplicate_race::wait_for_lock_waits;
+use crate::version_support::{Allow, Between, Doc, refused, restored};
+
+async fn edited_after_a_version() -> (Doc, Writer, Uuid) {
+    let doc = Doc::new().await;
+    let mut writer = Writer::default();
+    doc.write(&[writer.text("one")]).await;
+    let version = doc.name("First").await.id;
+    doc.write(&[writer.text(" two")]).await;
+    (doc, writer, version)
+}
+
+type Write = Box<dyn Fn(usize) -> BoxFuture<'static, ()> + Send + Sync>;
+
+/// Appends one prepared update per attempt, then compacts when `compacted`.
+fn edits(doc: &Doc, updates: Vec<Vec<u8>>, compacted: bool) -> Write {
+    let (pool, org, asset) = (doc.pool().clone(), doc.org, doc.asset);
+    Box::new(move |attempt| {
+        let (pool, update) = (pool.clone(), updates[attempt].clone());
+        Box::pin(async move {
+            let store = compaction_support::store(&pool);
+            append(&store, org, asset, INITIAL_GENERATION, &[update]).await;
+            if compacted {
+                store.compact(asset, CompactKind::Working).await.unwrap();
+            }
+        })
+    })
+}
+
+/// The text of a kept version, read by restoring it at `generation`.
+async fn text_of_version(doc: &Doc, version: Uuid, generation: i64) -> String {
+    restored(
+        doc.store
+            .restore_version(&doc.scope(), version, generation, &Allow::default())
+            .await,
+    );
+    doc.text().await
+}
+
+#[tokio::test]
+async fn an_acknowledged_update_in_between_is_in_the_kept_state() {
+    for compacted in [false, true] {
+        let (doc, mut writer, version) = edited_after_a_version().await;
+        let guard = Between::new(1, edits(&doc, vec![writer.text(" three")], compacted));
+        let done = restored(
+            doc.store
+                .restore_version(&doc.scope(), version, 1, &guard)
+                .await,
+        );
+        assert_eq!(
+            guard.inner.checks.load(Ordering::SeqCst),
+            2,
+            "compacted: {compacted}"
+        );
+        assert_eq!(doc.text().await, "one");
+        let kept = text_of_version(&doc, done.previous_version_id.unwrap(), 2).await;
+        assert_eq!(kept, "one two three", "compacted: {compacted}");
+        doc.db.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn a_restore_ends_although_someone_types_before_every_attempt() {
+    let (doc, mut writer, version) = edited_after_a_version().await;
+    let updates = ["a", "b", "c", "d"]
+        .map(|chunk| writer.text(chunk))
+        .to_vec();
+    let guard = Between::new(4, edits(&doc, updates, false));
+    let done = restored(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &guard)
+            .await,
+    );
+    assert_eq!(guard.inner.checks.load(Ordering::SeqCst), 4);
+    assert_eq!(done.generation, 2);
+    let kept = text_of_version(&doc, done.previous_version_id.unwrap(), 2).await;
+    assert_eq!(kept, "one twoabcd");
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn an_append_that_waits_for_the_restore_is_refused_as_stale() {
+    let (doc, mut writer, version) = edited_after_a_version().await;
+    let late = writer.text(" late");
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let store = compaction_support::store(doc.pool())
+        .with_commit_seam_for_test(slow_commit(started.clone(), release.clone()));
+    let scope = doc.scope();
+    let restoring = tokio::spawn(async move {
+        store
+            .restore_version(&scope, version, 1, &Allow::default())
+            .await
+    });
+    wait(&started).await;
+    let appending = tokio::spawn({
+        let (pool, org, asset) = (doc.pool().clone(), doc.org, doc.asset);
+        async move {
+            compaction_support::store(&pool)
+                .append_updates(org, asset, 1, &[late.as_slice()])
+                .await
+        }
+    });
+    wait_for_lock_waits(doc.pool(), 1).await;
+    release.notify_one();
+    restored(join(restoring).await);
+    assert!(
+        join(appending).await.is_err(),
+        "the old generation takes no update"
+    );
+    assert_eq!(doc.text().await, "one");
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_rename_of_the_target_in_between_is_in_the_answer() {
+    let (doc, _, version) = edited_after_a_version().await;
+    let write: Write = Box::new({
+        let (pool, scope) = (doc.pool().clone(), doc.scope());
+        move |_| {
+            let (pool, scope) = (pool.clone(), scope.clone());
+            Box::pin(async move {
+                compaction_support::store(&pool)
+                    .name_version(&scope, version, "Renamed", &Allow::default())
+                    .await
+                    .unwrap();
+            })
+        }
+    });
+    let done = restored(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &Between::new(1, write))
+            .await,
+    );
+    assert_eq!(done.version.name.as_deref(), Some("Renamed"));
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_head_named_in_between_is_kept_as_named() {
+    let doc = Doc::new().await;
+    let mut writer = Writer::default();
+    doc.write(&[writer.text("one")]).await;
+    let version = doc.name("First").await.id;
+    doc.write(&[writer.text(" two")]).await;
+    doc.store
+        .compact(doc.asset, CompactKind::Working)
+        .await
+        .unwrap();
+    let write: Write = Box::new({
+        let (pool, scope) = (doc.pool().clone(), doc.scope());
+        move |_| {
+            let (pool, scope) = (pool.clone(), scope.clone());
+            Box::pin(async move {
+                compaction_support::store(&pool)
+                    .name_live_state(&scope, "Second", &Allow::default())
+                    .await
+                    .unwrap();
+            })
+        }
+    });
+    let done = restored(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &Between::new(1, write))
+            .await,
+    );
+    let previous = done.previous_version_id.unwrap();
+    let row = snapshots(doc.pool(), doc.asset)
+        .await
+        .into_iter()
+        .find(|r| r.id == previous)
+        .unwrap();
+    assert_eq!(
+        (row.kind.as_str(), row.name.as_deref()),
+        ("named", Some("Second"))
+    );
+    doc.db.finish().await;
+}
+
+/// Deletes a superseded version under the head lock, as thinning will.
+fn thin(pool: PgPool, asset: Uuid, version: Uuid) -> Write {
+    Box::new(move |_| {
+        let pool = pool.clone();
+        Box::pin(async move {
+            let mut tx = pool.begin().await.unwrap();
+            for sql in [
+                "SELECT 1 FROM crdt_heads WHERE asset_id = $2 AND $1::uuid IS NOT NULL FOR UPDATE",
+                "DELETE FROM crdt_snapshot_blob_pins WHERE snapshot_id = $1 AND asset_id = $2",
+                "DELETE FROM crdt_snapshots WHERE id = $1 AND asset_id = $2",
+            ] {
+                sqlx::query(sql)
+                    .bind(version)
+                    .bind(asset)
+                    .execute(&mut *tx)
+                    .await
+                    .unwrap();
+            }
+            tx.commit().await.unwrap();
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_target_thinned_in_between_is_not_found_and_nothing_changes() {
+    let (doc, mut writer, _) = edited_after_a_version().await;
+    doc.store.checkpoint(doc.asset).await.unwrap();
+    let target = head(doc.pool(), doc.asset)
+        .await
+        .unwrap()
+        .current_snapshot_id
+        .unwrap();
+    doc.write(&[writer.text(" three")]).await;
+    doc.store.checkpoint(doc.asset).await.unwrap();
+    let guard = Between::new(1, thin(doc.pool().clone(), doc.asset, target));
+    let err = refused(
+        doc.store
+            .restore_version(&doc.scope(), target, 1, &guard)
+            .await,
+    );
+    assert!(matches!(err, VersionError::NotFound), "{err:?}");
+    assert_eq!(head(doc.pool(), doc.asset).await.unwrap().generation, 1);
+    assert_eq!(doc.text().await, "one two three");
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_second_restore_in_between_makes_the_first_one_stale() {
+    let (doc, _, version) = edited_after_a_version().await;
+    let write: Write = Box::new({
+        let (pool, org, asset) = (doc.pool().clone(), doc.org, doc.asset);
+        move |_| {
+            let pool = pool.clone();
+            Box::pin(async move {
+                let store = compaction_support::store(&pool);
+                restore_to_self(&store, &pool, org, asset).await;
+            })
+        }
+    });
+    let err = refused(
+        doc.store
+            .restore_version(&doc.scope(), version, 1, &Between::new(1, write))
+            .await,
+    );
+    assert!(matches!(err, VersionError::StaleGeneration), "{err:?}");
+    assert_eq!(doc.text().await, "one two");
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn restores_appends_and_compactions_at_once_lose_no_acknowledged_update() {
+    let doc = Arc::new(Doc::new().await);
+    let blank = doc.name("Blank").await.id;
+    let mut writer = Writer::default();
+    let updates: Vec<Vec<u8>> = (0..60).map(|i| writer.key(&format!("k{i}"), "v")).collect();
+    let appending = tokio::spawn({
+        let doc = doc.clone();
+        async move {
+            let mut stored = 0;
+            for update in updates {
+                // Refused as soon as the restore committed, and then for good.
+                if doc
+                    .store
+                    .append_updates(doc.org, doc.asset, 1, &[update.as_slice()])
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
+                stored += 1;
+            }
+            stored
+        }
+    });
+    let compacting = tokio::spawn({
+        let doc = doc.clone();
+        async move {
+            for _ in 0..10 {
+                doc.store
+                    .compact(doc.asset, CompactKind::Working)
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let done = restored(
+        doc.store
+            .restore_version(&doc.scope(), blank, 1, &Allow::default())
+            .await,
+    );
+    let stored = join(appending).await;
+    join(compacting).await;
+    assert!(update_seqs(doc.pool(), doc.asset, 1).await.is_empty());
+    let kept = done.previous_version_id.unwrap();
+    let generation = head(doc.pool(), doc.asset).await.unwrap().generation;
+    restored(
+        doc.store
+            .restore_version(&doc.scope(), kept, generation, &Allow::default())
+            .await,
+    );
+    let state = doc.store.load_state(doc.org, doc.asset).await.unwrap();
+    assert_eq!(key_names(&replay(&state)).len(), stored);
+    Arc::try_unwrap(doc).ok().unwrap().db.finish().await;
+}
+
+// --- the lost reply ---
+
+async fn wait(notify: &Notify) {
+    tokio::time::timeout(Duration::from_secs(10), notify.notified())
+        .await
+        .unwrap();
+}
+
+/// Commits normally, but only once the test says so.
+fn slow_commit(started: Arc<Notify>, release: Arc<Notify>) -> CommitSeam {
+    Arc::new(move |tx| {
+        let (started, release) = (started.clone(), release.clone());
+        Box::pin(async move {
+            started.notify_one();
+            release.notified().await;
+            tx.commit().await
+        })
+    })
+}
+
+/// Reports the reply lost at once. The transaction stays open until `release`, then lands or rolls back.
+fn lost_reply(started: Arc<Notify>, release: Arc<Notify>, lands: bool) -> CommitSeam {
+    Arc::new(move |tx| {
+        let (started, release) = (started.clone(), release.clone());
+        Box::pin(async move {
+            started.notify_one();
+            tokio::spawn(async move {
+                release.notified().await;
+                if lands {
+                    tx.commit().await.unwrap();
+                } else {
+                    tx.rollback().await.unwrap();
+                }
+            });
+            Err(sqlx::Error::Io(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "commit reply lost",
+            )))
+        })
+    })
+}
+
+/// Starts a restore whose reply is lost and waits until its re-read hangs on the open transaction.
+async fn restore_with_lost_reply(
+    doc: &Doc,
+    version: Uuid,
+    lands: bool,
+) -> (tokio::task::JoinHandle<RestoreOutcome>, Arc<Notify>) {
+    let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let store = compaction_support::store(doc.pool()).with_commit_seam_for_test(lost_reply(
+        started.clone(),
+        release.clone(),
+        lands,
+    ));
+    let scope = doc.scope();
+    let restoring = tokio::spawn(async move {
+        store
+            .restore_version(&scope, version, 1, &Allow::default())
+            .await
+    });
+    wait(&started).await;
+    wait_for_lock_waits(doc.pool(), 1).await;
+    assert!(
+        !restoring.is_finished(),
+        "the answer waits for the transaction to end"
+    );
+    (restoring, release)
+}
+
+#[tokio::test]
+async fn a_lost_reply_of_a_commit_that_landed_answers_as_a_success() {
+    let (doc, _, version) = edited_after_a_version().await;
+    let (restoring, release) = restore_with_lost_reply(&doc, version, true).await;
+    release.notify_one();
+    let done = restored(join(restoring).await);
+    assert_eq!((done.generation, done.version.id), (2, version));
+    assert!(done.previous_version_id.is_some());
+    assert_eq!(doc.text().await, "one");
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_lost_reply_of_a_commit_that_rolled_back_is_an_error_and_nothing_changed() {
+    let (doc, _, version) = edited_after_a_version().await;
+    let events = content_updated_rows(doc.pool(), doc.org).await.len();
+    let (restoring, release) = restore_with_lost_reply(&doc, version, false).await;
+    release.notify_one();
+    let outcome = join(restoring).await;
+    assert!(
+        matches!(
+            outcome,
+            RestoreOutcome::Settled(Err(VersionError::Storage(_)))
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(head(doc.pool(), doc.asset).await.unwrap().generation, 1);
+    assert_eq!(snapshots(doc.pool(), doc.asset).await.len(), 1);
+    assert_eq!(
+        content_updated_rows(doc.pool(), doc.org).await.len(),
+        events
+    );
+    let text = body_text(&replay(
+        &doc.store.load_state(doc.org, doc.asset).await.unwrap(),
+    ));
+    assert_eq!(text, "one two");
+    doc.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_re_read_that_fails_leaves_the_restore_unsettled_until_it_is_asked_again() {
+    for lands in [true, false] {
+        let (doc, _, version) = edited_after_a_version().await;
+        let (restoring, release) = restore_with_lost_reply(&doc, version, lands).await;
+        // The connection of the waiting re-read breaks, as when the database restarts.
+        let killed: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM (SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock') k",
+        )
+        .fetch_one(doc.pool())
+        .await
+        .unwrap();
+        assert_eq!(killed, 1);
+        let RestoreOutcome::Unsettled(open) = join(restoring).await else {
+            panic!("the restore has an answer it cannot know");
+        };
+        let settling = tokio::spawn({
+            let (store, open) = (compaction_support::store(doc.pool()), open.clone());
+            async move { store.settle_restore(&open).await }
+        });
+        wait_for_lock_waits(doc.pool(), 1).await;
+        release.notify_one();
+        assert_eq!(join(settling).await.unwrap(), lands);
+        let UnsettledRestore {
+            asset_id,
+            generation,
+            ..
+        } = open;
+        assert_eq!((asset_id, generation), (doc.asset, 2));
+        doc.db.finish().await;
+    }
+}
