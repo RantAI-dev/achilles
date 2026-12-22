@@ -40,6 +40,7 @@ use achilles_server::{
     AppState, AuthState, CAPABILITIES, ChatState, NotificationsState, OrgState, ProbeError,
     ReadinessProbe, WsState, build_app_for_env,
 };
+use achilles_workspace::WorkspaceService;
 use achilles_workspace::storage::{PgBlobQuotaGuard, PgUploadReservationReleaser};
 use axum::Router;
 use axum::body::Body;
@@ -488,6 +489,16 @@ impl World {
         let request = call(&self.owner, "POST", uri, Some(body));
         self.ok(request, StatusCode::CREATED).await;
         group
+    }
+
+    /// The Workspace service itself, for a request that has already passed its session check.
+    pub fn workspace(&self) -> WorkspaceService {
+        let limit = u64::try_from(LIMIT).unwrap();
+        WorkspaceService::new(
+            self.pool.clone(),
+            Arc::new(PgPermissionService::new(self.pool.clone())),
+            workspace_hooks(limit, &quota_contributors()).unwrap(),
+        )
     }
 
     /// Runs `sql` with `ids` bound in order and returns how many rows it touched.

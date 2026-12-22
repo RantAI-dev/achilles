@@ -14548,6 +14548,16 @@
               }
             }
           },
+          "403": {
+            "description": "The caller's membership is no longer active",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Asset not found or not viewable, or no such image on it",
             "content": {

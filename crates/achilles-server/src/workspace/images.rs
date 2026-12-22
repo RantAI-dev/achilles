@@ -176,6 +176,7 @@ pub(crate) async fn register_asset_image(
             headers(("Cache-Control" = String, description = "no-store"))),
         (status = 400, description = "Invalid asset or blob id", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "The caller's membership is no longer active", body = ErrorEnvelope),
         (status = 404, description = "Asset not found or not viewable, or no such image on it", body = ErrorEnvelope),
         (status = 409, description = "The asset is not a Doc or Slide, or is in Trash", body = ErrorEnvelope),
         (status = 503, description = "Blob storage is not configured", body = ErrorEnvelope,
