@@ -3,10 +3,11 @@
 // build; do not edit to make them pass.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
-import { EVIL_ORIGIN } from "./fixtures.ts";
+import * as Y from "../../apps/web/node_modules/yjs";
+import { EVIL_ORIGIN, WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, type Person, person } from "./org-fixtures.ts";
-import { appendParagraph, editOf, fetchState, join, joinWith, docTicket, ownedDoc, sharedWith, TAG, trashAsset } from "./crdt-fixtures.ts";
+import { appendParagraph, CRDT, DocSocket, docTicket, editOf, fetchState, join, ownedDoc, sharedWith, trashAsset } from "./crdt-fixtures.ts";
 import { contentOf, fieldsOf, joinAndWrite, listVersions, nameLive, type Version, versionsPath, write } from "./crdt-versions-fixtures.ts";
 
 interface Restored {
@@ -68,11 +69,12 @@ describeContract("crdt-versions", (target) => {
       await Promise.all([a, b, c].map((joined) => joined.socket.expectClose(4409)));
 
       // An editor who was offline comes back with the old document and the old generation.
-      const late = await joinWith(target(), asset.id, await docTicket(target(), editor, asset.id), 1, b.doc).catch(() => null);
-      if (late !== null) {
-        late.socket.update(1, editOf(b.doc, () => appendParagraph(b.doc, "Typed offline")));
-        await late.socket.expectClose(4409);
-      }
+      const late = new DocSocket(`${CRDT}/${asset.id}/ws`, WEB_ORIGIN, target().openSocket);
+      await late.opened;
+      late.auth(await docTicket(target(), editor, asset.id));
+      late.hello(1, Y.encodeStateVector(b.doc));
+      late.update(1, editOf(b.doc, () => appendParagraph(b.doc, "Typed offline")));
+      await late.expectClose(4409);
       const text = await contentOf(target(), owner, asset.id);
       expect(text).not.toContain("Typed offline");
       expect(text).not.toContain("Budget");
