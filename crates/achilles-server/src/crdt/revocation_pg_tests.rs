@@ -232,10 +232,11 @@ async fn a_commit_between_pages_is_not_skipped_by_the_second_page() {
         }],
         "A's row survived to the next poll and B's rows were not repeated"
     );
-    // Bounded wait for the cluster frontier to pass B (parallel tests can hold it).
+    // Bounded wait for the cluster frontier to pass B (parallel tests can hold it for
+    // seconds each).
     let last_b = (b_tx, b_ids[599]);
     let mut crossed = progress.cursor() >= last_b;
-    for _ in 0..50 {
+    for _ in 0..200 {
         if crossed {
             break;
         }
@@ -468,7 +469,7 @@ async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
     let last_tx = tx_id_of(&pool, last_id).await;
     // Another test's open transaction, a database drop included, holds the cluster frontier below
     // these rows for a while. The cursor cannot pass them until it has moved on.
-    for _ in 0..100 {
+    for _ in 0..200 {
         if frontier_of(&pool).await > last_tx {
             break;
         }
