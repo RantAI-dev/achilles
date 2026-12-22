@@ -962,3 +962,29 @@ async fn sync_panic_in_prepare_settles_failed_and_releases_once() {
     assert_eq!(reclaim_count(&db.pool, org_id, source).await, 1);
     db.finish().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queued_job_with_null_active_source_blob_violates_the_check() {
+    let db = TestDb::new().await;
+    let org_id = org(&db.pool).await;
+    let user = person(&db.pool).await;
+    // SQL three-valued logic: NULL = source is UNKNOWN, which Postgres would accept
+    // without the explicit IS NOT NULL guard the check now carries.
+    let err = sqlx::query(
+        "INSERT INTO office_import_jobs \
+         (id, org_id, created_by, source_blob_id, format, status, request_id, active_source_blob_id) \
+         VALUES ($1, $2, $3, $4, 'docx', 'queued', 'req-null-active', NULL)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(org_id)
+    .bind(user)
+    .bind(Uuid::now_v7())
+    .execute(&db.pool)
+    .await
+    .unwrap_err();
+    assert!(
+        matches!(&err, sqlx::Error::Database(db) if db.code().as_deref() == Some("23514")),
+        "expected check violation, got {err:?}"
+    );
+    db.finish().await;
+}
