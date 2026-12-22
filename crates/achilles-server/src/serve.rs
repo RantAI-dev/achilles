@@ -36,7 +36,8 @@ use crate::chat::{ChatState, GatewayFanout};
 use crate::meetings::{LiveKitWebhookState, MeetingsState, RecordingSetup};
 use crate::notifications::{
     CalendarNotificationSource, CallsNotificationSource, ChatNotificationSource,
-    GatewayNotificationPublisher, NotificationsState, WorkspaceNotificationSource,
+    DocsNotificationSource, GatewayNotificationPublisher, NotificationsState,
+    WorkspaceNotificationSource,
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
@@ -282,6 +283,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         )))?
         .register(Arc::new(CalendarNotificationSource::new(db.pool().clone())))?
         .register(Arc::new(WorkspaceNotificationSource::new(
+            Arc::clone(&perm),
+            db.pool().clone(),
+        )))?
+        .register(Arc::new(DocsNotificationSource::new(
             Arc::clone(&perm),
             db.pool().clone(),
         )))?;
