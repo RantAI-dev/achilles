@@ -27,6 +27,7 @@ achilles-notify = { path = "crates/achilles-notify" }
 achilles-office = { path = "crates/achilles-office" }
 achilles-perm = { path = "crates/achilles-perm" }
 achilles-realtime = { path = "crates/achilles-realtime" }
+achilles-sheet-codec = { path = "crates/achilles-sheet-codec" }
 achilles-workspace = { path = "crates/achilles-workspace" }
 argon2 = { version = "0.5.3", features = ["std", "password-hash"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "matched-path", "tokio"] }
