@@ -73,7 +73,8 @@ impl Room {
             }
             Ok(Err(CrdtError::StaleGeneration { .. })) => Flow::End(End {
                 members: Some(Close::coded(CLOSE_STALE_GENERATION)),
-                joins: Some(Close::coded(CLOSE_STALE_GENERATION)),
+                // A queued join may name the new generation, so it gets a fresh room to judge it.
+                joins: None,
                 checkpoint: false,
                 done: None,
             }),
