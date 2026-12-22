@@ -1,4 +1,5 @@
 import { isVisibleToMember } from './chatHistoryVisibility';
+import { isDocsTargetVisible } from './docCommentsNotifications';
 import { NIL_UUID, requireConversationMember } from './handlers/chatShared';
 import type { NotificationRecord } from './notificationsStore';
 import type { DemoStore } from './store';
@@ -47,6 +48,7 @@ export function isTargetVisible(
     if (!user || !membership || !org) return false;
     return canViewAsset(store, asset, { userId, orgId, role: membership.role, user, membership, org });
   }
+  if (row.source === 'docs') return isDocsTargetVisible(store, row, orgId, userId);
   return row.source === 'demo';
 }
 
