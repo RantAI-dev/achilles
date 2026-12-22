@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { cn } from '../../../../lib/cn';
+import { Checkbox } from '../../../../components/ui/checkbox';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
@@ -20,6 +21,8 @@ export interface ItemsBoardProps {
   transitioningId: string | null;
   onOpen: (id: string) => void;
   onTransition: (item: WorkItemSummary, category: string) => void;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (id: string, checked: boolean) => void;
 }
 
 function moveBlockedReason(item: WorkItemSummary): string | null {
@@ -37,6 +40,8 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
   transitioningId,
   onOpen,
   onTransition,
+  selectedIds,
+  onToggleSelect,
 }) => {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
@@ -108,9 +113,19 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                     className={cn(
                       'flex flex-col gap-2 rounded-lg border border-border bg-card p-3 transition-[border-color,opacity] duration-150',
                       dragId === item.id && 'opacity-40',
+                      selectedIds?.has(item.id) && 'border-primary/50 bg-primary/5',
                     )}
                   >
                     <div className="flex items-start gap-2">
+                      {onToggleSelect && (
+                        <span className="mt-0.5 inline-flex">
+                          <Checkbox
+                            checked={selectedIds?.has(item.id) ?? false}
+                            onCheckedChange={(checked) => onToggleSelect(item.id, checked)}
+                            aria-label={`Select ${item.key}`}
+                          />
+                        </span>
+                      )}
                       {!lockedReason && !pending ? (
                         <button
                           type="button"

@@ -1,14 +1,21 @@
-import React, { useMemo, useState } from 'react';
-import { Button } from '../../../../components/ui/button';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDirectory } from '../../../../api/queries/useContacts';
 import { useTeams } from '../../../../api/queries/useTeams';
 import { formatMutationError } from '../../../../api/errors';
-import type { WorkItemDetail, WorkItemSummary } from '../../../../api/clients/work/items';
+import type { WorkItemDetail, WorkItemSummary, SavedWorkView } from '../../../../api/clients/work/items';
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { cn } from '../../../../lib/cn';
 import { useAccess } from '../../../../api/AccessProvider';
+import {
+  emptyExplorer,
+  hasCriteria,
+  localDay,
+  type Explorer,
+} from '../../workQuery/contract';
+import { filterRows } from '../../workQuery/engine';
+import { ExplorerControls } from '../../workQuery/ui';
 import {
   useWorkApi,
   useWorkScope,
@@ -25,25 +32,35 @@ import {
   useWorkProjects,
 } from './queries';
 import { mergePeople, type PersonOption } from './people';
-import { groupSummaries } from './grouping';
+import { buildQueryData, rowsToItems, type SummaryWithFacets } from './rowModel';
+import {
+  decodeSavedView,
+  groupFromExplorer,
+  groupingForWorkGroup,
+} from './savedViewModel';
+import { useAllPages } from './useAllPages';
 import { statusLabel } from './labels';
 import {
   DEFAULT_COLUMNS,
   DEFAULT_FILTERS,
+  activeFilterCount,
   hasActiveFilters,
   type ColumnPrefs,
   type CreateDefaults,
   type WorkFilterState,
+  type WorkItemChanges,
   type WorkGroup,
   type WorkLayout,
   type WorkSort,
 } from './types';
 import { ItemsToolbar } from './ItemsToolbar';
-import { ItemsList } from './ItemsList';
-import { ItemsBoard } from './ItemsBoard';
+import { ItemsGroupedResults } from './ItemsResults';
+import { ItemsEmptyPanel, ItemsErrorPanel, WorkUnavailable } from './ItemsStatePanels';
 import { ListSkeleton } from './ItemBits';
 import { CreateWorkDialog } from './CreateWorkDialog';
 import { WorkDetailPanel } from './WorkDetailPanel';
+import { BulkEditDialog } from './BulkEditDialog';
+import { SavedViewsControls } from './SavedViewsControls';
 
 export interface ServerItemsProps {
   projectId?: string;
@@ -54,17 +71,6 @@ export interface ServerItemsProps {
   onOpen: (itemId: string | null) => void;
   mine?: boolean;
   renderResources?: (item: WorkItemDetail) => React.ReactNode;
-}
-
-function WorkUnavailable() {
-  return (
-    <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 bg-background px-6 text-center">
-      <h1 className="text-base font-semibold text-foreground">Work is not available</h1>
-      <p className="max-w-sm text-sm text-fg-2">
-        This editor only runs against the connected Work API.
-      </p>
-    </div>
-  );
 }
 
 function ServerItemsApi(props: ServerItemsProps) {
@@ -81,11 +87,17 @@ function ServerItemsApi(props: ServerItemsProps) {
     () => ({ projectId, productId, teamId, mine }),
     [projectId, productId, teamId, mine],
   );
-  const [filters, setFilters] = useState<WorkFilterState>(() => ({ ...DEFAULT_FILTERS, category: props.openOnly ? 'open' : '' }));
+  const [filters, setFilters] = useState<WorkFilterState>(() => ({
+    ...DEFAULT_FILTERS,
+    category: props.openOnly ? 'open' : '',
+  }));
   const [layout, setLayout] = useState<WorkLayout>('List');
   const [sort, setSort] = useState<WorkSort>('Due date');
-  const [group, setGroup] = useState<WorkGroup>('');
   const [columns, setColumns] = useState<ColumnPrefs>({ ...DEFAULT_COLUMNS });
+  const [explorer, setExplorer] = useState<Explorer>(() => emptyExplorer());
+  const [loadAllRequested, setLoadAllRequested] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<CreateDefaults | undefined>(undefined);
   const [liveMessage, setLiveMessage] = useState('');
@@ -93,9 +105,11 @@ function ServerItemsApi(props: ServerItemsProps) {
   const [boardPendingId, setBoardPendingId] = useState<string | null>(null);
 
   const itemsQuery = useWorkItemsList(context, filters, sort);
-  const items = useMemo<WorkItemSummary[]>(
-    () => flattenPages<WorkItemSummary>(itemsQuery.data?.pages ?? [])
-      .filter(item => filters.category !== 'open' || item.typeKey !== 'epic'),
+  const items = useMemo<SummaryWithFacets[]>(
+    () =>
+      flattenPages<SummaryWithFacets>(itemsQuery.data?.pages ?? []).filter(
+        (item) => filters.category !== 'open' || item.typeKey !== 'epic',
+      ),
     [itemsQuery.data, filters.category],
   );
   const projects = useMemo<WorkProject[]>(
@@ -116,9 +130,95 @@ function ServerItemsApi(props: ServerItemsProps) {
   );
   const isGuest = isGuestUser(app.currentUser.orgRole);
   const canCreate = !isGuest;
+  const canBulkEdit = !isGuest;
+
+  const today = localDay();
+  const queryData = useMemo(
+    () =>
+      buildQueryData(
+        items,
+        { projects, products, teams, people },
+        app.currentUser.id,
+        today,
+      ),
+    [items, projects, products, teams, people, app.currentUser.id, today],
+  );
+  const queryRows = queryData.rows;
+  const queryContext = queryData.context;
+  const criteria = useMemo(
+    () => ({ where: explorer.where, order: explorer.order }),
+    [explorer.where, explorer.order],
+  );
+  const filteredRows = useMemo(
+    () => filterRows(queryRows, criteria, queryContext),
+    [queryRows, criteria, queryContext],
+  );
+  const itemById = useMemo(() => new Map(items.map((item) => [item.id, item])), [items]);
+  const filteredItems = useMemo(
+    () => rowsToItems(filteredRows, itemById),
+    [filteredRows, itemById],
+  );
+
+  const needsAllPages =
+    hasCriteria(explorer) || layout === 'Timeline' || loadAllRequested;
+  const resetKey = useMemo(
+    () =>
+      JSON.stringify({
+        projectId,
+        productId,
+        teamId,
+        mine,
+        filters,
+        sort,
+      }),
+    [projectId, productId, teamId, mine, filters, sort],
+  );
+  const allPages = useAllPages(itemsQuery, needsAllPages, resetKey);
+  const allPagesComplete =
+    Boolean(itemsQuery.data) &&
+    !itemsQuery.hasNextPage &&
+    !itemsQuery.isFetchingNextPage;
+  const allPagesError = needsAllPages
+    ? allPages.repeatedCursor
+      ? 'A work page repeated while loading. Results stay hidden until loading can continue safely.'
+      : itemsQuery.isFetchNextPageError ||
+          (itemsQuery.isError && itemsQuery.hasNextPage && items.length > 0)
+        ? formatMutationError(itemsQuery.error)
+        : null
+    : null;
+  const displayReady = !needsAllPages || (allPagesComplete && !allPagesError);
+
+  const selectedCount = selectedIds.size;
+  const advancedActive = hasCriteria(explorer);
+  const displayGroup = groupFromExplorer(explorer.groups);
+
+  const contextKey = `${projectId ?? ''}|${productId ?? ''}|${teamId ?? ''}|${mine ? '1' : '0'}`;
+  const contextKeyRef = useRef(contextKey);
+  useEffect(() => {
+    if (contextKeyRef.current === contextKey) return;
+    contextKeyRef.current = contextKey;
+    setSelectedIds(new Set());
+    setBulkOpen(false);
+    setLoadAllRequested(false);
+  }, [contextKey]);
+
+  useEffect(() => {
+    if (!displayReady) return;
+    const ids = new Set(filteredItems.map((item) => item.id));
+    setSelectedIds((previous) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of previous) {
+        if (ids.has(id)) next.add(id);
+        else changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, [displayReady, filteredItems]);
+
   const listGetRef = useResolvedWorkRefs(
-    items.map((item) => item.parentId),
-    items,
+    parentIdsOf(filteredItems),
+    filteredItems,
   );
   const observedTypeKeys = useMemo(
     () => [...new Set(items.map((item) => item.typeKey))].sort(),
@@ -133,6 +233,58 @@ function ServerItemsApi(props: ServerItemsProps) {
   const resetFilters = () => {
     setFilters({ ...DEFAULT_FILTERS });
   };
+
+  const resetAdvanced = () => {
+    setExplorer(emptyExplorer());
+    setLoadAllRequested(false);
+  };
+
+  const resetAllFilters = () => {
+    resetFilters();
+    resetAdvanced();
+  };
+
+  const handleExplorerChange = (next: Explorer) => {
+    setExplorer(next);
+  };
+
+  const handleGroupChange = (next: WorkGroup) => {
+    const grouping = groupingForWorkGroup(next);
+    setExplorer((previous) => ({
+      ...previous,
+      groups: grouping ? [grouping] : [],
+    }));
+  };
+
+  const handleSortChange = (next: WorkSort) => {
+    setSort(next);
+    setExplorer((previous) =>
+      previous.order.length > 0 ? { ...previous, order: [] } : previous,
+    );
+  };
+
+  const applySavedView = (view: SavedWorkView) => {
+    const definition = decodeSavedView(view);
+    setFilters(definition.filters);
+    setSort(definition.sort);
+    setLayout(definition.layout);
+    setColumns(definition.columns);
+    setExplorer(definition.explorer);
+    setLoadAllRequested(false);
+    setSelectedIds(new Set());
+    setBulkOpen(false);
+  };
+
+  const onExplore = useCallback(() => setLoadAllRequested(true), []);
+
+  const toggleSelect = useCallback((id: string, checked: boolean) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   const runBoardTransition = async (item: WorkItemSummary, category: string) => {
     if (boardPendingId) return;
@@ -175,16 +327,32 @@ function ServerItemsApi(props: ServerItemsProps) {
     }
   };
 
-  const groups = useMemo(
-    () =>
-      groupSummaries(items, group, {
-        projects,
-        products,
-        teams,
-        people,
-      }),
-    [items, group, projects, products, teams, people],
-  );
+  const applyBulkEdit = async (changes: WorkItemChanges): Promise<string | null> => {
+    if (isGuest) return 'Bulk edit is not available for guests.';
+    const selectedItems = filteredItems.filter((item) => selectedIds.has(item.id));
+    if (selectedItems.length === 0) return 'Select at least one work item in this view.';
+    if (selectedItems.length > 100) {
+      return 'Bulk edit accepts up to 100 items at a time. Deselect items to continue.';
+    }
+    const body = {
+      targets: selectedItems.map((item) => ({ id: item.id, expectedVersion: item.version })),
+      changes,
+    };
+    try {
+      await api.items.bulkEditWorkItems(body, { idempotencyKey: keys.keyFor(body) });
+      keys.reset();
+      setSelectedIds(new Set());
+      setLiveMessage(`Updated ${selectedItems.length} ${selectedItems.length === 1 ? 'item' : 'items'}.`);
+      await api.invalidate();
+      return null;
+    } catch (caught) {
+      if (isWorkConflict(caught)) {
+        await api.invalidate();
+        return `${formatMutationError(caught)} Latest versions were loaded; your selection and changes were kept. Review and apply again.`;
+      }
+      return formatMutationError(caught);
+    }
+  };
 
   const refusedList = Boolean(itemsQuery.error && isWorkRefused(itemsQuery.error));
   const initialError =
@@ -194,8 +362,19 @@ function ServerItemsApi(props: ServerItemsProps) {
       ? itemsQuery.error
       : null;
   const nextPageError =
-    itemsQuery.isFetchNextPageError && !refusedList ? itemsQuery.error : null;
-  const filtersActive = hasActiveFilters(filters);
+    !needsAllPages && itemsQuery.isFetchNextPageError && !refusedList
+      ? itemsQuery.error
+      : null;
+  const filtersActive = hasActiveFilters(filters) || activeFilterCount(filters, context) > 0;
+  const emptyFiltered = filtersActive || advancedActive;
+  const loadingAll =
+    needsAllPages &&
+    !displayReady &&
+    !initialError &&
+    !allPagesError &&
+    !refusedList;
+
+  const displayItems = displayReady ? filteredItems : [];
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 text-foreground">
@@ -212,12 +391,13 @@ function ServerItemsApi(props: ServerItemsProps) {
           layout={layout}
           onLayoutChange={setLayout}
           sort={sort}
-          onSortChange={setSort}
-          group={group}
-          onGroupChange={setGroup}
+          onSortChange={handleSortChange}
+          group={displayGroup}
+          onGroupChange={handleGroupChange}
           columns={columns}
           onColumnsChange={setColumns}
-          count={items.length}
+          count={displayReady ? filteredItems.length : 0}
+          countPending={needsAllPages && !displayReady}
           canCreate={canCreate}
           onNewWork={() => openCreate(undefined)}
           projects={projects}
@@ -225,7 +405,29 @@ function ServerItemsApi(props: ServerItemsProps) {
           teams={teams}
           people={people}
           observedTypeKeys={observedTypeKeys}
+          savedViews={
+            <SavedViewsControls
+              definition={{ filters, explorer, sort, layout, columns }}
+              onApply={applySavedView}
+              canManage={!isGuest}
+            />
+          }
+          onBulkEdit={canBulkEdit ? () => setBulkOpen(true) : undefined}
+          selectedCount={selectedCount}
+          advancedActive={advancedActive}
+          onResetAdvanced={resetAdvanced}
         />
+
+        <div className="w-full min-w-0">
+          <ExplorerControls
+            value={explorer}
+            onChange={handleExplorerChange}
+            context={queryContext}
+            rows={queryRows}
+            onExplore={onExplore}
+            loading={loadingAll}
+          />
+        </div>
 
         <p aria-live="polite" className="sr-only">
           {liveMessage}
@@ -241,156 +443,65 @@ function ServerItemsApi(props: ServerItemsProps) {
 
         <div className="flex min-h-0 flex-1 flex-col" aria-busy={itemsQuery.isFetching || undefined}>
           {refusedList ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border py-14 text-center">
-              <h2 className="text-base font-semibold text-foreground">Work list unavailable</h2>
-              <p role="alert" className="max-w-sm text-sm text-fg-2">
-                {formatMutationError(itemsQuery.error)}
-              </p>
-            </div>
+            <ItemsErrorPanel title="Work list unavailable" message={itemsQuery.error} />
           ) : initialError ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border py-14 text-center">
-              <h2 className="text-base font-semibold text-foreground">Could not load work</h2>
-              <p role="alert" className="max-w-md text-sm text-fg-2">
-                {formatMutationError(initialError)}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void itemsQuery.refetch()}
-                className="max-md:h-11"
-              >
-                Retry
-              </Button>
-            </div>
-          ) : itemsQuery.isPending && items.length === 0 ? (
-            <ListSkeleton />
+            <ItemsErrorPanel
+              title="Could not load work"
+              message={initialError}
+              onRetry={() => void itemsQuery.refetch()}
+            />
+          ) : allPagesError ? (
+            <ItemsErrorPanel
+              title="Could not load all matching work"
+              message={allPagesError}
+              onRetry={() => {
+                if (allPages.repeatedCursor) allPages.retry();
+                else if (itemsQuery.isFetchNextPageError) void itemsQuery.fetchNextPage();
+                else allPages.retry();
+              }}
+            />
+          ) : loadingAll || (itemsQuery.isPending && items.length === 0) ? (
+            <ListSkeleton label={loadingAll ? 'Loading all matching work' : 'Loading work'} />
           ) : items.length === 0 ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-border py-14 text-center">
-              <p className="text-sm font-medium text-foreground">
-                {filtersActive ? 'No work matches this view.' : 'No work here yet.'}
-              </p>
-              <p className="max-w-sm text-xs text-fg-3">
-                {filtersActive
-                  ? 'Active filters stay visible above. Reset filters to widen the list.'
-                  : canCreate
-                    ? 'Create a work item to get started.'
-                    : 'No work is available to you in this view.'}
-              </p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {filtersActive ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={resetFilters}
-                    className="max-md:h-11"
-                  >
-                    Reset filters
-                  </Button>
-                ) : null}
-                {canCreate && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => openCreate(undefined)}
-                    className="max-md:h-11"
-                  >
-                    Create work
-                  </Button>
-                )}
-              </div>
-            </div>
+            <ItemsEmptyPanel
+              filtered={emptyFiltered}
+              canCreate={canCreate}
+              onReset={resetAllFilters}
+              onCreate={() => openCreate(undefined)}
+            />
+          ) : filteredItems.length === 0 ? (
+            <ItemsEmptyPanel
+              filtered
+              canCreate={canCreate}
+              onReset={resetAllFilters}
+              onCreate={() => openCreate(undefined)}
+            />
           ) : (
-            <>
-              {refreshError && (
-                <div className="mb-2 flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-fg-2">
-                  <span role="alert" className="min-w-0 flex-1">
-                    Could not refresh work. Showing the last loaded items.{' '}
-                    {formatMutationError(refreshError)}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void itemsQuery.refetch()}
-                    className="max-md:h-11"
-                  >
-                    Retry refresh
-                  </Button>
-                </div>
-              )}
-              <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-4">
-                {groups.map((workGroup) => (
-                  <section
-                    key={workGroup.key || 'all'}
-                    aria-label={workGroup.label || 'All work'}
-                    className="space-y-2"
-                  >
-                    {workGroup.label && (
-                      <h2 className="flex items-baseline gap-2 text-[13px] font-semibold text-foreground">
-                        {workGroup.label}
-                        <span className="text-[11px] font-normal tabular-nums text-fg-3">
-                          {workGroup.items.length}
-                        </span>
-                      </h2>
-                    )}
-                    {layout === 'List' ? (
-                      <ItemsList
-                        items={workGroup.items}
-                        projects={projects}
-                        teams={teams}
-                        people={people}
-                        columns={columns}
-                        getRef={listGetRef}
-                        onOpen={(id) => onOpen(id)}
-                        caption={workGroup.label || 'Work items'}
-                      />
-                    ) : (
-                      <ItemsBoard
-                        items={workGroup.items}
-                        projects={projects}
-                        teams={teams}
-                        people={people}
-                        transitioningId={boardPendingId}
-                        onOpen={(id) => onOpen(id)}
-                        onTransition={(item, category) => void runBoardTransition(item, category)}
-                      />
-                    )}
-                  </section>
-                ))}
-                {nextPageError && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-fg-2">
-                    <span role="alert" className="min-w-0 flex-1">
-                      {formatMutationError(nextPageError)}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void itemsQuery.fetchNextPage()}
-                      className="max-md:h-11"
-                    >
-                      Retry loading more
-                    </Button>
-                  </div>
-                )}
-                {itemsQuery.hasNextPage && !nextPageError && (
-                  <div className="flex justify-center pt-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={itemsQuery.isFetchingNextPage}
-                      onClick={() => void itemsQuery.fetchNextPage()}
-                      className="max-md:h-11"
-                    >
-                      {itemsQuery.isFetchingNextPage ? 'Loading more…' : 'Load more work'}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            </>
+            <ItemsGroupedResults
+              rows={filteredRows}
+              groups={explorer.groups}
+              context={queryContext}
+              itemById={itemById}
+              layout={layout}
+              projects={projects}
+              teams={teams}
+              people={people}
+              columns={columns}
+              getRef={listGetRef}
+              selectedIds={selectedIds}
+              canBulkEdit={canBulkEdit}
+              onToggleSelect={toggleSelect}
+              onOpen={(id) => onOpen(id)}
+              transitioningId={boardPendingId}
+              onTransition={(item, category) => void runBoardTransition(item, category)}
+              refreshError={refreshError}
+              onRetryRefresh={() => void itemsQuery.refetch()}
+              nextPageError={nextPageError}
+              onRetryNextPage={() => void itemsQuery.fetchNextPage()}
+              showLoadMore={!needsAllPages && itemsQuery.hasNextPage}
+              loadingMore={itemsQuery.isFetchingNextPage}
+              onLoadMore={() => void itemsQuery.fetchNextPage()}
+            />
           )}
         </div>
       </section>
@@ -398,7 +509,7 @@ function ServerItemsApi(props: ServerItemsProps) {
       {itemId && (
         <WorkDetailPanel
           itemId={itemId}
-          items={items}
+          items={displayItems}
           projects={projects}
           products={products}
           teams={teams}
@@ -427,7 +538,7 @@ function ServerItemsApi(props: ServerItemsProps) {
         products={products}
         teams={teams}
         people={people}
-        items={items}
+        items={displayItems}
         hasMoreProjects={Boolean(projectsQuery.hasNextPage)}
         loadingMoreProjects={projectsQuery.isFetchingNextPage}
         onLoadMoreProjects={() => void projectsQuery.fetchNextPage()}
@@ -439,8 +550,26 @@ function ServerItemsApi(props: ServerItemsProps) {
           onOpen(detail.id);
         }}
       />
+
+      {canBulkEdit && (
+        <BulkEditDialog
+          open={bulkOpen}
+          onOpenChange={setBulkOpen}
+          candidates={displayItems}
+          projects={projects}
+          teams={teams}
+          people={people}
+          selectedIds={selectedIds}
+          onToggle={toggleSelect}
+          onApply={applyBulkEdit}
+        />
+      )}
     </div>
   );
+}
+
+function parentIdsOf(items: readonly SummaryWithFacets[]): (string | null | undefined)[] {
+  return items.map((item) => item.parentId);
 }
 
 export const ServerItems: React.FC<ServerItemsProps> = (props) => {
