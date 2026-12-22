@@ -16,8 +16,8 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use support::{
-    BODY_MARKER, Call, Person, QUOTE_MARKER, Thread, World, call, comment_uri, error_code,
-    mentions_uri, replies_uri, reply_body, thread_body, thread_uri, threads_uri,
+    BODY_MARKER, Call, Person, QUOTE_MARKER, Thread, World, call, candidates_uri, comment_uri,
+    error_code, id_of, mentions_uri, replies_uri, reply_body, thread_body, thread_uri, threads_uri,
 };
 use uuid::Uuid;
 
@@ -229,7 +229,7 @@ async fn a_create_that_waits_for_a_space_member_removal_is_not_found() {
                 StatusCode::CREATED,
             )
             .await;
-        let space = support::id_of(&space);
+        let space = id_of(&space);
         let uri = format!("/v1/workspace/spaces/{space}/members/{}", member.id);
         let put = call(&world.owner, "PUT", uri, Some(json!({ "role": "member" })));
         let (status, body) = world.send(put).await;
@@ -423,54 +423,69 @@ async fn until_blocked_by(world: &World, writer: &mut PgConnection) {
     }
 }
 
+const LOCK_THREADS: &str = "LOCK TABLE doc_comment_threads IN ACCESS EXCLUSIVE MODE";
+const LOCK_COMMENTS: &str = "LOCK TABLE doc_comments IN ACCESS EXCLUSIVE MODE";
+
+/// One statement and its ids, as `exec` takes them.
+type Write<'a> = (&'static str, &'a [Uuid]);
+
+/// Sends `reader`'s GET while a second connection holds `lock`, so the read judges their access and
+/// then waits. That connection removes their grant, runs `writes` and commits.
+async fn read_past_a_revoke(
+    s: &Shared,
+    reader: &Person,
+    uri: String,
+    lock: &'static str,
+    writes: &[Write<'_>],
+) -> (StatusCode, Value) {
+    let mut writer = s.world.writer().await;
+    exec(&mut writer, lock, &[]).await;
+    let read = s.world.send(call(reader, "GET", uri, None));
+    let revoke_then_write = async {
+        until_blocked_by(&s.world, &mut writer).await;
+        delete_grant(&mut writer, s.asset, reader.id).await;
+        for &(sql, ids) in writes {
+            exec(&mut writer, sql, ids).await;
+        }
+        sqlx::query("COMMIT").execute(&mut writer).await.unwrap();
+    };
+    let (answer, ()) = tokio::join!(read, revoke_then_write);
+    answer
+}
+
 #[tokio::test]
 async fn a_read_held_past_its_access_check_returns_nothing_written_after_a_revoke() {
     for replies in [false, true] {
         let s = shared().await;
-        let mut writer = s.world.writer().await;
-        let lock = "LOCK TABLE doc_comment_threads IN ACCESS EXCLUSIVE MODE";
-        exec(&mut writer, lock, &[]).await;
-
+        let (org, asset, owner) = (s.world.org_id, s.asset, s.world.owner.id);
+        let thread = if replies { s.thread.id } else { Uuid::now_v7() };
+        let thread_ids = [thread, org, asset, owner];
+        let comment_ids = [Uuid::now_v7(), org, asset, thread, owner];
+        let mut writes: Vec<Write> = Vec::new();
+        if !replies {
+            writes.push((
+                "INSERT INTO doc_comment_threads (id, org_id, asset_id, anchor_start, \
+                 anchor_end, generation, quoted_text, created_by) \
+                 VALUES ($1, $2, $3, '\\x00010000', '\\x00010000', 1, 'late quote', $4)",
+                &thread_ids,
+            ));
+        }
+        writes.push((
+            if replies {
+                "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, \
+                 body) VALUES ($1, $2, $3, $4, false, $5, 'written after the revoke')"
+            } else {
+                "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, \
+                 body) VALUES ($1, $2, $3, $4, true, $5, 'written after the revoke')"
+            },
+            &comment_ids,
+        ));
         let uri = if replies {
             replies_uri(s.asset, s.thread.id)
         } else {
             threads_uri(s.asset)
         };
-        // Judges the member, then waits for the table.
-        let read = s.world.send(call(&s.member, "GET", uri, None));
-        let revoke_then_write = async {
-            until_blocked_by(&s.world, &mut writer).await;
-            delete_grant(&mut writer, s.asset, s.member.id).await;
-            let (org, asset, owner) = (s.world.org_id, s.asset, s.world.owner.id);
-            let thread = if replies {
-                s.thread.id
-            } else {
-                let thread = Uuid::now_v7();
-                exec(
-                    &mut writer,
-                    "INSERT INTO doc_comment_threads (id, org_id, asset_id, anchor_start, \
-                     anchor_end, generation, quoted_text, created_by) \
-                     VALUES ($1, $2, $3, '\\x00010000', '\\x00010000', 1, 'late quote', $4)",
-                    &[thread, org, asset, owner],
-                )
-                .await;
-                thread
-            };
-            exec(
-                &mut writer,
-                if replies {
-                    "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, \
-                     body) VALUES ($1, $2, $3, $4, false, $5, 'written after the revoke')"
-                } else {
-                    "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, \
-                     body) VALUES ($1, $2, $3, $4, true, $5, 'written after the revoke')"
-                },
-                &[Uuid::now_v7(), org, asset, thread, owner],
-            )
-            .await;
-            sqlx::query("COMMIT").execute(&mut writer).await.unwrap();
-        };
-        let ((status, body), ()) = tokio::join!(read, revoke_then_write);
+        let (status, body) = read_past_a_revoke(&s, &s.member, uri, LOCK_THREADS, &writes).await;
 
         assert_eq!(status, StatusCode::OK, "replies {replies}: {body}");
         let text = body.to_string();
@@ -481,4 +496,58 @@ async fn a_read_held_past_its_access_check_returns_nothing_written_after_a_revok
         );
         s.world.finish().await;
     }
+}
+
+/// Edits the root comment while a read of it is held past a revoke, and requires the old body at
+/// `body_at` in the answer.
+async fn keeps_the_old_root_body(s: Shared, uri: String, lock: &'static str, body_at: &str) {
+    let ids = [s.thread.root_id];
+    let sql = "UPDATE doc_comments SET body = 'edited after the revoke' WHERE id = $1";
+    let (status, body) = read_past_a_revoke(&s, &s.member, uri, lock, &[(sql, &ids)]).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.pointer(body_at), Some(&json!(BODY_MARKER)), "{body}");
+    s.world.finish().await;
+}
+
+#[tokio::test]
+async fn a_thread_read_held_past_a_revoke_returns_the_old_root_body() {
+    let s = shared().await;
+    let uri = thread_uri(s.asset, s.thread.id);
+    keeps_the_old_root_body(s, uri, LOCK_THREADS, "/rootComment/body").await;
+}
+
+#[tokio::test]
+async fn a_comment_read_held_past_a_revoke_returns_the_old_body() {
+    let s = shared().await;
+    let uri = comment_uri(s.asset, s.thread.root_id);
+    keeps_the_old_root_body(s, uri, LOCK_COMMENTS, "/body").await;
+}
+
+#[tokio::test]
+async fn a_guests_candidates_held_past_a_revoke_omit_a_later_first_comment() {
+    let s = shared().await;
+    let guest = s.world.guest("gale@client.test").await;
+    s.world
+        .grant(s.asset, "gale@client.test", "commenter")
+        .await;
+    let ids = [
+        Uuid::now_v7(),
+        s.world.org_id,
+        s.asset,
+        s.thread.id,
+        s.member.id,
+    ];
+    let sql = "INSERT INTO doc_comments (id, org_id, asset_id, thread_id, is_root, author_id, body) \
+               VALUES ($1, $2, $3, $4, false, $5, 'first, after the revoke')";
+
+    // `doc_comments`: a guest's candidate query reads it and judging access does not, so the read
+    // waits only after its check.
+    let uri = candidates_uri(s.asset);
+    let (status, body) = read_past_a_revoke(&s, &guest, uri, LOCK_COMMENTS, &[(sql, &ids)]).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let found: Vec<Uuid> = body["data"].as_array().unwrap().iter().map(id_of).collect();
+    assert_eq!(found, [s.world.owner.id], "{body}");
+    s.world.finish().await;
 }
