@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/*"]
+members = ["crates/*", "crates/achilles-office"]
 resolver = "3"
 
 [workspace.package]
@@ -24,6 +24,7 @@ achilles-docs = { path = "crates/achilles-docs" }
 achilles-meetings = { path = "crates/achilles-meetings" }
 achilles-message = { path = "crates/achilles-message" }
 achilles-notify = { path = "crates/achilles-notify" }
+achilles-office = { path = "crates/achilles-office" }
 achilles-perm = { path = "crates/achilles-perm" }
 achilles-realtime = { path = "crates/achilles-realtime" }
 achilles-workspace = { path = "crates/achilles-workspace" }
@@ -63,6 +64,10 @@ webpki-roots = "1.0.12"
 yrs = { version = "0.28.2", default-features = false }
 # Server only (achilles-crdt): zstd snapshots. The bulk API needs no feature beyond the defaults off.
 zstd = { version = "0.14.5", default-features = false }
+# Server only (achilles-office): streaming ZIP entry reads for the import safety guard; the default bzip2/lzma/zstd backends are not used.
+zip = { version = "2", default-features = false, features = ["deflate"] }
+# Server only (achilles-office): XML event scan for the import safety guard; the default encoding/serialize features are not used.
+quick-xml = { version = "0.38", default-features = false }
 
 # The contract suite (scripts/contract.sh) builds the server in the dev profile, and each login
 # attempt burns one argon2id verify. Unoptimized argon2 is ~3x slower, which pushes the suite past
