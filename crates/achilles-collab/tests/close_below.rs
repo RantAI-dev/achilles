@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use achilles_collab::access::DocRole;
 use achilles_collab::protocol::ServerFrame;
-use support::{EMPTY_STATE_VECTOR, GENERATION, Harness, Peer};
+use achilles_crdt::CrdtError;
+use support::{AppendFault, EMPTY_STATE_VECTOR, GENERATION, Harness, Peer};
 
 #[tokio::test(start_paused = true)]
 async fn a_room_below_the_generation_is_closed_4409_without_a_checkpoint() {
@@ -98,6 +99,58 @@ async fn a_join_of_the_generation_queued_behind_the_close_gets_a_fresh_room() {
     closing.await.unwrap();
     h.store.set_generation(GENERATION + 1);
     h.store.release_loads();
+    assert!(matches!(
+        new.frame().await,
+        ServerFrame::Sync { generation, .. } if generation == GENERATION + 1
+    ));
+}
+
+/// The restore commits while the old room's own append waits for it, so the room learns of the new
+/// generation from the store, before the close that is queued.
+#[tokio::test(start_paused = true)]
+async fn a_join_of_the_generation_queued_behind_a_stale_append_gets_a_fresh_room() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut old = h.open(&ada);
+    old.expect_sync().await;
+    h.store.set_append_delay(Duration::from_secs(1));
+    old.update(GENERATION, Peer::new(1).paragraph("during the restore"));
+    h.settle().await;
+    h.store.set_generation(GENERATION + 1);
+    let mut new = h.connect();
+    new.auth(&h.ticket_for(&bob, h.asset));
+    new.hello(GENERATION + 1, EMPTY_STATE_VECTOR.to_vec());
+    h.settle().await;
+    old.expect_close(4409).await;
+    assert!(matches!(
+        new.frame().await,
+        ServerFrame::Sync { generation, .. } if generation == GENERATION + 1
+    ));
+}
+
+/// The same, found by the reload that follows a failed append.
+#[tokio::test(start_paused = true)]
+async fn a_join_of_the_generation_queued_behind_a_stale_reload_gets_a_fresh_room() {
+    let h = Harness::new();
+    let ada = h.member(DocRole::Editor, "Ada");
+    let bob = h.member(DocRole::Editor, "Bob");
+    let mut writer = h.open(&ada);
+    writer.expect_sync().await;
+    let mut reader = h.open(&ada);
+    reader.expect_sync().await;
+    h.store.hold_loads();
+    h.store
+        .queue_append(AppendFault::Fail(CrdtError::SnapshotUnavailable));
+    writer.update(GENERATION, Peer::new(1).paragraph("during the restore"));
+    h.settle().await;
+    h.store.set_generation(GENERATION + 1);
+    let mut new = h.connect();
+    new.auth(&h.ticket_for(&bob, h.asset));
+    new.hello(GENERATION + 1, EMPTY_STATE_VECTOR.to_vec());
+    h.settle().await;
+    h.store.release_loads();
+    reader.expect_close(4409).await;
     assert!(matches!(
         new.frame().await,
         ServerFrame::Sync { generation, .. } if generation == GENERATION + 1
