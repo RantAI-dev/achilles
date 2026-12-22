@@ -215,3 +215,4 @@
 # W4-4 Docs comments: the two migrations and the acceptance tests, written before the build.
 ^migrations/2027012409(0000_doc_comments|0100_notifications_doc_comment_index)\.sql$
 ^tests/contract/doc-comments(-[a-z]+)?(\.contract\.test)?\.ts$
+^crates/achilles-server/tests/doc_comments_pg(\.rs$|/)
