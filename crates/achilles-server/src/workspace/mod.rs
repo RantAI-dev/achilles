@@ -60,7 +60,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
 }
 
 /// The workspace caller behind an org caller: the same session, in workspace terms.
-pub(super) fn workspace_caller(caller: &Caller) -> WorkspaceCaller {
+pub(crate) fn workspace_caller(caller: &Caller) -> WorkspaceCaller {
     WorkspaceCaller {
         user_id: caller.user_id,
         org_id: caller.org_id,

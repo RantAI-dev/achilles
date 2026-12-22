@@ -9,6 +9,7 @@ pub mod calendar;
 pub mod calls;
 pub mod chat;
 pub mod crdt;
+pub mod docs;
 pub(crate) mod json_fields;
 pub mod logging;
 pub mod meetings;

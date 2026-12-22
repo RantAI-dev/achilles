@@ -256,6 +256,7 @@ fn module_routes(
     let mut routes = Router::new()
         .merge(org::router().with_state(org.clone()))
         .merge(calendar::router().with_state(org.clone()))
+        .merge(crate::docs::router().with_state(org.clone()))
         .merge(workspace::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))
