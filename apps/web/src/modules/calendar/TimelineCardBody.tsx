@@ -17,7 +17,10 @@ export const TimelineCardBody: React.FC<{
   oneLine: boolean;
   startLabel: string;
   rangeLabel: string;
-}> = ({ title, event, room, oneLine, startLabel, rangeLabel }) => {
+  /** The filled card of the event going on now: its small text stays opaque, for contrast. */
+  filled?: boolean;
+}> = ({ title, event, room, oneLine, startLabel, rangeLabel, filled = false }) => {
+  const soft = filled ? '' : 'opacity-85';
   const cancelled = event ? isCancelledEvent(event) : false;
   const place = room?.name ?? event?.location;
   const heading = (
@@ -31,15 +34,16 @@ export const TimelineCardBody: React.FC<{
     return (
       <span className="flex h-full min-w-0 items-center gap-1.5">
         {heading}
-        {/* A busy card's title already carries the person's name, so it leaves the time to the grid. */}
-        {event && <span className="shrink-0 text-[11px] leading-4 tabular-nums opacity-85">{startLabel}</span>}
+        {/* A busy card's title already carries the person's name, so it leaves the time to the grid.
+            A narrow card keeps its title and leaves out the time. */}
+        {event && <span className={`hidden shrink-0 text-[11px] leading-4 tabular-nums @min-[96px]:inline ${soft}`}>{startLabel}</span>}
       </span>
     );
   }
   return (
     <span className="flex min-w-0 flex-col">
       {heading}
-      <span className="truncate text-[11px] leading-4 tabular-nums opacity-85">
+      <span className={`truncate text-[11px] leading-4 tabular-nums ${soft}`}>
         {/* A narrow card shows the start only, rather than a cut-off range. */}
         {startLabel === rangeLabel ? (
           rangeLabel
