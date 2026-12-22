@@ -3,16 +3,19 @@ import { formatDayHeader } from '../../lib/schedule';
 import { TODAY_BADGE } from '../../lib/calendarTone';
 import type { CompanyHoliday } from '../../types/achilles';
 
-/** "Mon 14" on one line. The month is in the toolbar title, so the head does not repeat it. */
+/**
+ * "Mon 14" on one line, or the weekday over the date in a narrow column (it sits in an @container).
+ * The month is in the toolbar title, so the head does not repeat it.
+ */
 export const DayHead: React.FC<{ iso: string; isToday: boolean; isPast: boolean }> = ({ iso, isToday, isPast }) => {
   const { weekdayShort, dayNumber } = formatDayHeader(iso);
   return (
-    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-      <span className={`text-[13px] ${isToday ? 'font-medium text-[var(--cal-today)]' : 'text-muted-foreground'}`}>
+    <span className="flex flex-col items-center whitespace-nowrap @min-[68px]:flex-row @min-[68px]:gap-1.5">
+      <span className={`text-[11px] leading-3.5 @min-[68px]:text-[13px] @min-[68px]:leading-5 ${isToday ? 'font-medium text-[var(--cal-today)]' : 'text-muted-foreground'}`}>
         {weekdayShort}
       </span>
       <span
-        className={`inline-flex h-[26px] min-w-[26px] items-center justify-center px-1 text-[15px] font-semibold tabular-nums ${
+        className={`inline-flex h-[22px] min-w-[22px] items-center justify-center px-1 text-[13px] font-semibold @min-[68px]:h-[26px] @min-[68px]:min-w-[26px] @min-[68px]:text-[15px] tabular-nums ${
           isToday ? TODAY_BADGE : isPast ? 'text-muted-foreground' : 'text-foreground'
         }`}
       >

@@ -82,6 +82,9 @@ describe('buildHourScale', () => {
       expect(panel - used).toBeLessThan(0.25);
     }
     expect(fitHourHeight(400, 9, 2 * FOLD_HEIGHT)).toBe(HOUR_HEIGHT);
+    // The least height is 52 px: one pixel short of that, the grid keeps 72 px hours and scrolls.
+    expect(fitHourHeight(9 * 52 + 64, 9, 64)).toBe(52);
+    expect(fitHourHeight(9 * 52 + 63, 9, 64)).toBe(HOUR_HEIGHT);
     expect(fitHourHeight(0, 9, 0)).toBe(HOUR_HEIGHT);
     const s = buildHourScale(9, 18, { early: true, late: true }, 115);
     expect(s.totalPx).toBe(2 * FOLD_HEIGHT + 9 * 115);

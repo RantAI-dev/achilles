@@ -183,7 +183,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
             }}
             aria-label={`${text} at ${foldLabel(fold)}. Show`}
             style={{ top: `${scale.y(fold.from) + 6}px` }}
-            className="absolute left-1.5 z-10 inline-flex h-5 items-center rounded-full bg-background px-2 text-[11px] font-medium text-muted-foreground shadow-2xs ring-1 ring-border transition-colors duration-150 hover:text-foreground cursor-pointer tabular-nums"
+            className="absolute left-1.5 z-10 inline-flex h-5 max-w-[calc(100%-12px)] items-center overflow-hidden whitespace-nowrap rounded-full bg-background px-2 text-[11px] font-medium text-muted-foreground shadow-2xs ring-1 ring-border transition-colors duration-150 hover:text-foreground cursor-pointer tabular-nums"
           >
             {text}
           </button>

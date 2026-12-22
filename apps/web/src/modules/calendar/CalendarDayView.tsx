@@ -11,7 +11,7 @@ import {
 import type { FocusRequest } from './useGridScroll';
 import { useSlotKeys } from './useSlotKeys';
 import { HourLabels, HourSlots } from './CalendarHourGrid';
-import type { FoldEdge } from './hourScale';
+import { openNowHour, type FoldEdge } from './hourScale';
 import { useHourGrid } from './useHourGrid';
 import type { CreateEventPrefill } from '../../store/calendarUiStore';
 import type { CompanyHoliday } from '../../types/achilles';
@@ -104,7 +104,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
   const dayHoliday = holidayByDate.get(selectedDate);
   const dayIsWorking = workingDays.includes(getWeekday(selectedDate));
   const isToday = selectedDate === todayIso;
-  const shownNow = isToday ? nowHour : null;
+  const shownNow = isToday ? openNowHour(scale, nowHour) : null;
   const allDayEvents = events.filter((ev) => ev.isAllDay && eventOccursOnDate(ev, selectedDate));
 
   return (
@@ -112,7 +112,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
       ref={gridScroll.scrollRef}
       onScroll={gridScroll.onScroll}
       data-calendar-scroll="day"
-      className="flex-1 overflow-auto relative bg-background pb-[var(--phone-tab-clear,0px)] [overflow-anchor:none]"
+      className="flex-1 overflow-auto relative bg-background [overflow-anchor:none]"
     >
       <div data-sticky-header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-xs">
         <div
@@ -126,7 +126,7 @@ export const CalendarDayView: React.FC<CalendarDayViewProps> = ({
             onSecondaryTimezoneChange={onSecondaryTimezoneChange}
           />
 
-          <div className="h-11 px-2.5 flex items-center justify-between gap-2">
+          <div className="@container h-11 px-2.5 flex items-center justify-between gap-2">
             <DayHead iso={selectedDate} isToday={isToday} isPast={selectedDate < todayIso} />
             {!dayHoliday && !dayIsWorking && <span className="text-xs text-muted-foreground">Non-working day</span>}
           </div>

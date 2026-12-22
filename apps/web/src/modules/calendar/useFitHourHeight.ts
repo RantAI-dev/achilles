@@ -15,9 +15,10 @@ export function useFitHourHeight(element: HTMLElement | null, openHours: number,
   useEffect(() => {
     if (!element || typeof ResizeObserver === 'undefined') return;
     const header = element.querySelector<HTMLElement>('[data-sticky-header]');
-    // The scroller's bottom padding (room above the phone tab bar) is not room for hours.
+    // The scroller's bottom padding and the spacer that clears the phone tab bar are not room for hours.
     const measure = () => {
-      const padding = parseFloat(getComputedStyle(element).paddingBottom) || 0;
+      const spacer = parseFloat(getComputedStyle(element, '::after').height) || 0;
+      const padding = (parseFloat(getComputedStyle(element).paddingBottom) || 0) + spacer;
       setAvailable(element.clientHeight - (header?.offsetHeight ?? 0) - padding);
     };
     measure();
