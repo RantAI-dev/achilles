@@ -99,7 +99,16 @@ pub(crate) async fn read_json_exact<T: DeserializeOwned>(
     headers: &HeaderMap,
     body: Body,
 ) -> Result<T, ApiError> {
-    let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+    read_json_exact_within(headers, body, MAX_BODY_BYTES).await
+}
+
+/// [`read_json_exact`] for a route with a body limit of its own.
+pub(crate) async fn read_json_exact_within<T: DeserializeOwned>(
+    headers: &HeaderMap,
+    body: Body,
+    limit: usize,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, limit)
         .await
         .map_err(|_| ApiError::new(achilles_core::error_codes::ErrorCode::PayloadTooLarge))?;
     // The content-type gate and the JSON syntax check, exactly as `read_json` answers them;

@@ -9,7 +9,7 @@ pub(crate) mod types;
 use axum::Router;
 use axum::routing::{get, post};
 
-use crate::body_limit::MAX_BODY_BYTES;
+use crate::body_limit::DOCS_BODY_MAX_BYTES;
 use crate::org::OrgState;
 
 const DOCS_PREFIX: &str = "/v1/docs";
@@ -47,7 +47,7 @@ pub(crate) fn router() -> Router<OrgState> {
             &docs_route("/{assetId}/mentions"),
             post(handlers::notify_mentions),
         )
-        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(axum::extract::DefaultBodyLimit::max(DOCS_BODY_MAX_BYTES))
 }
 
 /// OpenAPI paths and schemas for Docs comments and mentions.

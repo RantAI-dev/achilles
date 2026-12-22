@@ -104,6 +104,9 @@ export function errorResponse(
 /** The server's body limit on `/v1/auth/*` and the org routes (`crates/achilles-server/src/org/mod.rs`). */
 export const MAX_BODY_BYTES = 16 * 1024;
 
+/** The server's body limit on the docs comment and mention routes (`body_limit.rs`). */
+export const DOCS_BODY_MAX_BYTES = 32 * 1024;
+
 /**
  * What axum's `Json` extractor answers before a handler runs: 415 when a body is not JSON by its
  * content type (checked before the body is read, so an empty body with the wrong type is still
@@ -120,9 +123,9 @@ export function hasJsonContentType(init: RequestInit): boolean {
   return mime === 'application/json' || (mime.startsWith('application/') && mime.endsWith('+json'));
 }
 
-export function isBodyTooLarge(init: RequestInit): boolean {
+export function isBodyTooLarge(init: RequestInit, limit = MAX_BODY_BYTES): boolean {
   const body = init.body;
-  return typeof body === 'string' && new TextEncoder().encode(body).length > MAX_BODY_BYTES;
+  return typeof body === 'string' && new TextEncoder().encode(body).length > limit;
 }
 
 export async function readJsonObject(

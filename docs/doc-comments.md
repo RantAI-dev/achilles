@@ -41,6 +41,8 @@ Trash are judged again inside the write transaction, after its locks.
 ## Routes
 
 All under `/v1/docs/{assetId}`. A server that has them lists the capability `docs.comments`.
+A request body on these routes may be 32 KiB (other routes take 16 KiB), enough for the largest
+thread in four-byte characters. A larger one is `413 payload_too_large`.
 
 | Route | Answer |
 |---|---|
