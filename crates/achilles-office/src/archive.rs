@@ -1,9 +1,11 @@
 //! The streaming ZIP safety guard shared by every Office import.
 //!
-//! The guard never trusts a ZIP header size. The Central Directory only lists entries; every
-//! entry is then read through a [`CountingReader`] and the *actual* decompressed bytes are
-//! counted cumulatively across the whole archive. An archive whose headers claim 10 bytes
-//! while streaming megabytes is refused when the counter crosses the limit.
+//! Before `zip` allocates anything, a pre-scan walks the *physical* Central Directory
+//! (ZIP64-aware): every header is counted against the entry cap, and every name is validated
+//! and checked for duplicates. Only then does the guard never trust a ZIP header size: every
+//! entry is read through a [`CountingReader`] and the *actual* decompressed bytes are counted
+//! cumulatively across the whole archive. An archive whose headers claim 10 bytes while
+//! streaming megabytes is refused when the counter crosses the limit.
 //!
 //! Limits, all [`OfficeError::PayloadTooLarge`] (`413 payload_too_large`) unless noted:
 //! compressed input over `max_compressed_bytes`; more than `max_entries` entries (2,000);
@@ -13,6 +15,7 @@
 //! [`OfficeError::Invalid`] (`400 invalid_request`); bytes that are not a ZIP at all are
 //! [`OfficeError::UnsupportedMediaType`] (`415 unsupported_media_type`).
 
+use std::collections::HashSet;
 use std::io::{Cursor, Read};
 
 use achilles_blobs::sniff::detect_file;
@@ -77,6 +80,7 @@ impl SafeZipArchive {
         if data.len() as u64 > limits.max_compressed_bytes {
             return Err(OfficeError::PayloadTooLarge);
         }
+        prescan_central_directory(data, &limits)?;
         let mut archive =
             zip::ZipArchive::new(Cursor::new(data)).map_err(|_| OfficeError::Invalid)?;
         if archive.len() > limits.max_entries {
@@ -162,22 +166,174 @@ fn check_totals(
     Ok(())
 }
 
-/// Rejects absolute and traversing entry names: a leading `/` or `\`, a drive prefix, a `..`
-/// segment on either separator, or a NUL byte. Names are archive-controlled input.
+/// Rejects absolute and traversing entry names: a leading `/`, any backslash, a Windows
+/// drive prefix, a `.` or `..` segment, or a NUL byte. Names are archive-controlled input.
 fn validate_entry_name(name: &str) -> Result<(), OfficeError> {
-    if name.is_empty() || name.contains('\0') || name.starts_with('/') || name.starts_with('\\') {
+    if name.is_empty() || name.contains('\0') || name.contains('\\') || name.starts_with('/') {
         return Err(OfficeError::Invalid);
     }
     let bytes = name.as_bytes();
     if bytes.get(1) == Some(&b':') {
         return Err(OfficeError::Invalid);
     }
-    for segment in name.split(['/', '\\']) {
-        if segment == ".." {
+    for segment in name.split('/') {
+        if segment == "." || segment == ".." {
             return Err(OfficeError::Invalid);
         }
     }
     Ok(())
+}
+
+const EOCD_SIGNATURE: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
+const CD_SIGNATURE: [u8; 4] = [0x50, 0x4B, 0x01, 0x02];
+const ZIP64_EOCD_SIGNATURE: [u8; 4] = [0x50, 0x4B, 0x06, 0x06];
+const ZIP64_LOCATOR_SIGNATURE: [u8; 4] = [0x50, 0x4B, 0x06, 0x07];
+const ZIP64_SENTINEL_U16: u16 = 0xFFFF;
+const ZIP64_SENTINEL_U32: u32 = 0xFFFF_FFFF;
+/// EOCD is 22 bytes plus a comment of at most 65,535 bytes.
+const EOCD_SCAN_WINDOW: usize = 22 + 65_535;
+const CD_HEADER_FIXED_BYTES: u64 = 46;
+
+/// Walks the physical Central Directory before `zip` sees the archive: the header count is
+/// refused over the entry cap first (`413`), then every name is validated and duplicates are
+/// refused (`400`). Both passes use only checked offsets into `data`.
+fn prescan_central_directory(data: &[u8], limits: &ZipLimits) -> Result<(), OfficeError> {
+    let (cd_offset, cd_size) = central_directory_location(data)?;
+    let cd_end = cd_offset.checked_add(cd_size).ok_or(OfficeError::Invalid)?;
+    if cd_end > data.len() as u64 {
+        return Err(OfficeError::Invalid);
+    }
+    let mut count: usize = 0;
+    let mut pos = cd_offset;
+    while pos < cd_end {
+        pos = next_cd_header(data, pos, cd_end)?;
+        count += 1;
+        if limits.max_entries > 0 && count > limits.max_entries {
+            return Err(OfficeError::PayloadTooLarge);
+        }
+    }
+    if pos != cd_end {
+        return Err(OfficeError::Invalid);
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut pos = cd_offset;
+    while pos < cd_end {
+        let header = byte_slice(data, pos, CD_HEADER_FIXED_BYTES)?;
+        if header.get(..4) != Some(CD_SIGNATURE.as_slice()) {
+            return Err(OfficeError::Invalid);
+        }
+        let name_len = u64::from(u16_le(header, 28)?);
+        let name_start = pos + CD_HEADER_FIXED_BYTES;
+        let name_bytes = byte_slice(data, name_start, name_len)?;
+        let name = std::str::from_utf8(name_bytes).map_err(|_| OfficeError::Invalid)?;
+        validate_entry_name(name)?;
+        if !seen.insert(name.to_owned()) {
+            return Err(OfficeError::Invalid);
+        }
+        pos = next_cd_header(data, pos, cd_end)?;
+    }
+    Ok(())
+}
+
+/// The offset just past the Central Directory header at `pos`, bounds-checked.
+fn next_cd_header(data: &[u8], pos: u64, cd_end: u64) -> Result<u64, OfficeError> {
+    let header = byte_slice(data, pos, CD_HEADER_FIXED_BYTES)?;
+    if header.get(..4) != Some(CD_SIGNATURE.as_slice()) {
+        return Err(OfficeError::Invalid);
+    }
+    let mut advance = CD_HEADER_FIXED_BYTES;
+    for at in [28_usize, 30, 32] {
+        advance = advance
+            .checked_add(u64::from(u16_le(header, at)?))
+            .ok_or(OfficeError::Invalid)?;
+    }
+    let next = pos.checked_add(advance).ok_or(OfficeError::Invalid)?;
+    if next > cd_end {
+        return Err(OfficeError::Invalid);
+    }
+    Ok(next)
+}
+
+/// Locates the Central Directory (`offset`, `size`) from the End of Central Directory record,
+/// following the ZIP64 locator when any classic field holds the `0xFFFF…` sentinel.
+fn central_directory_location(data: &[u8]) -> Result<(u64, u64), OfficeError> {
+    let eocd = find_eocd(data)?;
+    let record = byte_slice(data, eocd, 22)?;
+    let total_entries = u16_le(record, 10)?;
+    let cd_size = u32_le(record, 12)?;
+    let cd_offset = u32_le(record, 16)?;
+    let needs_zip64 = total_entries == ZIP64_SENTINEL_U16
+        || cd_size == ZIP64_SENTINEL_U32
+        || cd_offset == ZIP64_SENTINEL_U32;
+    if !needs_zip64 {
+        return Ok((u64::from(cd_offset), u64::from(cd_size)));
+    }
+    let locator = eocd.checked_sub(20).ok_or(OfficeError::Invalid)?;
+    let locator_bytes = byte_slice(data, locator, 20)?;
+    if locator_bytes.get(..4) != Some(ZIP64_LOCATOR_SIGNATURE.as_slice()) {
+        return Err(OfficeError::Invalid);
+    }
+    let zip64_offset = u64_le(locator_bytes, 8)?;
+    let zip64 = byte_slice(data, zip64_offset, 56)?;
+    if zip64.get(..4) != Some(ZIP64_EOCD_SIGNATURE.as_slice()) {
+        return Err(OfficeError::Invalid);
+    }
+    Ok((u64_le(zip64, 48)?, u64_le(zip64, 40)?))
+}
+
+/// Finds the End of Central Directory record: the last signature whose comment length lands
+/// exactly on the end of the input, so a signature inside a comment cannot pose as the record.
+fn find_eocd(data: &[u8]) -> Result<u64, OfficeError> {
+    if data.len() < 22 {
+        return Err(OfficeError::Invalid);
+    }
+    let window_start = data.len().saturating_sub(EOCD_SCAN_WINDOW);
+    let window = data.get(window_start..).ok_or(OfficeError::Invalid)?;
+    let mut search_end = window.len();
+    while let Some(relative) = find_last(window.get(..search_end).unwrap_or(&[]), &EOCD_SIGNATURE) {
+        let pos = window_start + relative;
+        let record = byte_slice(data, pos as u64, 22)?;
+        let comment_len = usize::from(u16_le(record, 20)?);
+        if pos + 22 + comment_len == data.len() {
+            return Ok(pos as u64);
+        }
+        if relative == 0 {
+            break;
+        }
+        search_end = relative;
+    }
+    Err(OfficeError::Invalid)
+}
+
+fn find_last(haystack: &[u8], needle: &[u8; 4]) -> Option<usize> {
+    haystack
+        .windows(4)
+        .rposition(|window| window == needle.as_slice())
+}
+
+fn byte_slice(data: &[u8], start: u64, len: u64) -> Result<&[u8], OfficeError> {
+    let start = usize::try_from(start).map_err(|_| OfficeError::Invalid)?;
+    let len = usize::try_from(len).map_err(|_| OfficeError::Invalid)?;
+    let end = start.checked_add(len).ok_or(OfficeError::Invalid)?;
+    data.get(start..end).ok_or(OfficeError::Invalid)
+}
+
+fn u16_le(bytes: &[u8], at: usize) -> Result<u16, OfficeError> {
+    let raw = bytes.get(at..at + 2).ok_or(OfficeError::Invalid)?;
+    let pair: [u8; 2] = raw.try_into().map_err(|_| OfficeError::Invalid)?;
+    Ok(u16::from_le_bytes(pair))
+}
+
+fn u32_le(bytes: &[u8], at: usize) -> Result<u32, OfficeError> {
+    let raw = bytes.get(at..at + 4).ok_or(OfficeError::Invalid)?;
+    let quad: [u8; 4] = raw.try_into().map_err(|_| OfficeError::Invalid)?;
+    Ok(u32::from_le_bytes(quad))
+}
+
+fn u64_le(bytes: &[u8], at: usize) -> Result<u64, OfficeError> {
+    let raw = bytes.get(at..at + 8).ok_or(OfficeError::Invalid)?;
+    let octets: [u8; 8] = raw.try_into().map_err(|_| OfficeError::Invalid)?;
+    Ok(u64::from_le_bytes(octets))
 }
 
 #[cfg(test)]
@@ -214,6 +370,9 @@ mod tests {
             "\\abs.xml",
             "word\\..\\evil.xml",
             "..\\evil.xml",
+            "word\\document.xml",
+            "word/./document.xml",
+            "./document.xml",
             "C:/evil.xml",
             "C:\\evil.xml",
             "evil\0.xml",

@@ -99,6 +99,8 @@ pub struct OfficeImportJob {
     pub updated_at_ms: i64,
     pub started_at_ms: Option<i64>,
     pub finished_at_ms: Option<i64>,
+    /// The running claim's expiry in epoch milliseconds; the claim token for settlement.
+    pub lease_expires_at_ms: Option<i64>,
 }
 
 impl OfficeImportJob {
@@ -161,6 +163,8 @@ mod tests {
             updated_at_ms: 1_796_292_001_000,
             started_at_ms: (status != OfficeImportJobStatus::Queued).then_some(1_796_292_000_500),
             finished_at_ms: None,
+            lease_expires_at_ms: (status == OfficeImportJobStatus::Running)
+                .then_some(1_796_292_060_500),
         }
     }
 

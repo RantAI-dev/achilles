@@ -18,10 +18,14 @@ CREATE TABLE office_import_jobs (
     updated_at timestamptz NOT NULL DEFAULT now(),
     started_at timestamptz,
     finished_at timestamptz,
+    -- The running claim's expiry; also the claim token a stale worker must still match to settle.
+    lease_expires_at timestamptz,
     CONSTRAINT ck_office_import_jobs_format
         CHECK (format IN ('docx', 'xlsx', 'csv', 'pptx')),
     CONSTRAINT ck_office_import_jobs_status
         CHECK (status IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+    -- One job per source blob per org: two jobs can never claim or double-release the same blob.
+    CONSTRAINT uq_office_import_jobs_org_id_source_blob_id UNIQUE (org_id, source_blob_id),
     CONSTRAINT ck_office_import_jobs_failed_error CHECK (
         (status = 'failed' AND error_code IS NOT NULL AND error_message IS NOT NULL AND error_status IS NOT NULL)
         OR (status <> 'failed' AND error_code IS NULL AND error_message IS NULL AND error_status IS NULL)
@@ -34,3 +38,7 @@ CREATE INDEX idx_office_import_jobs_org_id_created_at_id
 CREATE INDEX idx_office_import_jobs_org_id_status
     ON office_import_jobs (org_id, status)
     WHERE status IN ('queued', 'running');
+
+CREATE INDEX idx_office_import_jobs_org_id_lease_expires_at
+    ON office_import_jobs (org_id, lease_expires_at)
+    WHERE status = 'running';
