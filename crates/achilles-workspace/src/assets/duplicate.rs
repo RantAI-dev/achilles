@@ -18,7 +18,8 @@ use crate::hooks::AssetCreateSource;
 impl WorkspaceService {
     /// Duplicates one live asset the caller can view: a new row owned by the caller in
     /// the source Space (when they can edit there) or their My Drive, content copied by
-    /// the registered hook, and the images of a Doc or Slide registered on the copy. No hook for the kind is `409 conflict`. A guest never copies
+    /// the registered hook, and the images of a Doc or Slide registered on the copy. No hook
+    /// for the kind is `409 conflict`. A guest never copies
     /// into My Drive (`guest_copy_refused`, before the title check, the quota and the
     /// hook lookup): a Space source needs Space viewer and editor so the copy stays in
     /// the Space, a My Drive source needs ownership — the copy would otherwise stay in
