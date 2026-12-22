@@ -1,4 +1,5 @@
 import type { TaskIssueType, TaskPriority, TaskStatus } from '../../../types/achilles';
+import type { Explorer } from '../workQuery/contract';
 
 export type Layout = 'List' | 'Board' | 'Timeline';
 export type GroupKey = '' | 'Project' | 'Team' | 'Assignee' | 'Type' | 'Status';
@@ -65,11 +66,25 @@ export interface SavedView {
   id: string;
   ownerId: string;
   name: string;
+  /** Legacy basic filters, including full-text q. */
   filters: WorkFilters;
-  sort: SortKey;
-  group: GroupKey;
+  /** Full-text search stored separately from the AST and basic panel. */
+  search: string;
+  /** Whole Explorer AST: where, order and groups. Plain data only. */
+  explorer: Explorer;
   layout: Layout;
   columns: ColumnPrefs;
+}
+
+/** New callers pass the explorer; legacy callers may still pass sort/group only. */
+export interface SavedViewInput {
+  layout: Layout;
+  columns: ColumnPrefs;
+  explorer?: Explorer;
+  search?: string;
+  filters?: WorkFilters;
+  sort?: SortKey;
+  group?: GroupKey;
 }
 
 export type CustomFieldType = 'text' | 'number' | 'date';
