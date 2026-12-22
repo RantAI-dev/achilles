@@ -75,7 +75,7 @@ function isMpegAudio(bytes: Uint8Array): boolean {
  * The type sniffed from a blob's bytes: `detectMediaType` plus the `detect_file` extras it
  * misses (GIF, PDF, and the audio types), in the server's order.
  */
-function detectedTypeOf(blob: BlobRecord): string | null {
+export function detectedTypeOf(blob: BlobRecord): string | null {
   if (blob.detectedType) return blob.detectedType;
   const bytes = blob.finalBytes ?? blob.stagedBytes;
   if (!bytes) return null;
@@ -440,7 +440,7 @@ function resolveFileBlob(ctx: RequestContext, assetId: string, variantRaw: strin
 }
 
 /** downloads.rs issue_download: mint the presigned answer and audit it, with the link when one opened it. */
-function issueFileDownload(
+export function issueFileDownload(
   ctx: RequestContext,
   caller: CallerContext,
   blob: BlobRecord,
