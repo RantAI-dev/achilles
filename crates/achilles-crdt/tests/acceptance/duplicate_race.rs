@@ -25,7 +25,7 @@ use crate::duplicate::{SourceRows, dup_of, duplicate, open_duplicate, payload_of
 use crate::support::{self, HeadSeed, Snap};
 
 /// Polls `pg_stat_activity` until `count` backends of this database wait on a lock. Fails after 5 s.
-async fn wait_for_lock_waits(pool: &PgPool, count: i64) {
+pub async fn wait_for_lock_waits(pool: &PgPool, count: i64) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let waiting: i64 = sqlx::query_scalar(

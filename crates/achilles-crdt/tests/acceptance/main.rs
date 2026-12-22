@@ -28,4 +28,8 @@ mod quota_purge;
 mod reservation_ledger;
 mod schema;
 mod support;
+mod version_races;
+mod version_support;
+mod version_upkeep;
+mod versions;
 mod worker;
