@@ -58,4 +58,29 @@ impl WorkspaceService {
         )
         .await
     }
+    /// Audits `asset_version_restored` in the caller's write transaction. `generation` is the
+    /// document's new one, and `previous_version_id` the version that kept the replaced state.
+    pub async fn record_version_restored_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        version_id: Uuid,
+        previous_version_id: Option<Uuid>,
+        generation: i64,
+    ) -> Result<(), WorkspaceError> {
+        let (live, _) = self.live_caller_on(conn, caller).await?;
+        live.audit(
+            conn,
+            "workspace.asset_version_restored",
+            "asset",
+            asset_id,
+            json!({
+                "versionId": version_id,
+                "previousVersionId": previous_version_id,
+                "generation": generation,
+            }),
+        )
+        .await
+    }
 }
