@@ -42,7 +42,9 @@ pub(crate) enum RoomMsg {
         user: Option<Uuid>,
         done: oneshot::Sender<bool>,
     },
+    /// With `below`, only a room of an older generation closes.
     CloseAsset {
+        below: Option<i64>,
         done: oneshot::Sender<()>,
     },
     Shutdown {
