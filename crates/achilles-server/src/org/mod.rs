@@ -31,6 +31,9 @@ use achilles_core::meetings::{
 };
 use achilles_core::request_id::RequestId;
 use achilles_core::team_space::TeamSpaceProvisioner;
+use achilles_docs::comments::{
+    DocsCommentsService, NoopThreadChangeNotifier, ThreadChangeNotifier,
+};
 use achilles_perm::PermissionService;
 use achilles_realtime::gateway::Gateway;
 use achilles_workspace::{PgTeamSpaceProvisioner, WorkspaceHooks, WorkspaceService};
@@ -69,6 +72,8 @@ pub struct OrgState {
     thumbnail_tasks: crate::ThumbnailTasks,
     /// Counts the detached blob completion tasks, so shutdown can wait for them.
     complete_tasks: crate::CompleteTasks,
+    /// Post-commit live room notifier for document comment thread changes.
+    thread_notifier: Arc<dyn ThreadChangeNotifier>,
 }
 
 impl OrgState {
@@ -91,6 +96,7 @@ impl OrgState {
             team_space_provisioner: Arc::new(PgTeamSpaceProvisioner::new()),
             thumbnail_tasks: crate::ThumbnailTasks::default(),
             complete_tasks: crate::CompleteTasks::default(),
+            thread_notifier: Arc::new(NoopThreadChangeNotifier),
         }
     }
 
@@ -203,6 +209,13 @@ impl OrgState {
         self
     }
 
+    /// Attaches the post-commit live room notifier for document comment changes.
+    #[must_use]
+    pub fn with_thread_notifier(mut self, notifier: Arc<dyn ThreadChangeNotifier>) -> Self {
+        self.thread_notifier = notifier;
+        self
+    }
+
     /// The shared outbox wake, for services built outside this module.
     pub(crate) fn outbox_wake(&self) -> Option<Arc<Notify>> {
         self.outbox_wake.clone()
@@ -239,6 +252,20 @@ impl OrgState {
             Arc::clone(&self.perm),
             self.workspace_hooks.clone(),
         );
+        match &self.outbox_wake {
+            Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
+            None => service,
+        }
+    }
+
+    /// The Docs comments service sharing this state's pool, permissions, workspace, and wake.
+    pub(crate) fn docs_comments_service(&self) -> DocsCommentsService {
+        let service = DocsCommentsService::new(
+            self.pool.clone(),
+            Arc::clone(&self.perm),
+            self.workspace_service(),
+        )
+        .with_thread_notifier(Arc::clone(&self.thread_notifier));
         match &self.outbox_wake {
             Some(wake) => service.with_outbox_wake(Arc::clone(wake)),
             None => service,
