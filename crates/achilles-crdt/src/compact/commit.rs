@@ -175,11 +175,8 @@ pub(crate) async fn apply_merged(
         },
     )
     .await?;
-    if let Some(previous) = replaced {
-        steps::delete_snapshot(tx, org, asset, previous).await?;
-    }
-    steps::delete_updates_through(tx, org, asset, plan.generation, plan.last_seq).await?;
-
+    // The kept blobs are locked before the old pins go. A `blob.reclaim` holds the blob's row while it
+    // checks the pins, so deleting a pin first and then waiting for its blob would deadlock.
     let pinned = pins::release_and_pin(
         tx,
         store.releaser.as_ref(),
@@ -189,9 +186,11 @@ pub(crate) async fn apply_merged(
         &states.ready,
     )
     .await?;
-    if replaced.is_some() {
+    if let Some(previous) = replaced {
+        steps::delete_snapshot(tx, org, asset, previous).await?;
         pins::reclaim_dropped(tx, org, &old_pins, &pinned).await?;
     }
+    steps::delete_updates_through(tx, org, asset, plan.generation, plan.last_seq).await?;
 
     steps::insert_content_updated(
         tx,
