@@ -138,6 +138,8 @@ describeContract("crdt-versions", (target) => {
       }
       const broken = await api(target(), "GET", `${versionsPath(asset.id)}?cursor=not-a-cursor`, { cookie: owner.cookie });
       expect(fieldsOf(await expectErrorEnvelope(broken, "invalid_request"))).toEqual(["/cursor"]);
+      const both = await api(target(), "GET", `${versionsPath(asset.id)}?limit=0&cursor=not-a-cursor`, { cookie: owner.cookie });
+      expect(fieldsOf(await expectErrorEnvelope(both, "invalid_request"))).toEqual(["/limit", "/cursor"]);
       expect((await listVersions(target(), owner, asset.id, "?limit=500")).data).toEqual([]);
     });
 
@@ -165,12 +167,12 @@ describeContract("crdt-versions", (target) => {
       expect((await listVersions(target(), owner, asset.id)).data).toEqual([renamed]);
     });
 
-    test("9: an empty, blank, 121-character or control-character name, and an unknown field, are 400 on both routes", async () => {
+    test("9: an empty, blank, 121-character, control-character, wrongly typed or missing name, and an unknown field, are 400 on both routes", async () => {
       const { owner, asset } = await ownedDoc(target());
       const { id } = await nameLive(target(), owner, asset.id, "a".repeat(120));
       const routes = [["POST", versionsPath(asset.id)], ["PATCH", `${versionsPath(asset.id)}/${id}`]] as const;
       for (const [method, path] of routes) {
-        for (const name of ["", "   ", "a".repeat(121), "line\nbreak", "bell\u0007"]) {
+        for (const name of ["", "   ", "a".repeat(121), "line\nbreak", "bell\u0007", 123, null, undefined]) {
           const res = await api(target(), method, path, { cookie: owner.cookie, body: { name } });
           expect(fieldsOf(await expectErrorEnvelope(res, "invalid_request"))).toEqual(["/name"]);
         }

@@ -97,7 +97,7 @@ pub(crate) struct NameVersionRequest {
     /// 1 to 120 characters after trimming, without control characters.
     #[serde(default)]
     #[schema(value_type = String, required = true)]
-    name: Option<String>,
+    name: serde_json::Value,
 }
 
 fn field_error(field: &str, message: &str) -> ApiError {
@@ -108,8 +108,9 @@ fn field_error(field: &str, message: &str) -> ApiError {
     }])
 }
 
-fn valid_name(raw: Option<&str>) -> Result<String, ApiError> {
-    let name = raw.unwrap_or_default().trim();
+/// Takes any JSON value, so one of another type is an error that names the field too.
+fn valid_name(raw: &serde_json::Value) -> Result<String, ApiError> {
+    let name = raw.as_str().unwrap_or_default().trim();
     let length = name.chars().count();
     if length == 0 || length > MAX_NAME_CHARS || name.chars().any(char::is_control) {
         return Err(field_error(
@@ -139,6 +140,23 @@ fn encode_cursor(next: VersionCursor) -> Result<String, ApiError> {
         id: next.id,
     })
     .map_err(ApiError::from)
+}
+
+/// The page the query asks for. Both fields are judged, so one answer names every bad one.
+fn parse_page(uri: &Uri) -> Result<(i64, Option<VersionCursor>), ApiError> {
+    let limit = parse_limit(query_value(uri, "limit").as_deref()).map_err(ApiError::from);
+    let after = query_value(uri, "cursor")
+        .map(|raw| parse_cursor(&raw))
+        .transpose();
+    match (limit, after) {
+        (Ok(limit), Ok(after)) => Ok((limit, after)),
+        (limit, after) => {
+            let errors = [limit.err(), after.err()].into_iter().flatten();
+            Err(ApiError::invalid(
+                errors.flat_map(|err| err.field_errors().to_vec()).collect(),
+            ))
+        }
+    }
 }
 
 /// The access rule of every version route: the document routes' 404, then editors only.
@@ -266,10 +284,7 @@ pub(crate) async fn list_document_versions(
     let listed = async {
         let asset_id = parse_asset_id(&raw_asset_id)?;
         require_editor(&state, &session, asset_id).await?;
-        let limit = parse_limit(query_value(&uri, "limit").as_deref())?;
-        let after = query_value(&uri, "cursor")
-            .map(|raw| parse_cursor(&raw))
-            .transpose()?;
+        let (limit, after) = parse_page(&uri)?;
         let page = state
             .store
             .list_versions(session.ctx.org_id, asset_id, after.as_ref(), limit)
@@ -323,7 +338,7 @@ pub(crate) async fn name_live_document_version(
         let asset_id = parse_asset_id(&raw_asset_id)?;
         require_editor(&state, &session, asset_id).await?;
         let request: NameVersionRequest = read_json_exact(&headers, body).await?;
-        let name = valid_name(request.name.as_deref())?;
+        let name = valid_name(&request.name)?;
         let permit = try_merge_permit(&state.merge_permits)?;
         let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
         let store = state.store.clone();
@@ -379,7 +394,7 @@ pub(crate) async fn name_document_version(
         let version_id = parse_uuid("/versionId", &raw_version_id)?;
         require_editor(&state, &session, asset_id).await?;
         let request: NameVersionRequest = read_json_exact(&headers, body).await?;
-        let name = valid_name(request.name.as_deref())?;
+        let name = valid_name(&request.name)?;
         let (scope, guard) = write_parts(&state, &session, request_id, asset_id);
         state
             .store
@@ -396,24 +411,29 @@ pub(crate) async fn name_document_version(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::indexing_slicing, reason = "tests")]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
     fn a_name_is_trimmed_and_bounded_in_characters() {
-        assert_eq!(valid_name(Some("  Signed off ")).unwrap(), "Signed off");
+        assert_eq!(valid_name(&json!("  Signed off ")).unwrap(), "Signed off");
         let longest = "é".repeat(MAX_NAME_CHARS);
-        assert_eq!(valid_name(Some(&longest)).unwrap(), longest);
+        assert_eq!(valid_name(&json!(longest)).unwrap(), longest);
         let too_long = "é".repeat(MAX_NAME_CHARS + 1);
         for bad in [
-            None,
-            Some(""),
-            Some(" \t "),
-            Some("a\nb"),
-            Some("a\u{0}b"),
-            Some("a\u{9f}b"),
-            Some(too_long.as_str()),
+            json!(null),
+            json!(123),
+            json!(["Draft"]),
+            json!(""),
+            json!(" \t "),
+            json!("a\nb"),
+            json!("a\u{0}b"),
+            json!("a\u{9f}b"),
+            json!(too_long),
         ] {
-            assert!(valid_name(bad).is_err(), "{bad:?}");
+            let err = valid_name(&bad).unwrap_err();
+            assert_eq!(err.field_errors()[0].field, "/name", "{bad:?}");
         }
     }
 
