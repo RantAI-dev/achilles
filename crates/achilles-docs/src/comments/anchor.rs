@@ -1,17 +1,17 @@
 //! Yjs v1 relative position anchor validation and base64 encoding.
-//! Never panics on hostile bytes, refuses trailing bytes, and refuses positions
-//! that name only a type or root rather than an item.
+//! The server reads the numbers itself, so no hostile byte reaches `yrs`, which panics or wraps on
+//! overlong varints. apps/web/src/demo/docCommentAnchor.ts holds the same bounds.
 
 use achilles_core::error::FieldError;
 use base64ct::{Base64, Encoding};
-use yrs::encoding::read::Read as _;
-use yrs::updates::decoder::{Decode, Decoder, DecoderV1};
-use yrs::{IndexScope, StickyIndex};
 
 /// Maximum decoded byte length of one Yjs relative position anchor.
 pub const MAX_ANCHOR_BYTES: usize = 128;
-/// `yrs::ClientID` reserves the top 11 bits (`debug_assert!(value & (u64::MAX << 53) == 0)`).
-const CLIENT_ID_HIGH_MASK: u64 = u64::MAX << 53;
+/// Yjs client ids are below 2^53.
+const CLIENT_ID_LIMIT: u64 = 1 << 53;
+/// The longest spelling of a client id, and of a clock.
+const MAX_CLIENT_BYTES: u32 = 8;
+const MAX_CLOCK_BYTES: u32 = 5;
 
 fn anchor_error(field: &str) -> FieldError {
     FieldError {
@@ -21,34 +21,48 @@ fn anchor_error(field: &str) -> FieldError {
     }
 }
 
+/// Takes one unsigned varint of at most `max_bytes` (no more than 8) from the front of `bytes`.
+fn take_uint(bytes: &mut &[u8], max_bytes: u32) -> Option<u64> {
+    let mut value = 0;
+    for index in 0..max_bytes {
+        let (&byte, rest) = bytes.split_first()?;
+        *bytes = rest;
+        value |= u64::from(byte & 0x7f) << (7 * index);
+        if byte < 0x80 {
+            return Some(value);
+        }
+    }
+    None
+}
+
+/// Whether `bytes` is exactly one signed varint in the `i8` range, in at most two bytes.
+fn is_assoc(bytes: &[u8]) -> bool {
+    let (first, high) = match *bytes {
+        [first] if first < 0x80 => (first, 0),
+        [first, last] if first >= 0x80 && last < 0x80 => (first, u16::from(last) << 6),
+        _ => return false,
+    };
+    let magnitude = u16::from(first & 0x3f) | high;
+    magnitude <= if first & 0x40 == 0 { 127 } else { 128 }
+}
+
+/// Whether `bytes` is one position that names an item: the byte 0, the client id, the clock, the
+/// assoc, and nothing after it. A position that names a type or the root has another first byte.
+fn names_an_item(bytes: &[u8]) -> bool {
+    let Some((&0, mut rest)) = bytes.split_first() else {
+        return false;
+    };
+    take_uint(&mut rest, MAX_CLIENT_BYTES).is_some_and(|client| client < CLIENT_ID_LIMIT)
+        && take_uint(&mut rest, MAX_CLOCK_BYTES).is_some_and(|clock| u32::try_from(clock).is_ok())
+        && is_assoc(rest)
+}
+
 /// Decodes and validates one base64-encoded Yjs v1 relative position.
-/// Refuses non-base64, empty or >128-byte payloads, malformed encodings, trailing bytes,
+/// Refuses non-base64, empty or >128-byte payloads, numbers out of their bounds, trailing bytes,
 /// and positions that name a type or root instead of an item.
 pub fn decode_anchor_end(raw: &str, field: &str) -> Result<Vec<u8>, FieldError> {
     let bytes = Base64::decode_vec(raw).map_err(|_| anchor_error(field))?;
-    if bytes.is_empty() || bytes.len() > MAX_ANCHOR_BYTES {
-        return Err(anchor_error(field));
-    }
-    // Pre-screen tag and 53-bit client id before calling `StickyIndex::decode`, because
-    // `yrs::ClientID::new` debug-asserts `client < 2^53` and would panic on hostile varints.
-    {
-        let mut pre = DecoderV1::from(bytes.as_slice());
-        let tag: u8 = pre.read_var().map_err(|_| anchor_error(field))?;
-        if tag != 0 {
-            return Err(anchor_error(field));
-        }
-        let client: u64 = pre.read_var().map_err(|_| anchor_error(field))?;
-        if client & CLIENT_ID_HIGH_MASK != 0 {
-            return Err(anchor_error(field));
-        }
-    }
-    let mut decoder = DecoderV1::from(bytes.as_slice());
-    let sticky = StickyIndex::decode(&mut decoder).map_err(|_| anchor_error(field))?;
-    let trailing = decoder.read_to_end().map_err(|_| anchor_error(field))?;
-    if !trailing.is_empty() {
-        return Err(anchor_error(field));
-    }
-    if !matches!(sticky.scope(), IndexScope::Relative(_)) {
+    if bytes.len() > MAX_ANCHOR_BYTES || !names_an_item(&bytes) {
         return Err(anchor_error(field));
     }
     Ok(bytes)
@@ -71,7 +85,10 @@ pub fn encode_anchor_bytes(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use yrs::updates::encoder::{Encode, Encoder, EncoderV1};
-    use yrs::{Assoc, ClientID, Doc, ID, Transact, XmlElementPrelim, XmlFragment, XmlTextPrelim};
+    use yrs::{
+        Assoc, ClientID, Doc, ID, IndexScope, StickyIndex, Transact, XmlElementPrelim, XmlFragment,
+        XmlTextPrelim,
+    };
 
     fn encode_sticky(sticky: &StickyIndex) -> String {
         let mut encoder = EncoderV1::new();
@@ -170,6 +187,65 @@ mod tests {
         for bytes in cases {
             let encoded = Base64::encode_string(bytes);
             assert!(decode_anchor_end(&encoded, "/anchor/start").is_err());
+        }
+    }
+
+    #[test]
+    fn overlong_and_wrapping_varints_are_refused() {
+        for raw in [
+            "AAEAgICAgICAgICAgAA=",
+            "AAEAwICAgICAgICAAg==",
+            "gICAgBABAAA=",
+            "AAEAgICAgICAgICABA==",
+            // A clock whose fifth byte has bits past 32.
+            "AAH/////fwA=",
+        ] {
+            assert!(decode_anchor_end(raw, "/anchor/start").is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn every_string_of_one_to_three_bytes_never_panics() {
+        let mut accepted = 0;
+        for length in 1..=3 {
+            for value in 0..1_u32 << (8 * length) {
+                accepted += u32::from(names_an_item(&value.to_le_bytes()[..length]));
+            }
+        }
+        // No four fields fit in three bytes.
+        assert_eq!(accepted, 0);
+    }
+
+    /// Xorshift64: seeded, so a failure repeats.
+    fn next(state: &mut u64) -> usize {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        usize::try_from(*state >> 32).unwrap()
+    }
+
+    #[test]
+    fn seeded_random_strings_never_panic() {
+        // The bytes that start or stretch a varint, so most strings get past the tag.
+        const LIKELY: [u8; 7] = [0x00, 0x01, 0x02, 0x40, 0x80, 0xc0, 0xff];
+        let mut state = 0x9e37_79b9_7f4a_7c15;
+        for _ in 0..20_000 {
+            let longest = if next(&mut state).is_multiple_of(2) {
+                24
+            } else {
+                128
+            };
+            let length = 1 + next(&mut state) % longest;
+            let mut bytes: Vec<u8> = (0..length)
+                .map(|_| match next(&mut state) % 4 {
+                    0 => u8::try_from(next(&mut state) % 256).unwrap(),
+                    _ => LIKELY[next(&mut state) % LIKELY.len()],
+                })
+                .collect();
+            if next(&mut state).is_multiple_of(2) {
+                bytes[0] = 0;
+            }
+            let _ = decode_anchor_end(&Base64::encode_string(&bytes), "/anchor/start");
         }
     }
 }
