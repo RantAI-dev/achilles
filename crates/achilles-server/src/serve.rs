@@ -333,6 +333,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.crdt.max_frame_bytes,
         config.shutdown_timeout,
     )?;
+    let org = org.with_thread_notifier(Arc::new(crdt_boot.state.clone()));
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;

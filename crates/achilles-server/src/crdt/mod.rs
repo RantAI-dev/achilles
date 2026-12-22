@@ -15,6 +15,7 @@ use std::sync::Arc;
 use achilles_collab::manager::RoomManager;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
+use achilles_docs::comments::{ThreadChange, ThreadChangeNotifier};
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
 use achilles_workspace::WorkspaceService;
@@ -22,6 +23,7 @@ use axum::Router;
 use axum::extract::FromRef;
 use axum::routing::{get, patch, post};
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 use crate::auth::AuthState;
 
@@ -44,6 +46,14 @@ pub struct CrdtState {
     pub(crate) handler_kinds: HashSet<AssetKind>,
     pub(crate) max_frame_bytes: usize,
     pub(crate) merge_permits: Arc<Semaphore>,
+}
+
+/// The open document rooms are told of a comment change after its commit (frame `0x07`).
+impl ThreadChangeNotifier for CrdtState {
+    fn notify(&self, org_id: Uuid, asset_id: Uuid, thread_id: Uuid, change: ThreadChange) {
+        self.manager
+            .hint_comments(org_id, asset_id, thread_id, change.as_str());
+    }
 }
 
 impl CrdtState {

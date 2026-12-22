@@ -182,7 +182,10 @@ pub(crate) async fn run(init: RoomInit) {
             RoomMsg::Recheck { done, .. } => {
                 let _ = done.send(true);
             }
-            RoomMsg::Update { .. } | RoomMsg::Awareness { .. } | RoomMsg::Leave { .. } => {}
+            RoomMsg::Update { .. }
+            | RoomMsg::Awareness { .. }
+            | RoomMsg::Comments { .. }
+            | RoomMsg::Leave { .. } => {}
         }
     }
     if let Some(done) = end.done {
@@ -385,6 +388,10 @@ impl Room {
                 _permit,
             } => {
                 self.on_awareness(conn, state);
+                Flow::Continue
+            }
+            RoomMsg::Comments { json } => {
+                self.on_comments(json);
                 Flow::Continue
             }
             RoomMsg::Leave { conn } => {

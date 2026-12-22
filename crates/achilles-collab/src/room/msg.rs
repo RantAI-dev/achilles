@@ -28,6 +28,10 @@ pub(crate) enum RoomMsg {
         state: Value,
         _permit: OwnedSemaphorePermit,
     },
+    /// The JSON of a `COMMENTS` frame for the members who may read comments.
+    Comments {
+        json: Vec<u8>,
+    },
     /// The socket of `conn` has ended.
     Leave {
         conn: Uuid,

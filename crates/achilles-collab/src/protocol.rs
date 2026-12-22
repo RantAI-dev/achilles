@@ -18,6 +18,8 @@ pub const TAG_ACK: u8 = 0x04;
 pub const TAG_AWARENESS: u8 = 0x05;
 /// Server to client: `[JSON {"code"}]`, before every 44xx close.
 pub const TAG_ERROR: u8 = 0x06;
+/// Server to client: `[JSON {"threadId","change"}]`, for members with commenter or better.
+pub const TAG_COMMENTS: u8 = 0x07;
 
 /// Normal shutdown of the process (`1001`).
 pub const CLOSE_GOING_AWAY: u16 = 1001;
@@ -305,6 +307,12 @@ pub fn encode_server_frame(frame: &ServerFrame) -> Vec<u8> {
             tagged(TAG_ERROR, &body)
         }
     }
+}
+
+/// Encodes the `COMMENTS` frame: a comment thread changed. It holds ids, never text. It is not a
+/// [`ServerFrame`] variant: the room acceptance tests match that enum without a wildcard.
+pub(crate) fn encode_comments_frame(json: &[u8]) -> Vec<u8> {
+    tagged(TAG_COMMENTS, json)
 }
 
 /// Decodes a server frame. Used by the clients the tests drive.
