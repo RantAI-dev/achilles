@@ -1,0 +1,15 @@
+[package]
+name = "achilles-sheet-codec"
+description = "Pure Rust sheet rules: limits, the neutral workbook, formula references and axis resolution (WASM-ready)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -362,6 +362,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-sheet-codec"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "achilles-workspace"
 version = "0.1.0"
 dependencies = [
