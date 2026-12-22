@@ -162,3 +162,24 @@ A route that names only a comment reads its thread id without a lock, locks the 
 comment again, so no write takes a comment lock before its thread. Grants, trash and purge lock the
 asset row `FOR UPDATE`, and Space, team and group removals and a deactivation lock their own row
 first, so each runs before or after a comment write and never in the middle of it.
+
+## Images in a document
+
+A document names an image as `/v1/blobs/<id>`. The server hands out bytes only for a blob that is
+registered on that document, so a client does these steps in order:
+
+1. `POST /v1/workspace/uploads` with `assetId`, then `PUT` the file to the returned URL and call
+   `POST /v1/blobs/{id}/complete`.
+2. `POST /v1/workspace/assets/{assetId}/images` with `{blobId}`. An image pasted from another
+   document also names it: `{blobId, sourceAssetId}`. The answer is `201`, or `200` when the document
+   already has the image: `{blobId, width, height, contentType, sizeBytes}`.
+3. Insert `/v1/blobs/<id>` into the document. Register first: the socket accepts an unregistered blob,
+   but nobody gets a URL for it.
+4. To show it, `GET /v1/workspace/assets/{assetId}/images/{blobId}/download` for each image. The URL is
+   inline and lasts 300 seconds, so fetch a new one when it expires.
+
+These routes accept a Doc or a Slide. Registering needs editor, downloading needs viewer. An image is
+a JPEG, PNG, WebP or GIF of at most 16384 by 16384 pixels; SVG is refused. A blob the caller neither
+uploaded nor can paste from `sourceAssetId` is `404`, as an unknown id is. A copy of a document
+keeps its images. An image that is registered and never inserted stops counting against the quota
+when its upload reservation expires.
