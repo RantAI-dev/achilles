@@ -429,3 +429,13 @@ fn csv_raw_size_cap_is_enforced() {
             .is_empty()
     );
 }
+
+#[test]
+fn eocd_comment_ending_with_signature_bytes_still_opens() {
+    let mut bytes = stored_zip(&[("word/document.xml", b"<x/>".as_slice())]);
+    patch_eocd(&mut bytes, 20, &8_u16.to_le_bytes());
+    bytes.extend_from_slice(b"PK\x05\x06tail");
+    let entries = extract_safe_entries(&bytes, OfficeFormat::Docx).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "word/document.xml");
+}

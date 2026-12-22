@@ -102,6 +102,9 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
                 if !is_predefined_or_numeric(&reference) {
                     return Err(OfficeError::UnsafeXml);
                 }
+                if depth == 0 {
+                    return Err(OfficeError::Invalid);
+                }
             }
             Event::Text(text) => {
                 if depth == 0
@@ -379,6 +382,8 @@ mod tests {
         assert_eq!(validate_xml(b""), Err(OfficeError::Invalid));
         assert_eq!(validate_xml(b"plain text"), Err(OfficeError::Invalid));
         assert_eq!(validate_xml(b"<a/><b/>"), Err(OfficeError::Invalid));
+        assert_eq!(validate_xml(b"&amp;<a/>"), Err(OfficeError::Invalid));
+        assert_eq!(validate_xml(b"<a/>&#32;"), Err(OfficeError::Invalid));
         assert_eq!(validate_xml(b"<a>x</a><b>y</b>"), Err(OfficeError::Invalid));
         assert!(validate_xml(b"<?xml version=\"1.0\"?><!-- c --><a/>").is_ok());
         assert!(validate_xml(b"<a>text</a>").is_ok());

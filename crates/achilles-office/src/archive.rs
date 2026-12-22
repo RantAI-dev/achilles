@@ -390,10 +390,13 @@ fn find_eocd(data: &[u8]) -> Result<u64, OfficeError> {
     let mut search_end = window.len();
     while let Some(relative) = find_last(window.get(..search_end).unwrap_or(&[]), &EOCD_SIGNATURE) {
         let pos = window_start + relative;
-        let record = byte_slice(data, pos as u64, 22)?;
-        let comment_len = usize::from(u16_le(record, 20)?);
-        if pos + 22 + comment_len == data.len() {
-            return Ok(pos as u64);
+        // A legal comment may itself end with the signature bytes; a candidate too close
+        // to the end to hold a record is skipped, not fatal, so scanning reaches the real one.
+        if let Ok(record) = byte_slice(data, pos as u64, 22) {
+            let comment_len = usize::from(u16_le(record, 20)?);
+            if pos + 22 + comment_len == data.len() {
+                return Ok(pos as u64);
+            }
         }
         if relative == 0 {
             break;

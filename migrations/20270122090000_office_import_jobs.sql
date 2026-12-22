@@ -18,7 +18,7 @@ CREATE TABLE office_import_jobs (
     updated_at timestamptz NOT NULL DEFAULT now(),
     started_at timestamptz,
     finished_at timestamptz,
-    -- The running claim's expiry; also the claim token a stale worker must still match to settle.
+    -- The running claim's expiry.
     lease_expires_at timestamptz,
     -- The live claim's id (set exactly while running); a reclaimed job's stale worker cannot settle.
     claim_id uuid,
@@ -35,7 +35,7 @@ CREATE TABLE office_import_jobs (
     CONSTRAINT fk_office_import_jobs_active_source_blob
         FOREIGN KEY (org_id, active_source_blob_id) REFERENCES blobs (org_id, id) ON DELETE NO ACTION,
     CONSTRAINT ck_office_import_jobs_active_source_blob CHECK (
-        (status IN ('queued', 'running') AND active_source_blob_id = source_blob_id)
+        (status IN ('queued', 'running') AND active_source_blob_id IS NOT NULL AND active_source_blob_id = source_blob_id)
         OR (status IN ('succeeded', 'failed', 'cancelled') AND active_source_blob_id IS NULL)
     ),
     CONSTRAINT ck_office_import_jobs_running_claim CHECK (
