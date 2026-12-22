@@ -380,6 +380,30 @@ fn the_arrays_of_a_workbook_cover_at_most_250_000_cells() {
 }
 
 #[test]
+fn an_array_of_one_cell_counts_and_one_cut_back_to_its_anchor_does_not() {
+    // 249,998 cells are taken before row 101, which holds the array in question.
+    let last_of = |end: &str| {
+        let mut first = grid(2_400, 100);
+        for row in (1..2_400).step_by(100) {
+            array(
+                &mut first,
+                &format!("r{row}:c1"),
+                &format!("r{}:c100", row + 99),
+            );
+        }
+        let mut second = grid(102, 100);
+        array(&mut second, "r1:c1", "r99:c100");
+        array(&mut second, "r100:c1", "r100:c98");
+        array(&mut second, "r101:c1", end);
+        int(&mut second, "r101:c3", 1);
+        array(&mut second, "r102:c1", "r102:c2");
+        to(&read(vec![first, second]).sheets[1], 102, 1)
+    };
+    assert_eq!(last_of("r101:c1"), (102, 1), "one cell counts");
+    assert_eq!(last_of("r101:c3"), (102, 2), "a blocked array does not");
+}
+
+#[test]
 fn an_empty_workbook_reads_as_nothing() {
     let workbook = RawWorkbook::default().assemble();
     assert!(workbook.sheets.is_empty() && workbook.names.is_empty());
