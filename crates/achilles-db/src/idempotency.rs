@@ -11,6 +11,12 @@ pub const DEFAULT_IDEMPOTENCY_TTL_SECS: i64 = 86_400;
 pub const SCOPE_CALENDAR_EVENT_CREATE: &str = "calendar_event_create";
 /// Scope of `POST /v1/teams` creates.
 pub const SCOPE_TEAM_CREATE: &str = "team_create";
+/// Scope of doc comment thread creates.
+pub const SCOPE_DOC_COMMENT_THREAD_CREATE: &str = "doc_comment_thread_create";
+/// Scope of doc comment reply creates.
+pub const SCOPE_DOC_COMMENT_CREATE: &str = "doc_comment_create";
+/// Scope of doc body mention notifications.
+pub const SCOPE_DOC_MENTION_NOTIFY: &str = "doc_mention_notify";
 
 /// The outcome of claiming one idempotency key for one resource.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

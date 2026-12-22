@@ -4,6 +4,7 @@
 //! room and the routes come in later PRs. The Yjs rules are the `yjs` section of the codec's schema.
 
 mod blobs;
+pub mod comments;
 pub mod convert;
 mod extract;
 pub(crate) mod grammar;
