@@ -1,5 +1,8 @@
 import type { MeResponse } from '../../../../../auth/__tests__/fakeServer';
 import type { WorkItemApprovalLink } from '../../../../../api/clients/work/delivery';
+import type { WorkFacets } from '../../../workQuery/contract';
+import { createMockExtras } from './mockExtras';
+import { listMockItems } from './mockListItems';
 
 import {
   createFixtures,
@@ -60,6 +63,7 @@ export function createMockServer(options: MockServerOptions = {}) {
   const { directory, teamRows, projects, products, comments, history } = fixtures;
   const { details } = fixtures;
   const approvalLinks = new Map<string, WorkItemApprovalLink[]>();
+  const savedViews = new Map<string, Schemas['SavedWorkView']>();
   const requests: Recorded[] = [];
   let intercept: ((req: Recorded) => Response | null | Promise<Response | null>) | null = null;
   let nextId = 100;
@@ -104,7 +108,22 @@ export function createMockServer(options: MockServerOptions = {}) {
     }
   }
 
-  function summaryOf(row: WorkDetail): Schemas['WorkItemSummary'] {
+  function facetsOf(row: WorkDetail): WorkFacets {
+    const fields = { ...((row.fieldValues ?? {}) as Record<string, unknown>) };
+    return {
+      products: row.productIds.map((id) => ({
+        value: id,
+        label: products.find((product) => product.id === id)?.name ?? 'Product',
+      })),
+      features: row.featureIds.map((id) => ({ value: id, label: id })),
+      sprints: [],
+      sources: [],
+      description: row.description,
+      fields,
+    };
+  }
+
+  function summaryOf(row: WorkDetail): Schemas['WorkItemSummary'] & { facets: WorkFacets } {
     return {
       id: row.id,
       key: row.key,
@@ -130,6 +149,7 @@ export function createMockServer(options: MockServerOptions = {}) {
       version: row.version,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
+      facets: facetsOf(row),
     };
   }
 
@@ -148,74 +168,30 @@ export function createMockServer(options: MockServerOptions = {}) {
     history.set(itemId, rows);
   }
 
-  function listItems(query: URLSearchParams): Response {
-    syncRelations();
-    let rows = [...details.values()].map(summaryOf);
-    const getAll = (name: string) => query.getAll(name).filter(Boolean);
-    const archive = query.get('archive') ?? 'exclude';
-    if (archive === 'exclude') rows = rows.filter((row) => !row.isArchived);
-    if (archive === 'only') rows = rows.filter((row) => row.isArchived);
-    const q = (query.get('q') ?? '').trim().toLowerCase();
-    if (q) {
-      rows = rows.filter((row) => {
-        const detail = details.get(row.id)!;
-        return `${row.key} ${row.title} ${detail.description} ${row.labels.join(' ')}`.toLowerCase().includes(q);
-      });
-    }
-    for (const projectId of getAll('projectId')) rows = rows.filter((row) => row.projectId === projectId);
-    if (query.get('isUnassignedToProject') === 'true') rows = rows.filter((row) => row.projectId === null);
-    const productIds = getAll('productId');
-    if (productIds.length > 0) {
-      rows = rows.filter((row) => {
-        const detail = details.get(row.id)!;
-        return productIds.some((id) => detail.productContributions.some((c) => c.productId === id));
-      });
-    }
-    for (const teamId of getAll('teamId')) rows = rows.filter((row) => row.teamId === teamId);
-    if (query.get('isUnassignedToTeam') === 'true') rows = rows.filter((row) => row.teamId === null);
-    for (const assigneeId of getAll('assigneeId')) rows = rows.filter((row) => row.assigneeId === assigneeId);
-    for (const typeKey of getAll('typeKey')) rows = rows.filter((row) => row.typeKey === typeKey);
-    for (const category of getAll('category')) rows = rows.filter((row) => row.category === category);
-    for (const priority of getAll('priority')) rows = rows.filter((row) => row.priority === priority);
-    for (const label of getAll('label')) rows = rows.filter((row) => row.labels.includes(label));
-    const dueFrom = query.get('dueFromOn');
-    const dueTo = query.get('dueToOn');
-    if (dueFrom) rows = rows.filter((row) => row.dueOn !== null && row.dueOn! >= dueFrom);
-    if (dueTo) rows = rows.filter((row) => row.dueOn !== null && row.dueOn! <= dueTo);
-    if (query.get('isBlocked') === 'true') rows = rows.filter((row) => row.isBlocked);
-    if (query.get('isBlocked') === 'false') rows = rows.filter((row) => !row.isBlocked);
-    const sort = query.get('sort') ?? 'dueOn';
-    const desc = sort.startsWith('-');
-    const field = desc ? sort.slice(1) : sort;
-    const priorityRank: Record<string, number> = { low: 1, medium: 2, high: 3, urgent: 4 };
-    const keyOf = (row: Schemas['WorkItemSummary']): string | number => {
-      if (field === 'priority') return priorityRank[row.priority] ?? 0;
-      if (field === 'title') return row.title.toLowerCase();
-      if (field === 'key') return row.key;
-      if (field === 'updatedAt') return row.updatedAt;
-      if (field === 'dueOn') return row.dueOn ?? '9999-12-31';
-      return row.id;
-    };
-    rows.sort((a, b) => {
-      const ka = keyOf(a);
-      const kb = keyOf(b);
-      if (ka !== kb) return (ka < kb ? -1 : 1) * (desc ? -1 : 1);
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-    });
-    const limit = options.pageSize ?? Math.min(Number(query.get('limit') ?? 50), 100);
-    const offset = Number(query.get('cursor') ?? '0') || 0;
-    const page = rows.slice(offset, offset + limit);
-    const nextCursor = offset + limit < rows.length ? String(offset + limit) : null;
-    return json({ data: page, nextCursor });
-  }
-
   function bodyOf(init: RequestInit): unknown {
     if (!init.body) return undefined;
     return JSON.parse(String(init.body));
   }
 
+  const handleExtras = createMockExtras({
+    role,
+    currentUser,
+    apiError,
+    json,
+    nextId: () => nextId++,
+    details,
+    savedViews,
+    summaryOf,
+    syncRelations,
+    appendHistory,
+  });
+
   async function dispatch(req: Recorded): Promise<Response> {
     const { method, pathname, search, body } = req;
+    if (pathname === '/v1/work-items/bulk-edit' || pathname === '/v1/work-views' || pathname.startsWith('/v1/work-views/')) {
+      const handled = handleExtras(req);
+      if (handled) return handled;
+    }
     if (method === 'GET' && pathname === '/v1/projects') {
       const offset = Number(search.get('cursor') ?? '0') || 0;
       const limit = Number(search.get('limit') ?? 50);
@@ -231,7 +207,9 @@ export function createMockServer(options: MockServerOptions = {}) {
     if (method === 'GET' && pathname === '/v1/contacts/directory') {
       return json({ data: directory, nextCursor: null });
     }
-    if (pathname === '/v1/work-items' && method === 'GET') return listItems(search);
+    if (pathname === '/v1/work-items' && method === 'GET') {
+      return listMockItems(search, { details, summaryOf, syncRelations, pageSize: options.pageSize, json });
+    }
     if (pathname === '/v1/work-items' && method === 'POST') {
       if (role === 'guest') return apiError(403, 'permission_denied', 'Permission denied.');
       const input = body as Partial<Schemas['NewWorkItem']>;
@@ -578,7 +556,7 @@ export function createMockServer(options: MockServerOptions = {}) {
     currentUser,
     fetch: fakeFetch,
     requests,
-    state: { details, comments, history, approvalLinks },
+    state: { details, comments, history, approvalLinks, views: savedViews, projects },
     setIntercept(fn: typeof intercept) {
       intercept = fn;
     },
