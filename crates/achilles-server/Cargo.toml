@@ -199,3 +199,8 @@ workspace = true
 [[test]]
 name = "doc_comments_pg"
 required-features = ["pg-tests"]
+
+# Images in a Doc: registration against reclaim, duplicate, revoke and compaction.
+[[test]]
+name = "asset_images_pg"
+required-features = ["pg-tests"]
