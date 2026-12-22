@@ -26,8 +26,8 @@ function holdsImages(asset: AssetRecord): boolean {
 
 /** The asset's refusal for a registration, in the order of `check_upload_target`. */
 function registerRefusal(ctx: RequestContext, caller: CallerContext, asset: AssetRecord): Response | null {
-  const role = assetAccess(ctx.store, asset, caller).role;
-  if (role !== 'owner' && role !== 'editor') return errorResponse('permission_denied', ctx.requestId);
+  // Not the role: an owner holds editor on their My Drive document only, and `canRename` says so.
+  if (!assetAccess(ctx.store, asset, caller).canRename) return errorResponse('permission_denied', ctx.requestId);
   if (!holdsImages(asset)) return errorResponse('conflict', ctx.requestId);
   if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
   return null;
