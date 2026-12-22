@@ -1389,3 +1389,95 @@ async fn trashed_asset_share_lists_still_answer_their_readers() {
     pool.close().await;
     db.finish().await;
 }
+
+#[tokio::test]
+async fn trashing_writes_a_share_link_revoked_row_for_each_live_link_only() {
+    let db = TestDb::new().await;
+    let pool = server_pool(&db).await;
+    let org = org(&pool).await;
+    let owner = org_owner(&pool, org).await;
+    let svc = service(pool.clone(), 1_000_000);
+    let who = caller(owner, org);
+    let (asset, _, _) = file_with_thumbnail(&pool, &svc, org, owner, 200, 30, None).await;
+
+    let live = svc
+        .create_share_link(
+            &who,
+            asset,
+            CreateShareLink {
+                role: AssetRole::Viewer,
+                audience: LinkAudience::Members,
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    let dead = svc
+        .create_share_link(
+            &who,
+            asset,
+            CreateShareLink {
+                role: AssetRole::Viewer,
+                audience: LinkAudience::Members,
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    svc.revoke_share_link(&who, asset, dead.link.id)
+        .await
+        .unwrap();
+    let expired = svc
+        .create_share_link(
+            &who,
+            asset,
+            CreateShareLink {
+                role: AssetRole::Viewer,
+                audience: LinkAudience::Members,
+                expires_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    // Creation refuses a past expiry; backdate the row to make the link expired.
+    sqlx::query(
+        "UPDATE workspace_share_links SET expires_at = now() - interval '1 day' WHERE id = $1",
+    )
+    .bind(expired.link.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    svc.trash_asset(&who, asset).await.unwrap();
+
+    // One `share_link.revoked` row for the live link only, in the trash transaction: the
+    // link's open tabs end at once, while the link itself stays live for a later restore.
+    let rows: Vec<(Uuid, serde_json::Value, String)> = sqlx::query_as(
+        "SELECT aggregate_id, payload, reason FROM ( \
+             SELECT aggregate_id, payload, payload ->> 'reason' AS reason \
+             FROM outbox_events WHERE org_id = $1 AND event_type = 'share_link.revoked' \
+         ) rows WHERE payload ->> 'assetId' = $2 AND payload ->> 'reason' = 'asset_trashed'",
+    )
+    .bind(org)
+    .bind(asset.to_string())
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let targets: Vec<Uuid> = rows.iter().map(|(id, _, _)| *id).collect();
+    assert_eq!(targets, vec![live.link.id], "rows: {rows:?}");
+    assert_eq!(rows[0].2, "asset_trashed");
+    assert!(!targets.contains(&dead.link.id));
+    assert!(!targets.contains(&expired.link.id));
+
+    // A restore leaves the live link working: it is still listed, not revoked.
+    svc.restore_asset(&who, asset).await.unwrap();
+    let links = svc.list_share_links(&who, asset, 50, None).await.unwrap();
+    assert!(
+        links.data.iter().any(|l| l.id == live.link.id),
+        "live link after restore: {:?}",
+        links.data
+    );
+
+    pool.close().await;
+    db.finish().await;
+}

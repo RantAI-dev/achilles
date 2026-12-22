@@ -20,6 +20,7 @@ achilles-db.workspace = true
 base64ct.workspace = true
 jiff.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sqlx.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -27,6 +28,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 achilles-auth.workspace = true
+achilles-perm.workspace = true
 
 [[test]]
 name = "postgres"

@@ -53,6 +53,8 @@ export function createMockServer(options: MockServerOptions = {}) {
     user: { id: currentUser.id, email: currentUser.email, displayName: currentUser.name },
     organization: { id: ORG_ID, name: 'RantAI', role },
     capabilities: ['tasks', 'contacts'],
+    isStorageConfigured: false,
+    maxUploadBytes: null,
   };
   const fixtures = createFixtures();
   const { directory, teamRows, projects, products, comments, history } = fixtures;

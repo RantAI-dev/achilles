@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { act, render, screen } from '@testing-library/react';
 import { NotificationPanel } from '../../../components/notifications/NotificationPanel';
 import type { NotificationView } from '../../../components/notifications/types';
@@ -73,7 +74,7 @@ describe('usePanelNow midnight regrouping', () => {
 
     const { rerender } = render(<Probe open={true} refetchVersion={1} />);
     expect(screen.getByText('Today')).toBeTruthy();
-    expect(screen.queryByText('Yesterday')).toBeNull();
+    expectAbsent(screen.queryByText('Yesterday'));
 
     // Advance clock past local midnight and fire the scheduled midnight timer.
     const activeTimer = scheduled.find((t) => !t.cleared);
@@ -86,7 +87,7 @@ describe('usePanelNow midnight regrouping', () => {
     });
 
     expect(screen.getByText('Yesterday')).toBeTruthy();
-    expect(screen.queryByText('Today')).toBeNull();
+    expectAbsent(screen.queryByText('Today'));
 
     // Advancing clock again and bumping refetchVersion updates `now` cleanly.
     act(() => {

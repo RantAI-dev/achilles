@@ -311,6 +311,88 @@ describeContract("teams", (target) => {
     );
   });
 
+  test("W4-28: an admin links and clears a company default Space; lead, member and guest get 403", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const team = await createTeam(target(), org.owner, { leadId: org.member.userId });
+    const company = await json<{ id: string }>(
+      await api(target(), "POST", "/v1/workspace/spaces", { cookie: org.owner.cookie, body: { name: "Company handbook", visibility: "company" } }),
+      201,
+    );
+    for (const cookie of [org.member.cookie, org.guest.cookie]) {
+      await expectErrorEnvelope(
+        await api(target(), "PATCH", `/v1/teams/${team.id}`, { cookie, body: { defaultSpaceId: company.id } }),
+        "permission_denied",
+      );
+    }
+    const linked = await json<TeamBody>(
+      await api(target(), "PATCH", `/v1/teams/${team.id}`, { cookie: org.admin.cookie, body: { defaultSpaceId: company.id } }),
+      200,
+    );
+    expect(linked.defaultSpaceId).toBe(company.id);
+    // Absent leaves it; null clears it.
+    const renamed = await json<TeamBody>(
+      await api(target(), "PATCH", `/v1/teams/${team.id}`, { cookie: org.admin.cookie, body: { name: "Renamed" } }),
+      200,
+    );
+    expect(renamed.defaultSpaceId).toBe(company.id);
+    const cleared = await json<TeamBody>(
+      await api(target(), "PATCH", `/v1/teams/${team.id}`, { cookie: org.admin.cookie, body: { defaultSpaceId: null } }),
+      200,
+    );
+    expect(cleared.defaultSpaceId).toBeNull();
+  });
+
+  test("W4-28: missing, foreign, private and other-team Spaces give the same 400 at /defaultSpaceId", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const other = await orgWithRoles(target());
+    await syncOrgTuples(target(), other.orgId);
+    const team = await createTeam(target(), org.owner, { leadId: org.member.userId });
+    const otherTeam = await createTeam(target(), org.owner, { leadId: org.member.userId });
+    const makeSpace = async (cookie: string, body: Record<string, unknown>) =>
+      (await json<{ id: string }>(await api(target(), "POST", "/v1/workspace/spaces", { cookie, body }), 201)).id;
+    const privateId = await makeSpace(org.owner.cookie, { name: "Mine", visibility: "private", managerIds: [org.owner.userId] });
+    const theirsId = await makeSpace(org.owner.cookie, { name: "Theirs", visibility: "team", teamId: otherTeam.id });
+    const foreignId = await makeSpace(other.owner.cookie, { name: "Foreign", visibility: "company" });
+
+    const answers: unknown[] = [];
+    for (const defaultSpaceId of [Bun.randomUUIDv7(), foreignId, privateId, theirsId, "not-a-uuid"]) {
+      const res = await api(target(), "PATCH", `/v1/teams/${team.id}`, {
+        cookie: org.admin.cookie,
+        body: { defaultSpaceId },
+      });
+      const body = await expectErrorEnvelope(res, "invalid_request");
+      expect(body.error.errors?.map((e) => e.field)).toEqual(["/defaultSpaceId"]);
+      answers.push(body.error.errors);
+    }
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
+    const after = await json<TeamBody>(await api(target(), "GET", `/v1/teams/${team.id}`, { cookie: org.admin.cookie }), 200);
+    expect(after.defaultSpaceId).toBeNull();
+  });
+
+  test("W4-28: null while autoSpace turns on is 400; an id in the same call skips the automatic Space", async () => {
+    const org = await orgWithRoles(target());
+    await syncOrgTuples(target(), org.orgId);
+    const team = await createTeam(target(), org.owner, { leadId: org.member.userId });
+    const company = await json<{ id: string }>(
+      await api(target(), "POST", "/v1/workspace/spaces", { cookie: org.owner.cookie, body: { name: "Company handbook", visibility: "company" } }),
+      201,
+    );
+    const refused = await expectErrorEnvelope(
+      await api(target(), "PATCH", `/v1/teams/${team.id}`, { cookie: org.admin.cookie, body: { autoSpace: true, defaultSpaceId: null } }),
+      "invalid_request",
+    );
+    expect(refused.error.errors?.map((e) => e.field)).toContain("/defaultSpaceId");
+
+    const linked = await json<TeamBody>(
+      await api(target(), "PATCH", `/v1/teams/${team.id}`, { cookie: org.admin.cookie, body: { autoSpace: true, defaultSpaceId: company.id } }),
+      200,
+    );
+    expect(linked.autoSpace).toBe(true);
+    expect(linked.defaultSpaceId).toBe(company.id);
+  });
+
   test("directory teamIds name the caller's teams", async () => {
     const org = await orgWithRoles(target());
     const team = await createTeam(target(), org.admin, { leadId: org.member.userId });

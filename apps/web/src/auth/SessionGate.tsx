@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { AchillesLoader } from '../components/ui/AchillesLoader';
 import { AccessProvider } from '../api/AccessProvider';
+import { uploadLimitsFromMe } from '../api/uploadLimits';
 import { isApiError } from '../api/errors';
 import { RuntimeProvider } from '../api/RuntimeProvider';
 import type { AppRuntime } from '../api/runtime';
@@ -62,6 +63,7 @@ export function SessionGate({
 
   // A failed background refetch keeps the cached session, so the shell and its state stay mounted.
   const me = isUnauthenticated ? null : (meQuery.data ?? null);
+  const uploadLimits = useMemo(() => uploadLimitsFromMe(me), [me]);
   if (me) {
     // Sync capabilities before children mount so router/ws and AccessProvider agree on the first render.
     runtime.setCapabilities(me.capabilities);
@@ -113,7 +115,11 @@ export function SessionGate({
   return (
     <SessionProvider me={me} runtime={runtime} navigate={navigate}>
       <RuntimeProvider runtime={runtime}>
-        <AccessProvider config={runtime.config} capabilities={me.capabilities}>
+        <AccessProvider
+          config={runtime.config}
+          capabilities={me.capabilities}
+          uploadLimits={uploadLimits}
+        >
           <AchillesProvider dataSource={dataSourceRef.current.source}>
             <DirectorySyncBridge />
             {children}

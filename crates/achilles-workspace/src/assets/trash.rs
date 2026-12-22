@@ -74,7 +74,12 @@ fn add_ref(by_blob: &mut HashMap<Uuid, (i64, i32)>, blob_id: Uuid, size: i64, co
 
 impl WorkspaceService {
     /// Whether `caller` may trash or restore `row`: its owner, or a manager of its Space.
-    /// In My Drive only the owner ever qualifies; a direct editor grant does not.
+    /// In My Drive only the owner ever qualifies; a direct editor grant does not. A guest
+    /// owner qualifies only with viewer standing on the asset (through the Space or a
+    /// direct grant in a Space, a direct viewer tuple in My Drive): a revoked guest copy
+    /// stays in the Space's Trash for its managers, and a member turned guest holds no
+    /// guest viewer tuple on a pre-demotion My Drive asset, so Empty Trash and purge
+    /// judge the same standing here.
     pub(crate) async fn may_trash_on(
         &self,
         conn: &mut PgConnection,
@@ -82,6 +87,9 @@ impl WorkspaceService {
         row: &AssetRow,
     ) -> Result<bool, WorkspaceError> {
         if row.owner_id == caller.user_id {
+            if caller.is_guest() {
+                return self.check_asset_on(conn, caller, row.id, "viewer").await;
+            }
             return Ok(true);
         }
         match row.space_id {
@@ -112,7 +120,14 @@ impl WorkspaceService {
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         lock_organization_shared(&mut tx, caller.org_id).await?;
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
-        if !self.may_trash_on(&mut tx, caller, &row).await? {
+        // Judged again under the row lock, as the live caller, for the same
+        // reason as in purge: a demotion or deactivation committed while this
+        // request waited for the row is what answers.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        if !self.may_trash_on(&mut tx, &live, &row).await? {
             return Err(WorkspaceError::PermissionDenied);
         }
         lock_org_storage(&mut tx, caller.org_id).await?;
@@ -128,6 +143,35 @@ impl WorkspaceService {
         .bind(asset_id)
         .execute(&mut *tx)
         .await?;
+        // Trashing deletes no tuple, so no `permission.revoked` row covers it: this row frames
+        // everyone with access so an open preview closes at once. The dispatcher claims it only
+        // after this transaction commits.
+        achilles_db::outbox::insert_outbox_event(
+            &mut tx,
+            &achilles_db::outbox::NewOutboxEvent {
+                id: Uuid::now_v7(),
+                org_id: Some(caller.org_id),
+                event_type: "asset.trashed".to_owned(),
+                aggregate_type: "asset_access".to_owned(),
+                aggregate_id: asset_id,
+                delivery_mode: achilles_db::outbox::DeliveryMode::Aggregate,
+                target: None,
+                payload: json!({
+                    "assetId": asset_id.to_string(),
+                    "orgId": caller.org_id.to_string(),
+                    "spaceId": row.space_id,
+                }),
+            },
+        )
+        .await
+        .map_err(|err| match err {
+            achilles_db::outbox::OutboxError::Db(db) => WorkspaceError::Database(db),
+            other => WorkspaceError::Database(sqlx::Error::Protocol(other.to_string())),
+        })?;
+        // A link-only viewer keeps the link's view past a trash unless a
+        // `share_link.revoked` row ends it in this same transaction; the link itself stays
+        // live, so a restore reopens it. The dispatcher claims both after the commit.
+        crate::share_links::write_revoked_for_trash(&mut tx, caller.org_id, asset_id).await?;
         caller
             .audit(
                 &mut tx,
@@ -142,6 +186,9 @@ impl WorkspaceService {
             .ok_or(WorkspaceError::NotFound)?;
         let view = load_view(&mut tx, &ctx, &updated).await?;
         tx.commit().await?;
+        // The `asset.trashed` row above landed with the commit: wake the dispatcher so the
+        // frames go out now instead of at its next poll.
+        self.wake_outbox();
         Ok(view)
     }
 
@@ -171,11 +218,13 @@ impl WorkspaceService {
         if row.trashed_at.is_none() {
             return Err(WorkspaceError::Conflict("This asset is not in Trash."));
         }
-        if !self.may_trash_on(&mut tx, caller, &row).await? {
-            return Err(WorkspaceError::PermissionDenied);
-        }
+        // The Space row is shared-locked before the manager judgment: FOR SHARE
+        // conflicts with a membership removal's FOR NO KEY UPDATE on the same
+        // row, so a removal committed while this request waited for the lock is
+        // already in place when may_trash_on judges the caller below.
         // A Space deleted while the asset sat in Trash (the delete lands in a later slice)
-        // leaves `space_id` pointing at nothing; the asset returns to the owner's My Drive.
+        // leaves `space_id` pointing at nothing; the asset returns to the owner's My Drive,
+        // so only the non-guest owner may restore it even if stale Space tuples remain.
         let fell_back = match row.space_id {
             Some(space_id) => {
                 let locked: Option<Uuid> = sqlx::query_scalar(
@@ -189,6 +238,18 @@ impl WorkspaceService {
             }
             None => false,
         };
+        // The live caller answers here too: a demotion or deactivation committed
+        // while this request waited for the asset or Space lock is what answers,
+        // so fell_back and may_trash_on judge the current role, not the stale one.
+        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        if !active {
+            return Err(WorkspaceError::PermissionDenied);
+        }
+        if (fell_back && (row.owner_id != caller.user_id || live.is_guest()))
+            || !self.may_trash_on(&mut tx, &live, &row).await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         lock_org_storage(&mut tx, caller.org_id).await?;
         for (blob_id, size, count) in asset_blob_refs(&mut tx, caller.org_id, asset_id).await? {
             shift_blob_to_live(&mut tx, caller.org_id, blob_id, size, count).await?;

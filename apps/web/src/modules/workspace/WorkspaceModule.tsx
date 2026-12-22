@@ -35,13 +35,15 @@ import {
   type DriveTypeFilter,
   type LinkAssetTarget,
 } from './drive/driveTypes';
-import { DriveUploadsFeedback } from './drive/DriveUploadsPanel';
+import { DriveStorageUnavailableNote, DriveUploadsFeedback } from './drive/DriveUploadsPanel';
 import { FileView } from './drive/FileView';
 import { OpenedAssetStatus } from './drive/OpenedAssetStatus';
 import { TrashView } from './drive/TrashView';
 import { TrashedAssetView } from './drive/TrashedAssetView';
+import { useDriveAiExclusion } from './drive/useDriveAiExclusion';
+import { useDriveLayout } from './drive/useDriveLayout';
 import { useDriveTrash } from './drive/useDriveTrash';
-import { useDriveUploads } from './uploads/useDriveUploads';
+import { useDriveUploads } from './uploads/driveUploadsHook';
 import { useDriveFilters } from './drive/useDriveFilters';
 import { useDebouncedSearch } from './drive/useDebouncedSearch';
 import { useDriveSort } from './drive/useDriveSort';
@@ -69,9 +71,9 @@ export const WorkspaceModule: React.FC = () => {
     openBaseTemplateModal,
     showToast,
   } = useAchilles();
-  const { canAccess, route } = useAccess();
+  const { canAccess, route, uploadLimits } = useAccess();
 
-  const [layout, setLayout] = useState<'grid' | 'list'>('list');
+  const [layout, setLayout] = useDriveLayout(currentUser.id);
   const [searchQuery, setSearchQuery] = useState('');
   const debouncedQ = useDebouncedSearch(searchQuery);
   const [typeFilter, setTypeFilter] = useState<DriveTypeFilter>('all');
@@ -117,7 +119,7 @@ export const WorkspaceModule: React.FC = () => {
         : null,
     [spacesQuery.data, selectedSpaceId]
   );
-  const spaceUnavailable = Boolean(
+  const spaceMissingFromList = Boolean(
     selectedSpaceId && spacesQuery.isSuccess && activeSpace === null
   );
 
@@ -126,17 +128,6 @@ export const WorkspaceModule: React.FC = () => {
     [teams, activeSpace]
   );
 
-  const canEditActiveSpace = spaceUnavailable
-    ? false
-    : activeSpace
-      ? activeSpace.access.canCreateAssets
-      : !selectedSpaceId;
-
-  // Upload follows creating, except a guest into My Drive (the server answers 403 there);
-  // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
-  // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
-  const canUpload =
-    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
   const driveUploads = useDriveUploads();
 
   const kind = typeFilter === 'all' ? undefined : [typeFilter];
@@ -158,8 +149,27 @@ export const WorkspaceModule: React.FC = () => {
   const isRecent = listQueryParam === null;
 
   const listQuery = useWorkspaceAssets(listQueryParam ?? { view: 'my_drive' }, {
-    enabled: !isRecent && !spaceUnavailable,
+    enabled: !isRecent && !spaceMissingFromList,
   });
+  // Treat a 404/403 on the selected Space's asset list as unavailable immediately, even while
+  // the Space list refresh is still in flight, so stale rows and counts leave the screen at once.
+  const spaceUnavailable =
+    spaceMissingFromList ||
+    Boolean(selectedSpaceId && listQuery.isError && isRefused(listQuery.error));
+
+  const canEditActiveSpace = spaceUnavailable
+    ? false
+    : activeSpace
+      ? activeSpace.access.canCreateAssets
+      : !selectedSpaceId;
+
+  // Upload follows creating, except a guest into My Drive (the server answers 403 there);
+  // in Shared, Starred and Recent it lands in My Drive, exactly as New does today.
+  // No upload term for Trash: the toolbar mounts no New menu there at all (`inTrash`).
+  // Without object storage the server cannot take a file, so Upload is not offered there.
+  const canUploadAsToday =
+    canEditActiveSpace && !(currentUser.orgRole === 'guest' && !selectedSpaceId);
+  const canUpload = canUploadAsToday && uploadLimits.storageConfigured;
   const recentQuery = useRecentWorkspaceAssets({ q, kind }, { enabled: isRecent });
 
   // A project scope filters the loaded rows here, so keep loading pages until the filter is
@@ -218,6 +228,7 @@ export const WorkspaceModule: React.FC = () => {
   const starAsset = useStarAsset();
   const unstarAsset = useUnstarAsset();
   const duplicateAsset = useDuplicateAsset();
+  const { toggleAiExclusion, pendingIds: aiExclusionPendingIds } = useDriveAiExclusion();
   const { createFile } = useCreateFile();
   const failToast = (title: string, err: unknown) =>
     showToast(title, formatMutationError(err), 'info');
@@ -253,6 +264,7 @@ export const WorkspaceModule: React.FC = () => {
     },
     download: downloadAsset,
     trash: driveTrash.trash,
+    toggleAiExclusion,
   };
 
   // Share opens for one asset id, from the list, a card, a menu, or an open file's header.
@@ -295,11 +307,14 @@ export const WorkspaceModule: React.FC = () => {
             asset={openedQuery.data}
             currentUserId={currentUser.id}
             spacesById={spacesById}
+            spacesPending={spacesQuery.isPending}
             onBack={() => {
               setDriveSection('trash');
               setSelectedSpaceId(null);
               setActiveAssetId(null);
             }}
+            onBackToDrive={() => setActiveAssetId(null)}
+            autoFocusBack={driveSection !== 'trash'}
           />
         </div>
       );
@@ -437,11 +452,11 @@ export const WorkspaceModule: React.FC = () => {
         <DriveTitleBar
           driveSection={driveSection}
           inSpace={Boolean(selectedSpaceId)}
-          activeSpace={activeSpace}
-          activeSpaceTeam={activeSpaceTeam}
+          activeSpace={spaceUnavailable ? null : activeSpace}
+          activeSpaceTeam={spaceUnavailable ? null : activeSpaceTeam}
           canEditActiveSpace={canEditActiveSpace}
-          itemCount={rows.length}
-          hasMore={!isRecent && hasNextPage}
+          itemCount={spaceUnavailable ? 0 : rows.length}
+          hasMore={!isRecent && !spaceUnavailable && hasNextPage}
           onOpenSpaceSettings={() => setSpaceSettingsOpen(true)}
         />
 
@@ -467,6 +482,7 @@ export const WorkspaceModule: React.FC = () => {
 
       {/* File Browser */}
       <div className="flex-1 overflow-y-auto px-6 py-4 pb-24">
+        {!uploadLimits.storageConfigured && canUploadAsToday && !isTrash && <DriveStorageUnavailableNote />}
         <DriveUploadsFeedback driveUploads={driveUploads} onOpenTrash={driveTrash.openTrash} />
         {spaceUnavailable ? (
           <div className="py-16 text-center space-y-3">
@@ -543,6 +559,8 @@ export const WorkspaceModule: React.FC = () => {
                 usersById={usersById}
                 currentUserId={currentUser.id}
                 spacesById={spacesById}
+                orgRole={currentUser.orgRole}
+                aiExclusionPendingIds={aiExclusionPendingIds}
                 sortable={!isRecent}
                 sortKey={sort.key}
                 sortDir={sort.dir}
@@ -559,6 +577,8 @@ export const WorkspaceModule: React.FC = () => {
                 usersById={usersById}
                 currentUserId={currentUser.id}
                 spacesById={spacesById}
+                orgRole={currentUser.orgRole}
+                aiExclusionPendingIds={aiExclusionPendingIds}
               />
             )}
             {!isRecent && !isTrash && hasNextPage && (

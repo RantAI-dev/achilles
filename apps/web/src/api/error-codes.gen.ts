@@ -45,6 +45,9 @@ export const ERROR_CODES = {
   share_link_revoked: { status: 404, message: "This share link was revoked. Ask the person who sent it for a new link." },
   share_self_grant: { status: 409, message: "You already have access to this asset. Ask someone else who can share it to add you directly." },
   asset_legal_hold: { status: 409, message: "This file is under a legal hold and cannot be deleted." },
+  space_team_default: { status: 409, message: "This Space is still a team default Space. Unlink it from the team before deleting it." },
+  space_not_empty: { status: 409, message: "This Space still contains files. Remove them, including files in Trash, before deleting it." },
+  space_legal_hold: { status: 409, message: "This Space is under a legal hold and cannot be deleted." },
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_CODES;

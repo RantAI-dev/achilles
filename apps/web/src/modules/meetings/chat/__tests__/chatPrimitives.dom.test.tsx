@@ -6,6 +6,7 @@ import {
   type MeetingMessage,
 } from '../../../../api/clients/meetings';
 import type { Transport, TransportRequest } from '../../../../api/http';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { MessageText } from '../../../chat/MessageText';
 import {
   applyCreated,
@@ -34,7 +35,7 @@ describe('MessageText isPlain', () => {
     const { container } = render(
       <MessageText body="Keep **asterisks** and https://example.com/path" isPlain />
     );
-    expect(container.querySelector('strong')).toBeNull();
+    expectAbsent(container.querySelector('strong'));
     expect(container.textContent).toBe('Keep **asterisks** and https://example.com/path');
     const link = container.querySelector('a');
     expect(link?.getAttribute('href')).toBe('https://example.com/path');

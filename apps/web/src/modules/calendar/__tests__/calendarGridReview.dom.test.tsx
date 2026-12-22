@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:
 import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { eventRow } from './calendarFocus.harness';
 import { useEventFormTimes } from '../useEventFormTimes';
 import {
@@ -101,7 +102,7 @@ describe('the rooms grid stacks and labels bookings', () => {
     });
     const note = await screen.findByText(/started earlier on/);
     expect(tokens(note)).toContain('sr-only');
-    expect(document.querySelector('[aria-label*="started earlier"]')).toBeNull();
+    expectAbsent(document.querySelector('[aria-label*="started earlier"]'));
   });
 
   it('draws the now line at 22:15 on today in the rooms grid', async () => {
@@ -165,7 +166,7 @@ describe('the week grid labels, stacks and reads its keys', () => {
     await mountView('week', '2026-12-15', { events: [trip] });
     expect(await screen.findByText('until 02:00')).toBeTruthy();
     expect(screen.getAllByText('all day')).toHaveLength(2);
-    expect(screen.queryByText(/26:00/)).toBeNull();
+    expectAbsent(screen.queryByText(/26:00/));
   });
 
   it('draws the now line at 22:15 on today in the week grid', async () => {
@@ -307,6 +308,8 @@ describe('the bands and the tint sit behind the slots', () => {
   });
 
   it('puts the day grid non-working tint behind its slots', async () => {
+    // Today's column takes the today tint instead, so the viewed Saturday must not be today.
+    setSystemTime(new Date('2026-12-16T09:00:00.000Z'));
     await mountView('day', '2026-12-19', { handlers: settings });
     const tint = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-working-tint]');

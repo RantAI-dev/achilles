@@ -2,13 +2,17 @@
 
 pub mod auto_space;
 mod delete;
+mod idempotency;
+mod update;
 pub(crate) mod validate;
 
 use std::sync::Arc;
 
+use achilles_core::idempotency::{IdempotencyHeader, validate_optional_idempotency_header};
+use achilles_db::idempotency::IdempotencyClaim;
 use achilles_perm::{
-    ObjectRef, ObjectType, PermissionService, PgTupleWriter, Relation, Subject, SubjectType, Tuple,
-    TupleSubject,
+    BoxFuture, ObjectRef, ObjectType, PermissionService, PgTupleWriter, Relation, Subject,
+    SubjectType, Tuple, TupleSubject,
 };
 use serde_json::json;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
@@ -20,7 +24,7 @@ use crate::error::ContactsError;
 use crate::members::find as find_membership;
 use crate::page::{Page, PageRequest};
 
-use validate::{dedupe_roster, field_error, validate_create_fields, validate_update_fields};
+use validate::{dedupe_roster, field_error, validate_create_fields};
 pub use validate::{is_valid_handle, parse_path_uuid};
 
 const UQ_TEAM_HANDLE: &str = "uq_teams_org_id_handle";
@@ -80,7 +84,8 @@ pub struct CreateTeam {
     pub auto_space: bool,
 }
 
-/// Input to update a team. `Some(None)` represents an explicit `null` in PATCH JSON.
+/// Input to update a team. `Some(None)` represents an explicit `null` in PATCH JSON;
+/// for `default_space_id` alone that `null` clears the link instead of being refused.
 #[derive(Clone, Debug, Default)]
 pub struct UpdateTeam {
     pub handle: Option<Option<String>>,
@@ -88,7 +93,17 @@ pub struct UpdateTeam {
     pub description: Option<Option<String>>,
     pub lead_id: Option<Option<String>>,
     pub auto_space: Option<Option<bool>>,
+    pub default_space_id: Option<Option<String>>,
 }
+
+/// Test seam around the team PATCH transaction's commit: replaces `tx.commit()` so a
+/// test can lose the commit response deterministically while the transaction lands.
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(Transaction<'static, Postgres>) -> BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
 
 /// Teams, rosters, and their ReBAC tuples.
 #[derive(Clone)]
@@ -97,6 +112,8 @@ pub struct TeamService {
     perm: Arc<dyn PermissionService>,
     outbox_wake: Option<Arc<Notify>>,
     space_provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
+    clock: Arc<dyn Fn() -> tokio::time::Instant + Send + Sync>,
+    commit_seam: Option<CommitSeam>,
 }
 
 impl TeamService {
@@ -107,7 +124,20 @@ impl TeamService {
             perm,
             outbox_wake: None,
             space_provisioner: Arc::new(achilles_core::team_space::NoopTeamSpaceProvisioner),
+            clock: Arc::new(tokio::time::Instant::now),
+            commit_seam: None,
         }
+    }
+
+    /// Binds the clock the team-delete retry loop reads its start from, so a test can move
+    /// time without waiting. Production keeps the default `tokio::time::Instant::now`.
+    #[must_use]
+    pub fn with_clock(
+        mut self,
+        clock: Arc<dyn Fn() -> tokio::time::Instant + Send + Sync>,
+    ) -> Self {
+        self.clock = clock;
+        self
     }
 
     /// Binds the Workspace Space provisioner called inside team create and PATCH transactions.
@@ -117,6 +147,15 @@ impl TeamService {
         provisioner: Arc<dyn achilles_core::team_space::TeamSpaceProvisioner<PgConnection>>,
     ) -> Self {
         self.space_provisioner = provisioner;
+        self
+    }
+
+    /// Installs the commit seam used by the lost-COMMIT acceptance test. Hidden:
+    /// production wiring never sets it, and the real commit runs when it is absent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
         self
     }
 
@@ -184,6 +223,29 @@ impl TeamService {
         team_id: Uuid,
         input: CreateTeam,
     ) -> Result<Team, ContactsError> {
+        self.create_inner(caller, team_id, input, IdempotencyHeader::Absent)
+            .await
+    }
+
+    /// Creates a team, replaying the team an earlier create with the same
+    /// `Idempotency-Key` and canonical request produced.
+    pub async fn create_with_key(
+        &self,
+        caller: &Caller,
+        input: CreateTeam,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<Team, ContactsError> {
+        self.create_inner(caller, Uuid::now_v7(), input, idempotency_header)
+            .await
+    }
+
+    async fn create_inner(
+        &self,
+        caller: &Caller,
+        team_id: Uuid,
+        input: CreateTeam,
+        idempotency_header: IdempotencyHeader<'_>,
+    ) -> Result<Team, ContactsError> {
         caller.require_not_guest()?;
         caller.require_org_admin()?;
 
@@ -196,26 +258,41 @@ impl TeamService {
             &input.member_ids,
             &mut errors,
         );
+        let request_key = validate_optional_idempotency_header(idempotency_header, &mut errors);
 
-        let lead_id = match validated.lead_id {
-            Some(id) if is_eligible_member(&self.pool, caller.org_id, id).await? => id,
-            _ => {
+        if validated.lead_id.is_none() {
+            errors.push(field_error(
+                "/leadId",
+                "invalid",
+                "Lead must be an active or invited non-guest member of this organization.",
+            ));
+        }
+        for (index, parsed) in &validated.member_ids {
+            if parsed.is_none() {
+                errors.push(field_error(
+                    &format!("/memberIds/{index}"),
+                    "invalid",
+                    "Every member must be an active or invited non-guest member of this organization.",
+                ));
+            }
+        }
+
+        if !errors.is_empty() {
+            // Pure validation failed: still check eligibility of every parsed id
+            // so the one 400 names every bad field.
+            if let Some(lead_id) = validated.lead_id
+                && !is_eligible_member(&self.pool, caller.org_id, lead_id).await?
+            {
                 errors.push(field_error(
                     "/leadId",
                     "invalid",
                     "Lead must be an active or invited non-guest member of this organization.",
                 ));
-                Uuid::nil()
             }
-        };
-
-        let mut member_ids = Vec::with_capacity(validated.member_ids.len());
-        for (index, parsed) in validated.member_ids {
-            match parsed {
-                Some(id) if is_eligible_member(&self.pool, caller.org_id, id).await? => {
-                    member_ids.push(id);
-                }
-                _ => {
+            for (index, parsed) in &validated.member_ids {
+                if let Some(id) = parsed
+                    && !is_eligible_member(&self.pool, caller.org_id, *id).await?
+                {
                     errors.push(field_error(
                         &format!("/memberIds/{index}"),
                         "invalid",
@@ -223,18 +300,101 @@ impl TeamService {
                     ));
                 }
             }
-        }
-
-        if !errors.is_empty() {
             return Err(ContactsError::Invalid(errors));
         }
 
+        // Pure validation is clean, so every id parsed above.
+        let lead_id = validated.lead_id.unwrap_or(Uuid::nil());
+        let member_ids: Vec<Uuid> = validated
+            .member_ids
+            .iter()
+            .filter_map(|(_, parsed)| *parsed)
+            .collect();
+
         let roster = dedupe_roster(lead_id, &member_ids);
+        let mut sorted_roster = roster.clone();
+        sorted_roster.sort();
+        let request_hash = request_key.as_ref().map(|_| {
+            idempotency::team_create_request_hash(
+                &input.handle,
+                &validated.name,
+                &validated.description,
+                lead_id,
+                &sorted_roster,
+                input.auto_space,
+            )
+        });
         let org = caller.org()?;
         let audit_ctx = caller.audit_context()?;
         let obj = team_object(team_id)?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        caller.recheck(&mut tx).await?;
+        let db_role: Option<(String,)> = sqlx::query_as(
+            "SELECT role FROM org_members \
+             WHERE org_id = $1 AND user_id = $2 AND deactivated_at IS NULL",
+        )
+        .bind(caller.org_id)
+        .bind(caller.user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let still_admin = db_role
+            .as_ref()
+            .is_some_and(|(role,)| role == "owner" || role == "admin");
+        if !still_admin {
+            return Err(ContactsError::PermissionDenied);
+        }
+
+        if let (Some(key), Some(hash)) = (request_key.as_deref(), request_hash.as_ref()) {
+            match achilles_db::idempotency::claim_idempotency_key(
+                &mut tx,
+                caller.org_id,
+                caller.user_id,
+                achilles_db::idempotency::SCOPE_TEAM_CREATE,
+                key,
+                hash,
+                team_id,
+                achilles_db::idempotency::DEFAULT_IDEMPOTENCY_TTL_SECS,
+            )
+            .await?
+            {
+                IdempotencyClaim::Claimed => {}
+                IdempotencyClaim::HashMismatch => {
+                    return Err(ContactsError::Conflict(
+                        "Idempotency-Key was already used for a different request.",
+                    ));
+                }
+                IdempotencyClaim::Replay(existing_id) => {
+                    return match fetch_team(&mut tx, caller.org_id, existing_id).await? {
+                        Some(team) => Ok(team),
+                        None => Err(ContactsError::NotFound),
+                    };
+                }
+            }
+        }
+
+        let mut eligibility_errors = Vec::new();
+        if !is_eligible_member(&mut *tx, caller.org_id, lead_id).await? {
+            eligibility_errors.push(field_error(
+                "/leadId",
+                "invalid",
+                "Lead must be an active or invited non-guest member of this organization.",
+            ));
+        }
+        for (index, parsed) in &validated.member_ids {
+            if let Some(id) = parsed
+                && !is_eligible_member(&mut *tx, caller.org_id, *id).await?
+            {
+                eligibility_errors.push(field_error(
+                    &format!("/memberIds/{index}"),
+                    "invalid",
+                    "Every member must be an active or invited non-guest member of this organization.",
+                ));
+            }
+        }
+        if !eligibility_errors.is_empty() {
+            return Err(ContactsError::Invalid(eligibility_errors));
+        }
 
         sqlx::query(
             "INSERT INTO teams (id, org_id, handle, name, description, lead_id, auto_space) \
@@ -305,197 +465,14 @@ impl TeamService {
         let team = fetch_team(&mut tx, caller.org_id, team_id)
             .await?
             .ok_or(ContactsError::NotFound)?;
-        tx.commit().await?;
-        Ok(team)
-    }
-
-    /// Updates a team's metadata or lead (behaviour 16). Only owner or admin.
-    pub async fn update(
-        &self,
-        caller: &Caller,
-        team_id: Uuid,
-        input: UpdateTeam,
-    ) -> Result<Team, ContactsError> {
-        caller.require_not_guest()?;
-        if !team_exists(&self.pool, caller.org_id, team_id).await? {
-            return Err(ContactsError::NotFound);
-        }
-        caller.require_org_admin()?;
-
-        let mut errors = Vec::new();
-        let parsed = validate_update_fields(
-            input.handle,
-            input.name,
-            input.description,
-            input.lead_id,
-            input.auto_space,
-            &mut errors,
-        );
-        if let Some(lid) = parsed.lead_id
-            && !is_eligible_member(&self.pool, caller.org_id, lid).await?
-        {
-            errors.push(field_error(
-                "/leadId",
-                "invalid",
-                "Lead must be an active or invited non-guest member of this organization.",
-            ));
-        }
-        if !errors.is_empty() {
-            return Err(ContactsError::Invalid(errors));
-        }
-
-        let org = caller.org()?;
-        let audit_ctx = caller.audit_context()?;
-        let obj = team_object(team_id)?;
-
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let existing = sqlx::query_as::<_, (String, String, String, Uuid, bool, Option<Uuid>)>(
-            "SELECT handle, name, description, lead_id, auto_space, default_space_id \
-                 FROM teams \
-                 WHERE id = $1 AND org_id = $2 \
-                 FOR UPDATE",
-        )
-        .bind(team_id)
-        .bind(caller.org_id)
-        .fetch_optional(&mut *tx)
-        .await?
-        .ok_or(ContactsError::NotFound)?;
-
-        let (
-            old_handle,
-            old_name,
-            old_description,
-            old_lead_id,
-            old_auto_space,
-            old_default_space_id,
-        ) = existing;
-        let new_handle = parsed.handle.unwrap_or_else(|| old_handle.clone());
-        let new_name = parsed.name.unwrap_or_else(|| old_name.clone());
-        let new_description = parsed
-            .description
-            .unwrap_or_else(|| old_description.clone());
-        let new_lead_id = parsed.lead_id.unwrap_or(old_lead_id);
-        let new_auto_space = parsed.auto_space.unwrap_or(old_auto_space);
-
-        let mut changed_fields = Vec::new();
-        if new_handle != old_handle {
-            changed_fields.push("handle");
-        }
-        if new_name != old_name {
-            changed_fields.push("name");
-        }
-        if new_description != old_description {
-            changed_fields.push("description");
-        }
-        if new_lead_id != old_lead_id {
-            changed_fields.push("leadId");
-        }
-        if new_auto_space != old_auto_space {
-            changed_fields.push("autoSpace");
-        }
-
-        if changed_fields.is_empty() {
-            let team = fetch_team(&mut tx, caller.org_id, team_id)
-                .await?
-                .ok_or(ContactsError::NotFound)?;
-            tx.commit().await?;
-            return Ok(team);
-        }
-
-        if new_lead_id != old_lead_id
-            && !is_eligible_member(&mut *tx, caller.org_id, new_lead_id).await?
-        {
-            return Err(ContactsError::field(
-                "/leadId",
-                "invalid",
-                "Lead must be an active or invited non-guest member of this organization.",
-            ));
-        }
-
-        sqlx::query(
-            "UPDATE teams \
-             SET handle = $1, name = $2, description = $3, lead_id = $4, auto_space = $5, updated_at = now() \
-             WHERE id = $6 AND org_id = $7",
-        )
-        .bind(&new_handle)
-        .bind(&new_name)
-        .bind(&new_description)
-        .bind(new_lead_id)
-        .bind(new_auto_space)
-        .bind(team_id)
-        .bind(caller.org_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(map_team_db_error)?;
-
-        if new_lead_id != old_lead_id {
-            sqlx::query(
-                "INSERT INTO team_members (id, org_id, team_id, user_id) \
-                 VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT ON CONSTRAINT uq_team_members_team_id_user_id DO NOTHING",
-            )
-            .bind(Uuid::now_v7())
-            .bind(caller.org_id)
-            .bind(team_id)
-            .bind(new_lead_id)
-            .execute(&mut *tx)
-            .await?;
-
-            PgTupleWriter::delete(
-                &mut tx,
-                org,
-                &audit_ctx,
-                &[team_tuple(&obj, "lead", old_lead_id)?],
-            )
-            .await?;
-            PgTupleWriter::write(
-                &mut tx,
-                org,
-                &audit_ctx,
-                &[
-                    team_tuple(&obj, "member", new_lead_id)?,
-                    team_tuple(&obj, "lead", new_lead_id)?,
-                ],
-            )
-            .await?;
-        }
-
-        // Turning autoSpace on gives the team its Space in this transaction; turning it
-        // off deletes nothing, because deleting content from a toggle is unsafe.
-        if !old_auto_space && new_auto_space && old_default_space_id.is_none() {
-            let actor = achilles_core::workspace_hooks::HookActor {
-                user_id: Some(caller.user_id),
-                is_guest: caller.is_guest(),
-                request_id: caller.request_id.clone(),
-            };
-            auto_space::provision_team_space(
-                &mut tx,
-                &*self.space_provisioner,
-                caller.org_id,
-                team_id,
-                &new_name,
-                &actor,
-            )
-            .await?;
-        }
-
-        caller
-            .audit(
-                &mut tx,
-                "team.updated",
-                "team",
-                team_id,
-                json!({ "fields": changed_fields }),
-            )
-            .await?;
-
-        let team = fetch_team(&mut tx, caller.org_id, team_id)
-            .await?
-            .ok_or(ContactsError::NotFound)?;
-        tx.commit().await?;
-        if new_lead_id != old_lead_id {
-            self.wake_outbox();
-        }
+        let result = match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
+        };
+        result.map_err(|err| {
+            tracing::warn!(team_id = %team_id, error = %err, "team create commit outcome unknown");
+            ContactsError::CommitUnknown(err.to_string())
+        })?;
         Ok(team)
     }
 

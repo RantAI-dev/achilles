@@ -1,4 +1,5 @@
-import { MessageSquarePlus } from 'lucide-react';
+import { TeamMenu } from './TeamMenu';
+import { Layers, Network, MessageSquarePlus } from 'lucide-react';
 import { cn } from '../../lib/cn';
 import { AddExternalContact } from './AddExternalContact';
 import { ServerContexts } from '../tasks/serverWork/contexts';
@@ -21,7 +22,9 @@ import { canViewAgent } from '../../lib/permissions';
 import { ContactProfilePanel, rememberProfileOpener } from './ContactProfilePanel';
 import { setContactsPageOpen } from './contactsPageState';
 import { ContactsFab } from './ContactsFab';
-import { ContactsPhoneHeader } from './ContactsPhoneHeader';
+import { createPortal } from 'react-dom';
+import { FLOAT_BUTTON } from '../../components/layout/phone/PhoneTitleBar';
+import { usePhoneBarSlot, usePhoneBarTitle } from '../../components/layout/phone/phoneBarSlot';
 import { CONTACTS_SEARCH_ID, setContactsSearchOpen, useContactsSearchOpen } from './contactsSearchState';
 import { useIsPhone } from '../../lib/phone';
 import { usePhoneBack } from '../../lib/usePhoneBack';
@@ -174,9 +177,40 @@ export const ContactsModule: React.FC = () => {
   const searchLabel = contactsSearchLabel(teamsDirectory, tab);
   const canGroupChat = peopleTab && !isGuest && canAccess('chat');
 
-  const fab = !isPhone || phoneSearching || phoneProfile ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
+  const team = tab === 'teams' && !teamsDirectory && !teamsDirectoryOpen && scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
+  const orgChartShown = tab === 'org' && showDepartments && (departments.length > 0 || chartOpen);
+  // On a phone the page's extra actions are round buttons in the title bar, left of Search, and the bar names the list.
+  usePhoneBarTitle(isPhone ? (title === 'Everyone' || title === 'Collaborators' ? 'Contacts' : title) : null);
+  const barSlot = usePhoneBarSlot();
+  const barButtons =
+    isPhone && barSlot
+      ? createPortal(
+          <>
+            {orgChartShown && (
+              <button
+                type="button"
+                aria-label="Org chart"
+                aria-pressed={chartOpen}
+                onClick={() => setChartOpen(!chartOpen)}
+                className={cn(FLOAT_BUTTON, chartOpen ? 'bg-brand-soft text-brand-text' : 'text-foreground')}
+              >
+                <Network aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
+            {team && (workTeams.enabled || liveTeams) && (
+              <button type="button" aria-label="Team contexts" className={FLOAT_BUTTON} onClick={() => openContexts(team.id)}>
+                <Layers aria-hidden="true" className="h-5 w-5" />
+              </button>
+            )}
+            {team && <TeamMenu team={team} float onManage={() => setManagingTeamId(team.id)} />}
+          </>,
+          barSlot
+        )
+      : null;
 
-  const team = tab === 'teams' && !teamsDirectory && scope?.kind === 'team' ? teams.find((t) => t.id === scope.id) ?? null : null;
+  // The org chart picks a department rather than people, so it offers no group chat.
+  const fab = !isPhone || phoneSearching || phoneProfile || showChart ? null : tab === 'external' ? 'external' : canGroupChat ? 'group' : null;
+
   const managingTeam = managingTeamId ? teams.find((t) => t.id === managingTeamId) ?? null : null;
 
   if (tab === 'teams' && teamsDirectoryOpen && liveTeams) {
@@ -255,26 +289,7 @@ export const ContactsModule: React.FC = () => {
                 Cancel
               </button>
             </div>
-          ) : (
-            <ContactsPhoneHeader title={title} count={count}>
-              <ContactsHeaderActions
-                isPhone
-                tab={tab}
-                chartOpen={chartOpen}
-                showDepartments={showDepartments}
-                departmentsCount={departments.length}
-                setChartOpen={setChartOpen}
-                team={team}
-                onManageTeam={setManagingTeamId}
-                workTeamsEnabled={liveTeams || workTeams.enabled}
-                onOpenTeamContexts={openContexts}
-                peopleTab={peopleTab}
-                isGuest={isGuest}
-                canChat={canAccess('chat')}
-                startGroupChat={startGroupChat}
-              />
-            </ContactsPhoneHeader>
-          )
+          ) : null
         ) : (
           <PageHeader title={title} count={count} className="border-b border-border">
             {!showChart && (
@@ -309,6 +324,8 @@ export const ContactsModule: React.FC = () => {
         )}
         <div className={cn('min-h-0 flex-1 overflow-y-auto scroll-fade-y', fab && 'max-md:pb-16')}>{body}</div>
       </div>
+
+      {barButtons}
 
       {/* The page's primary action on a phone, floating over the list as Compose does in Mail. */}
       {fab === 'group' && (

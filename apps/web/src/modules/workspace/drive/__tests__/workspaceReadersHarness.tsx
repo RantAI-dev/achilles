@@ -53,6 +53,9 @@ export interface ReaderSetup {
 /** A fresh demo door whose fetch is recorded and, where a test needs it, intercepted. */
 export function readerSetup(intercept?: Intercept): ReaderSetup {
   const demo = createDemoRuntime();
+  // Seed rows carry the instant the door was made, and Recent breaks a tie by id. A row made in
+  // that same millisecond may sort below them, so each new row waits for a later one.
+  let lastRowAt = Date.now();
   const recorded: string[] = [];
   const base = demo.fetch;
   const wrapped: FetchFn = async (path, init) => {
@@ -75,7 +78,9 @@ export function readerSetup(intercept?: Intercept): ReaderSetup {
     demo,
     api,
     createAsset: async (kind, title) => {
+      while (Date.now() <= lastRowAt) await tick(1);
       const row = await api<{ id: string }>('POST', '/v1/workspace/assets', { kind, title, spaceId: null });
+      lastRowAt = Date.now();
       return row.id;
     },
     createSpace: async (body) => {

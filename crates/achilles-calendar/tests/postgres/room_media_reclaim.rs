@@ -1,11 +1,14 @@
-//! A removed room photo or video: its blob, permission tuples and S3 object are deleted by the
-//! `blob.reclaim` job once nothing references the blob, 24 hours after the last removal.
+//! A removed room photo or video: its blob row and permission tuples are deleted by the
+//! `blob.reclaim` job once nothing references the blob, 24 hours after the last removal, and
+//! its S3 object by the post-commit `blob.delete_object` job that reclaim schedules.
 
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use achilles_blobs::{BLOB_RECLAIM_JOB, BoxFuture, ObjectStore, StoreError};
+use achilles_blobs::{
+    BLOB_DELETE_OBJECT_JOB, BLOB_RECLAIM_JOB, BoxFuture, ObjectStore, StoreError,
+};
 use achilles_calendar::{Caller, CreateRoom, MediaPageRequest, RoomMediaService, RoomService};
 use achilles_db::jobs::{JobRegistry, run_due_jobs_for_org};
 use sqlx::PgPool;
@@ -155,16 +158,9 @@ async fn remove(pool: &PgPool, owner: &Caller, room_id: Uuid, media_id: Uuid) {
 }
 
 async fn run(pool: &PgPool, registry: &JobRegistry, org_id: Uuid, advance_secs: i64) {
-    run_due_jobs_for_org(
-        pool,
-        registry,
-        org_id,
-        Some(BLOB_RECLAIM_JOB),
-        advance_secs,
-        100,
-    )
-    .await
-    .unwrap();
+    run_due_jobs_for_org(pool, registry, org_id, None, advance_secs, 100)
+        .await
+        .unwrap();
 }
 
 async fn blob_exists(pool: &PgPool, blob_id: Uuid) -> bool {
@@ -195,6 +191,21 @@ async fn reclaim_jobs(pool: &PgPool, org_id: Uuid, blob_id: Uuid) -> Vec<(String
     .bind(org_id)
     .bind(BLOB_RECLAIM_JOB)
     .bind(blob_id.to_string())
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// `(status, attempts)` of the `blob.delete_object` jobs naming `key`, oldest first.
+async fn delete_object_jobs(pool: &PgPool, org_id: Uuid, key: &str) -> Vec<(String, i32)> {
+    sqlx::query_as(
+        "SELECT status, attempts FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = $2 AND payload->>'storageKey' = $3 \
+         ORDER BY run_at, id",
+    )
+    .bind(org_id)
+    .bind(BLOB_DELETE_OBJECT_JOB)
+    .bind(key)
     .fetch_all(pool)
     .await
     .unwrap()
@@ -327,7 +338,7 @@ async fn a_blob_attached_again_to_the_same_room_within_the_grace_is_kept() {
 }
 
 #[tokio::test]
-async fn a_failed_object_delete_keeps_the_blob_and_the_retry_finishes_it() {
+async fn a_failed_object_delete_is_retried_after_commit_and_the_retry_finishes_it() {
     let db = TestDb::new().await;
     let (org_id, owner, _guest) = setup_org_and_users(&db.pool).await;
     let room_id = room(&db.pool, &owner).await;
@@ -340,10 +351,17 @@ async fn a_failed_object_delete_keeps_the_blob_and_the_retry_finishes_it() {
     store.fail_deletes.store(true, Ordering::SeqCst);
     run(&db.pool, &registry, org_id, PAST_GRACE).await;
 
-    assert!(blob_exists(&db.pool, blob_id).await);
-    assert_eq!(tuple_count(&db.pool, blob_id).await, 2);
+    // The reclaim committed: row and tuples are gone, the object is still there, and the
+    // post-commit delete is pending its retry.
+    assert!(!blob_exists(&db.pool, blob_id).await);
+    assert_eq!(tuple_count(&db.pool, blob_id).await, 0);
+    assert!(store.deleted_keys().is_empty());
     assert_eq!(
         reclaim_jobs(&db.pool, org_id, blob_id).await,
+        vec![("completed".to_owned(), 0)]
+    );
+    assert_eq!(
+        delete_object_jobs(&db.pool, org_id, &key).await,
         vec![("pending".to_owned(), 1)]
     );
 
@@ -353,9 +371,13 @@ async fn a_failed_object_delete_keeps_the_blob_and_the_retry_finishes_it() {
     run(&db.pool, &registry, org_id, 2 * PAST_GRACE).await;
 
     assert!(!blob_exists(&db.pool, blob_id).await);
-    assert_eq!(store.deleted_keys(), vec![key]);
+    assert_eq!(store.deleted_keys(), vec![key.clone()]);
     assert_eq!(
         reclaim_jobs(&db.pool, org_id, blob_id).await,
+        vec![("completed".to_owned(), 0)]
+    );
+    assert_eq!(
+        delete_object_jobs(&db.pool, org_id, &key).await,
         vec![("completed".to_owned(), 1)]
     );
     db.finish().await;

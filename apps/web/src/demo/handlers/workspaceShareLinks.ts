@@ -49,7 +49,7 @@ type OpenedShareLinkResponse = components['schemas']['OpenedShareLinkResponse'];
 
 const CREATE_KEYS = new Set(['role', 'audience', 'expiresAt']);
 const PATCH_KEYS = new Set(['role', 'expiresAt']);
-const OPEN_KEYS = new Set(['token']);
+const OPEN_KEYS = new Set(['token', 'linkId']);
 
 function invalid(requestId: string, errors: FieldError[]): Response {
   return errorResponse('invalid_request', requestId, { errors });
@@ -209,12 +209,19 @@ export async function handleCreateShareLink(ctx: RequestContext): Promise<Respon
     seq: ctx.store.nextSeq(),
   };
   ctx.store.workspace.shareLinks.push(link);
-  ctx.store.audit(caller.orgId, 'workspace.share_link_created', 'asset', assetId, {
-    shareLinkId: link.id,
-    role,
-    audience,
-    expiresAt,
-  });
+  ctx.store.audit(
+    caller.orgId,
+    'workspace.share_link_created',
+    'asset',
+    assetId,
+    {
+      shareLinkId: link.id,
+      role,
+      audience,
+      expiresAt,
+    },
+    caller.userId,
+  );
   const created: CreatedShareLinkResponse = {
     id: link.id,
     token,
@@ -241,7 +248,8 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
   const shape = [...collectUnknownFields(obj, PATCH_KEYS), ...stringTypeErrors(obj, ['role', 'expiresAt'])];
   if (shape.length > 0) return invalid(ctx.requestId, shape);
 
-  // A field left out (or null) keeps its value; a present role must parse, as the server does.
+  // A field left out keeps its value; a present role must parse, as the server does. An explicit
+  // null expiresAt takes the end date off, where an absent one leaves it.
   const rawRole = stringField(obj, 'role');
   let newRole: ReturnType<typeof parseGrantRole>;
   if (rawRole !== undefined) {
@@ -249,6 +257,7 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
     if (newRole === undefined) return invalid(ctx.requestId, [roleError()]);
   }
   const rawExpiresAt = stringField(obj, 'expiresAt');
+  const clearingExpiry = 'expiresAt' in obj && obj.expiresAt === null;
 
   const caller = auth.caller;
   if (caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
@@ -272,29 +281,44 @@ export async function handleUpdateShareLink(ctx: RequestContext): Promise<Respon
   if (link.revokedAt !== null) {
     return errorResponse('conflict', ctx.requestId, { message: SHARE_LINK_REVOKED_MESSAGE });
   }
-  // A new expiry on a link that already expired brings it back to life: the cap applies again.
+  // A new expiry, or taking the date off, on a link that already expired brings it back to
+  // life: the cap applies again, and the revived role must fit the caller's ceiling.
+  const reviving = isShareLinkExpired(link, nowMs) && (clearingExpiry || expiryMs !== null);
+  const previousRole = link.role;
+  const effectiveRole = newRole ?? previousRole;
+  if (reviving && grantRoleRank(effectiveRole) > grantRoleRank(ceiling)) {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
   if (
-    isShareLinkExpired(link, nowMs) &&
-    expiryMs !== null &&
+    reviving &&
     liveShareLinkCount(ctx.store, caller.orgId, assetId, nowMs, link.id) >= MAX_LIVE_SHARE_LINKS
   ) {
     return errorResponse('conflict', ctx.requestId, { message: LIVE_LINKS_FULL_MESSAGE });
   }
 
-  const previousRole = link.role;
-  const effectiveRole = newRole ?? previousRole;
+  const previousExpiry = link.expiresAt;
   const shortened =
     expiryMs !== null && (link.expiresAt === null || expiryMs < Date.parse(link.expiresAt));
   const lowered = grantRoleRank(effectiveRole) < grantRoleRank(previousRole);
   if (newRole !== undefined) link.role = newRole;
+  if (clearingExpiry) link.expiresAt = null;
   if (expiryMs !== null) link.expiresAt = new Date(expiryMs).toISOString();
-  ctx.store.audit(caller.orgId, 'workspace.share_link_changed', 'asset', assetId, {
-    shareLinkId: link.id,
-    from: previousRole,
-    to: effectiveRole,
-    // As sent, null when left out: the server records the change, not the link's state.
-    expiresAt: rawExpiresAt ?? null,
-  });
+  ctx.store.audit(
+    caller.orgId,
+    'workspace.share_link_changed',
+    'asset',
+    assetId,
+    {
+      shareLinkId: link.id,
+      from: previousRole,
+      to: effectiveRole,
+      // As sent, null when left out or taken off: the server records the change, not the state.
+      expiresAt: rawExpiresAt ?? null,
+      expiresAtFrom: previousExpiry,
+      expiresAtTo: link.expiresAt,
+    },
+    caller.userId,
+  );
   // One event per change: a lowered role is the stronger reason when both happen.
   if (lowered) {
     publishShareLinkRevoked(ctx.store, caller.orgId, assetId, link.id, 'role_lowered');
@@ -327,7 +351,14 @@ export function handleRevokeShareLink(ctx: RequestContext): Response {
 
   link.revokedAt = ctx.store.nowIso();
   link.revokedBy = caller.userId;
-  ctx.store.audit(caller.orgId, 'workspace.share_link_revoked', 'asset', assetId, { shareLinkId: link.id });
+  ctx.store.audit(
+    caller.orgId,
+    'workspace.share_link_revoked',
+    'asset',
+    assetId,
+    { shareLinkId: link.id },
+    caller.userId,
+  );
   publishShareLinkRevoked(ctx.store, caller.orgId, assetId, link.id, 'revoked');
   return noContentResponse(ctx.requestId);
 }
@@ -345,15 +376,42 @@ export async function handleOpenShareLink(ctx: RequestContext): Promise<Response
   const read = await readWorkspaceBody(ctx);
   if (!read.ok) return read.response;
   const { obj } = read;
-  const shape = [...collectUnknownFields(obj, OPEN_KEYS), ...stringTypeErrors(obj, ['token'])];
+  const shape = [...collectUnknownFields(obj, OPEN_KEYS), ...stringTypeErrors(obj, ['token', 'linkId'])];
   if (shape.length > 0) return invalid(ctx.requestId, shape);
   const token = stringField(obj, 'token');
-  if (token === undefined || token === '') {
+  const rawLinkId = stringField(obj, 'linkId');
+  const hasToken = token !== undefined && token !== '';
+  const hasLinkId = rawLinkId !== undefined && rawLinkId !== '';
+  if (hasToken && hasLinkId) {
+    return invalid(ctx.requestId, [
+      fieldError('/linkId', 'invalid', 'Give exactly one of token or linkId, not both.'),
+    ]);
+  }
+  if (!hasToken && !hasLinkId) {
     return invalid(ctx.requestId, [fieldError('/token', 'invalid', 'Give the share link token.')]);
   }
 
   const caller: CallerContext = auth.caller;
-  const link = shareLinkByTokenHash(ctx.store, caller.orgId, hashShareLinkToken(token));
+  // By token the first open records the caller's use; by id only a caller with a use row gets
+  // in, and nothing new is recorded, as the server's link_access_by_id does.
+  let link: ShareLinkRecord | undefined;
+  if (hasToken) {
+    link = shareLinkByTokenHash(ctx.store, caller.orgId, hashShareLinkToken(token));
+  } else {
+    const linkId = rawLinkId ? parseUuid(rawLinkId) : null;
+    if (!linkId) {
+      return invalid(ctx.requestId, [fieldError('/linkId', 'invalid', 'Use a valid UUID.')]);
+    }
+    const found = ctx.store.workspace.shareLinks.find(
+      (l) => l.orgId === caller.orgId && l.id === linkId,
+    );
+    const used =
+      found !== undefined &&
+      ctx.store.workspace.shareLinkUses.some(
+        (u) => u.orgId === caller.orgId && u.linkId === found.id && u.userId === caller.userId,
+      );
+    link = used ? found : undefined;
+  }
   if (!link) return errorResponse('not_found', ctx.requestId);
 
   // The checks an open makes, in order (the server's `admit`): a guest never opens a members
@@ -373,7 +431,7 @@ export async function handleOpenShareLink(ctx: RequestContext): Promise<Response
     return errorResponse('share_link_revoked', ctx.requestId);
   }
 
-  recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
+  if (hasToken) recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
   // The link raises only the role; every can* flag stays the caller's own, and nothing beyond
   // this answer changes: an open gives no lasting access. A single-file answer carries the
   // current version, as the server's load_view does for a file kind.

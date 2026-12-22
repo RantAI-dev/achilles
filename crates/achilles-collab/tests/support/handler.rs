@@ -30,6 +30,7 @@ pub struct TestHandler {
     refuse_next_check: AtomicBool,
     check_svs: Mutex<Vec<Vec<u8>>>,
     blob_gate: tokio::sync::watch::Sender<bool>,
+    blob_entered: tokio::sync::watch::Sender<usize>,
 }
 
 impl TestHandler {
@@ -52,6 +53,7 @@ impl TestHandler {
             refuse_next_check: AtomicBool::new(false),
             check_svs: Mutex::new(Vec::new()),
             blob_gate: tokio::sync::watch::channel(true).0,
+            blob_entered: tokio::sync::watch::channel(0).0,
         }
     }
 
@@ -66,6 +68,12 @@ impl TestHandler {
     /// How many blob checks the room ran.
     pub fn blob_checks(&self) -> usize {
         self.blob_checks.load(Ordering::SeqCst)
+    }
+
+    /// The running blob-check count as a level-triggered signal: a receiver reads the latest
+    /// count, including checks that entered before it subscribed.
+    pub fn blob_check_entered(&self) -> tokio::sync::watch::Receiver<usize> {
+        self.blob_entered.subscribe()
     }
 
     /// The next `validate_changes` panics. Only that one call panics.
@@ -196,7 +204,8 @@ impl CrdtAssetHandler for TestHandler {
         _ids: &'a BTreeSet<Uuid>,
     ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
         Box::pin(async move {
-            self.blob_checks.fetch_add(1, Ordering::SeqCst);
+            let checks = self.blob_checks.fetch_add(1, Ordering::SeqCst) + 1;
+            let _ = self.blob_entered.send_replace(checks);
             if self.panic_next_blob_check.swap(false, Ordering::SeqCst) {
                 panic!("the test handler's blob check panics on purpose");
             }

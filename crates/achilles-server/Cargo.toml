@@ -50,6 +50,7 @@ yrs.workspace = true
 
 [dev-dependencies]
 achilles-audit.workspace = true
+achilles-collab = { workspace = true, features = ["test-support"] }
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
@@ -84,7 +85,19 @@ name = "notifications_workspace_pg"
 required-features = ["pg-tests"]
 
 [[test]]
+name = "access_frames_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "share_link_creator_frames_pg"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "meetings_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "cancel_ready_upload_pg"
 required-features = ["pg-tests"]
 
 [[test]]
@@ -132,6 +145,10 @@ required-features = ["pg-tests"]
 name = "workspace_storage_pg"
 required-features = ["pg-tests"]
 
+[[test]]
+name = "blob_complete_disconnect_pg"
+required-features = ["pg-tests"]
+
 # Trash and Restore through the booted server.
 [[test]]
 name = "workspace_trash_pg"
@@ -165,6 +182,16 @@ required-features = ["pg-tests"]
 # The document ticket route: one 404 for no access and for a missing asset, in-process.
 [[test]]
 name = "crdt_router_pg"
+required-features = ["pg-tests"]
+
+# Thumbnail places shared fairly between organizations, through the route in-process.
+[[test]]
+name = "workspace_thumbnail_pg"
+required-features = ["pg-tests"]
+
+# Idempotent team and calendar event creation, through the route in-process.
+[[test]]
+name = "idempotent_create_pg"
 required-features = ["pg-tests"]
 
 [lints]

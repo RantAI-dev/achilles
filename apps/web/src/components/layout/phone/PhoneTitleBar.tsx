@@ -9,13 +9,14 @@ import { MODULE_TITLES, ProjectScopeMenu } from '../ProjectScopeMenu';
 import { useAppUnread } from '../useAppUnread';
 import { useShellModules } from '../useShellModules';
 import { PAGE_SEARCH, usePageSearchOpen } from './pageSearch';
+import { registerPhoneBarSlot, usePhoneBarTitleOverride } from './phoneBarSlot';
 import { useMyPhoneBar } from './useMyPhoneBar';
 
 /** Pages that follow the project scope; elsewhere the picker would only crowd the bar. */
 const SCOPED: ModuleId[] = ['tasks', 'workspace', 'approvals'];
 
 /** Floating round buttons, as on iOS: a frosted fill so they read over the Home art and over content. Colour comes from each button. */
-const FLOAT_BUTTON =
+export const FLOAT_BUTTON =
   'pointer-events-auto relative h-11 w-11 shrink-0 grid place-items-center rounded-full bg-background/80 backdrop-blur-xl shadow-(--float-shadow-sm) transition-transform duration-150 ease-[cubic-bezier(0.2,0.8,0.2,1)] active:scale-[0.92] motion-reduce:transition-none cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
 /**
@@ -44,7 +45,8 @@ export const PhoneTitleBar: React.FC<{
   const onPage = appMode === 'prototype' && module !== null && shellModules.includes(module);
   const inMail = onPage && module === 'mail';
   const pageTitle = inMail ? MAIL_FOLDER_LABEL[mailFolder] : onPage ? MODULE_TITLES[module] : 'Achilles';
-  const title = appMode === 'docs' ? 'Docs' : pageTitle;
+  const pageName = usePhoneBarTitleOverride();
+  const title = appMode === 'docs' ? 'Docs' : onPage && pageName ? pageName : pageTitle;
   const bar = useMyPhoneBar();
   const getUnread = useAppUnread();
   // An app the user took off the bar has nowhere else to show its unread count, so ☰ carries it.
@@ -103,6 +105,8 @@ export const PhoneTitleBar: React.FC<{
             <ProjectScopeMenu />
           </div>
         )}
+        {/* A page's own round buttons (Contacts' org chart and team menu) land here, left of Search. */}
+        <div ref={registerPhoneBarSlot} className={`pointer-events-auto flex items-center gap-2 empty:hidden ${pageSearching ? 'invisible' : ''}`} />
         {/* Mail and Chat search themselves, so they need no access to the app-wide search. */}
         {(pageSearch || canAccess('search')) && (
           <button

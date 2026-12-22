@@ -47,6 +47,9 @@ pub enum ErrorCode {
     ShareLinkRevoked,
     ShareSelfGrant,
     AssetLegalHold,
+    SpaceTeamDefault,
+    SpaceNotEmpty,
+    SpaceLegalHold,
 }
 
 #[rustfmt::skip]
@@ -95,6 +98,9 @@ impl ErrorCode {
         ErrorCode::ShareLinkRevoked,
         ErrorCode::ShareSelfGrant,
         ErrorCode::AssetLegalHold,
+        ErrorCode::SpaceTeamDefault,
+        ErrorCode::SpaceNotEmpty,
+        ErrorCode::SpaceLegalHold,
     ];
 
     /// The string sent to clients.
@@ -143,6 +149,9 @@ impl ErrorCode {
             Self::ShareLinkRevoked => "share_link_revoked",
             Self::ShareSelfGrant => "share_self_grant",
             Self::AssetLegalHold => "asset_legal_hold",
+            Self::SpaceTeamDefault => "space_team_default",
+            Self::SpaceNotEmpty => "space_not_empty",
+            Self::SpaceLegalHold => "space_legal_hold",
         }
     }
 
@@ -193,6 +202,9 @@ impl ErrorCode {
             Self::ShareLinkRevoked => 404,
             Self::ShareSelfGrant => 409,
             Self::AssetLegalHold => 409,
+            Self::SpaceTeamDefault => 409,
+            Self::SpaceNotEmpty => 409,
+            Self::SpaceLegalHold => 409,
         }
     }
 
@@ -243,6 +255,9 @@ impl ErrorCode {
             Self::ShareLinkRevoked => "This share link was revoked. Ask the person who sent it for a new link.",
             Self::ShareSelfGrant => "You already have access to this asset. Ask someone else who can share it to add you directly.",
             Self::AssetLegalHold => "This file is under a legal hold and cannot be deleted.",
+            Self::SpaceTeamDefault => "This Space is still a team default Space. Unlink it from the team before deleting it.",
+            Self::SpaceNotEmpty => "This Space still contains files. Remove them, including files in Trash, before deleting it.",
+            Self::SpaceLegalHold => "This Space is under a legal hold and cannot be deleted.",
         }
     }
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DataTable, type DataColumn } from '../data-table';
@@ -45,7 +46,7 @@ describe('DataTable', () => {
     expect(onRowClick).toHaveBeenCalledWith(rows[2]);
     expect(screen.getByText('Alpha').closest('tr')?.getAttribute('aria-selected')).toBe('true');
     expect(screen.getByRole('columnheader', { name: 'Pick' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Pick' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Pick' }));
   });
 
   it('reads digits inside strings as numbers, keeps sortLast rows last both ways and breaks ties with sortThen', async () => {
@@ -86,6 +87,6 @@ describe('DataTable', () => {
   it('shows the empty message when there are no rows', () => {
     render(<DataTable ariaLabel="Things" rows={[]} columns={columns} rowKey={(r) => r.id} empty="Nothing here" />);
     expect(screen.getByText('Nothing here')).toBeTruthy();
-    expect(screen.queryByRole('table')).toBeNull();
+    expectAbsent(screen.queryByRole('table'));
   });
 });

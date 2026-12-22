@@ -162,6 +162,8 @@ struct RawListRow {
     file_size_bytes: Option<i64>,
     file_content_type: Option<String>,
     file_has_thumbnail: Option<bool>,
+    file_version_id: Option<Uuid>,
+    ai_excluded: bool,
 }
 
 struct ListRow {
@@ -182,14 +184,20 @@ fn list_row_of(row: RawListRow) -> ListRow {
         row.file_size_bytes,
         row.file_content_type,
         row.file_has_thumbnail,
+        row.file_version_id,
     ) {
-        (AssetKind::File, Some(size_bytes), Some(content_type), Some(has_thumbnail)) => {
-            Some(FileSummaryView {
-                size_bytes,
-                content_type,
-                has_thumbnail,
-            })
-        }
+        (
+            AssetKind::File,
+            Some(size_bytes),
+            Some(content_type),
+            Some(has_thumbnail),
+            Some(current_version_id),
+        ) => Some(FileSummaryView {
+            current_version_id,
+            size_bytes,
+            content_type,
+            has_thumbnail,
+        }),
         _ => None,
     };
     ListRow {
@@ -206,6 +214,7 @@ fn list_row_of(row: RawListRow) -> ListRow {
             purge_at: row.purge_at,
             created_at: row.created_at,
             updated_at: row.updated_at,
+            ai_excluded: row.ai_excluded,
         },
         updated_sort_key: row.updated_sort_key,
         space_sort_key: row.space_sort_key,
@@ -220,9 +229,141 @@ const GRANT_EXISTS: &str = "EXISTS (SELECT 1 FROM workspace_asset_grants g \
       AND (g.subject_type, g.subject_id) IN \
           (SELECT unnest($8::text[]), unnest($9::uuid[])))";
 
+/// A direct `viewer` tuple exists for any of the caller's principals (`$8`/`$9`):
+/// a guest-created My Drive asset carries one under the guest subject, while a
+/// pre-demotion asset carries only the old `user` tuples.
+const VIEWER_TUPLE_EXISTS: &str = "EXISTS (SELECT 1 FROM permission_tuples t \
+    WHERE t.org_id = a.org_id AND t.object_type = 'asset' AND t.object_id = a.id \
+      AND t.relation = 'viewer' AND t.subject_relation IS NULL \
+      AND (t.subject_type, t.subject_id) IN \
+          (SELECT unnest($8::text[]), unnest($9::uuid[])))";
+
 /// The Space sort expression (`$7` is the viewable Space ids): an unseen Space sorts
 /// like My Drive and its name never reaches a cursor.
 const SPACE_KEY: &str = "CASE WHEN a.space_id = ANY($7) THEN s.name ELSE '' END";
+
+/// The exact SQL `run_list` executes for one view and sort, on a first page
+/// (`after_cursor` false, no keyset at all) or after a cursor. Binds are in the order
+/// `run_list` binds them: org, caller, space filter, search text, kinds, owner filter,
+/// viewable Spaces, principal types, principal ids, cursor key 1, cursor key 2, cursor
+/// id, limit + 1, manageable Spaces. Exported for generic-plan tests, as the Empty
+/// Trash page SQL is.
+pub fn list_sql(view: View, sort: AssetSort, after_cursor: bool) -> String {
+    let join = if view == View::Starred {
+        "JOIN workspace_asset_stars st ON st.org_id = a.org_id \
+         AND st.asset_id = a.id AND st.user_id = $2 "
+    } else {
+        ""
+    };
+    let view_where = match view {
+        View::MyDrive => "a.owner_id = $2 AND a.space_id IS NULL".to_owned(),
+        View::Space => "a.space_id = $3".to_owned(),
+        View::SharedWithMe => format!("a.owner_id <> $2 AND {GRANT_EXISTS}"),
+        // A guest owner row alone is no viewer standing inside a Space (its tuples name
+        // the guest subject only as `owner`, or the old `user` subject after a demotion):
+        // a viewable Space (`$7`) or a grant still surfaces the asset.
+        View::Starred => format!(
+            "((a.owner_id = $2 AND NOT ('guest' = ANY($8::text[]) AND a.space_id IS NOT NULL)) \
+             OR a.space_id = ANY($7) OR {GRANT_EXISTS})"
+        ),
+        // Only what the caller may restore: their own assets, plus any asset in a Space
+        // they manage (`$14`). A guest's own asset lists only with viewer standing: on
+        // its Space (`$7`) or a direct grant inside a Space, as in Starred, and a direct
+        // viewer tuple in My Drive, which a pre-demotion asset lacks under the guest
+        // subject. A revoked guest copy stays in the Space's Trash for its managers.
+        // The viewer and grant branches sit inside the owner branch, so another owner's
+        // trashed asset never lists here.
+        View::Trash => format!(
+            "((a.owner_id = $2 AND (NOT ('guest' = ANY($8::text[])) \
+             OR a.space_id = ANY($7) \
+             OR {GRANT_EXISTS} \
+             OR {VIEWER_TUPLE_EXISTS})) \
+             OR a.space_id = ANY($14))"
+        ),
+    };
+    let trash_filter = if view == View::Trash {
+        "a.trashed_at IS NOT NULL"
+    } else {
+        "a.trashed_at IS NULL"
+    };
+    let (cmp, dir) = if sort.descending {
+        ("<", "DESC")
+    } else {
+        (">", "ASC")
+    };
+    // The keyset is a plain row comparison, never an `$10 IS NULL OR` alternative: inside an
+    // `OR` a generic plan keeps the bound out of the index condition, and each page walks
+    // past every newer row again (lists_keyset_pg checks the plans).
+    let (keyset, order) = match sort.key {
+        AssetSortKey::UpdatedAt => (
+            format!("(a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid)"),
+            format!("a.updated_at {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Title => (
+            format!("(a.title, a.id) {cmp} ($10::text, $12::uuid)"),
+            format!("a.title {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Owner => (
+            format!("(u.display_name, a.id) {cmp} ($10::text, $12::uuid)"),
+            format!("u.display_name {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Kind => (
+            format!("(a.kind, a.title, a.id) {cmp} ($10::text, $11::text, $12::uuid)"),
+            format!("a.kind {dir}, a.title {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::Space => (
+            format!("({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid)"),
+            format!("{SPACE_KEY} {dir}, a.id {dir}"),
+        ),
+        AssetSortKey::TrashedAt => (
+            format!("(a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid)"),
+            format!("a.trashed_at {dir}, a.id {dir}"),
+        ),
+    };
+    let keyset = if after_cursor {
+        format!("AND {keyset} ")
+    } else {
+        String::new()
+    };
+    format!(
+        "SELECT a.id AS id, a.org_id AS org_id, a.kind AS kind, a.title AS title, \
+         a.owner_id AS owner_id, \
+         u.display_name AS owner_display_name, a.space_id AS space_id, s.name AS space_name, \
+         to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS trashed_at, \
+         to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS purge_at, \
+         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS created_at, \
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
+           AS updated_at, \
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
+           AS updated_sort_key, \
+         {SPACE_KEY} AS space_sort_key, \
+         coalesce(to_char(a.trashed_at AT TIME ZONE 'UTC', \
+           'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '') AS trashed_sort_key, \
+         b.size AS file_size_bytes, b.content_type AS file_content_type, \
+         CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
+           AS file_has_thumbnail, \
+         fv.id AS file_version_id, \
+         a.ai_excluded AS ai_excluded \
+         FROM workspace_assets a \
+         JOIN users u ON u.id = a.owner_id \
+         LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
+         LEFT JOIN workspace_file_versions fv \
+           ON fv.org_id = a.org_id AND fv.asset_id = a.id AND fv.id = a.current_file_version_id \
+         LEFT JOIN blobs b ON b.org_id = fv.org_id AND b.id = fv.blob_id \
+         {join} \
+         WHERE a.org_id = $1 AND {trash_filter} AND ({view_where}) \
+           AND ($3::uuid IS NULL OR a.space_id = $3) \
+           AND ($4::text IS NULL OR a.title ILIKE '%' || $4 || '%' ESCAPE '\\') \
+           AND ($5::text[] = '{{}}'::text[] OR a.kind = ANY($5)) \
+           AND ($6::uuid IS NULL OR a.owner_id = $6) \
+           {keyset}\
+         ORDER BY {order} \
+         LIMIT $13"
+    )
+}
 
 /// Runs one view: validates the space filter and the cursor binding, pages by keyset,
 /// and computes each row's view through `assets::view::asset_view`.
@@ -329,102 +470,9 @@ pub(crate) async fn run_list(
         .map(|p| p.subject_id())
         .collect();
 
-    let join = if view == View::Starred {
-        "JOIN workspace_asset_stars st ON st.org_id = a.org_id \
-         AND st.asset_id = a.id AND st.user_id = $2 "
-    } else {
-        ""
-    };
-    let view_where = match view {
-        View::MyDrive => "a.owner_id = $2 AND a.space_id IS NULL".to_owned(),
-        View::Space => "a.space_id = $3".to_owned(),
-        View::SharedWithMe => format!("a.owner_id <> $2 AND {GRANT_EXISTS}"),
-        View::Starred => format!("(a.owner_id = $2 OR a.space_id = ANY($7) OR {GRANT_EXISTS})"),
-        // Only what the caller may restore: their own assets, plus any asset in a Space
-        // they manage (`$14`).
-        View::Trash => "a.owner_id = $2 OR a.space_id = ANY($14)".to_owned(),
-    };
-    let trash_filter = if view == View::Trash {
-        "a.trashed_at IS NOT NULL"
-    } else {
-        "a.trashed_at IS NULL"
-    };
-    let (cmp, dir) = if sort.descending {
-        ("<", "DESC")
-    } else {
-        (">", "ASC")
-    };
-    let (keyset, order) = match sort.key {
-        AssetSortKey::UpdatedAt => (
-            format!(
-                "($10::text IS NULL OR (a.updated_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"
-            ),
-            format!("a.updated_at {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Title => (
-            format!("($10::text IS NULL OR (a.title, a.id) {cmp} ($10::text, $12::uuid))"),
-            format!("a.title {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Owner => (
-            format!("($10::text IS NULL OR (u.display_name, a.id) {cmp} ($10::text, $12::uuid))"),
-            format!("u.display_name {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Kind => (
-            format!(
-                "($10::text IS NULL OR (a.kind, a.title, a.id) \
-                 {cmp} ($10::text, $11::text, $12::uuid))"
-            ),
-            format!("a.kind {dir}, a.title {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::Space => (
-            format!("($10::text IS NULL OR ({SPACE_KEY}, a.id) {cmp} ($10::text, $12::uuid))"),
-            format!("{SPACE_KEY} {dir}, a.id {dir}"),
-        ),
-        AssetSortKey::TrashedAt => (
-            format!(
-                "($10::text IS NULL OR (a.trashed_at, a.id) {cmp} ($10::timestamptz, $12::uuid))"
-            ),
-            format!("a.trashed_at {dir}, a.id {dir}"),
-        ),
-    };
     let kind_names: Vec<&str> = query.kinds.iter().map(|kind| kind.as_str()).collect();
     let q_pattern = query.q.as_deref().map(escape_like);
-    let sql = format!(
-        "SELECT a.id AS id, a.org_id AS org_id, a.kind AS kind, a.title AS title, \
-         a.owner_id AS owner_id, \
-         u.display_name AS owner_display_name, a.space_id AS space_id, s.name AS space_name, \
-         to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS trashed_at, \
-         to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS purge_at, \
-         to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS created_at, \
-         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') \
-           AS updated_at, \
-         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') \
-           AS updated_sort_key, \
-         {SPACE_KEY} AS space_sort_key, \
-         coalesce(to_char(a.trashed_at AT TIME ZONE 'UTC', \
-           'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"'), '') AS trashed_sort_key, \
-         b.size AS file_size_bytes, b.content_type AS file_content_type, \
-         CASE WHEN fv.id IS NULL THEN NULL ELSE fv.thumbnail_blob_id IS NOT NULL END \
-           AS file_has_thumbnail \
-         FROM workspace_assets a \
-         JOIN users u ON u.id = a.owner_id \
-         LEFT JOIN workspace_spaces s ON s.org_id = a.org_id AND s.id = a.space_id \
-         LEFT JOIN workspace_file_versions fv \
-           ON fv.org_id = a.org_id AND fv.asset_id = a.id AND fv.id = a.current_file_version_id \
-         LEFT JOIN blobs b ON b.org_id = fv.org_id AND b.id = fv.blob_id \
-         {join} \
-         WHERE a.org_id = $1 AND {trash_filter} AND ({view_where}) \
-           AND ($3::uuid IS NULL OR a.space_id = $3) \
-           AND ($4::text IS NULL OR a.title ILIKE '%' || $4 || '%' ESCAPE '\\') \
-           AND ($5::text[] = '{{}}'::text[] OR a.kind = ANY($5)) \
-           AND ($6::uuid IS NULL OR a.owner_id = $6) \
-           AND {keyset} \
-         ORDER BY {order} \
-         LIMIT $13"
-    );
+    let sql = list_sql(view, sort, cursor_id.is_some());
     let rows: Vec<RawListRow> = sqlx::query_as::<_, RawListRow>(sqlx::AssertSqlSafe(sql))
         .bind(caller.org_id)
         .bind(caller.user_id)
@@ -498,6 +546,14 @@ pub(crate) async fn run_list(
 
     let grants = grant_roles(conn, caller.org_id, &rows, &principal_types, &principal_ids).await?;
     let stars = starred_ids(conn, caller.org_id, caller.user_id, &rows).await?;
+    // Only a guest caller's owner standing reads direct viewer tuples (see
+    // `assets::view`): a pre-demotion My Drive asset carries none under the
+    // guest subject, so its row offers no duplicate the request would refuse.
+    let guest_viewers = if access.caller_is_guest {
+        guest_viewer_tuples(conn, caller.org_id, &rows, &principal_types, &principal_ids).await?
+    } else {
+        HashSet::new()
+    };
     let data = rows
         .iter()
         .map(|entry| {
@@ -506,6 +562,7 @@ pub(crate) async fn run_list(
                 &entry.row,
                 grants.get(&entry.row.id).copied(),
                 stars.contains(&entry.row.id),
+                guest_viewers.contains(&entry.row.id),
             );
             view.file_summary = entry.file_summary.clone();
             view
@@ -548,6 +605,35 @@ async fn grant_roles(
             .or_insert(role);
     }
     Ok(best)
+}
+
+/// The listed assets carrying a direct `viewer` tuple for any of the caller's
+/// principals: a guest owner's standing on their My Drive assets (see `run_list`).
+async fn guest_viewer_tuples(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    rows: &[ListRow],
+    principal_types: &[&str],
+    principal_ids: &[Uuid],
+) -> Result<HashSet<Uuid>, WorkspaceError> {
+    if rows.is_empty() || principal_ids.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let ids: Vec<Uuid> = rows.iter().map(|entry| entry.row.id).collect();
+    let held: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT DISTINCT object_id FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'asset' AND relation = 'viewer' \
+           AND subject_relation IS NULL AND object_id = ANY($2) \
+           AND (subject_type, subject_id) IN \
+               (SELECT unnest($3::text[]), unnest($4::uuid[]))",
+    )
+    .bind(org_id)
+    .bind(&ids)
+    .bind(principal_types)
+    .bind(principal_ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(held.into_iter().collect())
 }
 
 /// The subset of the listed assets the caller starred.

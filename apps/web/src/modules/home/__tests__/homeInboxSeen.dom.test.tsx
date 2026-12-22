@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TooltipProvider } from '../../../components/ui/tooltip';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { HomeInbox } from '../HomeInbox';
 import type { InboxItem } from '../useHomeInbox';
 
@@ -40,7 +41,7 @@ describe('Home inbox read state', () => {
     expect(screen.getByText('Unread:', { exact: false })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: /First message/ }));
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByText('Unread:', { exact: false })).toBeNull();
+    expectAbsent(screen.queryByText('Unread:', { exact: false }));
 
     rerender(view([dm('m2', 'Second message', true)]));
     expect(screen.getByText('Unread:', { exact: false })).toBeTruthy();
@@ -51,6 +52,6 @@ describe('Home inbox read state', () => {
     await userEvent.click(screen.getByRole('button', { name: /First message/ }));
     rerender(view([dm('m2', 'Second message', true)]));
     await userEvent.keyboard('{Escape}');
-    expect(screen.queryByText('Unread:', { exact: false })).toBeNull();
+    expectAbsent(screen.queryByText('Unread:', { exact: false }));
   });
 });

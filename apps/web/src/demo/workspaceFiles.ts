@@ -34,11 +34,54 @@ export class WorkspaceFilesStore {
   reservations = new Map<string, UploadReservationRecord>();
   /** Per-org quota in bytes; mutable so tests can force the storage-limit refusal. */
   orgQuotaBytes = new Map<string, number>();
+  /**
+   * Per-org ledger counters the derived figures do not know, added on top of them. The contract
+   * hook plants them the way its SQL sets the server's `workspace_org_storage` row, so a suite can
+   * put an org exactly at its limit; a prune of a planted expired reservation takes its bytes back
+   * out of `reservedBytes`, as the server's prune moves the counter.
+   */
+  ledgerAdjustments = new Map<string, { activeBytes: number; trashedBytes: number; reservedBytes: number }>();
+  /** Per-org blob.reclaim scheduling counts, keyed `${orgId}:${blobId}`, as the server's job rows count. */
+  reclaimCounts = new Map<string, number>();
 
   reset(): void {
     this.versionsByAsset.clear();
     this.reservations.clear();
     this.orgQuotaBytes.clear();
+    this.ledgerAdjustments.clear();
+    this.reclaimCounts.clear();
+  }
+
+  /** Schedules one blob.reclaim for a blob whose last reference went away. */
+  recordReclaim(orgId: string, blobId: string): void {
+    const key = `${orgId}:${blobId}`;
+    this.reclaimCounts.set(key, (this.reclaimCounts.get(key) ?? 0) + 1);
+  }
+
+  reclaimCount(orgId: string, blobId: string): number {
+    return this.reclaimCounts.get(`${orgId}:${blobId}`) ?? 0;
+  }
+
+  /**
+   * Drops the org's expired reservations, as the server's prune does after a quota refusal
+   * (storage/retry.rs): each one schedules a blob.reclaim and gives its planted bytes back to the
+   * reserved counter. Returns the bytes the prune freed from that counter.
+   */
+  pruneExpiredReservations(orgId: string): number {
+    const now = Date.now();
+    let freed = 0;
+    for (const [blobId, reservation] of this.reservations) {
+      if (reservation.orgId !== orgId || reservation.expiresAtMs > now) continue;
+      this.reservations.delete(blobId);
+      this.recordReclaim(orgId, blobId);
+      const adjustment = this.ledgerAdjustments.get(orgId);
+      if (adjustment) {
+        const before = adjustment.reservedBytes;
+        adjustment.reservedBytes = Math.max(0, before - reservation.sizeBytes);
+        freed += before - adjustment.reservedBytes;
+      }
+    }
+    return freed;
   }
 
   quotaFor(orgId: string): number {
@@ -56,9 +99,21 @@ export class WorkspaceFilesStore {
    * The org's ledger partition, as the server's live-wins rule counts it: a blob any live asset
    * references counts once in `activeBytes`; a blob only trashed assets reference counts once in
    * `trashBytes`; each live reservation not yet attached counts in `reservedBytes`. An expired
-   * reservation counts nothing, as the server's prune would have removed it.
+   * reservation counts nothing here; the server counts it until a refusal or its sweep prunes it.
    */
   storageFigures(store: DemoStore, orgId: string): { activeBytes: number; trashBytes: number; reservedBytes: number } {
+    const raw = this.rawFigures(store, orgId);
+    const adjustment = this.ledgerAdjustments.get(orgId);
+    if (!adjustment) return raw;
+    return {
+      activeBytes: raw.activeBytes + adjustment.activeBytes,
+      trashBytes: raw.trashBytes + adjustment.trashedBytes,
+      reservedBytes: raw.reservedBytes + adjustment.reservedBytes,
+    };
+  }
+
+  /** The ledger partition derived from versions and reservations alone, before any planted adjustment. */
+  rawFigures(store: DemoStore, orgId: string): { activeBytes: number; trashBytes: number; reservedBytes: number } {
     const live = new Set<string>();
     const trashed = new Set<string>();
     for (const version of this.versionsByAsset.values()) {
@@ -95,5 +150,20 @@ export class WorkspaceFilesStore {
   /** Whether `sizeBytes` more fits inside the org quota beside what already counts. */
   fits(store: DemoStore, orgId: string, sizeBytes: number): boolean {
     return this.usedBytes(store, orgId) + sizeBytes <= this.quotaFor(orgId);
+  }
+
+  /**
+   * The server's quota order (storage/retry.rs `retry_after_prune`): judge first, and only a
+   * refusal prunes the org's expired reservations and judges once more when the prune freed bytes.
+   */
+  fitsAfterPrune(store: DemoStore, orgId: string, sizeBytes: number): boolean {
+    if (this.fits(store, orgId, sizeBytes)) return true;
+    return this.pruneExpiredReservations(orgId) > 0 && this.fits(store, orgId, sizeBytes);
+  }
+
+  /** Whether a new non-file asset is admitted: the org is below its limit, judged in the same order. */
+  admitsAssetAfterPrune(store: DemoStore, orgId: string): boolean {
+    const belowLimit = () => this.usedBytes(store, orgId) < this.quotaFor(orgId);
+    return belowLimit() || (this.pruneExpiredReservations(orgId) > 0 && belowLimit());
   }
 }

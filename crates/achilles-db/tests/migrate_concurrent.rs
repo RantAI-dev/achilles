@@ -94,6 +94,16 @@ async fn migrate_succeeds_with_a_single_pooled_connection() {
     })
     .expect("parse the database URL");
     let applied = migrate(&db).await;
+    // Both Empty Trash indexes build concurrently and land valid.
+    let indexes: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT indexrelid::regclass::text, indisvalid FROM pg_index \
+         WHERE indrelid = 'workspace_assets'::regclass \
+           AND indexrelid::regclass::text LIKE '%trashed_at%' \
+         ORDER BY 1",
+    )
+    .fetch_all(db.pool())
+    .await
+    .expect("read the built indexes");
     sqlx::raw_sql(AssertSqlSafe(format!(
         "DROP DATABASE \"{name}\" WITH (FORCE)"
     )))
@@ -103,6 +113,18 @@ async fn migrate_succeeds_with_a_single_pooled_connection() {
     assert!(
         applied.is_ok(),
         "migrate with one pooled connection: {applied:?}"
+    );
+    assert!(
+        indexes.iter().any(|(name, valid)| name
+            .contains("idx_workspace_assets_org_owner_trashed_at")
+            && *valid),
+        "the owner trashed index built valid: {indexes:?}"
+    );
+    assert!(
+        indexes.iter().any(|(name, valid)| name
+            .contains("idx_workspace_assets_org_space_trashed_at")
+            && *valid),
+        "the space trashed index built valid: {indexes:?}"
     );
 }
 

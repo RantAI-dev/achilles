@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
@@ -168,7 +169,7 @@ describe('Chat messenger UI behaviours', () => {
       expect(chatNav.getSnapshot().activeConversationId).not.toBeNull();
 
       await user.click(screen.getByRole('button', { name: 'Close dialog' }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
       // Escape closes the side panel first, then the room.
       fireEvent.keyDown(screen.getByLabelText('Message input'), { key: 'Escape' });
@@ -200,8 +201,8 @@ describe('Chat messenger UI behaviours', () => {
       </TooltipProvider>
     );
 
-    expect(screen.queryByRole('button', { name: /New chat/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Add contact/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /New chat/ }));
+    expectAbsent(screen.queryByRole('button', { name: /Add contact/ }));
     expect(screen.getByRole('button', { name: /Send document/ })).toBeTruthy();
 
     const file = new File(['hello'], 'brief.pdf', { type: 'application/pdf' });

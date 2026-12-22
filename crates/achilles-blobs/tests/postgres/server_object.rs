@@ -360,7 +360,7 @@ async fn server_object_has_no_tuples_and_refuses_general_blob_methods_for_all_ro
             Err(BlobError::Denied)
         ));
         assert!(matches!(
-            f.service.cancel_pending(&who, blob.id).await,
+            f.service.cancel(&who, blob.id).await,
             Err(BlobError::Denied)
         ));
         assert!(matches!(
@@ -565,14 +565,20 @@ async fn streaming_verify_and_register_hold_zero_db_connections_or_transactions(
         usize::try_from(reg_pool.size()).unwrap(),
         "register_server_object must hold zero connections from its pool while streaming"
     );
-    let non_idle: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM pg_stat_activity \
-         WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle'",
+    // Non-client backends (autovacuum workers) are not connections the service can hold.
+    type NonIdleRow = (i32, String, Option<String>, String, Option<String>);
+    let non_idle: Vec<NonIdleRow> = sqlx::query_as(
+        "SELECT pid, backend_type, state, application_name, query FROM pg_stat_activity \
+             WHERE datname = current_database() AND pid <> pg_backend_pid() \
+             AND state <> 'idle' AND backend_type = 'client backend'",
     )
-    .fetch_one(&f.db.pool)
+    .fetch_all(&f.db.pool)
     .await
     .unwrap();
-    assert_eq!(non_idle, 0);
+    assert!(
+        non_idle.is_empty(),
+        "non-idle client backends: {non_idle:?}"
+    );
 
     // A separate max_connections(1) acquire on single_pool succeeds while streaming is paused.
     let conn = tokio::time::timeout(Duration::from_secs(2), single_pool.acquire())

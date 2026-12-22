@@ -4,12 +4,23 @@
 // leaving the mutation cache on refusal.
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient } from '@tanstack/react-query';
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
+import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
+import type { FetchLike, Transport } from '../../../../api/http';
+import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
 import { PERSISTENCE_STORAGE_KEY } from '../../../../data/persistence';
-import { resetShareLinkSession } from '../../shareLinkOpened';
+import { useConnectionRestored } from '../../connectionRestored';
+import { resetAllStores } from '../../../../store/resetRegistry';
+import {
+  getOpenedShareLink,
+  markOpenedShareLinkUnstarred,
+  resetShareLinkSession,
+  setOpenedShareLink,
+  type OpenedShareLink,
+} from '../../shareLinkOpened';
 import { ALEX_ID, JORDAN_ID, navigateToEntity, switchToUser, resetDemo, type DemoRewrite, type RecordedRequest } from './demoDriveHarness';
 import {
   LINK_DOC,
@@ -31,6 +42,74 @@ import {
 const CONNECTION_LOST = 'The connection was lost. Open the share link again to see the file.';
 const opensOf = (recorded: RecordedRequest[]) =>
   recorded.filter((r) => r.method === 'POST' && r.path.endsWith('/share-links/open'));
+
+/** What the store holds for Jordan, whatever epoch the mounted session is at. */
+function openedForJordan(): OpenedShareLink | null {
+  for (let epoch = 0; epoch < 200; epoch += 1) {
+    const opened = getOpenedShareLink(epoch, JORDAN_ID);
+    if (opened) return opened;
+  }
+  return null;
+}
+
+/**
+ * Jordan opens a starred file by a link that ends shortly; the question sent at that end is held
+ * until `release`, then answered: `refused`, or still open with no end date.
+ */
+async function heldReAsk(answerAs: 'open' | 'refused') {
+  const { assetId, token } = await createLinkedDoc('viewer', 'members', {});
+  const grantId = await grantJordan(assetId, 'viewer');
+  await starAsJordan(assetId);
+  await removeJordanGrant(assetId, grantId);
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const end = new Date(Date.now() + 1200).toISOString();
+  const rewrite: DemoRewrite = async (req, body) => {
+    if (!req.path.endsWith('/share-links/open')) return body;
+    const answer = body as { link: object };
+    if (!(req.body as { linkId?: string }).linkId) {
+      return { ...answer, link: { ...answer.link, expiresAt: end } };
+    }
+    await gate;
+    if (answerAs === 'refused') {
+      throw new ApiError({ status: 410, code: 'share_link_expired', message: 'Expired.' });
+    }
+    return { ...answer, link: { ...answer.link, expiresAt: null } };
+  };
+  const recorded: RecordedRequest[] = [];
+  mountShareLink(JORDAN_ID, token, recorded, rewrite);
+  expect((await findDocHeadings()).length).toBeGreaterThan(0);
+  const opened = openedForJordan();
+  if (!opened) throw new Error('the link did not open');
+  await waitFor(() => expect(opensOf(recorded)).toHaveLength(2), { timeout: 3000 });
+  const settle = () =>
+    act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+  return { assetId, opened, settle };
+}
+
+/** A mounted `useConnectionRestored` subscriber counting reconnects, on a hand-driven socket. */
+function RestoredProbe({ onRestored }: { onRestored: () => void }) {
+  useConnectionRestored(onRestored);
+  return null;
+}
+
+function probeRuntime(ws: RuntimeHandle['ws']): RuntimeHandle {
+  const unused: Transport = { request: () => Promise.reject(new Error('unused')) };
+  const noFetch: FetchLike = () => Promise.reject(new Error('unused'));
+  return {
+    router: { auth: unused, forFeature: () => unused, external: () => noFetch },
+    setActingUser: () => {},
+    resetDemo: () => {},
+    ws,
+  };
+}
+
+const readyFrame = () => ({ type: 'ready', userId: JORDAN_ID, orgId: 'org-1' });
 
 afterEach(() => {
   cleanup();
@@ -203,6 +282,194 @@ describe('opening a share link: the review fixes', () => {
     expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
   });
 
+  it('6: a link whose end date was taken off stays open when the old end arrives', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer', 'members', {
+      expiresAt: new Date(Date.now() + 1500).toISOString(),
+    });
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    // The owner takes the end date off while Jordan's tab is open.
+    demoRuntime!.fetch.setActingUser(ALEX_ID);
+    const patched = await demoRuntime!.fetch(
+      `/v1/workspace/assets/${assetId}/share-links/${linkId}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expiresAt: null }),
+      }
+    );
+    expect(patched.status).toBe(200);
+    // The shared demo fetch acts as Alex now; Jordan's tab keeps acting as Jordan.
+    demoRuntime!.fetch.setActingUser(JORDAN_ID);
+
+    // Past the old end: the tab asked again by link id, heard the link lives, and stayed.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+    });
+    expect(screen.queryAllByText('This share link has expired.')).toHaveLength(0);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    expect(
+      recorded.some(
+        (r) =>
+          r.method === 'POST' &&
+          r.path.endsWith('/share-links/open') &&
+          (r.body as { linkId?: string })?.linkId === linkId
+      )
+    ).toBe(true);
+    expect(
+      recorded.filter(
+        (r) =>
+          r.method === 'POST' &&
+          r.path.endsWith('/share-links/open') &&
+          (r.body as { linkId?: string })?.linkId === linkId
+      )
+    ).toHaveLength(1);
+  });
+
+  it('6: a slow re-ask answer sends one request and arms no tight-loop timers', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer', 'members', {});
+    const grantId = await grantJordan(assetId, 'viewer');
+    await starAsJordan(assetId);
+    await removeJordanGrant(assetId, grantId);
+    let releaseGate: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    // The stored link never ends, so the re-ask is not refused at once: the first open by token
+    // names a near end, and only the re-ask by link id is held.
+    const end = new Date(Date.now() + 1200).toISOString();
+    const rewrite: DemoRewrite = async (req, body) => {
+      if (!req.path.endsWith('/share-links/open')) return body;
+      if ((req.body as { linkId?: string }).linkId) await gate;
+      const answer = body as { link: object };
+      return { ...answer, link: { ...answer.link, expiresAt: end } };
+    };
+    const recorded: RecordedRequest[] = [];
+    const realSetTimeout = globalThis.setTimeout;
+    let nearZeroTimers = 0;
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      if ((ms ?? 0) <= 1) nearZeroTimers += 1;
+      return realSetTimeout(fn, ms, ...(rest as []));
+    }) as typeof setTimeout;
+    try {
+      mountShareLink(JORDAN_ID, token, recorded, rewrite);
+      expect((await findDocHeadings()).length).toBeGreaterThan(0);
+      nearZeroTimers = 0;
+      // Past the end date, with the answer still on its way: one ask goes out, and behind it
+      // no zero-delay timer is armed while the answer is outstanding.
+      await act(async () => {
+        await new Promise((resolve) => realSetTimeout(resolve, 1800));
+      });
+      expect(nearZeroTimers).toBe(0);
+      // Something else changes the opened file meanwhile, so the effect runs again: still no loop.
+      await act(async () => {
+        markOpenedShareLinkUnstarred(assetId);
+        await new Promise((resolve) => realSetTimeout(resolve, 200));
+      });
+      expect(nearZeroTimers).toBeLessThan(5);
+      expect(
+        recorded.filter(
+          (r) =>
+            r.method === 'POST' &&
+            r.path.endsWith('/share-links/open') &&
+            (r.body as { linkId?: string })?.linkId === linkId
+        )
+      ).toHaveLength(1);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    // The answer lands with an end that has passed: the view ends.
+    await act(async () => {
+      releaseGate();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(await screen.findByText('This share link has expired.')).toBeTruthy();
+  });
+
+  it('6: a star taken off while the end date is asked about stays off', async () => {
+    const { assetId, settle } = await heldReAsk('open');
+    act(() => markOpenedShareLinkUnstarred(assetId));
+    await settle();
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    expect(openedForJordan()?.asset.isStarred).toBe(false);
+    expect(screen.queryAllByRole('button', { name: 'Unstar file' })).toHaveLength(0);
+  });
+
+  it('6: a refusal asked for by an earlier open does not end the link opened again since', async () => {
+    const { opened, settle } = await heldReAsk('refused');
+    act(() => setOpenedShareLink({ ...opened, expiresAt: null }));
+    await settle();
+    expect(openedForJordan()?.linkId).toBe(opened.linkId);
+    expect(screen.queryAllByText('This share link has expired.')).toHaveLength(0);
+  });
+
+  it('6: an answer whose end this browser already counts as past ends the view, asking once', async () => {
+    // The stored link never ends; the answers carry the dates. The first open says the end is
+    // near, the re-ask says an end this browser's clock already counts as past (its clock runs
+    // ahead of the server's): the view ends as expired, and no second ask follows.
+    const { token } = await createLinkedDoc('viewer', 'members', {});
+    const rewrite: DemoRewrite = (req, body) => {
+      const answer = body as { link: { linkId: string; expiresAt: string | null } };
+      const askedById = (req.body as { linkId?: string } | undefined)?.linkId;
+      const expiresAt = askedById
+        ? new Date(Date.now() - 1000).toISOString()
+        : new Date(Date.now() + 1200).toISOString();
+      return { ...answer, link: { ...answer.link, expiresAt } };
+    };
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded, rewrite);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+    });
+    expect(await screen.findByText('This share link has expired.')).toBeTruthy();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
+    const asks = recorded.filter(
+      (r) =>
+        r.method === 'POST' &&
+        r.path.endsWith('/share-links/open') &&
+        (r.body as { linkId?: string })?.linkId !== undefined
+    );
+    expect(asks).toHaveLength(1);
+  });
+
+  it('6: a link whose end date moved later stays open at the old end, asking once', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer', 'members', {
+      expiresAt: new Date(Date.now() + 1200).toISOString(),
+    });
+    const recorded: RecordedRequest[] = [];
+    mountShareLink(JORDAN_ID, token, recorded);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+
+    demoRuntime!.fetch.setActingUser(ALEX_ID);
+    const patched = await demoRuntime!.fetch(
+      `/v1/workspace/assets/${assetId}/share-links/${linkId}`,
+      {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ expiresAt: new Date(Date.now() + 3_600_000).toISOString() }),
+      }
+    );
+    expect(patched.status).toBe(200);
+    demoRuntime!.fetch.setActingUser(JORDAN_ID);
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2200));
+    });
+    expect(screen.queryAllByText('This share link has expired.')).toHaveLength(0);
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    expect(
+      recorded.filter(
+        (r) =>
+          r.method === 'POST' &&
+          r.path.endsWith('/share-links/open') &&
+          (r.body as { linkId?: string })?.linkId === linkId
+      )
+    ).toHaveLength(1);
+  });
+
   it('6: the end is measured again after the computer slept, and a far end is waited out in steps', async () => {
     const HOUR = 3_600_000;
     const realNow = Date.now;
@@ -236,6 +503,133 @@ describe('opening a share link: the review fixes', () => {
       Date.now = realNow;
       globalThis.setTimeout = realSetTimeout;
     }
+  });
+
+  it('after a store reset the first ready is the first again, for every mounted subscriber', () => {
+    const fake = fakeWsTransport();
+    let first = 0;
+    let second = 0;
+    const unused: Transport = { request: () => Promise.reject(new Error('unused')) };
+    const noFetch: FetchLike = () => Promise.reject(new Error('unused'));
+    const runtime: RuntimeHandle = {
+      router: { auth: unused, forFeature: () => unused, external: () => noFetch },
+      setActingUser: () => {},
+      resetDemo: () => {},
+      ws: fake.ws,
+    };
+    const Probe = ({ onRestored }: { onRestored: () => void }) => {
+      useConnectionRestored(onRestored);
+      return null;
+    };
+    render(
+      <RuntimeProvider runtime={runtime}>
+        <Probe
+          onRestored={() => {
+            first += 1;
+          }}
+        />
+        <Probe
+          onRestored={() => {
+            second += 1;
+          }}
+        />
+      </RuntimeProvider>
+    );
+    const ready = () =>
+      act(() => {
+        fake.emit({ type: 'ready', userId: JORDAN_ID, orgId: 'org-1' });
+      });
+    ready();
+    expect(first).toBe(0);
+    expect(second).toBe(0);
+    ready();
+    expect(first).toBe(1);
+    expect(second).toBe(1);
+
+    // Persona switch / sign-out reset: the next ready is the new session's first, so a link
+    // opened after it stays open; only the ready after that counts as a reconnect.
+    resetAllStores();
+    ready();
+    expect(first).toBe(1);
+    expect(second).toBe(1);
+    ready();
+    expect(first).toBe(2);
+    expect(second).toBe(2);
+  });
+
+  it('a subscriber mounting after the first ready counts the next ready as a reconnect', () => {
+    resetAllStores();
+    const fake = fakeWsTransport();
+    let first = 0;
+    let second = 0;
+    const runtime = probeRuntime(fake.ws);
+    const view = render(
+      <RuntimeProvider runtime={runtime}>
+        <RestoredProbe
+          onRestored={() => {
+            first += 1;
+          }}
+        />
+      </RuntimeProvider>
+    );
+    const ready = () =>
+      act(() => {
+        fake.emit(readyFrame());
+      });
+    ready();
+    expect(first).toBe(0);
+
+    view.rerender(
+      <RuntimeProvider runtime={runtime}>
+        <RestoredProbe
+          onRestored={() => {
+            first += 1;
+          }}
+        />
+        <RestoredProbe
+          onRestored={() => {
+            second += 1;
+          }}
+        />
+      </RuntimeProvider>
+    );
+    ready();
+    expect(first).toBe(1);
+    expect(second).toBe(1);
+  });
+
+  it('a new socket starts ready counting over: its first ready is not a reconnect', () => {
+    resetAllStores();
+    const fake1 = fakeWsTransport();
+    const fake2 = fakeWsTransport();
+    let restored = 0;
+    const onRestored = () => {
+      restored += 1;
+    };
+    const firstMount = render(
+      <RuntimeProvider runtime={probeRuntime(fake1.ws)}>
+        <RestoredProbe onRestored={onRestored} />
+      </RuntimeProvider>
+    );
+    act(() => {
+      fake1.emit(readyFrame());
+    });
+    expect(restored).toBe(0);
+
+    firstMount.unmount();
+    render(
+      <RuntimeProvider runtime={probeRuntime(fake2.ws)}>
+        <RestoredProbe onRestored={onRestored} />
+      </RuntimeProvider>
+    );
+    act(() => {
+      fake2.emit(readyFrame());
+    });
+    expect(restored).toBe(0);
+    act(() => {
+      fake2.emit(readyFrame());
+    });
+    expect(restored).toBe(1);
   });
 
   it('7: normal access keeps the file after missed frames', async () => {
@@ -305,6 +699,27 @@ describe('opening a share link: the review fixes', () => {
     await act(() => client.invalidateQueries({ queryKey: ['workspace'] }));
     expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
     expect(screen.queryAllByText('This share link was revoked.')).toHaveLength(0);
+  });
+
+  it('8: a trashed file ends the link view with the trash message', async () => {
+    const { assetId, linkId, token } = await createLinkedDoc('viewer');
+    const fake = fakeWsTransport();
+    mountShareLink(JORDAN_ID, token, [], undefined, { ws: fake.ws });
+    expect((await findDocHeadings()).length).toBeGreaterThan(0);
+    act(() => {
+      fake.emit({
+        type: 'event',
+        event: {
+          id: 'e-trashed',
+          type: 'share_link.revoked',
+          data: { shareLinkId: linkId, assetId, reason: 'asset_trashed' },
+        },
+      });
+    });
+    expect(
+      await screen.findByText('This file is in Trash. Open the link again after it is restored.')
+    ).toBeTruthy();
+    expect(screen.queryAllByRole('heading', { level: 1, name: LINK_DOC })).toHaveLength(0);
   });
 
   it('8: leaving the file forgets why its link ended', async () => {

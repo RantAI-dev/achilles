@@ -155,9 +155,11 @@ export interface WorkspaceAsset {
   spaceId?: string;
   wikiSpace?: string;
   ownerId: string;
+  ownerDisplayName?: string;
   updatedAt: string;
   starred: boolean;
   aiExcluded?: boolean;
+  spaceScope?: 'my_drive' | 'visible_space' | 'hidden_space';
   linkAccess: 'private' | 'org' | 'guest';
   disableDownload: boolean;
   linkExpiryDays?: number;
@@ -667,6 +669,8 @@ export interface AgentAuditEntry {
   reason: string;
   retrievedAssetIds: string[];
   blockedAssetIds: string[];
+  /** Explicit post-redaction marker on channel audits so legacy rows never pass as verified. */
+  channelAudienceVerified?: boolean;
   timestamp: string;
 }
 

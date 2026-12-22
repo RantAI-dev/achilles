@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { MeetingBarMore } from '../MeetingBarMore';
 
 afterEach(cleanup);
@@ -42,6 +43,6 @@ describe('MeetingBarMore', () => {
     render(<MeetingBarMore onShare={() => {}} onReact={() => {}} />);
     await userEvent.click(screen.getByRole('button', { name: 'More' }));
     expect(await screen.findByRole('menuitem', { name: 'Share screen' })).toBeTruthy();
-    expect(screen.queryByRole('menuitem', { name: 'Add people' })).toBeNull();
+    expectAbsent(screen.queryByRole('menuitem', { name: 'Add people' }));
   });
 });

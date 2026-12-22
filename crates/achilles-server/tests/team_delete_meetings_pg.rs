@@ -62,8 +62,12 @@ use pg::TestDb;
 
 #[path = "team_delete_meetings_pg/cancelled.rs"]
 mod cancelled;
+#[path = "team_delete_meetings_pg/detach_retry.rs"]
+mod detach_retry;
 #[path = "team_delete_meetings_pg/event_fk_race.rs"]
 mod event_fk_race;
+#[path = "team_delete_meetings_pg/failover.rs"]
+mod failover;
 #[path = "team_delete_meetings_pg/leftover_meetings.rs"]
 mod leftover_meetings;
 

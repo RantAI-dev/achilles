@@ -12,6 +12,7 @@ export const workspaceKeys = {
   spaces: (epoch: number) => ['workspace', epoch, 'spaces'] as const,
   space: (epoch: number, spaceId: string) => ['workspace', epoch, 'spaces', 'detail', spaceId] as const,
   members: (epoch: number, spaceId: string) => ['workspace', epoch, 'spaces', 'members', spaceId] as const,
+  recovery: (epoch: number) => ['workspace', epoch, 'spaces', 'recovery'] as const,
   settings: (epoch: number) => ['workspace', epoch, 'settings'] as const,
   assets: (epoch: number) => ['workspace', epoch, 'assets'] as const,
   assetList: (epoch: number, query: AssetListQuery) => ['workspace', epoch, 'assets', 'list', query] as const,
@@ -23,14 +24,15 @@ export const workspaceKeys = {
   shareLinks: (epoch: number, assetId: string) => ['workspace', epoch, 'assets', 'share-links', assetId] as const,
   shareLinkList: (epoch: number, assetId: string) =>
     ['workspace', epoch, 'assets', 'share-links', assetId, 'list'] as const,
-  /** One signed inline URL of a file's version through one link (none when a viewer opened it). Outside `assets`, so a write does not re-mint it. */
+  /** One signed inline URL of a file's version through one link (none when a viewer opened it). Outside `assets`, so a write does not re-mint it. The variant segment keeps a thumbnail URL from colliding with the full-size one. */
   fileUrl: (
     epoch: number,
     assetId: string,
     versionId: string | null,
     shareLinkId: string | null,
-    disposition: string = 'inline'
-  ) => ['workspace', epoch, 'file-urls', assetId, versionId ?? '', shareLinkId ?? '', disposition] as const,
+    disposition: string = 'inline',
+    variant: string = 'file'
+  ) => ['workspace', epoch, 'file-urls', assetId, versionId ?? '', shareLinkId ?? '', disposition, variant] as const,
   /** The prefix every signed inline URL sits under, so a purge can drop a file's cached URLs. */
   fileUrls: (epoch: number) => ['workspace', epoch, 'file-urls'] as const,
   /** The org storage figures behind the quota bar. Outside `assets`, so Trash writes name it explicitly. */

@@ -37,6 +37,36 @@ pub(crate) struct RoomInit {
     pub(crate) room_id: u64,
     pub(crate) handler: Arc<dyn CrdtAssetHandler>,
     pub(crate) rx: UnboundedReceiver<RoomMsg>,
+    /// Built before the spawn, not on the room task's first poll: a future dropped before
+    /// that poll still drops this and unregisters the room, so its place is not leaked.
+    registration: Registration,
+}
+
+impl RoomInit {
+    pub(crate) fn new(
+        shared: Arc<Shared>,
+        asset_id: Uuid,
+        org_id: Uuid,
+        room_id: u64,
+        handler: Arc<dyn CrdtAssetHandler>,
+        rx: UnboundedReceiver<RoomMsg>,
+    ) -> Self {
+        let registration = Registration {
+            shared: Arc::clone(&shared),
+            asset_id,
+            room_id,
+            checkpoint: true,
+        };
+        Self {
+            shared,
+            asset_id,
+            org_id,
+            room_id,
+            handler,
+            rx,
+            registration,
+        }
+    }
 }
 
 /// The live document and the handler's state for it, which the handler brings up to date with
@@ -112,7 +142,7 @@ pub(crate) struct Room {
     /// The spawned task of the round in flight, if any.
     pub(crate) check_handle: Option<JoinHandle<()>>,
     /// Who waits for the round in flight to be applied.
-    pub(crate) round_dones: Vec<oneshot::Sender<()>>,
+    pub(crate) round_dones: Vec<oneshot::Sender<bool>>,
     /// The rechecks merged while a round is in flight: one next round.
     pub(crate) pending_recheck: Option<revalidate::PendingRecheck>,
 }
@@ -128,13 +158,8 @@ pub(crate) async fn run(init: RoomInit) {
         room_id,
         handler,
         mut rx,
+        mut registration,
     } = init;
-    let mut registration = Registration {
-        shared: Arc::clone(&shared),
-        asset_id,
-        room_id,
-        checkpoint: true,
-    };
     let end = match Room::open(Arc::clone(&shared), asset_id, org_id, room_id, handler).await {
         Ok(room) => room.serve(&mut rx).await,
         Err(end) => end,
@@ -151,10 +176,11 @@ pub(crate) async fn run(init: RoomInit) {
                     let _ = join.reply.send(JoinReply::Refused(close));
                 }
             }
-            RoomMsg::CloseAsset { done }
-            | RoomMsg::Shutdown { done }
-            | RoomMsg::Recheck { done, .. } => {
+            RoomMsg::CloseAsset { done } | RoomMsg::Shutdown { done } => {
                 let _ = done.send(());
+            }
+            RoomMsg::Recheck { done, .. } => {
+                let _ = done.send(true);
             }
             RoomMsg::Update { .. } | RoomMsg::Awareness { .. } | RoomMsg::Leave { .. } => {}
         }

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Calendar as CalendarIcon, Check, Video } from 'lucide-react';
+import type { CreateEventRequest } from '../../api/clients/calendar';
 import { achillesConferenceOf, useAddEventConference, useCreateEvent, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { useCreateMeeting, usePatchMeeting } from '../../api/queries/useMeetings';
 import { useAccess } from '../../api/AccessProvider';
-import { formatUserFacingError, GENERIC_ERROR_TEXT } from '../../api/errors';
+import { formatUserFacingError, GENERIC_ERROR_TEXT, isApiError } from '../../api/errors';
 import { Button } from '../../components/ui/button';
 import { Dialog, DialogContent } from '../../components/ui/dialog';
 import { SegmentedControl } from '../../components/ui/SegmentedControl';
@@ -15,6 +16,7 @@ import { useCalendarUiStore } from '../../store/calendarUiStore';
 import { calendarNowInZone } from '../calendar/calendarNow';
 import { useCalendarTodayIso } from '../calendar/useCalendarTodayIso';
 import { NewMeetingCalendarFields, resolveStartHour } from './NewMeetingCalendarFields';
+import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
 import { isMeetingsUnavailable, MEETINGS_UNAVAILABLE_TOAST } from './meetingsUnavailable';
 import { setActiveMeetingId } from './state/meetingsNav';
 
@@ -46,6 +48,18 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // Held until the whole submit flow ends (event, then conference), so a second click while the
   // event POST runs cannot start a second flow.
   const [submitting, setSubmitting] = useState(false);
+  const createKey = useFormIdempotencyKey(open, primaryIanaTz);
+  // The instant day this attempt books, snapshotted on first submit: a midnight roll between a
+  // lost reply and its retry must not move `startLocal`, or the retry conflicts instead of replaying.
+  const attemptDayRef = useRef<string | null>(null);
+  // The meeting an unlinked submit already created, held for this opening only: when the calendar
+  // event's reply is lost, the retry must replay that event, never create a second meeting.
+  const createdMeetingRef = useRef<{ id: string; title: string } | null>(null);
+  const clearAttempt = () => {
+    createKey.reset();
+    attemptDayRef.current = null;
+    createdMeetingRef.current = null;
+  };
 
   // The dialog fills once per opening. The zone is part of the opening: the persisted zone loads
   // with the provider, and a deliberate zone change re-presets the date. The midnight roll of the
@@ -55,10 +69,14 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   useEffect(() => {
     if (!open) {
       filledRef.current = null;
+      attemptDayRef.current = null;
+      createdMeetingRef.current = null;
       return;
     }
     if (filledRef.current === primaryIanaTz) return;
     filledRef.current = primaryIanaTz;
+    attemptDayRef.current = null;
+    createdMeetingRef.current = null;
     setTitle('');
     setKind('instant');
     setParticipantIds([]);
@@ -100,6 +118,12 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
         await (linked ? handleSubmitWithCalendar() : handleSubmitUnlinked());
         return;
       }
+      if (createdMeetingRef.current) {
+        setActiveMeetingId(createdMeetingRef.current.id);
+        clearAttempt();
+        onOpenChange(false);
+        return;
+      }
       try {
         const created = await createMeeting.mutateAsync({
           title: title.trim(),
@@ -120,8 +144,11 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // The calendar event both submit paths create: one hour at the chosen start, the creator and the
   // participants invited. An instant meeting books the day it is submitted on — the dialog may have
   // been open across midnight — a scheduled one its picked date.
-  const eventInput = (eventTitle: string): Parameters<typeof createEvent.mutateAsync>[0] => {
-    const day = kind === 'instant' ? calendarNowInZone(Date.now(), primaryIanaTz).dateIso : displayDate;
+  const eventInput = (eventTitle: string): CreateEventRequest => {
+    if (kind === 'instant' && attemptDayRef.current === null) {
+      attemptDayRef.current = calendarNowInZone(Date.now(), primaryIanaTz).dateIso;
+    }
+    const day = kind === 'instant' ? attemptDayRef.current! : displayDate;
     const hour = Number(resolveStartHour(startHour, getStartTimeOptions(workStartHour, workEndHour, Number(startHour)), workStartHour));
     const hh = String(Math.floor(hour)).padStart(2, '0');
     const mm = String(Math.round((hour % 1) * 60)).padStart(2, '0');
@@ -144,9 +171,10 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   const handleSubmitWithCalendar = async () => {
     let event;
     try {
-      event = await createEvent.mutateAsync(eventInput(title.trim()));
-    } catch {
-      showToast('Could not add to calendar', 'Please check the event details and try again.', 'info');
+      event = await createEvent.mutateAsync({ body: eventInput(title.trim()), idempotencyKey: createKey.getKey() });
+      clearAttempt();
+    } catch (err) {
+      showToast('Could not add to calendar', formatUserFacingError(err, 'Please check the event details and try again.'), 'info');
       return;
     }
     try {
@@ -170,23 +198,42 @@ export const NewMeetingDialog: React.FC<NewMeetingDialogProps> = ({ open, onOpen
   // Across doors there is no conference call to link through: the meeting and the event are two
   // separate creates, and the event never carries a `conference` field.
   const handleSubmitUnlinked = async () => {
-    let created;
-    try {
-      created = await createMeeting.mutateAsync({
-        title: title.trim(),
-        kind,
-        participantIds,
-        isLobbyEnabled,
-      });
-    } catch {
-      showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
-      return;
+    let created = createdMeetingRef.current;
+    if (!created) {
+      try {
+        created = await createMeeting.mutateAsync({
+          title: title.trim(),
+          kind,
+          participantIds,
+          isLobbyEnabled,
+        });
+      } catch {
+        showToast('Could not create meeting', 'Please check the meeting details and try again.', 'info');
+        return;
+      }
+      createdMeetingRef.current = created;
+      setActiveMeetingId(created.id);
     }
-    setActiveMeetingId(created.id);
     try {
-      await createEvent.mutateAsync(eventInput(created.title));
-    } catch {
-      showToast('Meeting created, calendar event not added', 'Add it from the Calendar instead.', 'info');
+      await createEvent.mutateAsync({ body: eventInput(created.title), idempotencyKey: createKey.getKey() });
+      clearAttempt();
+    } catch (err) {
+      if (isApiError(err) && err.status >= 400 && err.status < 500) {
+        showToast(
+          'Could not add to calendar',
+          formatUserFacingError(err, 'Please check the event details and try again.'),
+          'info',
+        );
+        return;
+      }
+      // Stay open: the event may already be committed, so closing would discard the key and a
+      // manual re-create could duplicate it. The retry skips the meeting and replays this event.
+      showToast(
+        'Meeting created, but the calendar event was not added',
+        'Click Create Meeting again to retry adding it. Your meeting will not be created twice.',
+        'info',
+      );
+      return;
     }
     onOpenChange(false);
   };

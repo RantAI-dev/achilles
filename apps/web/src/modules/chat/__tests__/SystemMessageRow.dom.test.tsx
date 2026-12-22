@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { ChatMessage } from '../mentionBuzzTypes';
 import { SystemMessageRow } from '../SystemMessageRow';
 
@@ -31,7 +32,7 @@ describe('SystemMessageRow', () => {
     );
     expect(screen.getByTestId('call-system-message').textContent).toBe('Call ended · 12:04');
     expect(container.querySelector('svg.lucide-phone')).not.toBeNull();
-    expect(container.querySelector('svg.lucide-video')).toBeNull();
+    expectAbsent(container.querySelector('svg.lucide-video'));
   });
 
   it('shows a video call with the video icon', () => {
@@ -75,7 +76,7 @@ describe('SystemMessageRow', () => {
         selfUserId={CALLEE}
       />
     );
-    expect(screen.queryByTestId('call-system-message')).toBeNull();
+    expectAbsent(screen.queryByTestId('call-system-message'));
     expect(screen.getByTestId('system-message-row').textContent).toBe('Jordan Lee left.');
   });
 });

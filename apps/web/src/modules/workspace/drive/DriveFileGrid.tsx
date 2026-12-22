@@ -4,12 +4,14 @@ import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import { useAllAssetContent } from '../../../store/assetContent';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
-import type { BaseRecord, TaskProject, UserProfile } from '../../../types/achilles';
+import type { BaseRecord, OrgRole, TaskProject, UserProfile } from '../../../types/achilles';
 import { AssetThumbnailPreview } from '../components/AssetThumbnailPreview';
+import { AiExcludedBadge } from './AiExcludedBadge';
 import { AssetMoreMenu } from './AssetMoreMenu';
-import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
+import { DriveGridThumbnail } from './DriveGridThumbnail';
+import { AssetKindIcon, ModifiedLabel, fileSummaryLabel, placeLabel } from './driveCells';
 import { toEditorAsset } from './editorAsset';
-import { EMPTY_SPACES, mayTrashAsset, type DriveAssetActions } from './driveTypes';
+import { EMPTY_SPACES, mayToggleAssetAiExclusion, mayTrashAsset, type DriveAssetActions } from './driveTypes';
 
 interface DriveFileGridProps {
   assets: AssetResponse[];
@@ -24,6 +26,10 @@ interface DriveFileGridProps {
   currentUserId: string;
   /** The caller's Spaces by id, for who may trash a card; empty until they load. */
   spacesById?: ReadonlyMap<string, SpaceResponse>;
+  /** The caller's org role, for who may toggle AI exclusion; a member until the caller names one. */
+  orgRole?: OrgRole;
+  /** Assets whose AI-exclusion PATCH is in flight, so their menu item disables. */
+  aiExclusionPendingIds?: ReadonlySet<string>;
 }
 
 /** The grid layout of the Drive browser: one card per file, straight from the server. */
@@ -37,6 +43,8 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
   usersById,
   currentUserId,
   spacesById,
+  orgRole = 'member',
+  aiExclusionPendingIds,
 }) => {
   const allContent = useAllAssetContent();
   return (
@@ -50,6 +58,12 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
         : [];
       // The thumbnail takes the editor shape; a plain file has no preview of its own.
       const preview = toEditorAsset(a, allContent[a.id]);
+      const summary = a.kind === 'file' ? (a.fileSummary ?? null) : null;
+      const typeIcon = (
+        <div className="h-full w-full flex items-center justify-center">
+          <File className="h-10 w-10 text-muted-foreground/50" aria-hidden="true" />
+        </div>
+      );
       return (
         <div
           key={a.id}
@@ -60,10 +74,15 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
           <div className="relative h-36 bg-muted/40 border-b border-border/70 px-3 pt-3 overflow-hidden">
             {preview ? (
               <AssetThumbnailPreview asset={preview.asset} baseRecords={baseRecords} />
+            ) : summary?.hasThumbnail ? (
+              <DriveGridThumbnail
+                assetId={a.id}
+                versionId={summary.currentVersionId ?? null}
+                contentType={summary.contentType}
+                fallback={typeIcon}
+              />
             ) : (
-              <div className="h-full w-full flex items-center justify-center">
-                <File className="h-10 w-10 text-muted-foreground/50" aria-hidden="true" />
-              </div>
+              typeIcon
             )}
 
             {/* Floating Hover Actions */}
@@ -102,6 +121,8 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                 compact
                 showProjects={showProjects}
                 canTrash={mayTrashAsset(a, spacesById ?? EMPTY_SPACES)}
+                canToggleAiExclusion={mayToggleAssetAiExclusion(orgRole, a)}
+                aiExclusionPending={aiExclusionPendingIds?.has(a.id) ?? false}
                 actions={actions}
               />
             </div>
@@ -130,6 +151,7 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                   <span className="truncate">{placeLabel(a.owner.id, currentUserId)}</span>
                 </span>
               )}
+              {a.aiExcluded && <AiExcludedBadge />}
               {showProjects &&
                 assetProjects.slice(0, 2).map((proj) => (
                   <Tooltip key={proj.id} content={proj.name} side="top">
@@ -143,6 +165,12 @@ export const DriveFileGrid: React.FC<DriveFileGridProps> = ({
                   </Tooltip>
                 ))}
             </div>
+
+            {summary && (
+              <p className="text-xs text-muted-foreground tabular-nums truncate">
+                {fileSummaryLabel(summary, a.title)}
+              </p>
+            )}
 
             <div className="pt-0.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 min-w-0">

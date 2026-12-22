@@ -116,8 +116,44 @@ pub struct AuditEvent {
 pub enum AuditError {
     #[error("invalid audit event: {0}")]
     InvalidInput(&'static str),
-    #[error("audit storage failed: {0}")]
-    Storage(String),
+    /// The insert failed; `cause` is for logs only, and `retry` is the shared
+    /// classification ([`achilles_db::retry_class`]) computed where the database
+    /// error was known, so a caller retrying its whole transaction can tell a
+    /// failover from a refusal of the row and from a wait already spent.
+    #[error("audit storage failed: {cause}")]
+    Storage {
+        cause: String,
+        retry: achilles_core::error::RetryClass,
+    },
+}
+
+impl AuditError {
+    /// A storage failure from a database error, classified by the shared retry rule.
+    #[must_use]
+    pub fn storage(err: &sqlx::Error) -> Self {
+        Self::Storage {
+            cause: err.to_string(),
+            retry: achilles_db::retry_class(err),
+        }
+    }
+
+    /// Whether a bounded fresh transaction may clear this failure.
+    #[must_use]
+    pub const fn is_retryable(&self) -> bool {
+        match self {
+            Self::Storage { retry, .. } => retry.is_retryable(),
+            Self::InvalidInput(_) => false,
+        }
+    }
+
+    /// How a fresh transaction may clear this failure.
+    #[must_use]
+    pub const fn retry_class(&self) -> achilles_core::error::RetryClass {
+        match self {
+            Self::Storage { retry, .. } => *retry,
+            Self::InvalidInput(_) => achilles_core::error::RetryClass::Refused,
+        }
+    }
 }
 
 /// Validates `event` and appends it on `conn`, returning the new row's id (UUID v7). Pass the
@@ -143,7 +179,7 @@ pub async fn record(conn: &mut sqlx::PgConnection, event: &AuditEvent) -> Result
     .bind(&event.metadata)
     .execute(&mut *conn)
     .await
-    .map_err(|err| AuditError::Storage(err.to_string()))?;
+    .map_err(|err| AuditError::storage(&err))?;
     Ok(id)
 }
 

@@ -21,6 +21,8 @@ use crate::body_limit::MAX_BODY_BYTES;
 pub struct BlobState {
     pub(crate) auth: AuthState,
     pub(crate) service: Option<Arc<BlobService>>,
+    /// Counts the detached completion tasks, so shutdown can wait for them.
+    complete_tasks: crate::CompleteTasks,
 }
 
 impl BlobState {
@@ -28,7 +30,23 @@ impl BlobState {
     /// endpoints answer 503 `unavailable` after authenticating the caller.
     #[must_use]
     pub fn new(auth: AuthState, service: Option<Arc<BlobService>>) -> Self {
-        Self { auth, service }
+        Self {
+            auth,
+            service,
+            complete_tasks: crate::CompleteTasks::default(),
+        }
+    }
+
+    /// Attaches the detached-task count graceful shutdown waits for. Boot passes the same
+    /// one it waits on itself; every other construction keeps its own.
+    #[must_use]
+    pub fn with_complete_tasks(mut self, complete_tasks: crate::CompleteTasks) -> Self {
+        self.complete_tasks = complete_tasks;
+        self
+    }
+
+    pub(crate) fn complete_tasks(&self) -> &crate::CompleteTasks {
+        &self.complete_tasks
     }
 }
 

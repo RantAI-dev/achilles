@@ -6,6 +6,7 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { PHONE_QUERY } from '../../../lib/phone';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { setMailReaderOpen } from '../mailReaderState';
 import { setMailSearchOpen } from '../mailSearchState';
 
@@ -95,7 +96,7 @@ describe('mail on a phone', () => {
     await composeButton();
     fireEvent.click(screen.getAllByRole('button', { name: /Taylor Scott/ })[0]);
     const back = await screen.findByRole('button', { name: 'Back to Inbox' });
-    expect(screen.queryByRole('button', { name: 'Compose' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Compose' }));
     fireEvent.click(back);
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Compose' })).not.toBeNull());
   });
@@ -105,7 +106,7 @@ describe('mail on a phone', () => {
     mountMail();
     await composeButton();
     fireEvent.click(screen.getByRole('button', { name: 'Search mail' }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Compose' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Compose' })));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Compose' })).not.toBeNull());
   });

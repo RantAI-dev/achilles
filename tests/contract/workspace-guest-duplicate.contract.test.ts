@@ -5,17 +5,15 @@
 // and the caller does not own the source, duplicate is 403 permission_denied and the asset
 // view's access.canDuplicate is false, for every kind. Everything else is unchanged.
 //
-// The guest Space cases need direct guest tuples on the Space, which only the server fixture
-// writes to the database (`grantGuestSpaceAccess` in workspace-files-fixtures.ts, plus a
-// viewer-only tuple written here); the demo has no such way, so those cases run on the server
-// target only and their demo counterparts live in apps/web/src/demo/__tests__/workspaceDuplicate.test.ts.
+// The guest Space cases need direct guest tuples on the Space, written behind the API by
+// `grantGuestSpaceAccess` and `grantGuestSpaceRelation` (workspace-files-fixtures.ts), on both
+// targets: a viewer-only guest may not duplicate, an editing guest duplicates into the Space.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { exec } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, json, orgWithRoles, type Page, type Person } from "./org-fixtures.ts";
 import { type Asset, type AssetKind, type Space, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
-import { grantGuestSpaceAccess } from "./workspace-files-fixtures.ts";
+import { grantGuestSpaceAccess, grantGuestSpaceRelation } from "./workspace-files-fixtures.ts";
 
 const ASSETS = "/v1/workspace/assets";
 const SPACES = "/v1/workspace/spaces";
@@ -49,19 +47,6 @@ describeContract("workspace-assets", (target) => {
   /** A direct grant on one asset, as the owner; the sharing routes run on both targets. */
   async function grant(caller: Person, assetId: string, email: string, role: "viewer" | "editor"): Promise<void> {
     await json(await api(target(), "POST", `${ASSETS}/${assetId}/grants`, { cookie: caller.cookie, body: { email, role } }), 201);
-  }
-
-  /** One direct guest tuple on a Space, server target only (the demo has no guest Space tuples). */
-  async function grantGuestSpaceRelation(orgId: string, spaceId: string, guestUserId: string, relation: "viewer" | "editor"): Promise<void> {
-    await exec(
-      "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) " +
-        "VALUES ($1, $2, 'space', $3, $4, 'guest', $5, NULL)",
-      Bun.randomUUIDv7(),
-      orgId,
-      spaceId,
-      relation,
-      guestUserId,
-    );
   }
 
   test("a guest with a direct viewer grant cannot duplicate for doc, sheet, slide, form or base", async () => {
@@ -114,12 +99,11 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("a guest who only views the Space cannot duplicate, and no copy lands in My Drive", async () => {
-    if (target().name === "demo") return;
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Read only", visibility: "company", defaultAccess: "view" });
     const source = await createAsset(org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
-    await grantGuestSpaceRelation(org.orgId, space.id, org.guest.userId, "viewer");
+    await grantGuestSpaceRelation(target(), org.orgId, space.id, org.guest.userId, "viewer");
     const before = await myDriveIds(org.guest);
 
     expect((await getAsset(org.guest, source.id)).access.canDuplicate).toBe(false);
@@ -128,12 +112,11 @@ describeContract("workspace-assets", (target) => {
   });
 
   test("a guest who edits the Space duplicates into that Space", async () => {
-    if (target().name === "demo") return;
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
     const space = await createSpace(org.owner, { name: "Editable", visibility: "company", defaultAccess: "view" });
     const source = await createAsset(org.owner, { kind: "doc", title: "Plan", spaceId: space.id });
-    await grantGuestSpaceAccess(org.orgId, space.id, org.guest.userId);
+    await grantGuestSpaceAccess(target(), org.orgId, space.id, org.guest.userId);
 
     expect((await getAsset(org.guest, source.id)).access.canDuplicate).toBe(true);
     const copy = await json<Asset>(await duplicate(org.guest, source.id), 201);

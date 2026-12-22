@@ -152,14 +152,18 @@ impl MeetingService {
                     repair_one_meeting(&self.pool, meeting_id).await?;
                     continue;
                 }
-                return Err(MeetingError::Internal(
-                    "meeting session repair did not settle".to_owned(),
-                ));
+                return Err(MeetingError::Internal {
+                    cause: "meeting session repair did not settle".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
 
             let status_str: String = m_row.try_get("status")?;
-            let status = MeetingStatus::parse(&status_str)
-                .ok_or_else(|| MeetingError::Internal(format!("unknown status: {status_str}")))?;
+            let status =
+                MeetingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+                    cause: format!("unknown status: {status_str}"),
+                    retry: achilles_core::error::RetryClass::Refused,
+                })?;
             let is_chat_enabled: bool = m_row.try_get("is_chat_enabled")?;
             let session_number: i32 = m_row.try_get("session_number")?;
             let started_at: Option<String> = m_row.try_get("started_at")?;
@@ -178,13 +182,16 @@ impl MeetingService {
             .ok_or(MeetingError::NotFound)?;
 
             let role_str: String = p_row.try_get("role")?;
-            let role = ParticipantRole::parse(&role_str).ok_or_else(|| {
-                MeetingError::Internal(format!("unknown participant role: {role_str}"))
+            let role = ParticipantRole::parse(&role_str).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown participant role: {role_str}"),
+                retry: achilles_core::error::RetryClass::Refused,
             })?;
             let adm_str: String = p_row.try_get("admission_state")?;
-            let admission_state = AdmissionState::parse(&adm_str).ok_or_else(|| {
-                MeetingError::Internal(format!("unknown admission state: {adm_str}"))
-            })?;
+            let admission_state =
+                AdmissionState::parse(&adm_str).ok_or_else(|| MeetingError::Internal {
+                    cause: format!("unknown admission state: {adm_str}"),
+                    retry: achilles_core::error::RetryClass::Refused,
+                })?;
 
             // Contract step 5: rejected is refused before replay lookup.
             if admission_state == AdmissionState::Rejected {
@@ -293,7 +300,13 @@ impl MeetingService {
             };
             insert_message_created_event(&mut tx, caller.org_id, &message)
                 .await
-                .map_err(|err| MeetingError::Internal(err.to_string()))?;
+                .map_err(|err| MeetingError::Internal {
+                    cause: err.to_string(),
+                    retry: match &err {
+                        achilles_db::outbox::OutboxError::Db(db) => achilles_db::retry_class(db),
+                        _ => achilles_core::error::RetryClass::Refused,
+                    },
+                })?;
 
             // 8. Commit, then caller wakes the outbox dispatcher.
             tx.commit().await?;
@@ -303,9 +316,10 @@ impl MeetingService {
             });
         }
 
-        Err(MeetingError::Internal(
-            "meeting send exhausted session repair retry".to_owned(),
-        ))
+        Err(MeetingError::Internal {
+            cause: "meeting send exhausted session repair retry".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        })
     }
 }
 

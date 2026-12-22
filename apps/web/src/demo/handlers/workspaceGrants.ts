@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
+import { publishGrantRevoked } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
   errorResponse,
@@ -194,6 +195,10 @@ export async function handleCreateGrant(ctx: RequestContext): Promise<Response> 
     role,
   });
   if (notify && isNewOrRaised(previous, role)) writeShareNotification(ctx.store, asset, subject, caller.userId);
+  // Re-sharing at a lower role deletes the old tuples on the server, which frames the person.
+  if (previous !== undefined && grantRoleRank(role) < grantRoleRank(previous)) {
+    publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
+  }
   return jsonResponse(describeGrant(ctx.store, grant), existing ? 200 : 201, ctx.requestId);
 }
 
@@ -238,6 +243,10 @@ export async function handleUpdateGrant(ctx: RequestContext): Promise<Response> 
     to: role,
   });
   if (isNewOrRaised(previous, role)) writeShareNotification(ctx.store, asset, subject, caller.userId);
+  // A lowered role deletes the old tuples on the server, which frames the person.
+  if (grantRoleRank(role) < grantRoleRank(previous)) {
+    publishGrantRevoked(ctx.store, caller.orgId, assetId, grant.subjectType, grant.subjectId);
+  }
   return jsonResponse(describeGrant(ctx.store, grant), 200, ctx.requestId);
 }
 
@@ -264,12 +273,22 @@ export function handleDeleteGrant(ctx: RequestContext): Response {
   if (ownerAsSubject({ type: grant.subjectType, id: grant.subjectId }, asset.ownerId)) {
     return errorResponse('conflict', ctx.requestId);
   }
-  ctx.store.workspace.grants = ctx.store.workspace.grants.filter((g) => g !== grant);
-  ctx.store.audit(caller.orgId, 'workspace.asset_unshared', 'asset', assetId, {
+  deleteGrantRecord(ctx.store, caller, grant);
+  return noContentResponse(ctx.requestId);
+}
+
+/**
+ * Deletes one stored grant with its audit row and the revoked frame to its person: the
+ * one code the single delete and remove-all both run, so a person removed in bulk is
+ * framed exactly as one removed singly.
+ */
+export function deleteGrantRecord(store: DemoStore, caller: CallerContext, grant: AssetGrantRecord): void {
+  store.workspace.grants = store.workspace.grants.filter((g) => g !== grant);
+  store.audit(caller.orgId, 'workspace.asset_unshared', 'asset', grant.assetId, {
     grantId: grant.id,
     subjectType: grant.subjectType,
     subjectId: grant.subjectId,
     role: grant.role,
   });
-  return noContentResponse(ctx.requestId);
+  publishGrantRevoked(store, caller.orgId, grant.assetId, grant.subjectType, grant.subjectId);
 }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation } from '../../../api/clients/chat';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { createAppRuntime } from '../../../api/runtime';
@@ -133,7 +134,7 @@ describe('chat folders in the sidebar', () => {
     await screen.findByRole('button', { name: /General/ });
 
     await user.click(chip('Unread'));
-    expect(screen.queryByRole('button', { name: /General/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /General/ }));
 
     await user.click(screen.getByRole('button', { name: 'New folder' }));
     await user.type(screen.getByLabelText('Name'), 'Launch');
@@ -142,7 +143,7 @@ describe('chat folders in the sidebar', () => {
 
     // The read chat in the new folder is listed, not hidden behind the Unread filter.
     expect(await screen.findByRole('button', { name: /General/ })).toBeTruthy();
-    expect(screen.queryByText('This folder is empty')).toBeNull();
+    expectAbsent(screen.queryByText('This folder is empty'));
     expect(chip('Launch').getAttribute('aria-pressed')).toBe('true');
     expect(chip('Unread').getAttribute('aria-pressed')).toBe('false');
 
@@ -151,7 +152,7 @@ describe('chat folders in the sidebar', () => {
     expect(screen.getByRole('button', { name: /Engineering/ })).toBeTruthy();
 
     await user.click(chip('Launch'));
-    expect(screen.queryByRole('button', { name: /Engineering/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Engineering/ }));
     expect(screen.getByRole('button', { name: /General/ })).toBeTruthy();
   });
 
@@ -269,7 +270,7 @@ describe('filter chips after a rename', () => {
     expect(line().getByRole('button', { name: 'Ops' })).toBeTruthy();
 
     rerender(row('Operations team'));
-    expect(line().queryByRole('button', { name: 'Operations team' })).toBeNull();
+    expectAbsent(line().queryByRole('button', { name: 'Operations team' }));
     expect(line().getByRole('button', { name: 'More: 1 folder' })).toBeTruthy();
   });
 

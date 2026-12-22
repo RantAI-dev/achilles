@@ -148,10 +148,11 @@ jobs:
           fetch-depth: 0
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-        # The bun the web lockfile and the local gate run on. bun 1.4.5 once failed on an ICU-dependent
-        # test that 1.3.12 passes, so bump this only together with a green local gate on the new version.
+        # The bun the web lockfile and the local gate run on, the same as in deploy/staging/web.Dockerfile.
+        # bun 1.4.5 once failed on an ICU-dependent test, so bump this only together with a green local
+        # gate on the new version.
         with:
-          bun-version: "1.3.12"
+          bun-version: "1.5.0"
       - name: Install web dependencies
         run: (cd apps/web && bun install --frozen-lockfile)
       - name: Run the web part
@@ -253,10 +254,11 @@ jobs:
               >"$0/s3.out" 2>&1; echo $? >"$0/s3.rc"' "$svc" >/dev/null 2>&1 &
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
-        # The bun the web lockfile and the local gate run on. bun 1.4.5 once failed on an ICU-dependent
-        # test that 1.3.12 passes, so bump this only together with a green local gate on the new version.
+        # The bun the web lockfile and the local gate run on, the same as in deploy/staging/web.Dockerfile.
+        # bun 1.4.5 once failed on an ICU-dependent test, so bump this only together with a green local
+        # gate on the new version.
         with:
-          bun-version: "1.3.12"
+          bun-version: "1.5.0"
       - name: Install web dependencies
         run: (cd apps/web && bun install --frozen-lockfile)
       - name: Setup Rust
@@ -338,7 +340,7 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.12"
+          bun-version: "1.5.0"
       - name: Setup Rust
         if: needs.plan.outputs.wasm == 'true'
         run: rustup toolchain install --no-self-update && rustup show active-toolchain

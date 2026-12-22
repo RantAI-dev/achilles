@@ -11,6 +11,7 @@ import type { WorkspaceDataSource } from '../../../data/dataSource';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import type { ContactsTab } from '../../../store/types';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { ContactsModule } from '../ContactsModule';
 import { useContactsStore } from '../contactsStore';
 import departmentFixtures from '../../../demo/fixtures/departments.json';
@@ -214,16 +215,16 @@ describe('ContactsModule feature gating and tab fallbacks', () => {
     expect(await screen.findByRole('button', { name: /Alex Morgan/, pressed: false })).toBeTruthy();
     expect(screen.getByText('Jordan Lee')).toBeTruthy();
     expect(screen.getByRole('heading', { level: 1, name: 'Everyone' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Org chart' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Org chart' }));
 
-    expect(screen.queryByRole('button', { name: /New group chat/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Message / })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Email / })).toBeNull();
-    expect(screen.queryByText('Available')).toBeNull();
-    expect(screen.queryByTitle('Available')).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /New group chat/ }));
+    expectAbsent(screen.queryByRole('button', { name: /^Message / }));
+    expectAbsent(screen.queryByRole('button', { name: /^Email / }));
+    expectAbsent(screen.queryByText('Available'));
+    expectAbsent(screen.queryByTitle('Available'));
 
     await search('Policy');
-    expect(screen.queryByRole('list', { name: 'Matching AI agents' })).toBeNull();
+    expectAbsent(screen.queryByRole('list', { name: 'Matching AI agents' }));
   });
 
   it('shows the row actions when the capabilities are on', async () => {

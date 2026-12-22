@@ -180,7 +180,8 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.auth.session_ttl,
     )
     .with_gateway(Arc::clone(&gateway))
-    .with_capabilities(capabilities);
+    .with_capabilities(capabilities)
+    .with_upload_max_bytes(config.s3.as_ref().map(|s3| s3.max_size_bytes));
     // The one wake every outbox writer uses: it wakes the dispatcher after a commit that wrote rows.
     let notify = Arc::new(Notify::new());
     // The org's Workspace storage quota. One guard serves the blob service and the blob
@@ -232,9 +233,11 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
     // Docs, Sheets and Slides duplicate their CRDT content, a Drive file its current version.
     let workspace_hooks = crate::storage_boot::workspace_hooks(quota_limit, &contributors)?;
     let purge_trash_hooks = Arc::new(workspace_hooks.clone());
-    let thumbnail_tasks = crate::PendingTasks::default();
+    let thumbnail_tasks = crate::ThumbnailTasks::default();
+    let complete_tasks = crate::CompleteTasks::default();
     let org = OrgState::new(auth.clone(), db.pool().clone(), Arc::clone(&perm))
         .with_thumbnail_tasks(thumbnail_tasks.clone())
+        .with_complete_tasks(complete_tasks.clone())
         .with_blobs(blobs.clone())
         .with_workspace_hooks(workspace_hooks)
         .with_team_space_provisioner(Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()))
@@ -337,6 +340,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         job_registry,
         Arc::new(achilles_workspace::PgTeamSpaceProvisioner::new()),
     )?;
+    let job_registry = achilles_workspace::assets::register_job_handlers(job_registry)?;
     // Without object storage there are no blobs to reclaim, so the job is not registered.
     let job_registry = match blob_store.clone() {
         Some(store) => achilles_blobs::register_job_handlers_with_quota_guard(
@@ -475,7 +479,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     recording_workers,
                 )
                 .await;
-                thumbnail_tasks.wait().await;
+                wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
             };
             let _ = run_bounded_shutdown(config.shutdown_timeout, shutdown).await;
             result.map_err(ServerError::Serve)?;
@@ -499,9 +503,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                         recording_workers,
                     ),
                 );
-                // After the HTTP server, the detached thumbnail tasks: their commits and
-                // compensations must land (or lose to this timeout) before the process goes.
-                thumbnail_tasks.wait().await;
+                // After the HTTP server, the detached tasks: thumbnail commits and
+                // blob completions must land (or lose to this timeout) before the
+                // process goes.
+                wait_for_detached_tasks(&thumbnail_tasks, &complete_tasks).await;
                 server_res
             };
             if let Ok(result) = run_bounded_shutdown(config.shutdown_timeout, shutdown).await {
@@ -523,8 +528,10 @@ fn gateway_wait(config: &Config) -> Duration {
 
 /// Drains the gateway and rooms and joins every background worker in the same
 /// `tokio::join!`, so a slow worker pass gets the same share of the shutdown bound on
-/// both exit paths. Sockets close first, then rooms checkpoint, and only then does the
-/// compaction worker stop, inside `drain_after_gateway`.
+/// both exit paths. The revocation tailer is signalled before the gateway drain
+/// below, its handle is joined inside `drain_after_gateway` before the rooms drain,
+/// rooms checkpoint, and only then does the compaction worker stop. Both exit paths
+/// (signal and self-stop) come through here, so the tailer is stopped and joined on each.
 ///
 /// Shared by the signal and self-stop branches so the two joins cannot drift apart.
 #[allow(
@@ -544,6 +551,9 @@ pub(crate) async fn drain_and_join_workers(
     leftover_repair_handle: JoinHandle<()>,
     recording_workers: RecordingWorkers,
 ) {
+    // Stop the revocation tailer as shutdown begins; its handle is joined inside
+    // `drain_after_gateway`, before the rooms drain.
+    crdt_boot.stop_revocation_tailer();
     let drain = async {
         gateway.shutdown(gateway_wait).await;
         crdt_boot.drain_after_gateway().await;
@@ -559,6 +569,16 @@ pub(crate) async fn drain_and_join_workers(
         leftover_repair_handle,
         recording_workers.join(),
     );
+}
+
+/// Waits for both detached-task counts to drain: thumbnail commits and blob
+/// completions. Both shutdown exit paths call this, so neither can lose a wait.
+async fn wait_for_detached_tasks(
+    thumbnail_tasks: &crate::ThumbnailTasks,
+    complete_tasks: &crate::CompleteTasks,
+) {
+    thumbnail_tasks.wait().await;
+    complete_tasks.wait().await;
 }
 
 /// Runs one shutdown to completion, abandoning it when `timeout` elapses and logging
@@ -631,9 +651,12 @@ pub(crate) fn server_capabilities(
 fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
     let router = achilles_message::register_outbox_handlers(OutboxRouter::new())?;
     let router = achilles_meetings::register_outbox_handlers(router)?;
-    router.register(Arc::new(
-        achilles_workspace::share_links::ShareLinkOutboxHandler,
-    ))
+    router
+        .register(Arc::new(
+            achilles_workspace::share_links::ShareLinkOutboxHandler,
+        ))?
+        .register(Arc::new(crate::access_frames::PermissionRevokedHandler))?
+        .register(Arc::new(crate::access_frames::AssetTrashedHandler))
 }
 
 #[cfg(test)]
@@ -641,12 +664,66 @@ fn build_outbox_router() -> Result<OutboxRouter, OutboxRouterError> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn shutdown_wait_waits_for_both_detached_counts() {
+        use uuid::Uuid;
+
+        let thumbnails = crate::ThumbnailTasks::default();
+        let completions = crate::CompleteTasks::default();
+        let thumbnail_holder = thumbnails.start(Uuid::now_v7()).unwrap();
+        let completion_holder = completions.start((Uuid::now_v7(), Uuid::now_v7())).unwrap();
+        let waiting = {
+            let thumbnails = thumbnails.clone();
+            let completions = completions.clone();
+            tokio::spawn(async move { wait_for_detached_tasks(&thumbnails, &completions).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "both counts still hold work");
+        drop(thumbnail_holder);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the completion wait is missing: shutdown finished under a running completion"
+        );
+        drop(completion_holder);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Reverse order: the completion ending first must not finish the wait either.
+        let thumbnails = crate::ThumbnailTasks::default();
+        let completions = crate::CompleteTasks::default();
+        let thumbnail_holder = thumbnails.start(Uuid::now_v7()).unwrap();
+        let completion_holder = completions.start((Uuid::now_v7(), Uuid::now_v7())).unwrap();
+        let waiting = {
+            let thumbnails = thumbnails.clone();
+            let completions = completions.clone();
+            tokio::spawn(async move { wait_for_detached_tasks(&thumbnails, &completions).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!waiting.is_finished(), "both counts still hold work");
+        drop(completion_holder);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !waiting.is_finished(),
+            "the thumbnail wait is missing: shutdown finished under a running thumbnail"
+        );
+        drop(thumbnail_holder);
+        tokio::time::timeout(Duration::from_secs(5), waiting)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
     #[test]
     fn outbox_router_registers_conversation_meeting_and_share_link_handlers() {
         let router = build_outbox_router().unwrap();
         assert!(router.handler("conversation").is_some());
         assert!(router.handler("meeting").is_some());
         assert!(router.handler("workspace_share_link").is_some());
+        assert!(router.handler("permission_tuple").is_some());
+        assert!(router.handler("asset_access").is_some());
     }
 
     #[tokio::test]

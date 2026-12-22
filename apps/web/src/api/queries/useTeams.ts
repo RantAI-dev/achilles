@@ -16,7 +16,7 @@ import {
 } from '../clients/teams';
 import { dirKeys, useDirectoryQueryClient } from './queryKeys';
 import { useCalendarQueryClient } from './calendarKeys';
-import { EVENT_READS } from './useCalendar';
+import { EVENT_READS, isIdempotentCreate, type IdempotentCreate } from './useCalendar';
 import { meetingKeys, useMeetingQueryClient } from './meetingKeys';
 import { invalidateSpaceReads, useWorkspaceQueryClient } from './workspaceKeys';
 
@@ -82,7 +82,10 @@ export function useCreateTeam() {
 
   return useMutation(
     {
-      mutationFn: (body: CreateTeamRequest) => createTeam(transport, body),
+      mutationFn: (input: IdempotentCreate<CreateTeamRequest>) =>
+        isIdempotentCreate(input)
+          ? createTeam(transport, input.body, input.idempotencyKey)
+          : createTeam(transport, input),
       onSuccess: () => invalidate(),
     },
     queryClient
@@ -99,9 +102,13 @@ export function useUpdateTeam() {
     {
       mutationFn: ({ teamId, patch }: { teamId: string; patch: PatchTeamRequest }) =>
         updateTeam(transport, teamId, patch),
-      // A new lead changes who sees the team's Space; a new name does not.
+      // A new lead changes who sees the team's Space, and a new default Space changes
+      // which Space the team views show; a new name does neither.
       onSuccess: (_data, vars) =>
-        Promise.all([invalidate(vars.teamId), vars.patch.leadId ? invalidateSpaces() : undefined]),
+        Promise.all([
+          invalidate(vars.teamId),
+          vars.patch.leadId || 'defaultSpaceId' in vars.patch ? invalidateSpaces() : undefined,
+        ]),
     },
     queryClient
   );

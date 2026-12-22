@@ -3,16 +3,17 @@
 // presigned JSON answer. The demo store outlives one test, so each starts from the fixtures.
 // "Not offered" is asserted on a match count: a failing `expect(element).toBeNull()` makes bun
 // serialize the whole React-fiber element, which hangs the run instead of reporting the rule.
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient } from '@tanstack/react-query';
 import { demoRuntime } from '../../../../api/demoRuntime';
-import { ApiError } from '../../../../api/errors';
+import { ApiError, isApiError } from '../../../../api/errors';
 import type { FetchLike } from '../../../../api/http';
 import { workspaceKeys } from '../../../../api/queries/workspaceKeys';
 import type { RuntimeHandle } from '../../../../api/RuntimeProvider';
-import { DriveUploadsPanel } from '../DriveUploadsPanel';
+import { DriveStorageLimitBanner, DriveUploadsPanel } from '../DriveUploadsPanel';
 import type { UploadItem } from '../../uploads/useDriveUploads';
 import {
   ALEX_ID,
@@ -143,6 +144,97 @@ describe('uploading through the panel', () => {
       expect(live).toBeDefined();
       expect(refreshed).toEqual([live]);
     });
+  });
+
+  it('a stored thumbnail refreshes the storage figures again', async () => {
+    const recorded: RecordedRequest[] = [];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const epoch of [0, 1, 2, 3]) {
+      client.setQueryData(workspaceKeys.storage(epoch), { usedBytes: 0, activeBytes: 0, trashBytes: 0, limitBytes: 100 });
+    }
+    // The thumbnail maker needs a bitmap and a canvas; happy-dom has neither, so stand-ins
+    // are installed for this test only. The bitmap gate holds the thumbnail until the attach
+    // refresh has settled, so only the thumbnail store can refresh storage afterwards.
+    let releaseBitmap: () => void = () => {};
+    const bitmapGate = new Promise<void>((resolve) => {
+      releaseBitmap = resolve;
+    });
+    const globals = globalThis as { createImageBitmap?: unknown; OffscreenCanvas?: unknown };
+    const previousBitmap = globals.createImageBitmap;
+    const previousCanvas = globals.OffscreenCanvas;
+    let entered = false;
+    globals.createImageBitmap = () => {
+      entered = true;
+      return bitmapGate.then(() => ({ width: 800, height: 600, close: () => {} }));
+    };
+    globals.OffscreenCanvas = class {
+      constructor(
+        public width = 0,
+        public height = 0
+      ) {}
+      getContext() {
+        return { drawImage: () => {}, fillRect: () => {} };
+      }
+      async convertToBlob() {
+        // A minimal real JPEG (SOI, APP0, SOF0 300x200, EOI): the demo door sniffs the
+        // bytes and reads the dimensions from the header, like the server does.
+        const jpeg = new Uint8Array([
+          0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00,
+          0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0xc8, 0x01,
+          0x2c, 0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01, 0xff, 0xd9,
+        ]);
+        return new Blob([jpeg], { type: 'image/jpeg' });
+      }
+    };
+    try {
+      mountDrive(driveRuntime(recorded), { client });
+      await screen.findByRole('table');
+      await openNewMenu();
+      const input = document.querySelector('input[type="file"]');
+      expect(input).toBeTruthy();
+      const jpeg = new Uint8Array(1024);
+      jpeg.set([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+      const file = new File([jpeg], 'photo.jpg', { type: 'image/jpeg' });
+      await fireEvent.change(input!, { target: { files: [file] } });
+
+      const storageState = () => {
+        const queries = client.getQueryCache().findAll({ queryKey: ['workspace'] });
+        const live = queries.find((query) => query.queryKey[2] === 'assets')?.queryKey[1];
+        return {
+          live,
+          query: queries.find((query) => query.queryKey[2] === 'storage' && query.queryKey[1] === live),
+          gets: recorded.filter((r) => r.method === 'GET' && r.path === '/v1/workspace/storage').length,
+        };
+      };
+      // The thumbnail maker runs only after the attach refresh has fired, so its entry is
+      // the sync point: settle that refresh, clear it, and only the store can re-refresh.
+      await waitFor(() => expect(entered).toBe(true));
+      await waitFor(() => {
+        const state = storageState();
+        expect(state.live).toBeDefined();
+        expect(state.query?.state.fetchStatus).toBe('idle');
+      });
+      const settled = storageState();
+      act(() => {
+        client.setQueryData(workspaceKeys.storage(settled.live as number), {
+          usedBytes: 0,
+          activeBytes: 0,
+          trashBytes: 0,
+          limitBytes: 100,
+        });
+      });
+      expect(storageState().query?.state.isInvalidated).toBe(false);
+
+      releaseBitmap();
+      await waitForRequest(recorded, (r) => r.method === 'PUT' && r.path.endsWith('/thumbnail'));
+      await waitFor(() => {
+        const state = storageState();
+        expect(state.gets > settled.gets || state.query?.state.isInvalidated === true).toBe(true);
+      });
+    } finally {
+      globals.createImageBitmap = previousBitmap;
+      globals.OffscreenCanvas = previousCanvas;
+    }
   });
 
   it('a full org shows the storage-limit banner and no Retry', async () => {
@@ -367,6 +459,56 @@ describe('Download', () => {
   });
 });
 
+describe('the server upload limits in the panel', () => {
+  it('a file over the limit is refused before any request, naming the limit, and the rest upload', async () => {
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded), {
+      access: { capabilities: ['workspace'], migrated: ['workspace'] },
+      uploadLimits: { maxBytes: 10, storageConfigured: true },
+    });
+    await screen.findByRole('table');
+    await openNewMenu();
+    const input = document.querySelector('input[type="file"]');
+    expect(input).toBeTruthy();
+    const big = new File(['%PDF-1.7 oversized!!'], 'big.pdf', { type: 'application/pdf' });
+    const small = new File(['%PDF-1.7 '], 'small.pdf', { type: 'application/pdf' });
+    await fireEvent.change(input!, { target: { files: [big, small] } });
+
+    expect(await screen.findByText(/larger than the 10 B limit/)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of big.pdf' }).length).toBe(0);
+
+    const table = await screen.findByRole('table');
+    await waitFor(() => {
+      expect(within(table).getByText('small.pdf')).toBeTruthy();
+    });
+    const inits = recorded.filter((r) => r.method === 'POST' && r.path === '/v1/workspace/uploads');
+    expect(inits).toHaveLength(1);
+    expect((inits[0].body as { filename: string }).filename).toBe('small.pdf');
+  });
+
+  it('with storage off Upload is not offered and the reason is on screen', async () => {
+    mountDrive(driveRuntime([]), {
+      uploadLimits: { maxBytes: null, storageConfigured: false },
+    });
+    await screen.findByRole('table');
+    expect(await screen.findByText(/turned off here/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: /^New$/ }));
+    expect(await screen.findByRole('menuitem', { name: 'Document' })).toBeTruthy();
+    expect(screen.queryAllByRole('menuitem', { name: 'Upload files' }).length).toBe(0);
+    expect(document.querySelectorAll('input[type="file"]').length).toBe(0);
+  });
+
+  it('with storage off Trash carries no upload notice, because it never offers Upload', async () => {
+    mountDrive(driveRuntime([]), {
+      uploadLimits: { maxBytes: null, storageConfigured: false },
+    });
+    expect(await screen.findByText(/turned off here/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Trash' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Trash' })).toBeTruthy();
+    expect(screen.queryAllByText(/turned off here/).length).toBe(0);
+  });
+});
+
 describe('the uploads panel rows', () => {
   it('hides Cancel once the file is attached, and shows it before', () => {
     const attached: UploadItem = {
@@ -396,5 +538,294 @@ describe('the uploads panel rows', () => {
     );
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of attached.jpg' }).length).toBe(0);
     expect(screen.queryAllByRole('button', { name: 'Cancel upload of pending.pdf' }).length).toBe(1);
+  });
+
+  it('shows Cancel beside Retry on a row that failed at its attach step', async () => {
+    const failed: UploadItem = {
+      id: 'u-failed',
+      name: 'failed.pdf',
+      status: 'failed',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    const cancelled: string[] = [];
+    render(
+      <DriveUploadsPanel
+        uploads={[failed]}
+        onCancel={(id) => cancelled.push(id)}
+        onRetry={() => {}}
+        onDismiss={() => {}}
+      />
+    );
+    expect(screen.queryAllByRole('button', { name: 'Retry upload of failed.pdf' }).length).toBe(1);
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel upload of failed.pdf' }));
+    expect(cancelled).toEqual(['u-failed']);
+  });
+
+  it('keeps focus in the row when Cancel settles it and when a failed cancel restores it', async () => {
+    const failed: UploadItem = {
+      id: 'u-failed',
+      name: 'failed.pdf',
+      status: 'failed',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+    };
+    let setRowStatus: ((status: UploadItem['status']) => void) | null = null;
+    const Harness = () => {
+      const [uploads, setUploads] = useState<UploadItem[]>([failed]);
+      setRowStatus = (status) => setUploads((rows) => rows.map((u) => ({ ...u, status })));
+      return (
+        <DriveUploadsPanel
+          uploads={uploads}
+          onCancel={(id) =>
+            setUploads((rows) => rows.map((u) => (u.id === id ? { ...u, status: 'cancelled' as const } : u)))
+          }
+          onRetry={() => {}}
+          onDismiss={() => {}}
+        />
+      );
+    };
+    render(<Harness />);
+
+    const cancel = screen.getByRole('button', { name: 'Cancel upload of failed.pdf' });
+    cancel.focus();
+    expect(document.activeElement).toBe(cancel);
+    await userEvent.click(cancel);
+
+    const dismiss = await screen.findByRole('button', { name: 'Dismiss upload of failed.pdf' });
+    expect(document.activeElement).toBe(dismiss);
+
+    act(() => setRowStatus!('failed'));
+    const retry = await screen.findByRole('button', { name: 'Retry upload of failed.pdf' });
+    expect(document.activeElement).toBe(retry);
+
+    act(() => setRowStatus!('attaching'));
+    const cancelAgain = await screen.findByRole('button', { name: 'Cancel upload of failed.pdf' });
+    expect(document.activeElement).toBe(cancelAgain);
+
+    act(() => setRowStatus!('done'));
+    const dismissDone = await screen.findByRole('button', { name: 'Dismiss upload of failed.pdf' });
+    expect(document.activeElement).toBe(dismissDone);
+  });
+
+  it('a row whose cancel waits for the attach answer shows Cancelling… and no Cancel button', () => {
+    const waiting: UploadItem = {
+      id: 'u-waiting',
+      name: 'waiting.pdf',
+      status: 'attaching',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: null,
+      cancelPending: true,
+    };
+    render(
+      <DriveUploadsPanel uploads={[waiting]} onCancel={() => {}} onRetry={() => {}} onDismiss={() => {}} />
+    );
+    expect(screen.getByText('Cancelling…')).toBeTruthy();
+    expect(screen.queryAllByText('Adding to Drive…').length).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Cancel upload of waiting.pdf' }).length).toBe(0);
+  });
+});
+
+describe('dismissing a row moves focus instead of dropping it', () => {
+  function doneUpload(id: string, name: string): UploadItem {
+    return {
+      id,
+      name,
+      status: 'done',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: `asset-${id}`,
+    };
+  }
+
+  const DismissHarness: React.FC<{ initial: UploadItem[]; afterPanel?: React.ReactNode }> = ({
+    initial,
+    afterPanel,
+  }) => {
+    const [uploads, setUploads] = useState<UploadItem[]>(initial);
+    return (
+      <>
+        <button type="button">Before panel</button>
+        <DriveUploadsPanel
+          uploads={uploads}
+          onCancel={() => {}}
+          onRetry={() => {}}
+          onDismiss={(id) => setUploads((rows) => rows.filter((u) => u.id !== id))}
+        />
+        {afterPanel}
+      </>
+    );
+  };
+
+  it('keyboard dismissal of the first row lands focus on the next row control', async () => {
+    render(<DismissHarness initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf')]} />);
+    const first = screen.getByRole('button', { name: 'Dismiss upload of one.pdf' });
+    first.focus();
+    expect(document.activeElement).toBe(first);
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of two.pdf' }));
+  });
+
+  it('mouse dismissal of the first row lands focus on the next row control', async () => {
+    render(<DismissHarness initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf')]} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss upload of one.pdf' }));
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of two.pdf' }));
+  });
+
+  it('dismissing the last row lands focus on the previous row control', async () => {
+    render(
+      <DismissHarness
+        initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf'), doneUpload('u3', 'three.pdf')]}
+      />
+    );
+    const last = screen.getByRole('button', { name: 'Dismiss upload of three.pdf' });
+    last.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of three.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of two.pdf' }));
+  });
+
+  it('dismissing the only row lands focus on the next control after the panel', async () => {
+    render(
+      <DismissHarness
+        initial={[doneUpload('u1', 'one.pdf')]}
+        afterPanel={<button type="button">First file</button>}
+      />
+    );
+    const only = screen.getByRole('button', { name: 'Dismiss upload of one.pdf' });
+    only.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First file' }));
+  });
+
+  it('dismissing a row that does not hold focus leaves focus where it was', async () => {
+    render(<DismissHarness initial={[doneUpload('u1', 'one.pdf'), doneUpload('u2', 'two.pdf')]} />);
+    const before = screen.getByRole('button', { name: 'Before panel' });
+    before.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss upload of one.pdf' }));
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(before);
+  });
+
+  it('skips inert and hidden controls after the panel and lands on the next visible one', async () => {
+    render(
+      <DismissHarness
+        initial={[doneUpload('u1', 'one.pdf')]}
+        afterPanel={
+          <>
+            <div
+              ref={(el) => {
+                el?.setAttribute('inert', '');
+              }}
+            >
+              <button type="button">Inert control</button>
+            </div>
+            <button type="button" style={{ display: 'none' }}>
+              Hidden control
+            </button>
+            <button type="button">First file</button>
+          </>
+        }
+      />
+    );
+    const only = screen.getByRole('button', { name: 'Dismiss upload of one.pdf' });
+    only.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of one.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'First file' }));
+  });
+
+  it('dismissing row 2 scans past a buttonless row 3 to row 4 instead of going backward', async () => {
+    const attaching: UploadItem = {
+      id: 'u3',
+      name: 'three.pdf',
+      status: 'attaching',
+      step: 'attaching',
+      progress: 1,
+      error: null,
+      retryable: true,
+      spaceId: null,
+      assetId: 'asset-u3',
+    };
+    render(
+      <DismissHarness
+        initial={[
+          doneUpload('u1', 'one.pdf'),
+          doneUpload('u2', 'two.pdf'),
+          attaching,
+          doneUpload('u4', 'four.pdf'),
+        ]}
+      />
+    );
+    expect(screen.queryAllByRole('button', { name: /upload of three\.pdf/ }).length).toBe(0);
+    const second = screen.getByRole('button', { name: 'Dismiss upload of two.pdf' });
+    second.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of two.pdf' }).length).toBe(0);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Dismiss upload of four.pdf' }));
+  });
+
+  it('dismissing the only quota-failed row as its banner unmounts lands on a surviving control, not the body', async () => {
+    const quotaFailed: UploadItem = {
+      id: 'u-quota',
+      name: 'big.pdf',
+      status: 'failed',
+      step: 'starting',
+      progress: 0,
+      error: new ApiError({
+        status: 409,
+        code: 'workspace_storage_limit_reached',
+        message: STORAGE_LIMIT_TEXT,
+      }),
+      retryable: false,
+      spaceId: null,
+      assetId: null,
+    };
+    const QuotaHarness: React.FC = () => {
+      const [uploads, setUploads] = useState<UploadItem[]>([quotaFailed]);
+      const bannerVisible = uploads.some(
+        (u) => u.status === 'failed' && isApiError(u.error, 'workspace_storage_limit_reached')
+      );
+      return (
+        <>
+          <button type="button">New file</button>
+          <DriveStorageLimitBanner visible={bannerVisible} onDismiss={() => {}} />
+          <DriveUploadsPanel
+            uploads={uploads}
+            onCancel={() => {}}
+            onRetry={() => {}}
+            onDismiss={(id) => setUploads((rows) => rows.filter((u) => u.id !== id))}
+          />
+        </>
+      );
+    };
+    render(<QuotaHarness />);
+    expect(screen.queryAllByRole('alert').length).toBe(1);
+    const dismiss = screen.getByRole('button', { name: 'Dismiss upload of big.pdf' });
+    dismiss.focus();
+    expect(document.activeElement).toBe(dismiss);
+    await userEvent.keyboard('{Enter}');
+    expect(screen.queryAllByRole('alert').length).toBe(0);
+    expect(screen.queryAllByRole('button', { name: 'Dismiss upload of big.pdf' }).length).toBe(0);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'New file' }));
   });
 });

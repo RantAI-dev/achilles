@@ -20,13 +20,21 @@ pub(super) struct ValidatedCreateFields {
 }
 
 /// Validated pure fields for updating a team (before membership eligibility checks).
+#[derive(Clone)]
 pub(super) struct ValidatedUpdateFields {
     pub handle: Option<String>,
     pub name: Option<String>,
     pub description: Option<String>,
     pub lead_id: Option<Uuid>,
     pub auto_space: Option<bool>,
+    /// `None` leaves the default Space, `Some(None)` clears it, `Some(Some(id))` links it.
+    pub default_space_id: Option<Option<Uuid>>,
 }
+
+/// The one message every refused default Space gives, so a missing, foreign, private or
+/// other-team Space (or a malformed id) reveals nothing about which kind it was.
+pub(crate) const DEFAULT_SPACE_MESSAGE: &str =
+    "Choose a company Space or a Space that belongs to this team.";
 
 /// Parses a UUID path parameter, mapping any failure to `400 invalid_request` on `param`.
 pub fn parse_path_uuid(param: &str, raw: &str) -> Result<Uuid, ContactsError> {
@@ -191,6 +199,7 @@ pub(super) fn validate_update_fields(
     description: Option<Option<String>>,
     lead_id: Option<Option<String>>,
     auto_space: Option<Option<bool>>,
+    default_space_id: Option<Option<String>>,
     errors: &mut Vec<FieldError>,
 ) -> ValidatedUpdateFields {
     let handle = validate_patch_handle(handle, errors);
@@ -229,12 +238,31 @@ pub(super) fn validate_update_fields(
         Some(Some(value)) => Some(value),
     };
 
+    // A malformed id gets the same field error as every refused Space; which kind of
+    // Space it named is never said. `null` is a real value here: it clears the link.
+    let default_space_id = match default_space_id {
+        None => None,
+        Some(None) => Some(None),
+        Some(Some(raw)) => match Uuid::parse_str(&raw) {
+            Ok(id) => Some(Some(id)),
+            Err(_) => {
+                errors.push(field_error(
+                    "/defaultSpaceId",
+                    "invalid",
+                    DEFAULT_SPACE_MESSAGE,
+                ));
+                None
+            }
+        },
+    };
+
     ValidatedUpdateFields {
         handle,
         name,
         description,
         lead_id,
         auto_space,
+        default_space_id,
     }
 }
 
@@ -305,6 +333,7 @@ mod tests {
             Some(None),
             Some(None),
             Some(None),
+            None,
             &mut errors,
         );
         let fields: Vec<&str> = errors.iter().map(|e| e.field.as_str()).collect();

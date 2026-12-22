@@ -33,6 +33,19 @@ pub use hooks::{
 pub use settings::{SpaceCreationPolicy, WorkspaceSettings};
 pub use team_space::PgTeamSpaceProvisioner;
 
+/// Test seam around a Workspace transaction's commit (a user purge, a remove-all grant
+/// removal): replaces `tx.commit()` so a test can lose the commit reply after it lands,
+/// fail it, or spend time in it. Hidden: production wiring never sets it, and the real
+/// commit runs when it is absent.
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(
+            sqlx::Transaction<'static, sqlx::Postgres>,
+        ) -> achilles_db::BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
+
 /// Workspace operations over PostgreSQL, the permission service and the storage hooks.
 /// One method per HTTP operation, each in the module of the slice that owns it.
 #[derive(Clone)]
@@ -41,6 +54,7 @@ pub struct WorkspaceService {
     perm: Arc<dyn PermissionService>,
     hooks: WorkspaceHooks,
     outbox_wake: Option<Arc<Notify>>,
+    commit_seam: Option<CommitSeam>,
 }
 
 impl std::fmt::Debug for WorkspaceService {
@@ -57,7 +71,17 @@ impl WorkspaceService {
             perm,
             hooks,
             outbox_wake: None,
+            commit_seam: None,
         }
+    }
+
+    /// Installs the commit seam used by the commit-outcome tests (see [`CommitSeam`]).
+    /// Hidden: production wiring never sets it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
+        self
     }
 
     /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.

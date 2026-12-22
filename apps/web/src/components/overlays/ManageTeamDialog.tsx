@@ -12,7 +12,7 @@ import {
 } from '../../api/queries/useTeams';
 import { useWorkspaceSpaces } from '../../api/queries/useWorkspaceSpaces';
 import { formatMutationError } from '../../api/errors';
-import { buildTeamPickerCandidates } from '../../modules/admin/teamPickers';
+import { buildTeamPickerCandidates, defaultSpaceSelectOptions, leadSelectOptions, normalizeHandleInput } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
 import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
@@ -28,22 +28,13 @@ import {
 } from '../ui/dialog';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
+import { RemainingDirectGrantsDialog, type RemainingGrantsTarget } from './RemainingDirectGrantsDialog';
+import { checkRemainingGrantsAfterTeamSave, removeMembersStoppingAtFailure } from './teamRemainingGrants';
 
 interface ManageTeamDialogProps {
   team: Team | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-}
-
-function normalizeHandleInput(raw: string): string {
-  return raw
-    .toLowerCase()
-    .trim()
-    .replace(/^@+/, '')
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+/, '')
-    .slice(0, 24);
 }
 
 export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
@@ -57,10 +48,11 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const canWorkspace = canAccess('workspace');
   const canPresence = canAccess('presence');
   const canContacts = canAccess('contacts');
-  const spaceLocked = route('contacts') === 'api';
-  const spaceEditable = canWorkspace && !spaceLocked;
-
   const isOrgAdminUser = canDeleteOrCreateTeam(currentUser);
+  // Only organization owners and admins may change the default Space (the server
+  // refuses everyone else with 403); every other viewer sees it read-only.
+  const spaceEditable = canWorkspace && isOrgAdminUser;
+  const spaceLocked = !isOrgAdminUser;
   const canManage = team ? canManageTeam(currentUser, team) : false;
   const dialogOpen = open && Boolean(team) && canManage;
 
@@ -81,12 +73,19 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [pickedSpaceId, setPickedSpaceId] = useState<string | null>(null);
   const [memberSearch, setMemberSearch] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [grantsTargets, setGrantsTargets] = useState<RemainingGrantsTarget[] | null>(null);
+  const [checkingGrants, setCheckingGrants] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const syncedApiRef = useRef<string | null>(null);
+  const openRef = useRef(open);
+  openRef.current = open;
 
   useEffect(() => {
     if (!open || !team) {
       syncedApiRef.current = null;
+      // A grants load still running must not open its dialog over the closed team dialog.
+      setGrantsTargets(null);
+      setCheckingGrants(false);
       return;
     }
     setName(team.name);
@@ -97,6 +96,8 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     setPickedSpaceId(null);
     setMemberSearch('');
     setConfirmDelete(false);
+    setGrantsTargets(null);
+    setCheckingGrants(false);
     setError(null);
     syncedApiRef.current = null;
   }, [open, team?.id]);
@@ -119,33 +120,19 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     [directoryQuery.data, users, teamMembersQuery.data, leadId, team?.leadId]
   );
 
-  const userOptions = useMemo<SelectOption<string>[]>(
-    () =>
-      leadCandidates.map((u) => ({
-        value: u.id,
-        label: u.role ? `${u.name} · ${u.role}` : u.name,
-      })),
-    [leadCandidates]
-  );
+  const userOptions = useMemo(() => leadSelectOptions(leadCandidates), [leadCandidates]);
 
-  const spaceOptions = useMemo<SelectOption<string>[]>(() => {
-    const visible = spacesQuery.data;
-    if (!visible) {
-      const label = spacesQuery.isError ? 'Spaces could not be loaded' : 'Loading Spaces…';
-      return [{ value: team?.defaultSpaceId ?? '__none__', label }];
-    }
-    const options = visible.map((s) => ({ value: s.id, label: `${s.name} (${s.visibility})` }));
-    const currentId = team?.defaultSpaceId ?? null;
-    if (currentId && !visible.some((s) => s.id === currentId)) {
-      return [{ value: currentId, label: 'A Space you cannot see' }, ...options];
-    }
-    return [{ value: '__none__', label: 'None (No default Space)' }, ...options];
-  }, [spacesQuery.data, spacesQuery.isError, team?.defaultSpaceId]);
+  const spaceOptions = useMemo<SelectOption<string>[]>(
+    () => defaultSpaceSelectOptions(spacesQuery.data, spacesQuery.isError, team?.id, team?.defaultSpaceId),
+    [spacesQuery.data, spacesQuery.isError, team?.id, team?.defaultSpaceId]
+  );
 
   const membersPending = canContacts && Boolean(team) && teamMembersQuery.isPending;
   const membersError =
     canContacts && teamMembersQuery.isError ? formatMutationError(teamMembersQuery.error) : null;
+  // Held during the invisible grants check too: a second Save would repeat the removals.
   const submitting =
+    checkingGrants ||
     updateTeamMutation.isPending ||
     deleteTeamMutation.isPending ||
     addMemberMutation.isPending ||
@@ -192,6 +179,13 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         if (cleanedHandle !== team.handle) patch.handle = cleanedHandle;
         if (nextDescription !== team.description) patch.description = nextDescription;
         if (effectiveLeadId !== team.leadId) patch.leadId = effectiveLeadId;
+        if (pickedSpaceId !== null) {
+          const nextSpaceId = pickedSpaceId === '__none__' ? null : pickedSpaceId;
+          if (nextSpaceId !== (team.defaultSpaceId ?? null)) {
+            patch.defaultSpaceId = nextSpaceId;
+            if (nextSpaceId === null) patch.autoSpace = false; // server refuses null alone while autoSpace is on
+          }
+        }
         if (Object.keys(patch).length > 0) {
           await updateTeamMutation.mutateAsync({ teamId: team.id, patch });
         }
@@ -200,13 +194,42 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
       for (const userId of toAdd) {
         await addMemberMutation.mutateAsync({ teamId: team.id, userId });
       }
-      for (const userId of toRemove) {
-        await removeMemberMutation.mutateAsync({ teamId: team.id, userId });
-      }
+      // Stop at the first failed removal, but remember who is already gone: they still
+      // get the grants list, shown next to this dialog's error for the one that failed.
+      const { removedIds, failureText } = await removeMembersStoppingAtFailure(toRemove, (userId) =>
+        removeMemberMutation.mutateAsync({ teamId: team.id, userId }),
+      );
 
-      if (spaceEditable && pickedSpaceId !== null) {
+      // On the local (demo) door the context is the record; on the API door the PATCH
+      // above already saved it and the refreshed team reads follow.
+      if (spaceEditable && route('contacts') !== 'api' && pickedSpaceId !== null) {
         setTeamDefaultSpace(team.id, pickedSpaceId === '__none__' ? null : pickedSpaceId);
       }
+
+      // The cleanup dialog checks the team Spaces this caller manages, read again after the
+      // removals, so a team Space gained since Save was pressed is included.
+      if (removedIds.length > 0) {
+        setCheckingGrants(true);
+        const check = await checkRemainingGrantsAfterTeamSave({
+          teamId: team.id,
+          removedUserIds: removedIds,
+          readSpaces: async () => {
+            const read = await spacesQuery.refetch();
+            return read.isError ? undefined : read.data; // a failed read still carries old data
+          },
+          nameOf: (id) => getUserById(id)?.name,
+          failureText,
+        });
+        if (!openRef.current) return;
+        if (check.kind === 'targets') {
+          if (failureText) setError(failureText);
+          setGrantsTargets(check.targets);
+          return;
+        }
+        setCheckingGrants(false);
+        if (check.kind === 'unchecked') return setError(check.message);
+      }
+      if (failureText) return setError(failureText);
 
       onOpenChange(false);
     } catch (err) {
@@ -232,6 +255,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const alertMessage = error ?? membersError;
 
   return (
+    <>
     <Dialog open={dialogOpen} onOpenChange={onOpenChange}>
       <DialogContent
         className="max-w-lg p-0 overflow-hidden max-h-[88vh] flex flex-col"
@@ -396,8 +420,11 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                     />
                     {spaceLocked && (
                       <p id="team-space-locked" className="text-[11px] text-muted-foreground">
-                        The team's Space cannot be changed here yet.
+                        Only organization owners and admins can change the default Space.
                       </p>
+                    )}
+                    {pickedSpaceId === '__none__' && (
+                      <p className="text-[11px] text-muted-foreground">Choosing None also turns the automatic Space off.</p>
                     )}
                   </div>
                 )}
@@ -440,7 +467,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
                       Delete &ldquo;{team.name}&rdquo;?
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Projects and Spaces will remain intact. Team Spaces will become Company-visible. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes.
+                      Projects and Spaces remain intact. This team's Spaces become private Spaces: their files stay, and the team lead and existing direct Space managers keep access — you may lose access to them at once. Other team members who only had access through this team lose access. Company Spaces are unchanged. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes.
                     </p>
                   </div>
                   <div className="flex items-center justify-end gap-2">
@@ -519,5 +546,20 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         )}
       </DialogContent>
     </Dialog>
+    <RemainingDirectGrantsDialog
+      open={grantsTargets !== null}
+      targets={grantsTargets ?? []}
+      onLoadingChange={setCheckingGrants}
+      onOpenChange={(next) => {
+        if (!next) {
+          setGrantsTargets(null);
+          setCheckingGrants(false);
+          // A showing error (a removal that failed after others succeeded) keeps this
+          // dialog open for the retry; a clean save closes with the grants dialog.
+          if (!error) onOpenChange(false);
+        }
+      }}
+    />
+    </>
   );
 };

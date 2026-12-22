@@ -5,6 +5,7 @@ import { addDays } from '../../../lib/schedule';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { GRACE, eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 import { envelope, tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { pickCalendarView } from './pickCalendarView';
 
 const SYNC = '0193b2c4-0000-7000-8000-0000000000e1';
@@ -126,7 +127,7 @@ describe('calendar focus series resolution', () => {
 
     expect(await popoverOpen()).toBeTruthy();
     expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-23');
-    expect(screen.queryByText(/Cancelled by/)).toBeNull();
+    expectAbsent(screen.queryByText(/Cancelled by/));
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
   });
 
@@ -194,7 +195,7 @@ describe('calendar focus series resolution', () => {
 
     expect(await screen.findByText('Cancelled by Grace Hopper on Thu, Dec 10', {}, { timeout: 4000 })).toBeTruthy();
     expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-09');
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
   });
 
@@ -213,7 +214,7 @@ describe('calendar focus series resolution', () => {
 
     expect(await screen.findByText('Cancelled by Grace Hopper on Tue, Dec 15', {}, { timeout: 4000 })).toBeTruthy();
     expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-16');
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
   });
 
   it('skips cancelled occurrences in month view to the next month', async () => {
@@ -361,7 +362,7 @@ describe('calendar focus series resolution', () => {
     await tick(50);
 
     expect(useCalendarUiStore.getState().selectedDate).toBe(dateBefore);
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
   });
 
   it('drops the focus when the user navigates while it resolves', async () => {
@@ -389,7 +390,7 @@ describe('calendar focus series resolution', () => {
 
     act(() => useCalendarUiStore.getState().setSelectedDate('2026-12-15'));
     await tick(50);
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
   });
 
@@ -418,7 +419,7 @@ describe('calendar focus series resolution', () => {
 
     expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-28');
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
   });
 
   it('opens what today has loaded when the search request fails', async () => {
@@ -523,6 +524,6 @@ describe('calendar focus series resolution', () => {
 
     expect(useCalendarUiStore.getState().selectedDate).toBe('2026-12-28');
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
   });
 });

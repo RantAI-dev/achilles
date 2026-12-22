@@ -76,8 +76,13 @@ pub enum ConferenceError {
     /// host other than the existing meeting's.
     #[error("conference request is invalid: {0}")]
     Invalid(String),
-    #[error("conference provisioning failed: {0}")]
-    Internal(String),
+    /// A storage or invariant failure; `message` is for logs only, and `retry` is the
+    /// shared classification of the wrapped failure (`Refused` for an invariant).
+    #[error("conference provisioning failed: {message}")]
+    Internal {
+        message: String,
+        retry: crate::error::RetryClass,
+    },
 }
 
 /// Makes and removes the meeting behind a calendar event.

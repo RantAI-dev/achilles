@@ -9,6 +9,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
 import workspaceFixture from '../../../demo/fixtures/workspace.json';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../ui/tooltip';
 import { ManageTeamDialog } from '../ManageTeamDialog';
@@ -69,7 +70,7 @@ function Switcher() {
   return null;
 }
 
-function spaceFixture(id: string, name: string) {
+function spaceFixture(id: string, name: string, extra: Record<string, unknown> = {}) {
   return {
     id,
     name,
@@ -81,6 +82,7 @@ function spaceFixture(id: string, name: string) {
     access: { role: 'manager' },
     createdAt: AT,
     updatedAt: AT,
+    ...extra,
   };
 }
 
@@ -230,7 +232,7 @@ describe('ManageTeamDialog', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
     const saveBtn = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
     expect(saveBtn.disabled).toBe(true);
-    expect(within(dialog).queryByLabelText('Linked Default Space')).toBeNull();
+    expectAbsent(within(dialog).queryByLabelText('Linked Default Space'));
 
     resolveMembers(
       Response.json({
@@ -244,7 +246,7 @@ describe('ManageTeamDialog', () => {
     );
 
     await screen.findByText('Invited Member');
-    expect(within(dialog).queryByText('Guest External')).toBeNull();
+    expectAbsent(within(dialog).queryByText('Guest External'));
     expect(saveBtn.disabled).toBe(false);
 
     const descInput = within(dialog).getByLabelText('Description');
@@ -304,7 +306,7 @@ describe('ManageTeamDialog', () => {
     expect((within(dialog).getByLabelText('Description') as HTMLInputElement).disabled).toBe(true);
     const leadTrigger = within(dialog).getByRole('combobox', { name: 'Team Lead' });
     expect(leadTrigger.hasAttribute('data-disabled') || (leadTrigger as HTMLButtonElement).disabled).toBe(true);
-    expect(within(dialog).queryByRole('button', { name: 'Delete Team' })).toBeNull();
+    expectAbsent(within(dialog).queryByRole('button', { name: 'Delete Team' }));
 
     await userEvent.click(within(dialog).getByRole('button', { name: /Alan Turing/ }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
@@ -350,6 +352,7 @@ describe('ManageTeamDialog', () => {
             })),
             nextCursor: null,
           }),
+        [`PATCH /v1/teams/${seededTeam.id}`]: (body) => Response.json({ ...seededTeam, ...(body as object) }),
         [`DELETE /v1/teams/${seededTeam.id}`]: () => new Response(null, { status: 204 }),
       },
       { migrated: features }
@@ -395,7 +398,7 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Delete Team' }));
     expect(
       within(dialog2).getByText(
-        "Projects and Spaces will remain intact. Team Spaces will become Company-visible. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
+        "Projects and Spaces remain intact. This team's Spaces become private Spaces: their files stay, and the team lead and existing direct Space managers keep access — you may lose access to them at once. Other team members who only had access through this team lose access. Company Spaces are unchanged. The team's calendar events are deleted and their meetings end. A call in progress continues until it closes."
       )
     ).toBeTruthy();
     await userEvent.click(within(dialog2).getByRole('button', { name: 'Confirm Delete' }));
@@ -423,9 +426,10 @@ describe('ManageTeamDialog', () => {
     );
   });
 
-  it('names a default Space outside the visible list and offers no None for it', async () => {
+  it('names a default Space outside the visible list and still offers None for it', async () => {
     mountSeededDialog({
       door: 'demo',
+      asLead: false,
       spaces: [spaceFixture('65b745b4-94e0-54c3-973e-c8f7d9271ecb', 'Finance & Ops')],
     });
 
@@ -439,7 +443,7 @@ describe('ManageTeamDialog', () => {
     await userEvent.click(spaceSelect);
     const options = await screen.findAllByRole('option');
     expect(options.some((o) => o.textContent?.trim() === 'A Space you cannot see')).toBe(true);
-    expect(options.some((o) => o.textContent?.includes('None'))).toBe(false);
+    expect(options.some((o) => o.textContent?.includes('None'))).toBe(true);
   });
 
   it('says that the Spaces load, or could not be loaded, instead of naming the Space unseen', async () => {
@@ -456,12 +460,12 @@ describe('ManageTeamDialog', () => {
     expect(picker.hasAttribute('data-disabled') || picker.disabled).toBe(true);
   });
 
-  it('locks the Space picker on the API door, shows the current Space, and saves members only', async () => {
+  it('locks the Space picker for a non-admin lead on the API door, shows the current Space, and saves members only', async () => {
     const snap = seedWorkspaceDataSource.loadInitialSnapshot();
     const team = snap.teams.find((t) => t.defaultSpaceId)!;
     const { calls } = mountSeededDialog({
       door: 'api',
-      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id })],
       extra: {
         [`POST /v1/teams/${team.id}/members`]: (body) =>
           Response.json(
@@ -477,7 +481,9 @@ describe('ManageTeamDialog', () => {
     const spaceSelect = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
     expect(spaceSelect.hasAttribute('data-disabled') || (spaceSelect as HTMLButtonElement).disabled).toBe(true);
     await waitFor(() => expect(spaceSelect.textContent).toContain('Product & Engineering'));
-    const reason = within(dialog).getByText("The team's Space cannot be changed here yet.");
+    const reason = within(dialog).getByText(
+      'Only organization owners and admins can change the default Space.'
+    );
     expect(spaceSelect.getAttribute('aria-describedby')).toBe(reason.id);
     expect(within(dialog).getByText(`Team Lead self-service · Manage members for @${team.handle}.`)).toBeTruthy();
     expect(within(dialog).getByText('Team Lead self-service · Members editable')).toBeTruthy();
@@ -499,7 +505,7 @@ describe('ManageTeamDialog', () => {
     const { calls } = mountSeededDialog({
       door: 'demo',
       asLead: false,
-      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering')],
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id })],
       extra: {
         [`PATCH /v1/teams/${team.id}`]: (body) => Response.json({ ...team, ...(body as object) }),
         [`POST /v1/teams/${team.id}/members`]: () =>
@@ -565,11 +571,433 @@ describe('ManageTeamDialog', () => {
     await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
   });
 
+  it('reads the Spaces again after the default Space is changed', async () => {
+    const { calls, team, dialog, spacesReads, before } = await openForWrites();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: 'Linked Default Space' }));
+    await userEvent.click(await screen.findByRole('option', { name: /None/ }));
+    // Clearing also turns the automatic Space off, and the field says so.
+    expect(
+      within(dialog).getByText('Choosing None also turns the automatic Space off.')
+    ).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
+      defaultSpaceId: null,
+      autoSpace: false,
+    });
+    await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
+  });
+
+  const HANDBOOK = '65b745b4-94e0-54c3-973e-c8f7d9271ecb';
+  const SECRETS = '0193b2c4-0000-7000-8000-0000000000c1';
+  const THEIRS = '0193b2c4-0000-7000-8000-0000000000c2';
+
+  /** An org admin on the API door, with company, private and other-team Spaces on offer. */
+  async function openAdminOnApiDoor(patch: Route) {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls } = mountSeededDialog({
+      door: 'api',
+      asLead: false,
+      spaces: [
+        spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id }),
+        spaceFixture(HANDBOOK, 'Handbook', { visibility: 'company' }),
+        spaceFixture(SECRETS, 'Secrets', { visibility: 'private' }),
+        spaceFixture(THEIRS, 'Theirs', { visibility: 'team', teamId: 'some-other-team' }),
+      ],
+      extra: { [`PATCH /v1/teams/${team.id}`]: patch },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    const picker = within(dialog).getByRole('combobox', { name: 'Linked Default Space' });
+    await waitFor(() => expect(picker.textContent).toContain('Product & Engineering'));
+    return { calls, team, dialog, picker };
+  }
+
+  it('lists only allowed Spaces for an org admin and sends defaultSpaceId in the PATCH', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls, dialog, picker } = await openAdminOnApiDoor((body) =>
+      Response.json({ ...team, ...(body as object) })
+    );
+    expect(picker.hasAttribute('data-disabled') || (picker as HTMLButtonElement).disabled).toBe(false);
+    await userEvent.click(picker);
+    const labels = (await screen.findAllByRole('option')).map((o) => o.textContent ?? '');
+    expect(labels.some((l) => l.includes('Handbook'))).toBe(true);
+    expect(labels.some((l) => l.includes('Secrets'))).toBe(false);
+    expect(labels.some((l) => l.includes('Theirs'))).toBe(false);
+    await userEvent.click(await screen.findByRole('option', { name: /Handbook/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
+      defaultSpaceId: HANDBOOK,
+    });
+  });
+
+  it('changes the default Space by keyboard', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls, dialog, picker } = await openAdminOnApiDoor((body) =>
+      Response.json({ ...team, ...(body as object) })
+    );
+    (picker as HTMLElement).focus();
+    await userEvent.keyboard('{ArrowDown}{ArrowDown}{Enter}');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(screen.queryAllByRole('dialog')).toHaveLength(0));
+    expect(calls.find((c) => c.key === `PATCH /v1/teams/${team.id}`)?.body).toEqual({
+      defaultSpaceId: HANDBOOK,
+    });
+  });
+
+  it('shows the server refusal for a Space in plain words', async () => {
+    const { dialog, picker } = await openAdminOnApiDoor(() =>
+      envelope(400, 'invalid_request', {
+        errors: [
+          {
+            field: '/defaultSpaceId',
+            code: 'invalid',
+            message: 'Choose a company Space or a Space that belongs to this team.',
+          },
+        ],
+      })
+    );
+    await userEvent.click(picker);
+    await userEvent.click(await screen.findByRole('option', { name: /Handbook/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect((await within(dialog).findByRole('alert')).textContent).toContain(
+      'Choose a company Space or a Space that belongs to this team.'
+    );
+  });
+
   it('reads the Spaces again after the team is deleted', async () => {
     const { calls, team, dialog, spacesReads, before } = await openForWrites();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Delete Team' }));
     await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm Delete' }));
     await waitFor(() => expect(spacesReads()).toBeGreaterThan(before));
     expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}`)).toBe(true);
+  });
+
+  it('lists grants for already-removed people when a later removal fails, holding Save during the check', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const spaceId = team.defaultSpaceId!;
+    let resolveList!: (response: Response) => void;
+    const listGate = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () =>
+        Response.json({
+          data: [
+            {
+              ...spaceFixture(spaceId, 'Product & Engineering'),
+              teamId: team.id,
+              access: { role: 'manager', canManage: true, canCreateAssets: true },
+            },
+          ],
+          nextCursor: null,
+        }),
+      extra: {
+        [`GET /v1/teams/${team.id}/members?limit=200`]: () =>
+          Response.json({
+            data: [
+              { userId: team.leadId, displayName: 'Lead', email: 'lead@test', isLead: true, addedAt: AT },
+              { userId: GRACE.id, displayName: GRACE.displayName, email: GRACE.email, isLead: false, addedAt: AT },
+              { userId: INVITED.id, displayName: INVITED.displayName, email: INVITED.email, isLead: false, addedAt: AT },
+            ],
+            nextCursor: null,
+          }),
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+        [`DELETE /v1/teams/${team.id}/members/${INVITED.id}`]: () => envelope(500, 'internal', { message: 'boom' }),
+        [`GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`]: () => listGate,
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Invited Member/ }));
+    const saveBtn = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+    await userEvent.click(saveBtn);
+
+    // The grants list is still unanswered: Save stays disabled meanwhile.
+    await waitFor(() => expect(saveBtn.disabled).toBe(true));
+    resolveList(
+      Response.json({
+        data: [
+          {
+            grantId: '0193b2c4-0000-7000-8000-000000000701',
+            assetId: '0193b2c4-0000-7000-8000-000000000702',
+            assetTitle: 'Budget plan',
+            role: 'viewer',
+            grantedBy: null,
+            createdAt: AT,
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    const grantsDialog = await screen.findByRole('dialog', { name: 'Direct grants still held' });
+    expect(within(grantsDialog).getByText('Budget plan')).toBeTruthy();
+    await userEvent.click(within(grantsDialog).getByRole('button', { name: 'Keep' }));
+
+    // Grace was already removed, so she got the list; the failed removal's error is
+    // waiting in the team dialog, which stays open for the retry.
+    const teamDialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    const alert = await within(teamDialog).findByRole('alert');
+    expect(alert.textContent).toContain('boom');
+    expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${GRACE.id}`)).toBe(true);
+    expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${INVITED.id}`)).toBe(true);
+  });
+
+  it('says the remaining grants could not be checked when the Spaces cannot load', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () => envelope(500, 'internal', { message: 'boom' }),
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.textContent).toContain('could not be checked');
+    expectAbsent(screen.queryByText('Direct grants still held'));
+  });
+
+  it('keeps a failed removal on screen when the caller manages none of the team Spaces', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () => Response.json({ data: [], nextCursor: null }),
+      extra: {
+        [`GET /v1/teams/${team.id}/members?limit=200`]: () =>
+          Response.json({
+            data: [
+              { userId: team.leadId, displayName: 'Lead', email: 'lead@test', isLead: true, addedAt: AT },
+              { userId: GRACE.id, displayName: GRACE.displayName, email: GRACE.email, isLead: false, addedAt: AT },
+              { userId: INVITED.id, displayName: INVITED.displayName, email: INVITED.email, isLead: false, addedAt: AT },
+            ],
+            nextCursor: null,
+          }),
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+        [`DELETE /v1/teams/${team.id}/members/${INVITED.id}`]: () => envelope(500, 'internal', { message: 'boom' }),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Invited Member/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.key === `DELETE /v1/teams/${team.id}/members/${INVITED.id}`)).toBe(true),
+    );
+    const open = await screen.findByRole('dialog', { name: 'Manage Team' });
+    expect((await within(open).findByRole('alert')).textContent).toContain('boom');
+  });
+
+  it('checks the grants against the Spaces as they are after the save, not as they were at Save', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const spaceId = team.defaultSpaceId!;
+    // No managed team Space when the dialog opens; one appears while the save runs
+    // (the removal answers after it, so only a fresh Spaces read can see it).
+    let spaceAdded = false;
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () =>
+        Response.json({
+          data: spaceAdded
+            ? [
+                {
+                  ...spaceFixture(spaceId, 'Product & Engineering'),
+                  teamId: team.id,
+                  access: { role: 'manager', canManage: true, canCreateAssets: true },
+                },
+              ]
+            : [],
+          nextCursor: null,
+        }),
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => {
+          spaceAdded = true;
+          return new Response(null, { status: 204 });
+        },
+        [`GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`]: () =>
+          Response.json({
+            data: [
+              {
+                grantId: '0193b2c4-0000-7000-8000-000000000701',
+                assetId: '0193b2c4-0000-7000-8000-000000000702',
+                assetTitle: 'Budget plan',
+                role: 'viewer',
+                grantedBy: null,
+                createdAt: AT,
+              },
+            ],
+            nextCursor: null,
+          }),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+
+    expect(await screen.findByText('Budget plan')).toBeTruthy();
+    expect(screen.getByText('Direct grants still held')).toBeTruthy();
+    expect(
+      calls.some(
+        (c) => c.key === `GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`,
+      ),
+    ).toBe(true);
+  });
+
+  it('holds Save through the Spaces read after a removal, and warns when that read fails', async () => {
+    let removed = false;
+    let readsAfterRemoval = 0;
+    let failRead: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      failRead = resolve;
+    });
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: async () => {
+        // The first read after the removal is the mutation's own, under its pending state.
+        if (!removed || ++readsAfterRemoval === 1) return Response.json({ data: [], nextCursor: null });
+        await gate;
+        return envelope(500, 'internal_error');
+      },
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => {
+          removed = true;
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    const save = within(dialog).getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement;
+    await userEvent.click(save);
+    await waitFor(() => expect(readsAfterRemoval).toBe(2));
+    await waitFor(() => expect(save.disabled).toBe(true));
+
+    failRead();
+    expect(await within(dialog).findByText(/could not be checked because the Spaces could not be loaded/)).toBeTruthy();
+    expect(save.disabled).toBe(false);
+  });
+
+  it('keeps a saved default Space in the demo context when a member removal then fails', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: [spaceFixture(team.defaultSpaceId!, 'Product & Engineering', { teamId: team.id })],
+      extra: {
+        [`PATCH /v1/teams/${team.id}`]: () => Response.json({ ...team, defaultSpaceId: null }),
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () =>
+          envelope(500, 'internal_error'),
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /Space/ }));
+    await userEvent.click(await screen.findByRole('option', { name: 'None (No default Space)' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect(await within(dialog).findByRole('alert')).toBeTruthy();
+    expect(screen.getByTestId('default-space').textContent).toBe('none');
+  });
+
+  it('closing Manage Team while the grants load cancels it: the grants dialog never opens', async () => {
+    const snap = seedWorkspaceDataSource.loadInitialSnapshot();
+    const team = snap.teams.find((t) => t.defaultSpaceId)!;
+    const spaceId = team.defaultSpaceId!;
+    let resolveList!: (response: Response) => void;
+    const listGate = new Promise<Response>((resolve) => {
+      resolveList = resolve;
+    });
+    const { calls } = mountSeededDialog({
+      door: 'demo',
+      asLead: false,
+      spaces: () =>
+        Response.json({
+          data: [
+            {
+              ...spaceFixture(spaceId, 'Product & Engineering'),
+              teamId: team.id,
+              access: { role: 'manager', canManage: true, canCreateAssets: true },
+            },
+          ],
+          nextCursor: null,
+        }),
+      extra: {
+        [`DELETE /v1/teams/${team.id}/members/${GRACE.id}`]: () => new Response(null, { status: 204 }),
+        [`GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`]: () =>
+          listGate,
+      },
+    });
+    await userEvent.click(await screen.findByRole('button', { name: 'Open team dialog' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Manage Team' });
+    await within(dialog).findByText('Grace Hopper');
+    await userEvent.click(within(dialog).getByRole('button', { name: /Grace Hopper/ }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    // The grants list is in flight (Save held) when the team dialog is closed.
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.key ===
+            `GET /v1/workspace/spaces/${spaceId}/members/${GRACE.id}/remaining-direct-grants?limit=100`,
+        ),
+      ).toBe(true),
+    );
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => {
+      expectAbsent(screen.queryByRole('dialog', { name: 'Manage Team' }));
+    });
+
+    resolveList(
+      Response.json({
+        data: [
+          {
+            grantId: '0193b2c4-0000-7000-8000-000000000701',
+            assetId: '0193b2c4-0000-7000-8000-000000000702',
+            assetTitle: 'Budget plan',
+            role: 'viewer',
+            grantedBy: null,
+            createdAt: AT,
+          },
+        ],
+        nextCursor: null,
+      }),
+    );
+    await tick();
+    expectAbsent(screen.queryByText('Direct grants still held'));
+    expectAbsent(screen.queryByText('Budget plan'));
   });
 });

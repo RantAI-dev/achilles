@@ -133,6 +133,40 @@ impl WorkspaceService {
         };
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // Same canonical order as the Space PATCH: a named team is KEY SHAREd before
+        // the INSERT's own foreign-key check would take it. A missing team reads
+        // nothing here and the INSERT answers exactly as before.
+        if let Some(team_id) = input.team_id {
+            sqlx::query("SELECT id FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
+                .bind(caller.org_id)
+                .bind(team_id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        // A Team Space rejudges standing under that lock, on this transaction: a
+        // lead transfer, an admin demotion or a deactivation committed while this
+        // request waited for the team row is what answers, so an outgoing lead
+        // cannot create the Space after losing lead standing. The KEY SHARE
+        // above conflicts with the transfer's team row lock, so the two
+        // serialize here. Active standing is unconditional (a deactivated lead's
+        // retained `team#lead` tuple never passes), and the creation policy is
+        // re-evaluated with the live role, so a caller who lost admin standing
+        // under `admins_only` is refused even while still leading the team.
+        if input.visibility == SpaceVisibility::Team
+            && let Some(team_id) = input.team_id
+        {
+            let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+            if !active {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            if !self.caller_can_create_on(&mut tx, &live, policy).await? {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            if !live.is_org_admin() && !self.check_team_on(&mut tx, &live, team_id, "lead").await? {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            team_lead = !live.is_org_admin();
+        }
         sqlx::query(
             "INSERT INTO workspace_spaces \
              (id, org_id, name, description, visibility, default_access, team_id, \

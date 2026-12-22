@@ -30,7 +30,10 @@ impl LinkedMeetingReader<PgConnection> for PgLinkedMeetingReader {
         Box::pin(async move {
             let snapshot = read_family(conn, org_id, calendar_event_id)
                 .await
-                .map_err(|err| ConferenceError::Internal(err.to_string()))?;
+                .map_err(|err| ConferenceError::Internal {
+                    retry: achilles_db::retry_class(&err),
+                    message: err.to_string(),
+                })?;
             Ok(snapshot.linked_meeting(meeting_id).map(
                 |(host_user_id, title, attendee_user_ids)| LinkedMeeting {
                     host_user_id,

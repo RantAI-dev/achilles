@@ -14,6 +14,7 @@ import { type Asset, type AssetKind, syncOrgTuples } from "./workspace-fixtures.
 
 export const CRDT = "/v1/crdt";
 export const ASSETS = "/v1/workspace/assets";
+export const GROUPS = "/v1/user-groups";
 /** The root fragment of a document (doc-schema.v1.json rootFragment). */
 export const ROOT = "default";
 export const ONE_MIB = 1024 * 1024;
@@ -325,6 +326,45 @@ export async function createAsset(target: ContractTarget, who: Person, kind: Ass
 export async function grant(target: ContractTarget, owner: Person, assetId: string, who: Person, role: GrantRole): Promise<void> {
   const res = await api(target, "POST", `${ASSETS}/${assetId}/grants`, { cookie: owner.cookie, body: { email: who.email, role } });
   await json(res, 201);
+}
+
+/** A grant row as the sharing routes return it; only the fields the helpers below use. */
+export interface GrantRow {
+  id: string;
+  role: GrantRole;
+}
+
+/** Grants `who` `role` on `assetId`, as `owner`, and returns the new grant's id (201). */
+export async function grantWithId(target: ContractTarget, owner: Person, assetId: string, who: Person, role: GrantRole): Promise<string> {
+  const res = await api(target, "POST", `${ASSETS}/${assetId}/grants`, { cookie: owner.cookie, body: { email: who.email, role } });
+  return (await json<GrantRow>(res, 201)).id;
+}
+
+/** Grants the user group `groupId` `role` on `assetId`, as `owner`, and returns the new grant's id (201). */
+export async function grantGroup(target: ContractTarget, owner: Person, assetId: string, groupId: string, role: GrantRole): Promise<string> {
+  const res = await api(target, "POST", `${ASSETS}/${assetId}/grants`, { cookie: owner.cookie, body: { groupId, role } });
+  return (await json<GrantRow>(res, 201)).id;
+}
+
+/** Deletes one grant as `owner` (204). */
+export async function deleteGrant(target: ContractTarget, owner: Person, assetId: string, grantId: string): Promise<void> {
+  const res = await api(target, "DELETE", `${ASSETS}/${assetId}/grants/${grantId}`, { cookie: owner.cookie });
+  expect(res.status).toBe(204);
+}
+
+/** Changes one grant's role as `owner` (200, and the returned row carries the new role). */
+export async function setGrantRole(target: ContractTarget, owner: Person, assetId: string, grantId: string, role: GrantRole): Promise<void> {
+  const res = await api(target, "PATCH", `${ASSETS}/${assetId}/grants/${grantId}`, { cookie: owner.cookie, body: { role } });
+  const updated = await json<GrantRow>(res, 200);
+  expect(updated.id).toBe(grantId);
+  expect(updated.role).toBe(role);
+}
+
+/** Creates a user group holding `memberIds` as `caller` (201) and returns its id. */
+export async function createGroup(target: ContractTarget, caller: Person, memberIds: string[]): Promise<string> {
+  const handle = `g-${Bun.randomUUIDv7().replaceAll("-", "").slice(-12)}`;
+  const res = await api(target, "POST", GROUPS, { cookie: caller.cookie, body: { handle, name: "Launch crew", memberIds } });
+  return (await json<{ id: string }>(res, 201)).id;
 }
 
 /** A new organization with its owner and one doc the owner made. Org tuples are synced so grants work. */

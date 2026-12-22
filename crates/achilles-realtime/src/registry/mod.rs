@@ -40,9 +40,9 @@ impl Default for RegistrySettings {
     fn default() -> Self {
         Self {
             max_pending: 1_000,
-            max_pending_per_ip: 20,
+            max_pending_per_ip: 64,
             max_gateway_per_user: 10,
-            max_document_per_user: 12,
+            max_document_per_user: 32,
             revalidate_interval: Duration::from_secs(60),
             dependency_timeout: Duration::from_secs(5),
         }

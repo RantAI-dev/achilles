@@ -13,7 +13,17 @@ export const HANDLE_RE = /^[a-z0-9][a-z0-9_-]{0,49}$/;
 const MAX_NAME_LEN = 120;
 const MAX_DESCRIPTION_LEN = 500;
 const CREATE_TEAM_KEYS = new Set(['handle', 'name', 'description', 'leadId', 'memberIds', 'autoSpace']);
-const PATCH_TEAM_KEYS = new Set(['handle', 'name', 'description', 'leadId', 'autoSpace']);
+const PATCH_TEAM_KEYS = new Set([
+  'handle',
+  'name',
+  'description',
+  'leadId',
+  'autoSpace',
+  'defaultSpaceId',
+]);
+
+/** The one message every refused default Space gives, as on the server. */
+export const DEFAULT_SPACE_MESSAGE = 'Choose a company Space or a Space that belongs to this team.';
 
 export function isEligibleTeamMember(store: DemoStore, orgId: string, userId: string): boolean {
   const membership = store.findMembership(orgId, userId);
@@ -65,13 +75,28 @@ export function validateCreateTeamShape(obj: Record<string, unknown>): FieldErro
   return errors;
 }
 
-export function validateCreateTeamDomain(
-  store: DemoStore,
-  orgId: string,
+const LEAD_MESSAGE = 'Lead must be an active or invited non-guest member of this organization.';
+const MEMBER_MESSAGE = 'Every member must be an active or invited non-guest member of this organization.';
+
+export interface CreateTeamInput {
+  handle: string;
+  name: string;
+  description: string;
+  leadId: string;
+  memberIds: string[];
+  autoSpace: boolean;
+}
+
+/**
+ * The body's own rules: handle, name, description and the UUID syntax of `leadId`/`memberIds`.
+ * A refused id keeps its slot as null so the caller can still judge the parsed ones; one
+ * message covers a malformed id and an ineligible member alike, as before.
+ */
+export function validateCreateTeamPure(
   obj: Record<string, unknown>
 ):
-  | { ok: true; handle: string; name: string; description: string; leadId: string; memberIds: string[]; autoSpace: boolean }
-  | { ok: false; errors: FieldError[] } {
+  | { ok: true; value: CreateTeamInput }
+  | { ok: false; errors: FieldError[]; leadId: string | null; memberIds: (string | null)[] } {
   const handle = obj.handle as string;
   const rawName = obj.name as string;
   const rawDesc = (obj.description as string | null | undefined) ?? '';
@@ -95,40 +120,47 @@ export function validateCreateTeamDomain(
   if (!descRes.ok) errors.push(descRes.error);
 
   const leadId = parseUuid(rawLeadId);
-  if (!leadId || !isEligibleTeamMember(store, orgId, leadId)) {
-    errors.push(
-      fieldError('/leadId', 'invalid', 'Lead must be an active or invited non-guest member of this organization.')
-    );
-  }
+  if (!leadId) errors.push(fieldError('/leadId', 'invalid', LEAD_MESSAGE));
 
-  const memberIds: string[] = [];
-  rawMemberIds.forEach((rawId, idx) => {
+  const memberIds: (string | null)[] = rawMemberIds.map((rawId, idx) => {
     const parsedId = parseUuid(rawId);
-    if (!parsedId || !isEligibleTeamMember(store, orgId, parsedId)) {
-      errors.push(
-        fieldError(
-          `/memberIds/${idx}`,
-          'invalid',
-          'Every member must be an active or invited non-guest member of this organization.'
-        )
-      );
-    } else {
-      memberIds.push(parsedId);
-    }
+    if (!parsedId) errors.push(fieldError(`/memberIds/${idx}`, 'invalid', MEMBER_MESSAGE));
+    return parsedId;
   });
 
   if (errors.length > 0) {
-    return { ok: false, errors };
+    return { ok: false, errors, leadId, memberIds };
   }
   return {
     ok: true,
-    handle,
-    name: nameRes.ok ? nameRes.value : '',
-    description: descRes.ok ? descRes.value : '',
-    leadId: leadId!,
-    memberIds,
-    autoSpace,
+    value: {
+      handle,
+      name: nameRes.ok ? nameRes.value : '',
+      description: descRes.ok ? descRes.value : '',
+      leadId: leadId!,
+      memberIds: memberIds as string[],
+      autoSpace,
+    },
   };
+}
+
+/** Whether each parsed lead/member may join: active or invited, never a guest, in this org. */
+export function createTeamEligibilityErrors(
+  store: DemoStore,
+  orgId: string,
+  leadId: string | null,
+  memberIds: readonly (string | null)[]
+): FieldError[] {
+  const errors: FieldError[] = [];
+  if (leadId !== null && !isEligibleTeamMember(store, orgId, leadId)) {
+    errors.push(fieldError('/leadId', 'invalid', LEAD_MESSAGE));
+  }
+  memberIds.forEach((userId, idx) => {
+    if (userId !== null && !isEligibleTeamMember(store, orgId, userId)) {
+      errors.push(fieldError(`/memberIds/${idx}`, 'invalid', MEMBER_MESSAGE));
+    }
+  });
+  return errors;
 }
 
 /**
@@ -145,6 +177,9 @@ export function validatePatchTeamShape(obj: Record<string, unknown>): FieldError
   if ('autoSpace' in obj && obj.autoSpace !== null && typeof obj.autoSpace !== 'boolean') {
     errors.push(fieldError('/autoSpace', 'invalid_type', 'autoSpace must be a boolean.'));
   }
+  if ('defaultSpaceId' in obj && obj.defaultSpaceId !== null && typeof obj.defaultSpaceId !== 'string') {
+    errors.push(fieldError('/defaultSpaceId', 'invalid_type', 'defaultSpaceId must be a string.'));
+  }
   return errors;
 }
 
@@ -153,7 +188,15 @@ export function validatePatchTeamFields(
   orgId: string,
   obj: Record<string, unknown>
 ):
-  | { ok: true; handle?: string; name?: string; description?: string; leadId?: string; autoSpace?: boolean }
+  | {
+      ok: true;
+      handle?: string;
+      name?: string;
+      description?: string;
+      leadId?: string;
+      autoSpace?: boolean;
+      defaultSpaceId?: string | null;
+    }
   | { ok: false; errors: FieldError[] } {
   const errors: FieldError[] = [];
   let handle: string | undefined;
@@ -161,6 +204,7 @@ export function validatePatchTeamFields(
   let description: string | undefined;
   let leadId: string | undefined;
   let autoSpace: boolean | undefined;
+  let defaultSpaceId: string | null | undefined;
 
   if ('handle' in obj) {
     if (obj.handle === null) errors.push(fieldError('/handle', 'invalid', 'Handle cannot be null.'));
@@ -217,8 +261,21 @@ export function validatePatchTeamFields(
     } else autoSpace = obj.autoSpace;
   }
 
+  // `null` clears the link; a malformed id gets the same message as every refused Space.
+  if ('defaultSpaceId' in obj) {
+    if (obj.defaultSpaceId === null) defaultSpaceId = null;
+    else if (typeof obj.defaultSpaceId !== 'string') {
+      errors.push(fieldError('/defaultSpaceId', 'invalid_type', 'defaultSpaceId must be a string.'));
+    } else {
+      const parsed = parseUuid(obj.defaultSpaceId);
+      if (!parsed) {
+        errors.push(fieldError('/defaultSpaceId', 'invalid', DEFAULT_SPACE_MESSAGE));
+      } else defaultSpaceId = parsed;
+    }
+  }
+
   if (errors.length > 0) {
     return { ok: false, errors };
   }
-  return { ok: true, handle, name, description, leadId, autoSpace };
+  return { ok: true, handle, name, description, leadId, autoSpace, defaultSpaceId };
 }

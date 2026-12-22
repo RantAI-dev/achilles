@@ -86,8 +86,11 @@ impl CallService {
         };
         let participant_row_id: Uuid = p_row.try_get("id")?;
         let state_str: String = p_row.try_get("state")?;
-        let state = CallParticipantState::parse(&state_str)
-            .ok_or_else(|| MeetingError::Internal(format!("unknown state: {state_str}")))?;
+        let state =
+            CallParticipantState::parse(&state_str).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown state: {state_str}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
 
         if state == CallParticipantState::Declined {
             let view =

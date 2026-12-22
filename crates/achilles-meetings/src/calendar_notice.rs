@@ -178,9 +178,10 @@ pub(crate) async fn settle_on(
                 .await
                 .map_err(db_err)?;
             if attempt + 1 == MAX_SETTLE_TRIES {
-                return Err(ConferenceError::Internal(
-                    "calendar notice kept changing under the meeting lock".to_owned(),
-                ));
+                return Err(ConferenceError::Internal {
+                    message: "calendar notice kept changing under the meeting lock".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
             current = linked_now;
             continue;
@@ -201,9 +202,10 @@ pub(crate) async fn settle_on(
         release_settle_savepoint(conn).await?;
         return Ok(outcome);
     }
-    Err(ConferenceError::Internal(
-        "calendar notice kept changing under the meeting lock".to_owned(),
-    ))
+    Err(ConferenceError::Internal {
+        message: "calendar notice kept changing under the meeting lock".to_owned(),
+        retry: achilles_core::error::RetryClass::Refused,
+    })
 }
 
 /// Step 5 of the settle, with the meeting locked and the second calendar answer in

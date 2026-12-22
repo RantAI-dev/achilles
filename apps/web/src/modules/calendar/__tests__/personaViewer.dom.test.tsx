@@ -13,6 +13,7 @@ import usersFixture from '../../../demo/fixtures/users.json';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!;
@@ -101,7 +102,7 @@ describe('persona switch viewer', () => {
     expect(screen.getByRole('button', { name: 'Accept' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Maybe' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Decline' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Cancel Event' }));
   }, 20_000);
 });

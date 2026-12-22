@@ -6,6 +6,7 @@ import {
   handleListAssets,
   handleMoveAsset,
   handleRenameAsset,
+  handleUpdateAssetAiExclusion,
 } from './workspaceAssets';
 import { handleStarAsset, handleUnstarAsset } from './workspaceAssetStars';
 import { handleCreateGrant, handleDeleteGrant, handleListGrants, handleUpdateGrant } from './workspaceGrants';
@@ -18,11 +19,23 @@ import {
 } from './workspaceShareLinks';
 import { handleGetWorkspaceSettings, handlePatchWorkspaceSettings } from './workspaceSettings';
 import {
+  handleListRemainingDirectGrants,
+  handleRemoveAllRemainingDirectGrants,
+} from './workspaceRemainingGrants';
+import {
   handleListSpaceMembers,
   handleRemoveSpaceMember,
   handleSetSpaceMember,
 } from './workspaceSpaceMembers';
-import { handleCreateSpace, handleGetSpace, handleListSpaces, handleUpdateSpace } from './workspaceSpaces';
+import {
+  handleCreateSpace,
+  handleDeleteSpace,
+  handleGetSpace,
+  handleListSpaceRecovery,
+  handleListSpaces,
+  handleRecoverSpace,
+  handleUpdateSpace,
+} from './workspaceSpaces';
 import {
   handleAttachWorkspaceFile,
   handleCreateWorkspaceUpload,
@@ -43,16 +56,29 @@ type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 /** `[pattern, caller, methods]` rows that `transport.ts` turns into routes; `'json'` marks axum's `Json` extractor. */
 export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler | [RouteHandler, 'json']>][] = [
   ['/v1/workspace/spaces', true, { GET: handleListSpaces, POST: handleCreateSpace }],
-  ['/v1/workspace/spaces/:spaceId', true, { GET: handleGetSpace, PATCH: handleUpdateSpace }],
+  ['/v1/workspace/spaces/recovery', true, { GET: handleListSpaceRecovery }],
+  ['/v1/workspace/spaces/:spaceId/recover', true, { POST: handleRecoverSpace }],
+  ['/v1/workspace/spaces/:spaceId', true, { GET: handleGetSpace, PATCH: handleUpdateSpace, DELETE: handleDeleteSpace }],
   ['/v1/workspace/spaces/:spaceId/members', true, { GET: handleListSpaceMembers }],
   [
     '/v1/workspace/spaces/:spaceId/members/:userId',
     true,
     { PUT: handleSetSpaceMember, DELETE: handleRemoveSpaceMember },
   ],
+  [
+    '/v1/workspace/spaces/:spaceId/members/:userId/remaining-direct-grants',
+    true,
+    { GET: handleListRemainingDirectGrants },
+  ],
+  [
+    '/v1/workspace/spaces/:spaceId/members/:userId/remaining-direct-grants/remove-all',
+    true,
+    { POST: handleRemoveAllRemainingDirectGrants },
+  ],
   ['/v1/workspace/settings', true, { GET: handleGetWorkspaceSettings, PATCH: handlePatchWorkspaceSettings }],
   ['/v1/workspace/assets', true, { GET: handleListAssets, POST: handleCreateAsset }],
   ['/v1/workspace/assets/:assetId', true, { GET: handleGetAsset, PATCH: handleRenameAsset, DELETE: handlePurgeAsset }],
+  ['/v1/workspace/assets/:assetId/ai-exclusion', true, { PATCH: handleUpdateAssetAiExclusion }],
   ['/v1/workspace/assets/:assetId/trash', true, { POST: handleTrashAsset }],
   ['/v1/workspace/assets/:assetId/restore', true, { POST: handleRestoreAsset }],
   ['/v1/workspace/trash/empty', true, { POST: handleEmptyTrash }],

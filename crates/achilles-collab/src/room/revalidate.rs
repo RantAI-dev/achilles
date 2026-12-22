@@ -12,7 +12,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use achilles_auth::SessionContext;
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use uuid::Uuid;
 
 use super::{Checked, Room};
@@ -56,7 +56,7 @@ impl Targets {
 /// current one is applied. Its dones fire after that next round, never after the current one.
 pub(crate) struct PendingRecheck {
     targets: Targets,
-    dones: Vec<oneshot::Sender<()>>,
+    dones: Vec<oneshot::Sender<bool>>,
 }
 
 impl Room {
@@ -78,7 +78,7 @@ impl Room {
 
     /// Asks for a round covering `user` (every member for `None`). `done` fires after a round
     /// that started at or after this call has been applied, or when the room ends.
-    pub(crate) async fn start_checks(&mut self, user: Option<Uuid>, done: oneshot::Sender<()>) {
+    pub(crate) async fn start_checks(&mut self, user: Option<Uuid>, done: oneshot::Sender<bool>) {
         let targets = match user {
             Some(user) => Targets::One(user),
             None => Targets::All,
@@ -90,7 +90,7 @@ impl Room {
         }
     }
 
-    fn merge_pending(&mut self, targets: Targets, done: Option<oneshot::Sender<()>>) {
+    fn merge_pending(&mut self, targets: Targets, done: Option<oneshot::Sender<bool>>) {
         match &mut self.pending_recheck {
             Some(pending) => {
                 pending.targets =
@@ -110,21 +110,22 @@ impl Room {
 
     /// Spawns the checks for one round; true when a task was spawned. An empty round completes
     /// at once: its dones fire now.
-    fn start_round(&mut self, targets: Targets, dones: Vec<oneshot::Sender<()>>) -> bool {
+    fn start_round(&mut self, targets: Targets, dones: Vec<oneshot::Sender<bool>>) -> bool {
         let members = self.round_targets(&targets);
         if members.is_empty() {
             for done in dones {
-                let _ = done.send(());
+                let _ = done.send(true);
             }
             return false;
         }
         self.round_dones = dones;
         let access = Arc::clone(&self.shared.access);
+        let checks = Arc::clone(&self.shared.checks);
         let limit = self.shared.config.store_timeout;
         let asset_id = self.asset_id;
         let tx = self.check_tx.clone();
         self.check_handle = Some(tokio::spawn(async move {
-            let results = run_checks(access, asset_id, limit, members).await;
+            let results = run_checks(access, checks, asset_id, limit, members).await;
             let _ = tx.send(results);
         }));
         true
@@ -144,10 +145,10 @@ impl Room {
     }
 
     /// The round in flight ended without putting answers on the channel (its task panicked):
-    /// applying no answers counts every member as unavailable, which keeps its access; the
-    /// waiters fire and the next round can start.
+    /// no member is closed; the waiters learn that the round did not finish, and the next
+    /// round can start.
     pub(crate) async fn on_round_lost(&mut self) {
-        self.on_checks(Vec::new()).await;
+        self.finish_round(false);
     }
 
     /// The round task has ended, however it ended. Answers it sent before ending are applied
@@ -165,9 +166,15 @@ impl Room {
     /// Applies one round's answers, fires its dones, and starts the merged next round if a
     /// recheck arrived meanwhile.
     pub(crate) async fn on_checks(&mut self, results: Vec<Checked>) {
-        self.apply_checks(results);
+        let finished = self.apply_checks(results);
+        self.finish_round(finished);
+    }
+
+    /// Ends the round in flight: its waiters learn whether it finished, and a recheck
+    /// that merged meanwhile starts the next round.
+    fn finish_round(&mut self, finished: bool) {
         self.check_handle.take();
-        self.fire_round_done();
+        self.fire_round_done(finished);
         if let Some(pending) = self.pending_recheck.take() {
             self.start_round(pending.targets, pending.dones);
         }
@@ -176,31 +183,34 @@ impl Room {
     /// Fires the dones of the round in flight and of the merged next round. Called when the
     /// room ends, so a waiting recheck never waits forever.
     pub(crate) fn fire_checks_done(&mut self) {
-        self.fire_round_done();
+        self.fire_round_done(true);
         if let Some(pending) = self.pending_recheck.take() {
             for done in pending.dones {
-                let _ = done.send(());
+                let _ = done.send(true);
             }
         }
     }
 
-    fn fire_round_done(&mut self) {
+    fn fire_round_done(&mut self, finished: bool) {
         for done in self.round_dones.drain(..) {
-            let _ = done.send(());
+            let _ = done.send(finished);
         }
     }
 
     /// Applies a round's answers. A member whose access is gone, moved to another org, or dropped
     /// from editor is closed 4403; a member whose check was unavailable keeps its access.
-    pub(crate) fn apply_checks(&mut self, results: Vec<Checked>) {
+    /// Returns whether every member still present got an answer: an unavailable check
+    /// says no, a member who left meanwhile says nothing.
+    pub(crate) fn apply_checks(&mut self, results: Vec<Checked>) -> bool {
         let mut forbidden = Vec::new();
+        let mut finished = true;
         for (conn, answer) in results {
             let org_id = self.org_id;
             let Some(member) = self.members.get_mut(&conn) else {
                 continue;
             };
             match answer {
-                Err(_) => {}
+                Err(_) => finished = false,
                 Ok(None) => forbidden.push(conn),
                 Ok(Some(access)) => {
                     if access.org_id != org_id
@@ -215,12 +225,15 @@ impl Room {
             }
         }
         self.close_conns(forbidden, Close::coded(CLOSE_FORBIDDEN));
+        finished
     }
 }
 
-/// Runs one round's checks, at most [`CONCURRENT_CHECKS`] in flight, and collects the answers.
+/// Runs one round's checks, at most [`CONCURRENT_CHECKS`] in flight per round and at
+/// most the shared semaphore's permits across the process, and collects the answers.
 async fn run_checks(
     access: Arc<dyn AccessCheck>,
+    checks: Arc<Semaphore>,
     asset_id: Uuid,
     limit: Duration,
     targets: Vec<(Uuid, SessionContext)>,
@@ -230,7 +243,14 @@ async fn run_checks(
         let checks: Vec<BoxFuture<'static, Checked>> = chunk
             .iter()
             .map(|(conn, session)| {
-                check_one(Arc::clone(&access), *conn, session.clone(), asset_id, limit)
+                check_one(
+                    Arc::clone(&access),
+                    Arc::clone(&checks),
+                    *conn,
+                    session.clone(),
+                    asset_id,
+                    limit,
+                )
             })
             .collect();
         results.extend(join_all(checks).await);
@@ -238,16 +258,23 @@ async fn run_checks(
     results
 }
 
-/// One member's access check. A check that does not answer within `limit` is unavailable, which
-/// keeps the member: a slow access service must not close every socket of the room.
+/// One member's access check. A permit is taken before the timeout starts, so the
+/// process-wide bound counts checks in flight, not checks past their wait. A check
+/// that does not answer within `limit` is unavailable, which keeps the member: a slow
+/// access service must not close every socket of the room.
 fn check_one(
     access: Arc<dyn AccessCheck>,
+    checks: Arc<Semaphore>,
     conn: Uuid,
     session: SessionContext,
     asset_id: Uuid,
     limit: Duration,
 ) -> BoxFuture<'static, Checked> {
     Box::pin(async move {
+        let _permit = match checks.acquire().await {
+            Ok(permit) => permit,
+            Err(_) => return (conn, Err(AccessError::Unavailable)),
+        };
         let answer = match tokio::time::timeout(limit, access.document(&session, asset_id)).await {
             Ok(answer) => answer,
             Err(_) => Err(AccessError::Unavailable),
@@ -299,6 +326,7 @@ mod tests {
     use std::any::Any;
     use std::collections::HashMap;
     use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
 
     use achilles_auth::OrgRole;
     use achilles_crdt::{
@@ -415,8 +443,14 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_finished_rounds_queued_answers_are_applied_not_taken_for_lost() {
+    /// A room with one editor member and one round waiter, for the finished tests.
+    fn room_with_member() -> (
+        Room,
+        Uuid,
+        Arc<Outbox>,
+        oneshot::Receiver<bool>,
+        tokio::sync::mpsc::UnboundedSender<Vec<Checked>>,
+    ) {
         let org_id = Uuid::now_v7();
         let asset_id = Uuid::now_v7();
         let conn = Uuid::now_v7();
@@ -441,8 +475,10 @@ mod tests {
                 Duration::from_secs(60),
             )),
             loads: Arc::new(Semaphore::new(1)),
+            checks: Arc::new(Semaphore::new(1)),
             caps: Caps {
                 max_rooms: 0,
+                max_rooms_per_org: 0,
                 byte_cap: 0,
                 org_cap: 0,
             },
@@ -454,7 +490,7 @@ mod tests {
         });
         let outbox = Outbox::new(1024);
         let (check_tx, check_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (done_tx, mut done_rx) = oneshot::channel();
+        let (done_tx, done_rx) = oneshot::channel();
         let mut room = Room {
             shared,
             asset_id,
@@ -493,6 +529,12 @@ mod tests {
                 ever_aware: false,
             },
         );
+        (room, conn, outbox, done_rx, check_tx)
+    }
+
+    #[tokio::test]
+    async fn a_finished_rounds_queued_answers_are_applied_not_taken_for_lost() {
+        let (mut room, conn, outbox, mut done_rx, check_tx) = room_with_member();
         // The round task answers (the member is revoked) and ends before the actor looks.
         room.check_handle = Some(tokio::spawn(async move {
             let _ = check_tx.send(vec![(conn, Ok(None))]);
@@ -518,5 +560,140 @@ mod tests {
         ));
         done_rx.try_recv().expect("the round's waiter fired");
         assert!(room.check_handle.is_none(), "the next round can start");
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_answer_keeps_the_member_and_says_unfinished() {
+        let (mut room, conn, _outbox, mut done_rx, _check_tx) = room_with_member();
+        room.on_checks(vec![(conn, Err(AccessError::Unavailable))])
+            .await;
+        assert!(
+            room.members.get(&conn).is_some(),
+            "an unavailable check never closes anyone"
+        );
+        assert!(
+            !done_rx.try_recv().expect("the waiter fired"),
+            "the round did not finish"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_answer_for_a_member_who_left_says_finished() {
+        let (mut room, conn, _outbox, mut done_rx, _check_tx) = room_with_member();
+        room.on_checks(vec![(Uuid::now_v7(), Err(AccessError::Unavailable))])
+            .await;
+        assert!(
+            room.members.get(&conn).is_some(),
+            "the present member is untouched"
+        );
+        assert!(
+            done_rx.try_recv().expect("the waiter fired"),
+            "a member who left says yes"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lost_round_says_unfinished_and_keeps_the_member() {
+        let (mut room, conn, _outbox, mut done_rx, _check_tx) = room_with_member();
+        room.on_round_lost().await;
+        assert!(
+            room.members.get(&conn).is_some(),
+            "a lost round closes nobody"
+        );
+        assert!(
+            !done_rx.try_recv().expect("the waiter fired"),
+            "a panicked or vanished round did not finish"
+        );
+    }
+
+    /// Records concurrency and holds every check on a gate until the test opens it.
+    struct CountingAccess {
+        entered: Arc<std::sync::atomic::AtomicUsize>,
+        entered_tx: watch::Sender<usize>,
+        current: Arc<std::sync::atomic::AtomicUsize>,
+        max: Arc<std::sync::atomic::AtomicUsize>,
+        gate: watch::Sender<bool>,
+    }
+
+    impl AccessCheck for CountingAccess {
+        fn document<'a>(
+            &'a self,
+            _session: &'a SessionContext,
+            _asset_id: Uuid,
+        ) -> BoxFuture<'a, Result<Option<DocumentAccess>, AccessError>> {
+            Box::pin(async move {
+                let n = self.entered.fetch_add(1, Ordering::SeqCst) + 1;
+                let _ = self.entered_tx.send(n);
+                let now = self.current.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max.fetch_max(now, Ordering::SeqCst);
+                let mut gate = self.gate.subscribe();
+                let _ = gate.wait_for(|open| *open).await;
+                self.current.fetch_sub(1, Ordering::SeqCst);
+                Ok(None)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn access_checks_across_rounds_never_exceed_the_shared_permits() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let entered = Arc::new(AtomicUsize::new(0));
+        let current = Arc::new(AtomicUsize::new(0));
+        let max = Arc::new(AtomicUsize::new(0));
+        let (gate_tx, _gate_rx) = watch::channel(false);
+        let (entered_tx, mut entered_rx) = watch::channel(0_usize);
+        let access: Arc<dyn AccessCheck> = Arc::new(CountingAccess {
+            entered: Arc::clone(&entered),
+            entered_tx,
+            current: Arc::clone(&current),
+            max: Arc::clone(&max),
+            gate: gate_tx.clone(),
+        });
+        let checks = Arc::new(Semaphore::new(4));
+        let asset_id = Uuid::now_v7();
+        let mut handles = Vec::new();
+        for _room in 0..6 {
+            let members: Vec<(Uuid, SessionContext)> = (0..8)
+                .map(|_| {
+                    (
+                        Uuid::now_v7(),
+                        SessionContext {
+                            session_id: Uuid::now_v7(),
+                            user_id: Uuid::now_v7(),
+                            org_id: Uuid::now_v7(),
+                            org_role: OrgRole::Member,
+                        },
+                    )
+                })
+                .collect();
+            let access = Arc::clone(&access);
+            let checks = Arc::clone(&checks);
+            handles.push(tokio::spawn(async move {
+                run_checks(access, checks, asset_id, Duration::from_secs(30), members).await
+            }));
+        }
+        tokio::time::timeout(Duration::from_secs(10), entered_rx.wait_for(|n| *n >= 4))
+            .await
+            .expect("four checks enter within the bound")
+            .unwrap();
+        assert_eq!(
+            max.load(Ordering::SeqCst),
+            4,
+            "four in flight while the gate is held, never more"
+        );
+        let _ = gate_tx.send(true);
+        for handle in handles {
+            let answers = tokio::time::timeout(Duration::from_secs(10), handle)
+                .await
+                .expect("the rounds finish within the bound")
+                .unwrap();
+            assert_eq!(answers.len(), 8);
+        }
+        assert_eq!(
+            max.load(Ordering::SeqCst),
+            4,
+            "the cap held across every round"
+        );
     }
 }

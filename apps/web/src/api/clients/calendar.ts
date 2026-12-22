@@ -155,8 +155,9 @@ export function getEvent(t: Transport, eventId: string, signal?: AbortSignal): P
 }
 
 /** A room clash is `ApiError` 409 `room_booking_conflict`; an archived room is 409 `conflict`. */
-export function createEvent(t: Transport, body: CreateEventRequest): Promise<EventResponse> {
-  return t.request<EventResponse>({ method: 'POST', path: '/v1/calendar/events', body });
+export function createEvent(t: Transport, body: CreateEventRequest, idempotencyKey?: string): Promise<EventResponse> {
+  const headers = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
+  return t.request<EventResponse>({ method: 'POST', path: '/v1/calendar/events', headers, body });
 }
 
 export function patchEvent(t: Transport, eventId: string, body: PatchEventRequest): Promise<EventResponse> {

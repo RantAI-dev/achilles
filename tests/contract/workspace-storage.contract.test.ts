@@ -11,6 +11,7 @@ import {
   attachedFile,
   bytesOf,
   createAssetAs,
+  currentVersionOf,
   expectCreatedUpload,
   freshOrg,
   initUpload,
@@ -33,6 +34,7 @@ interface Storage {
 }
 
 interface FileSummary {
+  currentVersionId: string;
   sizeBytes: number;
   contentType: string;
   hasThumbnail: boolean;
@@ -109,6 +111,7 @@ describeContract("workspace-storage", (target) => {
     const doc = await createAssetAs(target(), org.member, { kind: "doc", title: "Plan" });
 
     expect((await myDriveRow(org.member, file.id)).fileSummary).toEqual({
+      currentVersionId: currentVersionOf(file).id,
       sizeBytes: bytes.length,
       contentType: "image/jpeg",
       hasThumbnail: false,
@@ -117,6 +120,7 @@ describeContract("workspace-storage", (target) => {
 
     await json(await putThumbnail(target(), org.member, file.id, webpBytes(320, 240), "image/webp"), 200);
     expect((await myDriveRow(org.member, file.id)).fileSummary?.hasThumbnail).toBe(true);
+    expect((await myDriveRow(org.member, file.id)).fileSummary?.currentVersionId).toBe(currentVersionOf(file).id);
   });
 
   test("trash moves bytes from active to trash, restore moves them back, purge frees them", async () => {

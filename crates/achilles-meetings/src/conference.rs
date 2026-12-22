@@ -540,9 +540,10 @@ async fn insert_or_lock_meeting(
         }
     }
 
-    Err(ConferenceError::Internal(
-        "meeting could not be locked after concurrent cancel".to_owned(),
-    ))
+    Err(ConferenceError::Internal {
+        message: "meeting could not be locked after concurrent cancel".to_owned(),
+        retry: achilles_core::error::RetryClass::Refused,
+    })
 }
 
 #[allow(clippy::too_many_arguments, reason = "transaction roster helper")]
@@ -600,7 +601,7 @@ async fn insert_new_roster(
     }
     PgTupleWriter::write(tx, org, ctx, &tuples)
         .await
-        .map_err(internal_err)
+        .map_err(perm_err)
 }
 
 #[allow(clippy::too_many_arguments, reason = "transaction roster sync helper")]
@@ -663,7 +664,7 @@ pub(crate) async fn sync_existing_roster(
     if !tuples_to_write.is_empty() {
         PgTupleWriter::write(tx, org, ctx, &tuples_to_write)
             .await
-            .map_err(internal_err)?;
+            .map_err(perm_err)?;
     }
 
     let wanted: HashSet<Uuid> = active_attendees.iter().map(|(uid, _)| *uid).collect();
@@ -903,13 +904,44 @@ impl LiveMeetingAvailability for PgLiveMeetingAvailability {
 }
 
 pub(crate) fn db_err(err: sqlx::Error) -> ConferenceError {
-    ConferenceError::Internal(err.to_string())
+    ConferenceError::Internal {
+        retry: achilles_db::retry_class(&err),
+        message: err.to_string(),
+    }
 }
 
 pub(crate) fn internal_err(err: impl std::fmt::Display) -> ConferenceError {
-    ConferenceError::Internal(err.to_string())
+    ConferenceError::Internal {
+        message: err.to_string(),
+        retry: achilles_core::error::RetryClass::Refused,
+    }
+}
+
+/// A permission-engine failure from a tuple write: a storage failure keeps the
+/// class computed where its database error was known, so a failover here
+/// reruns like every other statement of the caller's transaction.
+pub(crate) fn perm_err(err: achilles_perm::PermError) -> ConferenceError {
+    match err {
+        achilles_perm::PermError::Storage { cause, retry } => ConferenceError::Internal {
+            message: cause,
+            retry,
+        },
+        other => ConferenceError::Internal {
+            message: other.to_string(),
+            retry: achilles_core::error::RetryClass::Refused,
+        },
+    }
 }
 
 pub(crate) fn meeting_err(err: MeetingError) -> ConferenceError {
-    ConferenceError::Internal(err.to_string())
+    match err {
+        MeetingError::Internal { cause, retry } => ConferenceError::Internal {
+            message: cause,
+            retry,
+        },
+        other => ConferenceError::Internal {
+            message: other.to_string(),
+            retry: achilles_core::error::RetryClass::Refused,
+        },
+    }
 }

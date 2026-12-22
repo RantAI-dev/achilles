@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use super::{
     AssetAccessResponse, AssetOwnerResponse, AssetPageResponse, AssetResponse, AssetSpaceResponse,
-    FileSummaryResponse, field_error, parse_uuid, query_value, read_json, workspace_caller,
+    FileSummaryResponse, field_error, parse_uuid, query_value, read_json, read_json_exact,
+    workspace_caller,
 };
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
@@ -36,6 +37,7 @@ use crate::org::{OrgCaller, OrgState};
         unstar_asset,
         trash_asset,
         restore_asset,
+        update_asset_ai_exclusion,
         purge_asset,
         empty_trash,
     ),
@@ -43,6 +45,7 @@ use crate::org::{OrgCaller, OrgState};
         EmptyTrashResponse,
         CreateAssetRequest,
         PatchAssetRequest,
+        UpdateAiExclusionRequest,
         DuplicateAssetRequest,
         MoveAssetRequest,
         AssetResponse,
@@ -91,6 +94,10 @@ pub(super) fn router() -> Router<OrgState> {
             "/v1/workspace/assets/{assetId}/restore",
             axum::routing::post(restore_asset),
         )
+        .route(
+            "/v1/workspace/assets/{assetId}/ai-exclusion",
+            axum::routing::patch(update_asset_ai_exclusion),
+        )
 }
 
 /// Request body to create an asset. No `spaceId` means the caller's My Drive.
@@ -119,6 +126,14 @@ pub(crate) struct PatchAssetRequest {
 pub(crate) struct DuplicateAssetRequest {
     #[serde(default)]
     pub title: Option<String>,
+}
+
+/// Request body to set one asset's per-file AI exclusion. The flag is required and
+/// must be a boolean: a missing, null, or non-boolean value is `400 invalid_request`.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct UpdateAiExclusionRequest {
+    pub ai_excluded: bool,
 }
 
 /// Request body to move an asset: a Space id, or explicit `null` for My Drive.
@@ -642,6 +657,49 @@ pub(crate) async fn restore_asset(
     }
 }
 
+/// Sets one live asset's per-file AI exclusion. Org owners and admins who can
+/// already view the asset only; a caller who cannot view it reads `404`.
+#[utoipa::path(
+    patch,
+    path = "/v1/workspace/assets/{assetId}/ai-exclusion",
+    params(("assetId" = String, Path, description = "Asset id")),
+    request_body = UpdateAiExclusionRequest,
+    responses(
+        (status = 200, description = "Asset AI exclusion updated", body = AssetResponse),
+        (status = 400, description = "Invalid asset id or aiExcluded", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "The caller is not an org owner or admin", body = ErrorEnvelope),
+        (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
+        (status = 409, description = "Asset is trashed", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn update_asset_ai_exclusion(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path(raw_asset_id): Path<String>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let asset_id = match parse_uuid("/assetId", &raw_asset_id) {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
+    let request: UpdateAiExclusionRequest = match read_json_exact(&headers, body).await {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    let ai_excluded = request.ai_excluded;
+    let caller = workspace_caller(&caller);
+    match state
+        .workspace_service()
+        .set_asset_ai_exclusion(&caller, asset_id, ai_excluded)
+        .await
+    {
+        Ok(asset) => (StatusCode::OK, Json(AssetResponse::from(asset))).into_response(),
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
 /// What one Empty Trash call purged.
 #[derive(Debug, serde::Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -759,5 +817,38 @@ mod tests {
     #[test]
     fn accepts_plain_search_text() {
         assert!(error_fields("/?view=my_drive&q=Handbook").is_empty());
+    }
+
+    async fn ai_exclusion_body(
+        body: &str,
+    ) -> Result<UpdateAiExclusionRequest, achilles_core::error::ApiError> {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_TYPE,
+            axum::http::HeaderValue::from_static("application/json"),
+        );
+        read_json_exact(&headers, Body::from(body.to_owned())).await
+    }
+
+    #[tokio::test]
+    async fn ai_exclusion_body_refuses_non_object_missing_null_and_duplicate() {
+        for body in [
+            "[true]",
+            "{}",
+            "{\"aiExcluded\":null}",
+            "{\"aiExcluded\":\"yes\"}",
+            "{\"aiExcluded\":true,\"extra\":1}",
+            "{\"aiExcluded\":true,\"aiExcluded\":false}",
+        ] {
+            let result = ai_exclusion_body(body).await;
+            assert!(
+                result.is_err(),
+                "expected refusal for {body}, got {result:?}"
+            );
+            let err = result.unwrap_err();
+            assert_eq!(err.code().as_str(), "invalid_request", "{body}");
+        }
+        let ok = ai_exclusion_body("{\"aiExcluded\":true}").await.unwrap();
+        assert!(ok.ai_excluded);
     }
 }

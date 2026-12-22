@@ -7,6 +7,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 import { pickCalendarView } from './pickCalendarView';
 
@@ -288,7 +289,7 @@ describe('CalendarModule views and transport wiring', () => {
     expect(await screen.findByText('Shared Sync')).toBeTruthy();
     const busyBlocks = await screen.findAllByText('Busy · Grace Hopper');
     expect(busyBlocks).toHaveLength(1);
-    expect(screen.queryByText('Busy · Hidden User')).toBeNull();
+    expectAbsent(screen.queryByText('Busy · Hidden User'));
   });
 
   it('draws Rooms view from useRoomTimeline and opens non-null eventId via useCalendarEvent', async () => {
@@ -567,8 +568,8 @@ describe('CalendarModule views and transport wiring', () => {
 
     const user = userEvent.setup();
     await user.click(await screen.findByText('Their Event'));
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Cancel Event' }));
 
     await user.click(screen.getByText('My Event'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
@@ -637,11 +638,11 @@ describe('CalendarModule views and transport wiring', () => {
       expect(calls.some((c) => c.method === 'DELETE' && c.path === '/v1/calendar/events/ev-mine')).toBe(true);
     });
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: 'Cancel Event' })).toBeNull();
+      expectAbsent(screen.queryByRole('button', { name: 'Cancel Event' }));
     });
-    expect(screen.queryByText('My Event')).toBeNull();
-    expect(screen.queryByLabelText('Title')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Schedule Event' })).toBeNull();
+    expectAbsent(screen.queryByText('My Event'));
+    expectAbsent(screen.queryByLabelText('Title'));
+    expectAbsent(screen.queryByRole('button', { name: 'Schedule Event' }));
     expect(useCalendarUiStore.getState().createEventModalOpen).toBe(false);
   });
 

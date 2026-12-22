@@ -19,6 +19,7 @@ import {
 import { Select, type SelectOption } from '../ui/select';
 import { SPACE_ICON_OPTIONS, SpaceIcon } from '../ui/SpaceIcon';
 import { Tooltip } from '../ui/tooltip';
+import { SpaceDeleteSection } from './SpaceDeleteSection';
 import { SpaceMembersList } from './SpaceMembersList';
 
 interface SpaceSettingsDialogProps {
@@ -86,7 +87,10 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
 }) => {
   const { currentUser, teams } = useAchilles();
   const updateSpace = useUpdateSpace();
-  const pending = updateSpace.isPending;
+  // The delete runs in the section below; while it is in flight the dialog must neither
+  // close (its refusal would be lost) nor save over it.
+  const [deleting, setDeleting] = useState(false);
+  const pending = updateSpace.isPending || deleting;
 
   const spaceQuery = useWorkspaceSpace(spaceId, { enabled: open && Boolean(spaceId) });
   const space = spaceQuery.data ?? null;
@@ -218,7 +222,7 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
     <Dialog
       open={open && Boolean(spaceId)}
       onOpenChange={(next) => {
-        // While the save runs, closing would lose its refusal; the dialog stays until it answers.
+        // While a save or the delete runs, closing would lose its refusal; the dialog stays until it answers.
         if (!next && pending) return;
         onOpenChange(next);
       }}
@@ -415,7 +419,16 @@ export const SpaceSettingsDialog: React.FC<SpaceSettingsDialogProps> = ({
                 </form>
 
                 {/* Outside the form: Enter in the people filter must not save the settings. */}
-                <SpaceMembersList spaceId={space.id} />
+                <SpaceMembersList spaceId={space.id} spaceName={space.name} />
+                {space.access.canManage && (
+                  <SpaceDeleteSection
+                    key={space.id}
+                    space={space}
+                    onDeleted={() => onOpenChange(false)}
+                    onPendingChange={setDeleting}
+                    saving={updateSpace.isPending}
+                  />
+                )}
               </div>
 
               <div className="px-5 py-3 bg-muted/35 border-t border-border flex items-center justify-end gap-2 shrink-0">

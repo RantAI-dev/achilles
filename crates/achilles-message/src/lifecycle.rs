@@ -14,9 +14,15 @@ pub enum ConversationCloseReason {
     Archived,
 }
 
+/// A lifecycle hook failure; `cause` is for logs only, and `retry` is how a
+/// fresh transaction may clear it (the shared classification where the database
+/// error was known, [`achilles_core::error::RetryClass::Refused`] otherwise).
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("conversation lifecycle hook failed: {0}")]
-pub struct LifecycleHookError(pub String);
+#[error("conversation lifecycle hook failed: {cause}")]
+pub struct LifecycleHookError {
+    pub cause: String,
+    pub retry: achilles_core::error::RetryClass,
+}
 
 /// Called by `achilles-message` inside the transaction that changes the roster or closes the
 /// conversation, while that transaction holds the `chat_channel_counters` row lock. An `Err` rolls

@@ -83,7 +83,10 @@ impl LeftoverMeetingFinder for PgTestFinder {
                     .await
                 }
             }
-            .map_err(|err| ConferenceError::Internal(err.to_string()))?;
+            .map_err(|err| ConferenceError::Internal {
+                retry: achilles_db::retry_class(&err),
+                message: err.to_string(),
+            })?;
 
             Ok(rows
                 .into_iter()
@@ -110,9 +113,10 @@ impl LeftoverMeetingFinder for FlakyFinder {
     ) -> BoxFuture<'a, Result<Vec<LeftoverMeeting>, ConferenceError>> {
         Box::pin(async move {
             if self.fail_first.fetch_sub(1, Ordering::SeqCst) > 0 {
-                return Err(ConferenceError::Internal(
-                    "transient listing fault".to_owned(),
-                ));
+                return Err(ConferenceError::Internal {
+                    message: "transient listing fault".to_owned(),
+                    retry: achilles_core::error::RetryClass::Refused,
+                });
             }
             self.inner.find_batch(after, limit).await
         })

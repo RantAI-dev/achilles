@@ -1,6 +1,7 @@
 //! Blob storage service: creation, S3 verification on complete, metadata read, and download URLs.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use achilles_audit::{Actor, ActorType, AuditContext, AuditEvent, Outcome};
@@ -26,9 +27,11 @@ use crate::mime_policy;
 use crate::rate_limit::ExportLimiter;
 use crate::sigv4::{self, Credentials};
 use crate::sniff;
-use crate::store::{ObjectStore, StoreError};
+use crate::store::{BoxFuture, ObjectStore, StoreError};
 use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
 
+#[path = "service/complete_work.rs"]
+mod complete_work;
 #[path = "service/download.rs"]
 mod download;
 #[path = "service/exports.rs"]
@@ -188,7 +191,19 @@ pub struct BlobService {
     quota_guard: Arc<dyn BlobQuotaGuard>,
     scan_hook: Arc<dyn BlobScanHook>,
     export_limiter: Arc<ExportLimiter>,
+    commit_seam: Option<CommitSeam>,
 }
+
+/// Test seam around the completion transaction's commit: replaces `tx.commit()` so a
+/// test can lose the commit response while the transaction settles late (or rolls back).
+#[doc(hidden)]
+pub type CommitSeam = Arc<
+    dyn Fn(
+            sqlx::Transaction<'static, sqlx::Postgres>,
+        ) -> BoxFuture<'static, Result<(), sqlx::Error>>
+        + Send
+        + Sync,
+>;
 
 impl std::fmt::Debug for BlobService {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -229,7 +244,17 @@ impl BlobService {
             quota_guard: Arc::new(NoQuota),
             scan_hook: Arc::new(NoScan),
             export_limiter: Arc::new(ExportLimiter::new()),
+            commit_seam: None,
         }
+    }
+
+    /// Installs the commit seam used by the commit-outcome tests. Hidden: production
+    /// wiring never sets it, and the real commit runs when it is absent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_commit_seam_for_test(mut self, seam: CommitSeam) -> Self {
+        self.commit_seam = Some(seam);
+        self
     }
 
     /// Binds the shared outbox dispatcher wake, notified after a commit that deleted tuples.
@@ -429,139 +454,28 @@ impl BlobService {
         let staging = staging_key(caller.org_id, id);
         let attempt_id = Uuid::now_v7();
         let final_key = final_key(caller.org_id, id, attempt_id);
-        let expected_size = u64::try_from(row.size_bytes)
-            .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?;
-        let expected_disposition = content_disposition(&row.filename);
-        let expected_storage_type = mime_policy::storage_content_type(&row.content_type).to_owned();
-
-        let verification = match tokio::time::timeout(
-            self.config.timeout,
-            self.verify_and_copy(
-                &staging,
-                &final_key,
-                expected_size,
-                &row.sha256_bytes,
-                &expected_storage_type,
-                &expected_disposition,
-            ),
-        )
-        .await
-        {
-            Ok(outcome) => outcome,
-            Err(_elapsed) => return Err(BlobError::Timeout),
+        let expected = ExpectedObject {
+            size: u64::try_from(row.size_bytes)
+                .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?,
+            sha256: row.sha256_bytes,
+            content_type: mime_policy::storage_content_type(&row.content_type).to_owned(),
+            disposition: content_disposition(&row.filename),
         };
 
-        let detected_type = match verification {
-            VerifyOutcome::Ready { detected_type } => detected_type,
-            VerifyOutcome::StagingMissing => {
-                let latest = self.load_row(caller.org_id, id).await?;
-                if latest.status == BlobStatus::Ready {
-                    return latest.into_blob();
-                }
-                return Err(BlobError::Conflict);
+        let copy_done = AtomicBool::new(false);
+        let work = self.complete_work(
+            caller, actor, id, &staging, &final_key, &expected, &copy_done,
+        );
+        // A panic after the copy must not strand the final object: remove this attempt's
+        // key unless the row names it, then surface the panic as an internal error. The
+        // future is dropped after the panicking poll, so no half-used state survives.
+        match achilles_db::outbox::CatchUnwind::wrap(work).await {
+            Ok(result) => result,
+            Err(_panicked) => {
+                self.delete_final_unless_named(caller.org_id, id, &final_key)
+                    .await;
+                Err(BlobError::Internal("blob completion panicked".to_owned()))
             }
-            VerifyOutcome::Failed {
-                err,
-                delete_final_key,
-            } => {
-                if delete_final_key {
-                    self.best_effort_delete(&final_key).await;
-                }
-                return Err(err);
-            }
-        };
-
-        if let Err(err) = self
-            .scan_hook
-            .scan(caller.org_id, id, &final_key, detected_type)
-            .await
-        {
-            self.best_effort_delete(&final_key).await;
-            return Err(err);
-        }
-
-        let mut tx = match achilles_db::begin_request(&self.pool).await {
-            Ok(tx) => tx,
-            Err(err) => {
-                self.best_effort_delete(&final_key).await;
-                return Err(err.into());
-            }
-        };
-        if let Err(err) = self.quota_guard.extend(&mut tx, caller.org_id, id).await {
-            drop(tx);
-            self.best_effort_delete(&final_key).await;
-            return Err(err);
-        }
-        let updated = sqlx::query(
-            "UPDATE blobs \
-             SET status = 'ready', storage_key = $3, detected_type = $4, \
-               uploaded_at = now(), updated_at = now() \
-             WHERE id = $1 AND org_id = $2 AND status = 'pending' \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
-               trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
-               trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
-               trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \
-               false AS is_expired",
-        )
-        .bind(id)
-        .bind(caller.org_id)
-        .bind(&final_key)
-        .bind(detected_type)
-        .fetch_optional(&mut *tx)
-        .await;
-
-        let updated = match updated {
-            Ok(row) => row,
-            Err(err) => {
-                drop(tx);
-                self.best_effort_delete(&final_key).await;
-                return Err(BlobError::from(err));
-            }
-        };
-
-        if let Some(updated_row) = updated {
-            let stored = match row_to_stored(&updated_row) {
-                Ok(stored) => stored,
-                Err(err) => {
-                    drop(tx);
-                    self.best_effort_delete(&final_key).await;
-                    return Err(err);
-                }
-            };
-            if let Err(err) = achilles_audit::record(
-                &mut tx,
-                &AuditEvent {
-                    org_id: Some(caller.org_id),
-                    actor,
-                    request_id: caller.request_id.clone(),
-                    action: "blob.uploaded".to_owned(),
-                    object_type: Some("blob".to_owned()),
-                    object_id: Some(id),
-                    outcome: Outcome::Succeeded,
-                    metadata: json!({
-                        "storageKey": final_key,
-                        "sizeBytes": stored.size_bytes,
-                    }),
-                },
-            )
-            .await
-            {
-                drop(tx);
-                self.best_effort_delete(&final_key).await;
-                return Err(BlobError::from(err));
-            }
-            if let Err(err) = tx.commit().await {
-                self.best_effort_delete(&final_key).await;
-                return Err(BlobError::from(err));
-            }
-            self.best_effort_delete(&staging).await;
-            stored.into_blob()
-        } else {
-            // Another concurrent complete won; discard this attempt's copy and return winner's row.
-            drop(tx);
-            self.best_effort_delete(&final_key).await;
-            let winner = self.load_row(caller.org_id, id).await?;
-            winner.into_blob()
         }
     }
 
@@ -602,9 +516,18 @@ impl BlobService {
         })
     }
 
-    /// Cancels a `pending` upload owned by `caller`, deleting its row and tuples atomically and
-    /// removing any staged S3 object best-effort after commit. Expired pending blobs still cancel.
-    pub async fn cancel_pending(&self, caller: &Caller, id: Uuid) -> Result<(), BlobError> {
+    /// Cancels an upload owned by `caller`. A `pending` blob loses its row and tuples in the
+    /// transaction and its staged object best-effort after commit. A `ready` blob nothing
+    /// references is not deleted here: the transaction releases its reservation once (the space
+    /// is back at once) and schedules `blob.reclaim`, which deletes the row and object one hour
+    /// later; a repeat cancel is the same success and writes nothing (no second job, no
+    /// second audit row) while a reclaim for the blob already waits, whoever scheduled it. A
+    /// `ready` blob anything references is `Conflict` and nothing changes. Locks run in the
+    /// canonical order
+    /// (`workspace_org_storage`, then `workspace_upload_reservations`, then `blobs`), and the
+    /// status is judged under the blob row lock, so a concurrent attach or completion commits
+    /// first or waits: exactly one of them takes effect on the row.
+    pub async fn cancel(&self, caller: &Caller, id: Uuid) -> Result<(), BlobError> {
         let org = caller.org()?;
         let subject = caller.subject()?;
         let actor = caller.actor()?;
@@ -612,74 +535,109 @@ impl BlobService {
         let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
         let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
 
-        let row = self.load_row(caller.org_id, id).await?;
+        // Existence and ownership first, as before: another org and an unknown id are 404, a
+        // same-org caller without the owner tuple is 403, under either branch below.
+        self.load_row(caller.org_id, id).await?;
         // Built after the lookup: a nil id finds no row and is 404, never an invalid-input 500.
         let blob_ref = blob_object_ref(id)?;
         achilles_perm::require(self.perm.as_ref(), org, &subject, &owner_rel, &blob_ref).await?;
 
-        if row.status == BlobStatus::Ready {
-            return Err(BlobError::Conflict);
-        }
-
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        self.quota_guard
+            .lock_org_storage(&mut tx, caller.org_id)
+            .await?;
         self.quota_guard.release(&mut tx, caller.org_id, id).await?;
-        let deleted = sqlx::query_scalar::<_, Uuid>(
-            "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
+
+        let locked: Option<(String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT status, uploaded_by FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
         )
-        .bind(id)
         .bind(caller.org_id)
+        .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
+        let Some((status, uploaded_by)) = locked else {
+            // A concurrent pending cancel deleted the row first; cancelling it again is 404,
+            // exactly as a pending cancel has always answered.
+            return Err(BlobError::NotFound);
+        };
 
-        if deleted.is_none() {
-            let status = sqlx::query_scalar::<_, String>(
-                "SELECT status FROM blobs WHERE id = $1 AND org_id = $2",
+        let was_pending = status == "pending";
+        let mut write_audit = true;
+        if was_pending {
+            let deleted = sqlx::query_scalar::<_, Uuid>(
+                "DELETE FROM blobs WHERE id = $1 AND org_id = $2 AND status = 'pending' RETURNING id",
             )
             .bind(id)
             .bind(caller.org_id)
             .fetch_optional(&mut *tx)
             .await?;
-            return match status.as_deref() {
-                Some("ready") => Err(BlobError::Conflict),
-                _ => Err(BlobError::NotFound),
-            };
+            if deleted.is_none() {
+                return Err(BlobError::NotFound);
+            }
+            let tuples = [
+                Tuple {
+                    object: blob_ref.clone(),
+                    relation: owner_rel,
+                    subject: TupleSubject::Subject(subject),
+                },
+                Tuple {
+                    object: blob_ref,
+                    relation: viewer_rel,
+                    subject: TupleSubject::Subject(subject),
+                },
+            ];
+            PgTupleWriter::delete(&mut tx, org, &audit_ctx, &tuples).await?;
+        } else {
+            // The uploader check again under the lock, on the column attach judges by: another
+            // person's blob reads as unknown here too.
+            if uploaded_by != Some(caller.user_id) {
+                return Err(BlobError::NotFound);
+            }
+            if crate::reclaim::blob_still_referenced(&mut tx, caller.org_id, id).await? {
+                return Err(BlobError::Conflict);
+            }
+            // Under the blob row lock, so a concurrent first cancel has already committed its
+            // job when this read runs. A waiting reclaim owns the grace period; a repeat
+            // cancel writes no second job and no second audit row.
+            if crate::reclaim::blob_reclaim_waiting(&mut tx, caller.org_id, id).await? {
+                write_audit = false;
+            } else {
+                crate::reclaim::schedule_cancelled_blob_reclaim(&mut tx, caller.org_id, id).await?;
+            }
         }
 
-        let tuples = [
-            Tuple {
-                object: blob_ref.clone(),
-                relation: owner_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-            Tuple {
-                object: blob_ref,
-                relation: viewer_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-        ];
-        PgTupleWriter::delete(&mut tx, org, &audit_ctx, &tuples).await?;
+        if write_audit {
+            achilles_audit::record(
+                &mut tx,
+                &AuditEvent {
+                    org_id: Some(caller.org_id),
+                    actor,
+                    request_id: caller.request_id.clone(),
+                    action: "blob.cancelled".to_owned(),
+                    object_type: Some("blob".to_owned()),
+                    object_id: Some(id),
+                    outcome: Outcome::Succeeded,
+                    metadata: json!({}),
+                },
+            )
+            .await?;
+        }
 
-        achilles_audit::record(
-            &mut tx,
-            &AuditEvent {
-                org_id: Some(caller.org_id),
-                actor,
-                request_id: caller.request_id.clone(),
-                action: "blob.cancelled".to_owned(),
-                object_type: Some("blob".to_owned()),
-                object_id: Some(id),
-                outcome: Outcome::Succeeded,
-                metadata: json!({}),
-            },
-        )
-        .await?;
-
-        tx.commit().await?;
+        // The test seam may report a lost commit response while the transaction settles late;
+        // nothing after the commit (the wake, the staging delete) may run on an unknown outcome,
+        // because a rolled-back pending cancel must keep its staged object for a retry.
+        let commit_result = match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
+        };
+        commit_result?;
         if let Some(wake) = &self.outbox_wake {
             wake.notify_one();
         }
-        self.best_effort_delete(&staging_key(caller.org_id, id))
-            .await;
+        if was_pending {
+            self.best_effort_delete(&staging_key(caller.org_id, id))
+                .await;
+        }
         Ok(())
     }
 
@@ -754,14 +712,12 @@ impl BlobService {
         &self,
         staging: &str,
         final_key: &str,
-        expected_size: u64,
-        expected_sha256: &[u8; 32],
-        expected_content_type: &str,
-        expected_disposition: &str,
+        expected: &ExpectedObject,
+        copy_done: &AtomicBool,
     ) -> VerifyOutcome {
         match self.store.head(staging).await {
             Ok(Some(len)) => {
-                if len != expected_size {
+                if len != expected.size {
                     return VerifyOutcome::Failed {
                         err: BlobError::Conflict,
                         delete_final_key: false,
@@ -784,7 +740,7 @@ impl BlobService {
         }
 
         match self.store.copy(staging, final_key).await {
-            Ok(()) => {}
+            Ok(()) => copy_done.store(true, Ordering::SeqCst),
             Err(StoreError::Missing) => return VerifyOutcome::StagingMissing,
             Err(StoreError::Timeout) => {
                 return VerifyOutcome::Failed {
@@ -800,12 +756,13 @@ impl BlobService {
             }
         }
 
-        match self.store.read_verified(final_key, expected_size).await {
+        match self.store.read_verified(final_key, expected.size).await {
             Ok(verified) => {
-                let matches = verified.length == expected_size
-                    && verified.sha256 == *expected_sha256
-                    && verified.content_type.as_deref() == Some(expected_content_type)
-                    && verified.content_disposition.as_deref() == Some(expected_disposition);
+                let matches = verified.length == expected.size
+                    && verified.sha256 == expected.sha256
+                    && verified.content_type.as_deref() == Some(expected.content_type.as_str())
+                    && verified.content_disposition.as_deref()
+                        == Some(expected.disposition.as_str());
                 if matches {
                     VerifyOutcome::Ready {
                         detected_type: sniff::detect_upload(&verified.prefix),
@@ -848,6 +805,14 @@ impl BlobService {
     fn s3_path(&self, key: &str) -> String {
         format!("/{}/{}", self.config.bucket, key.trim_start_matches('/'))
     }
+}
+
+/// What the uploaded object must be, taken from its blob row.
+struct ExpectedObject {
+    size: u64,
+    sha256: [u8; 32],
+    content_type: String,
+    disposition: String,
 }
 
 enum VerifyOutcome {

@@ -8,6 +8,9 @@ use achilles_calendar::{
 use achilles_contacts::teams::parse_path_uuid;
 use achilles_core::error::{ApiError, FieldError};
 use achilles_core::error_codes::ErrorCode;
+use achilles_core::idempotency::{
+    extract_idempotency_header, validate_optional_idempotency_header,
+};
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, Uri};
@@ -461,13 +464,18 @@ pub(crate) async fn list_events(
 #[utoipa::path(
     post,
     path = "/v1/calendar/events",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first event"),
+    ),
     request_body = CreateEventRequest,
     responses(
         (status = 201, description = "Created calendar event", body = EventResponse),
         (status = 400, description = "Validation error", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Permission denied", body = ErrorEnvelope),
-        (status = 409, description = "Archived room or room booking conflict", body = ErrorEnvelope),
+        (status = 409, description = "Archived room, room booking conflict, or Idempotency-Key reused with a different request", body = ErrorEnvelope),
+        (status = 404, description = "Created event/team was deleted before idempotent replay", body = ErrorEnvelope),
+        (status = 503, description = "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key", body = ErrorEnvelope),
         (status = 413, description = "Body exceeds 32 KiB", body = ErrorEnvelope),
     )
 )]
@@ -494,23 +502,27 @@ pub(crate) async fn create_event(
         Err(err) => return err.into_response(),
     };
 
+    let idempotency_header = extract_idempotency_header(&headers);
     let (input, null_errors) = normalize_create_request(req);
-    if !null_errors.is_empty() {
-        let mut combined = null_errors;
-        if let Err(ContactsError::Invalid(domain_errs)) =
-            validate_create_event(caller.user_id, &input)
-        {
-            for err in domain_errs {
-                if !combined.iter().any(|e| e.field == err.field) {
-                    combined.push(err);
-                }
+    let mut combined = null_errors;
+    if let Err(ContactsError::Invalid(domain_errs)) = validate_create_event(caller.user_id, &input)
+    {
+        for err in domain_errs {
+            if !combined.iter().any(|e| e.field == err.field) {
+                combined.push(err);
             }
         }
+    }
+    let _ = validate_optional_idempotency_header(idempotency_header, &mut combined);
+    if !combined.is_empty() {
         return ApiError::invalid(combined).into_response();
     }
 
     let service = state.event_service();
-    match service.create(&caller, input).await {
+    match service
+        .create_with_key(&caller, input, idempotency_header)
+        .await
+    {
         Ok(ev) => (StatusCode::CREATED, Json(EventResponse::from(ev))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }

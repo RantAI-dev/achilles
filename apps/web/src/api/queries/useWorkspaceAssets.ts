@@ -10,11 +10,13 @@ import {
   renameAsset,
   starAsset,
   unstarAsset,
+  updateAssetAiExclusion,
   type AssetListQuery,
   type AssetResponse,
   type CreateAssetRequest,
   type DuplicateAssetRequest,
   type MoveAssetRequest,
+  type UpdateAiExclusionRequest,
   type PatchAssetRequest,
 } from '../clients/workspace';
 import { invalidateAssetReads, useWorkspaceQueryClient, workspaceKeys, workspaceReadRetry } from './workspaceKeys';
@@ -83,6 +85,21 @@ export function useRenameAsset() {
     {
       mutationFn: ({ assetId, body }: { assetId: string; body: PatchAssetRequest }) =>
         renameAsset(transport, assetId, body),
+      onSuccess: () => invalidateAssetReads(queryClient, epoch),
+    },
+    queryClient
+  );
+}
+
+export function useUpdateAssetAiExclusion() {
+  const transport = useFeatureTransport('workspace');
+  const queryClient = useWorkspaceQueryClient();
+  const epoch = useSessionEpoch();
+
+  return useMutation(
+    {
+      mutationFn: ({ assetId, body }: { assetId: string; body: UpdateAiExclusionRequest }) =>
+        updateAssetAiExclusion(transport, assetId, body),
       onSuccess: () => invalidateAssetReads(queryClient, epoch),
     },
     queryClient

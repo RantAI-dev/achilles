@@ -1,5 +1,8 @@
-/** `39 KB`, `380 MB`, `1.2 GB`. Empty when unknown. */
-export function formatBytes(sizeBytes: number | null | undefined): string {
+/** `39 KB`, `380 MB`, `1.2 GB`. Empty when unknown. A limit passes `Math.floor`, so it never reads higher than it is. */
+export function formatBytes(
+  sizeBytes: number | null | undefined,
+  round: (value: number) => number = Math.round
+): string {
   if (sizeBytes == null || !Number.isFinite(sizeBytes) || sizeBytes < 0) return '';
   if (sizeBytes < 1024) return `${Math.round(sizeBytes)} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
@@ -9,6 +12,6 @@ export function formatBytes(sizeBytes: number | null | undefined): string {
     value /= 1024;
     unit += 1;
   }
-  const text = value >= 10 || Number.isInteger(value) ? String(Math.round(value)) : value.toFixed(1);
+  const text = value >= 10 || Number.isInteger(value) ? String(round(value)) : (round(value * 10) / 10).toFixed(1);
   return `${text} ${units[unit]}`;
 }

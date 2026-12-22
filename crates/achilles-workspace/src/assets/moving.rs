@@ -69,9 +69,15 @@ impl WorkspaceService {
         let ctx = WorkspaceContext::new(caller, self.perm.as_ref(), &self.hooks);
         let row = lock_live_asset(&mut tx, caller.org_id, asset_id).await?;
         let is_owner = row.owner_id == caller.user_id;
-        // Source end: a guest moves only their own assets; a My Drive asset moves only
-        // for its owner; a Space asset needs editor on its Space (owning is not enough).
-        if caller.is_guest() || row.space_id.is_none() {
+        // Source end: a guest moves only their own My Drive assets (into a Space they
+        // edit); a guest-owned asset inside a Space stays there, so a copy cannot outlive
+        // Space access in My Drive. A My Drive asset moves only for its owner; a Space
+        // asset needs editor on its Space (owning is not enough).
+        if caller.is_guest() {
+            if !is_owner || row.space_id.is_some() {
+                return Err(WorkspaceError::PermissionDenied);
+            }
+        } else if row.space_id.is_none() {
             if !is_owner {
                 return Err(WorkspaceError::PermissionDenied);
             }

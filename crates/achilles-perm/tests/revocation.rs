@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use achilles_audit::{Actor, ActorType, AuditContext};
 use achilles_core::request_id::RequestId;
+use achilles_db::BoxFuture;
 use achilles_db::outbox::{
-    Fanout, OutboxRouter, RealtimeEvent, process_outbox_batch, run_dispatcher,
+    ClaimedOutboxRow, Delivery, Fanout, OutboxAggregateHandler, OutboxError, OutboxRouter,
+    RealtimeEvent, process_outbox_batch, run_dispatcher,
 };
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PgTupleWriter, Relation, Subject, SubjectType, Tuple,
@@ -21,7 +23,7 @@ use achilles_perm::{
 };
 use pg::TestDb;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 use tokio::sync::{Notify, watch};
 use uuid::Uuid;
 
@@ -210,7 +212,7 @@ async fn delete_writes_permission_revoked_outbox_rows_for_all_subject_shapes() {
         assert_eq!(row.get::<String, _>("event_type"), "permission.revoked");
         assert_eq!(row.get::<String, _>("aggregate_type"), "permission_tuple");
         assert_eq!(row.get::<Uuid, _>("aggregate_id"), expected_tuple_id);
-        assert_eq!(row.get::<String, _>("delivery_mode"), "consumer_only");
+        assert_eq!(row.get::<String, _>("delivery_mode"), "aggregate");
         assert_eq!(row.get::<Option<Uuid>, _>("target_org_id"), None);
         assert_eq!(row.get::<Option<Uuid>, _>("target_user_id"), None);
         assert_eq!(row.get::<String, _>("status"), "pending");
@@ -355,8 +357,27 @@ async fn write_emits_no_outbox_rows() {
     db.finish().await;
 }
 
+/// A `permission_tuple` handler that finds no recipients: the row still publishes and wakes
+/// `claimed`, with zero fanout.
+struct NoRecipientHandler;
+
+impl OutboxAggregateHandler for NoRecipientHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "permission_tuple"
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move { Ok(Vec::new()) })
+    }
+}
+
 #[tokio::test]
-async fn dispatcher_publishes_permission_revoked_with_empty_router_zero_fanout_and_wakes_claimed() {
+async fn dispatcher_publishes_permission_revoked_with_no_recipients_zero_fanout_and_wakes_claimed()
+{
     let db = TestDb::new().await;
     let org_id = org(1);
     let t1 = grant(&obj("doc", 1), "viewer", subject(SubjectType::User, 10));
@@ -368,14 +389,16 @@ async fn dispatcher_publishes_permission_revoked_with_empty_router_zero_fanout_a
         .unwrap();
     tx.commit().await.unwrap();
 
-    // 1. Direct batch processing with an empty OutboxRouter publishes t1 with zero fanout calls.
+    // 1. Direct batch processing publishes t1 with zero fanout calls when no one is a recipient.
     let mut tx = db.pool.begin().await.unwrap();
     PgTupleWriter::delete(&mut tx, org_id, &actor_ctx(), &[t1])
         .await
         .unwrap();
     tx.commit().await.unwrap();
 
-    let router = OutboxRouter::new();
+    let router = OutboxRouter::new()
+        .register(Arc::new(NoRecipientHandler))
+        .unwrap();
     let fanout = Arc::new(RecordingFanout::default());
     let outcome = process_outbox_batch(&db.pool, &router, fanout.as_ref(), 10)
         .await
@@ -384,7 +407,7 @@ async fn dispatcher_publishes_permission_revoked_with_empty_router_zero_fanout_a
     assert_eq!(outcome.progressed, 1);
     assert!(
         fanout.0.lock().unwrap().is_empty(),
-        "consumer_only row must emit zero gateway frames"
+        "a revocation with no recipients must emit zero gateway frames"
     );
     let status: String = sqlx::query_scalar("SELECT status FROM outbox_events")
         .fetch_one(&db.pool)
@@ -398,7 +421,11 @@ async fn dispatcher_publishes_permission_revoked_with_empty_router_zero_fanout_a
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let handle = tokio::spawn(run_dispatcher(
         db.pool.clone(),
-        Arc::new(OutboxRouter::new()),
+        Arc::new(
+            OutboxRouter::new()
+                .register(Arc::new(NoRecipientHandler))
+                .unwrap(),
+        ),
         Arc::clone(&wake),
         Arc::clone(&claimed),
         Arc::clone(&fanout) as Arc<dyn Fanout>,

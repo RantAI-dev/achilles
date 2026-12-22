@@ -96,6 +96,13 @@ describe('mergeDirectoryUsers', () => {
   });
 });
 
+/** A team answer without the field, as from a server that does not send it. */
+function teamWithoutSpace(id: string): TeamResponse {
+  const answer = team({ id });
+  delete answer.defaultSpaceId;
+  return answer;
+}
+
 describe('mergeDirectoryTeams', () => {
   const PREV: Team = {
     id: 't-1',
@@ -128,19 +135,30 @@ describe('mergeDirectoryTeams', () => {
   });
 
   it('takes the default space from the API, else from the same team already in context', () => {
-    const merged = mergeDirectoryTeams([PREV], [team({ id: 't-1' }), team({ id: 't-2', defaultSpaceId: 's-api' }), team({ id: 't-3' })], []);
+    const merged = mergeDirectoryTeams([PREV], [teamWithoutSpace('t-1'), team({ id: 't-2', defaultSpaceId: 's-api' }), teamWithoutSpace('t-3')], []);
     expect(merged.map((t) => t.defaultSpaceId)).toEqual(['s-1', 's-api', undefined]);
   });
 
   it('keeps a cleared default space on a known team, even when a space links to it', () => {
     const cleared: Team = { ...PREV, defaultSpaceId: undefined };
-    const [t] = mergeDirectoryTeams([cleared], [team({ id: 't-1' })], [], [{ id: 's-linked', teamId: 't-1' }]);
+    const [t] = mergeDirectoryTeams([cleared], [teamWithoutSpace('t-1')], [], [{ id: 's-linked', teamId: 't-1' }]);
     expect(t.defaultSpaceId).toBeUndefined();
   });
 
   it('falls back to the first context space linked to a team the context does not know yet', () => {
     const spaces = [{ id: 's-other', teamId: 't-9' }, { id: 's-new', teamId: 't-3' }, { id: 's-new-2', teamId: 't-3' }];
-    const merged = mergeDirectoryTeams([PREV], [team({ id: 't-1' }), team({ id: 't-3' }), team({ id: 't-4' })], [], spaces);
+    const merged = mergeDirectoryTeams([PREV], [teamWithoutSpace('t-1'), teamWithoutSpace('t-3'), teamWithoutSpace('t-4')], [], spaces);
     expect(merged.map((t) => t.defaultSpaceId)).toEqual(['s-1', 's-new', undefined]);
+  });
+
+  it('treats the server explicit null as cleared, on known and unknown teams alike', () => {
+    const spaces = [{ id: 's-linked', teamId: 't-1' }, { id: 's-linked-3', teamId: 't-3' }];
+    const merged = mergeDirectoryTeams(
+      [PREV],
+      [team({ id: 't-1' }), team({ id: 't-2', defaultSpaceId: 's-api' }), team({ id: 't-3' })],
+      [],
+      spaces
+    );
+    expect(merged.map((t) => t.defaultSpaceId)).toEqual([undefined, 's-api', undefined]);
   });
 });

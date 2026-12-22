@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { NotificationBell } from '../NotificationBell';
@@ -17,11 +18,11 @@ describe('NotificationBell', () => {
 
     const button = screen.getByRole('button', { name: 'Notifications, 7 unread' });
     expect(button.getAttribute('aria-label')).toBe('Notifications, 7 unread');
-    expect(screen.queryByText('99+')).toBeNull();
+    expectAbsent(screen.queryByText('99+'));
 
     rerender(<NotificationBell unreadCount={99} isDndActive={false} />);
     expect(screen.getByRole('button', { name: 'Notifications, 99 unread' })).toBeTruthy();
-    expect(screen.queryByText('99+')).toBeNull();
+    expectAbsent(screen.queryByText('99+'));
   });
 
   it('shows static "99+" when unreadCount is above 99', () => {

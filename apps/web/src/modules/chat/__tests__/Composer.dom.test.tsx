@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { FetchLike, Transport, TransportRequest } from '../../../api/http';
@@ -154,7 +155,7 @@ describe('Composer attachments', () => {
     await user.click(screen.getByLabelText('Retry upload a.txt'));
     await waitFor(
       () => {
-        expect(screen.queryByLabelText('Retry upload a.txt')).toBeNull();
+        expectAbsent(screen.queryByLabelText('Retry upload a.txt'));
       },
       { timeout: 4000 }
     );
@@ -217,7 +218,7 @@ describe('Composer attachments', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Remove a.txt')).toBeTruthy();
     });
-    expect(screen.queryByLabelText('Retry upload a.txt')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Retry upload a.txt'));
     expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
 
     releasePut?.();
@@ -339,7 +340,7 @@ describe('Composer attachments', () => {
 
     view.rerender(wrap(makeConv('c2')));
     expect((screen.getByLabelText('Message input') as HTMLInputElement).value).toBe('');
-    expect(screen.queryByText('a.txt')).toBeNull();
+    expectAbsent(screen.queryByText('a.txt'));
 
     view.rerender(wrap(makeConv('c1')));
     expect((screen.getByLabelText('Message input') as HTMLInputElement).value).toBe('unsent draft');

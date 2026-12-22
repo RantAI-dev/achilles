@@ -1,6 +1,7 @@
 // The Drive lists on the API hooks: each section names its server view, search and sort ride
 // the query (and reach the transport), paging is explicit, and the empty states are honest.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useAchilles } from '../../../../store/AchillesContext';
@@ -171,8 +172,8 @@ describe('Drive lists on the API hooks', () => {
   it('Recent offers no sort: no Sort by select and plain headers', async () => {
     mountDrive(driveRuntime([]));
     await listRows();
-    expect(screen.queryByRole('combobox', { name: 'Sort by' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Name' })).toBeNull();
+    expectAbsent(screen.queryByRole('combobox', { name: 'Sort by' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Name' }));
     expect(screen.getByRole('columnheader', { name: 'Name' }).getAttribute('aria-sort')).toBeNull();
   });
 
@@ -184,7 +185,7 @@ describe('Drive lists on the API hooks', () => {
     await listRows();
     await userEvent.click(screen.getByRole('combobox', { name: 'Sort by' }));
     expect(await screen.findByRole('option', { name: 'Name' })).toBeTruthy();
-    expect(screen.queryByRole('option', { name: 'Space' })).toBeNull();
+    expectAbsent(screen.queryByRole('option', { name: 'Space' }));
   });
 
   it('Show more loads the next page, and the badge counts loaded rows with a plus while more exist', async () => {
@@ -206,7 +207,7 @@ describe('Drive lists on the API hooks', () => {
       expect((await listRows()).length).toBe(52);
     });
     await waitFor(() => expect(badgeText()).not.toContain('+'));
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Show more' }));
   }, 30000);
 
   it('a selected Space that is not in the list says so, with a way back to My Drive', async () => {

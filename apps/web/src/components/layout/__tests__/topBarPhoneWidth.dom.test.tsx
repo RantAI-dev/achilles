@@ -1,6 +1,7 @@
 // The top bar on a 390 px phone: search and Copilot shrink to icons but keep their names, and the
 // demo-door switcher is no longer in the bar (the docs viewer opens from the profile menu).
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
@@ -29,8 +30,8 @@ afterEach(() => {
 describe('TopBar at a phone width', () => {
   it('has no demo-door switcher, even when docs is reachable', () => {
     mountTopBar(['docs', 'copilot']);
-    expect(screen.queryByRole('button', { name: 'Live Prototype' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Requirements & Architecture' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Live Prototype' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Requirements & Architecture' }));
   });
 
   it('keeps the search and Copilot buttons named while their labels hide', () => {

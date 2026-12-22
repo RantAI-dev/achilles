@@ -1,10 +1,16 @@
 //! Spaces: flat company, team and private containers for assets, with explicit members.
 
 pub mod create;
+pub mod delete;
 pub mod members;
+pub mod recovery;
+pub mod remaining_grants;
 pub mod update;
 
-use achilles_perm::{ObjectRef, ObjectType, PgTupleWriter, Relation, Tuple};
+use achilles_perm::{
+    ObjectRef, ObjectType, PgTupleWriter, Relation, Subject, SubjectType, Tuple, TupleSubject,
+    Userset,
+};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -177,6 +183,7 @@ pub struct Space {
     pub visibility: SpaceVisibility,
     pub default_access: DefaultAccess,
     pub team_id: Option<Uuid>,
+    pub is_team_default: bool,
     pub icon: SpaceIcon,
     pub created_at: String,
     pub updated_at: String,
@@ -285,11 +292,16 @@ pub(crate) fn space_row_of(row: SpaceRowTuple) -> SpaceRow {
 }
 
 /// The `workspace_spaces` columns every Space read returns, in `SpaceRowTuple` order; a
-/// macro so the three reads below share one literal spelling.
+/// macro so the three reads below share one literal spelling. `is_team_default` is computed
+/// on read — the stored flag OR any team's `default_space_id` link — because that is the
+/// predicate the Space delete refuses on, and a link written with the flag clear must still
+/// read as a team default on every door.
 macro_rules! space_columns {
     () => {
         "org_id, id, name, description, visibility, default_access, team_id, \
-         is_team_default, icon, \
+         (is_team_default OR EXISTS (SELECT 1 FROM teams t \
+          WHERE t.org_id = workspace_spaces.org_id \
+            AND t.default_space_id = workspace_spaces.id)) AS is_team_default, icon, \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at"
     };
@@ -352,6 +364,31 @@ where
     Ok(row.map(space_row_of))
 }
 
+const SPACE_SELECT_FOR_UPDATE: &str = concat!(
+    "SELECT ",
+    space_columns!(),
+    " FROM workspace_spaces WHERE org_id = $1 AND id = $2 FOR UPDATE"
+);
+
+/// One Space row locked `FOR UPDATE` until the caller's transaction ends. Recovery takes
+/// this stronger lock (not `FOR NO KEY UPDATE`) so its caller-and-tuple rechecks under
+/// the lock cannot be raced by a key-share-only holder.
+pub(crate) async fn fetch_space_for_update<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    space_id: Uuid,
+) -> Result<Option<SpaceRow>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let row: Option<SpaceRowTuple> = sqlx::query_as::<_, SpaceRowTuple>(SPACE_SELECT_FOR_UPDATE)
+        .bind(org_id)
+        .bind(space_id)
+        .fetch_optional(executor)
+        .await?;
+    Ok(row.map(space_row_of))
+}
+
 /// The Space's member rows in `user_id` order, as `space_tuples` reads them.
 pub(crate) async fn fetch_member_states<'e, E>(
     executor: E,
@@ -379,6 +416,64 @@ where
         .collect())
 }
 
+/// The Space's actual `permission_tuples` rows, rebuilt as tuples: the diff input a
+/// rewrite judges against the table itself, not against member rows that may diverge.
+pub(crate) async fn existing_space_tuples<'e, E>(
+    executor: E,
+    org_id: Uuid,
+    space_id: Uuid,
+) -> Result<Vec<Tuple>, WorkspaceError>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let rows: Vec<(String, String, Uuid, Option<String>)> = sqlx::query_as(
+        "SELECT relation, subject_type, subject_id, subject_relation \
+         FROM permission_tuples \
+         WHERE org_id = $1 AND object_type = 'space' AND object_id = $2",
+    )
+    .bind(org_id)
+    .bind(space_id)
+    .fetch_all(executor)
+    .await?;
+    let space_ref = ObjectRef::new(ObjectType::new("space")?, space_id)?;
+    let mut tuples: Vec<Tuple> = Vec::with_capacity(rows.len());
+    for (relation_name, subject_type, subject_id, subject_relation) in rows {
+        let Ok(relation) = Relation::new(&relation_name) else {
+            continue;
+        };
+        let subject = match subject_relation {
+            Some(rel_name) => match (ObjectType::new(&subject_type), Relation::new(&rel_name)) {
+                (Ok(obj_type), Ok(sub_rel)) => {
+                    ObjectRef::new(obj_type, subject_id).ok().map(|object| {
+                        TupleSubject::Userset(Userset {
+                            object,
+                            relation: sub_rel,
+                        })
+                    })
+                }
+                _ => None,
+            },
+            None => match SubjectType::parse(&subject_type) {
+                Some(kind) => Subject::new(kind, subject_id)
+                    .ok()
+                    .map(TupleSubject::Subject),
+                None => ObjectType::new(&subject_type)
+                    .ok()
+                    .and_then(|obj_type| ObjectRef::new(obj_type, subject_id).ok())
+                    .map(TupleSubject::Object),
+            },
+        };
+        if let Some(subject) = subject {
+            tuples.push(Tuple {
+                object: space_ref.clone(),
+                relation,
+                subject,
+            });
+        }
+    }
+    Ok(tuples)
+}
+
 pub(crate) fn space_state(row: &SpaceRow, members: Vec<SpaceMemberState>) -> SpaceState {
     SpaceState {
         org_id: row.org_id,
@@ -399,6 +494,7 @@ pub(crate) fn to_space(row: &SpaceRow, access: SpaceAccess, guest: bool) -> Spac
         visibility: row.visibility,
         default_access: row.default_access,
         team_id: if guest { None } else { row.team_id },
+        is_team_default: row.is_team_default,
         icon: row.icon,
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
@@ -626,6 +722,28 @@ impl WorkspaceService {
         Ok(self
             .perm
             .check(caller.org()?, &caller.subject()?, &relation, &object)
+            .await?)
+    }
+
+    /// Whether `caller` is the lead (or a member) of `team_id`, asked on the caller's own
+    /// transaction connection: choose this inside a transaction that already holds a pool
+    /// connection, so the check never waits for a second one. The transaction is
+    /// read-committed, so (like the pooled check) each statement sees the tuples committed
+    /// when it starts, plus the caller's own uncommitted writes; callers ask about the
+    /// team object, whose tuples this transaction does not rewrite, so the answer is the
+    /// committed one either way.
+    pub(crate) async fn check_team_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        team_id: Uuid,
+        relation_name: &str,
+    ) -> Result<bool, WorkspaceError> {
+        let relation = Relation::new(relation_name)?;
+        let object = team_object(team_id)?;
+        Ok(self
+            .perm
+            .check_on(conn, caller.org()?, &caller.subject()?, &relation, &object)
             .await?)
     }
 

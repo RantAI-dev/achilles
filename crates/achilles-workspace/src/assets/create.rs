@@ -73,8 +73,8 @@ pub async fn create_asset(
 
     let asset_id = Uuid::now_v7();
     sqlx::query(
-        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id) \
-         VALUES ($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id, space_id, ai_excluded) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
     )
     .bind(asset_id)
     .bind(caller.org_id)
@@ -82,6 +82,7 @@ pub async fn create_asset(
     .bind(&new.title)
     .bind(caller.user_id)
     .bind(new.space_id)
+    .bind(new.ai_excluded)
     .execute(&mut *conn)
     .await?;
     let owner_subject = caller.subject()?;
@@ -140,6 +141,7 @@ impl WorkspaceService {
                 kind: input.kind,
                 title,
                 space_id: input.space_id,
+                ai_excluded: false,
                 source: crate::hooks::AssetCreateSource::New,
             },
         )

@@ -1455,7 +1455,7 @@
         "tags": [
           "crate::blobs::handlers"
         ],
-        "summary": "Cancels a pending blob upload, removing its row, grants, and staged object.",
+        "summary": "Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready\nblob nothing references keeps its row: its reservation is released and `blob.reclaim` is\nscheduled to delete it one hour later, so a repeat cancel is the same success.",
         "operationId": "cancel_blob",
         "parameters": [
           {
@@ -1470,7 +1470,7 @@
         ],
         "responses": {
           "204": {
-            "description": "Pending blob cancelled"
+            "description": "Blob upload cancelled"
           },
           "400": {
             "description": "Path id is not a valid UUID",
@@ -1513,7 +1513,7 @@
             }
           },
           "409": {
-            "description": "Blob is already ready",
+            "description": "Ready blob is still in use",
             "content": {
               "application/json": {
                 "schema": {
@@ -1633,7 +1633,7 @@
             }
           },
           "503": {
-            "description": "Blob storage is not configured",
+            "description": "Blob storage is not configured, or too many completions are running",
             "headers": {
               "Retry-After": {
                 "schema": {
@@ -1981,6 +1981,20 @@
         "tags": [],
         "summary": "Creates a single calendar event.",
         "operationId": "create_event",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first event",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -2032,8 +2046,18 @@
               }
             }
           },
+          "404": {
+            "description": "Created event/team was deleted before idempotent replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Archived room or room booking conflict",
+            "description": "Archived room, room booking conflict, or Idempotency-Key reused with a different request",
             "content": {
               "application/json": {
                 "schema": {
@@ -2044,6 +2068,16 @@
           },
           "413": {
             "description": "Body exceeds 32 KiB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -15159,6 +15193,20 @@
         "tags": [],
         "summary": "Creates a team and its initial roster in the caller's organization.",
         "operationId": "create_team",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first team",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -15210,8 +15258,28 @@
               }
             }
           },
+          "404": {
+            "description": "Created event/team was deleted before idempotent replay",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "409": {
-            "description": "Handle is already taken in this organization",
+            "description": "Handle is already taken in this organization, or Idempotency-Key reused with a different request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key",
             "content": {
               "application/json": {
                 "schema": {
@@ -20581,6 +20649,96 @@
         }
       }
     },
+    "/v1/workspace/assets/{assetId}/ai-exclusion": {
+      "patch": {
+        "tags": [],
+        "summary": "Sets one live asset's per-file AI exclusion. Org owners and admins who can\nalready view the asset only; a caller who cannot view it reads `404`.",
+        "operationId": "update_asset_ai_exclusion",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiExclusionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Asset AI exclusion updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid asset id or aiExcluded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not an org owner or admin",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Asset is trashed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/assets/{assetId}/download": {
       "get": {
         "tags": [],
@@ -21579,7 +21737,7 @@
       },
       "patch": {
         "tags": [],
-        "summary": "Changes a link's role or expiry. Lowering the role or moving the expiry earlier revokes the\nlink's open tabs.",
+        "summary": "Changes a link's role or expiry. `expiresAt: null` takes the end date off; a field left out\nkeeps its value. Lowering the role or moving the expiry earlier revokes the link's open tabs.",
         "operationId": "update_share_link",
         "parameters": [
           {
@@ -22283,7 +22441,7 @@
     "/v1/workspace/share-links/open": {
       "post": {
         "tags": [],
-        "summary": "Opens a link by its token for a signed-in caller. The token is in the body, never in the URL.",
+        "summary": "Opens a link by its token, or by id for a caller who opened it before. The token is in the\nbody, never in the URL.",
         "operationId": "open_share_link",
         "requestBody": {
           "content": {
@@ -22307,7 +22465,7 @@
             }
           },
           "400": {
-            "description": "Missing token",
+            "description": "Missing token and linkId, both given, or an invalid linkId",
             "content": {
               "application/json": {
                 "schema": {
@@ -22464,6 +22622,75 @@
         }
       }
     },
+    "/v1/workspace/spaces/recovery": {
+      "get": {
+        "tags": [],
+        "summary": "Lists Spaces needing recovery for org owners and admins, by name.",
+        "operationId": "list_space_recovery",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, maximum 100)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Spaces needing recovery",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceRecoveryPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners and admins recover Spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/spaces/{spaceId}": {
       "get": {
         "tags": [],
@@ -22513,6 +22740,77 @@
           },
           "404": {
             "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [],
+        "summary": "Permanently deletes an empty Space the caller manages.",
+        "operationId": "delete_space",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Space deleted"
+          },
+          "400": {
+            "description": "Invalid space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Space managers delete it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Space is a team default, still holds files, or is under a legal hold",
             "content": {
               "application/json": {
                 "schema": {
@@ -22858,6 +23156,271 @@
           },
           "409": {
             "description": "The last manager cannot leave",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants": {
+      "get": {
+        "tags": [],
+        "summary": "Lists the named person's remaining direct grants on the Space's live assets. Only a\nSpace manager may call it; inside the page only grants they may remove appear.",
+        "operationId": "list_remaining_direct_grants",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 50, maximum 100)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous page",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Page of remaining direct grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemainingDirectGrantPageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ids, limit or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Space managers list remaining grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all": {
+      "post": {
+        "tags": [],
+        "summary": "Removes a bounded batch of the named person's remaining direct grants on the Space,\neach through the single-removal path. Pass `nextCursor` back to continue; repeating a\nfinished call removes nothing and audits nothing twice.",
+        "operationId": "remove_all_remaining_direct_grants",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "in": "path",
+            "description": "User id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "Opaque cursor from a previous call",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Grants removed by this call",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoveAllRemainingGrantsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid ids or cursor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Space managers remove remaining grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found or not viewable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/spaces/{spaceId}/recover": {
+      "post": {
+        "tags": [],
+        "summary": "Takes over one locked Space, making the caller a direct manager of it.",
+        "operationId": "recover_space",
+        "parameters": [
+          {
+            "name": "spaceId",
+            "in": "path",
+            "description": "Space id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Space recovered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid space id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only org owners and admins recover Spaces",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Space not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The Space does not need recovery",
             "content": {
               "application/json": {
                 "schema": {
@@ -23667,11 +24230,17 @@
           "isStarred",
           "createdAt",
           "updatedAt",
-          "access"
+          "access",
+          "aiExcluded",
+          "spaceScope"
         ],
         "properties": {
           "access": {
             "$ref": "#/components/schemas/AssetAccessResponse"
+          },
+          "aiExcluded": {
+            "type": "boolean",
+            "description": "Whether AI governance excludes this file per-file."
           },
           "createdAt": {
             "type": "string"
@@ -23725,6 +24294,10 @@
                 "$ref": "#/components/schemas/AssetSpaceResponse"
               }
             ]
+          },
+          "spaceScope": {
+            "$ref": "#/components/schemas/SpaceScopeResponse",
+            "description": "`my_drive`, `visible_space` (then `space` is populated) or `hidden_space`\n(the asset sits in a Space the caller cannot view; `space` stays `null`)."
           },
           "title": {
             "type": "string"
@@ -27106,14 +27679,18 @@
       },
       "FileSummaryResponse": {
         "type": "object",
-        "description": "The file facts on an asset row (list rows and single reads): size, content type and\nwhether a thumbnail exists. `null` for every non-file asset.",
+        "description": "The file facts on an asset row (list rows and single reads): the current version's\nid, its size and content type, and whether a thumbnail exists. `null` for every\nnon-file asset. The id is always present when the summary is present: a summary only\nexists for a file with a current version, so the schema requires it.",
         "required": [
+          "currentVersionId",
           "sizeBytes",
           "contentType",
           "hasThumbnail"
         ],
         "properties": {
           "contentType": {
+            "type": "string"
+          },
+          "currentVersionId": {
             "type": "string"
           },
           "hasThumbnail": {
@@ -27768,11 +28345,13 @@
       },
       "MeResponse": {
         "type": "object",
-        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs.",
+        "description": "The body of sign-in, invite acceptance and `/me`: the person, their organization and the\nmodules the server backs. `maxUploadBytes` is the blob size limit the server enforces\n(`null` when object storage is not configured) and `isStorageConfigured` says whether\nuploads can reach storage at all; no storage detail beyond that.",
         "required": [
           "user",
           "organization",
-          "capabilities"
+          "capabilities",
+          "maxUploadBytes",
+          "isStorageConfigured"
         ],
         "properties": {
           "capabilities": {
@@ -27780,6 +28359,17 @@
             "items": {
               "type": "string"
             }
+          },
+          "isStorageConfigured": {
+            "type": "boolean"
+          },
+          "maxUploadBytes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "minimum": 0
           },
           "organization": {
             "$ref": "#/components/schemas/MeOrganization"
@@ -30182,8 +30772,14 @@
       },
       "OpenShareLinkRequest": {
         "type": "object",
-        "description": "Request body to open a link by its token.",
+        "description": "Request body to open a link: by its token, or by id for a caller who opened it before.\nExactly one of the two.",
         "properties": {
+          "linkId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "token": {
             "type": [
               "string",
@@ -33902,7 +34498,7 @@
       },
       "PatchShareLinkRequest": {
         "type": "object",
-        "description": "Request body to change a link. A field left out keeps its value.",
+        "description": "Request body to change a link. A field left out keeps its value; an explicit `null`\n`expiresAt` takes the end date off the link.",
         "properties": {
           "expiresAt": {
             "type": [
@@ -33964,10 +34560,16 @@
       },
       "PatchTeamRequest": {
         "type": "object",
-        "description": "Request body to update a team. Explicit `null` on any field is rejected with `400`.",
+        "description": "Request body to update a team. Explicit `null` is rejected with `400` on every\nfield except `defaultSpaceId`, where it clears the team's default Space.",
         "properties": {
           "autoSpace": {
             "type": "boolean"
+          },
+          "defaultSpaceId": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "description": {
             "type": "string"
@@ -35388,6 +35990,80 @@
           }
         }
       },
+      "RemainingDirectGrantPageResponse": {
+        "type": "object",
+        "description": "A page of remaining direct grants, by asset title.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemainingDirectGrantResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "RemainingDirectGrantResponse": {
+        "type": "object",
+        "description": "One direct grant the named person still holds on one live asset of the Space.",
+        "required": [
+          "grantId",
+          "assetId",
+          "assetTitle",
+          "role",
+          "createdAt"
+        ],
+        "properties": {
+          "assetId": {
+            "type": "string"
+          },
+          "assetTitle": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "grantId": {
+            "type": "string"
+          },
+          "grantedBy": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
+      "RemoveAllRemainingGrantsResponse": {
+        "type": "object",
+        "description": "One bounded remove-all call: how many grants it removed, and where to continue.",
+        "required": [
+          "removedCount"
+        ],
+        "properties": {
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "removedCount": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "ReopenProject": {
         "type": "object",
         "required": [
@@ -36479,6 +37155,56 @@
           }
         }
       },
+      "SpaceRecoveryPageResponse": {
+        "type": "object",
+        "description": "A page of Spaces needing recovery, by name.",
+        "required": [
+          "data"
+        ],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpaceRecoveryResponse"
+            }
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "SpaceRecoveryResponse": {
+        "type": "object",
+        "description": "One locked Space an org owner or admin may take over.",
+        "required": [
+          "id",
+          "name",
+          "visibility",
+          "legacyBroken",
+          "assetCount"
+        ],
+        "properties": {
+          "assetCount": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "id": {
+            "type": "string"
+          },
+          "legacyBroken": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "visibility": {
+            "type": "string"
+          }
+        }
+      },
       "SpaceResponse": {
         "type": "object",
         "description": "One Space as the API returns it.",
@@ -36488,6 +37214,7 @@
           "description",
           "visibility",
           "defaultAccess",
+          "isTeamDefault",
           "icon",
           "createdAt",
           "updatedAt",
@@ -36512,6 +37239,9 @@
           "id": {
             "type": "string"
           },
+          "isTeamDefault": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -36528,6 +37258,15 @@
             "type": "string"
           }
         }
+      },
+      "SpaceScopeResponse": {
+        "type": "string",
+        "description": "Where an asset sits for this caller: in My Drive, in a Space the caller can view\n(`space` populated), or in a Space the caller cannot view (`space` stays `null`).",
+        "enum": [
+          "my_drive",
+          "visible_space",
+          "hidden_space"
+        ]
       },
       "SprintSnapshot": {
         "type": "object",
@@ -37195,6 +37934,19 @@
             "format": "int64"
           }
         }
+      },
+      "UpdateAiExclusionRequest": {
+        "type": "object",
+        "description": "Request body to set one asset's per-file AI exclusion. The flag is required and\nmust be a boolean: a missing, null, or non-boolean value is `400 invalid_request`.",
+        "required": [
+          "aiExcluded"
+        ],
+        "properties": {
+          "aiExcluded": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateContributor": {
         "type": "object",

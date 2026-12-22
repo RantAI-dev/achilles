@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { choose, demoDesk, openEdit, pickDate, weekday, type Desk } from './seriesRuleEdit.harness';
 
 const timed = (date: string, rrule: string) => ({
@@ -46,12 +47,12 @@ describe("a new event's weekly day follows the form's date until a weekday is pi
     await choose(desk, 'Repeat', 'Weekly');
 
     expect(pressedDays()).toEqual(['Wed']);
-    expect(screen.queryByText(FIRST_NOT_IN_RULE)).toBeNull();
+    expectAbsent(screen.queryByText(FIRST_NOT_IN_RULE));
     expect(previewRows()[0]).toBe('Wed, Dec 16 · 10:00');
 
     await desk.user.type(screen.getByLabelText('Title'), 'Wednesday review');
     await desk.user.click(scheduleButton());
-    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    await waitFor(() => expectAbsent(document.querySelector('[role="dialog"]')));
     const post = desk.sent.find((s) => s.method === 'POST' && s.path === '/v1/calendar/events');
     expect(post?.body).toMatchObject({ rrule: 'FREQ=WEEKLY;BYDAY=WE;COUNT=10' });
   });
@@ -68,7 +69,7 @@ describe("a new event's weekly day follows the form's date until a weekday is pi
     expect(pressedDays()).toEqual(['Wed']);
     await pickDate(desk, 'Event date', /December 18th/);
     expect(pressedDays()).toEqual(['Fri']);
-    expect(screen.queryByText(FIRST_NOT_IN_RULE)).toBeNull();
+    expectAbsent(screen.queryByText(FIRST_NOT_IN_RULE));
     expect(previewRows()[0]).toBe('Fri, Dec 18 · 10:00');
     expect(scheduleButton().disabled).toBe(false);
   });
@@ -89,7 +90,7 @@ describe("a new event's weekly day follows the form's date until a weekday is pi
 
     await desk.user.click(weekday('Fri'));
     expect(pressedDays()).toEqual(['Mon', 'Wed', 'Fri']);
-    expect(screen.queryByText(FIRST_NOT_IN_RULE)).toBeNull();
+    expectAbsent(screen.queryByText(FIRST_NOT_IN_RULE));
     expect(previewRows()[0]).toBe('Fri, Dec 18 · 10:00');
   });
 
@@ -130,7 +131,7 @@ describe("a new event's weekly day follows the form's date until a weekday is pi
 
     await pickDate(desk, 'Start date', /December 16th/);
     expect(pressedDays()).toEqual(['Wed']);
-    expect(screen.queryByText(FIRST_NOT_IN_RULE)).toBeNull();
+    expectAbsent(screen.queryByText(FIRST_NOT_IN_RULE));
     expect(previewRows()[0]).toBe('Wed, Dec 16');
   });
 

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useEffect } from 'react';
@@ -106,7 +107,7 @@ describe('ProfileMenu gating', () => {
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
     expect(await screen.findByText('Reset Demo Data')).toBeTruthy();
     expect(await screen.findByText('Sign out')).toBeTruthy();
-    expect(screen.queryByText(OTHER_PERSONA)).toBeNull();
+    expectAbsent(screen.queryByText(OTHER_PERSONA));
 
     await userEvent.click(screen.getByText('Sign out'));
     expect(signOut).toHaveBeenCalledTimes(1);
@@ -115,10 +116,10 @@ describe('ProfileMenu gating', () => {
   it('hides presence dot and presence selector when presence is hidden, and shows them when enabled', async () => {
     const view = mountShell({ config: API_ONLY, features: ['tasks'] });
     const trigger = screen.getByLabelText(/persona switcher|profile/i);
-    expect(within(trigger).queryByTitle('Available')).toBeNull();
+    expectAbsent(within(trigger).queryByTitle('Available'));
 
     await userEvent.click(trigger);
-    expect(screen.queryByText('Presence')).toBeNull();
+    expectAbsent(screen.queryByText('Presence'));
     view.unmount();
 
     mountShell({ config: API_ONLY, features: ['tasks', 'presence'] });
@@ -136,7 +137,7 @@ describe('ProfileMenu gating', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Switch persona/ }));
     const guestRow = (await screen.findByText(GUEST.name)).closest('button');
     // After the findBy, so the list has rendered and the absence means something.
-    expect(screen.queryByText('External Guest')).toBeNull();
+    expectAbsent(screen.queryByText('External Guest'));
     expect(within(guestRow!).getByText(/· Guest/)).toBeTruthy();
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
@@ -146,8 +147,8 @@ describe('ProfileMenu gating', () => {
     await userEvent.click(screen.getByLabelText(/persona switcher|profile/i));
     expect((await screen.findAllByText('Owner')).length).toBeGreaterThan(0);
     // After the findBy, so the popover has rendered and the absence means something.
-    expect(screen.queryByText('Org Admin')).toBeNull();
-    expect(screen.queryByText('Org Owner')).toBeNull();
+    expectAbsent(screen.queryByText('Org Admin'));
+    expectAbsent(screen.queryByText('Org Owner'));
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
   it('shows email in profile subtitle when role and departmentName are both empty', async () => {
@@ -205,8 +206,8 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
 
   it('redirects /docs/architecture to first visible module when docs is hidden', async () => {
     mountShell({ path: '/docs/architecture', config: API_ONLY, features: ['tasks'] });
-    expect(screen.queryByText('Nothing is available here yet.')).toBeNull();
-    expect(screen.queryByText('Requirements & Architecture')).toBeNull();
+    expectAbsent(screen.queryByText('Nothing is available here yet.'));
+    expectAbsent(screen.queryByText('Requirements & Architecture'));
     expect(await screen.findByRole('heading', { name: 'Work', level: 2 })).toBeTruthy();
   }, 15000); // Mounts the app shell; the 5 s default budget is too short under load.
 
@@ -236,7 +237,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     mountShell({ path: '/contacts', config: API_ONLY, features: ['tasks', 'contacts'] });
     const rail = await screen.findByRole('navigation', { name: 'Primary navigation' });
     expect(within(rail).getByRole('button', { name: 'Contacts' }).getAttribute('aria-current')).toBe('page');
-    expect(screen.queryByLabelText('Achilles Home')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Achilles Home'));
     await userEvent.click(screen.getByLabelText('Hide module menu'));
     expect(screen.getByLabelText('Show module menu').getAttribute('aria-pressed')).toBe('false');
     expect(within(rail).getByRole('button', { name: 'Contacts' }).getAttribute('aria-current')).toBe('page');
@@ -260,7 +261,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
     expect(await screen.findByRole('heading', { name: /AI Governance/ }, { timeout: 8000 })).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Policy & Onboarding Helper' }));
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(screen.queryByRole('heading', { name: 'Work' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Work' }));
     expect(screen.getByRole('heading', { name: /AI Governance/ })).toBeTruthy();
   }, 15000); // Same Admin mount as the test above.
 
@@ -302,7 +303,7 @@ describe('TopBar, AdminModule and docs fallback gating', () => {
       children: <WatermarkEnabler />,
     });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText('Watermark Active')).toBeNull();
+    expectAbsent(screen.queryByText('Watermark Active'));
     view.unmount();
 
     mountShell({

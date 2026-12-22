@@ -36,11 +36,11 @@ impl PgTeamEventsRemoval {
     }
 }
 
+/// Classified by the shared retry rule ([`achilles_db::is_retryable_error`]): the sole
+/// consumer is the team-delete loop, whose 5 s limit bounds the reruns, so a lock
+/// timeout that already waited out its budget earns no second attempt there.
 fn map_err(err: sqlx::Error) -> TeamEventsError {
-    let is_retryable = matches!(
-        &err,
-        sqlx::Error::Database(db) if matches!(db.code().as_deref(), Some("40P01") | Some("40001"))
-    );
+    let is_retryable = achilles_db::is_retryable_error(&err);
     TeamEventsError {
         message: err.to_string(),
         is_retryable,
@@ -305,4 +305,72 @@ async fn read_linked_families(
         .await
         .map_err(map_err)?;
     Ok(master_ids.iter().copied().zip(snapshots).collect())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod tests {
+    use std::borrow::Cow;
+    use std::fmt;
+
+    use super::map_err;
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl fmt::Display for CodeError {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<Cow<'_, str>> {
+            Some(Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn a_failover_is_retryable_and_a_data_refusal_is_final() {
+        assert!(
+            map_err(database_error("57P01")).is_retryable,
+            "57P01 (admin shutdown / failover) clears on a fresh transaction; the delete \
+             loop's 5 s limit bounds how often it retries"
+        );
+        assert!(
+            !map_err(database_error("23514")).is_retryable,
+            "23514 (check violation) refuses the data on every retry"
+        );
+        assert!(
+            map_err(database_error("40P01")).is_retryable,
+            "40P01 (deadlock) still clears on a fresh transaction"
+        );
+    }
 }

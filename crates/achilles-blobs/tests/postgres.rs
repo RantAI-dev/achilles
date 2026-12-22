@@ -3,6 +3,10 @@
 //! PostgreSQL integration tests for `achilles-blobs` (`--features pg-tests`).
 //! Uses an in-process fake `ObjectStore` and a per-test migrated PostgreSQL database.
 
+#[path = "postgres/cancel_ready.rs"]
+mod cancel_ready;
+#[path = "postgres/commit_outcome.rs"]
+mod commit_outcome;
 #[path = "postgres/create_ready.rs"]
 mod create_ready;
 #[path = "postgres/create_ready_lock_timeout.rs"]
@@ -19,6 +23,8 @@ mod guards;
 mod mime_guard;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "postgres/reclaim_post_commit.rs"]
+mod reclaim_post_commit;
 #[path = "postgres/server_object.rs"]
 mod server_object;
 
@@ -1361,7 +1367,7 @@ async fn real_s3_complete_and_download_mints_public_url_with_response_overrides(
 }
 
 #[tokio::test]
-async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort() {
+async fn cancel_deletes_row_tuples_audits_and_cleans_staging_best_effort() {
     let f = Fixture::new().await;
     let org_a = f.create_org("OrgA").await;
     let org_b = f.create_org("OrgB").await;
@@ -1386,10 +1392,7 @@ async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort
         let key = staging_key(org_a, created.blob.id);
         f.store.put(&key, data, "text/plain", "draft.txt");
 
-        f.service
-            .cancel_pending(who, created.blob.id)
-            .await
-            .unwrap();
+        f.service.cancel(who, created.blob.id).await.unwrap();
 
         assert_eq!(
             sqlx::query_scalar::<_, i64>("SELECT count(*) FROM blobs WHERE id = $1")
@@ -1439,10 +1442,7 @@ async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort
         .execute(&f.db.pool)
         .await
         .unwrap();
-    f.service
-        .cancel_pending(&c_member, expired.blob.id)
-        .await
-        .unwrap();
+    f.service.cancel(&c_member, expired.blob.id).await.unwrap();
 
     // 3. Same org without owner (even with viewer) is 403; another org and unknown/nil id are 404.
     let guarded = f
@@ -1469,19 +1469,19 @@ async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort
     tx.commit().await.unwrap();
 
     assert!(matches!(
-        f.service.cancel_pending(&c_peer, guarded.blob.id).await,
+        f.service.cancel(&c_peer, guarded.blob.id).await,
         Err(BlobError::Denied)
     ));
     assert!(matches!(
-        f.service.cancel_pending(&c_stranger, guarded.blob.id).await,
+        f.service.cancel(&c_stranger, guarded.blob.id).await,
         Err(BlobError::NotFound)
     ));
     assert!(matches!(
-        f.service.cancel_pending(&c_member, Uuid::nil()).await,
+        f.service.cancel(&c_member, Uuid::nil()).await,
         Err(BlobError::NotFound)
     ));
 
-    // 4. Ready blob returns Conflict.
+    // 4. Ready unattached blob cancels (W4-41) and its row stays for blob.reclaim.
     let ready_bytes = b"ready";
     let ready = f
         .service
@@ -1495,10 +1495,18 @@ async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort
         "ready.txt",
     );
     f.service.complete(&c_member, ready.blob.id).await.unwrap();
-    assert!(matches!(
-        f.service.cancel_pending(&c_member, ready.blob.id).await,
-        Err(BlobError::Conflict)
-    ));
+    f.service.cancel(&c_member, ready.blob.id).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM blobs WHERE id = $1 AND status = 'ready'"
+        )
+        .bind(ready.blob.id)
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap(),
+        1,
+        "a cancelled ready blob keeps its row until blob.reclaim runs"
+    );
 
     // 5. Store delete failure is logged and ignored after DB commit.
     let store_err_blob = f
@@ -1508,7 +1516,7 @@ async fn cancel_pending_deletes_row_tuples_audits_and_cleans_staging_best_effort
         .unwrap();
     f.store.state.lock().unwrap().fail_delete = Some(StoreError::Upstream("s3 down".to_owned()));
     f.service
-        .cancel_pending(&c_member, store_err_blob.blob.id)
+        .cancel(&c_member, store_err_blob.blob.id)
         .await
         .unwrap();
     assert_eq!(

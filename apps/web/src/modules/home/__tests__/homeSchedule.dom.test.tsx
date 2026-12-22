@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { HomeSchedule } from '../HomeSide';
 import type { ScheduleEvent } from '../useHomeSchedule';
 
@@ -68,8 +69,8 @@ describe('HomeSchedule with a cancelled event', () => {
       />
     );
 
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Old Sync' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
+    expectAbsent(screen.queryByRole('heading', { name: 'Old Sync' }));
     expect(screen.getByText('Old Sync').className).toContain('line-through');
     expect(screen.getByText('Cancelled').className).not.toContain('sr-only');
   });
@@ -114,8 +115,8 @@ describe('HomeSchedule with multiple live meetings', () => {
 
     expect(screen.getByRole('heading', { name: 'Alpha sync' })).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Join meeting' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Join Alpha sync meeting' })).toBeNull();
-    expect(screen.queryByText('Live now')).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join Alpha sync meeting' }));
+    expectAbsent(screen.queryByText('Live now'));
   });
 
   it('focuses a live calendar event and still offers the other live meeting', () => {
@@ -186,7 +187,7 @@ describe('HomeSchedule with multiple live meetings', () => {
     );
 
     expect(screen.getByRole('heading', { name: 'Design review' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
     fireEvent.click(screen.getByRole('button', { name: 'Join Sprint sync meeting' }));
     expect(joined).toEqual(['mtg-sprint']);
   });

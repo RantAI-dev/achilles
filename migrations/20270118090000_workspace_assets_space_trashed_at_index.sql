@@ -1,0 +1,19 @@
+-- no-transaction
+-- Empty Trash pages a manager's Spaces per Space by (trashed_at, id) keyset order, so
+-- this partial index matches the per-Space lateral branch of its filter and order and
+-- stays small: only trashed rows are indexed. Without it a generic plan walks the
+-- org's whole Trash behind the keyset bound and filters out everyone else's rows when
+-- the managed Spaces' trashed rows are old, few or none. The (org_id, space_id) index
+-- stays: whole-Space listings (live and trashed rows) still read through it.
+-- CONCURRENTLY builds it without blocking writes to workspace_assets and cannot run
+-- inside a transaction block, hence no-transaction. No IF NOT EXISTS: a failed build
+-- leaves an INVALID index, and the next run must fail loudly instead of skipping it.
+-- Recovery: the server never runs migrations at start, so run `achilles-server migrate`
+-- again (or deploy again) once the cause is fixed. Two failures leave the index behind,
+-- and the rerun then fails with "already exists": a failed build (timeout, cancel,
+-- killed session) leaves it INVALID, and a crash between this statement and its
+-- _sqlx_migrations INSERT, which sqlx runs separately under no-transaction, leaves it
+-- valid with no migration row. In both cases run
+-- DROP INDEX CONCURRENTLY idx_workspace_assets_org_space_trashed_at first, then
+-- `achilles-server migrate`.
+CREATE INDEX CONCURRENTLY idx_workspace_assets_org_space_trashed_at ON workspace_assets (org_id, space_id, trashed_at DESC, id DESC) WHERE trashed_at IS NOT NULL;

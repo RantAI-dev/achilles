@@ -12,6 +12,7 @@ import {
 } from '../../../components/rooms/__tests__/demoRoomHarness';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import { SECURE_CONTEXT_MESSAGE } from '../../../lib/subtleCrypto';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { RoomsFormDialog } from '../RoomsFormDialog';
 import { RoomMediaEditor } from '../RoomMediaEditor';
 
@@ -61,7 +62,7 @@ describe('RoomMediaEditor', () => {
     const rows = items();
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText('Cover')).toBeTruthy();
-    expect(within(rows[1]).queryByText('Cover')).toBeNull();
+    expectAbsent(within(rows[1]).queryByText('Cover'));
     expect(within(rows[1]).getByRole('button', { name: 'Set as cover: photo 2' })).toBeTruthy();
   });
 
@@ -103,7 +104,7 @@ describe('RoomMediaEditor', () => {
     await waitFor(() => expect(items()[0].dataset.mediaId).toBe(before[1]));
     expect(items()[1].dataset.mediaId).toBe(before[0]);
     expect(within(items()[0]).getByText('Cover')).toBeTruthy();
-    expect(within(items()[1]).queryByText('Cover')).toBeNull();
+    expectAbsent(within(items()[1]).queryByText('Cover'));
   });
 
   it('shows the matching message when a file is not a photo or video', async () => {
@@ -266,6 +267,6 @@ describe('RoomsFormDialog media section', () => {
     renderOnDemo(<RoomsFormDialog room={null} onOpenChange={() => {}} />);
 
     expect(await screen.findByText('Add photos and videos after you create the room.')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Photos and videos' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Photos and videos' }));
   });
 });

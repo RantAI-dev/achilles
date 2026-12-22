@@ -106,7 +106,13 @@ async fn run_two_workers_one_file_at_a_time_race(pool: &PgPool) {
         .expect("timed out waiting for the gated store call to start");
 
     // While worker 1 holds the lease on r1, worker 2 must claim nothing (`Idle`) and not read r2.
-    assert_eq!(hash_once(&deps2).await.unwrap(), HashOutcome::Idle);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), hash_once(&deps2))
+            .await
+            .expect("timed out waiting for the hash worker to finish")
+            .unwrap(),
+        HashOutcome::Idle
+    );
     assert_eq!(store.max_concurrent_verifies(), 1);
     assert_eq!(
         store.verify_calls(),
@@ -117,7 +123,13 @@ async fn run_two_workers_one_file_at_a_time_race(pool: &PgPool) {
     assert_eq!(finish_hash_worker(w1).await, HashOutcome::Ready);
 
     // Now worker 2 claims and processes r2.
-    assert_eq!(hash_once(&deps2).await.unwrap(), HashOutcome::Ready);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), hash_once(&deps2))
+            .await
+            .expect("timed out waiting for the hash worker to finish")
+            .unwrap(),
+        HashOutcome::Ready
+    );
     assert_eq!(store.max_concurrent_verifies(), 1);
     assert_eq!(
         store.verify_calls(),
@@ -176,7 +188,13 @@ async fn fifth_attempt_crashed_with_past_lease_marks_failed_without_reading() {
     let deps = make_deps(db.pool.clone(), store.clone());
     let outbox_wake = deps.outbox_wake.clone().unwrap();
 
-    assert_eq!(hash_once(&deps).await.unwrap(), HashOutcome::Failed);
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(10), hash_once(&deps))
+            .await
+            .expect("timed out waiting for the hash worker to finish")
+            .unwrap(),
+        HashOutcome::Failed
+    );
     assert_wake_received(&outbox_wake, true, "crashed fifth attempt").await;
     assert!(store.verify_calls().is_empty());
     assert_eq!(
@@ -908,7 +926,10 @@ async fn hash_once_does_not_claim_a_due_row_that_is_not_processing() {
         let store = FakeRecordingBlobStore::new();
         let deps = make_deps(db.pool.clone(), store.clone());
         assert_eq!(
-            hash_once(&deps).await.unwrap(),
+            tokio::time::timeout(Duration::from_secs(10), hash_once(&deps))
+                .await
+                .expect("timed out waiting for the hash worker to finish")
+                .unwrap(),
             HashOutcome::Idle,
             "{status:?}"
         );

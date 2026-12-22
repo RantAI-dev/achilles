@@ -252,7 +252,14 @@ export async function handleEventMutationError(
     return;
   }
   if (err.status === 409 && err.code === 'conflict') {
-    opts.setFormError('This event was cancelled or its room was archived.');
+    // Only an idempotency-key mismatch carries a user-facing message worth showing verbatim;
+    // every other conflict (cancelled event, archived room, the registry default text) keeps
+    // the generic wording this branch has always shown.
+    opts.setFormError(
+      err.message.startsWith('Idempotency-Key')
+        ? err.message
+        : 'This event was cancelled or its room was archived.',
+    );
     return;
   }
   if (err.status === 400 && err.code === 'invalid_request') {

@@ -7,6 +7,7 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionGate } from '../../../auth/SessionGate';
 import { ME, scriptedRuntime, tick, type Route } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AddExternalContact } from '../AddExternalContact';
 import { ExternalContactsTab } from '../ExternalContactsTab';
 
@@ -149,7 +150,7 @@ describe('External contacts tab', () => {
 
     await choose(OUTGOING.email, 'Cancel invite');
     await tick(50);
-    expect(screen.queryByRole('listitem', { name: /otto@northwind\.test/ })).toBeNull();
+    expectAbsent(screen.queryByRole('listitem', { name: /otto@northwind\.test/ }));
     expect(calls.map((c) => c.key)).toEqual(
       expect.arrayContaining(['POST /v1/contacts/external/c-in/accept', 'POST /v1/contacts/external/c-acc/block', 'DELETE /v1/contacts/external/c-out'])
     );
@@ -179,7 +180,7 @@ describe('External contacts tab', () => {
     }));
     await choose(OUTGOING.email, 'Cancel invite');
     await tick(80);
-    expect(screen.queryByRole('listitem', { name: /otto@northwind\.test/ })).toBeNull();
+    expectAbsent(screen.queryByRole('listitem', { name: /otto@northwind\.test/ }));
     expect(document.activeElement).not.toBe(document.body);
   });
 

@@ -109,8 +109,14 @@ fn thirteen_issue_and_redeem_mean_the_gateway_scope() {
 // Behaviour 14.
 #[test]
 fn fourteen_one_session_has_room_for_32_tickets_across_scopes() {
-    assert_eq!(TicketSettings::default().per_session, 32);
-    let tickets = store();
+    assert_eq!(TicketSettings::default().per_session, 64);
+    let tickets = TicketStore::new(
+        Arc::new(SystemClock),
+        TicketSettings {
+            per_session: 32,
+            ..TicketSettings::default()
+        },
+    );
     let me = session();
     let mut issued = Vec::new();
     for n in 0..33u32 {
@@ -135,5 +141,36 @@ fn fourteen_one_session_has_room_for_32_tickets_across_scopes() {
     );
     for (token, scope) in &issued[1..] {
         assert_eq!(tickets.redeem_scoped(token, WEB, *scope).unwrap(), me);
+    }
+}
+
+// Behaviour 15 (W4-54): one session holding 32 documents live also needs its gateway tickets;
+// the shared per-session cap must not evict a live document ticket (redeem would fail 4401).
+#[test]
+fn fifteen_32_document_and_10_gateway_tickets_of_one_session_all_redeem() {
+    let tickets = store();
+    let me = session();
+    let mut issued = Vec::new();
+    for n in 0..32u128 {
+        let scope = TicketScope::Document {
+            asset_id: Uuid::from_u128(n + 1),
+        };
+        let token = achilles_auth::new_token();
+        tickets
+            .issue_scoped(&token, me.clone(), WEB, scope)
+            .unwrap();
+        issued.push((token, scope));
+    }
+    for _ in 0..10 {
+        let token = achilles_auth::new_token();
+        tickets.issue(&token, me.clone(), WEB).unwrap();
+        issued.push((token, TicketScope::Gateway));
+    }
+    for (token, scope) in &issued {
+        assert_eq!(
+            tickets.redeem_scoped(token, WEB, *scope).unwrap(),
+            me,
+            "every held ticket still redeems"
+        );
     }
 }

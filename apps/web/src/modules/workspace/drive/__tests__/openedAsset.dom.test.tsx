@@ -1,8 +1,9 @@
 // The opened file on the demo door. The server's record decides what the open view shows: the rights
 // come from its `access`, the prototype content from the demo's workspace-content fixture.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { demoRuntime } from '../../../../api/demoRuntime';
@@ -15,6 +16,8 @@ import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../../store/AchillesContext';
 import type { WorkspaceAsset } from '../../../../types/achilles';
 import { FormView } from '../../views/FormView';
+import { ALEX_ID } from './demoDriveHarness';
+import { fakeWsTransport } from './shareLinkOpenHarness';
 
 const PRODUCT_LAUNCH_PLAN = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
 const CUSTOMER_FEEDBACK_SURVEY = '304a6457-9782-59e2-8e4d-d324f4109199';
@@ -63,6 +66,54 @@ function mountDrive(runtime?: RuntimeHandle, client?: QueryClient) {
 
 function headingTexts(): (string | null)[] {
   return screen.getAllByRole('heading', { level: 1 }).map((h) => h.textContent);
+}
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const digest = await crypto.subtle.digest('SHA-256', copy.buffer);
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Uploads one file as Alex on the demo door and attaches it, as in filePreviewDemoDoor. */
+async function attachedAsset(filename: string, contentType: string, bytes: Uint8Array): Promise<AssetResponse> {
+  demoRuntime!.fetch.setActingUser(ALEX_ID);
+  const headers = { 'content-type': 'application/json' };
+  const init = await demoRuntime!.fetch('/v1/workspace/uploads', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ filename, contentType, sizeBytes: bytes.byteLength, sha256: await sha256Hex(bytes) }),
+  });
+  expect(init.status).toBe(201);
+  const created = (await init.json()) as {
+    blob: { id: string };
+    upload: { url: string; headers: { name: string; value: string }[] };
+  };
+  const putHeaders: Record<string, string> = {};
+  for (const h of created.upload.headers) putHeaders[h.name] = h.value;
+  expect((await demoRuntime!.fetch(created.upload.url, { method: 'PUT', headers: putHeaders, body: bytes })).status).toBe(200);
+  expect(
+    (await demoRuntime!.fetch(`/v1/blobs/${created.blob.id}/complete`, { method: 'POST', headers, body: '{}' })).status
+  ).toBe(200);
+  const attached = await demoRuntime!.fetch('/v1/workspace/files', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ blobId: created.blob.id }),
+  });
+  expect(attached.status).toBe(201);
+  return (await attached.json()) as AssetResponse;
+}
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0]);
+const MP4_BYTES = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32]);
+
+const refused404 = () => new ApiError({ status: 404, code: 'not_found', message: 'Not found' });
+
+/** Brings the window back to focus, as a person returning to the tab does. */
+function windowFocus(): void {
+  act(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
 }
 
 describe('opened file on the demo door', () => {
@@ -116,8 +167,8 @@ describe('opened file on the demo door', () => {
     mountDrive(servedWith(EMPLOYEE_HANDBOOK, (record) => ({ ...record, kind: 'file' })));
     await userEvent.click(await screen.findByText('Employee handbook'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Employee handbook' })).toBeTruthy();
-    expect(screen.queryByText(NOT_AVAILABLE)).toBeNull();
-    expect(screen.queryByText('This type of file cannot be opened here yet.')).toBeNull();
+    expectAbsent(screen.queryByText(NOT_AVAILABLE));
+    expectAbsent(screen.queryByText('This type of file cannot be opened here yet.'));
   });
 
   it('a Base from a template is created on the server, opens, and is starred there', async () => {
@@ -159,7 +210,7 @@ describe('opened file on the demo door', () => {
     );
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     expect(await screen.findByText(/^Only On The Server · Updated/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Move to Space' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Move to Space' }));
   });
 
   it('starring from the opened header goes to the server, and the header shows the server record', async () => {
@@ -167,6 +218,165 @@ describe('opened file on the demo door', () => {
     await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
     await userEvent.click(await screen.findByRole('button', { name: 'Unstar file' }));
     expect(await screen.findByRole('button', { name: 'Star file' })).toBeTruthy();
+  });
+
+  it('a window focus re-reads the open doc and closes it when refused; a grant back reopens it', async () => {
+    let refuse = false;
+    mountDrive(
+      servedWith(PRODUCT_LAUNCH_PLAN, (record) => {
+        if (refuse) throw refused404();
+        return record;
+      }),
+      new QueryClient()
+    );
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+
+    refuse = true;
+    windowFocus();
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
+
+    // The grant comes back: the next open reads the file again and shows the editor.
+    refuse = false;
+    await userEvent.click(screen.getByRole('button', { name: 'Back to Drive' }));
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
+  });
+
+  it('a window focus closes an open image when the re-read is refused and revokes its object URL', async () => {
+    const asset = await attachedAsset('photo.png', 'image/png', PNG_BYTES);
+    let refuse = false;
+    const revoked: string[] = [];
+    const realRevoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = (url: string) => {
+      revoked.push(url);
+      realRevoke?.call(URL, url);
+    };
+    try {
+      mountDrive(
+        servedWith(asset.id, (record) => {
+          if (refuse) throw refused404();
+          return record;
+        }),
+        new QueryClient()
+      );
+      await userEvent.click(await screen.findByText('photo.png'));
+      const img = (await screen.findByAltText('photo.png')) as HTMLImageElement;
+      expect(img.src.startsWith('blob:')).toBe(true);
+      const src = img.src;
+
+      refuse = true;
+      windowFocus();
+      expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+      expect(screen.queryAllByAltText('photo.png')).toHaveLength(0);
+      expect(revoked).toContain(src);
+    } finally {
+      URL.revokeObjectURL = realRevoke;
+    }
+  });
+
+  it("a second ready re-reads the open doc and closes it when refused; the page's first does not", async () => {
+    let refuse = false;
+    let assetReads = 0;
+    const runtime = servedWith(
+      PRODUCT_LAUNCH_PLAN,
+      (record) => {
+        if (refuse) throw refused404();
+        return record;
+      },
+      (path) => {
+        if (path === `/v1/workspace/assets/${PRODUCT_LAUNCH_PLAN}`) assetReads += 1;
+      }
+    );
+    const fake = fakeWsTransport();
+    runtime.ws = fake.ws;
+    mountDrive(runtime, new QueryClient());
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    const readsAfterOpen = assetReads;
+
+    refuse = true;
+    act(() => fake.emit({ type: 'ready', userId: 'user-1', orgId: 'org-1' }));
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(assetReads).toBe(readsAfterOpen);
+    expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+
+    act(() => fake.emit({ type: 'ready', userId: 'user-1', orgId: 'org-1' }));
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(assetReads).toBeGreaterThan(readsAfterOpen);
+    expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
+  });
+
+  it('a resync re-reads the open doc and closes it when refused', async () => {
+    let refuse = false;
+    const runtime = servedWith(PRODUCT_LAUNCH_PLAN, (record) => {
+      if (refuse) throw refused404();
+      return record;
+    });
+    const fake = fakeWsTransport();
+    runtime.ws = fake.ws;
+    mountDrive(runtime, new QueryClient());
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+
+    refuse = true;
+    act(() => fake.emitResync());
+    expect(await screen.findByText(NOT_AVAILABLE)).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'AI Writing Assist' })).toHaveLength(0);
+  });
+
+  it('a focus re-read that still answers keeps the video open and mints nothing new', async () => {
+    const asset = await attachedAsset('clip.mp4', 'video/mp4', MP4_BYTES);
+    let downloads = 0;
+    let assetReads = 0;
+    const runtime = servedWith(
+      asset.id,
+      (record) => record,
+      (path) => {
+        if (path.includes('/download')) downloads += 1;
+        if (path === `/v1/workspace/assets/${asset.id}`) assetReads += 1;
+      }
+    );
+    mountDrive(runtime, new QueryClient());
+    await userEvent.click(await screen.findByText('clip.mp4'));
+    expect(await screen.findByLabelText('clip.mp4')).toBeTruthy();
+    const downloadsAfterOpen = downloads;
+    const readsAfterOpen = assetReads;
+
+    windowFocus();
+    await waitFor(() => expect(assetReads).toBeGreaterThan(readsAfterOpen));
+    expect(screen.getByLabelText('clip.mp4')).toBeTruthy();
+    expect(screen.queryAllByText(NOT_AVAILABLE)).toHaveLength(0);
+    expect(downloads).toBe(downloadsAfterOpen);
+  });
+
+  it('one tab return sends one asset read, not one per return signal', async () => {
+    let assetReads = 0;
+    const runtime = servedWith(
+      PRODUCT_LAUNCH_PLAN,
+      (record) => record,
+      (path) => {
+        if (path === `/v1/workspace/assets/${PRODUCT_LAUNCH_PLAN}`) assetReads += 1;
+      }
+    );
+    mountDrive(runtime, new QueryClient());
+    await userEvent.click(await screen.findByText('Q4 Product Launch Plan'));
+    expect(await screen.findByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
+    const readsAfterOpen = assetReads;
+
+    // A tab return in a real browser: visibilitychange at the document (heard at the window
+    // by the query client too), then window focus.
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(assetReads).toBeGreaterThan(readsAfterOpen));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(assetReads).toBe(readsAfterOpen + 1);
+    expect(screen.getByRole('button', { name: 'AI Writing Assist' })).toBeTruthy();
   });
 });
 
@@ -209,7 +419,7 @@ describe('form backing Base', () => {
       </AchillesProvider>
     );
     expect(await screen.findByPlaceholderText('Edit permission on linked Base required to submit responses')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /\(Base\)$/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Open in Base →' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /\(Base\)$/ }));
+    expectAbsent(screen.queryByRole('button', { name: 'Open in Base →' }));
   });
 });

@@ -37,6 +37,8 @@ export interface RecordingPlayerDialogProps {
   viewerZone: string;
   showToast?: RecordingToast;
   onClose: () => void;
+  /** Where focus goes when the Play button that opened the dialog is gone (remote delete). */
+  focusFallbackTarget?: () => HTMLElement | null;
 }
 
 /**
@@ -51,6 +53,7 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   viewerZone,
   showToast,
   onClose,
+  focusFallbackTarget,
 }) => {
   const transport = useFeatureTransport('meetings');
   const runtime = useRuntime();
@@ -78,6 +81,8 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
   meetingIdRef.current = meetingId;
   const recordingRef = useRef(recording);
   recordingRef.current = recording;
+  const focusFallbackRef = useRef(focusFallbackTarget);
+  focusFallbackRef.current = focusFallbackTarget;
 
   const open = recording !== null;
   const recordingId = recording?.id ?? null;
@@ -132,7 +137,8 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
     };
   }, [recordingId]);
 
-  // Return focus to the Play button that opened the dialog, and release the playback URL on close.
+  // Return focus to the Play button that opened the dialog (or the panel fallback when that
+  // button is gone), and release the playback URL on close.
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       triggerRef.current =
@@ -149,7 +155,14 @@ export const RecordingPlayerDialog: React.FC<RecordingPlayerDialogProps> = ({
       setSrc(undefined);
       const trigger = triggerRef.current;
       triggerRef.current = null;
-      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      if (trigger?.isConnected) {
+        trigger.focus({ preventScroll: true });
+      } else {
+        // The trigger left the DOM (its row was deleted remotely): land on a surviving
+        // control in the panel instead of dropping focus to document.body.
+        const fallback = focusFallbackRef.current?.();
+        if (fallback?.isConnected) fallback.focus({ preventScroll: true });
+      }
     }
     wasOpenRef.current = open;
   }, [open]);

@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { choose, demoDesk, openEdit, pickDate, saveFor, setNumber, TITLE, weekday } from './seriesRuleEdit.harness';
 
 const at = (date: string, time = '10:00') => `${date}T${time}:00.000Z`;
@@ -45,7 +46,7 @@ describe('the form opens with the stored rule', () => {
     await desk.user.click((await screen.findAllByText(TITLE))[0]);
     await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByLabelText('Title');
-    expect(screen.queryByRole('combobox', { name: 'Repeat' })).toBeNull();
+    expectAbsent(screen.queryByRole('combobox', { name: 'Repeat' }));
   });
 
   it('a title-only save sends no rule', async () => {
@@ -70,7 +71,7 @@ describe('a changed rule saves what the dialog lists', () => {
     await setNumber(desk, 'Every', 2);
     await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
     expect(await screen.findByRole('button', { name: /All events/ })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /This event/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /This event/ }));
   });
 
   it('weekly on Monday changed to Wednesday, all events: the series starts on its first Wednesday', async () => {
@@ -470,7 +471,7 @@ describe('a room that is taken on a later date', () => {
     await openEdit(desk);
     await pickDate(desk, 'Event date', /December 15th/);
     await screen.findByText(/Room conflicts:.*Dec 15/);
-    expect(screen.queryByText(/Could not check room availability/)).toBeNull();
+    expectAbsent(screen.queryByText(/Could not check room availability/));
     const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
     expect(asked.rrule ?? null).toBeNull();
   });
@@ -500,6 +501,60 @@ describe('a room that is taken on a later date', () => {
     expect(screen.getByText(/Room conflicts:.*Dec 28/)).toBeTruthy();
   });
 
+  it('a moved time on "this and following": the clash after the 409 is at the new time, before the series has loaded', async () => {
+    const desk = await demoDesk();
+    const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+    const roomId = rooms.data[0].id;
+    // Taken at the stored time on Dec 28 and at the moved time on Jan 4.
+    for (const startLocal of ['2026-12-28T10:00:00', '2027-01-04T15:00:00']) {
+      const taken = await desk.call('POST', '/v1/calendar/events', {
+        title: 'Supplier call', startLocal, timeZone: 'UTC', durationMinutes: 60, roomId,
+      });
+      expect(taken.status).toBe(201);
+    }
+    const master = await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+    desk.hold = `/v1/calendar/events/${master.id}`;
+    await desk.mount('2026-12-14');
+    await desk.user.click((await screen.findAllByText(TITLE))[0]);
+    await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await choose(desk, 'Calendar layer', 'Meeting Rooms');
+    await choose(desk, 'Start time', '15:00');
+    const checks = () => desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability');
+    await desk.user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await desk.user.click(await screen.findByRole('button', { name: /This and following events/ }));
+    await screen.findByText(/already booked/);
+    await waitFor(() => expect(checks().at(-1)!.body).toMatchObject({
+      editScope: 'following', instanceStart: at('2026-12-14'), startLocal: '2026-12-14T15:00:00',
+      durationMinutes: 60, rrule: 'FREQ=WEEKLY;BYDAY=MO;COUNT=6',
+    }));
+    expect(screen.getByText(/Room conflicts:.*Jan 4/)).toBeTruthy();
+    expectAbsent(screen.queryByText(/Dec 28 · 10:00–11:00/));
+  });
+
+  it('a moved date: the check before save follows the new weekday, before the series has loaded', async () => {
+    const desk = await demoDesk();
+    const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
+    const roomId = rooms.data[0].id;
+    // Taken on the stored weekday (Mon Dec 28) and on the new weekday (Tue Dec 29).
+    for (const startLocal of ['2026-12-28T10:00:00', '2026-12-29T10:00:00']) {
+      const taken = await desk.call('POST', '/v1/calendar/events', {
+        title: 'Supplier call', startLocal, timeZone: 'UTC', durationMinutes: 60, roomId,
+      });
+      expect(taken.status).toBe(201);
+    }
+    const master = await desk.create(timed('2026-12-07', 'FREQ=WEEKLY;BYDAY=MO;COUNT=6'));
+    desk.hold = `/v1/calendar/events/${master.id}`;
+    await desk.mount('2026-12-14');
+    await desk.user.click((await screen.findAllByText(TITLE))[0]);
+    await desk.user.click(await screen.findByRole('button', { name: 'Edit' }));
+    await choose(desk, 'Calendar layer', 'Meeting Rooms');
+    await pickDate(desk, 'Event date', /December 15th/);
+    await screen.findByText(/Room conflicts:.*Dec 29/);
+    expectAbsent(screen.queryByText(/Dec 28 · 10:00–11:00/));
+    const asked = desk.sent.filter((s) => s.path === '/v1/calendar/rooms/availability').at(-1)!.body!;
+    expect(asked).toMatchObject({ startLocal: '2026-12-15T10:00:00', rrule: 'FREQ=WEEKLY;BYDAY=TU;COUNT=6' });
+  });
+
   it('a rule that a room refuses is not sent to the room check', async () => {
     const desk = await demoDesk();
     const rooms = (await (await desk.call('GET', '/v1/calendar/rooms')).json()) as { data: { id: string }[] };
@@ -514,6 +569,6 @@ describe('a room that is taken on a later date', () => {
     // Let any follow-up settle so an alert or an unexpected rrule request surfaces before the negative checks.
     await tick(50);
     expect(checks().slice(before).every((s) => !('rrule' in (s.body ?? {})))).toBe(true);
-    expect(screen.queryByText(/Could not check room availability/)).toBeNull();
+    expectAbsent(screen.queryByText(/Could not check room availability/));
   });
 });

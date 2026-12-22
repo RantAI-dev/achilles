@@ -91,9 +91,14 @@ pub enum MeetingError {
     /// No media plane is configured.
     #[error("media plane unavailable")]
     Unavailable,
-    /// Database or internal invariant failure; the cause is for server logs only.
-    #[error("meeting internal failure: {0}")]
-    Internal(String),
+    /// Database or internal invariant failure; the cause is for server logs only, and
+    /// `retry` is the shared classification of the wrapped failure (`Refused` for an
+    /// invariant found by this code).
+    #[error("meeting internal failure: {cause}")]
+    Internal {
+        cause: String,
+        retry: achilles_core::error::RetryClass,
+    },
 }
 
 impl MeetingError {
@@ -151,20 +156,33 @@ impl From<MeetingError> for ApiError {
             MeetingError::Timeout(cause) => Self::new(ErrorCode::Timeout).with_cause(cause),
             MeetingError::Unavailable => Self::new(ErrorCode::Unavailable)
                 .with_retry_after(MEDIA_UNAVAILABLE_RETRY_AFTER_SECS),
-            MeetingError::Internal(cause) => Self::new(ErrorCode::Internal).with_cause(cause),
+            MeetingError::Internal { cause, retry } if retry.is_retryable() => {
+                Self::new(ErrorCode::Unavailable)
+                    .with_cause(cause)
+                    .with_retry_after(5)
+            }
+            MeetingError::Internal { cause, .. } => {
+                Self::new(ErrorCode::Internal).with_cause(cause)
+            }
         }
     }
 }
 
 impl From<sqlx::Error> for MeetingError {
     fn from(err: sqlx::Error) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal {
+            retry: achilles_db::retry_class(&err),
+            cause: err.to_string(),
+        }
     }
 }
 
 impl From<AuditError> for MeetingError {
     fn from(err: AuditError) -> Self {
-        Self::Internal(err.to_string())
+        Self::Internal {
+            retry: err.retry_class(),
+            cause: err.to_string(),
+        }
     }
 }
 
@@ -173,8 +191,11 @@ impl From<PermError> for MeetingError {
         match err {
             PermError::Denied => Self::NotFound,
             PermError::GuestNotAllowed => Self::PermissionDenied,
-            PermError::InvalidInput(msg) => Self::Internal(msg.to_owned()),
-            PermError::Storage(msg) => Self::Internal(msg),
+            PermError::InvalidInput(msg) => Self::Internal {
+                cause: msg.to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            },
+            PermError::Storage { cause, retry } => Self::Internal { cause, retry },
         }
     }
 }
@@ -194,7 +215,25 @@ impl From<achilles_message::MessageError> for MeetingError {
     fn from(err: achilles_message::MessageError) -> Self {
         match err {
             achilles_message::MessageError::Invalid(errors) => Self::Invalid(errors),
-            other => Self::Internal(other.to_string()),
+            achilles_message::MessageError::Storage { cause, retry } => {
+                Self::Internal { cause, retry }
+            }
+            achilles_message::MessageError::Audit(audit) => Self::Internal {
+                cause: audit.to_string(),
+                retry: audit.retry_class(),
+            },
+            achilles_message::MessageError::Lifecycle(lifecycle) => Self::Internal {
+                cause: lifecycle.cause,
+                retry: lifecycle.retry,
+            },
+            achilles_message::MessageError::Perm(perm) => Self::Internal {
+                cause: perm.to_string(),
+                retry: perm.retry_class(),
+            },
+            other => Self::Internal {
+                cause: other.to_string(),
+                retry: achilles_core::error::RetryClass::Refused,
+            },
         }
     }
 }
@@ -302,7 +341,10 @@ mod tests {
         assert_eq!(unavailable.status(), 503);
         assert!(unavailable.retry_after().is_some());
 
-        let internal = ApiError::from(MeetingError::Internal("secret sql".to_owned()));
+        let internal = ApiError::from(MeetingError::Internal {
+            cause: "secret sql".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        });
         assert_eq!(internal.code(), ErrorCode::Internal);
         assert_eq!(internal.status(), 500);
         assert!(!internal.public_message().contains("secret sql"));
@@ -350,5 +392,67 @@ mod tests {
             chat.public_message(),
             "This meeting is not running. Join it to start the chat."
         );
+    }
+
+    /// A database error that carries only a SQLSTATE code, as the server reports it.
+    #[derive(Debug)]
+    struct CodeError(&'static str);
+
+    impl std::fmt::Display for CodeError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "database error")
+        }
+    }
+
+    impl std::error::Error for CodeError {}
+
+    impl sqlx::error::DatabaseError for CodeError {
+        fn message(&self) -> &str {
+            "database error"
+        }
+
+        fn code(&self) -> Option<std::borrow::Cow<'_, str>> {
+            Some(std::borrow::Cow::Borrowed(self.0))
+        }
+
+        fn as_error(&self) -> &(dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn as_error_mut(&mut self) -> &mut (dyn std::error::Error + Send + Sync + 'static) {
+            self
+        }
+
+        fn into_error(self: Box<Self>) -> Box<dyn std::error::Error + Send + Sync + 'static> {
+            self
+        }
+
+        fn kind(&self) -> sqlx::error::ErrorKind {
+            sqlx::error::ErrorKind::Other
+        }
+    }
+
+    fn database_error(code: &'static str) -> sqlx::Error {
+        sqlx::Error::Database(Box::new(CodeError(code)))
+    }
+
+    #[test]
+    fn a_message_storage_failover_answers_unavailable_with_retry_after() {
+        let failover = MeetingError::from(achilles_message::MessageError::from(database_error(
+            "57P01",
+        )));
+        let api = ApiError::from(failover);
+        assert_eq!(api.code(), ErrorCode::Unavailable);
+        assert_eq!(api.status(), 503);
+        assert_eq!(api.retry_after(), Some(5));
+        assert!(!api.public_message().contains("database error"));
+
+        let refused = MeetingError::from(achilles_message::MessageError::from(database_error(
+            "23514",
+        )));
+        let api = ApiError::from(refused);
+        assert_eq!(api.code(), ErrorCode::Internal);
+        assert_eq!(api.status(), 500);
+        assert_eq!(api.retry_after(), None);
     }
 }

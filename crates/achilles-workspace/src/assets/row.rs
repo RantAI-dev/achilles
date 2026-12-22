@@ -25,6 +25,7 @@ type AssetRowTuple = (
     Option<String>,
     String,
     String,
+    bool,
 );
 
 fn asset_row_of(row: AssetRowTuple) -> AssetRow {
@@ -43,6 +44,7 @@ fn asset_row_of(row: AssetRowTuple) -> AssetRow {
         purge_at: row.9,
         created_at: row.10,
         updated_at: row.11,
+        ai_excluded: row.12,
     }
 }
 
@@ -55,7 +57,8 @@ macro_rules! asset_columns {
          to_char(a.trashed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS trashed_at, \
          to_char(a.purge_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS purge_at, \
          to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
-         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at"
+         to_char(a.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at, \
+         a.ai_excluded AS ai_excluded"
     };
 }
 
@@ -243,5 +246,29 @@ impl WorkspaceService {
             .perm
             .check_on(conn, org, &subject, &relation, &object)
             .await?)
+    }
+
+    /// The caller's live membership judged on `conn` inside their transaction: the
+    /// caller refreshed with the current org role, and whether that membership is
+    /// active. A plain read, never a lock on the membership row, so judging it
+    /// after the asset lock cannot cycle against an admin transaction locking the
+    /// membership first. A missing membership refreshes nothing and is not active.
+    pub(crate) async fn live_caller_on(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+    ) -> Result<(WorkspaceCaller, bool), WorkspaceError> {
+        let found =
+            achilles_contacts::find_membership(&mut *conn, caller.org_id, caller.user_id).await?;
+        Ok(match found {
+            Some(membership) => (
+                WorkspaceCaller {
+                    role: membership.role,
+                    ..caller.clone()
+                },
+                membership.status == achilles_contacts::MembershipStatus::Active,
+            ),
+            None => (caller.clone(), false),
+        })
     }
 }

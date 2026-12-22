@@ -1,6 +1,7 @@
 // Row, card and menu actions on the API hooks: rename, duplicate, move, star, and New. Rights
 // come from the server's `access`; refusals keep their dialog open with the server's error.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse } from '../../../../api/clients/workspace';
@@ -147,7 +148,7 @@ describe('Drive row actions on the API hooks', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Move to Space' });
     await userEvent.click(within(dialog).getByRole('button', { name: /Engineering/ }));
     await waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Move to Space' })).toBeNull()
+      expectAbsent(screen.queryByRole('dialog', { name: 'Move to Space' }))
     );
     const move = await waitForRequest(
       recorded,
@@ -225,7 +226,7 @@ describe('Drive row actions on the API hooks', () => {
     await userEvent.click(within(starredRow).getByRole('button', { name: 'Unstar file' }));
     await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/star'));
     await waitFor(() =>
-      expect(screen.queryByText('Personal Q1 Leadership Scratchpad')).toBeNull()
+      expectAbsent(screen.queryByText('Personal Q1 Leadership Scratchpad'))
     );
   });
 
@@ -332,6 +333,6 @@ describe('Drive row actions on the API hooks', () => {
     await userEvent.click(await screen.findByRole('menuitem', { name: 'Document' }));
 
     expect(await screen.findByText('Creating files here is not allowed.')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Untitled Document' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Untitled Document' }));
   });
 });

@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import type { AppRuntime } from '../../api/runtime';
 import { registerStoreReset } from '../../store/resetRegistry';
 import { useAchilles } from '../../store/AchillesContext';
+import { expectAbsent } from '../../test/expectAbsent';
 import { SessionGate } from '../SessionGate';
 import { useSession } from '../SessionContext';
 import { ME, envelope, scriptedRuntime, tick } from './fakeServer';
@@ -56,7 +57,7 @@ describe('SessionGate', () => {
     await waitFor(() => expect(nav).not.toEqual([]), { timeout: 4000 });
     await tick(20); // a second navigation would arrive here
     expect(nav).toEqual(['/login?next=%2Fchat%3Fchannel%3Da%20b']);
-    expect(screen.queryByText(/^user:/)).toBeNull();
+    expectAbsent(screen.queryByText(/^user:/));
   });
 
   it('hydrates the workspace from /me and hands its capabilities to the runtime', async () => {

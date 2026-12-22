@@ -142,16 +142,24 @@ fn parse_call_row(row: &sqlx::postgres::PgRow) -> Result<CallRow, MeetingError> 
     let state_str: String = row.try_get("state")?;
     let end_reason_str: Option<String> = row.try_get("end_reason")?;
 
-    let media_kind = CallMediaKind::parse(&media_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown call media_kind: {media_str}")))?;
-    let scope = CallScope::parse(&scope_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown call scope: {scope_str}")))?;
-    let state = CallState::parse(&state_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown call state: {state_str}")))?;
+    let media_kind = CallMediaKind::parse(&media_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown call media_kind: {media_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
+    let scope = CallScope::parse(&scope_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown call scope: {scope_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
+    let state = CallState::parse(&state_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown call state: {state_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let end_reason = end_reason_str
         .map(|s| {
-            CallEndReason::parse(&s)
-                .ok_or_else(|| MeetingError::Internal(format!("unknown call end_reason: {s}")))
+            CallEndReason::parse(&s).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown call end_reason: {s}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })
         })
         .transpose()?;
 
@@ -281,9 +289,11 @@ where
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
         let state_str: String = row.try_get("state")?;
-        let state = CallParticipantState::parse(&state_str).ok_or_else(|| {
-            MeetingError::Internal(format!("unknown participant state: {state_str}"))
-        })?;
+        let state =
+            CallParticipantState::parse(&state_str).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown participant state: {state_str}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
         out.push(ParticipantDetailRow {
             org_id: row.try_get("org_id")?,
             user_id: row.try_get("user_id")?,
@@ -350,9 +360,13 @@ pub(crate) async fn fetch_call_snapshot(
     conn: &mut PgConnection,
     call_id: Uuid,
 ) -> Result<CallSnapshot, MeetingError> {
-    let call = fetch_call_row(&mut *conn, call_id)
-        .await?
-        .ok_or_else(|| MeetingError::Internal("call disappeared in tx".to_owned()))?;
+    let call =
+        fetch_call_row(&mut *conn, call_id)
+            .await?
+            .ok_or_else(|| MeetingError::Internal {
+                cause: "call disappeared in tx".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
     let participants = fetch_participants(&mut *conn, call.id, call.initiator_user_id).await?;
     Ok(build_call_snapshot(&call, &participants))
 }
@@ -363,9 +377,13 @@ pub(crate) async fn fetch_call_for_viewer(
     viewer_org_id: Uuid,
     viewer_user_id: Uuid,
 ) -> Result<Call, MeetingError> {
-    let call = fetch_call_row(&mut *conn, call_id)
-        .await?
-        .ok_or_else(|| MeetingError::Internal("call disappeared in tx".to_owned()))?;
+    let call =
+        fetch_call_row(&mut *conn, call_id)
+            .await?
+            .ok_or_else(|| MeetingError::Internal {
+                cause: "call disappeared in tx".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            })?;
     let participants = fetch_participants(&mut *conn, call.id, call.initiator_user_id).await?;
     Ok(build_call_for_viewer(
         &call,

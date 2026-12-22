@@ -166,9 +166,36 @@ impl WorkspaceService {
         };
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
+        // Canonical order is teams before workspace_spaces: when the input names a
+        // team, take KEY SHARE on that team row before the Space lock below, so this
+        // PATCH cannot deadlock against a team write holding the team and reaching
+        // for the Space. A missing team reads nothing here and the UPDATE's foreign
+        // key answers exactly as before.
+        if let Some(Some(team_id)) = input.team_id {
+            sqlx::query("SELECT id FROM teams WHERE org_id = $1 AND id = $2 FOR KEY SHARE")
+                .bind(caller.org_id)
+                .bind(team_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         let row = fetch_space(&mut *tx, caller.org_id, space_id, true)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
+        // The checks above ran before this lock: a manager removal committed while
+        // this request waited for the row (or before it asked for it) is judged
+        // here, on this transaction, so the committed removal is what answers.
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        if !self
+            .check_space_on(&mut tx, caller, space_id, "manager")
+            .await?
+        {
+            return Err(WorkspaceError::PermissionDenied);
+        }
         let mut members = fetch_member_states(&mut *tx, caller.org_id, space_id).await?;
         let old_state = space_state(&row, members.clone());
 
@@ -202,13 +229,13 @@ impl WorkspaceService {
         }
         if visibility_changed || team_changed {
             let policy = read_policy(&mut *tx, caller.org_id).await?;
-            if !self.caller_can_create(caller, policy).await? {
+            if !self.caller_can_create_on(&mut tx, caller, policy).await? {
                 return Err(WorkspaceError::PermissionDenied);
             }
             if new_visibility == SpaceVisibility::Team
                 && let Some(team_id) = new_team_id
                 && !caller.is_org_admin()
-                && !self.check_team(caller, team_id, "lead").await?
+                && !self.check_team_on(&mut tx, caller, team_id, "lead").await?
             {
                 return Err(WorkspaceError::PermissionDenied);
             }
@@ -335,8 +362,9 @@ impl WorkspaceService {
             .ok_or(WorkspaceError::NotFound)?;
         let (team_lead, team_member) = match (new_visibility, new_team_id) {
             (SpaceVisibility::Team, Some(team_id)) => (
-                self.check_team(caller, team_id, "lead").await?,
-                self.check_team(caller, team_id, "member").await?,
+                self.check_team_on(&mut tx, caller, team_id, "lead").await?,
+                self.check_team_on(&mut tx, caller, team_id, "member")
+                    .await?,
             ),
             _ => (false, false),
         };

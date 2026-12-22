@@ -2,7 +2,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! A `blob.reclaim` for a blob that still has an upload reservation must
-//! not take the org's `workspace_org_storage` row lock (and then hold it across the S3 delete).
+//! not take the org's `workspace_org_storage` row lock.
 //! With `PgBlobQuotaGuard` it returns `Ok` at once, keeping the blob row, its object and its
 //! reservation; once the reservation is gone (what `prune_expired` does), the next reclaim
 //! deletes the blob. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
@@ -15,11 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use achilles_blobs::{
-    BLOB_RECLAIM_JOB, BlobReclaimHandler, BoxFuture, ObjectStore, StoreError, VerifiedObject,
-    staging_key,
+    BLOB_DELETE_OBJECT_JOB, BLOB_RECLAIM_JOB, BlobDeleteObjectHandler, BlobReclaimHandler,
+    BoxFuture, ObjectStore, StoreError, VerifiedObject, staging_key,
 };
 use achilles_core::workspace_hooks::StorageQuotaContributor;
-use achilles_db::jobs::{DueJob, JobContext, ScheduledJobHandler};
+use achilles_db::jobs::{
+    DueJob, JobContext, JobRegistry, ScheduledJobHandler, run_due_jobs_for_org,
+};
 use achilles_workspace::storage::{Contributors, PgBlobQuotaGuard};
 use pg::TestDb;
 use sqlx::PgConnection;
@@ -117,9 +119,16 @@ async fn reservation_count(pool: &sqlx::PgPool, org: Uuid, blob: Uuid) -> i64 {
     .unwrap()
 }
 
-/// Runs one reclaim job in its own transaction, failing the test if it waits on the org row lock
-/// another connection holds.
-async fn run_reclaim(db: &TestDb, handler: &BlobReclaimHandler, org: Uuid, blob: Uuid) {
+/// Runs one reclaim job in its own transaction, then drains the post-commit
+/// `blob.delete_object` jobs it scheduled, failing the test if the reclaim waits on the org
+/// row lock another connection holds.
+async fn run_reclaim(
+    db: &TestDb,
+    handler: &BlobReclaimHandler,
+    store: &Arc<MemStore>,
+    org: Uuid,
+    blob: Uuid,
+) {
     let job = DueJob {
         id: Uuid::now_v7(),
         org_id: org,
@@ -143,6 +152,19 @@ async fn run_reclaim(db: &TestDb, handler: &BlobReclaimHandler, org: Uuid, blob:
         }
     }
     tx.commit().await.unwrap();
+    let registry = JobRegistry::new()
+        .register(Arc::new(BlobDeleteObjectHandler::new(store.clone())))
+        .unwrap();
+    run_due_jobs_for_org(
+        &db.pool,
+        &registry,
+        org,
+        Some(BLOB_DELETE_OBJECT_JOB),
+        0,
+        10,
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]
@@ -192,7 +214,7 @@ async fn reclaim_of_a_reserved_blob_takes_no_org_lock_and_keeps_everything() {
     let contributors: Contributors =
         Arc::from(Vec::<Arc<dyn StorageQuotaContributor<PgConnection>>>::new());
     let guard = PgBlobQuotaGuard::new(u64::MAX, contributors);
-    let handler = BlobReclaimHandler::new(store.clone()).with_quota_guard(Arc::new(guard));
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(guard));
 
     // Another connection holds the org row FOR UPDATE: the reclaim must not wait for it.
     let mut holder = db.pool.begin().await.unwrap();
@@ -201,7 +223,7 @@ async fn reclaim_of_a_reserved_blob_takes_no_org_lock_and_keeps_everything() {
         .fetch_one(&mut *holder)
         .await
         .unwrap();
-    run_reclaim(&db, &handler, org, blob).await;
+    run_reclaim(&db, &handler, &store, org, blob).await;
     assert_eq!(
         blob_count(&db.pool, org, blob).await,
         1,
@@ -227,7 +249,7 @@ async fn reclaim_of_a_reserved_blob_takes_no_org_lock_and_keeps_everything() {
         .execute(&db.pool)
         .await
         .unwrap();
-    run_reclaim(&db, &handler, org, blob).await;
+    run_reclaim(&db, &handler, &store, org, blob).await;
     assert_eq!(
         blob_count(&db.pool, org, blob).await,
         0,
@@ -270,9 +292,9 @@ async fn reclaim_of_a_pending_blob_deletes_its_staged_object() {
     let contributors: Contributors =
         Arc::from(Vec::<Arc<dyn StorageQuotaContributor<PgConnection>>>::new());
     let guard = PgBlobQuotaGuard::new(u64::MAX, contributors);
-    let handler = BlobReclaimHandler::new(store.clone()).with_quota_guard(Arc::new(guard));
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(guard));
 
-    run_reclaim(&db, &handler, org, blob).await;
+    run_reclaim(&db, &handler, &store, org, blob).await;
 
     assert_eq!(
         blob_count(&db.pool, org, blob).await,

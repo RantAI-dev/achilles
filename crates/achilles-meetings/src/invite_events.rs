@@ -8,7 +8,14 @@ use uuid::Uuid;
 use crate::error::MeetingError;
 
 fn map_outbox_err(err: OutboxError) -> MeetingError {
-    MeetingError::Internal(err.to_string())
+    let retry = match &err {
+        OutboxError::Db(db) => achilles_db::retry_class(db),
+        _ => achilles_core::error::RetryClass::Refused,
+    };
+    MeetingError::Internal {
+        cause: err.to_string(),
+        retry,
+    }
 }
 
 /// One `meeting.invited` row for a person the host added or re-invited. The notification source

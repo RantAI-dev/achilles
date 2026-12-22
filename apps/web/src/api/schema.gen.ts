@@ -364,7 +364,11 @@ export interface paths {
         get: operations["get_blob"];
         put?: never;
         post?: never;
-        /** Cancels a pending blob upload, removing its row, grants, and staged object. */
+        /**
+         * Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready
+         *     blob nothing references keeps its row: its reservation is released and `blob.reclaim` is
+         *     scheduled to delete it one hour later, so a repeat cancel is the same success.
+         */
         delete: operations["cancel_blob"];
         options?: never;
         head?: never;
@@ -3621,6 +3625,26 @@ export interface paths {
         patch: operations["rename_asset"];
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/ai-exclusion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Sets one live asset's per-file AI exclusion. Org owners and admins who can
+         *     already view the asset only; a caller who cannot view it reads `404`.
+         */
+        patch: operations["update_asset_ai_exclusion"];
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/download": {
         parameters: {
             query?: never;
@@ -3764,8 +3788,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Changes a link's role or expiry. Lowering the role or moving the expiry earlier revokes the
-         *     link's open tabs.
+         * Changes a link's role or expiry. `expiresAt: null` takes the end date off; a field left out
+         *     keeps its value. Lowering the role or moving the expiry earlier revokes the link's open tabs.
          */
         patch: operations["update_share_link"];
         trace?: never;
@@ -3890,7 +3914,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Opens a link by its token for a signed-in caller. The token is in the body, never in the URL. */
+        /**
+         * Opens a link by its token, or by id for a caller who opened it before. The token is in the
+         *     body, never in the URL.
+         */
         post: operations["open_share_link"];
         delete?: never;
         options?: never;
@@ -3916,6 +3943,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/spaces/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists Spaces needing recovery for org owners and admins, by name. */
+        get: operations["list_space_recovery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/spaces/{spaceId}": {
         parameters: {
             query?: never;
@@ -3927,7 +3971,8 @@ export interface paths {
         get: operations["get_space"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Permanently deletes an empty Space the caller manages. */
+        delete: operations["delete_space"];
         options?: never;
         head?: never;
         /** Updates a Space the caller manages. */
@@ -3964,6 +4009,64 @@ export interface paths {
         post?: never;
         /** Removes one explicit member: by a manager, or by the member themself. */
         delete: operations["remove_space_member"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists the named person's remaining direct grants on the Space's live assets. Only a
+         *     Space manager may call it; inside the page only grants they may remove appear.
+         */
+        get: operations["list_remaining_direct_grants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/spaces/{spaceId}/members/{userId}/remaining-direct-grants/remove-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Removes a bounded batch of the named person's remaining direct grants on the Space,
+         *     each through the single-removal path. Pass `nextCursor` back to continue; repeating a
+         *     finished call removes nothing and audits nothing twice.
+         */
+        post: operations["remove_all_remaining_direct_grants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/spaces/{spaceId}/recover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Takes over one locked Space, making the caller a direct manager of it. */
+        post: operations["recover_space"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -4190,6 +4293,8 @@ export interface components {
         /** @description One asset as the API returns it. */
         AssetResponse: {
             access: components["schemas"]["AssetAccessResponse"];
+            /** @description Whether AI governance excludes this file per-file. */
+            aiExcluded: boolean;
             createdAt: string;
             currentVersion?: null | components["schemas"]["CurrentVersionResponse"];
             fileSummary?: null | components["schemas"]["FileSummaryResponse"];
@@ -4199,6 +4304,11 @@ export interface components {
             owner: components["schemas"]["AssetOwnerResponse"];
             purgeAt?: string | null;
             space?: null | components["schemas"]["AssetSpaceResponse"];
+            /**
+             * @description `my_drive`, `visible_space` (then `space` is populated) or `hidden_space`
+             *     (the asset sits in a Space the caller cannot view; `space` stays `null`).
+             */
+            spaceScope: components["schemas"]["SpaceScopeResponse"];
             title: string;
             trashedAt?: string | null;
             updatedAt: string;
@@ -5088,11 +5198,14 @@ export interface components {
             url: string;
         };
         /**
-         * @description The file facts on an asset row (list rows and single reads): size, content type and
-         *     whether a thumbnail exists. `null` for every non-file asset.
+         * @description The file facts on an asset row (list rows and single reads): the current version's
+         *     id, its size and content type, and whether a thumbnail exists. `null` for every
+         *     non-file asset. The id is always present when the summary is present: a summary only
+         *     exists for a file with a current version, so the schema requires it.
          */
         FileSummaryResponse: {
             contentType: string;
+            currentVersionId: string;
             hasThumbnail: boolean;
             /** Format: int64 */
             sizeBytes: number;
@@ -5270,10 +5383,15 @@ export interface components {
         };
         /**
          * @description The body of sign-in, invite acceptance and `/me`: the person, their organization and the
-         *     modules the server backs.
+         *     modules the server backs. `maxUploadBytes` is the blob size limit the server enforces
+         *     (`null` when object storage is not configured) and `isStorageConfigured` says whether
+         *     uploads can reach storage at all; no storage detail beyond that.
          */
         MeResponse: {
             capabilities: string[];
+            isStorageConfigured: boolean;
+            /** Format: int64 */
+            maxUploadBytes: number | null;
             organization: components["schemas"]["MeOrganization"];
             user: components["schemas"]["MeUser"];
         };
@@ -5856,8 +5974,12 @@ export interface components {
             targetKind: string;
             workItemId?: string | null;
         };
-        /** @description Request body to open a link by its token. */
+        /**
+         * @description Request body to open a link: by its token, or by id for a caller who opened it before.
+         *     Exactly one of the two.
+         */
         OpenShareLinkRequest: {
+            linkId?: string | null;
             token?: string | null;
         };
         /** @description The link an open answers with. */
@@ -6733,7 +6855,10 @@ export interface components {
             name?: string | null;
             notes?: string | null;
         };
-        /** @description Request body to change a link. A field left out keeps its value. */
+        /**
+         * @description Request body to change a link. A field left out keeps its value; an explicit `null`
+         *     `expiresAt` takes the end date off the link.
+         */
         PatchShareLinkRequest: {
             expiresAt?: string | null;
             role?: string | null;
@@ -6750,9 +6875,13 @@ export interface components {
             teamId?: string | null;
             visibility?: string | null;
         };
-        /** @description Request body to update a team. Explicit `null` on any field is rejected with `400`. */
+        /**
+         * @description Request body to update a team. Explicit `null` is rejected with `400` on every
+         *     field except `defaultSpaceId`, where it clears the team's default Space.
+         */
         PatchTeamRequest: {
             autoSpace?: boolean;
+            defaultSpaceId?: string | null;
             description?: string;
             handle?: string;
             leadId?: string;
@@ -7121,6 +7250,26 @@ export interface components {
             problem: string;
             wasResolved: boolean;
         };
+        /** @description A page of remaining direct grants, by asset title. */
+        RemainingDirectGrantPageResponse: {
+            data: components["schemas"]["RemainingDirectGrantResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One direct grant the named person still holds on one live asset of the Space. */
+        RemainingDirectGrantResponse: {
+            assetId: string;
+            assetTitle: string;
+            createdAt: string;
+            grantId: string;
+            grantedBy?: string | null;
+            role: string;
+        };
+        /** @description One bounded remove-all call: how many grants it removed, and where to continue. */
+        RemoveAllRemainingGrantsResponse: {
+            nextCursor?: string | null;
+            /** Format: int64 */
+            removedCount: number;
+        };
         ReopenProject: {
             /** Format: int64 */
             expectedVersion: number;
@@ -7416,6 +7565,20 @@ export interface components {
             data: components["schemas"]["SpaceResponse"][];
             nextCursor?: string | null;
         };
+        /** @description A page of Spaces needing recovery, by name. */
+        SpaceRecoveryPageResponse: {
+            data: components["schemas"]["SpaceRecoveryResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One locked Space an org owner or admin may take over. */
+        SpaceRecoveryResponse: {
+            /** Format: int64 */
+            assetCount: number;
+            id: string;
+            legacyBroken: boolean;
+            name: string;
+            visibility: string;
+        };
         /** @description One Space as the API returns it. */
         SpaceResponse: {
             access: components["schemas"]["SpaceAccessResponse"];
@@ -7424,11 +7587,18 @@ export interface components {
             description: string;
             icon: string;
             id: string;
+            isTeamDefault: boolean;
             name: string;
             teamId?: string | null;
             updatedAt: string;
             visibility: string;
         };
+        /**
+         * @description Where an asset sits for this caller: in My Drive, in a Space the caller can view
+         *     (`space` populated), or in a Space the caller cannot view (`space` stays `null`).
+         * @enum {string}
+         */
+        SpaceScopeResponse: "my_drive" | "visible_space" | "hidden_space";
         SprintSnapshot: {
             carriedToSprintId?: string | null;
             completedAt?: string | null;
@@ -7617,6 +7787,13 @@ export interface components {
         UnreadCountResponse: {
             /** Format: int64 */
             unreadCount: number;
+        };
+        /**
+         * @description Request body to set one asset's per-file AI exclusion. The flag is required and
+         *     must be a boolean: a missing, null, or non-boolean value is `400 invalid_request`.
+         */
+        UpdateAiExclusionRequest: {
+            aiExcluded: boolean;
         };
         /** @description Request body to update a direct contributor's local role label. */
         UpdateContributor: {
@@ -9260,7 +9437,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Pending blob cancelled */
+            /** @description Blob upload cancelled */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -9303,7 +9480,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Blob is already ready */
+            /** @description Ready blob is still in use */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9400,7 +9577,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Blob storage is not configured */
+            /** @description Blob storage is not configured, or too many completions are running */
             503: {
                 headers: {
                     /** @description Seconds to wait before retrying */
@@ -9648,7 +9825,10 @@ export interface operations {
     create_event: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first event */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9694,7 +9874,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Archived room or room booking conflict */
+            /** @description Created event/team was deleted before idempotent replay */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Archived room, room booking conflict, or Idempotency-Key reused with a different request */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -9705,6 +9894,15 @@ export interface operations {
             };
             /** @description Body exceeds 32 KiB */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -19171,7 +19369,10 @@ export interface operations {
     create_team: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first team */
+                "Idempotency-Key"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -19217,8 +19418,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Handle is already taken in this organization */
+            /** @description Created event/team was deleted before idempotent replay */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Handle is already taken in this organization, or Idempotency-Key reused with a different request */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -23054,6 +23273,78 @@ export interface operations {
             };
         };
     };
+    update_asset_ai_exclusion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAiExclusionRequest"];
+            };
+        };
+        responses: {
+            /** @description Asset AI exclusion updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetResponse"];
+                };
+            };
+            /** @description Invalid asset id or aiExcluded */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller is not an org owner or admin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     download_asset_file: {
         parameters: {
             query?: {
@@ -24438,7 +24729,7 @@ export interface operations {
                     "application/json": components["schemas"]["OpenedShareLinkResponse"];
                 };
             };
-            /** @description Missing token */
+            /** @description Missing token and linkId, both given, or an invalid linkId */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -24563,6 +24854,58 @@ export interface operations {
             };
         };
     };
+    list_space_recovery: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Spaces needing recovery */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceRecoveryPageResponse"];
+                };
+            };
+            /** @description Invalid limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners and admins recover Spaces */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_space: {
         parameters: {
             query?: never;
@@ -24604,6 +24947,72 @@ export interface operations {
             };
             /** @description Space not found or not viewable */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_space: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid space id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only Space managers delete it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The Space is a team default, still holds files, or is under a legal hold */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -24872,6 +25281,204 @@ export interface operations {
                 };
             };
             /** @description The last manager cannot leave */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_remaining_direct_grants: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+                /** @description User id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of remaining direct grants */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemainingDirectGrantPageResponse"];
+                };
+            };
+            /** @description Invalid ids, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only Space managers list remaining grants */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    remove_all_remaining_direct_grants: {
+        parameters: {
+            query?: {
+                /** @description Opaque cursor from a previous call */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+                /** @description User id */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Grants removed by this call */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoveAllRemainingGrantsResponse"];
+                };
+            };
+            /** @description Invalid ids or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only Space managers remove remaining grants */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    recover_space: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Space id */
+                spaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Space recovered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceResponse"];
+                };
+            };
+            /** @description Invalid space id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Only org owners and admins recover Spaces */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The Space does not need recovery */
             409: {
                 headers: {
                     [name: string]: unknown;

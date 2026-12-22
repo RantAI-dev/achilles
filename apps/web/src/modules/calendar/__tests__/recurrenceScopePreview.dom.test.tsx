@@ -7,6 +7,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 
 const AT = '2026-12-01T00:00:00.000Z';
@@ -294,7 +295,7 @@ describe('the repeat preview follows the chosen scope', () => {
     expect(followingButton.getAttribute('aria-describedby')).toBeNull();
     expect((await screen.findByRole('button', { name: /All events/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findByText('The series could not be loaded.')).toBeTruthy();
-    expect(screen.queryByText(/Next occurrences/)).toBeNull();
+    expectAbsent(screen.queryByText(/Next occurrences/));
   });
 
   it('an exception row gets the same dialog lists', async () => {
@@ -314,7 +315,7 @@ describe('the repeat preview follows the chosen scope', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByText('Platform standup'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
-    expect(screen.queryByRole('combobox', { name: 'Repeat' })).toBeNull();
+    expectAbsent(screen.queryByRole('combobox', { name: 'Repeat' }));
     const title = await screen.findByLabelText('Title');
     await user.clear(title);
     await user.type(title, 'Platform sync');
@@ -355,7 +356,7 @@ describe('the form list caption', () => {
     await user.click(screen.getByRole('button', { name: 'Thu' }));
 
     expect(await screen.findByText(/Next occurrences \(\d+ in total\)/)).toBeTruthy();
-    expect(screen.queryByText('Dates if you save for all events')).toBeNull();
+    expectAbsent(screen.queryByText('Dates if you save for all events'));
   });
 
   it('the form list is hidden while the series start has not loaded', async () => {
@@ -368,7 +369,7 @@ describe('the form list caption', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     await screen.findByLabelText('Title');
 
-    expect(screen.queryByText(/Next occurrences/)).toBeNull();
-    expect(screen.queryByText('Dates if you save for all events')).toBeNull();
+    expectAbsent(screen.queryByText(/Next occurrences/));
+    expectAbsent(screen.queryByText('Dates if you save for all events'));
   });
 });

@@ -32,7 +32,7 @@ use crate::support::{
 };
 
 /// An active person of the env's org with the primary email `<name>@links.test`, and that email.
-async fn named(env: &Env, role: OrgRole, name: &str) -> (Person, String) {
+pub(super) async fn named(env: &Env, role: OrgRole, name: &str) -> (Person, String) {
     let id = Uuid::now_v7();
     let email = format!("{name}@links.test");
     insert_member_with_email(env.pool(), env.org, id, role, &email).await;
@@ -73,7 +73,12 @@ fn caller_in(org: Uuid, person: &Person) -> WorkspaceCaller {
 }
 
 /// A document `caller` creates, in My Drive or in `space_id`.
-async fn doc(env: &Env, caller: &Person, title: &str, space_id: Option<Uuid>) -> AssetView {
+pub(super) async fn doc(
+    env: &Env,
+    caller: &Person,
+    title: &str,
+    space_id: Option<Uuid>,
+) -> AssetView {
     env.ws
         .create_asset(
             &env.caller(caller),
@@ -88,7 +93,7 @@ async fn doc(env: &Env, caller: &Person, title: &str, space_id: Option<Uuid>) ->
 }
 
 /// Gives `who` a direct grant of `role` on `asset`, through the grant service.
-async fn grant(env: &Env, owner: &Person, asset: Uuid, email: &str, role: AssetRole) {
+pub(super) async fn grant(env: &Env, owner: &Person, asset: Uuid, email: &str, role: AssetRole) {
     env.ws
         .create_grant(
             &env.caller(owner),
@@ -113,7 +118,7 @@ fn input(role: AssetRole) -> CreateShareLink {
 }
 
 /// `caller` creates one link on `asset`.
-async fn create(
+pub(super) async fn create(
     env: &Env,
     caller: &Person,
     asset: Uuid,
@@ -125,12 +130,17 @@ async fn create(
 }
 
 /// `caller` creates one members link with `role` and no expiry, and it succeeds.
-async fn link(env: &Env, caller: &Person, asset: Uuid, role: AssetRole) -> CreatedShareLink {
+pub(super) async fn link(
+    env: &Env,
+    caller: &Person,
+    asset: Uuid,
+    role: AssetRole,
+) -> CreatedShareLink {
     create(env, caller, asset, input(role)).await.unwrap()
 }
 
 /// `caller` opens `token` through the service.
-async fn open(
+pub(super) async fn open(
     env: &Env,
     caller: &Person,
     token: &str,
@@ -139,7 +149,7 @@ async fn open(
 }
 
 /// An RFC 3339 instant `offset` from the database clock, such as "365 days" or "-1 hour".
-async fn instant(pool: &PgPool, offset: &str) -> String {
+pub(super) async fn instant(pool: &PgPool, offset: &str) -> String {
     sqlx::query_scalar(
         "SELECT to_char((now() + $1::interval) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')",
     )
@@ -150,12 +160,12 @@ async fn instant(pool: &PgPool, offset: &str) -> String {
 }
 
 /// Runs one `UPDATE ... WHERE id = $1` on a link, with the time set in SQL.
-async fn set_link(pool: &PgPool, link: Uuid, sql: &'static str) {
+pub(super) async fn set_link(pool: &PgPool, link: Uuid, sql: &'static str) {
     sqlx::query(sql).bind(link).execute(pool).await.unwrap();
 }
 
 /// Trashes `asset` in SQL, as the trash flow will.
-async fn trash(pool: &PgPool, asset: Uuid) {
+pub(super) async fn trash(pool: &PgPool, asset: Uuid) {
     sqlx::query(
         "UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' WHERE id = $1",
     )
@@ -183,7 +193,10 @@ async fn audit_rows(pool: &PgPool, action: &str, link: Uuid) -> i64 {
 }
 
 /// The `share_link.revoked` outbox rows of `link` as (delivery mode, aggregate type, reason).
-async fn revoked_rows(pool: &PgPool, link: Uuid) -> Vec<(String, String, Option<String>)> {
+pub(super) async fn revoked_rows(
+    pool: &PgPool,
+    link: Uuid,
+) -> Vec<(String, String, Option<String>)> {
     sqlx::query_as(
         "SELECT delivery_mode, aggregate_type, payload->>'reason' FROM outbox_events \
          WHERE event_type = 'share_link.revoked' AND aggregate_id = $1 ORDER BY created_at, id",
@@ -465,7 +478,7 @@ async fn b15_expires_at_is_refused_unless_rfc_3339_with_an_offset() {
             made.link.id,
             UpdateShareLink {
                 role: None,
-                expires_at: Some("tomorrow".to_owned()),
+                expires_at: Some(Some("tomorrow".to_owned())),
             },
         )
         .await
@@ -722,7 +735,7 @@ async fn b17_a_change_needs_can_share_and_the_same_expiry_rules_as_create() {
             made.link.id,
             UpdateShareLink {
                 role: None,
-                expires_at: Some(past),
+                expires_at: Some(Some(past)),
             },
         )
         .await
@@ -792,7 +805,7 @@ async fn b17_moving_the_expiry_earlier_writes_one_revoked_row_with_reason_expiry
             made.link.id,
             UpdateShareLink {
                 role: None,
-                expires_at: Some(ten),
+                expires_at: Some(Some(ten)),
             },
         )
         .await
@@ -832,7 +845,7 @@ async fn b17_raising_the_role_or_moving_the_expiry_later_writes_no_event() {
             made.link.id,
             UpdateShareLink {
                 role: Some(AssetRole::Editor),
-                expires_at: Some(sixty),
+                expires_at: Some(Some(sixty)),
             },
         )
         .await
@@ -1289,6 +1302,67 @@ async fn b22_a_revoke_reaches_exactly_the_users_with_a_use_row() {
         "a member who never opened hears nothing"
     );
     assert!(deliveries.iter().all(|d| d.org_id == env.org));
+    // Pool::close waits for every checked-out connection, so release it first.
+    drop(conn);
+    env.finish().await;
+}
+
+#[tokio::test]
+async fn b22_a_late_trash_event_leaves_a_restored_file_open() {
+    let env = Env::new().await;
+    let owner = env.person(OrgRole::Owner).await;
+    let ben = env.person(OrgRole::Member).await;
+    let asset = doc(&env, &owner, "Q3 plan", None).await;
+    let made = link(&env, &owner, asset.id, AssetRole::Viewer).await;
+    open(&env, &ben, &made.token).await.unwrap();
+    env.ws
+        .trash_asset(&env.caller(&owner), asset.id)
+        .await
+        .unwrap();
+
+    let (event_id, payload): (Uuid, serde_json::Value) = sqlx::query_as(
+        "SELECT id, payload FROM outbox_events \
+         WHERE event_type = 'share_link.revoked' AND aggregate_id = $1",
+    )
+    .bind(made.link.id)
+    .fetch_one(env.pool())
+    .await
+    .unwrap();
+    let row = ClaimedOutboxRow {
+        id: event_id,
+        org_id: Some(env.org),
+        event_type: "share_link.revoked".to_owned(),
+        aggregate_type: "workspace_share_link".to_owned(),
+        aggregate_id: made.link.id,
+        delivery_mode: DeliveryMode::Aggregate,
+        target: None,
+        payload,
+        attempts: 0,
+        created_at_ms: 0,
+        thread_seq: None,
+        quoted_thread_seq: None,
+    };
+
+    let mut conn = env.pool().acquire().await.unwrap();
+    let in_trash = ShareLinkOutboxHandler
+        .deliveries(&mut conn, &row)
+        .await
+        .unwrap();
+    assert_eq!(in_trash.len(), 1, "in Trash, the opener's view ends");
+
+    env.ws
+        .restore_asset(&env.caller(&owner), asset.id)
+        .await
+        .unwrap();
+    open(&env, &ben, &made.token).await.unwrap();
+    let restored = ShareLinkOutboxHandler
+        .deliveries(&mut conn, &row)
+        .await
+        .unwrap();
+    assert!(
+        restored.is_empty(),
+        "the link works again, so the late event must not end the view"
+    );
     // Pool::close waits for every checked-out connection, so release it first.
     drop(conn);
     env.finish().await;

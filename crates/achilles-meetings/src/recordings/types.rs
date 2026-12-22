@@ -151,12 +151,16 @@ pub(crate) fn parse_meeting_recording_row(row: &PgRow) -> Result<MeetingRecordin
     let status_str: String = row.try_get("status")?;
     let end_reason_str: Option<String> = row.try_get("end_reason")?;
 
-    let status = RecordingStatus::parse(&status_str)
-        .ok_or_else(|| MeetingError::Internal(format!("unknown recording status: {status_str}")))?;
+    let status = RecordingStatus::parse(&status_str).ok_or_else(|| MeetingError::Internal {
+        cause: format!("unknown recording status: {status_str}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     let end_reason = end_reason_str
         .map(|s| {
-            RecordingEndReason::parse(&s)
-                .ok_or_else(|| MeetingError::Internal(format!("unknown recording end_reason: {s}")))
+            RecordingEndReason::parse(&s).ok_or_else(|| MeetingError::Internal {
+                cause: format!("unknown recording end_reason: {s}"),
+                retry: achilles_core::error::RetryClass::Refused,
+            })
         })
         .transpose()?;
 

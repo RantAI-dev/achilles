@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
@@ -65,7 +66,7 @@ describe('hiding the open app from the Apps menu', () => {
     await waitFor(() => expect(within(rail).getByRole('button', { name: 'Work' }).getAttribute('aria-current')).toBe('page'));
     await userEvent.click(within(rail).getByRole('button', { name: 'Apps' }));
     await userEvent.click(await screen.findByRole('switch', { name: 'Show Work in the rail' }));
-    await waitFor(() => expect(within(rail).queryByRole('button', { name: 'Work' })).toBeNull());
+    await waitFor(() => expectAbsent(within(rail).queryByRole('button', { name: 'Work' })));
     await waitFor(() => expect(litItem().map((b) => b.getAttribute('data-rail-app'))).toEqual(['home']));
   });
 
@@ -73,7 +74,7 @@ describe('hiding the open app from the Apps menu', () => {
     mountShell('/tasks', FEATURES);
     const rail = railNav();
     await waitFor(() => expect(within(rail).getByRole('button', { name: 'Work' }).getAttribute('aria-current')).toBe('page'));
-    expect(within(rail).queryByRole('button', { name: 'Home' })).toBeNull();
+    expectAbsent(within(rail).queryByRole('button', { name: 'Home' }));
     const expected = railOrder().filter((id) => id !== 'tasks' && id !== 'admin')[0];
     await userEvent.click(within(rail).getByRole('button', { name: 'Apps' }));
     await userEvent.click(await screen.findByRole('switch', { name: 'Show Work in the rail' }));

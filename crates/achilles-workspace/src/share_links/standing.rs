@@ -74,7 +74,8 @@ pub(super) async fn creator_standing(
     let as_subject = WorkspaceContext::new(&subject, ctx.perm, ctx.hooks);
     let access = AccessContext::load(conn, &as_subject).await?;
     let grant = grant_role_for(conn, org_id, asset.id, &access.principals).await?;
-    let view = asset_view(&access, asset, grant, false);
+    // The creator is a non-guest here, so guest owner standing never applies.
+    let view = asset_view(&access, asset, grant, false, false);
     let role = match view.access.role {
         AssetAccessRole::Owner | AssetAccessRole::Editor => AssetRole::Editor,
         AssetAccessRole::Commenter => AssetRole::Commenter,

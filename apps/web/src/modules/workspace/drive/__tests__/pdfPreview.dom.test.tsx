@@ -3,13 +3,14 @@
 // gets no-eval params. Page turns re-render with the old task cancelled; unmount aborts and
 // destroys; password, render and fetch failures are the download-only card without pdf.js words.
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { ApiError } from '../../../../api/errors';
 import type { FetchLike, Transport } from '../../../../api/http';
 import { RuntimeProvider, useRuntimeActions, type RuntimeHandle } from '../../../../api/RuntimeProvider';
-import { workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
+import { workspaceKeys, workspaceQueryClient } from '../../../../api/queries/workspaceKeys';
 import { FileView } from '../FileView';
 import { pdfjsAssetUrls } from '../PdfPreview';
 import type { MintFileDownload } from '../useAssetDownload';
@@ -197,6 +198,9 @@ function pdfAsset(sizeBytes: number | null = PDF_BYTES.length, id = 'asset-1', v
     updatedAt: '2026-01-02T00:00:00.000Z',
     isStarred: false,
     owner: { id: 'user-1', displayName: 'Alex' },
+    space: null,
+    aiExcluded: false,
+    spaceScope: 'my_drive',
     access: { role: 'owner', canShare: true, canMove: true, canRename: true, canDuplicate: true },
     currentVersion: {
       id: versionId,
@@ -662,6 +666,57 @@ describe('PdfPreview URL pinning', () => {
     expect(state.getDocumentCalls).toHaveLength(0);
   });
 
+  it('a refused re-mint after a refused byte fetch invalidates the file read', async () => {
+    workspaceQueryClient.setQueryData(workspaceKeys.asset(0, 'asset-1'), pdfAsset());
+    let mintCalls = 0;
+    const mint: MintFileDownload = () => {
+      mintCalls += 1;
+      return mintCalls === 1
+        ? Promise.resolve({
+            url: 'https://files.test/slides-1.pdf',
+            expiresAt: '2026-01-01T00:05:00.000Z',
+            filename: 'slides.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: PDF_BYTES.length,
+          })
+        : Promise.reject(
+            new ApiError({ status: 403, code: 'permission_denied', message: 'You do not have access to this file.' })
+          );
+    };
+    const external: FetchLike = () => Promise.resolve(new Response('expired', { status: 403 }));
+    mountPdf(mint, external);
+    expect(await screen.findByText('This PDF could not be shown here. Download it to read it.')).toBeTruthy();
+    await waitFor(() =>
+      expect(workspaceQueryClient.getQueryState(workspaceKeys.asset(0, 'asset-1'))?.isInvalidated).toBe(true)
+    );
+    expect(mintCalls).toBe(2);
+  });
+
+  it('a 500 re-mint after a refused byte fetch does not invalidate the file read', async () => {
+    workspaceQueryClient.setQueryData(workspaceKeys.asset(0, 'asset-1'), pdfAsset());
+    let mintCalls = 0;
+    const mint: MintFileDownload = () => {
+      mintCalls += 1;
+      return mintCalls === 1
+        ? Promise.resolve({
+            url: 'https://files.test/slides-1.pdf',
+            expiresAt: '2026-01-01T00:05:00.000Z',
+            filename: 'slides.pdf',
+            contentType: 'application/pdf',
+            sizeBytes: PDF_BYTES.length,
+          })
+        : Promise.reject(
+            new ApiError({ status: 500, code: 'internal', message: 'Something went wrong on our side.' })
+          );
+    };
+    const external: FetchLike = () => Promise.resolve(new Response('expired', { status: 403 }));
+    mountPdf(mint, external);
+    expect(await screen.findByText('This PDF could not be shown here. Download it to read it.')).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(workspaceQueryClient.getQueryState(workspaceKeys.asset(0, 'asset-1'))?.isInvalidated).toBe(false);
+    expect(mintCalls).toBe(2);
+  });
+
   it('unmounting while the byte fetch is in flight mints no retry when it later answers 403', async () => {
     const { mint, mintCount } = countingMintAndFetch();
     const pending: { answer: ((res: Response) => void) | null } = { answer: null };
@@ -729,7 +784,7 @@ describe('PdfPreview URL pinning', () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
 
     expect(screen.getByText('Page 1 of 2')).toBeTruthy();
-    expect(screen.queryByText('This PDF could not be shown here. Download it to read it.')).toBeNull();
+    expectAbsent(screen.queryByText('This PDF could not be shown here. Download it to read it.'));
   });
 });
 

@@ -33,6 +33,7 @@ import {
   LAUNCH_PLAN_ID,
   closeDialog,
   grantViaApi,
+  linkViaApi,
   mountAs,
   openShareFromRow,
 } from './shareHarness';
@@ -290,6 +291,20 @@ describe('the share dialog', () => {
     expect(days).toBeLessThan(8);
     expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
 
+    // Take the end date off again: null, and the row says No expiry.
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /^Expiry for link by Alex Morgan, / }));
+    await userEvent.click(await screen.findByRole('option', { name: 'No end date' }));
+    const cleared = await waitForRequest(
+      recorded,
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path.includes('/share-links/') &&
+        'expiresAt' in (r.body as Record<string, unknown>) &&
+        (r.body as { expiresAt: unknown }).expiresAt === null
+    );
+    expect(cleared.body).toEqual({ expiresAt: null });
+    expect(await within(dialog).findByText(/ · No expiry · /)).toBeTruthy();
+
     // Revoke, confirmed; a revoked link offers no controls.
     await userEvent.click(within(dialog).getByRole('button', { name: /^Revoke link by Alex Morgan, / }));
     await userEvent.click(await within(dialog).findByRole('button', { name: 'Yes, revoke' }));
@@ -298,6 +313,103 @@ describe('the share dialog', () => {
       within(dialog).queryAllByRole('combobox', { name: /^Role for link by Alex Morgan, / })
     ).toHaveLength(0);
     await waitForRequest(recorded, (r) => r.method === 'DELETE' && r.path.includes('/share-links/'));
+  });
+
+  it('6b: an expired link warns that a new expiry or No end date brings it back', async () => {
+    const recorded: RecordedRequest[] = [];
+    // The list answer shows the one link as expired; the store behind it is untouched.
+    const showExpired: DemoRewrite = (req, body) => {
+      if (req.method !== 'GET' || !req.path.includes('/share-links')) return body;
+      const page = body as { data: { status: string; expiresAt: string | null }[] };
+      page.data = page.data.map((l) => ({
+        ...l,
+        status: 'expired',
+        expiresAt: new Date(Date.now() - 86_400_000).toISOString(),
+      }));
+      return page;
+    };
+    mountDrive(driveRuntime(recorded, showExpired));
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Create link' }));
+
+    expect(
+      await within(dialog).findByText(/This link has expired\. Setting a new expiry, or choosing No end date, will make it work again/)
+    ).toBeTruthy();
+    await userEvent.click(within(dialog).getByRole('combobox', { name: /^Expiry for link by Alex Morgan, / }));
+    await userEvent.click(await screen.findByRole('option', { name: 'No end date' }));
+    const cleared = await waitForRequest(
+      recorded,
+      (r) =>
+        r.method === 'PATCH' &&
+        r.path.includes('/share-links/') &&
+        (r.body as { expiresAt?: unknown }).expiresAt === null
+    );
+    expect(cleared.body).toEqual({ expiresAt: null });
+  });
+
+  it('6c: a dialog left open past the end date turns the row expired without a refetch', async () => {
+    const HOUR = 3_600_000;
+    const realNow = Date.now;
+    await linkViaApi(LAUNCH_PLAN_ID, {
+      role: 'viewer',
+      expiresAt: new Date(realNow() + HOUR).toISOString(),
+    });
+    const recorded: RecordedRequest[] = [];
+    mountDrive(driveRuntime(recorded));
+    const dialog = await openShareFromRow(LAUNCH_PLAN);
+    expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
+    expect(within(dialog).queryAllByText(/This link has expired\./)).toHaveLength(0);
+    const listFetches = recorded.filter(
+      (r) => r.method === 'GET' && r.path.includes('/share-links')
+    ).length;
+
+    // Two hours pass (the machine slept through the end date): back on the page, the row
+    // itself turns expired and warns, and the links were not fetched again to do it.
+    try {
+      Date.now = () => realNow() + 2 * HOUR;
+      act(() => void window.dispatchEvent(new Event('focus')));
+      expect(
+        await within(dialog).findByText(/This link has expired\. Setting a new expiry/)
+      ).toBeTruthy();
+      expect(within(dialog).queryAllByText('Active', { exact: true })).toHaveLength(0);
+      expect(within(dialog).queryAllByText('Expired', { exact: true })).toHaveLength(1);
+    } finally {
+      Date.now = realNow;
+    }
+    expect(within(dialog).queryAllByRole('combobox', { name: /^Role for link/ })).toHaveLength(0);
+    expect(
+      recorded.filter((r) => r.method === 'GET' && r.path.includes('/share-links')).length
+    ).toBe(listFetches);
+  });
+
+  it('6d: a link ending more than 24.8 days out arms a capped timer and arms it again', async () => {
+    const MAX_TIMER_MS = 2_147_483_647;
+    const realSetTimeout = globalThis.setTimeout;
+    const armed: { ms: number; run: () => void }[] = [];
+    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
+      armed.push({ ms: ms ?? 0, run: fn });
+      return realSetTimeout(fn, ms, ...(rest as []));
+    }) as typeof setTimeout;
+    try {
+      await linkViaApi(LAUNCH_PLAN_ID, {
+        role: 'viewer',
+        expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+      });
+      mountDrive(driveRuntime([]));
+      const dialog = await openShareFromRow(LAUNCH_PLAN);
+      expect(await within(dialog).findByText(/ · Expires \w+ \d+, \d{4} · /)).toBeTruthy();
+      // The row timer is capped at the largest setTimeout delay, never beyond it.
+      expect(armed.every((t) => t.ms <= MAX_TIMER_MS)).toBe(true);
+      const capped = armed.find((t) => t.ms === MAX_TIMER_MS);
+      expect(capped).toBeTruthy();
+      // When that capped wait ends, the row arms the next wait instead of going quiet.
+      const count = armed.length;
+      act(() => capped!.run());
+      expect(armed.length).toBeGreaterThan(count);
+      expect(armed.slice(count).every((t) => t.ms <= MAX_TIMER_MS)).toBe(true);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
   });
 
   it('7: a new link is shown once; copy reports only after it worked, and nothing stays behind', async () => {

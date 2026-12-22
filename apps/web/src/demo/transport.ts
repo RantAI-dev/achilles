@@ -1,8 +1,4 @@
-import { CONTEXT_ROUTES } from './work/contexts';
-import { CATALOG_ROUTES } from './work/catalog';
-import { ITEM_ROUTES } from './work/items';
-import { DELIVERY_ROUTES } from './work/delivery';
-import { RESOURCE_ROUTES } from './work/resources';
+import { WORK_ROUTES } from './work/routes';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
 import orgFixture from './fixtures/org.json';
@@ -34,6 +30,7 @@ import {
   handleDemoBlobUpload,
   handleDownloadBlob,
   handleGetBlob,
+  MAX_SIZE_BYTES,
 } from './handlers/blobs';
 import {
   handleCreateEvent,
@@ -179,7 +176,7 @@ const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([patte
 const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 
 const ROUTES: RouteEntry[] = [
-  ...[...CONTEXT_ROUTES, ...CATALOG_ROUTES, ...ITEM_ROUTES, ...DELIVERY_ROUTES, ...RESOURCE_ROUTES].map(([pattern, caller, methods]) => route(pattern, caller, methods)),
+  ...WORK_ROUTES.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
   route('/v1/auth/login', false, { POST: [handleLogin, 'json'] }),
   route('/v1/auth/logout', false, { POST: handleLogout }),
@@ -405,6 +402,9 @@ export function buildDemoMe(user: FixtureUser, capabilities: readonly string[] =
       role: user.orgRole as OrgRole,
     },
     capabilities: [...capabilities],
+    // The demo door always has storage; its handlers enforce this same limit (handlers/blobs).
+    maxUploadBytes: MAX_SIZE_BYTES,
+    isStorageConfigured: true,
   };
 }
 

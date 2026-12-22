@@ -99,6 +99,9 @@ pub async fn run_sweeper_every(
             if let Err(err) = prune_finished_jobs(&pool).await {
                 tracing::warn!(error = %err, "scheduled jobs prune error");
             }
+            if let Err(err) = crate::idempotency::prune_expired_idempotency_keys(&pool).await {
+                tracing::warn!(error = %err, "idempotency keys prune error");
+            }
             last_prune = Some(Instant::now());
         }
 

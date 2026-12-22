@@ -17,7 +17,7 @@ use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
 use achilles_workspace::WorkspaceCaller;
 use achilles_workspace::assets::view::{
-    AssetAccess, AssetSpace, AssetView, CurrentVersionView, FileSummaryView,
+    AssetAccess, AssetSpace, AssetView, CurrentVersionView, FileSummaryView, SpaceScope,
 };
 use achilles_workspace::spaces::{Space, SpaceAccess, SpaceMember};
 use axum::Router;
@@ -92,6 +92,32 @@ pub(super) async fn read_json<T: DeserializeOwned>(
     crate::chat::deserialize_value(value)
 }
 
+/// Like [`read_json`], but deserializes the body bytes straight into `T` instead of through a
+/// JSON value, so a duplicated field is refused like the demo door's strict object read
+/// instead of silently keeping the last spelling.
+pub(super) async fn read_json_exact<T: DeserializeOwned>(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| ApiError::new(achilles_core::error_codes::ErrorCode::PayloadTooLarge))?;
+    // The content-type gate and the JSON syntax check, exactly as `read_json` answers them;
+    // a struct would otherwise read a JSON array as its field sequence, so the top-level
+    // value must be an object, like the demo door's strict object read.
+    let value = crate::chat::parse_json_value(headers, &bytes)?;
+    if !value.is_object() {
+        return Err(
+            ApiError::new(achilles_core::error_codes::ErrorCode::InvalidRequest)
+                .with_message("The request body is not valid."),
+        );
+    }
+    serde_json::from_slice::<T>(&bytes).map_err(|_| {
+        ApiError::new(achilles_core::error_codes::ErrorCode::InvalidRequest)
+            .with_message("The request body is not valid.")
+    })
+}
+
 /// One percent-decoded query value by name, without requiring the `query` extractor.
 pub(super) fn query_value(uri: &Uri, name: &str) -> Option<String> {
     let query = uri.query()?;
@@ -136,6 +162,7 @@ pub(crate) struct SpaceResponse {
     pub visibility: String,
     pub default_access: String,
     pub team_id: Option<String>,
+    pub is_team_default: bool,
     pub icon: String,
     pub created_at: String,
     pub updated_at: String,
@@ -151,6 +178,7 @@ impl From<Space> for SpaceResponse {
             visibility: space.visibility.as_str().to_owned(),
             default_access: space.default_access.as_str().to_owned(),
             team_id: space.team_id.map(|id| id.to_string()),
+            is_team_default: space.is_team_default,
             icon: space.icon.as_str().to_owned(),
             created_at: space.created_at,
             updated_at: space.updated_at,
@@ -268,11 +296,14 @@ impl From<CurrentVersionView> for CurrentVersionResponse {
     }
 }
 
-/// The file facts on an asset row (list rows and single reads): size, content type and
-/// whether a thumbnail exists. `null` for every non-file asset.
+/// The file facts on an asset row (list rows and single reads): the current version's
+/// id, its size and content type, and whether a thumbnail exists. `null` for every
+/// non-file asset. The id is always present when the summary is present: a summary only
+/// exists for a file with a current version, so the schema requires it.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FileSummaryResponse {
+    pub current_version_id: String,
     pub size_bytes: i64,
     pub content_type: String,
     pub has_thumbnail: bool,
@@ -281,9 +312,30 @@ pub(crate) struct FileSummaryResponse {
 impl From<FileSummaryView> for FileSummaryResponse {
     fn from(summary: FileSummaryView) -> Self {
         Self {
+            current_version_id: summary.current_version_id.to_string(),
             size_bytes: summary.size_bytes,
             content_type: summary.content_type,
             has_thumbnail: summary.has_thumbnail,
+        }
+    }
+}
+
+/// Where an asset sits for this caller: in My Drive, in a Space the caller can view
+/// (`space` populated), or in a Space the caller cannot view (`space` stays `null`).
+#[derive(Debug, Serialize, Clone, Copy, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SpaceScopeResponse {
+    MyDrive,
+    VisibleSpace,
+    HiddenSpace,
+}
+
+impl From<SpaceScope> for SpaceScopeResponse {
+    fn from(scope: SpaceScope) -> Self {
+        match scope {
+            SpaceScope::MyDrive => Self::MyDrive,
+            SpaceScope::VisibleSpace => Self::VisibleSpace,
+            SpaceScope::HiddenSpace => Self::HiddenSpace,
         }
     }
 }
@@ -309,6 +361,11 @@ pub(crate) struct AssetResponse {
     /// The file summary for a file asset with a current version; `null` for every other
     /// kind. Present on list rows too, unlike `currentVersion`.
     pub file_summary: Option<FileSummaryResponse>,
+    /// Whether AI governance excludes this file per-file.
+    pub ai_excluded: bool,
+    /// `my_drive`, `visible_space` (then `space` is populated) or `hidden_space`
+    /// (the asset sits in a Space the caller cannot view; `space` stays `null`).
+    pub space_scope: SpaceScopeResponse,
 }
 
 impl From<AssetView> for AssetResponse {
@@ -330,6 +387,8 @@ impl From<AssetView> for AssetResponse {
             access: AssetAccessResponse::from(asset.access),
             current_version: asset.current_version.map(CurrentVersionResponse::from),
             file_summary: asset.file_summary.map(FileSummaryResponse::from),
+            ai_excluded: asset.ai_excluded,
+            space_scope: SpaceScopeResponse::from(asset.space_scope),
         }
     }
 }

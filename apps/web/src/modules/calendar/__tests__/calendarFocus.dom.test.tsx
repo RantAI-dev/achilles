@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { eventRow, mountCalendar, ready, resetCalendarStore } from './calendarFocus.harness';
 import { tick } from '../../../auth/__tests__/fakeServer';
+import { expectAbsent } from '../../../test/expectAbsent';
 
 const SYNC = '0193b2c4-0000-7000-8000-0000000000e1';
 const STANDUP = '0193b2c4-0000-7000-8000-0000000000d1';
@@ -108,7 +109,7 @@ describe('calendar focus from a notification', () => {
 
     expect(await screen.findByText(UNAVAILABLE, {}, { timeout: 4000 })).toBeTruthy();
     expect(useCalendarUiStore.getState().focusEvent).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Edit' }));
   });
 
   it('dismisses the unavailable message', async () => {
@@ -120,6 +121,6 @@ describe('calendar focus from a notification', () => {
 
     await user.click(screen.getByRole('button', { name: 'Dismiss' }));
 
-    expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+    expectAbsent(screen.queryByText(UNAVAILABLE));
   });
 });

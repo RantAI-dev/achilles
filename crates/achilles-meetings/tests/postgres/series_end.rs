@@ -397,7 +397,7 @@ async fn a_failing_series_port_refuses_idle_and_admits_live() {
         Err(err) => err,
     };
     assert!(
-        matches!(err, MeetingError::Internal(_)),
+        matches!(err, MeetingError::Internal { .. }),
         "idle join behind a failing port answers an internal error, got {err:?}"
     );
     assert_eq!(fx.meeting_status().await, "idle", "the meeting stays idle");

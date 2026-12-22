@@ -488,8 +488,10 @@ async fn issue_start_retry(
             ControlFlow::Break(()) => Ok(false),
         }
     });
-    task.await
-        .map_err(|err| MeetingError::Internal(format!("start retry task failed: {err}")))?
+    task.await.map_err(|err| MeetingError::Internal {
+        cause: format!("start retry task failed: {err}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?
 }
 
 async fn run_stray_sweep(

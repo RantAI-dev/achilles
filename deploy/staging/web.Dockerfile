@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Builder: compiles the API-only web bundle (no demo code) with Bun.
-FROM oven/bun:1.3.12 AS builder
+FROM oven/bun:1.5.0 AS builder
 WORKDIR /src
 
 COPY apps/web/package.json apps/web/bun.lock ./apps/web/

@@ -69,6 +69,7 @@ impl WorkspaceService {
                 kind: AssetKind::File,
                 title,
                 space_id,
+                ai_excluded: false,
                 source: AssetCreateSource::New,
             },
         )

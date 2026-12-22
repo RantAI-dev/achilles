@@ -136,8 +136,7 @@ impl MessageService {
                     ConversationCloseReason::Archived,
                     None,
                 )
-                .await
-                .map_err(|err| MessageError::Internal(err.to_string()))?;
+                .await?;
         } else {
             if !has_eligible_member(&mut tx, conversation_id).await? {
                 return Err(MessageError::Conflict(

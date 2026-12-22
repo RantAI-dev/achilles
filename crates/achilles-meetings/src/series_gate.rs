@@ -145,7 +145,10 @@ fn port_failed(org_id: Uuid, calendar_event_id: Uuid, err: AvailabilityError) ->
         error = %err,
         "conference series lookup failed; refusing an idle join"
     );
-    MeetingError::Internal(format!("conference series lookup failed: {err}"))
+    MeetingError::Internal {
+        cause: format!("conference series lookup failed: {err}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    }
 }
 
 impl SeriesPrecheck {
@@ -250,10 +253,16 @@ mod tests {
 
     #[test]
     fn a_failed_lookup_refuses_an_idle_meeting_but_not_a_live_one() {
-        let failed = || MeetingError::Internal("boom".to_owned());
+        let failed = || MeetingError::Internal {
+            cause: "boom".to_owned(),
+            retry: achilles_core::error::RetryClass::Refused,
+        };
         assert!(matches!(
             precheck(Err(failed())).check_locked("idle"),
-            Err(MeetingError::Internal(_))
+            Err(MeetingError::Internal {
+                cause: _,
+                retry: achilles_core::error::RetryClass::Refused
+            })
         ));
         assert!(precheck(Err(failed())).check_locked("live").is_ok());
         assert!(matches!(
@@ -361,7 +370,10 @@ mod tests {
         assert!(fetched.blocks_precheck());
         assert!(matches!(
             fetched.check_locked("idle"),
-            Err(MeetingError::Internal(_))
+            Err(MeetingError::Internal {
+                cause: _,
+                retry: achilles_core::error::RetryClass::Refused
+            })
         ));
     }
 }

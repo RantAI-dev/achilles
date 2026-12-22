@@ -16,6 +16,7 @@ import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider } from '../../../store/AchillesContext';
 import { resetAllStores } from '../../../store/resetRegistry';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { HomeModule } from '../HomeModule';
 
 const ALEX_ID = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
@@ -170,7 +171,7 @@ describe('Home today in the calendar zone', () => {
       // user action, and the meeting that ran yesterday drops out of the count.
       setSystemTime(new Date('2026-12-12T08:05:00.000Z'));
       await waitFor(() => expect(screen.getByText('Saturday, 12 December')).toBeTruthy(), { timeout: 4000 });
-      await waitFor(() => expect(screen.queryByText('Zone sync')).toBeNull(), { timeout: 4000 });
+      await waitFor(() => expectAbsent(screen.queryByText('Zone sync')), { timeout: 4000 });
       await waitFor(() => expect(screen.getByText('No meetings today')).toBeTruthy(), { timeout: 4000 });
     } finally {
       window.setInterval = realSetInterval;

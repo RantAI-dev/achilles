@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { useChatQueryClient } from '../../../api/queries/chatKeys';
@@ -428,7 +429,7 @@ describe('members reachable in an external group (review finding 8)', () => {
       );
     }
     wrap(<Room />);
-    expect(screen.queryByRole('button', { name: 'Options for Sam Rivera' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Options for Sam Rivera' }));
     await user.click(screen.getByRole('button', { name: 'Details' }));
     await user.click(screen.getByRole('button', { name: 'Options for Sam Rivera' }));
     expect(await screen.findByRole('menuitem', { name: 'Remove from group' })).toBeTruthy();

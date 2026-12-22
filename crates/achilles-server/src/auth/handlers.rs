@@ -114,17 +114,22 @@ pub(crate) struct MeOrganization {
 }
 
 /// The body of sign-in, invite acceptance and `/me`: the person, their organization and the
-/// modules the server backs.
+/// modules the server backs. `maxUploadBytes` is the blob size limit the server enforces
+/// (`null` when object storage is not configured) and `isStorageConfigured` says whether
+/// uploads can reach storage at all; no storage detail beyond that.
 #[derive(Debug, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MeResponse {
     pub user: MeUser,
     pub organization: MeOrganization,
     pub capabilities: Vec<String>,
+    #[schema(required = true)]
+    pub max_upload_bytes: Option<u64>,
+    pub is_storage_configured: bool,
 }
 
 impl MeResponse {
-    pub(crate) fn from_me(me: Me, capabilities: &[String]) -> Self {
+    pub(crate) fn from_me(me: Me, capabilities: &[String], upload_max_bytes: Option<u64>) -> Self {
         Self {
             user: MeUser {
                 id: me.user.id.to_string(),
@@ -137,6 +142,8 @@ impl MeResponse {
                 role: OrgRole::from(me.organization.role),
             },
             capabilities: capabilities.to_vec(),
+            is_storage_configured: upload_max_bytes.is_some(),
+            max_upload_bytes: upload_max_bytes,
         }
     }
 }
@@ -185,7 +192,11 @@ pub(crate) async fn me(State(auth): State<AuthState>, session: Session) -> Respo
     match auth.service.me(&session.ctx).await {
         Ok(me) => (
             StatusCode::OK,
-            Json(MeResponse::from_me(me, &auth.capabilities)),
+            Json(MeResponse::from_me(
+                me,
+                &auth.capabilities,
+                auth.upload_max_bytes,
+            )),
         )
             .into_response(),
         Err(err) => ApiError::from(err).into_response(),
@@ -302,7 +313,11 @@ pub(crate) async fn confirm_password_reset(
 fn signed_in(auth: &AuthState, token: &str, me: Me) -> Response {
     let mut response = (
         StatusCode::OK,
-        Json(MeResponse::from_me(me, &auth.capabilities)),
+        Json(MeResponse::from_me(
+            me,
+            &auth.capabilities,
+            auth.upload_max_bytes,
+        )),
     )
         .into_response();
     cookie::set_session(

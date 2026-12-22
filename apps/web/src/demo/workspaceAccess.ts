@@ -10,6 +10,7 @@ import {
   type SpaceMemberRecord,
   type SpaceRecord,
   type SpaceVisibility,
+  guestSpaceKey,
   starKey,
 } from './workspaceStore';
 
@@ -53,11 +54,16 @@ function isActiveTeamMember(store: DemoStore, orgId: string, teamId: string, use
 /**
  * The rules of crates/achilles-workspace (rules 1-10): a company Space is open to the non-guest org; a team
  * Space follows its team; a private Space is only its explicit rows. Team and company Spaces give
- * management to the org owner and admin; a private Space does not. A guest has no standing on any Space:
- * rows and team memberships left from before a demotion name the `user` subject, which a guest is not.
+ * management to the org owner and admin; a private Space does not. A guest has standing only through
+ * explicit guest tuples: rows and team memberships left from before a demotion name the `user`
+ * subject, which a guest is not.
  */
 export function spaceRelation(store: DemoStore, space: SpaceRecord, caller: CallerContext): SpaceRelation {
-  if (caller.role === 'guest') return { manager: false, viewer: false, editor: false };
+  // A guest sees a Space only through explicit guest tuples, never through its visibility.
+  if (caller.role === 'guest') {
+    const granted = store.workspace.guestSpaceAccess.get(guestSpaceKey(caller.orgId, space.id, caller.userId));
+    return { manager: false, viewer: granted?.viewer ?? false, editor: granted?.editor ?? false };
+  }
   const row = explicitRow(store, space.id, caller.userId);
   const admin = isOrgAdmin(caller.role);
   const team = teamOf(store, space);
@@ -86,6 +92,7 @@ export function toSpaceResponse(store: DemoStore, space: SpaceRecord, caller: Ca
     visibility: space.visibility,
     defaultAccess: space.defaultAccess,
     teamId: space.teamId,
+    isTeamDefault: [...store.teams.values()].some((t) => t.orgId === space.orgId && t.defaultSpaceId === space.id),
     icon: space.icon,
     createdAt: space.createdAt,
     updatedAt: space.updatedAt,
@@ -146,12 +153,16 @@ export function assetRelation(store: DemoStore, asset: AssetRecord, caller: Call
   const space = spaceOf(store, caller.orgId, asset.spaceId);
   const spaceRel = space ? spaceRelation(store, space, caller) : undefined;
   const grantRole = asset.orgId === caller.orgId ? directGrantRole(store, caller.orgId, asset.id, caller) : undefined;
+  // A guest owner's standing inside a Space comes through the Space or a grant, never
+  // from ownership alone: the server's owner tuples there name only `owner`, and rows
+  // left from before a demotion name the `user` subject a guest is not.
+  const ownerViewer = owner && !(caller.role === 'guest' && asset.spaceId !== null);
   return {
     owner,
     space,
     spaceRel,
     grantRole,
-    viewer: asset.orgId === caller.orgId && (owner || (spaceRel?.viewer ?? false) || grantRole !== undefined),
+    viewer: asset.orgId === caller.orgId && (ownerViewer || (spaceRel?.viewer ?? false) || grantRole !== undefined),
   };
 }
 
@@ -170,8 +181,8 @@ export function viewedAsset(store: DemoStore, caller: CallerContext, assetId: st
  * The access an asset grants the caller, as the server's `asset_view` computes it: the role
  * is the strongest of owner, Space and direct grants; a direct editor grant renames and any
  * direct grant duplicates, but grants never confer share or move rights by themselves. A guest
- * who does not own the asset duplicates it only in a Space they edit: a copy into their My Drive
- * would outlive their access where no admin can see it, and a direct grant does not count.
+ * never duplicates into My Drive: a Space asset needs viewer and editor on that Space (the
+ * copy stays there), a My Drive asset needs ownership; a direct grant on the asset never counts.
  */
 export function assetAccess(store: DemoStore, asset: AssetRecord, caller: CallerContext): AssetResponse['access'] {
   const rel = assetRelation(store, asset, caller);
@@ -190,9 +201,14 @@ export function assetAccess(store: DemoStore, asset: AssetRecord, caller: Caller
   return {
     role,
     canRename: (rel.owner && asset.spaceId === null) || inEditor || rel.grantRole === 'editor',
-    canMove: guest ? rel.owner : rel.space ? inEditor : rel.owner,
+    // A guest moves only their own My Drive assets; a guest-owned asset in a Space stays.
+    canMove: guest ? rel.owner && asset.spaceId === null : rel.space ? inEditor : rel.owner,
     canShare: guest ? false : rel.owner ? true : !rel.space ? false : isPrivate ? inManager : inManager || inEditor,
-    canDuplicate: guest ? rel.owner || inEditor : rel.owner || inViewer || rel.grantRole !== undefined,
+    canDuplicate: guest
+      ? asset.spaceId === null
+        ? rel.owner
+        : inViewer && inEditor
+      : rel.owner || inViewer || rel.grantRole !== undefined,
   };
 }
 
@@ -220,6 +236,8 @@ export function toAssetResponse(
     title: asset.title,
     owner: { id: asset.ownerId, displayName: owner?.displayName ?? '' },
     space,
+    aiExcluded: asset.aiExcluded,
+    spaceScope: asset.spaceId === null ? 'my_drive' : space !== null ? 'visible_space' : 'hidden_space',
     isStarred: store.workspace.stars.has(starKey(caller.orgId, caller.userId, asset.id)),
     createdAt: asset.createdAt,
     updatedAt: asset.updatedAt,
@@ -229,6 +247,7 @@ export function toAssetResponse(
     fileSummary:
       asset.kind === 'file' && version
         ? {
+            currentVersionId: version.id,
             sizeBytes: versionBlob?.sizeBytes ?? 0,
             contentType: versionBlob?.contentType ?? '',
             hasThumbnail: version.thumbnailBlobId !== null,

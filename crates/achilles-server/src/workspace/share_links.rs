@@ -74,22 +74,27 @@ pub(crate) struct CreateShareLinkRequest {
     pub expires_at: Option<String>,
 }
 
-/// Request body to change a link. A field left out keeps its value.
+/// Request body to change a link. A field left out keeps its value; an explicit `null`
+/// `expiresAt` takes the end date off the link.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchShareLinkRequest {
     #[serde(default)]
     pub role: Option<String>,
-    #[serde(default)]
-    pub expires_at: Option<String>,
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub expires_at: Option<Option<String>>,
 }
 
-/// Request body to open a link by its token.
+/// Request body to open a link: by its token, or by id for a caller who opened it before.
+/// Exactly one of the two.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct OpenShareLinkRequest {
     #[serde(default)]
     pub token: Option<String>,
+    #[serde(default)]
+    pub link_id: Option<String>,
 }
 
 /// One link as the API shows it. The token is never here.
@@ -300,8 +305,8 @@ pub(crate) async fn list_share_links(
     }
 }
 
-/// Changes a link's role or expiry. Lowering the role or moving the expiry earlier revokes the
-/// link's open tabs.
+/// Changes a link's role or expiry. `expiresAt: null` takes the end date off; a field left out
+/// keeps its value. Lowering the role or moving the expiry earlier revokes the link's open tabs.
 #[utoipa::path(
     patch,
     path = "/v1/workspace/assets/{assetId}/share-links/{linkId}",
@@ -401,14 +406,15 @@ pub(crate) async fn revoke_share_link(
     }
 }
 
-/// Opens a link by its token for a signed-in caller. The token is in the body, never in the URL.
+/// Opens a link by its token, or by id for a caller who opened it before. The token is in the
+/// body, never in the URL.
 #[utoipa::path(
     post,
     path = "/v1/workspace/share-links/open",
     request_body = OpenShareLinkRequest,
     responses(
         (status = 200, description = "The asset as the caller sees it, and the link", body = OpenedShareLinkResponse),
-        (status = 400, description = "Missing token", body = ErrorEnvelope),
+        (status = 400, description = "Missing token and linkId, both given, or an invalid linkId", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 404, description = "Not found, revoked or expired (share_link_revoked and share_link_expired name the last two)", body = ErrorEnvelope),
     )
@@ -423,19 +429,40 @@ pub(crate) async fn open_share_link(
         Ok(request) => request,
         Err(err) => return err.into_response(),
     };
-    let token = match request.token.as_deref() {
-        Some(token) if !token.is_empty() => token,
-        _ => {
+    let token = request.token.as_deref().filter(|raw| !raw.is_empty());
+    let raw_link_id = request.link_id.as_deref().filter(|raw| !raw.is_empty());
+    if token.is_some() && raw_link_id.is_some() {
+        return ApiError::from(field_error(
+            "/linkId",
+            "Give exactly one of token or linkId, not both.",
+        ))
+        .into_response();
+    }
+    let caller = workspace_caller(&caller);
+    let opened = match (token, raw_link_id) {
+        (Some(token), None) => {
+            state
+                .workspace_service()
+                .open_share_link(&caller, token)
+                .await
+        }
+        (None, Some(raw)) => {
+            let link_id = match parse_uuid("/linkId", raw) {
+                Ok(id) => id,
+                Err(err) => return err.into_response(),
+            };
+            state
+                .workspace_service()
+                .open_share_link_by_id(&caller, link_id)
+                .await
+        }
+        (None, None) => {
             return ApiError::from(field_error("/token", "Give the share link token."))
                 .into_response();
         }
+        (Some(_), Some(_)) => unreachable!("both present was refused above"),
     };
-    let caller = workspace_caller(&caller);
-    match state
-        .workspace_service()
-        .open_share_link(&caller, token)
-        .await
-    {
+    match opened {
         Ok(opened) => (
             StatusCode::OK,
             Json(OpenedShareLinkResponse {

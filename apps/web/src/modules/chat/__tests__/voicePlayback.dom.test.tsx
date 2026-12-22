@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { AccessProvider } from '../../../api/AccessProvider';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -218,7 +219,7 @@ describe('loading the sound', () => {
     mount(<Voice id="e6" sender="jordan" />);
     fireEvent.click(plays()[0]);
     await screen.findByText("Couldn't load", {}, { timeout: 5000 });
-    expect(screen.queryByRole('alert')).toBeNull();
+    expectAbsent(screen.queryByRole('alert'));
   });
 });
 

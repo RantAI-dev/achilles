@@ -4,6 +4,36 @@ use serde::Serialize;
 
 use crate::error_codes::ErrorCode;
 
+/// How a storage failure may be retried, classified once where the database error is
+/// known (`achilles_db::retry_class`) and carried by error types that wrap storage
+/// failures in a string. `TimedOut` is retryable for a caller with a time limit or
+/// backoff, and final for a caller without one; `Refused` is final for everyone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryClass {
+    /// The data itself was refused, or the failure is a bug in this code: a retry
+    /// meets it identically.
+    Refused,
+    /// A fresh attempt may clear it (a failover, a deadlock, a lost connection).
+    Retryable,
+    /// It already waited out its budget (lock timeout, statement timeout, exhausted
+    /// pool): retryable only under a time limit or backoff.
+    TimedOut,
+}
+
+impl RetryClass {
+    /// Whether a bounded retry may clear this failure.
+    #[must_use]
+    pub const fn is_retryable(self) -> bool {
+        matches!(self, Self::Retryable | Self::TimedOut)
+    }
+
+    /// Whether this attempt already waited out its budget.
+    #[must_use]
+    pub const fn is_timed_out(self) -> bool {
+        matches!(self, Self::TimedOut)
+    }
+}
+
 /// Says whether an internal cause text is a PostgreSQL lock timeout. Matched on the server's
 /// text because many error types pass the cause on as a string.
 #[must_use]

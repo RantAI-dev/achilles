@@ -51,4 +51,13 @@ export interface DemoRuntime {
    * fixture; `createDemoRuntime` alone does not, so the field is optional on the type.
    */
   workspaceContent?: Record<string, WorkspaceAssetContent>;
+  /**
+   * Door 1 only: the live-store channel audience intersection — the candidate
+   * assets every active current channel member may read, or private fallback.
+   */
+  resolveChannelWorkspaceIntersection?: (
+    channelId: string,
+    callerId: string,
+    candidateAssetIds: string[]
+  ) => { kind: 'shared'; assetIds: string[] } | { kind: 'private' };
 }

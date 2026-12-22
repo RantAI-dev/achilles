@@ -189,7 +189,7 @@ describe('order of checks on list, change and revoke', () => {
     expect((await call(fetch, alex, 'GET', `${linksPath(doc)}?limit=999`)).status).toBe(200);
   });
 
-  test('change reads the expiry before the link and refuses a revoked link with 409; null keeps the value', async () => {
+  test('change reads the expiry before the link and refuses a revoked link with 409; null role keeps the role, null expiresAt takes the date off', async () => {
     const { fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
     const maya = await login(fetch, 'maya@rantai.test');
@@ -205,7 +205,7 @@ describe('order of checks on list, change and revoke', () => {
     expect(kept.status).toBe(200);
     const keptBody = (await kept.json()) as LinkBody;
     expect(keptBody.role).toBe('commenter');
-    expect(keptBody.expiresAt).toBe(link.expiresAt);
+    expect(keptBody.expiresAt).toBeNull();
 
     expect((await call(fetch, alex, 'DELETE', linksPath(doc, `/${link.id}`))).status).toBe(204);
     const revokedPatch = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { role: 'viewer' });
@@ -509,6 +509,20 @@ describe('open: audience, order and use recording', () => {
     expect(use.lastUsedAt > earlier).toBe(true);
   });
 
+  test('an open by link id parses the id, so an uppercase UUID opens as on the server', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Uppercase draft');
+    const link = await makeLink(fetch, alex, doc);
+    expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
+
+    const upper = await call(fetch, jordan, 'POST', OPEN_PATH, {
+      linkId: link.id.toUpperCase(),
+    });
+    expect(upper.status).toBe(200);
+  });
+
   test('a change is audited with the expiry as sent, null when left out', async () => {
     const { store, fetch } = setup();
     const alex = await login(fetch, 'alex@rantai.test');
@@ -538,5 +552,108 @@ describe('open: audience, order and use recording', () => {
     expect((await errorOf(res)).code).toBe('not_found');
     expect(store.workspace.shareLinkUses).toEqual([]);
     expect(TAYLOR).not.toBe(MAYA);
+  });
+});
+
+describe('expiresAt: null takes the end date off; absent leaves it', () => {
+  test('PATCH with expiresAt null removes the date on a live link and writes no revoked event', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const doc = await createDoc(fetch, alex, 'No end date draft');
+    const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
+    expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
+    const seen = collectRevoked(store, JORDAN);
+
+    const res = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: null });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as LinkBody;
+    expect(body.expiresAt).toBeNull();
+    expect(body.status).toBe('live');
+    expect(seen.payloads).toEqual([]);
+    seen.stop();
+
+    const changes = store.auditLogs.filter((row) => row.action === 'workspace.share_link_changed');
+    const last = changes[changes.length - 1];
+    const lastMeta = last.metadata as { expiresAtFrom: unknown; expiresAtTo: unknown };
+    expect(lastMeta.expiresAtFrom).not.toBeNull();
+    expect(lastMeta.expiresAtTo).toBeNull();
+    expect(last.actorId).toBe(idOf('alex@rantai.test'));
+  });
+
+  test('PATCH without expiresAt leaves the date; PATCH with a date sets it', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Kept date draft');
+    const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
+
+    const absent = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { role: 'commenter' });
+    expect(absent.status).toBe(200);
+    expect(((await absent.json()) as LinkBody).expiresAt).toBe(link.expiresAt);
+
+    const sixty = futureExpiry(60);
+    const set = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: sixty });
+    expect(set.status).toBe(200);
+    expect(((await set.json()) as LinkBody).expiresAt).not.toBeNull();
+  });
+
+  test('taking the date off an expired link brings the same address back', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Revived draft');
+    const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
+    expireLink(store, link.id);
+    expect((await errorOf(await openLink(fetch, jordan, link.token!))).code).toBe('share_link_expired');
+
+    const res = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: null });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as LinkBody).status).toBe('live');
+    expect((await openLink(fetch, jordan, link.token!)).status).toBe(200);
+  });
+
+  test('taking the date off a revoked link is 409 conflict and it stays revoked', async () => {
+    const { fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Revoked draft');
+    const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
+    expect((await call(fetch, alex, 'DELETE', linksPath(doc, `/${link.id}`))).status).toBe(204);
+
+    const res = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: null });
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('conflict');
+    expect((await errorOf(await openLink(fetch, jordan, link.token!))).code).toBe('share_link_revoked');
+  });
+
+  test('a guest and a caller who cannot share cannot take the date off', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const taylor = await login(fetch, 'taylor@northstar.test');
+    const jordan = await login(fetch, 'jordan@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Guarded draft');
+    const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
+    expireLink(store, link.id);
+
+    const guest = await call(fetch, taylor, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: null });
+    expect(guest.status).toBe(403);
+    // Jordan is a member with no share right on alex's personal doc.
+    const member = await call(fetch, jordan, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: null });
+    expect([403, 404]).toContain(member.status);
+    const stored = store.workspace.shareLinks.find((l) => l.id === link.id)!;
+    expect(stored.expiresAt).not.toBeNull();
+    expect((await errorOf(await openLink(fetch, alex, link.token!))).code).toBe('share_link_expired');
+  });
+
+  test('clearing a trashed asset\u2019s link is 409 asset_trashed', async () => {
+    const { store, fetch } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const doc = await createDoc(fetch, alex, 'Trashed draft');
+    const link = await makeLink(fetch, alex, doc, { role: 'viewer', expiresAt: futureExpiry(30) });
+    trash(store, doc);
+
+    const res = await call(fetch, alex, 'PATCH', linksPath(doc, `/${link.id}`), { expiresAt: null });
+    expect(res.status).toBe(409);
+    expect((await errorOf(res)).code).toBe('asset_trashed');
   });
 });

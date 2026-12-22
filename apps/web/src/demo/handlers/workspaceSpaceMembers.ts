@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import { collectUnknownFields, errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
+import { publishSpaceMemberRemoved } from '../accessRevokedEvents';
 import { isOrgAdmin, spaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import type { SpaceMemberRecord, SpaceMemberRole } from '../workspaceStore';
@@ -97,6 +98,9 @@ export async function handleSetSpaceMember(ctx: RequestContext): Promise<Respons
     return errorResponse('conflict', ctx.requestId, { message: LAST_MANAGER });
   }
   const orgAdmin = isOrgAdmin(ctx.store.findMembership(caller.orgId, userId)?.role ?? 'member');
+  // Lowering manager to member takes the manager tuples away, as the server's tuple diff does:
+  // the person is framed so their open file and lists re-read.
+  const lowered = row?.role === 'manager' && role === 'member';
   if (row) {
     row.role = role;
     row.orgAdmin = orgAdmin;
@@ -104,6 +108,7 @@ export async function handleSetSpaceMember(ctx: RequestContext): Promise<Respons
     ctx.store.workspace.spaceMembers.push({ orgId: caller.orgId, spaceId, userId, role, orgAdmin });
   }
   ctx.store.audit(caller.orgId, 'workspace.space_member_set', 'space', spaceId, { userId, role });
+  if (lowered) publishSpaceMemberRemoved(ctx.store, caller.orgId, spaceId, userId);
   return jsonResponse({ userId, displayName: displayName(ctx, userId), role }, 200, ctx.requestId);
 }
 
@@ -129,5 +134,6 @@ export function handleRemoveSpaceMember(ctx: RequestContext): Response {
   }
   ctx.store.workspace.spaceMembers = ctx.store.workspace.spaceMembers.filter((m) => m !== row);
   ctx.store.audit(caller.orgId, 'workspace.space_member_removed', 'space', spaceId, { userId });
+  publishSpaceMemberRemoved(ctx.store, caller.orgId, spaceId, userId);
   return noContentResponse(ctx.requestId);
 }

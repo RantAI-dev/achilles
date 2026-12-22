@@ -41,6 +41,16 @@ pub struct Delivery {
 pub trait OutboxAggregateHandler: Send + Sync {
     fn aggregate_type(&self) -> &'static str;
 
+    /// Whether the dispatcher runs `deliveries` inside a per-row savepoint for this row. The
+    /// choice is per row: return `false` only for rows whose handler runs no SQL at all — a
+    /// savepoint begin+commit costs two round trips per row, which dominates a large backlog,
+    /// but without one a handler SQL error aborts the batch transaction after earlier rows
+    /// were already published, so the retry publishes them a second time. Everything that
+    /// queries keeps the savepoint (the default).
+    fn in_savepoint(&self, _row: &ClaimedOutboxRow) -> bool {
+        true
+    }
+
     /// Runs inside the dispatcher's transaction, which holds the row's lock.
     fn deliveries<'a>(
         &'a self,

@@ -1,4 +1,5 @@
 import type { components } from '../../api/schema.gen';
+import { publishMembershipRevoked, publishSpaceMemberRemoved, spaceAccessLevels } from '../accessRevokedEvents';
 import {
   collectUnknownFields,
   errorResponse,
@@ -14,13 +15,17 @@ import {
 import { computeMembershipStatus, type DemoStore, type TeamMemberRecord, type TeamRecord } from '../store';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
+  createTeamEligibilityErrors,
+  DEFAULT_SPACE_MESSAGE,
   isEligibleTeamMember,
-  validateCreateTeamDomain,
+  validateCreateTeamPure,
   validateCreateTeamShape,
   validatePatchTeamFields,
   validatePatchTeamShape,
 } from './teamsValidate';
 import { removeTeamCalendarEvents } from './calendarTeamRemoval';
+import { stableJsonString } from '../chatStoreCards';
+import { IDEMPOTENCY_KEY_MESSAGE, readOptionalIdempotencyKey } from './idempotencyKey';
 import { randomUuid } from '../../lib/randomUuid';
 import { detachTeamSpaces, provisionTeamSpace } from '../workspaceTeamSpaces';
 
@@ -135,9 +140,52 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
-  const domain = validateCreateTeamDomain(ctx.store, auth.caller.orgId, obj);
-  if (!domain.ok) {
-    return errorResponse('invalid_request', ctx.requestId, { errors: domain.errors });
+  // The body's own rules first; when they refuse, the parsed ids are still judged for
+  // eligibility so every 400 arrives together. A completed create under a valid key then
+  // replays (or conflicts) before eligibility and the handle check run again.
+  const pure = validateCreateTeamPure(obj);
+  const idempotencyKey = readOptionalIdempotencyKey(ctx.init.headers);
+  const pureErrors = pure.ok ? [] : [...pure.errors];
+  if (idempotencyKey.status === 'invalid') {
+    pureErrors.push(fieldError('Idempotency-Key', 'invalid', IDEMPOTENCY_KEY_MESSAGE));
+  }
+  if (pureErrors.length > 0 || !pure.ok) {
+    const leadId = pure.ok ? pure.value.leadId : pure.leadId;
+    const memberIds = pure.ok ? pure.value.memberIds : pure.memberIds;
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [...pureErrors, ...createTeamEligibilityErrors(ctx.store, auth.caller.orgId, leadId, memberIds)],
+    });
+  }
+  const domain = pure.value;
+
+  let canonicalBody: string | null = null;
+  if (idempotencyKey.status === 'valid') {
+    const roster = [...new Set([domain.leadId, ...domain.memberIds])].sort();
+    canonicalBody = stableJsonString([
+      'team_create', 1, domain.handle, domain.name, domain.description, domain.leadId, roster, domain.autoSpace,
+    ]);
+    const hit = ctx.store.idempotency.lookup(
+      auth.caller.orgId, auth.caller.userId, 'team_create', idempotencyKey.key, canonicalBody, ctx.store.nowMs()
+    );
+    if (hit.kind === 'mismatch') {
+      return errorResponse('conflict', ctx.requestId, {
+        message: 'Idempotency-Key was already used for a different request.',
+      });
+    }
+    if (hit.kind === 'replay') {
+      const existing = ctx.store.teams.get(hit.resourceId);
+      if (!existing || existing.orgId !== auth.caller.orgId) {
+        return errorResponse('not_found', ctx.requestId);
+      }
+      return jsonResponse(toTeamResponse(ctx.store, existing), 201, ctx.requestId);
+    }
+  }
+
+  const eligibilityErrors = createTeamEligibilityErrors(
+    ctx.store, auth.caller.orgId, domain.leadId, domain.memberIds
+  );
+  if (eligibilityErrors.length > 0) {
+    return errorResponse('invalid_request', ctx.requestId, { errors: eligibilityErrors });
   }
 
   const handleTaken = [...ctx.store.teams.values()].some(
@@ -183,6 +231,11 @@ export async function handleCreateTeam(ctx: RequestContext): Promise<Response> {
   if (team.autoSpace) provisionTeamSpace(ctx.store, team);
   ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.created', 'team', teamId);
+  if (idempotencyKey.status === 'valid' && canonicalBody !== null) {
+    ctx.store.idempotency.record(
+      auth.caller.orgId, auth.caller.userId, 'team_create', idempotencyKey.key, canonicalBody, teamId, ctx.store.nowMs()
+    );
+  }
 
   return jsonResponse(toTeamResponse(ctx.store, team), 201, ctx.requestId);
 }
@@ -231,13 +284,44 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   const finalDescription = fields.description ?? team.description;
   const finalLeadId = fields.leadId ?? team.leadId;
   const finalAutoSpace = fields.autoSpace ?? team.autoSpace;
+  const finalDefaultSpaceId =
+    fields.defaultSpaceId !== undefined ? fields.defaultSpaceId : team.defaultSpaceId;
+
+  // Same rules as the server: clearing while the team keeps an automatic Space is
+  // refused, and only a company Space or this team's Space may be linked. Every
+  // other Space gets the one message, so a hidden Space is never revealed.
+  if (fields.defaultSpaceId === null && finalAutoSpace) {
+    return errorResponse('invalid_request', ctx.requestId, {
+      errors: [
+        fieldError(
+          '/defaultSpaceId',
+          'invalid',
+          'The default Space cannot be cleared while the team gets an automatic Space.'
+        ),
+      ],
+    });
+  }
+  if (typeof fields.defaultSpaceId === 'string') {
+    const space = ctx.store.workspace.spaces.get(fields.defaultSpaceId);
+    const allowed =
+      space !== undefined &&
+      space.orgId === auth.caller.orgId &&
+      (space.visibility === 'company' ||
+        (space.visibility === 'team' && space.teamId === team.id));
+    if (!allowed) {
+      return errorResponse('invalid_request', ctx.requestId, {
+        errors: [fieldError('/defaultSpaceId', 'invalid', DEFAULT_SPACE_MESSAGE)],
+      });
+    }
+  }
 
   const changed =
     finalHandle !== team.handle ||
     finalName !== team.name ||
     finalDescription !== team.description ||
     finalLeadId !== team.leadId ||
-    finalAutoSpace !== team.autoSpace;
+    finalAutoSpace !== team.autoSpace ||
+    finalDefaultSpaceId !== team.defaultSpaceId;
 
   if (!changed) {
     return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
@@ -255,16 +339,41 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
   }
 
   const oldLeadId = team.leadId;
+  // The former lead's level on this team's Spaces, before the lead moves: replacing the
+  // lead demotes them wherever no other manager standing keeps them there.
+  const teamSpaceLevelsBefore =
+    finalLeadId !== oldLeadId
+      ? [...ctx.store.workspace.spaces.values()]
+          .filter((s) => s.orgId === auth.caller.orgId && s.visibility === 'team' && s.teamId === team.id)
+          .map((s) => ({
+            spaceId: s.id,
+            level: spaceAccessLevels(ctx.store, auth.caller.orgId, s.id).get(oldLeadId) ?? 0,
+          }))
+      : [];
+  const oldHandle = team.handle;
+  const oldName = team.name;
+  const oldDescription = team.description;
+  const oldAutoSpace = team.autoSpace;
+  const oldDefaultSpaceId = team.defaultSpaceId;
   const now = ctx.store.nowIso();
   team.handle = finalHandle;
   team.name = finalName;
   team.description = finalDescription;
   team.leadId = finalLeadId;
-  // Turning autoSpace on gives the team its Space; turning it off keeps every Space it has.
+  // Turning autoSpace on gives the team its Space when it has none after this call;
+  // an id linked in the same call (or already linked) is kept instead.
   const turnedOn = finalAutoSpace && !team.autoSpace;
   team.autoSpace = finalAutoSpace;
+  team.defaultSpaceId = finalDefaultSpaceId;
   team.updatedAt = now;
-  if (turnedOn) provisionTeamSpace(ctx.store, team);
+  // Linking or clearing moves the old and new Space's updatedAt, as on the server.
+  if (finalDefaultSpaceId !== oldDefaultSpaceId) {
+    for (const spaceId of [oldDefaultSpaceId, finalDefaultSpaceId]) {
+      const space = spaceId ? ctx.store.workspace.spaces.get(spaceId) : undefined;
+      if (space && space.orgId === auth.caller.orgId) space.updatedAt = now;
+    }
+  }
+  if (turnedOn && finalDefaultSpaceId === null) provisionTeamSpace(ctx.store, team);
 
   if (finalLeadId !== oldLeadId) {
     const alreadyMember = ctx.store.teamMembers.some(
@@ -281,8 +390,24 @@ export async function handleUpdateTeam(ctx: RequestContext): Promise<Response> {
     }
     ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', team.id);
     ctx.store.audit(auth.caller.orgId, 'permission.granted', 'team', team.id);
+    // As the server's deleted lead tuple frames the former lead, frame them on each of the
+    // team's Spaces where losing the lead drops their effective role.
+    for (const { spaceId, level } of teamSpaceLevelsBefore) {
+      const after = spaceAccessLevels(ctx.store, auth.caller.orgId, spaceId).get(oldLeadId) ?? 0;
+      if (after < level) publishSpaceMemberRemoved(ctx.store, auth.caller.orgId, spaceId, oldLeadId);
+    }
   }
-  ctx.store.audit(auth.caller.orgId, 'team.updated', 'team', team.id);
+  // The audit names the changed fields, as on the server (`team.updated`).
+  ctx.store.audit(auth.caller.orgId, 'team.updated', 'team', team.id, {
+    fields: [
+      ...(finalHandle !== oldHandle ? ['handle'] : []),
+      ...(finalName !== oldName ? ['name'] : []),
+      ...(finalDescription !== oldDescription ? ['description'] : []),
+      ...(finalLeadId !== oldLeadId ? ['leadId'] : []),
+      ...(finalAutoSpace !== oldAutoSpace ? ['autoSpace'] : []),
+      ...(team.defaultSpaceId !== oldDefaultSpaceId ? ['defaultSpaceId'] : []),
+    ],
+  });
 
   return jsonResponse(toTeamResponse(ctx.store, team), 200, ctx.requestId);
 }
@@ -308,13 +433,22 @@ export function handleDeleteTeam(ctx: RequestContext): Response {
     return errorResponse('permission_denied', ctx.requestId);
   }
 
+  const formerMembers = ctx.store.teamMembers
+    .filter((tm) => tm.orgId === auth.caller.orgId && tm.teamId === teamId)
+    .map((tm) => tm.userId);
+  // Captured before the team row goes: the lead carries the team's Spaces as a direct
+  // manager, and the deleting admin is the fallback when nobody active remains.
+  const leadId = team.leadId;
   removeTeamCalendarEvents(ctx.store, auth.caller.orgId, teamId, () => {
+    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId, team.defaultSpaceId, leadId, auth.caller.userId);
     ctx.store.teams.delete(teamId);
     ctx.store.teamMembers = ctx.store.teamMembers.filter((tm) => tm.teamId !== teamId);
-    detachTeamSpaces(ctx.store, auth.caller.orgId, teamId);
   });
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.deleted', 'team', teamId);
+  for (const userId of formerMembers) {
+    publishMembershipRevoked(ctx.store, auth.caller.orgId, userId);
+  }
 
   return noContentResponse(ctx.requestId);
 }
@@ -460,6 +594,7 @@ export function handleRemoveTeamMember(ctx: RequestContext): Response {
   ctx.store.teamMembers.splice(index, 1);
   ctx.store.audit(auth.caller.orgId, 'permission.revoked', 'team', teamId);
   ctx.store.audit(auth.caller.orgId, 'team.member_removed', 'team', teamId);
+  publishMembershipRevoked(ctx.store, auth.caller.orgId, userId);
 
   return noContentResponse(ctx.requestId);
 }

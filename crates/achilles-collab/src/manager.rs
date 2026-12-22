@@ -36,6 +36,10 @@ pub enum RecheckScope {
     OrgUser { org_id: Uuid, user_id: Uuid },
     /// Every member of every asset of one organization.
     Org { org_id: Uuid },
+    /// Every member of every asset: the boot recheck that covers sockets accepted
+    /// while the revocation tailer's first watermark snapshot was read, and what the
+    /// tailer's owed set widens to when unfinished scopes pass its bound.
+    All,
 }
 
 /// What the manager and every room share.
@@ -50,6 +54,9 @@ pub(crate) struct Shared {
     /// Bounds how many rooms load at once (plan item 13).
     pub(crate) loads: Arc<Semaphore>,
     pub(crate) caps: Caps,
+    /// Bounds access checks in flight across every room, so revalidation rounds
+    /// cannot drain the database pool between them.
+    pub(crate) checks: Arc<Semaphore>,
     /// Bumped by every recheck before it looks for members. A socket reads it before its access
     /// check and carries it in its join; a join under an older epoch is not admitted, so a
     /// recheck that raced the check is never passed by a stale grant.
@@ -91,6 +98,7 @@ impl RoomManager {
     ) -> Arc<Self> {
         let caps = Caps {
             max_rooms: config.max_rooms,
+            max_rooms_per_org: config.max_rooms_per_org.min(config.max_rooms),
             byte_cap: config.byte_cap,
             org_cap: config.byte_cap.saturating_mul(config.org_share_percent) / 100,
         };
@@ -106,6 +114,7 @@ impl RoomManager {
                 config.strike_ban,
             )),
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
+            checks: Arc::new(Semaphore::new(config.access_check_concurrency.max(1))),
             rooms: Mutex::new(Rooms::default()),
             access_epoch: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
@@ -126,20 +135,54 @@ impl RoomManager {
     /// Runs the revalidation rule of plan item 17 on the matching members now. Returns once every
     /// matching member has been checked and, where it fails, closed.
     pub async fn recheck(&self, scope: RecheckScope) {
+        let _ = self.recheck_scopes(&[scope]).await;
+    }
+
+    /// Runs the revalidation rule on every scope at once: the access epoch is bumped
+    /// once, the rooms lock is taken once to collect every matching room, each room is
+    /// asked once per matching scope, and all of them are waited for together. Returns
+    /// the scopes a room did not finish — a lost round or an unavailable check — in
+    /// input order; an empty round, a room that ended and a member that left count as
+    /// finished. An empty input bumps nothing and finishes nothing.
+    pub async fn recheck_scopes(&self, scopes: &[RecheckScope]) -> Vec<RecheckScope> {
+        if scopes.is_empty() {
+            return Vec::new();
+        }
         // Bump first: a join checked before this moment must not be admitted after it.
         self.shared.access_epoch.fetch_add(1, Ordering::SeqCst);
-        let user_id = match scope {
-            RecheckScope::AssetUser { user_id, .. } | RecheckScope::OrgUser { user_id, .. } => {
-                Some(user_id)
+        let mut waits: Vec<(usize, oneshot::Receiver<bool>)> = Vec::new();
+        {
+            let rooms = lock(&self.shared.rooms);
+            for (index, scope) in scopes.iter().enumerate() {
+                let senders = rooms.senders(|asset, org| in_scope(*scope, asset, org));
+                for (_, tx) in senders {
+                    let (done, wait) = oneshot::channel();
+                    if tx
+                        .send(RoomMsg::Recheck {
+                            user: user_of(*scope),
+                            done,
+                        })
+                        .is_ok()
+                    {
+                        waits.push((index, wait));
+                    }
+                }
             }
-            RecheckScope::Asset { .. } | RecheckScope::Org { .. } => None,
-        };
-        let senders = lock(&self.shared.rooms).senders(|asset, org| in_scope(scope, asset, org));
-        ask_all(senders, |done| RoomMsg::Recheck {
-            user: user_id,
-            done,
-        })
-        .await;
+        }
+        let mut owed: Vec<usize> = Vec::new();
+        for (index, wait) in waits {
+            // A dropped waiter is a room that ended without answering: finished.
+            if matches!(wait.await, Ok(false)) {
+                owed.push(index);
+            }
+        }
+        owed.sort_unstable();
+        owed.dedup();
+        scopes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, scope)| owed.binary_search(&index).is_ok().then_some(*scope))
+            .collect()
     }
 
     /// Closes every member of `asset_id` with 4409 and drops the room, without a checkpoint
@@ -185,6 +228,13 @@ impl RoomManager {
             // after the list was taken, and it is owed its wait too.
             self.shared.checkpoints.drain_until(deadline).await;
         }
+    }
+
+    /// Whether the rooms have begun to drain. A test probe: shutdown order is only
+    /// observable from outside through this flag.
+    #[cfg(feature = "test-support")]
+    pub fn is_shutting_down(&self) -> bool {
+        lock(&self.shared.rooms).is_closing()
     }
 
     pub(crate) fn config(&self) -> &CollabConfig {
@@ -251,24 +301,34 @@ impl RoomManager {
         let Some(handler) = shared.handlers.get(&kind).cloned() else {
             return Err(Close::coded(CLOSE_FORBIDDEN));
         };
-        let found = lock(&shared.rooms).find_or_open(asset_id, org_id, shared.config.max_rooms);
+        let found = lock(&shared.rooms).find_or_open(
+            asset_id,
+            org_id,
+            shared.config.max_rooms,
+            shared.caps.max_rooms_per_org,
+        );
         match found {
             None if lock(&shared.rooms).is_closing() => Err(Close::plain(CLOSE_GOING_AWAY)),
             None => Err(Close::plain(CLOSE_TRY_AGAIN_LATER)),
             Some(Found::Open { tx, .. }) => Ok(tx),
             Some(Found::Opened { tx, rx, room_id }) => {
-                let init = RoomInit {
-                    shared: Arc::clone(shared),
-                    asset_id,
-                    org_id,
-                    room_id,
-                    handler,
-                    rx,
-                };
+                // `RoomInit::new` builds the room's registration before the spawn, so the
+                // slot is released even if the task is dropped before its first poll.
+                let init =
+                    RoomInit::new(Arc::clone(shared), asset_id, org_id, room_id, handler, rx);
                 tokio::spawn(room::run(init));
                 Ok(tx)
             }
         }
+    }
+}
+
+fn user_of(scope: RecheckScope) -> Option<Uuid> {
+    match scope {
+        RecheckScope::AssetUser { user_id, .. } | RecheckScope::OrgUser { user_id, .. } => {
+            Some(user_id)
+        }
+        RecheckScope::Asset { .. } | RecheckScope::Org { .. } | RecheckScope::All => None,
     }
 }
 
@@ -278,6 +338,7 @@ fn in_scope(scope: RecheckScope, asset: Uuid, org: Uuid) -> bool {
             asset == asset_id
         }
         RecheckScope::OrgUser { org_id, .. } | RecheckScope::Org { org_id } => org == org_id,
+        RecheckScope::All => true,
     }
 }
 
@@ -296,5 +357,214 @@ async fn ask_all(
     }
     for wait in waits {
         let _ = wait.await;
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unimplemented,
+    reason = "tests"
+)]
+mod tests {
+    use std::any::Any;
+    use std::collections::{BTreeSet, HashMap};
+
+    use achilles_crdt::{
+        BlobCheckError, Changes, CompactOutcome, CompactionExtractor, CrdtAssetHandler, CrdtError,
+        DocState, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+        UpdateAck, WireUpdate,
+    };
+    use yrs::Doc;
+
+    use super::*;
+    use crate::access::DocumentAccess;
+    use crate::transport::BoxFuture;
+
+    /// Never called: the manager under test opens no room.
+    struct StubStore;
+
+    impl RoomStore for StubStore {
+        fn load_state(
+            &self,
+            _org_id: Uuid,
+            _asset_id: Uuid,
+        ) -> BoxFuture<'_, Result<DocState, CrdtError>> {
+            Box::pin(async { Err(CrdtError::AssetNotFound) })
+        }
+
+        fn append_updates<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _asset_id: Uuid,
+            _expected_generation: i64,
+            _updates: &'a [&'a [u8]],
+        ) -> BoxFuture<'a, Result<UpdateAck, CrdtError>> {
+            Box::pin(async { Err(CrdtError::AssetNotFound) })
+        }
+
+        fn checkpoint(&self, _asset_id: Uuid) -> BoxFuture<'_, Result<CompactOutcome, CrdtError>> {
+            Box::pin(async { Err(CrdtError::AssetNotFound) })
+        }
+    }
+
+    /// Never called: the manager under test opens no room.
+    struct StubAccess;
+
+    impl AccessCheck for StubAccess {
+        fn document<'a>(
+            &'a self,
+            _session: &SessionContext,
+            _asset_id: Uuid,
+        ) -> BoxFuture<'a, Result<Option<DocumentAccess>, AccessError>> {
+            Box::pin(async { Ok(None) })
+        }
+    }
+
+    /// Never called: `route` only looks the handler up, and the room task never polls.
+    struct StubHandler;
+
+    impl CompactionExtractor for StubHandler {
+        fn kind(&self) -> AssetKind {
+            unimplemented!("the handler is never called")
+        }
+
+        fn extract(&self, _doc: &Doc) -> Result<ExtractedContent, ExtractError> {
+            unimplemented!("the handler is never called")
+        }
+    }
+
+    impl CrdtAssetHandler for StubHandler {
+        fn limits(&self) -> HandlerLimits {
+            unimplemented!("the handler is never called")
+        }
+
+        fn roots(&self) -> &'static [(&'static str, RootKind)] {
+            unimplemented!("the handler is never called")
+        }
+
+        fn room_state(&self, _doc: &Doc) -> Box<dyn Any + Send> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn check_update(
+            &self,
+            _doc: &Doc,
+            _update: &WireUpdate,
+            _state: &mut (dyn Any + Send),
+        ) -> Result<(), HandlerViolation> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn validate_changes(
+            &self,
+            _doc: &Doc,
+            _changes: &Changes,
+            _state: &mut (dyn Any + Send),
+        ) -> Result<BTreeSet<Uuid>, HandlerViolation> {
+            unimplemented!("the handler is never called")
+        }
+
+        fn check_blobs<'a>(
+            &'a self,
+            _org_id: Uuid,
+            _ids: &'a BTreeSet<Uuid>,
+        ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
+            Box::pin(async move { unimplemented!("the handler is never called") })
+        }
+    }
+
+    #[test]
+    fn the_all_scope_matches_every_room() {
+        assert!(in_scope(RecheckScope::All, Uuid::now_v7(), Uuid::now_v7()));
+        assert!(in_scope(RecheckScope::All, Uuid::nil(), Uuid::nil()));
+    }
+
+    #[tokio::test]
+    async fn a_batch_recheck_bumps_the_epoch_once_for_every_scope() {
+        let manager = RoomManager::new(
+            CollabConfig::default(),
+            Arc::new(StubStore),
+            Arc::new(StubAccess),
+            HashMap::new(),
+        );
+        let before = manager.access_epoch();
+        let unfinished = manager
+            .recheck_scopes(&[
+                RecheckScope::All,
+                RecheckScope::Org {
+                    org_id: Uuid::now_v7(),
+                },
+            ])
+            .await;
+        assert!(unfinished.is_empty(), "with no rooms nothing is owed");
+        assert_eq!(
+            manager.access_epoch(),
+            before + 1,
+            "one bump for the whole batch"
+        );
+        let unfinished = manager.recheck_scopes(&[]).await;
+        assert!(unfinished.is_empty());
+        assert_eq!(
+            manager.access_epoch(),
+            before + 1,
+            "an empty batch bumps nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_recheck_of_all_bumps_the_access_epoch_first() {
+        let manager = RoomManager::new(
+            CollabConfig::default(),
+            Arc::new(StubStore),
+            Arc::new(StubAccess),
+            HashMap::new(),
+        );
+        let before = manager.access_epoch();
+        manager.recheck(RecheckScope::All).await;
+        assert_eq!(
+            manager.access_epoch(),
+            before + 1,
+            "the epoch bump is what covers a join whose check raced the recheck"
+        );
+    }
+
+    #[test]
+    fn a_room_dropped_before_its_first_poll_releases_its_org_place() {
+        let handler: Arc<dyn CrdtAssetHandler> = Arc::new(StubHandler);
+        let manager = RoomManager::new(
+            CollabConfig {
+                max_rooms: 10,
+                max_rooms_per_org: 1,
+                ..CollabConfig::default()
+            },
+            Arc::new(StubStore),
+            Arc::new(StubAccess),
+            HashMap::from([(AssetKind::Doc, handler)]),
+        );
+        let org = Uuid::now_v7();
+        let user = Uuid::now_v7();
+        // A current-thread runtime whose block_on returns without yielding after `route`
+        // spawns the room task: the task is dropped before its first poll when the runtime
+        // goes, and its place must still be the organization's again.
+        let first = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let opened =
+            first.block_on(async { manager.route(Uuid::now_v7(), org, AssetKind::Doc, user) });
+        assert!(opened.is_ok(), "the first room opens");
+        drop(opened);
+        drop(first);
+        let second = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime");
+        let reopened =
+            second.block_on(async { manager.route(Uuid::now_v7(), org, AssetKind::Doc, user) });
+        assert!(
+            reopened.is_ok(),
+            "the dropped room's place is the organization's again"
+        );
     }
 }

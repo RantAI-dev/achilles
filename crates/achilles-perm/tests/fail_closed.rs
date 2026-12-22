@@ -34,19 +34,19 @@ async fn storage_errors_are_errors_never_allow() {
         let who = Subject::new(kind, Uuid::from_u128(3)).unwrap();
         let checked = svc.check(org, &who, &viewer, &doc).await;
         assert!(
-            matches!(checked, Err(PermError::Storage(_))),
+            matches!(checked, Err(PermError::Storage { .. })),
             "{kind:?} check: {checked:?}"
         );
         let listed = svc
             .list_objects(org, &who, &viewer, doc.object_type())
             .await;
         assert!(
-            matches!(listed, Err(PermError::Storage(_))),
+            matches!(listed, Err(PermError::Storage { .. })),
             "{kind:?} list_objects: {listed:?}"
         );
         let required = require(&svc, org, &who, &viewer, &doc).await;
         assert!(
-            matches!(required, Err(PermError::Storage(_))),
+            matches!(required, Err(PermError::Storage { .. })),
             "{kind:?} require: {required:?}"
         );
     }

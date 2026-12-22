@@ -1,15 +1,18 @@
 import { requireDeviceSwitched, toDeviceOptions } from './deviceOptions';
 import {
+  appendHeldPlaceholders,
   cancelExpiringTimer,
   clearTimerMap,
   disableLocalScreenShare,
   handleRoomDataReceived,
   isRecorderParticipant,
+  liveKitTransports,
   mapConnectionState,
   mapDisconnectReason,
   participantState,
   rebindTrackBinding,
   resolveUserId,
+  shouldHoldDisconnectedParticipant,
   type TrackBinding,
 } from './livekitHelpers';
 import {
@@ -25,6 +28,8 @@ import {
   type MeetingReaction,
 } from './mediaSession';
 import { createConnectionQualityTracker } from './connectionQuality';
+import { createDisconnectGrace } from './disconnectGrace';
+import { createLocalLinkMonitor } from './localLinkMonitor';
 import { disconnectOnPageHide } from './pageLeave';
 import { setScreenShareWithAudio } from './screenShareConfig';
 import { createPresenceHints } from './roomPresence';
@@ -48,6 +53,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       const reactionTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const presence = createPresenceHints();
       const qualityTracker = createConnectionQualityTracker(() => emit());
+      const disconnectGrace = createDisconnectGrace(() => emit());
       const announcedTimers = new Map<string, ReturnType<typeof setTimeout>>();
       const leftTimers = new Map<string, ReturnType<typeof setTimeout>>();
       let reactions: MediaReactionEvent[] = [];
@@ -62,6 +68,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       let isRecording = Boolean(room.isRecording);
       let reconnectEpoch = 0;
       let sawReconnecting = false;
+      let localLinkDown = false;
 
       function buildSnapshot(): MediaSessionSnapshot {
         const activeSpeakers = new Set((room.activeSpeakers ?? []).map((p) => p.identity));
@@ -79,21 +86,23 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         for (const remote of room.remoteParticipants.values()) {
           if (isRecorderParticipant(lk, remote)) continue;
           if (presence.hasLeft(remote.identity)) continue;
-          participants.push(
-            participantState(
-              lk,
-              remote,
-              false,
-              resolveUserId(remote.identity, remote.metadata),
-              activeSpeakers,
-              handRaisedByIdentity,
-              qualityTracker.get(remote.identity)
-            )
+          const state = participantState(
+            lk,
+            remote,
+            false,
+            resolveUserId(remote.identity, remote.metadata),
+            activeSpeakers,
+            handRaisedByIdentity,
+            qualityTracker.get(remote.identity)
           );
+          disconnectGrace.remember(state);
+          participants.push(state);
         }
         // A hint's userId comes from the roster lookup, but it still never stands in for someone
         // already in the room: the connected row wins.
         const knownUserIds = new Set(participants.map((p) => p.userId));
+        // Abrupt drops stay as lost placeholders until the grace window ends.
+        appendHeldPlaceholders(participants, disconnectGrace.list(), (id) => presence.hasLeft(id));
         for (const hint of presence.liveAnnounced()) {
           if (hint.identity.startsWith('EG_')) continue;
           if (room.remoteParticipants.has(hint.identity) || knownUserIds.has(hint.userId)) continue;
@@ -180,8 +189,26 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         await disableLocalScreenShare(lk, room.localParticipant, true);
       };
 
+      // A dead link carries no quality update, so your own lost mark comes from your own
+      // state: the room reconnecting, or the transport monitor below seeing ICE go silent.
+      const markLocalLost = (): void => {
+        if (leaving || leftByUser) return;
+        localLinkDown = true;
+        qualityTracker.observe(room.localParticipant.identity, 'lost');
+      };
+
+      const linkMonitor = createLocalLinkMonitor({
+        transports: () => liveKitTransports(room),
+        onDown: () => markLocalLost(),
+        onUp: () => {
+          localLinkDown = false;
+          qualityTracker.clear(room.localParticipant.identity);
+        },
+      });
+
       const handleReconnected = (): void => {
         sawReconnecting = false;
+        localLinkDown = false;
         qualityTracker.clearAll();
         if (handRaisedByIdentity.has(options.identity)) {
           const payload = encoder.encode(JSON.stringify({ raised: true }));
@@ -215,6 +242,7 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           state === lk.ConnectionState.SignalReconnecting
         ) {
           sawReconnecting = true;
+          markLocalLost();
         } else if (state === lk.ConnectionState.Connected && sawReconnecting) {
           // Fallback if a full restart emits ConnectionStateChanged(Connected) without Reconnected.
           queueMicrotask(() => {
@@ -225,6 +253,9 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       });
 
       room.on(lk.RoomEvent.ConnectionQualityChanged, (quality, participant) => {
+        // While your own link is down a buffered poor/good cannot overwrite your lost mark.
+        const locallyDown = localLinkDown && participant.identity === room.localParticipant.identity;
+        if (locallyDown && quality !== 'lost') return;
         qualityTracker.observeParticipant(quality, participant, lk.ParticipantKind?.EGRESS);
       });
 
@@ -236,9 +267,20 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
         disconnectReason = mapDisconnectReason(lk, reason, leftByUser);
         presence.clear();
         qualityTracker.clearAll();
+        disconnectGrace.clearAll();
+        linkMonitor.stop();
         clearPresenceTimers();
         emit();
       });
+
+      const reconnectingEvent = (lk.RoomEvent as Partial<typeof lk.RoomEvent>).Reconnecting;
+      if (reconnectingEvent) {
+        room.on(reconnectingEvent, () => {
+          sawReconnecting = true;
+          markLocalLost();
+          emit();
+        });
+      }
 
       const recordingStatusEvent = (lk.RoomEvent as Partial<typeof lk.RoomEvent>).RecordingStatusChanged;
       if (recordingStatusEvent) {
@@ -250,6 +292,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       room.on(lk.RoomEvent.ParticipantConnected, (participant) => {
         if (isRecorderParticipant(lk, participant)) return;
+        disconnectGrace.release(participant.identity);
+        disconnectGrace.releaseForUser(resolveUserId(participant.identity, participant.metadata));
         qualityTracker.clear(participant.identity);
         // The server's own update supersedes both hints; a rejoined guest whose joined packet was
         // lost must not stay hidden behind a stale left mark for the rest of its ttl.
@@ -272,8 +316,13 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
 
       room.on(lk.RoomEvent.Reconnected, handleReconnected);
 
-      room.on(lk.RoomEvent.ParticipantDisconnected, (participant) => {
+      room.on(lk.RoomEvent.ParticipantDisconnected, (participant, disconnectReason) => {
         if (isRecorderParticipant(lk, participant)) return;
+        const keepOnStage = shouldHoldDisconnectedParticipant(
+          lk, participant, disconnectReason, room.remoteParticipants.values(), presence.hasLeft(participant.identity)
+        );
+        if (keepOnStage) disconnectGrace.hold(participant.identity);
+        else disconnectGrace.release(participant.identity);
         qualityTracker.clear(participant.identity);
         presence.forget(participant.identity);
         cancelExpiringTimer(announcedTimers, participant.identity);
@@ -350,6 +399,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
       );
 
       await room.connect(options.serverUrl, options.token);
+      localLinkDown = false;
+      linkMonitor.start();
       stopPageLeave = disconnectOnPageHide(room);
       connection = mapConnectionState(lk, room.state ?? lk.ConnectionState.Connected);
       isRecording = Boolean(room.isRecording);
@@ -496,6 +547,8 @@ export function createLiveKitAdapter(): MediaSessionAdapter {
           leftByUser = true;
           leaving = true;
           qualityTracker.dispose();
+          disconnectGrace.clearAll();
+          linkMonitor.stop();
           clearTimerMap(reactionTimers);
           clearPresenceTimers();
           // Say goodbye while still connected; bounded so a stuck send never blocks the leave.

@@ -9,8 +9,10 @@ use crate::workspace_hooks::HookActor;
 pub use crate::meetings::BoxFuture;
 
 /// Why one team-space provisioning step failed. The message is for the
-/// server log only; `is_retryable` marks a failure the caller may retry on
-/// a fresh transaction.
+/// server log only; `is_retryable` marks a database failure a fresh
+/// transaction may clear: anything except a refusal of the data (SQLSTATE
+/// class 22, 23, 27 or P0) or a value that cannot be decoded. Validation
+/// failures are not retryable.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("team space provisioning failed: {message}")]
 pub struct TeamSpaceError {

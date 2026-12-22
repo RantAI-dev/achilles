@@ -223,8 +223,10 @@ pub(crate) fn parse_meeting_page(
 }
 
 pub(crate) fn encode_cursor(cursor: &MeetingCursor) -> Result<String, MeetingError> {
-    let json = serde_json::to_vec(cursor)
-        .map_err(|err| MeetingError::Internal(format!("encode cursor: {err}")))?;
+    let json = serde_json::to_vec(cursor).map_err(|err| MeetingError::Internal {
+        cause: format!("encode cursor: {err}"),
+        retry: achilles_core::error::RetryClass::Refused,
+    })?;
     Ok(Base64UrlUnpadded::encode_string(&json))
 }
 

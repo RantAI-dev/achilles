@@ -5,7 +5,7 @@ import { useAccess } from '../api/AccessProvider';
 import { useRuntime, useRuntimeActions, useSessionEpoch } from '../api/RuntimeProvider';
 import { useSession } from '../auth/SessionContext';
 import type { components } from '../api/schema.gen';
-import type { Conversation } from '../api/clients/chat';
+import { sendMessage, type Conversation } from '../api/clients/chat';
 import {
   achillesConferenceOf,
   useCalendarEvents,
@@ -137,13 +137,27 @@ import {
   snapshotsEqual,
 } from './helpers';
 import {
+  budgetTopicAnswer,
   canAgentRetrieveServerAsset,
   keepExistingOrListedIds,
+  mentionedAssetDetail,
   pickArchiveBaseId,
   pickExecutiveBriefAsset,
   readCachedWorkspaceRows,
+  resolveAssetOwnerName,
   serverRetrievalCheck,
 } from './cachedWorkspaceRows';
+import {
+  buildAgentCitations,
+  buildBlockedContent,
+  buildChannelSharedContent,
+  buildRbacFilterNotice,
+  channelAuditFields,
+  intersectAssetsForChannelAudience,
+  liveChannelSharedAssetIds,
+  sanitizeChannelAuditLogs,
+  verifyAgentCitations,
+} from './channelAgentAudience';
 import { mergeDirectoryTeams, mergeDirectoryUsers } from './directoryMerge';
 import { applyDirectoryProfile } from './directoryProfile';
 import type {
@@ -369,7 +383,7 @@ export const AchillesProvider: React.FC<{
   const [activeAgentDetailTab, setActiveAgentDetailTab] = useState<AgentDetailTab>('playground');
   const [homeSelectedAgentId, setHomeSelectedAgentId] = useState<string | null>(null);
   const [agentAuditLogs, setAgentAuditLogs] = useState<AgentAuditEntry[]>(
-    initialSnapshot.agentAuditLogs
+    sanitizeChannelAuditLogs(initialSnapshot.agentAuditLogs)
   );
   const [agentPlaygroundMessages, setAgentPlaygroundMessages] = useState<
     Record<string, CopilotMessage[]>
@@ -3425,25 +3439,19 @@ export const AchillesProvider: React.FC<{
           effectiveScope === 'files'
         ) {
           const targetAsset = allowedAssets[0];
-          const owner = getUserById(targetAsset.ownerId);
+          const ownerName = resolveAssetOwnerName(targetAsset, (id) => users.find((u) => u.id === id)?.name);
           const space = targetAsset.spaceId
             ? cachedSpaces.find((s) => s.id === targetAsset.spaceId)
             : undefined;
-          const extraDetail =
-            targetAsset.type === 'base'
-              ? `\n\nCurrently tracking **${baseRecords.filter((r) => r.tableId === targetAsset.id).length} initiatives** across Backlog, In Progress, Review, and Done.`
-              : targetAsset.type === 'sheet' && targetAsset.templateKind === 'budget'
-                ? '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).'
-                : targetAsset.type === 'doc' && targetAsset.embeddedBaseId
-                  ? '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.'
-                  : targetAsset.type === 'slide'
-                    ? `\n\nIncludes live KPI charts linked to Workspace Bases${targetAsset.guests.length > 0 ? `, with cover notes from **${targetAsset.guests[0].name}**` : ''}.`
-                    : '';
+          const extraDetail = mentionedAssetDetail(
+            targetAsset,
+            baseRecords.filter((r) => r.tableId === targetAsset.id).length
+          );
           reply = {
             id: createUniqueId('cp-a'),
             role: 'assistant',
             timestamp: nowTimeStr(),
-            content: `**${targetAsset.title}**\n\n${targetAsset.description}${extraDetail}\n\nOwner: **${owner.name}** · Updated ${targetAsset.updatedAt}${space ? ` · Space: **${space.name}**` : ''}${projectNote}`,
+            content: `**${targetAsset.title}**\n\n${targetAsset.description}${extraDetail}\n\nOwner: **${ownerName}** · Updated ${targetAsset.updatedAt}${space ? ` · Space: **${space.name}**` : ''}${projectNote}`,
             citations: filterCitations([
               { label: targetAsset.title, module: 'workspace', entityId: targetAsset.id },
             ]),
@@ -3514,8 +3522,7 @@ export const AchillesProvider: React.FC<{
               id: createUniqueId('cp-a'),
               role: 'assistant',
               timestamp: nowTimeStr(),
-              content:
-                `Based on **${budgetAsset.title}**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n\`=(B7-C7)/B7\`${projectNote}`,
+              content: budgetTopicAnswer(budgetAsset, resolveAssetOwnerName(budgetAsset, (id) => users.find((u) => u.id === id)?.name), projectNote),
               citations: filterCitations(budgetCitations),
             };
           }
@@ -4857,6 +4864,27 @@ export const AchillesProvider: React.FC<{
         }
       }
 
+      // Channel audience (Door 1): judged against the live demo store, never a
+      // cached roster; anything unresolved, empty or on the API door stays private.
+      const isChannelSurface = surface === 'chat-group' || surface === 'chat-dm';
+      const sharedAssetIds = isChannelSurface
+        ? liveChannelSharedAssetIds({
+            isDemoMode,
+            channelId,
+            callerId: currentUser.id,
+            candidateAssetIds: allowedAssets.map((a) => a.id),
+          })
+        : null;
+      const sharedAssets = sharedAssetIds
+        ? intersectAssetsForChannelAudience(
+            allowedAssets,
+            sharedAssetIds,
+            cachedSpaces,
+            aiExcludedFolders
+          )
+        : [];
+      const deliverShared = sharedAssetIds !== null && sharedAssets.length > 0;
+
       // 2. Tasks retrieval (strictly gated on search_tasks tool + Zero-Leak scope)
       let suppressedTasksCount = 0;
       const allowedTasks: TaskItem[] = [];
@@ -5045,147 +5073,66 @@ export const AchillesProvider: React.FC<{
             ? 'filtered'
             : 'allowed';
 
-      // Build RBAC notice & audit reason
-      const groupIntersectionHits = blockedAssets.filter((b) =>
-        b.reason.includes('Group Chat Zero-Leak')
-      );
-      const confidentialHits = blockedAssets.filter(
-        (b) => b.reason.includes('confidential') || b.reason.includes('Governance')
-      );
-
+      // Build RBAC notice & audit reason. A channel surface never carries the notice:
+      // it counts refusals, which a shared channel must not see.
       const maskBlockedAssetNames =
         currentUser.orgRole === 'guest' || agent.allowExternalGuests;
-
       const canRevealBlockedAssetTitle = (asset: WorkspaceAsset): boolean => {
         if (maskBlockedAssetNames) return false;
         // Blocked candidates came from the server cache, so the server listed them for this person.
         return cachedAssets.some((a) => a.id === asset.id);
       };
-
-      const viewableConfidentialHits = confidentialHits.filter((c) =>
-        canRevealBlockedAssetTitle(c.asset)
-      );
-      const hiddenConfidentialCount = confidentialHits.length - viewableConfidentialHits.length;
-
-      let rbacFilterNotice: string | undefined;
-      if (groupIntersectionHits.length > 0) {
-        rbacFilterNotice = `${groupIntersectionHits.length} source${groupIntersectionHits.length === 1 ? '' : 's'} suppressed by Group Chat Zero-Leak RBAC intersection.`;
-      } else if (confidentialHits.length > 0) {
-        if (maskBlockedAssetNames || viewableConfidentialHits.length === 0) {
-          rbacFilterNotice = `${confidentialHits.length} restricted workspace source(s) blocked by Zero-Leak RBAC policy.`;
-        } else if (hiddenConfidentialCount === 0) {
-          rbacFilterNotice = `${viewableConfidentialHits.length} restricted doc (${viewableConfidentialHits.map((c) => c.asset.title).join(', ')}) blocked by AI-Excluded confidentiality guardrail.`;
-        } else {
-          rbacFilterNotice = `${viewableConfidentialHits.length} restricted doc (${viewableConfidentialHits.map((c) => c.asset.title).join(', ')}) and ${hiddenConfidentialCount} restricted workspace source(s) blocked by Zero-Leak RBAC policy.`;
-        }
-      } else if (suppressedMeetingsCount > 0 || suppressedTasksCount > 0 || suppressedApprovalsCount > 0) {
-        const totalSupp = suppressedMeetingsCount + suppressedTasksCount + suppressedApprovalsCount;
-        rbacFilterNotice = `${totalSupp} item${totalSupp === 1 ? '' : 's'} omitted by Group Chat Zero-Leak RBAC intersection.`;
-      } else if (blockedAssets.length > 0 && retrievedAssetIds.length === 0) {
-        rbacFilterNotice = blockedAssets[0].reason;
-      }
+      const rbacFilterNotice: string | undefined = isChannelSurface
+        ? undefined
+        : buildRbacFilterNotice({
+            blockedAssets,
+            suppressedTasksCount,
+            suppressedMeetingsCount,
+            suppressedApprovalsCount,
+            maskBlockedAssetNames,
+            canRevealBlockedAssetTitle,
+            retrievedAssetCount: retrievedAssetIds.length,
+          });
 
       // Build citations (strictly from retrieved/authorized items)
-      const citations: CopilotCitation[] = [];
-      for (const a of allowedAssets.slice(0, 3)) {
-        citations.push({
-          label: a.title,
-          module: 'workspace',
-          entityId: a.id,
-        });
-      }
-      if (citations.length < 3) {
-        for (const t of allowedTasks.slice(0, 2)) {
-          if (citations.length >= 4) break;
-          citations.push({
-            label: t.key ?? t.title,
-            module: 'tasks',
-            entityId: t.id,
-          });
-        }
-      }
-      if (citations.length < 4 && allowedMeetings[0]) {
-        citations.push({
-          label: allowedMeetings[0].title,
-          module: 'meetings',
-          entityId: allowedMeetings[0].id,
-        });
-      }
-      if (citations.length < 4 && allowedApprovals[0]) {
-        citations.push({
-          label: allowedApprovals[0].code,
-          module: 'approvals',
-          entityId: allowedApprovals[0].id,
-        });
-      }
-
-      // Filter citations via central module check as defense-in-depth
-      const verifiedCitations = citations.filter((c) => {
-        if (c.module === 'workspace') {
-          const asset = allowedAssets.find((a) => a.id === c.entityId);
-          if (!asset) return false;
-          return canAgentRetrieveServerAsset(
-            agent,
-            currentUser,
-            asset,
-            cachedSpaces,
-            teams,
-            projects,
-            aiExcludedFolders
-          ).allowed;
-        }
-        if (c.module === 'tasks') {
-          const task = allowedTasks.find((t) => t.id === c.entityId);
-          if (!task) return false;
-          if (!task.projectId) {
-            return (
-              currentUser.orgRole !== 'guest' &&
-              !agent.allowExternalGuests &&
-              agent.visibility !== 'project' &&
-              !agent.projectId &&
-              (task.status === 'triage'
-                ? isTriageCapableAgent
-                : task.assigneeId === currentUser.id || task.reporterId === currentUser.id)
-            );
-          }
-          const taskProject = projects.find((p) => p.id === task.projectId);
-          return Boolean(
-            taskProject &&
-              taskProject.status !== 'archived' &&
-              canViewProject(currentUser, taskProject, teams)
-          );
-        }
-        if (c.module === 'approvals') {
-          if (currentUser.orgRole === 'guest') return false;
-          const apr = allowedApprovals.find((a) => a.id === c.entityId);
-          return Boolean(apr && canViewApproval(currentUser, apr));
-        }
-        if (c.module === 'meetings') {
-          const mtg = allowedMeetings.find((m) => m.id === c.entityId);
-          return Boolean(mtg && canViewMeeting(currentUser, mtg));
-        }
-        return true;
+      const citations = buildAgentCitations({
+        allowedAssets,
+        allowedTasks,
+        allowedMeetings,
+        allowedApprovals,
       });
+
+      // Filter citations via central module check as defense-in-depth. A shared
+      // channel answer cites only the intersection files, nothing caller-scoped.
+      const verifiedCitations = verifyAgentCitations(citations, {
+        agent,
+        currentUser,
+        allowedAssets,
+        allowedTasks,
+        allowedMeetings,
+        allowedApprovals,
+        spaces: cachedSpaces,
+        teams,
+        projects,
+        aiExcludedFolders,
+        isTriageCapableAgent,
+      });
+      const deliveryCitations: CopilotCitation[] = deliverShared
+        ? sharedAssets.slice(0, 3).map((a) => ({ label: a.title, module: 'workspace', entityId: a.id }))
+        : verifiedCitations;
 
       // Build grounded response body
       let content = '';
       let actionProposal: CopilotActionProposal | undefined;
 
-      if (outcome === 'blocked' && blockedAssets.length > 0) {
-        const revealableBlocked = blockedAssets.filter((b) => canRevealBlockedAssetTitle(b.asset));
-        const hiddenBlockedCount = blockedAssets.length - revealableBlocked.length;
-        const blockedNames =
-          revealableBlocked.length === 0
-            ? blockedAssets.length === 1
-              ? 'that restricted workspace source'
-              : `${blockedAssets.length} restricted workspace sources`
-            : hiddenBlockedCount === 0
-              ? revealableBlocked.map((b) => `**${b.asset.title}**`).join(', ')
-              : `${revealableBlocked.map((b) => `**${b.asset.title}**`).join(', ')} and ${hiddenBlockedCount} restricted workspace source(s)`;
-        content =
-          `I cannot retrieve ${blockedNames} under **${currentUser.name}**’s current permissions.\n\n` +
-          `• **Guardrail:** ${blockedAssets[0].reason}\n` +
-          `• **Zero-Leak Enforcement:** No restricted content was summarized or leaked into this response.`;
+      if (deliverShared) {
+        content = buildChannelSharedContent(agent, sharedAssets);
+      } else if (outcome === 'blocked' && blockedAssets.length > 0) {
+        content = buildBlockedContent({
+          blockedAssets,
+          currentUserName: currentUser.name,
+          canRevealBlockedAssetTitle,
+        });
       } else {
         const bullets: string[] = [];
 
@@ -5314,46 +5261,58 @@ export const AchillesProvider: React.FC<{
         }
       }
 
-      const auditReason = rbacFilterNotice
-        ? rbacFilterNotice
-        : `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`;
-
-      const entry: AgentAuditEntry = {
-        id: createUniqueId('aaud'),
-        agentId: agent.id,
-        agentName: agent.name,
-        agentVisibility: agent.visibility,
-        agentOwnerId: agent.ownerId,
-        agentOwnerTeamId: agent.ownerTeamId,
-        invokedByUserId: currentUser.id,
-        surface,
-        channelId,
-        prompt: trimmed,
-        outcome,
-        reason: auditReason,
-        retrievedAssetIds,
-        blockedAssetIds,
-        timestamp,
+      const recordInvocationAudit = (sharedDelivered: boolean) => {
+        const channelFields = isChannelSurface
+          ? channelAuditFields({
+              deliverShared: sharedDelivered,
+              sharedAssetIds: sharedAssets.map((a) => a.id),
+              callerRetrievedAssetIds: retrievedAssetIds,
+              prompt: trimmed,
+            })
+          : null;
+        const auditOutcome: AgentAuditOutcome = channelFields?.outcome ?? outcome;
+        const auditReason =
+          channelFields?.reason ??
+          (rbacFilterNotice ??
+            `Retrieved ${retrievedAssetIds.length} asset(s), ${allowedTasks.length} task(s), ${allowedMeetings.length} meeting(s), ${allowedApprovals.length} approval(s).`);
+        const entry: AgentAuditEntry = {
+          id: createUniqueId('aaud'),
+          agentId: agent.id,
+          agentName: agent.name,
+          agentVisibility: agent.visibility,
+          agentOwnerId: agent.ownerId,
+          agentOwnerTeamId: agent.ownerTeamId,
+          invokedByUserId: currentUser.id,
+          surface,
+          channelId,
+          prompt: channelFields?.prompt ?? trimmed,
+          outcome: auditOutcome,
+          reason: auditReason,
+          retrievedAssetIds: channelFields?.retrievedAssetIds ?? retrievedAssetIds,
+          blockedAssetIds: channelFields ? [] : blockedAssetIds,
+          ...(channelFields ? { channelAudienceVerified: true } : {}),
+          timestamp,
+        };
+        setAgentAuditLogs((prev) => [entry, ...prev]);
+        if (agent.visibility !== 'personal') {
+          appendAudit(
+            'AI_RAG',
+            auditOutcome === 'blocked' ? 'AGENT_RETRIEVAL_BLOCKED' : 'AGENT_INVOKED',
+            `@${agent.handle} (${surface})`,
+            auditReason,
+            auditOutcome === 'blocked' ? 'BLOCKED' : 'ALLOWED'
+          );
+        }
       };
-      setAgentAuditLogs((prev) => [entry, ...prev]);
       setAgents((prev) =>
         prev.map((a) =>
           a.id === agent.id ? { ...a, usageCount: a.usageCount + 1, updatedAt: 'Just now' } : a
         )
       );
 
-      if (agent.visibility !== 'personal') {
-        appendAudit(
-          'AI_RAG',
-          outcome === 'blocked' ? 'AGENT_RETRIEVAL_BLOCKED' : 'AGENT_INVOKED',
-          `@${agent.handle} (${surface})`,
-          auditReason,
-          outcome === 'blocked' ? 'BLOCKED' : 'ALLOWED'
-        );
-      }
-
-      // Deliver output to requested surface
-      if (surface === 'agents-playground') {
+      // Deliver output to requested surface. A shared channel answer posts only the
+      // intersection content; a private fallback lands in the caller's own Playground.
+      const deliverToPlayground = () => {
         const key = `${currentUser.id}:${agent.id}`;
         const userMsg: CopilotMessage = {
           id: createUniqueId('ag-u'),
@@ -5368,7 +5327,7 @@ export const AchillesProvider: React.FC<{
           content,
           timestamp: shortTime,
           agentId: agent.id,
-          citations: verifiedCitations.length > 0 ? verifiedCitations : undefined,
+          citations: deliveryCitations.length > 0 ? deliveryCitations : undefined,
           actionProposal,
           rbacFilterNotice,
         };
@@ -5376,7 +5335,24 @@ export const AchillesProvider: React.FC<{
           ...prev,
           [key]: [...(prev[key] ?? []), userMsg, assistantMsg],
         }));
+      };
+      if (deliverShared && channelId) {
+        void sendMessage(
+          runtime.router.forFeature('chat'),
+          channelId,
+          createUniqueId('ag-ch'),
+          content
+        )
+          .then(() => recordInvocationAudit(true))
+          .catch(() => {
+            deliverToPlayground();
+            recordInvocationAudit(false);
+          });
+      } else if (surface === 'agents-playground' || isChannelSurface) {
+        recordInvocationAudit(false);
+        deliverToPlayground();
       } else if (surface === 'home') {
+        recordInvocationAudit(false);
         const userMsg: CopilotMessage = {
           id: createUniqueId('cp-u'),
           role: 'user',
@@ -5449,6 +5425,8 @@ export const AchillesProvider: React.FC<{
       activeProjectScope,
       appendAudit,
       showToast,
+      runtime,
+      isDemoMode,
     ]
   );
 
@@ -5629,7 +5607,7 @@ export const AchillesProvider: React.FC<{
     setSprints(fresh.sprints);
     setApprovals(fresh.approvals);
     setAgents(fresh.agents);
-    setAgentAuditLogs(fresh.agentAuditLogs);
+    setAgentAuditLogs(sanitizeChannelAuditLogs(fresh.agentAuditLogs));
     setAuditLogs(fresh.auditLogs);
     setAiExcludedFolders(fresh.aiExcludedFolders);
     setCopilotSessions(fresh.copilotSessions);

@@ -3,10 +3,18 @@ import { ArrowDown, ArrowUp, Folder, Share2, Star } from 'lucide-react';
 import { Tooltip } from '../../../components/ui/tooltip';
 import { UserAvatar } from '../../../components/ui/UserAvatar';
 import type { AssetResponse, SpaceResponse } from '../../../api/clients/workspace';
-import type { TaskProject, UserProfile } from '../../../types/achilles';
+import type { OrgRole, TaskProject, UserProfile } from '../../../types/achilles';
+import { AiExcludedBadge } from './AiExcludedBadge';
 import { AssetMoreMenu } from './AssetMoreMenu';
 import { AssetKindIcon, ModifiedLabel, placeLabel } from './driveCells';
-import { EMPTY_SPACES, mayTrashAsset, type DriveAssetActions, type DriveSortDir, type DriveSortKey } from './driveTypes';
+import {
+  EMPTY_SPACES,
+  mayToggleAssetAiExclusion,
+  mayTrashAsset,
+  type DriveAssetActions,
+  type DriveSortDir,
+  type DriveSortKey,
+} from './driveTypes';
 
 interface DriveFileListProps {
   assets: AssetResponse[];
@@ -20,6 +28,10 @@ interface DriveFileListProps {
   currentUserId: string;
   /** The caller's Spaces by id, for who may trash a row; empty until they load. */
   spacesById?: ReadonlyMap<string, SpaceResponse>;
+  /** The caller's org role, for who may toggle AI exclusion; a member until the caller names one. */
+  orgRole?: OrgRole;
+  /** Assets whose AI-exclusion PATCH is in flight, so their menu item disables. */
+  aiExclusionPendingIds?: ReadonlySet<string>;
   /** Whether the Name, Owner and Modified headers sort. Recent never sorts. */
   sortable: boolean;
   sortKey: DriveSortKey;
@@ -69,6 +81,8 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
   usersById,
   currentUserId,
   spacesById,
+  orgRole = 'member',
+  aiExclusionPendingIds,
   sortable,
   sortKey,
   sortDir,
@@ -156,6 +170,7 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
                       <span className="truncate">{placeLabel(a.owner.id, currentUserId)}</span>
                     </span>
                   )}
+                  {a.aiExcluded && <AiExcludedBadge />}
                 </div>
               </td>
               {showProjects && (
@@ -239,6 +254,8 @@ export const DriveFileList: React.FC<DriveFileListProps> = ({
                     asset={a}
                     showProjects={showProjects}
                     canTrash={mayTrashAsset(a, spacesById ?? EMPTY_SPACES)}
+                    canToggleAiExclusion={mayToggleAssetAiExclusion(orgRole, a)}
+                    aiExclusionPending={aiExclusionPendingIds?.has(a.id) ?? false}
                     actions={actions}
                   />
                 </div>

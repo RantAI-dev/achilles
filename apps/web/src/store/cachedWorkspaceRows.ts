@@ -44,20 +44,48 @@ export function mapAsset(row: AssetResponse): WorkspaceAsset {
   const content = getAssetContent(row.id);
   const seeded = getSeededAssetContent(row.id);
   const spaceId = row.space?.id;
+  const scope = row.spaceScope;
+  // Strict shape checks: My Drive and hidden-Space rows carry exactly `space: null`, and a
+  // visible-Space row carries a real Space object. Anything else fails closed below.
+  const visibleSpaceShape =
+    row.space !== null &&
+    typeof row.space === 'object' &&
+    typeof row.space?.id === 'string' &&
+    row.space.id.length > 0 &&
+    typeof row.space?.name === 'string' &&
+    row.space.name.trim().length > 0;
+  const spaceScope =
+    scope === 'my_drive' && row.space === null
+      ? 'my_drive'
+      : scope === 'visible_space' && visibleSpaceShape
+        ? 'visible_space'
+        : scope === 'hidden_space' && row.space === null
+          ? 'hidden_space'
+          : undefined;
   return {
     id: row.id,
     title: row.title,
     type: row.kind as WorkspaceAssetType,
     folder: content?.folder ?? row.space?.name ?? '',
-    driveSection: spaceId ? 'shared-drives' : 'my-drive',
+    // Only a proven My Drive row sits in My Drive: a hidden-Space row never does, so an
+    // unbound personal agent cannot claim it through its personal default scope.
+    driveSection: spaceScope === 'my_drive' ? 'my-drive' : 'shared-drives',
     spaceId,
+    spaceScope,
     wikiSpace: row.space?.name,
     ownerId: row.owner.id,
+    ownerDisplayName: row.owner.displayName,
     updatedAt: row.updatedAt,
     starred: row.isStarred,
-    // The server has no per-file AI flag. A runtime write may add an exclusion but never clear a
-    // seeded one, and no seeded entry means exclusion unknown, so excluded.
-    aiExcluded: seeded ? seeded.aiExcluded === true || content?.aiExcluded === true : true,
+    // The server's explicit per-file flag decides for server rows. A missing flag or an
+    // internally inconsistent scope pair fails closed, and a seeded or runtime content
+    // exclusion still wins over an explicit server `false`.
+    aiExcluded:
+      typeof row.aiExcluded !== 'boolean' ||
+      spaceScope === undefined ||
+      row.aiExcluded === true ||
+      seeded?.aiExcluded === true ||
+      content?.aiExcluded === true,
     linkAccess: 'private',
     disableDownload: true,
     guests: [],
@@ -184,7 +212,12 @@ export function readCachedWorkspaceRows(queryClient: QueryClient, epoch: number)
 
 /**
  * Whether a cached server row may be retrieved for this person: the row was listed for them,
- * its Space (when the row names one) is listed too, and no AI-governance folder excludes it.
+ * its Space (when the row names one) is listed too, its explicit per-file AI flag allows it,
+ * and no AI-governance folder excludes it. A row in a Space the person cannot view
+ * (`hidden_space`) carries no Space name to judge a folder rule by, so any active rule
+ * refuses it; with no rule active and an explicit `aiExcluded: false` it is allowed.
+ * A proven My Drive row (`my_drive`) is never refused for an unrelated rule. A row with
+ * no scope marker cannot tell those apart, so it fails closed while any rule is active.
  */
 export function serverRetrievalCheck(
   asset: WorkspaceAsset,
@@ -195,11 +228,17 @@ export function serverRetrievalCheck(
   if (asset.spaceId && !space) {
     return { allowed: false, reason: 'no_space_access' };
   }
-  if (asset.aiExcluded) {
+  if (asset.aiExcluded !== false) {
     return { allowed: false, reason: 'confidential_excluded' };
   }
-  // The server hides Space for non-viewers, so an unknown Space may be an excluded one: fail closed.
-  if (!asset.spaceId && aiExcludedFolders.some((f) => f.excluded)) {
+  const anyRuleActive = aiExcludedFolders.some((f) => f.excluded);
+  if (asset.spaceScope === 'hidden_space') {
+    if (anyRuleActive) {
+      return { allowed: false, reason: 'folder_excluded' };
+    }
+    return { allowed: true };
+  }
+  if (!asset.spaceId && asset.spaceScope !== 'my_drive' && anyRuleActive) {
     return { allowed: false, reason: 'folder_excluded' };
   }
   // A runtime folder write must not take a seeded file out of a folder rule: match both folders.
@@ -212,6 +251,57 @@ export function serverRetrievalCheck(
     return { allowed: false, reason: 'folder_excluded' };
   }
   return { allowed: true };
+}
+
+/** Whether this file has seeded demo content: the only rows whose content the simulations may quote. */
+export function hasSeededContent(assetId: string): boolean {
+  return getSeededAssetContent(assetId) !== undefined;
+}
+
+/**
+ * The budget-topic answer for one retrievable sheet. A seeded file answers with its seeded
+ * figures; a server-only file (no seeded content body) answers from its real metadata only,
+ * never with figures invented for its title.
+ */
+export function budgetTopicAnswer(asset: WorkspaceAsset, ownerName: string, projectNote: string): string {
+  if (hasSeededContent(asset.id)) {
+    return `Based on **${asset.title}**, total planned budget is **$24,500** with **$18,200** spent so far (**$6,300 remaining**).\n\nSuggested formula for budget variance:\n\`=(B7-C7)/B7\`${projectNote}`;
+  }
+  const where = asset.wikiSpace ? ` · Space: **${asset.wikiSpace}**` : '';
+  return `**${asset.title}**\n\nOwner: **${ownerName}** · Updated ${asset.updatedAt}${where}${projectNote}`;
+}
+
+/**
+ * The extra summary sentence for a mentioned asset. Seeded-only figures (the budget sheet
+ * numbers, the slide KPI claim) are quoted for seeded files only: a server-only file has
+ * no seeded content body, so nothing is invented for its kind or title.
+ */
+export function mentionedAssetDetail(asset: WorkspaceAsset, initiativeCount: number): string {
+  if (asset.type === 'base') {
+    return `\n\nCurrently tracking **${initiativeCount} initiatives** across Backlog, In Progress, Review, and Done.`;
+  }
+  if (asset.type === 'sheet' && asset.templateKind === 'budget' && hasSeededContent(asset.id)) {
+    return '\n\nPlanned Q4 spend is **$24,500** with **$18,200** used so far (**$6,300 remaining**).';
+  }
+  if (asset.type === 'doc' && asset.embeddedBaseId) {
+    return '\n\nCovers the Q4 rollout timeline, Mobile App Beta QA dates, and launch ownership across Product, Design, and Engineering.';
+  }
+  if (asset.type === 'slide' && hasSeededContent(asset.id)) {
+    return `\n\nIncludes live KPI charts linked to Workspace Bases${asset.guests.length > 0 ? `, with cover notes from **${asset.guests[0].name}**` : ''}.`;
+  }
+  return '';
+}
+
+/**
+ * The owner's display name for a summary: the name the server row carried when present,
+ * else the local directory when it knows the owner. Never a stand-in person.
+ */
+export function resolveAssetOwnerName(
+  asset: WorkspaceAsset,
+  lookup: (userId: string) => string | undefined
+): string {
+  const rowName = asset.ownerDisplayName?.trim();
+  return (rowName && rowName.length > 0 ? rowName : undefined) ?? lookup(asset.ownerId) ?? asset.ownerId;
 }
 
 /**

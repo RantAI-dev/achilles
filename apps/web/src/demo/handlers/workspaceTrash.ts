@@ -1,4 +1,6 @@
+import { randomUuid } from '../../lib/randomUuid';
 import { errorResponse, fieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
+import { publishAssetTrashed } from '../accessRevokedEvents';
 import { assetRelation, spaceOf, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor } from '../workspaceLists';
 import type { AssetRecord } from '../workspaceStore';
@@ -14,10 +16,13 @@ const EMPTY_TRASH_SCOPE = 'empty_trash';
 /**
  * Whether `caller` may trash, restore or purge `asset`: its owner, or a manager of its Space
  * (crates/achilles-workspace/src/assets/trash.rs `may_trash_on`). A direct editor grant never
- * qualifies, and in My Drive only the owner does.
+ * qualifies, and in My Drive only the owner does. A guest owner inside a Space qualifies only
+ * with viewer standing on the asset (through the Space or a direct grant), so a revoked guest
+ * copy stays in the Space's Trash for its managers.
  */
 export function mayTrashAsset(store: RequestContext['store'], asset: AssetRecord, caller: CallerContext): boolean {
   const rel = assetRelation(store, asset, caller);
+  if (caller.role === 'guest' && rel.owner && asset.spaceId !== null) return rel.viewer;
   return rel.owner || (rel.space !== undefined && rel.spaceRel?.manager === true);
 }
 
@@ -32,7 +37,13 @@ function invalidAssetId(requestId: string): Response {
  * stars, share links and their uses. The blobs themselves stay in the chat blob store, as the
  * server's blob rows stay until the reclaim job runs; with the version gone they no longer count.
  */
-function purgeOne(ctx: RequestContext, caller: CallerContext, asset: AssetRecord, reason: 'manual' | 'empty_trash'): void {
+function purgeOne(
+  ctx: RequestContext,
+  caller: CallerContext,
+  asset: AssetRecord,
+  reason: 'manual' | 'empty_trash',
+  emptyTrashCallId?: string
+): void {
   const ws = ctx.store.workspace;
   const before = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.workspaceFiles.versionsByAsset.delete(asset.id);
@@ -51,6 +62,8 @@ function purgeOne(ctx: RequestContext, caller: CallerContext, asset: AssetRecord
     reason,
     // As the server counts it (assets/purge.rs): the counted active+trash bytes the purge drops.
     freedBytes: before.activeBytes + before.trashBytes - (after.activeBytes + after.trashBytes),
+    // As the server stamps it (assets/purge.rs): one call id per Empty Trash call.
+    ...(emptyTrashCallId !== undefined ? { emptyTrashCallId } : {}),
   });
 }
 
@@ -82,6 +95,7 @@ export function handleTrashAsset(ctx: RequestContext): Response {
     assetId: asset.id,
     spaceId: asset.spaceId,
   });
+  publishAssetTrashed(ctx.store, asset);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }
 
@@ -102,6 +116,8 @@ export function handleRestoreAsset(ctx: RequestContext): Response {
   if (!mayTrashAsset(ctx.store, asset, caller)) return errorResponse('permission_denied', ctx.requestId);
 
   const fellBack = asset.spaceId !== null && spaceOf(ctx.store, caller.orgId, asset.spaceId) === undefined;
+  // A guest's asset never relocates to My Drive when its Space is gone.
+  if (fellBack && caller.role === 'guest') return errorResponse('permission_denied', ctx.requestId);
   const fromSpaceId = asset.spaceId;
   if (fellBack) asset.spaceId = null;
   asset.trashedAt = null;
@@ -150,11 +166,15 @@ export function handleEmptyTrash(ctx: RequestContext): Response {
     (a) => after === null || (a.trashedAt as string) < after.k[0] || (a.trashedAt === after.k[0] && a.id < after.id)
   );
   const batch = candidates.slice(0, EMPTY_TRASH_LIMIT);
-  for (const asset of batch) purgeOne(ctx, caller, asset, 'empty_trash');
+  const emptyTrashCallId = randomUuid();
+  for (const asset of batch) purgeOne(ctx, caller, asset, 'empty_trash', emptyTrashCallId);
   const hasMore = candidates.length > batch.length;
   const last = batch[batch.length - 1];
   const outcome = { purgedCount: batch.length, skippedHeldCount: 0, skippedRefusedCount: 0, failedCount: 0, hasMore };
-  ctx.store.audit(caller.orgId, 'workspace.trash_emptied', 'workspace_trash', caller.orgId, outcome);
+  ctx.store.audit(caller.orgId, 'workspace.trash_emptied', 'workspace_trash', caller.orgId, {
+    ...outcome,
+    emptyTrashCallId,
+  });
   const nextCursor = hasMore && last ? encodeWorkspaceCursor(EMPTY_TRASH_SCOPE, { k: [last.trashedAt as string], id: last.id }) : null;
   return jsonResponse({ ...outcome, nextCursor }, 200, ctx.requestId);
 }

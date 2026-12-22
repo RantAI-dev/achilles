@@ -5,8 +5,9 @@ use achilles_contacts::teams::{
     CreateTeam, Team, TeamMember, TeamService, UpdateTeam, parse_path_uuid,
 };
 use achilles_core::error::ApiError;
+use achilles_core::idempotency::extract_idempotency_header;
 use axum::extract::{Path, State};
-use axum::http::{StatusCode, Uri};
+use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -69,7 +70,8 @@ pub(crate) struct CreateTeamRequest {
     pub auto_space: Option<bool>,
 }
 
-/// Request body to update a team. Explicit `null` on any field is rejected with `400`.
+/// Request body to update a team. Explicit `null` is rejected with `400` on every
+/// field except `defaultSpaceId`, where it clears the team's default Space.
 #[derive(Debug, Default, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct PatchTeamRequest {
@@ -88,6 +90,9 @@ pub(crate) struct PatchTeamRequest {
     #[serde(default, deserialize_with = "deserialize_nullable_field")]
     #[schema(value_type = bool, required = false)]
     pub auto_space: Option<Option<bool>>,
+    #[serde(default, deserialize_with = "deserialize_nullable_field")]
+    #[schema(required = false)]
+    pub default_space_id: Option<Option<String>>,
 }
 
 /// Request body to add a member to a team.
@@ -210,18 +215,24 @@ pub(crate) async fn list_teams(
 #[utoipa::path(
     post,
     path = "/v1/teams",
+    params(
+        ("Idempotency-Key" = Option<String>, Header, description = "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.. Repeating a key with the same request returns the first team"),
+    ),
     request_body = CreateTeamRequest,
     responses(
         (status = 201, description = "Team created", body = TeamResponse),
         (status = 400, description = "Invalid team fields or ineligible lead/member", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Only org owners or admins can create teams", body = ErrorEnvelope),
-        (status = 409, description = "Handle is already taken in this organization", body = ErrorEnvelope),
+        (status = 409, description = "Handle is already taken in this organization, or Idempotency-Key reused with a different request", body = ErrorEnvelope),
+        (status = 404, description = "Created event/team was deleted before idempotent replay", body = ErrorEnvelope),
+        (status = 503, description = "Commit outcome unknown or storage temporarily unavailable; safe to retry with the same Idempotency-Key", body = ErrorEnvelope),
     )
 )]
 pub(crate) async fn create_team(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
+    headers: HeaderMap,
     Json(request): Json<CreateTeamRequest>,
 ) -> Response {
     let input = CreateTeam {
@@ -232,7 +243,11 @@ pub(crate) async fn create_team(
         member_ids: request.member_ids.unwrap_or_default(),
         auto_space: request.auto_space.unwrap_or(false),
     };
-    match service(&state).create(&caller, input).await {
+    let idempotency_header = extract_idempotency_header(&headers);
+    match service(&state)
+        .create_with_key(&caller, input, idempotency_header)
+        .await
+    {
         Ok(team) => (StatusCode::CREATED, Json(TeamResponse::from(team))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -297,6 +312,7 @@ pub(crate) async fn update_team(
         description: request.description,
         lead_id: request.lead_id,
         auto_space: request.auto_space,
+        default_space_id: request.default_space_id,
     };
     match service(&state).update(&caller, team_id, input).await {
         Ok(team) => (StatusCode::OK, Json(TeamResponse::from(team))).into_response(),

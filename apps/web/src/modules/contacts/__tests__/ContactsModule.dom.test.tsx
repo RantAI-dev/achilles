@@ -9,6 +9,7 @@ import { API_ONLY, envelope, scriptedRuntime } from '../../../auth/__tests__/fak
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { TooltipProvider } from '../../../components/ui/tooltip';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { ContactsModule } from '../ContactsModule';
 import { useContactsStore } from '../contactsStore';
 import { ENGINEERING_DEPARTMENT_ID, PRODUCT_DEPARTMENT_ID, chartNode, listedPeople, mountDirectory } from './directoryHarness';
@@ -30,7 +31,7 @@ describe('ContactsModule people list', () => {
     await screen.findByText('Jordan Lee');
     // David Kim is in Frontend, under Engineering; Alex Morgan is in Product.
     expect(screen.getByText('David Kim')).toBeTruthy();
-    expect(screen.queryByText('Alex Morgan')).toBeNull();
+    expectAbsent(screen.queryByText('Alex Morgan'));
   }, 15000);
 
   it('picks a department from the sidebar', async () => {
@@ -39,7 +40,7 @@ describe('ContactsModule people list', () => {
     const menu = screen.getByRole('navigation', { name: 'Contacts' });
     await userEvent.click(Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Engineering'))!);
     expect(await screen.findByText('Jordan Lee')).toBeTruthy();
-    expect(screen.queryByText('Alex Morgan')).toBeNull();
+    expectAbsent(screen.queryByText('Alex Morgan'));
   }, 15000);
 
   it('opens the org chart and lists the department chosen on it', async () => {
@@ -49,7 +50,7 @@ describe('ContactsModule people list', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Org chart' })).toBeTruthy();
     await userEvent.click(chartNode('Engineering'));
     expect(await screen.findByRole('heading', { level: 1, name: 'Engineering' })).toBeTruthy();
-    expect(screen.queryByText('Alex Morgan')).toBeNull();
+    expectAbsent(screen.queryByText('Alex Morgan'));
   }, 15000);
 
   it('lists departments, teams and groups in the sidebar when their capabilities are on', async () => {
@@ -64,7 +65,7 @@ describe('ContactsModule people list', () => {
   it('offers no org chart without the departments capability', async () => {
     mountDirectory({ capabilities: ['contacts'] });
     await screen.findByText('Jordan Lee');
-    expect(screen.queryByRole('button', { name: 'Org chart' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Org chart' }));
   }, 15000);
 });
 

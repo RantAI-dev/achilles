@@ -21,6 +21,7 @@ import { SidebarEdgeToggle } from './SidebarEdgeToggle';
 import { EmptyWorkspaceState } from './EmptyWorkspaceState';
 import { parseAppRoute } from '../../lib/routing';
 import { ShareLinkOpener } from '../../modules/workspace/ShareLinkOpener';
+import { useAccessRevokedLists } from '../../modules/workspace/useAccessRevokedLists';
 import { useShareLinkEnds, useShareLinkLeaves } from '../../modules/workspace/shareLinkOpened';
 import { useIsPhone } from '../../lib/phone';
 import { PhoneDrawer } from './phone/PhoneDrawer';
@@ -111,6 +112,8 @@ export const AchillesShell: React.FC = () => {
   const resolveActor = useNotificationActors();
   const openNotification = useOpenNotification();
   const getActiveConversationId = useViewedConversation();
+  // Lives at the shell, not in Drive: the sidebar's Space list is here even when no file is open.
+  useAccessRevokedLists();
 
   const canAccessDocs = canAccess('docs');
   const effectiveAppMode = appMode === 'docs' && canAccessDocs ? 'docs' : 'prototype';

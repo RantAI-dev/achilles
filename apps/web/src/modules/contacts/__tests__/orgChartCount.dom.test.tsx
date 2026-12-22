@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { chartNode as nodeButton, mountDirectory } from './directoryHarness';
 
 const AT = '2026-11-11T08:30:00.000Z';
@@ -56,7 +57,7 @@ describe('org chart people count', () => {
     await userEvent.click(nodeButton('Parent Unit'));
     expect(await screen.findByText('Cy Nested')).toBeTruthy();
     expect(screen.getByText('Dee Nested')).toBeTruthy();
-    expect(screen.queryByText(/No one is in this department yet/)).toBeNull();
+    expectAbsent(screen.queryByText(/No one is in this department yet/));
   });
 
   it('counts the people the list shows, not the invited members it leaves out', async () => {

@@ -52,6 +52,7 @@ fn awareness_is_throttled_to_one_hundred_milliseconds_and_capped_at_4096_bytes()
 fn the_room_caps_are_a_thousand_rooms_and_one_gib_with_an_eightfold_memory_multiple() {
     let config = CollabConfig::default();
     assert_eq!(config.max_rooms, 1000);
+    assert_eq!(config.max_rooms_per_org, 500);
     assert_eq!(config.byte_cap, 1024 * MIB as u64);
     assert_eq!(config.memory_multiple, 8);
 }

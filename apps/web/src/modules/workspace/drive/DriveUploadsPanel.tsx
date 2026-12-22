@@ -1,9 +1,11 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import { ERROR_CODES } from '../../../api/error-codes.gen';
+import { STORAGE_OFF_MESSAGE } from '../../../api/uploadLimits';
 import { formatMutationError, isApiError } from '../../../api/errors';
 import { Button } from '../../../components/ui/button';
-import type { DriveUploadsHandle, UploadItem } from '../uploads/useDriveUploads';
+import type { DriveUploadsHandle } from '../uploads/driveUploadsHook';
+import type { UploadItem } from '../uploads/useDriveUploads';
 
 interface DriveStorageLimitBannerProps {
   visible: boolean;
@@ -58,6 +60,7 @@ const STEP_LABELS: Record<string, string> = {
 };
 
 function errorLine(upload: UploadItem): string {
+  if (upload.message) return upload.message;
   if (isApiError(upload.error, 'payload_too_large')) return 'This file is too large to upload.';
   if (isApiError(upload.error) && upload.error.status === 503) {
     return 'Uploads are unavailable right now. Try again later.';
@@ -75,13 +78,48 @@ interface UploadRowProps {
 const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onDismiss }) => {
   const settled = u.status === 'done' || u.status === 'failed' || u.status === 'cancelled';
   const percent = Math.round(u.progress * 100);
+  // Settling takes Cancel/Retry out of the DOM: without this, keyboard focus falls to the page
+  // body. While focus is in the row, a cancel moves it to Dismiss, a cancel that failed (the
+  // row returns as failed) moves it back to Retry, and a retry that runs moves it to Cancel
+  // and then to Dismiss when the file lands.
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const dismissRef = React.useRef<HTMLButtonElement>(null);
+  const retryRef = React.useRef<HTMLButtonElement>(null);
+  const rowHadFocusRef = React.useRef(false);
+  const prevStatusRef = React.useRef(u.status);
+  React.useEffect(() => {
+    const prev = prevStatusRef.current;
+    prevStatusRef.current = u.status;
+    if (!rowHadFocusRef.current) return;
+    if (prev === 'failed' && u.status === 'cancelled') dismissRef.current?.focus();
+    if (prev === 'cancelled' && u.status === 'failed') retryRef.current?.focus();
+    if (prev === 'failed' && u.status === 'attaching') cancelRef.current?.focus();
+    if (prev === 'attaching' && u.status === 'done') dismissRef.current?.focus();
+  }, [u.status]);
   return (
-    <li className="rounded-lg border border-border bg-card px-4 py-3">
+    <li
+      data-upload-id={u.id}
+      className="rounded-lg border border-border bg-card px-4 py-3"
+      onFocus={() => {
+        rowHadFocusRef.current = true;
+      }}
+      onBlur={(event) => {
+        // A null relatedTarget here is the focused button unmounting, not focus leaving the
+        // row: keep the flag so the settle effect above can still move focus inside the row.
+        if (
+          event.relatedTarget instanceof Node &&
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          rowHadFocusRef.current = false;
+        }
+      }}
+    >
       <div className="flex items-center justify-between gap-3">
         <p className="min-w-0 truncate text-sm font-medium text-foreground">{u.name}</p>
         <div className="flex shrink-0 items-center gap-2">
-          {!settled && u.assetId === null && (
+          {((!settled && u.assetId === null && !u.cancelPending) || u.status === 'failed') && (
             <Button
+              ref={cancelRef}
               type="button"
               variant="outline"
               size="sm"
@@ -93,6 +131,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
           )}
           {u.status === 'failed' && u.retryable && (
             <Button
+              ref={retryRef}
               type="button"
               variant="outline"
               size="sm"
@@ -104,6 +143,7 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
           )}
           {settled && (
             <Button
+              ref={dismissRef}
               type="button"
               variant="ghost"
               size="sm"
@@ -137,11 +177,84 @@ const UploadRow: React.FC<UploadRowProps> = ({ upload: u, onCancel, onRetry, onD
       ) : u.status === 'cancelled' ? (
         <p className="mt-1 text-sm text-muted-foreground">Upload cancelled</p>
       ) : (
-        <p className="mt-1 text-sm text-muted-foreground">{STEP_LABELS[u.status] ?? 'Uploading…'}</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          {u.cancelPending ? 'Cancelling…' : (STEP_LABELS[u.status] ?? 'Uploading…')}
+        </p>
       )}
     </li>
   );
 };
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A control the browser will actually land focus on: connected, enabled, and not hidden by an
+ * inert/hidden/aria-hidden ancestor or by display/visibility. A closed dock's inert resize
+ * control matches the focusable selector but refuses focus, so it must never be picked.
+ */
+function isVisiblyFocusable(el: HTMLElement): boolean {
+  if (!el.isConnected || (el as HTMLButtonElement).disabled) return false;
+  let node: Node | null = el;
+  while (node && node.nodeType === Node.ELEMENT_NODE) {
+    const current = node as HTMLElement;
+    if (
+      current.hasAttribute('inert') ||
+      (current as HTMLElement & { inert?: boolean }).inert === true ||
+      current.hasAttribute('hidden') ||
+      current.getAttribute('aria-hidden') === 'true'
+    ) {
+      return false;
+    }
+    try {
+      const style = window.getComputedStyle(current);
+      if (
+        style.display === 'none' ||
+        style.visibility === 'hidden' ||
+        style.visibility === 'collapse'
+      ) {
+        return false;
+      }
+    } catch {
+      // A node mid-unmount can refuse a computed style; the focus check below decides.
+    }
+    node = node.parentNode;
+  }
+  return true;
+}
+
+function tryFocus(el: HTMLElement): boolean {
+  if (!isVisiblyFocusable(el)) return false;
+  el.focus();
+  return document.activeElement === el;
+}
+
+/** Where focus goes once the dismissed row (and maybe its banner) has committed away. */
+interface DismissFocusPlan {
+  dismissedId: string;
+  followingRowIds: string[];
+  precedingRowIds: string[];
+  outsideCandidates: HTMLElement[];
+}
+
+function applyDismissFocus(plan: DismissFocusPlan): void {
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-upload-id]'));
+  for (const id of [...plan.followingRowIds, ...plan.precedingRowIds]) {
+    const row = rows.find((candidate) => candidate.dataset.uploadId === id);
+    if (!row) continue;
+    for (const el of Array.from(row.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))) {
+      if (tryFocus(el)) return;
+    }
+  }
+  // Candidates were captured before the dismissal: one that unmounted with the row (the
+  // storage banner's own Dismiss) is disconnected now and skipped for the next survivor.
+  for (const el of plan.outsideCandidates) {
+    if (tryFocus(el)) return;
+  }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR))) {
+    if (tryFocus(el)) return;
+  }
+}
 
 interface DriveUploadsPanelProps {
   uploads: UploadItem[];
@@ -157,21 +270,76 @@ export const DriveUploadsPanel: React.FC<DriveUploadsPanelProps> = ({
   onRetry,
   onDismiss,
 }) => {
+  const listRef = React.useRef<HTMLUListElement>(null);
+  const pendingFocusRef = React.useRef<DismissFocusPlan | null>(null);
+  // Dismiss unmounts the focused button, which drops focus to the body, and may unmount the
+  // storage banner in the same commit. The plan is therefore applied here, after that commit,
+  // and this hook sits above the empty return so it still runs when the last row dismisses
+  // and the panel itself returns null.
+  React.useLayoutEffect(() => {
+    const plan = pendingFocusRef.current;
+    if (!plan) return;
+    pendingFocusRef.current = null;
+    if (uploads.some((upload) => upload.id === plan.dismissedId)) return;
+    applyDismissFocus(plan);
+  }, [uploads]);
+  // When focus is in the row being dismissed, record every following row's id, then every
+  // preceding row's, then the visible controls outside the panel (following first, then
+  // preceding nearest-first). The layout effect above resolves them against the committed
+  // DOM, so a candidate that unmounted with the dismissal is skipped.
+  const handleDismiss = (id: string) => {
+    const list = listRef.current;
+    const active = document.activeElement;
+    if (list && active instanceof Node) {
+      const rows = Array.from(list.querySelectorAll<HTMLElement>('[data-upload-id]'));
+      const index = rows.findIndex((row) => row.dataset.uploadId === id);
+      if (index >= 0 && rows[index].contains(active)) {
+        const rowIds = rows.map((row) => row.dataset.uploadId ?? '');
+        const outside = (el: HTMLElement) =>
+          !(list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_CONTAINED_BY);
+        const focusables = Array.from(
+          document.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+        ).filter(isVisiblyFocusable);
+        const followingOutside = focusables.filter(
+          (el) =>
+            outside(el) && list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING
+        );
+        const precedingOutside = focusables
+          .filter(
+            (el) =>
+              outside(el) && list.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING
+          )
+          .reverse();
+        pendingFocusRef.current = {
+          dismissedId: id,
+          followingRowIds: rowIds.slice(index + 1),
+          precedingRowIds: rowIds.slice(0, index).reverse(),
+          outsideCandidates: [...followingOutside, ...precedingOutside],
+        };
+      }
+    }
+    onDismiss(id);
+  };
   if (uploads.length === 0) return null;
   return (
-    <ul aria-label="Uploads" className="mb-3 space-y-2">
+    <ul ref={listRef} aria-label="Uploads" className="mb-3 space-y-2">
       {uploads.map((upload) => (
         <UploadRow
           key={upload.id}
           upload={upload}
           onCancel={onCancel}
           onRetry={onRetry}
-          onDismiss={onDismiss}
+          onDismiss={handleDismiss}
         />
       ))}
     </ul>
   );
 };
+
+/** Why Upload is not offered at all: the server has no object storage configured. */
+export const DriveStorageUnavailableNote: React.FC = () => (
+  <p className="mb-3 text-sm text-muted-foreground">{STORAGE_OFF_MESSAGE}</p>
+);
 
 /** The banner and the uploads panel sit above the file list while any upload is in flight or failed. */
 export const DriveUploadsFeedback: React.FC<{

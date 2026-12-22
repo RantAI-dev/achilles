@@ -1,6 +1,6 @@
 // Fixtures for the W4-2c slice C suite (workspace-files): Drive upload-init, attach, thumbnails
-// and duplicate. Server target only. The ledger tables already hold real values (slices A and B),
-// so the assertions read PostgreSQL directly, the way the blobs suite reads `blobs`.
+// and duplicate. Both targets: the server reads PostgreSQL directly, the way the blobs suite reads
+// `blobs`; the demo reads the same answers out of its store through `contractWorkspace`.
 //
 // The contract server (scripts/contract.sh) sets no ACHILLES_WORKSPACE_ORG_QUOTA_BYTES, so the
 // default from crates/achilles-core/src/workspace_config.rs applies: 53_687_091_200 bytes.
@@ -85,12 +85,19 @@ async function query(text: string, ...params: unknown[]): Promise<Record<string,
   return (await sql().unsafe(text, params)) as Record<string, unknown>[];
 }
 
+/** The demo store's behind-the-API hook, bound to the same store as the demo transport. */
+async function demoHook() {
+  const { contractWorkspace } = await import("../../apps/web/src/demo/transport.ts");
+  return contractWorkspace;
+}
+
 function number(value: unknown): number {
   return Number(value);
 }
 
 /** The org's counters; zeros when the org has no storage row yet. */
-export async function orgStorage(orgId: string): Promise<OrgStorage> {
+export async function orgStorage(target: ContractTarget, orgId: string): Promise<OrgStorage> {
+  if (target.name === "demo") return (await demoHook()).orgStorage(orgId);
   const [row] = await query(
     "SELECT active_blob_bytes, trashed_blob_bytes, reserved_bytes FROM workspace_org_storage WHERE org_id = $1",
     orgId,
@@ -104,7 +111,8 @@ export async function orgStorage(orgId: string): Promise<OrgStorage> {
 }
 
 /** Puts the org's counters exactly where a quota scenario needs them. */
-export async function setOrgStorage(orgId: string, activeBlobBytes: number, trashedBlobBytes: number, reservedBytes: number): Promise<void> {
+export async function setOrgStorage(target: ContractTarget, orgId: string, activeBlobBytes: number, trashedBlobBytes: number, reservedBytes: number): Promise<void> {
+  if (target.name === "demo") return (await demoHook()).setOrgStorage(orgId, activeBlobBytes, trashedBlobBytes, reservedBytes);
   await query(
     "INSERT INTO workspace_org_storage (org_id, active_blob_bytes, trashed_blob_bytes, reserved_bytes) VALUES ($1, $2, $3, $4) " +
       "ON CONFLICT (org_id) DO UPDATE SET active_blob_bytes = EXCLUDED.active_blob_bytes, " +
@@ -117,7 +125,8 @@ export async function setOrgStorage(orgId: string, activeBlobBytes: number, tras
 }
 
 /** The reserved size for one blob, or null when it has no reservation row. */
-export async function reservationSize(orgId: string, blobId: string): Promise<number | null> {
+export async function reservationSize(target: ContractTarget, orgId: string, blobId: string): Promise<number | null> {
+  if (target.name === "demo") return (await demoHook()).reservationSize(orgId, blobId);
   const [row] = await query(
     "SELECT size_bytes FROM workspace_upload_reservations WHERE org_id = $1 AND blob_id = $2",
     orgId,
@@ -127,7 +136,8 @@ export async function reservationSize(orgId: string, blobId: string): Promise<nu
 }
 
 /** Plants an already-expired reservation, as a crashed upload would leave behind. */
-export async function insertExpiredReservation(orgId: string, blobId: string, sizeBytes: number): Promise<void> {
+export async function insertExpiredReservation(target: ContractTarget, orgId: string, blobId: string, sizeBytes: number): Promise<void> {
+  if (target.name === "demo") return (await demoHook()).insertExpiredReservation(orgId, blobId, sizeBytes);
   await query(
     "INSERT INTO workspace_upload_reservations (org_id, blob_id, size_bytes, expires_at) VALUES ($1, $2, $3, now() - interval '1 minute')",
     orgId,
@@ -137,7 +147,8 @@ export async function insertExpiredReservation(orgId: string, blobId: string, si
 }
 
 /** Reservations still held for ready thumbnail blobs (filename `thumbnail.*`) in the org. */
-export async function thumbnailReservationCount(orgId: string): Promise<number> {
+export async function thumbnailReservationCount(target: ContractTarget, orgId: string): Promise<number> {
+  if (target.name === "demo") return (await demoHook()).thumbnailReservationCount(orgId);
   const [row] = await query(
     "SELECT count(*)::int AS n FROM workspace_upload_reservations r " +
       "JOIN blobs b ON b.org_id = r.org_id AND b.id = r.blob_id " +
@@ -148,7 +159,8 @@ export async function thumbnailReservationCount(orgId: string): Promise<number> 
 }
 
 /** Ready thumbnail blobs (`thumbnail.*` filenames) in the org. */
-export async function thumbnailBlobCount(orgId: string): Promise<number> {
+export async function thumbnailBlobCount(target: ContractTarget, orgId: string): Promise<number> {
+  if (target.name === "demo") return (await demoHook()).thumbnailBlobCount(orgId);
   const [row] = await query(
     "SELECT count(*)::int AS n FROM blobs WHERE org_id = $1 AND filename LIKE 'thumbnail.%'",
     orgId,
@@ -157,7 +169,8 @@ export async function thumbnailBlobCount(orgId: string): Promise<number> {
 }
 
 /** The refs row for one blob, or null when no live or trashed version references it. */
-export async function refsRow(orgId: string, blobId: string): Promise<RefsRow | null> {
+export async function refsRow(target: ContractTarget, orgId: string, blobId: string): Promise<RefsRow | null> {
+  if (target.name === "demo") return (await demoHook()).refsRow(orgId, blobId);
   const [row] = await query(
     "SELECT size_bytes, live_ref_count, trashed_ref_count FROM workspace_blob_refs WHERE org_id = $1 AND blob_id = $2",
     orgId,
@@ -168,7 +181,8 @@ export async function refsRow(orgId: string, blobId: string): Promise<RefsRow | 
 }
 
 /** Every file version of one asset, in insertion order. */
-export async function fileVersionsOf(orgId: string, assetId: string): Promise<FileVersionRow[]> {
+export async function fileVersionsOf(target: ContractTarget, orgId: string, assetId: string): Promise<FileVersionRow[]> {
+  if (target.name === "demo") return (await demoHook()).fileVersionsOf(orgId, assetId);
   const rows = await query(
     "SELECT id::text AS id, version_number, blob_id::text AS blob_id, thumbnail_blob_id::text AS thumbnail_blob_id, " +
       "is_pinned, created_by::text AS created_by FROM workspace_file_versions WHERE org_id = $1 AND asset_id = $2 ORDER BY created_at, id",
@@ -186,13 +200,15 @@ export async function fileVersionsOf(orgId: string, assetId: string): Promise<Fi
 }
 
 /** The asset's current_file_version_id, or null for a non-file asset. */
-export async function assetCurrentVersionId(assetId: string): Promise<string | null> {
+export async function assetCurrentVersionId(target: ContractTarget, assetId: string): Promise<string | null> {
+  if (target.name === "demo") return (await demoHook()).assetCurrentVersionId(assetId);
   const [row] = await query("SELECT current_file_version_id::text AS id FROM workspace_assets WHERE id = $1", assetId);
   return ((row?.id as string | null | undefined) ?? null) || null;
 }
 
 /** How many blob.reclaim jobs name this blob in this org. */
-export async function reclaimJobCount(orgId: string, blobId: string): Promise<number> {
+export async function reclaimJobCount(target: ContractTarget, orgId: string, blobId: string): Promise<number> {
+  if (target.name === "demo") return (await demoHook()).reclaimJobCount(orgId, blobId);
   const [row] = await query(
     "SELECT count(*)::int AS n FROM scheduled_jobs WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2",
     orgId,
@@ -202,7 +218,8 @@ export async function reclaimJobCount(orgId: string, blobId: string): Promise<nu
 }
 
 /** Gives a guest direct viewer and editor tuples on one Space, as a space membership grant would. */
-export async function grantGuestSpaceAccess(orgId: string, spaceId: string, guestUserId: string): Promise<void> {
+export async function grantGuestSpaceAccess(target: ContractTarget, orgId: string, spaceId: string, guestUserId: string): Promise<void> {
+  if (target.name === "demo") return (await demoHook()).grantGuestSpaceAccess(orgId, spaceId, guestUserId);
   for (const relation of ["viewer", "editor"]) {
     await query(
       "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) " +
@@ -216,8 +233,23 @@ export async function grantGuestSpaceAccess(orgId: string, spaceId: string, gues
   }
 }
 
+/** Gives a guest one direct viewer or editor tuple on one Space. */
+export async function grantGuestSpaceRelation(target: ContractTarget, orgId: string, spaceId: string, guestUserId: string, relation: "viewer" | "editor"): Promise<void> {
+  if (target.name === "demo") return (await demoHook()).grantGuestSpaceRelation(orgId, spaceId, guestUserId, relation);
+  await query(
+    "INSERT INTO permission_tuples (id, org_id, object_type, object_id, relation, subject_type, subject_id, subject_relation) " +
+      "VALUES ($1, $2, 'space', $3, $4, 'guest', $5, NULL)",
+    crypto.randomUUID(),
+    orgId,
+    spaceId,
+    relation,
+    guestUserId,
+  );
+}
+
 /** The metadata of every workspace.file_version_created audit row in the org, oldest first. */
-export async function fileVersionCreatedAudit(orgId: string): Promise<{ blobId: string | null; versionNumber: string | null; sizeBytes: string | null }[]> {
+export async function fileVersionCreatedAudit(target: ContractTarget, orgId: string): Promise<{ blobId: string | null; versionNumber: string | null; sizeBytes: string | null }[]> {
+  if (target.name === "demo") return (await demoHook()).fileVersionCreatedAudit(orgId);
   const rows = await query(
     "SELECT metadata->>'blobId' AS blob_id, metadata->>'versionNumber' AS version_number, metadata->>'sizeBytes' AS size_bytes " +
       "FROM audit_logs WHERE org_id = $1 AND action = 'workspace.file_version_created' ORDER BY created_at, id",

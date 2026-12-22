@@ -88,6 +88,31 @@ name = "trash_purge_budget_pg"
 path = "tests/trash_purge_budget_pg.rs"
 required-features = ["pg-tests"]
 
+# Empty Trash page reads through the owner index, against PostgreSQL.
+[[test]]
+name = "trash_purge_owner_pg"
+path = "tests/trash_purge_owner_pg.rs"
+required-features = ["pg-tests"]
+
+# List keyset predicates under a generic plan, against PostgreSQL.
+[[test]]
+name = "lists_keyset_pg"
+path = "tests/lists_keyset_pg.rs"
+required-features = ["pg-tests"]
+
+# A permanent purge racing a CRDT compaction of the same document.
+[[test]]
+name = "purge_compaction_race_pg"
+path = "tests/purge_compaction_race_pg.rs"
+required-features = ["pg-tests"]
+
+# The Trash flags an asset view offers a Space editor and manager, against the
+# restore and delete-forever calls those people actually make.
+[[test]]
+name = "trash_flags_pg"
+path = "tests/trash_flags_pg.rs"
+required-features = ["pg-tests"]
+
 # No database: the golden tuple sets of plan 13.2 run in `scripts/check.sh --part rust` as well.
 [[test]]
 name = "tuples_golden"
@@ -97,6 +122,42 @@ path = "tests/acceptance/tuples_golden.rs"
 [[test]]
 name = "document_access_pg"
 path = "tests/document_access_pg.rs"
+required-features = ["pg-tests"]
+
+# A manager role removed while a Space mutation waits for the Space row lock.
+[[test]]
+name = "space_manager_lock_pg"
+path = "tests/space_manager_lock_pg.rs"
+required-features = ["pg-tests"]
+
+# A guest's duplicate copy in a Space cannot move out to My Drive, against PostgreSQL.
+[[test]]
+name = "guest_move_pg"
+path = "tests/guest_move_pg.rs"
+required-features = ["pg-tests"]
+
+# Team deletion converts team Spaces to private Spaces; recovery repairs locked Spaces.
+[[test]]
+name = "team_space_detach_pg"
+path = "tests/team_space_detach_pg.rs"
+required-features = ["pg-tests"]
+
+# Per-file AI exclusion and the hidden-Space marker, against PostgreSQL.
+[[test]]
+name = "ai_exclusion_pg"
+path = "tests/ai_exclusion_pg.rs"
+required-features = ["pg-tests"]
+
+# Deleting an empty Space: manager-only, empty-only, legally-held and team-default refusals.
+[[test]]
+name = "space_delete_pg"
+path = "tests/space_delete_pg.rs"
+required-features = ["pg-tests"]
+
+# Authorization rechecked under the asset row lock, and the demoted-guest My Drive offer.
+[[test]]
+name = "asset_lock_auth_pg"
+path = "tests/asset_lock_auth_pg.rs"
 required-features = ["pg-tests"]
 
 [lints]

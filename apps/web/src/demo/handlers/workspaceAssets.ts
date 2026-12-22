@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
+import { publishAssetMovedFrom } from '../accessRevokedEvents';
 import {
   charLength,
   collectUnknownFields,
@@ -12,11 +13,13 @@ import {
   parseUuid,
   trimWhitespace,
 } from '../http';
+import { computeMembershipStatus } from '../store';
 import {
   assetAccess,
   assetRelation,
   canViewAsset,
   canViewSpace,
+  isOrgAdmin,
   spaceOf,
   spaceRelation,
   toAssetResponse,
@@ -42,6 +45,7 @@ const CREATE_KEYS = new Set(['kind', 'spaceId', 'title']);
 const RENAME_KEYS = new Set(['title']);
 const DUPLICATE_KEYS = new Set(['title']);
 const MOVE_KEYS = new Set(['spaceId']);
+const AI_EXCLUSION_KEYS = new Set(['aiExcluded']);
 
 function invalid(requestId: string, errors: FieldError[]): Response {
   return errorResponse('invalid_request', requestId, { errors });
@@ -49,6 +53,11 @@ function invalid(requestId: string, errors: FieldError[]): Response {
 
 function trashed(requestId: string): Response {
   return errorResponse('asset_trashed', requestId);
+}
+
+/** The server's asset-create guard: a new or duplicated non-file asset in a full org is refused. */
+function storageFull(ctx: RequestContext, orgId: string): boolean {
+  return !ctx.store.workspaceFiles.admitsAssetAfterPrune(ctx.store, orgId);
 }
 
 /** A title is 1 to 255 characters after trimming, with no control characters. */
@@ -77,6 +86,7 @@ export function newAsset(ctx: RequestContext, caller: CallerContext, kind: strin
     purgeAt: null,
     createdAt: now,
     updatedAt: now,
+    aiExcluded: false,
   };
 }
 
@@ -139,9 +149,11 @@ export function handleListAssets(ctx: RequestContext): Response {
     if (asset.orgId !== caller.orgId) continue;
     if (view === 'trash') {
       // Only what the caller may restore: their own assets, plus any in a Space they manage.
+      // A guest's own Space asset lists only with viewer standing (Space viewer or a grant).
       if (asset.trashedAt === null) continue;
       const rel = assetRelation(ctx.store, asset, caller);
       if (!rel.owner && rel.spaceRel?.manager !== true) continue;
+      if (caller.role === 'guest' && rel.owner && asset.spaceId !== null && !rel.viewer) continue;
     } else {
       if (asset.trashedAt !== null) continue;
       if (view === 'my_drive' && !(asset.ownerId === caller.userId && asset.spaceId === null)) continue;
@@ -192,6 +204,7 @@ export async function handleCreateAsset(ctx: RequestContext): Promise<Response> 
     if (!seen) return errorResponse('not_found', ctx.requestId);
     if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
   }
+  if (storageFull(ctx, caller.orgId)) return errorResponse('workspace_storage_limit_reached', ctx.requestId);
   const asset = newAsset(ctx, caller, obj.kind as string, trimWhitespace(title), spaceId);
   ctx.store.workspace.assets.set(asset.id, asset);
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
@@ -271,15 +284,27 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
     // Rust's chars().take(255): count code points, as charLength does, never UTF-16 units.
     title = [...`Copy of ${asset.title}`].slice(0, 255).join('');
   }
+  // The server's create guard runs inside create_asset, before the copy-hook lookup: a duplicated
+  // non-file asset in a full org is refused with the quota answer even for a kind with no hook yet.
+  // A file copy writes no new bytes and is never refused here.
+  if (asset.kind !== 'file' && storageFull(ctx, caller.orgId)) {
+    return errorResponse('workspace_storage_limit_reached', ctx.requestId);
+  }
   // The server checks the title before it looks for a copy hook, so a blank title on a form
   // or base is 400 there, not the missing-hook conflict.
   if (!DUPLICABLE_KINDS.includes(asset.kind)) {
     return errorResponse('conflict', ctx.requestId, { message: 'This type of file cannot be copied yet.' });
   }
   const seen = asset.spaceId !== null ? viewedSpace(ctx, caller, asset.spaceId) : null;
-  const spaceId = seen?.rel.editor ? asset.spaceId : null;
+  // A guest duplicating a Space asset passed the canDuplicate gate above (viewer and
+  // editor on that Space), so the copy stays in the Space and never falls back to My Drive.
+  const spaceId =
+    caller.role === 'guest' && asset.spaceId !== null ? asset.spaceId : seen?.rel.editor ? asset.spaceId : null;
   const copy = newAsset(ctx, caller, asset.kind, title, spaceId);
+  // A copy of an AI-excluded file stays excluded: duplicating never bypasses it.
+  copy.aiExcluded = asset.aiExcluded;
   ctx.store.workspace.assets.set(copy.id, copy);
+  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   // A duplicated file copy shares the source version's blobs (and its thumbnail).
   const sourceVersion = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
   if (sourceVersion) {
@@ -290,8 +315,13 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
       createdBy: caller.userId,
       createdAt: ctx.store.nowIso(),
     });
+    // The server's duplicate hook audits the copied version like an attach does.
+    ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', copy.id, {
+      versionNumber: sourceVersion.versionNumber,
+      blobId: sourceVersion.blobId,
+      sizeBytes: ctx.store.chat.blobs.get(sourceVersion.blobId)?.sizeBytes ?? 0,
+    });
   }
-  ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
   ctx.store.audit(caller.orgId, 'workspace.asset_duplicated', 'asset', copy.id, { sourceAssetId: asset.id });
   return jsonResponse(toAssetResponse(ctx.store, copy, caller, { detail: true }), 201, ctx.requestId);
 }
@@ -317,9 +347,11 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   if (!asset) return errorResponse('not_found', ctx.requestId);
   if (asset.trashedAt !== null) return trashed(ctx.requestId);
 
-  // The source: a guest's asset and a My Drive asset move by their owner; a Space asset needs editor there.
+  // The source: a guest moves only their own My Drive assets (a guest-owned Space asset
+  // stays in its Space); a My Drive asset moves by its owner; a Space asset needs editor there.
   const rel = assetRelation(ctx.store, asset, caller);
-  const fromOk = caller.role === 'guest' || asset.spaceId === null ? rel.owner : rel.spaceRel?.editor === true;
+  const fromOk =
+    caller.role === 'guest' ? rel.owner && asset.spaceId === null : asset.spaceId === null ? rel.owner : rel.spaceRel?.editor === true;
   if (!fromOk) return errorResponse('permission_denied', ctx.requestId);
 
   const toSpaceId = obj.spaceId as string | null;
@@ -337,5 +369,38 @@ export async function handleMoveAsset(ctx: RequestContext): Promise<Response> {
   asset.spaceId = toSpaceId;
   asset.updatedAt = ctx.store.nowIso();
   ctx.store.audit(caller.orgId, 'workspace.asset_moved', 'asset', asset.id, { fromSpaceId, toSpaceId });
+  publishAssetMovedFrom(ctx.store, caller.orgId, asset.id, fromSpaceId);
   return jsonResponse(toAssetResponse(ctx.store, asset, caller), 200, ctx.requestId);
+}
+
+export async function handleUpdateAssetAiExclusion(ctx: RequestContext): Promise<Response> {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const assetId = parseUuid(ctx.params.assetId ?? '');
+  if (!assetId) return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
+  const read = await readWorkspaceBody(ctx);
+  if (!read.ok) return read.response;
+  const { obj } = read;
+  const shape = collectUnknownFields(obj, AI_EXCLUSION_KEYS);
+  if (typeof obj.aiExcluded !== 'boolean') {
+    shape.push(fieldError('/aiExcluded', 'invalid', 'aiExcluded is required and must be true or false.'));
+  }
+  if (shape.length > 0) return invalid(ctx.requestId, shape);
+
+  const caller = auth.caller;
+  // No admin bypass: an asset the caller cannot view is 404, admin or not.
+  const asset = viewedAsset(ctx.store, caller, assetId);
+  if (!asset) return errorResponse('not_found', ctx.requestId);
+  if (asset.trashedAt !== null) return trashed(ctx.requestId);
+  if (!isOrgAdmin(caller.role) || computeMembershipStatus(caller.user, caller.membership) !== 'active') {
+    return errorResponse('permission_denied', ctx.requestId);
+  }
+  const from = asset.aiExcluded;
+  const to = obj.aiExcluded as boolean;
+  if (from !== to) {
+    asset.aiExcluded = to;
+    asset.updatedAt = ctx.store.nowIso();
+    ctx.store.audit(caller.orgId, 'workspace.asset_ai_exclusion_updated', 'asset', asset.id, { from, to });
+  }
+  return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }

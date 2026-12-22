@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
+import type { UploadLimits } from '../../../../api/uploadLimits';
 import { demoRuntime } from '../../../../api/demoRuntime';
 import { createFetchTransport, type Transport, type TransportRequest } from '../../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../../api/RuntimeProvider';
@@ -109,6 +110,8 @@ export function driveRuntime(
 interface MountOptions {
   /** An api-mode door with these capabilities: the branch way to lose the tasks door. */
   access?: { capabilities: string[]; migrated: string[]; hybrid?: boolean };
+  /** The session's upload limits, as `/me` would name them on this door. */
+  uploadLimits?: UploadLimits;
   /** A test-only probe rendered inside the providers, beside the shell. */
   extra?: ReactNode;
   /** The app's own client retries; without one the hooks use a fallback that does not. */
@@ -131,6 +134,16 @@ export function mountDrive(runtime?: RuntimeHandle, options: MountOptions = {}) 
       config={{ mode: 'api', hybrid: options.access.hybrid ?? false }}
       capabilities={options.access.capabilities}
       migrated={options.access.migrated}
+      uploadLimits={options.uploadLimits}
+    >
+      {shell}
+    </AccessProvider>
+  ) : options.uploadLimits ? (
+    <AccessProvider
+      config={{ mode: 'demo', hybrid: false }}
+      capabilities={[]}
+      migrated={[]}
+      uploadLimits={options.uploadLimits}
     >
       {shell}
     </AccessProvider>

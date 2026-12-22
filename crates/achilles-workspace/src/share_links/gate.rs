@@ -1,0 +1,172 @@
+//! Share locks on the rows whose writers replace the caller's access, taken before that access
+//! is read, plus a fresh read of the caller's own membership row under its lock. A link change
+//! or create first holds the asset row (and, for a change, the link row), then calls this, then
+//! loads access: a removal that started earlier either already committed (the load below sees
+//! it) or waits behind these locks until the change commits, because every removal path locks
+//! its row first and never locks the asset or the link:
+//!
+//! - Space member set/remove and Space update (which may also change the Space's team): the
+//!   `workspace_spaces` row `FOR NO KEY UPDATE` (`spaces::fetch_space` locked). `FOR SHARE`
+//!   conflicts with it. An update never locks the team row — its foreign-key check takes
+//!   `KEY SHARE`, which does not conflict with `FOR SHARE` — so it can finish while this gate
+//!   waits, changing `team_id`; the re-read below then retries on the new team.
+//! - Team member remove: the `teams` row `FOR UPDATE` (`lock_team_lead`).
+//! - Group member remove: the `user_groups` row `FOR UPDATE` (`lock_group`), for each group a
+//!   grant on this asset names.
+//! - Person deactivated or demoted: the caller's `org_members` row `FOR NO KEY UPDATE`
+//!   (`find_membership_for_update`). The gate's `FOR SHARE` conflicts with it, and the role and
+//!   state read under that lock replace the session's copy: gone or not active is refused, a
+//!   changed role is the one the access check uses.
+//!
+//! Team deletion locks the team row, then its Spaces (`detach_team_space`): `teams` before
+//! `workspace_spaces` is the canonical order, so the gate reads the Space's `team_id` without a
+//! lock, locks the team `FOR SHARE`, then the Space `FOR SHARE`, and reads `team_id` again
+//! under the lock. If it changed (a Space update landed in between), `ROLLBACK TO SAVEPOINT`
+//! frees the team and Space locks just taken — the asset and link locks, taken before the
+//! savepoint, stay held — and the section retries, at most three attempts, then answers with
+//! the retryable database error. Team creation and Space creation only insert their rows (the
+//! foreign-key `KEY SHARE` on a team does not conflict with `FOR SHARE`), and no service path
+//! deletes a Space row today; a future one must keep `teams` before `workspace_spaces`. An
+//! asset move locks the asset row first, then its destination Space `FOR SHARE`, and never the
+//! team, so it serializes with the gate on the asset.
+//!
+//! A deleted direct grant needs no lock here: its writer locks the asset row first
+//! (`lock_live_asset`), so it already serializes with the caller holding that lock.
+//!
+//! Order after the asset (and link): org_members, team, space, groups. Each removal path holds
+//! only its own row before writing tuples, and tuples are never locked by this gate, so a
+//! change waiting here never waits on a removal that is itself waiting on the change.
+
+use achilles_auth::OrgRole;
+use sqlx::PgConnection;
+use uuid::Uuid;
+
+use crate::assets::AssetRow;
+use crate::error::WorkspaceError;
+
+/// Attempts at the team-then-Space section before the gate answers with the retryable error.
+const MAX_GATE_ATTEMPTS: u32 = 3;
+
+/// Takes the share locks named above on `conn`, in the caller's transaction, and returns the
+/// caller's org role as read from the locked `org_members` row. The caller holds the asset row
+/// lock (and the link row lock, for a change) already. A missing membership, or one that is not
+/// active, is `PermissionDenied`: refused as for a person without access. A missing Space or
+/// team row locks nothing: the access read that follows decides, as today.
+pub(super) async fn lock_access_inputs(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    caller_user_id: Uuid,
+    asset: &AssetRow,
+) -> Result<OrgRole, WorkspaceError> {
+    let fresh_role = lock_caller_membership(conn, org_id, caller_user_id).await?;
+    if let Some(space_id) = asset.space_id {
+        lock_team_then_space(conn, org_id, space_id).await?;
+    }
+    let groups: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT subject_id FROM workspace_asset_grants \
+         WHERE org_id = $1 AND asset_id = $2 AND subject_type = 'group' ORDER BY subject_id",
+    )
+    .bind(org_id)
+    .bind(asset.id)
+    .fetch_all(&mut *conn)
+    .await?;
+    if !groups.is_empty() {
+        sqlx::query(
+            "SELECT id FROM user_groups WHERE org_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE",
+        )
+        .bind(org_id)
+        .bind(&groups)
+        .fetch_all(&mut *conn)
+        .await?;
+    }
+    Ok(fresh_role)
+}
+
+/// Locks the caller's membership row `FOR SHARE` and reads its role and state under the lock.
+/// The deactivation write takes the same row `FOR NO KEY UPDATE`, so it either committed before
+/// this read (and the read sees it) or waits until the caller's transaction ends.
+async fn lock_caller_membership(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    caller_user_id: Uuid,
+) -> Result<OrgRole, WorkspaceError> {
+    let row: Option<(String, bool, String)> = sqlx::query_as(
+        "SELECT om.role, om.deactivated_at IS NOT NULL, u.status \
+         FROM org_members om JOIN users u ON u.id = om.user_id \
+         WHERE om.org_id = $1 AND om.user_id = $2 FOR SHARE OF om",
+    )
+    .bind(org_id)
+    .bind(caller_user_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let Some((role, deactivated, user_status)) = row else {
+        return Err(WorkspaceError::PermissionDenied);
+    };
+    if deactivated || user_status != "active" {
+        return Err(WorkspaceError::PermissionDenied);
+    }
+    match role.as_str() {
+        "owner" => Ok(OrgRole::Owner),
+        "admin" => Ok(OrgRole::Admin),
+        "member" => Ok(OrgRole::Member),
+        "guest" => Ok(OrgRole::Guest),
+        // The CHECK constraint makes an unknown role unreachable; refuse it as a missing one.
+        _ => Err(WorkspaceError::PermissionDenied),
+    }
+}
+
+/// Locks the Space's team, then the Space, both `FOR SHARE`, in the canonical order. The first
+/// `team_id` read takes no lock (locking the Space first is what deadlocked with a team
+/// deletion); the second is read by the locking query itself, so it is the locked row's value.
+/// A mismatch frees this attempt's locks by rolling back to the savepoint and retries.
+async fn lock_team_then_space(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    space_id: Uuid,
+) -> Result<(), WorkspaceError> {
+    for _attempt in 0..MAX_GATE_ATTEMPTS {
+        sqlx::query("SAVEPOINT share_link_gate")
+            .execute(&mut *conn)
+            .await?;
+        let wanted: Option<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT team_id FROM workspace_spaces WHERE org_id = $1 AND id = $2",
+        )
+        .bind(org_id)
+        .bind(space_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if let Some(Some(team_id)) = wanted {
+            sqlx::query("SELECT 1 FROM teams WHERE org_id = $1 AND id = $2 FOR SHARE")
+                .bind(org_id)
+                .bind(team_id)
+                .fetch_optional(&mut *conn)
+                .await?;
+        }
+        let locked: Option<Option<Uuid>> = sqlx::query_scalar(
+            "SELECT team_id FROM workspace_spaces \
+             WHERE org_id = $1 AND id = $2 FOR SHARE",
+        )
+        .bind(org_id)
+        .bind(space_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        if locked == wanted {
+            sqlx::query("RELEASE SAVEPOINT share_link_gate")
+                .execute(&mut *conn)
+                .await?;
+            return Ok(());
+        }
+        // The Space's team changed while waiting: this attempt locked the wrong team (or none).
+        // Rolling back to the savepoint frees exactly those locks; the asset and link locks,
+        // taken before it, stay held.
+        sqlx::query("ROLLBACK TO SAVEPOINT share_link_gate")
+            .execute(&mut *conn)
+            .await?;
+        sqlx::query("RELEASE SAVEPOINT share_link_gate")
+            .execute(&mut *conn)
+            .await?;
+    }
+    Err(WorkspaceError::Database(sqlx::Error::Protocol(
+        "share link gate: the Space team changed while locking".to_owned(),
+    )))
+}

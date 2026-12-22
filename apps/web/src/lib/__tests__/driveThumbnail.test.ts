@@ -16,9 +16,10 @@ describe('driveThumbnailSize', () => {
     expect(driveThumbnailSize(1000, 4000)).toEqual({ width: 100, height: 400 });
   });
 
-  it('makes no thumbnail when the image already fits (300x200 stays, never enlarged)', () => {
-    expect(driveThumbnailSize(300, 200)).toBeNull();
-    expect(driveThumbnailSize(400, 400)).toBeNull();
+  it('keeps a small image at its native size, never enlarged (300x200 and the 400x400 cap)', () => {
+    expect(driveThumbnailSize(300, 200)).toEqual({ width: 300, height: 200 });
+    expect(driveThumbnailSize(400, 400)).toEqual({ width: 400, height: 400 });
+    expect(driveThumbnailSize(1, 1)).toEqual({ width: 1, height: 1 });
   });
 
   it('shrinks an image one pixel over the cap to fit', () => {
@@ -28,11 +29,10 @@ describe('driveThumbnailSize', () => {
   it('never exceeds the cap on either side', () => {
     for (const [w, h] of [[4000, 3000], [801, 799], [10000, 10], [10, 10000]] as const) {
       const size = driveThumbnailSize(w, h);
-      expect(size).not.toBeNull();
-      expect(size!.width).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
-      expect(size!.height).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
-      expect(size!.width).toBeGreaterThanOrEqual(1);
-      expect(size!.height).toBeGreaterThanOrEqual(1);
+      expect(size.width).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
+      expect(size.height).toBeLessThanOrEqual(DRIVE_THUMBNAIL_MAX_PX);
+      expect(size.width).toBeGreaterThanOrEqual(1);
+      expect(size.height).toBeGreaterThanOrEqual(1);
     }
   });
 });

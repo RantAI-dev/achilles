@@ -1,12 +1,14 @@
 //! PostgreSQL pool and database helpers, the transactional outbox and scheduled jobs.
 
+pub mod idempotency;
 pub mod jobs;
 pub mod outbox;
 mod refusal;
 mod request_tx;
 mod retry;
 
-pub use refusal::refuses_row;
+pub use achilles_core::error::RetryClass;
+pub use refusal::{is_retryable_error, refuses_row, retry_class};
 pub use request_tx::begin_request;
 
 use std::future::Future;

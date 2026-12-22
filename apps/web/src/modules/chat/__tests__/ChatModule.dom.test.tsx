@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { createAppRuntime } from '../../../api/runtime';
 import { SessionGate } from '../../../auth/SessionGate';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -102,18 +103,18 @@ describe('ChatModule on the demo door', () => {
     expect(screen.getByText('Sam Rivera')).toBeTruthy();
 
     // B10: none of the gated prototype features render.
-    expect(screen.queryByLabelText('Quick react')).toBeNull();
-    expect(screen.queryByText('Summarize Thread')).toBeNull();
-    expect(screen.queryByText('Pinned Tab')).toBeNull();
-    expect(screen.queryByText('Turn into Task')).toBeNull();
-    expect(screen.queryByText('Synced in Tasks')).toBeNull();
-    expect(screen.queryByText('Report Issue')).toBeNull();
-    expect(screen.queryByText('Buzz')).toBeNull();
-    expect(screen.queryByText('Urgent Buzz ON')).toBeNull();
-    expect(screen.queryByText('Attach Workspace Asset')).toBeNull();
-    expect(screen.queryByText(/Approval Action Card/)).toBeNull();
-    expect(screen.queryByText('AI Agent')).toBeNull();
-    expect(screen.queryByText('Active in Channel')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Quick react'));
+    expectAbsent(screen.queryByText('Summarize Thread'));
+    expectAbsent(screen.queryByText('Pinned Tab'));
+    expectAbsent(screen.queryByText('Turn into Task'));
+    expectAbsent(screen.queryByText('Synced in Tasks'));
+    expectAbsent(screen.queryByText('Report Issue'));
+    expectAbsent(screen.queryByText('Buzz'));
+    expectAbsent(screen.queryByText('Urgent Buzz ON'));
+    expectAbsent(screen.queryByText('Attach Workspace Asset'));
+    expectAbsent(screen.queryByText(/Approval Action Card/));
+    expectAbsent(screen.queryByText('AI Agent'));
+    expectAbsent(screen.queryByText('Active in Channel'));
 
     // Open a room first (no auto-select in W2-1) then send a message once in the feed.
     await user.click(screen.getByRole('button', { name: new RegExp(alexChannels[0].name!) }));

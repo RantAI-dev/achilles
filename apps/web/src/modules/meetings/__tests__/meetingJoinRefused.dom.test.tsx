@@ -10,6 +10,7 @@ import { useMeetingDetail, useMeetingsList } from '../../../api/queries/useMeeti
 import { usePatchEvent } from '../../../api/queries/useCalendar';
 import { createDemoRuntime } from '../../../demo';
 import { DemoStore } from '../../../demo/store';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { setActiveMeetingId } from '../state/meetingsNav';
 import { useMeetingSession } from '../state/useMeetingSession';
 import {
@@ -73,8 +74,8 @@ describe('refused join on a stale grace page (full page)', () => {
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
 
     expect(await screen.findByRole('heading', { name: 'This meeting link has expired' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
-    expect(screen.queryByText('This meeting has ended')).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
+    expectAbsent(screen.queryByText('This meeting has ended'));
 
     // The event moves forward and the page refreshes on focus: the same page is joinable again.
     const moved = await demo.fetch(`/v1/calendar/events/${eventId}`, {
@@ -86,8 +87,8 @@ describe('refused join on a stale grace page (full page)', () => {
     focusManager.setFocused(false);
     focusManager.setFocused(true);
     expect(await screen.findByRole('button', { name: 'Join meeting' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'This meeting link has expired' })).toBeNull();
-    expect(screen.queryByText('This meeting has ended')).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'This meeting link has expired' }));
+    expectAbsent(screen.queryByText('This meeting has ended'));
   });
 
   it('a cancelled event shows its own ended reason, never Expired', async () => {
@@ -106,8 +107,8 @@ describe('refused join on a stale grace page (full page)', () => {
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
     // The cancelled meeting's own ended reason shows (header pill and stage label).
     expect((await screen.findAllByText(/Event cancelled/)).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('heading', { name: 'This meeting link has expired' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'This meeting link has expired' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
   });
 
   it('when the refresh says the event moved forward, nothing is refused and Join stays', async () => {
@@ -145,7 +146,7 @@ describe('refused join on a stale grace page (full page)', () => {
 
     // The refreshed detail is upcoming again: the pre-join page with its Join button.
     await waitFor(() => {
-      expect(screen.queryByRole('heading', { name: 'This meeting link has expired' })).toBeNull();
+      expectAbsent(screen.queryByRole('heading', { name: 'This meeting link has expired' }));
       expect(screen.getByRole('button', { name: 'Join meeting' })).toBeTruthy();
     });
   });
@@ -179,8 +180,8 @@ describe('refused join on a stale grace page (full page)', () => {
     await user.click(screen.getByRole('button', { name: 'Join meeting' }));
 
     expect(await screen.findByRole('heading', { name: 'This meeting link has expired' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join meeting' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Joining...' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join meeting' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Joining...' }));
   });
 });
 

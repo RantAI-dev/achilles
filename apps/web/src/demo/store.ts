@@ -9,6 +9,7 @@ import externalFixture from './fixtures/external.json';
 import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
 import { isValidEmail, normalizeEmail } from './http';
+import { DemoIdempotencyStore } from './idempotencyStore';
 import { MeetingsStore } from './meetingsStore';
 import { NotificationsStore } from './notificationsStore';
 import { runScheduledJobs } from './scheduledJobs';
@@ -114,6 +115,8 @@ export interface AuditRecord {
   id: string;
   seq: number;
   orgId: string;
+  /** The user the row attributes the action to, where the server's audit row carries one. */
+  actorId?: string;
   action: string;
   objectType: string;
   objectId: string;
@@ -182,6 +185,7 @@ export class DemoStore {
   readonly workspace = new WorkspaceStore();
   readonly workspaceFiles = new WorkspaceFilesStore();
   readonly eventBus = new DemoEventBus();
+  readonly idempotency = new DemoIdempotencyStore();
 
   private seq = 0;
 
@@ -193,8 +197,10 @@ export class DemoStore {
     this.meetings.reset(this);
   }
 
+  nowMs: () => number = () => Date.now();
+
   nowIso(): string {
-    return new Date().toISOString();
+    return new Date(this.nowMs()).toISOString();
   }
 
   nextSeq(): number {
@@ -218,6 +224,7 @@ export class DemoStore {
     this.seq = 0;
     this.calls.reset();
     this.eventBus.reset();
+    this.idempotency.clear();
     this.notifications.reset();
     this.seedFixtures();
     this.chat.reset(this);
@@ -442,12 +449,14 @@ export class DemoStore {
     action: string,
     objectType: string,
     objectId: string,
-    metadata?: Record<string, unknown>
+    metadata?: Record<string, unknown>,
+    actorId?: string
   ): void {
     this.auditLogs.push({
       id: randomUuid(),
       seq: this.nextSeq(),
       orgId,
+      ...(actorId !== undefined ? { actorId } : {}),
       action,
       objectType,
       objectId,

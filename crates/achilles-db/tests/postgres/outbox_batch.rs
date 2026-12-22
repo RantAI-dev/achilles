@@ -36,13 +36,18 @@ impl OutboxAggregateHandler for PanickingHandler {
     }
 }
 
-/// Read-only like the production handlers; on the row marked `probe` it records how many
-/// subtransaction ids its own session holds at that moment.
+/// Read-only like the production handlers. A row marked `nosql` skips its savepoint, as a
+/// principal revocation does; on the row marked `probe` it records how many subtransaction ids
+/// its own session holds at that moment.
 struct SubxactProbe(Arc<Mutex<Option<(i32, bool)>>>);
 
 impl OutboxAggregateHandler for SubxactProbe {
     fn aggregate_type(&self) -> &'static str {
         "probe_widget"
+    }
+
+    fn in_savepoint(&self, row: &ClaimedOutboxRow) -> bool {
+        row.payload["nosql"] != json!(true)
     }
 
     fn deliveries<'a>(
@@ -63,6 +68,46 @@ impl OutboxAggregateHandler for SubxactProbe {
                 *self.0.lock().unwrap() = Some(seen);
             }
             Ok(Vec::new())
+        })
+    }
+}
+
+/// Runs a real (failing) query on the marked row, like a handler that touched SQL where it
+/// must not: without a savepoint the error aborts the batch transaction after the rows before
+/// it were already published, so the retry publishes them again. Rows marked `nosql` opt out
+/// of the savepoint and run no SQL, as a principal revocation does; the SQL-error row is not
+/// marked, so it keeps the savepoint that contains its error.
+struct RealSqlErrorHandler;
+
+impl OutboxAggregateHandler for RealSqlErrorHandler {
+    fn aggregate_type(&self) -> &'static str {
+        "sqlerror_widget"
+    }
+
+    fn in_savepoint(&self, row: &ClaimedOutboxRow) -> bool {
+        row.payload["nosql"] != json!(true)
+    }
+
+    fn deliveries<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        row: &'a ClaimedOutboxRow,
+    ) -> BoxFuture<'a, Result<Vec<Delivery>, OutboxError>> {
+        Box::pin(async move {
+            if row.payload["sql_error"] == json!(true) {
+                sqlx::query("SELECT * FROM table_that_does_not_exist")
+                    .execute(&mut *conn)
+                    .await?;
+                return Ok(Vec::new());
+            }
+            match row.payload.get("user") {
+                Some(user) => Ok(vec![Delivery {
+                    org_id: row.org_id.unwrap(),
+                    user_id: serde_json::from_value(user.clone()).unwrap(),
+                    data: row.payload.clone(),
+                }]),
+                None => Ok(Vec::new()),
+            }
         })
     }
 }
@@ -231,6 +276,55 @@ async fn a_failing_row_mid_batch_is_retried_alone_and_the_rest_of_the_batch_comm
 }
 
 #[tokio::test]
+async fn a_sql_error_mid_batch_publishes_the_ordinary_rows_once_each() {
+    let db = TestDb::new().await;
+    let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+    let stream = Uuid::now_v7();
+    let before = targeted(org, user, stream, 0);
+    insert(&db.pool, &before).await;
+    // A no-SQL row of the same handler, ahead of the SQL error: published without a savepoint.
+    let middle = event(
+        DeliveryMode::Aggregate,
+        "sqlerror_widget",
+        org,
+        None,
+        json!({ "nosql": true, "user": user }),
+    );
+    insert(&db.pool, &middle).await;
+    let failing = event(
+        DeliveryMode::Aggregate,
+        "sqlerror_widget",
+        org,
+        None,
+        json!({ "sql_error": true }),
+    );
+    insert(&db.pool, &failing).await;
+    let after = targeted(org, user, stream, 3);
+    insert(&db.pool, &after).await;
+    let router = OutboxRouter::new()
+        .register(Arc::new(RealSqlErrorHandler))
+        .unwrap();
+    let fanout = RecordingFanout::default();
+
+    // Two attempts: the first meets the SQL error, the ordinary rows must still go out once.
+    for _ in 0..2 {
+        process_outbox_batch(&db.pool, &router, &fanout, 100)
+            .await
+            .unwrap();
+    }
+
+    assert_eq!(sent_ids(&fanout), vec![before.id, middle.id, after.id]);
+    assert_eq!(retry_state(&db.pool, before.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, middle.id).await.0, "published");
+    assert_eq!(retry_state(&db.pool, after.id).await.0, "published");
+    assert_eq!(
+        retry_state(&db.pool, failing.id).await,
+        ("pending".to_owned(), 1, "aggregate".to_owned(), true)
+    );
+    db.finish().await;
+}
+
+#[tokio::test]
 async fn a_panic_mid_batch_leaves_the_batch_pending_and_the_next_batch_redelivers_it() {
     let db = TestDb::new().await;
     let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
@@ -371,16 +465,22 @@ async fn a_crash_mid_batch_leaves_the_batch_pending_and_a_restart_redelivers_it(
 
 #[tokio::test]
 async fn a_batch_of_read_only_handlers_takes_no_subtransaction_ids() {
+    assert_no_subtransaction_ids(json!({})).await;
+}
+
+#[tokio::test]
+async fn a_batch_without_savepoints_takes_no_subtransaction_ids() {
+    assert_no_subtransaction_ids(json!({ "nosql": true })).await;
+}
+
+/// Runs 100 rows that carry `marks` through the probe handler; the last one is the probe.
+async fn assert_no_subtransaction_ids(marks: serde_json::Value) {
     let db = TestDb::new().await;
     let org = Uuid::now_v7();
     for seq in 0..100 {
-        let ev = event(
-            DeliveryMode::Aggregate,
-            "probe_widget",
-            org,
-            None,
-            json!({ "probe": seq == 99 }),
-        );
+        let mut payload = marks.clone();
+        payload["probe"] = json!(seq == 99);
+        let ev = event(DeliveryMode::Aggregate, "probe_widget", org, None, payload);
         insert(&db.pool, &ev).await;
     }
     let seen = Arc::new(Mutex::new(None));

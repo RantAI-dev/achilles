@@ -1,8 +1,10 @@
 import type { components } from '../../api/schema.gen';
 import { randomUuid } from '../../lib/randomUuid';
-import { errorResponse, fieldError, type FieldError, jsonResponse, parseRawQuery, parseUuid } from '../http';
+import { errorResponse, fieldError, type FieldError, jsonResponse, noContentResponse, parseRawQuery, parseUuid } from '../http';
+import { publishSpacePeopleRemoved, spaceAccessLevels, spacePeople } from '../accessRevokedEvents';
 import { isOrgAdmin, mayCreateIn, spaceOf, spaceRelation, toSpaceResponse, type SpaceRelation } from '../workspaceAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
+import { activeManagerCount, upsertSpaceManager } from '../workspaceTeamSpaces';
 import type { SpaceDefaultAccess, SpaceRecord, SpaceVisibility } from '../workspaceStore';
 import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
@@ -39,7 +41,10 @@ export function viewedSpace(ctx: RequestContext, caller: CallerContext, spaceId:
 }
 
 function isTeamDefault(ctx: RequestContext, space: SpaceRecord): boolean {
-  return space.teamId !== null && ctx.store.teams.get(space.teamId)?.defaultSpaceId === space.id;
+  // Any team's link keeps the flag, including several teams on one company Space.
+  return [...ctx.store.teams.values()].some(
+    (t) => t.orgId === space.orgId && t.defaultSpaceId === space.id
+  );
 }
 
 /** The fields of a Space the caller may create: a team needs a team, a private Space lists its managers. */
@@ -214,7 +219,8 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
   const teamChanged = teamId !== space.teamId;
 
   // A team's default Space follows the team: its visibility and team are the team's to change.
-  if (isTeamDefault(ctx, space) && (visibilityChanged || teamChanged)) {
+  // Judged on the team asked for, also when the visibility would drop it, as on the server.
+  if (isTeamDefault(ctx, space) && (visibilityChanged || teamIdAsked !== space.teamId)) {
     return errorResponse('conflict', ctx.requestId, { message: 'This Space belongs to a team. Change it from the team.' });
   }
   if (visibility === 'team' && teamId === null) {
@@ -246,6 +252,15 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
     teamChanged;
   if (!changed) return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
 
+  // Who holds the Space now, before the visibility/team rows move: a change that drops
+  // anyone's effective role — cutting implicit readers off, lowering defaultAccess, or
+  // demoting a lead whose team is replaced — frames exactly those people, as the server's
+  // tuple diff does.
+  const levelsBefore =
+    visibilityChanged || teamChanged || nextAccess !== space.defaultAccess
+      ? spaceAccessLevels(ctx.store, caller.orgId, space.id)
+      : null;
+
   // Entering private adds the caller as its manager only when no manager is left; leaving private drops the rows.
   if (visibility === 'private' && space.visibility !== 'private') {
     const managed = ctx.store.workspace.spaceMembers.some((m) => m.spaceId === space.id && m.role === 'manager');
@@ -267,5 +282,157 @@ export async function handleUpdateSpace(ctx: RequestContext): Promise<Response> 
     updatedAt: ctx.store.nowIso(),
   });
   ctx.store.audit(caller.orgId, 'workspace.space_updated', 'space', space.id);
+  if (levelsBefore) {
+    const levelsAfter = spaceAccessLevels(ctx.store, caller.orgId, space.id);
+    publishSpacePeopleRemoved(
+      ctx.store,
+      caller.orgId,
+      space.id,
+      [...levelsBefore]
+        .filter(([userId, level]) => (levelsAfter.get(userId) ?? 0) < level)
+        .map(([userId]) => userId)
+    );
+  }
   return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
+}
+
+type SpaceRecoveryResponse = components['schemas']['SpaceRecoveryResponse'];
+
+/** Whether the Space is locked: a legacy team Space with no team, or a private Space with no active manager. */
+function spaceNeedsRecovery(ctx: RequestContext, space: SpaceRecord): boolean {
+  if (space.visibility === 'team' && space.teamId === null) return true;
+  if (space.visibility !== 'private') return false;
+  return activeManagerCount(ctx.store, space) === 0;
+}
+
+function recoveryResponse(ctx: RequestContext, space: SpaceRecord): SpaceRecoveryResponse {
+  let assetCount = 0;
+  for (const asset of ctx.store.workspace.assets.values()) {
+    if (asset.spaceId === space.id && asset.trashedAt === null) assetCount += 1;
+  }
+  return {
+    id: space.id,
+    name: space.name,
+    visibility: space.visibility,
+    legacyBroken: space.visibility === 'team' && space.teamId === null,
+    assetCount,
+  };
+}
+
+/** Lists locked Spaces for an org owner or admin, by name. A healthy private Space never appears. */
+export function handleListSpaceRecovery(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  if (!isOrgAdmin(caller.role)) return errorResponse('permission_denied', ctx.requestId);
+
+  const query = parseRawQuery(ctx.rawQuery);
+  const errors: FieldError[] = [];
+  const limit = parseWorkspaceLimit(query.values.get('limit'));
+  if (!limit.ok) errors.push(limit.error);
+  const scope = listScope({ recovery: 'spaces' });
+  let after = null;
+  if (query.values.has('cursor')) {
+    after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
+    // The key must be exactly one non-empty name with a UUID id: an empty key, a
+    // non-UUID id, or another list's cursor shape is a 400, never a silent first page.
+    if (
+      after === null ||
+      after.k.length !== 1 ||
+      after.k[0] === '' ||
+      parseUuid(after.id) === null
+    ) {
+      errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+      after = null;
+    }
+  }
+  if (errors.length > 0 || !limit.ok) return invalid(ctx.requestId, errors);
+
+  const rows: KeyedRow<SpaceRecoveryResponse>[] = [];
+  for (const space of ctx.store.workspace.spaces.values()) {
+    if (space.orgId !== caller.orgId || !spaceNeedsRecovery(ctx, space)) continue;
+    rows.push({ id: space.id, k: [space.name], item: recoveryResponse(ctx, space) });
+  }
+  const page = keysetPage(rows, false, after, limit.limit);
+  const nextCursor = page.hasMore && page.last ? encodeWorkspaceCursor(scope, page.last) : null;
+  return jsonResponse({ data: page.data, nextCursor }, 200, ctx.requestId);
+}
+
+/** Takes over one locked Space: the caller becomes a direct manager and a legacy team Space becomes private. */
+export function handleRecoverSpace(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const spaceId = parseUuid(ctx.params.spaceId ?? '');
+  if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  if (!isOrgAdmin(caller.role)) return errorResponse('permission_denied', ctx.requestId);
+  const space = orgSpace(ctx, caller, spaceId);
+  if (!space) return errorResponse('not_found', ctx.requestId);
+  if (!spaceNeedsRecovery(ctx, space)) {
+    return errorResponse('conflict', ctx.requestId, { message: 'This Space does not need recovery.' });
+  }
+
+  const fromVisibility = space.visibility;
+  const legacyBroken = space.visibility === 'team' && space.teamId === null;
+  const levelsBefore = spaceAccessLevels(ctx.store, caller.orgId, space.id);
+  upsertSpaceManager(ctx.store, caller.orgId, space.id, caller.userId);
+  // Mirror of the server clearing is_team_default: no team keeps this Space as its
+  // default afterwards, so later visibility edits are not refused as a team default.
+  for (const team of ctx.store.teams.values()) {
+    if (team.defaultSpaceId === space.id) team.defaultSpaceId = null;
+  }
+  space.visibility = 'private';
+  space.teamId = null;
+  space.updatedAt = ctx.store.nowIso();
+  ctx.store.audit(caller.orgId, 'workspace.space_recovered', 'space', space.id, {
+    fromVisibility,
+    legacyBroken,
+  });
+  const levelsAfter = spaceAccessLevels(ctx.store, caller.orgId, space.id);
+  publishSpacePeopleRemoved(
+    ctx.store,
+    caller.orgId,
+    space.id,
+    [...levelsBefore]
+      .filter(([userId, level]) => (levelsAfter.get(userId) ?? 0) < level)
+      .map(([userId]) => userId)
+  );
+  return jsonResponse(toSpaceResponse(ctx.store, space, caller), 200, ctx.requestId);
+}
+
+/**
+ * Permanently deletes one empty Space the caller manages, mirroring the server: unseen is
+ * 404, seen-but-unmanaged (a guest included) is 403, and a team-default or non-empty Space
+ * (Trash included) is its own 409 in that order. The demo has no legal holds, so the
+ * server's `space_legal_hold` answer has no demo counterpart.
+ */
+export function handleDeleteSpace(ctx: RequestContext): Response {
+  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
+  if (!auth.ok) return auth.response;
+  const caller = auth.caller;
+  const spaceId = parseUuid(ctx.params.spaceId ?? '');
+  if (!spaceId) return invalid(ctx.requestId, [fieldError('/spaceId', 'invalid', 'Use a valid UUID.')]);
+  const seen = viewedSpace(ctx, caller, spaceId);
+  if (!seen) return errorResponse('not_found', ctx.requestId);
+  if (!seen.rel.manager) return errorResponse('permission_denied', ctx.requestId);
+  const { space } = seen;
+
+  if (isTeamDefault(ctx, space)) return errorResponse('space_team_default', ctx.requestId);
+  for (const asset of ctx.store.workspace.assets.values()) {
+    if (asset.orgId === caller.orgId && asset.spaceId === space.id) {
+      return errorResponse('space_not_empty', ctx.requestId);
+    }
+  }
+
+  const people = spacePeople(ctx.store, caller.orgId, space.id);
+  const { visibility, name } = space;
+  ctx.store.workspace.spaces.delete(space.id);
+  ctx.store.workspace.spaceMembers = ctx.store.workspace.spaceMembers.filter((m) => m.spaceId !== space.id);
+  for (const key of [...ctx.store.workspace.guestSpaceAccess.keys()]) {
+    const [keyOrg, keySpace] = key.split('\u0000');
+    if (keyOrg === caller.orgId && keySpace === space.id) ctx.store.workspace.guestSpaceAccess.delete(key);
+  }
+  ctx.store.audit(caller.orgId, 'workspace.space_deleted', 'space', space.id, { visibility, name }, caller.userId);
+  publishSpacePeopleRemoved(ctx.store, caller.orgId, space.id, people);
+  return noContentResponse(ctx.requestId);
 }

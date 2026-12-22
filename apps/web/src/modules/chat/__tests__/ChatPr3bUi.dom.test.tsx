@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Conversation, Member } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -279,7 +280,7 @@ describe('NewPollDialog', () => {
 
   it('renders nothing for guests', () => {
     wrap(<NewPollDialog open conversationId="c-1" isGuest onOpenChange={() => {}} />);
-    expect(screen.queryByText('Create poll')).toBeNull();
+    expectAbsent(screen.queryByText('Create poll'));
   });
 
   it('keeps Create disabled until the poll is valid', async () => {
@@ -311,7 +312,7 @@ describe('Composer poll entry', () => {
         </TooltipProvider>
       </QueryClientProvider>
     );
-    expect(screen.queryByLabelText('Add to message')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Add to message'));
   });
 });
 
@@ -417,7 +418,7 @@ describe('Group info remove actions in an external group', () => {
     await user.click(trigger);
     const labels = (await screen.findAllByRole('menuitem')).map((item) => item.textContent ?? '');
     await user.keyboard('{Escape}');
-    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('menu')));
     return labels;
   }
 
@@ -439,7 +440,7 @@ describe('Group info remove actions in an external group', () => {
 
   it('gives a host org admin without a group role no remove action', () => {
     renderPanel(makeProfile(MAYA_ID, 'Maya Patel', 'admin'), HOST_VIEW);
-    expect(screen.queryByRole('button', { name: /^Options for / })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /^Options for / }));
   });
 
   it('lets a guest org admin remove only the members of their own org', async () => {

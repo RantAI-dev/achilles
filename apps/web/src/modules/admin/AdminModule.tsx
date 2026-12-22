@@ -38,7 +38,7 @@ import { Switch } from '../../components/ui/switch';
 import { Tooltip } from '../../components/ui/tooltip';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import type { AiProviderMode } from '../../types/achilles';
-import { AdminSpacesList, SpaceCreationPolicyCard } from './AdminSpacesSection';
+import { AdminSpacesList, SpaceCreationPolicyCard, SpaceRecoverySection } from './AdminSpacesSection';
 import { CalendarSettingsCard } from './CalendarSettingsCard';
 import { RoomsSection } from './RoomsSection';
 import { CreateTeamDialog } from './CreateTeamDialog';
@@ -374,10 +374,9 @@ export const AdminModule: React.FC = () => {
                     <tbody className="divide-y divide-border">
                       {teams.map((team) => {
                         const lead = getUserById(team.leadId);
-                        const linkedSpace =
-                          (team.defaultSpaceId
-                            ? visibleSpaces.find((s) => s.id === team.defaultSpaceId)
-                            : undefined) ?? visibleSpaces.find((s) => s.teamId === team.id);
+                        const linkedSpace = team.defaultSpaceId
+                          ? visibleSpaces.find((s) => s.id === team.defaultSpaceId)
+                          : undefined;
                         const visibleMembers = team.memberIds.slice(0, 4).map((id) => getUserById(id));
                         const overflowCount = Math.max(0, team.memberIds.length - visibleMembers.length);
 
@@ -457,7 +456,8 @@ export const AdminModule: React.FC = () => {
                 </div>
               </div>
 
-              {/* Spaces Overview Table */}
+              {/* Spaces needing recovery, then the Spaces Overview Table */}
+              {canWorkspace && <SpaceRecoverySection />}
               {canWorkspace && (
                 <AdminSpacesList
                   teams={teams}

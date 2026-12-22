@@ -3,13 +3,16 @@
 use achilles_auth::{OrgRole, SessionContext};
 use achilles_blobs::{Blob, BlobDownload, Caller, CreatedBlob, NewBlob};
 use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
 use axum::Json;
-use axum::extract::Extension;
+use axum::extract::{Extension, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use tracing::Instrument;
 
+use super::BlobState;
 use crate::auth::Session;
 use crate::blobs::extract::{BlobId, ReadyBlobService};
 use crate::middleware::ErrorEnvelope;
@@ -250,18 +253,20 @@ pub(crate) async fn get_blob(
     }
 }
 
-/// Cancels a pending blob upload, removing its row, grants, and staged object.
+/// Cancels a blob upload. A pending blob loses its row, grants, and staged object. A ready
+/// blob nothing references keeps its row: its reservation is released and `blob.reclaim` is
+/// scheduled to delete it one hour later, so a repeat cancel is the same success.
 #[utoipa::path(
     delete,
     path = "/v1/blobs/{id}",
     params(("id" = String, Path, description = "Blob ID (UUID)")),
     responses(
-        (status = 204, description = "Pending blob cancelled"),
+        (status = 204, description = "Blob upload cancelled"),
         (status = 400, description = "Path id is not a valid UUID", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "Caller lacks owner permission or origin is disallowed", body = ErrorEnvelope),
         (status = 404, description = "Blob not found", body = ErrorEnvelope),
-        (status = 409, description = "Blob is already ready", body = ErrorEnvelope),
+        (status = 409, description = "Ready blob is still in use", body = ErrorEnvelope),
         (
             status = 503,
             description = "Blob storage is not configured",
@@ -277,7 +282,7 @@ pub(crate) async fn cancel_blob(
     request_id: Option<Extension<RequestId>>,
 ) -> Response {
     let caller = caller_from(&session.ctx, request_id.map(|Extension(id)| id));
-    match service.cancel_pending(&caller, id).await {
+    match service.cancel(&caller, id).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -298,7 +303,7 @@ pub(crate) async fn cancel_blob(
         (status = 502, description = "Object store error", body = ErrorEnvelope),
         (
             status = 503,
-            description = "Blob storage is not configured",
+            description = "Blob storage is not configured, or too many completions are running",
             body = ErrorEnvelope,
             headers(("Retry-After" = String, description = "Seconds to wait before retrying"))
         ),
@@ -306,21 +311,77 @@ pub(crate) async fn cancel_blob(
     )
 )]
 pub(crate) async fn complete_blob(
+    State(state): State<BlobState>,
     session: Session,
     ReadyBlobService(service): ReadyBlobService,
     BlobId(id): BlobId,
     request_id: Option<Extension<RequestId>>,
 ) -> Response {
     let caller = caller_from(&session.ctx, request_id.map(|Extension(id)| id));
-    match service.complete(&caller, id).await {
-        Ok(blob) => (
+    // The copy in storage and the commit after it run in one spawned task, under the
+    // request span: a client that disconnects drops this handler, and without the spawn
+    // the copied object would stay with no row pointing at it and no reservation extended.
+    // Awaiting the result keeps the answer tied to the work; dropping the handler instead
+    // leaves the task running, which still commits or compensates. Graceful shutdown waits for
+    // every task counted here, within the existing shutdown timeout. The slot is taken
+    // against both the server-wide total and this person's own cap, before the service
+    // judges ownership; past either bound the answer is the same 503 as unconfigured.
+    let Some(running) = state
+        .complete_tasks()
+        .start((caller.org_id, caller.user_id))
+    else {
+        return ApiError::new(ErrorCode::Unavailable)
+            .with_retry_after(5)
+            .with_cause("too many blob completions are running")
+            .into_response();
+    };
+    let span = tracing::Span::current();
+    // The result returns over a oneshot: when the client is still connected the handler
+    // renders it and the middleware logs a 5xx once, as for every route. When the client
+    // is gone the send fails and the task logs the failure itself, with the same fields
+    // and level, so a detached failure is never silent and never logged twice.
+    let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(
+        async move {
+            let _running = running;
+            match service.complete(&caller, id).await {
+                Ok(blob) => {
+                    let _ = result_tx.send(Ok(blob));
+                }
+                Err(err) => {
+                    let api_error = ApiError::from(err);
+                    if result_tx.send(Err(api_error.clone())).is_err() && api_error.status() >= 500
+                    {
+                        let cause = api_error
+                            .cause()
+                            .unwrap_or_else(|| api_error.public_message());
+                        tracing::error!(
+                            request_id = %caller.request_id.as_ref().map_or("", |id| id.as_str()),
+                            code = api_error.code().as_str(),
+                            error = %cause,
+                            "request failed"
+                        );
+                    }
+                }
+            }
+        }
+        .instrument(span),
+    );
+    match result_rx.await {
+        Ok(Ok(blob)) => (
             StatusCode::OK,
             Json(BlobResponse {
                 blob: BlobResource::from(blob),
             }),
         )
             .into_response(),
-        Err(err) => ApiError::from(err).into_response(),
+        Ok(Err(api_error)) => api_error.into_response(),
+        Err(_closed) => {
+            // The middleware logs this 500 once on the response; logging here too would double it.
+            ApiError::new(ErrorCode::Internal)
+                .with_cause("the blob completion task failed")
+                .into_response()
+        }
     }
 }
 

@@ -4,6 +4,8 @@
 //! (`--features pg-tests`, W3-0a). Written by the lead before the build; do not edit to make a test
 //! pass.
 
+#[path = "postgres/idempotency.rs"]
+mod idempotency;
 #[path = "postgres/jobs.rs"]
 mod jobs;
 #[path = "postgres/outbox_batch.rs"]

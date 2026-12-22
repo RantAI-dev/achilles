@@ -52,7 +52,7 @@ impl PgTupleWriter {
                 .bind(subject_relation)
                 .execute(&mut *conn)
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             if inserted.rows_affected() > 0 {
                 achilles_audit::record(conn, &event(org, ctx, GRANTED, tuple)).await?;
             }
@@ -62,8 +62,10 @@ impl PgTupleWriter {
 
     /// Deletes `tuples` from `org` and, for each tuple that actually existed and was deleted,
     /// atomically records one `permission.revoked` audit row and one `permission.revoked`
-    /// `DeliveryMode::ConsumerOnly` row in `outbox_events`. Missing tuples and duplicates already
-    /// removed earlier in the batch emit neither row.
+    /// `DeliveryMode::Aggregate` row in `outbox_events`. Missing tuples and duplicates already
+    /// removed earlier in the batch emit neither row. The server's dispatcher routes each row
+    /// through its `permission_tuple` handler, which frames the people the tuple may have cut
+    /// off; the per-process tailers still read the same rows for document-socket rechecks.
     ///
     /// # Post-commit wake contract
     ///
@@ -72,11 +74,13 @@ impl PgTupleWriter {
     /// after committing so `run_dispatcher` marks the rows `published` and wakes `claimed` without
     /// waiting for the 1 s dispatcher poll backstop.
     ///
-    /// # W4-3 `ConsumerOnly` consumption contract
+    /// # Consumption contracts
     ///
-    /// `DeliveryMode::ConsumerOnly` avoids `FOR UPDATE SKIP LOCKED` and cluster-shared
-    /// `outbox_consumers` cursor contention across server instances (since live sockets are
-    /// per-process in-memory state) and emits zero gateway WS frames.
+    /// The row is `DeliveryMode::Aggregate`: the dispatcher claims it after the commit and its
+    /// `permission_tuple` handler frames the people the deleted tuple may have cut off, once per
+    /// person per row. The per-process tailers read the same rows independently of the
+    /// dispatcher's claim state (they never claim, update or delete), so a row both frames the
+    /// gateway and rechecks live document sockets.
     ///
     /// Because a lower `tx_id` can commit after a higher `tx_id`, each per-process W4-3 tailer
     /// must initialize its boot watermark strictly below `pg_snapshot_xmin(pg_current_snapshot())`
@@ -112,7 +116,7 @@ impl PgTupleWriter {
                 .bind(subject_relation)
                 .fetch_optional(&mut *conn)
                 .await
-                .map_err(|err| PermError::Storage(err.to_string()))?;
+                .map_err(|err| PermError::storage(&err))?;
             if let Some(tuple_id) = deleted_id {
                 achilles_audit::record(conn, &event(org, ctx, REVOKED, tuple)).await?;
                 insert_outbox_event(conn, &revocation_outbox_event(org, tuple_id, tuple)).await?;
@@ -153,7 +157,7 @@ fn revocation_outbox_event(org: OrgId, tuple_id: Uuid, tuple: &Tuple) -> NewOutb
         event_type: REVOKED.to_owned(),
         aggregate_type: PERMISSION_TUPLE_AGGREGATE.to_owned(),
         aggregate_id: tuple_id,
-        delivery_mode: DeliveryMode::ConsumerOnly,
+        delivery_mode: DeliveryMode::Aggregate,
         target: None,
         payload: json!({
             "tupleId": tuple_id.hyphenated().to_string(),
@@ -224,7 +228,7 @@ mod tests {
         assert_eq!(outbox.event_type, "permission.revoked");
         assert_eq!(outbox.aggregate_type, "permission_tuple");
         assert_eq!(outbox.aggregate_id, tuple_id);
-        assert_eq!(outbox.delivery_mode, DeliveryMode::ConsumerOnly);
+        assert_eq!(outbox.delivery_mode, DeliveryMode::Aggregate);
         assert_eq!(outbox.target, None);
         assert_eq!(
             outbox.payload,
@@ -265,7 +269,7 @@ mod tests {
         assert_eq!(outbox.event_type, "permission.revoked");
         assert_eq!(outbox.aggregate_type, "permission_tuple");
         assert_eq!(outbox.aggregate_id, tuple_id);
-        assert_eq!(outbox.delivery_mode, DeliveryMode::ConsumerOnly);
+        assert_eq!(outbox.delivery_mode, DeliveryMode::Aggregate);
         assert_eq!(outbox.target, None);
         assert_eq!(
             outbox.payload,
@@ -303,7 +307,7 @@ mod tests {
         assert_eq!(outbox.event_type, "permission.revoked");
         assert_eq!(outbox.aggregate_type, "permission_tuple");
         assert_eq!(outbox.aggregate_id, tuple_id);
-        assert_eq!(outbox.delivery_mode, DeliveryMode::ConsumerOnly);
+        assert_eq!(outbox.delivery_mode, DeliveryMode::Aggregate);
         assert_eq!(outbox.target, None);
         assert_eq!(
             outbox.payload,

@@ -3,7 +3,8 @@
 //!
 //! Both take the org row only when they change a reservation. `release` and `release_pinned` check
 //! for a reservation with a plain `EXISTS` first, so a blob that was never reserved (a Chat or Room
-//! upload, or text-only compaction) takes no lock on `workspace_org_storage`.
+//! upload, or text-only compaction) takes no lock on `workspace_org_storage` there. A cancel does:
+//! `BlobService::cancel` locks that row itself before it calls `release`.
 
 use std::time::Duration;
 
@@ -83,6 +84,17 @@ impl BlobQuotaGuard for PgBlobQuotaGuard {
             .execute(&mut *conn)
             .await
             .map_err(internal)?;
+            Ok(())
+        })
+    }
+
+    fn lock_org_storage<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+    ) -> BlobBoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            lock_row(conn, org_id).await.map_err(internal)?;
             Ok(())
         })
     }

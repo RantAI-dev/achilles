@@ -20,6 +20,7 @@ import {
   setupMeetingPageEnvironment,
 } from '../../meetings/__tests__/meetingPageHarness';
 import MAYA_FIXTURE from '../../../demo/fixtures/users.json';
+import { expectAbsent } from '../../../test/expectAbsent';
 
 const MAYA_ID = MAYA_FIXTURE.find((u) => u.email === 'maya@rantai.test')!.id;
 const EVENT_END_MS = Date.parse('2036-02-01T10:00:00.000Z');
@@ -97,7 +98,7 @@ describe('calendar popover meeting action', () => {
     const { view } = await arrange(demo, [JORDAN_ID]);
     mountPopover(demo, ALEX_ID, view);
     expect(await screen.findByRole('button', { name: 'View Meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Join Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Join Meeting' }));
   });
 
   it('upcoming and grace meetings read Join Meeting', async () => {
@@ -113,7 +114,7 @@ describe('calendar popover meeting action', () => {
     nowMs = EVENT_END_MS + 3_600_000;
     mountPopover(demo, ALEX_ID, view);
     expect(await screen.findByRole('button', { name: 'Join Meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'View Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'View Meeting' }));
   });
 
   it('with no meeting row for this viewer the button reads Join Meeting as today', async () => {
@@ -123,6 +124,6 @@ describe('calendar popover meeting action', () => {
     const { view } = await arrange(demo, []);
     mountPopover(demo, MAYA_ID, view);
     expect(await screen.findByRole('button', { name: 'Join Meeting' }, ASYNC_FIND_TIMEOUT)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'View Meeting' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'View Meeting' }));
   });
 });

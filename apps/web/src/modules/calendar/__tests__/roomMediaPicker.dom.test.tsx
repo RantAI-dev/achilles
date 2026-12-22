@@ -9,6 +9,7 @@ import {
   renderOnDemo,
   stubMediaBrowser,
 } from '../../../components/rooms/__tests__/demoRoomHarness';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { UserProfile } from '../../../types/achilles';
 import { EventFormRoomAndAttendees } from '../EventFormRoomAndAttendees';
 
@@ -84,7 +85,7 @@ describe('room picker photos', () => {
     renderPicker();
 
     expect(await screen.findByRole('button', { name: `View photos of ${DEMO_ROOM_A_NAME}` })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: `View photos of ${ROOM_B_NAME}` })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: `View photos of ${ROOM_B_NAME}` }));
   });
 
   it('keeps the select button and the photos button apart', async () => {

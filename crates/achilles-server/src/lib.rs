@@ -1,5 +1,6 @@
 //! HTTP router, middleware, health, readiness and `/v1/auth/*` for the achilles-server binary.
 
+pub mod access_frames;
 pub mod auth;
 pub mod blobs;
 pub(crate) mod body_limit;
@@ -35,7 +36,7 @@ pub use meetings::{LiveKitWebhookState, MeetingsState};
 pub use middleware::render_error;
 pub use notifications::NotificationsState;
 pub use org::OrgState;
-pub(crate) use pending_tasks::PendingTasks;
+pub use pending_tasks::{CompleteTasks, PendingTasks, ThumbnailTasks};
 pub use ready::{AppState, ProbeError, ReadinessProbe};
 pub use router::{
     build_app, build_app_for_env, build_app_with_blobs, build_app_with_chat,

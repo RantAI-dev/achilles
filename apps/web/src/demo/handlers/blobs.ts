@@ -16,6 +16,7 @@ import {
 } from '../http';
 import { detectMediaType } from '../../lib/mediaSniff';
 import { type RequestContext, resolveCaller } from './auth';
+import { demoBlobInUse } from './blobInUse';
 import { isPlainObject, parseChatJsonBody } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
 import { requireSubtle } from '../../lib/subtleCrypto';
@@ -152,7 +153,8 @@ function isValidContentType(value: string): boolean {
 export function issueDemoBlobDownload(
   ctx: RequestContext,
   auditOrgId: string,
-  blob: BlobRecord
+  blob: BlobRecord,
+  actorId: string
 ): Response {
   if (blob.status !== 'ready') {
     return errorResponse('conflict', ctx.requestId);
@@ -165,7 +167,7 @@ export function issueDemoBlobDownload(
     blobId: blob.id,
     expiresAtMs: nowMs + DOWNLOAD_TTL_MS,
   });
-  ctx.store.audit(auditOrgId, 'blob.download_issued', 'blob', blob.id);
+  ctx.store.audit(auditOrgId, 'blob.download_issued', 'blob', blob.id, undefined, actorId);
 
   return jsonResponse(
     {
@@ -389,8 +391,24 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
   if (blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('permission_denied', ctx.requestId);
   }
-  if (blob.status !== 'pending') {
-    return errorResponse('conflict', ctx.requestId);
+  if (blob.status === 'ready') {
+    // W4-41: a ready blob nothing references cancels like a pending one, except its row and
+    // bytes stay for the reclaim the server schedules; the reservation goes back at once and a
+    // repeat cancel is the same success. The demo store has no reclaim job, so keeping the row
+    // is the whole grace-period model. While anything references the blob it is a conflict and
+    // the reservation stays, as the server's foreign keys answer.
+    if (demoBlobInUse(ctx, blob.orgId, id)) {
+      return errorResponse('conflict', ctx.requestId);
+    }
+    ctx.store.workspaceFiles.reservations.delete(id);
+    // A repeat cancel writes nothing while its reclaim already waits (whoever scheduled it):
+    // no second reclaim record and no second audit row, mirroring the server.
+    if (ctx.store.workspaceFiles.reclaimCount(blob.orgId, id) > 0) {
+      return noContentResponse(ctx.requestId);
+    }
+    ctx.store.workspaceFiles.recordReclaim(blob.orgId, id);
+    ctx.store.audit(auth.caller.orgId, 'blob.cancelled', 'blob', id);
+    return noContentResponse(ctx.requestId);
   }
 
   ctx.store.chat.blobs.delete(id);
@@ -468,7 +486,7 @@ export function handleDownloadBlob(ctx: RequestContext): Response {
   if (blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('permission_denied', ctx.requestId);
   }
-  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob);
+  return issueDemoBlobDownload(ctx, auth.caller.orgId, blob, auth.caller.userId);
 }
 
 export async function handleDemoBlobUpload(ctx: RequestContext): Promise<Response> {

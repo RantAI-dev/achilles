@@ -1,5 +1,6 @@
 import { randomUuid } from '../lib/randomUuid';
 import orgFixture from './fixtures/org.json';
+import workspaceContentFixture from './fixtures/workspace-content.json';
 import workspaceFixture from './fixtures/workspace.json';
 import type { DemoStore } from './store';
 
@@ -51,6 +52,7 @@ export interface AssetRecord {
   purgeAt: string | null;
   createdAt: string;
   updatedAt: string;
+  aiExcluded: boolean;
 }
 
 /** The role one direct grant gives on an asset, weakest first. */
@@ -110,6 +112,11 @@ export function starKey(orgId: string, userId: string, assetId: string): string 
   return `${orgId}\u0000${userId}\u0000${assetId}`;
 }
 
+/** The guest Space access key of one (org, space, guest user) tuple pair. */
+export function guestSpaceKey(orgId: string, spaceId: string, userId: string): string {
+  return `${orgId}\u0000${spaceId}\u0000${userId}`;
+}
+
 /** Spaces, their explicit rows, assets, grants, stars and the creation policy of the demo org (door 1 data). */
 export class WorkspaceStore {
   spaces = new Map<string, SpaceRecord>();
@@ -118,6 +125,8 @@ export class WorkspaceStore {
   grants: AssetGrantRecord[] = [];
   shareLinks: ShareLinkRecord[] = [];
   shareLinkUses: ShareLinkUseRecord[] = [];
+  /** Guest Space tuples the server writes as `guest` permission rows, keyed by guestSpaceKey. */
+  guestSpaceAccess = new Map<string, { viewer: boolean; editor: boolean }>();
   stars = new Set<string>();
   policies = new Map<string, SpaceCreationPolicy>();
 
@@ -130,6 +139,7 @@ export class WorkspaceStore {
     this.grants = [];
     this.shareLinks = [];
     this.shareLinkUses = [];
+    this.guestSpaceAccess.clear();
     this.stars.clear();
     this.policies.clear();
 
@@ -151,6 +161,7 @@ export class WorkspaceStore {
       }
     }
 
+    const seededContent = workspaceContentFixture as Record<string, { aiExcluded?: boolean }>;
     for (const a of workspaceFixture.assets) {
       this.assets.set(a.id, {
         id: a.id,
@@ -163,6 +174,9 @@ export class WorkspaceStore {
         purgeAt: null,
         createdAt: now,
         updatedAt: now,
+        // The seeded content fixture decides the starting flag, so a seeded exclusion
+        // (the HR guidelines) survives seeding and a duplicate never drops it.
+        aiExcluded: seededContent[a.id]?.aiExcluded === true,
       });
       for (const userId of a.starredBy) this.stars.add(starKey(orgId, userId, a.id));
     }

@@ -54,4 +54,7 @@ export const MIGRATED_MODULES: readonly string[] = [
   // W4-2w: Trash and the org storage read on both doors.
   'workspace-trash',
   'workspace-storage',
+  // Drive upload-init, attach, thumbnails, duplicate and downloads on both doors.
+  'workspace-files',
+  'workspace-downloads',
 ];

@@ -75,11 +75,17 @@ impl LeftoverMeetingFinder for PgLeftoverMeetingFinder {
                     .await
                 }
             }
-            .map_err(|err| ConferenceError::Internal(err.to_string()))?;
+            .map_err(|err| ConferenceError::Internal {
+                retry: achilles_db::retry_class(&err),
+                message: err.to_string(),
+            })?;
 
             let mut out = Vec::with_capacity(rows.len());
             for row in rows {
-                let err_map = |err: sqlx::Error| ConferenceError::Internal(err.to_string());
+                let err_map = |err: sqlx::Error| ConferenceError::Internal {
+                    retry: achilles_db::retry_class(&err),
+                    message: err.to_string(),
+                };
                 out.push(LeftoverMeeting {
                     org_id: row.try_get("org_id").map_err(err_map)?,
                     meeting_id: row.try_get("id").map_err(err_map)?,

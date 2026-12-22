@@ -14,6 +14,7 @@ import { Button } from '../ui/button';
 import { Select, type SelectOption } from '../ui/select';
 import { UserAvatar } from '../ui/UserAvatar';
 import { InitialsAvatar, RowRequestStatus } from './memberRowParts';
+import { RemainingDirectGrantsDialog, type RemainingGrantsTarget } from './RemainingDirectGrantsDialog';
 import { spacePeopleCandidates } from './spacePeople';
 
 const ROLE_OPTIONS: SelectOption<string>[] = [
@@ -32,6 +33,9 @@ interface MemberRowProps {
   memberRole?: string;
   /** Filtered out: the row stays mounted, so a request that runs or failed is not lost. */
   hidden?: boolean;
+  /** After this row's member was removed by someone else, offer the remaining-grants cleanup. */
+  onRemovedByOther?: (target: RemainingGrantsTarget) => void;
+  spaceName?: string;
 }
 
 /** One person. Each row owns its requests, so two rows can run or fail side by side. */
@@ -44,6 +48,8 @@ const MemberRow: React.FC<MemberRowProps> = ({
   isYou,
   memberRole,
   hidden,
+  onRemovedByOther,
+  spaceName,
 }) => {
   const setMember = useSetSpaceMember();
   const removeMember = useRemoveSpaceMember();
@@ -58,7 +64,25 @@ const MemberRow: React.FC<MemberRowProps> = ({
   };
   const remove = () => {
     setMember.reset();
-    removeMember.mutate({ spaceId, userId });
+    // Awaited here, not a mutate() callback: the removal's own invalidation refetches the
+    // member list and unmounts this row, and a callback owned by an unmounted row may
+    // never fire. The continuation runs either way and opens the dialog from the parent.
+    // Leaving yourself never opens it: you no longer manage the Space.
+    void (async () => {
+      try {
+        await removeMember.mutateAsync({ spaceId, userId });
+      } catch {
+        return;
+      }
+      if (!isYou) {
+        onRemovedByOther?.({
+          spaceId,
+          spaceName: spaceName ?? 'this Space',
+          userId,
+          displayName: name,
+        });
+      }
+    })();
   };
 
   return (
@@ -108,12 +132,23 @@ const MemberRow: React.FC<MemberRowProps> = ({
  * its own request with its own pending state, never as part of the settings Save. Who may hold
  * a row, and who is refused, is the server's rule — a refusal shows under its row.
  */
-export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => {
+export const SpaceMembersList: React.FC<{ spaceId: string; spaceName?: string }> = ({
+  spaceId,
+  spaceName,
+}) => {
   const { currentUser, users } = useAchilles();
   const { canAccess } = useAccess();
   const membersQuery = useSpaceMembers(spaceId);
   const directoryQuery = useDirectory({ enabled: canAccess('contacts') });
   const [search, setSearch] = useState('');
+  // Pending cleanups accumulate: a second removal before the first list answered must
+  // not replace (and lose) the first person.
+  const [grantsTargets, setGrantsTargets] = useState<RemainingGrantsTarget[]>([]);
+  const addGrantsTarget = (target: RemainingGrantsTarget) => {
+    setGrantsTargets((prev) =>
+      prev.some((t) => t.spaceId === target.spaceId && t.userId === target.userId) ? prev : [...prev, target],
+    );
+  };
 
   const members = membersQuery.data ?? [];
   const people = useMemo(
@@ -179,6 +214,8 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
                   profile={usersById.get(member.userId)}
                   isYou={member.userId === currentUser.id}
                   memberRole={member.role}
+                  spaceName={spaceName}
+                  onRemovedByOther={addGrantsTarget}
                 />
               ))}
             </div>
@@ -217,6 +254,13 @@ export const SpaceMembersList: React.FC<{ spaceId: string }> = ({ spaceId }) => 
           </div>
         </>
       )}
+      <RemainingDirectGrantsDialog
+        open={grantsTargets.length > 0}
+        targets={grantsTargets}
+        onOpenChange={(next) => {
+          if (!next) setGrantsTargets([]);
+        }}
+      />
     </div>
   );
 };

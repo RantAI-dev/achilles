@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { render, screen, within } from '@testing-library/react';
 import { App } from '../../App';
+import { expectAbsent } from '../../test/expectAbsent';
 import { tick } from './fakeServer';
 
 const MODULE_LABELS = ['Home', 'Agents', 'Chat', 'Mail', 'Calendar', 'Meetings', 'Workspace', 'Work', 'Requests', 'Contacts', 'Admin'];
@@ -15,7 +16,7 @@ describe('App in demo mode', () => {
     expect(import.meta.env.VITE_API_MODE ?? '').toBe('');
     window.history.replaceState(null, '', '/');
     render(<App />);
-    expect(screen.queryByText('Checking your session…')).toBeNull();
+    expectAbsent(screen.queryByText('Checking your session…'));
     const nav = screen.getByRole('navigation', { name: 'Primary navigation' });
     const labels = within(nav)
       .queryAllByRole('button')

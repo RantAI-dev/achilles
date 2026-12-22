@@ -68,7 +68,7 @@ impl From<PermError> for BlobError {
         match err {
             PermError::Denied | PermError::GuestNotAllowed => Self::Denied,
             PermError::InvalidInput(rule) => Self::Internal(rule.to_owned()),
-            PermError::Storage(cause) => Self::Internal(cause),
+            PermError::Storage { cause, .. } => Self::Internal(cause),
         }
     }
 }
@@ -162,7 +162,10 @@ mod tests {
             BlobError::Denied
         ));
         assert!(matches!(
-            BlobError::from(PermError::Storage("db down".to_owned())),
+            BlobError::from(PermError::Storage {
+                cause: "db down".to_owned(),
+                retry: achilles_core::error::RetryClass::Refused,
+            }),
             BlobError::Internal(_)
         ));
     }

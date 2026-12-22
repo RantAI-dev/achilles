@@ -2,6 +2,7 @@
 // with the file. Also the text preview's error body (never shown as the file), the end reported by
 // Download, and the two distinct Download names.
 import { afterEach, describe, expect, it } from 'bun:test';
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { AssetResponse } from '../../../../api/clients/workspace';
 import { ApiError } from '../../../../api/errors';
@@ -27,6 +28,9 @@ function fileAsset(id: string, filename: string, contentType: string): AssetResp
     updatedAt: '2026-01-02T00:00:00.000Z',
     isStarred: false,
     owner: { id: 'user-1', displayName: 'Alex' },
+    space: null,
+    aiExcluded: false,
+    spaceScope: 'my_drive',
     access: { role: 'owner', canShare: true, canMove: true, canRename: true, canDuplicate: true },
     currentVersion: { id: `${id}-v1`, versionNumber: 1, filename, contentType, sizeBytes: 100, hasThumbnail: false },
   };
@@ -72,7 +76,7 @@ describe('FileView link-end line', () => {
     ended.value = false;
     rerender(view(asset, null, minterFor(ended)));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText(LINK_ENDED)).toBeNull();
+    expectAbsent(screen.queryByText(LINK_ENDED));
   });
 
   it('does not carry over to another file opened directly', async () => {
@@ -83,7 +87,7 @@ describe('FileView link-end line', () => {
     ended.value = false;
     rerender(view(fileAsset('asset-2', 'other.txt', 'text/plain'), null, minterFor(ended)));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(screen.queryByText(LINK_ENDED)).toBeNull();
+    expectAbsent(screen.queryByText(LINK_ENDED));
   });
 
   it('a text preview whose link ended reports the end', async () => {
@@ -107,7 +111,7 @@ describe('FileView text preview and Download names', () => {
     const external: FetchLike = () => Promise.resolve(new Response('<Error>AccessDenied</Error>', { status: 403 }));
     render(view(fileAsset('asset-1', 'notes.txt', 'text/plain'), null, mint, runtimeWith(external)));
     expect(await screen.findByText(/could not be loaded here/)).toBeTruthy();
-    expect(screen.queryByText(/AccessDenied/)).toBeNull();
+    expectAbsent(screen.queryByText(/AccessDenied/));
   });
 
   it('a download-only card names its button apart from the header Download', async () => {

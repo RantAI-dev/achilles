@@ -7,6 +7,7 @@ import { SessionGate } from '../../../auth/SessionGate';
 import { API_ONLY, envelope, ME, tick } from '../../../auth/__tests__/fakeServer';
 import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
+import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
 
 const AT = '2026-12-01T00:00:00.000Z';
@@ -288,8 +289,8 @@ describe('a guest editing an event they organize', () => {
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByLabelText('Title')).toBeTruthy();
-    await waitFor(() => expect(within(dialog).queryByRole('list', { name: 'Attendees' })).toBeNull());
-    expect(within(dialog).queryByText(/Attendees \(/)).toBeNull();
+    await waitFor(() => expectAbsent(within(dialog).queryByRole('list', { name: 'Attendees' })));
+    expectAbsent(within(dialog).queryByText(/Attendees \(/));
   });
 
   it('hides the calendar layer select and the room subtitle for a guest edit', async () => {
@@ -302,9 +303,9 @@ describe('a guest editing an event they organize', () => {
     await user.click(await screen.findByText('Design review'));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(await screen.findByLabelText('Title')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Calendar layer', hidden: true })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('combobox', { name: 'Calendar layer', hidden: true })));
     expect(screen.getByLabelText(/Location/)).toBeTruthy();
-    await waitFor(() => expect(screen.queryByText(/reserve a meeting room/)).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText(/reserve a meeting room/)));
   });
 
   it('hides the calendar layer select for a guest create too', async () => {
@@ -312,7 +313,7 @@ describe('a guest editing an event they organize', () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: /New Event/i }));
     expect(await screen.findByLabelText('Title')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('combobox', { name: 'Calendar layer', hidden: true })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('combobox', { name: 'Calendar layer', hidden: true })));
   });
 
   it('a guest switching a booked rooms event to all-day releases the room and leaves the rooms layer', async () => {

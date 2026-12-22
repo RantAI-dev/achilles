@@ -2,15 +2,18 @@
 // slide and file are copied to the caller (in the source Space only when the caller can edit there),
 // the other kinds answer 409 conflict, and the checks run not found, trashed, permission, title, kind.
 // A guest keeps no copy of someone else's asset in My Drive (403, canDuplicate false); a guest who
-// owns the source, and any member, are unaffected. The demo gives a guest no standing on any Space
-// (spaceRelation in workspaceAccess.ts: Space rows name the user subject), so a guest editing a
-// Space cannot be built in this store; that case runs on the server in
-// tests/contract/workspace-guest-duplicate.contract.test.ts, and the Space cases here put the
-// guest on an asset inside a Space through the store and a direct grant.
+// owns the source, and any member, are unaffected. A guest's Space standing comes only from
+// explicit guest tuples (spaceRelation in workspaceAccess.ts); the viewer-only and editor guest
+// cases run on both doors in tests/contract/workspace-guest-duplicate.contract.test.ts, and the
+// Space cases here put the guest on an asset inside a Space through the store and a direct grant.
 import { describe, expect, test } from 'bun:test';
+import orgFixture from '../fixtures/org.json';
 import usersFixture from '../fixtures/users.json';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
+import { guestSpaceKey } from '../workspaceStore';
+
+const ORG_ID = orgFixture.id;
 
 const ALEX = usersFixture.find((u) => u.email === 'alex@rantai.test')!.id;
 const MAYA = usersFixture.find((u) => u.email === 'maya@rantai.test')!.id;
@@ -304,7 +307,7 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
     expect(await myDriveIds(fetch, taylor)).toContain(copy.id);
   });
 
-  test('a guest who owns an asset inside a Space duplicates it into My Drive', async () => {
+  test('a viewer-only guest who owns an asset inside a Space cannot duplicate it into My Drive', async () => {
     const { store, fetch } = demo();
     const alex = await login(fetch, 'alex@rantai.test');
     const taylor = await login(fetch, 'taylor@northstar.test');
@@ -313,13 +316,17 @@ describe('POST duplicate: a guest keeps no copy of someone else\'s asset in My D
     const record = store.workspace.assets.get(seed.id)!;
     const ownedId = crypto.randomUUID();
     store.workspace.assets.set(ownedId, { ...record, id: ownedId, title: 'Guest in space', ownerId: TAYLOR, spaceId });
+    // The guest's standing in the Space is the viewer tuple only: ownership alone does not
+    // make a guest a viewer of a Space asset, and a viewer-only guest never copies a Space
+    // asset into My Drive, even their own.
+    store.workspace.guestSpaceAccess.set(guestSpaceKey(ORG_ID, spaceId, TAYLOR), { viewer: true, editor: false });
+    const before = await myDriveIds(fetch, taylor);
 
-    expect((await fetched(fetch, taylor, ownedId)).access.canDuplicate).toBe(true);
+    expect((await fetched(fetch, taylor, ownedId)).access.canDuplicate).toBe(false);
     const res = await duplicate(fetch, taylor, ownedId, {});
-    expect(res.status).toBe(201);
-    const copy = (await res.json()) as AssetLike;
-    expect(copy.space).toBeNull();
-    expect(copy.owner.id).toBe(TAYLOR);
+    expect(res.status).toBe(403);
+    expect((await errorOf(res)).code).toBe('permission_denied');
+    expect(await myDriveIds(fetch, taylor)).toEqual(before);
   });
 
   test('a member with a direct viewer grant duplicates into their My Drive', async () => {

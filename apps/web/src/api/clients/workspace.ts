@@ -15,6 +15,7 @@ export type AssetAccessResponse = components['schemas']['AssetAccessResponse'];
 export type AssetPageResponse = components['schemas']['AssetPageResponse'];
 export type CreateAssetRequest = components['schemas']['CreateAssetRequest'];
 export type PatchAssetRequest = components['schemas']['PatchAssetRequest'];
+export type UpdateAiExclusionRequest = components['schemas']['UpdateAiExclusionRequest'];
 export type DuplicateAssetRequest = components['schemas']['DuplicateAssetRequest'];
 export type MoveAssetRequest = components['schemas']['MoveAssetRequest'];
 export type AssetGrantResponse = components['schemas']['AssetGrantResponse'];
@@ -29,6 +30,10 @@ export type CreateShareLinkRequest = components['schemas']['CreateShareLinkReque
 export type PatchShareLinkRequest = components['schemas']['PatchShareLinkRequest'];
 export type OpenShareLinkRequest = components['schemas']['OpenShareLinkRequest'];
 export type OpenedShareLinkResponse = components['schemas']['OpenedShareLinkResponse'];
+export type RemainingDirectGrantResponse = components['schemas']['RemainingDirectGrantResponse'];
+export type RemainingDirectGrantPageResponse = components['schemas']['RemainingDirectGrantPageResponse'];
+export type RemoveAllRemainingGrantsResponse = components['schemas']['RemoveAllRemainingGrantsResponse'];
+export type SpaceRecoveryResponse = components['schemas']['SpaceRecoveryResponse'];
 export type EmptyTrashResponse = components['schemas']['EmptyTrashResponse'];
 export type WorkspaceStorageResponse = components['schemas']['WorkspaceStorageResponse'];
 
@@ -76,6 +81,18 @@ export function updateSpace(t: Transport, spaceId: string, body: PatchSpaceReque
   return t.request<SpaceResponse>({ method: 'PATCH', path: spacePath(spaceId), body });
 }
 
+export function deleteSpace(t: Transport, spaceId: string): Promise<void> {
+  return t.request<void>({ method: 'DELETE', path: spacePath(spaceId) });
+}
+
+export function listSpaceRecovery(t: Transport, signal?: AbortSignal): Promise<SpaceRecoveryResponse[]> {
+  return fetchAllPages<SpaceRecoveryResponse>(t, `${SPACES}/recovery`, LIST_PAGE_SIZE, signal);
+}
+
+export function recoverSpace(t: Transport, spaceId: string): Promise<SpaceResponse> {
+  return t.request<SpaceResponse>({ method: 'POST', path: `${spacePath(spaceId)}/recover` });
+}
+
 export function listSpaceMembers(t: Transport, spaceId: string, signal?: AbortSignal): Promise<SpaceMemberResponse[]> {
   return fetchAllPages<SpaceMemberResponse>(t, `${spacePath(spaceId)}/members`, LIST_PAGE_SIZE, signal);
 }
@@ -95,6 +112,51 @@ export function setSpaceMember(
 
 export function removeSpaceMember(t: Transport, spaceId: string, userId: string): Promise<void> {
   return t.request<void>({ method: 'DELETE', path: `${spacePath(spaceId)}/members/${encodeURIComponent(userId)}` });
+}
+
+function remainingDirectGrantsPath(spaceId: string, userId: string): string {
+  return `${spacePath(spaceId)}/members/${encodeURIComponent(userId)}/remaining-direct-grants`;
+}
+
+/** The query string of one remaining-direct-grants page: the page size and the cursor. */
+export function remainingDirectGrantsListPath(
+  spaceId: string,
+  userId: string,
+  limit: number,
+  cursor: string | null,
+): string {
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (cursor !== null) params.set('cursor', cursor);
+  return `${remainingDirectGrantsPath(spaceId, userId)}?${params.toString()}`;
+}
+
+export function listRemainingDirectGrantsPage(
+  t: Transport,
+  spaceId: string,
+  userId: string,
+  cursor: string | null,
+  limit: number,
+  signal?: AbortSignal,
+): Promise<RemainingDirectGrantPageResponse> {
+  return t.request<RemainingDirectGrantPageResponse>({
+    method: 'GET',
+    path: remainingDirectGrantsListPath(spaceId, userId, limit, cursor),
+    signal,
+  });
+}
+
+/** One bounded remove-all call; pass the previous `nextCursor` to continue. */
+export function removeAllRemainingDirectGrants(
+  t: Transport,
+  spaceId: string,
+  userId: string,
+  cursor?: string | null,
+): Promise<RemoveAllRemainingGrantsResponse> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return t.request<RemoveAllRemainingGrantsResponse>({
+    method: 'POST',
+    path: `${remainingDirectGrantsPath(spaceId, userId)}/remove-all${query}`,
+  });
 }
 
 export function getWorkspaceSettings(t: Transport, signal?: AbortSignal): Promise<WorkspaceSettingsResponse> {
@@ -140,6 +202,14 @@ export function createAsset(t: Transport, body: CreateAssetRequest): Promise<Ass
 
 export function renameAsset(t: Transport, assetId: string, body: PatchAssetRequest): Promise<AssetResponse> {
   return t.request<AssetResponse>({ method: 'PATCH', path: assetPath(assetId), body });
+}
+
+export function updateAssetAiExclusion(
+  t: Transport,
+  assetId: string,
+  body: UpdateAiExclusionRequest,
+): Promise<AssetResponse> {
+  return t.request<AssetResponse>({ method: 'PATCH', path: `${assetPath(assetId)}/ai-exclusion`, body });
 }
 
 export function duplicateAsset(t: Transport, assetId: string, body: DuplicateAssetRequest): Promise<AssetResponse> {

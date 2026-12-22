@@ -114,7 +114,9 @@ impl RoomService {
         };
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         achilles_audit::record(&mut tx, &event).await?;
-        tx.commit().await?;
+        tx.commit()
+            .await
+            .map_err(|err| ContactsError::CommitUnknown(err.to_string()))?;
         Ok(())
     }
 

@@ -1,8 +1,11 @@
 import React from 'react';
 import { File } from 'lucide-react';
 import { ASSET_META, AssetIcon } from '../../../components/ui/AssetBadge';
+import { formatBytes } from '../../../lib/formatBytes';
 import { formatRelative } from '../../../lib/notifications/relativeTime';
+import type { AssetResponse } from '../../../api/clients/workspace';
 import type { WorkspaceAssetType } from '../../../types/achilles';
+import { filenameExtension, normalizedContentType } from './filePreviewKind';
 
 /** The icon of one server kind; plain files have no editor icon, so they get a plain file glyph. */
 export const AssetKindIcon: React.FC<{ kind: string }> = ({ kind }) => {
@@ -15,6 +18,58 @@ export const AssetKindIcon: React.FC<{ kind: string }> = ({ kind }) => {
     </span>
   );
 };
+
+/** The short type name of one content type, for a file card's meta line ("PNG", "PDF"). */
+const TYPE_LABELS: Record<string, string> = {
+  'image/jpeg': 'JPEG',
+  'image/png': 'PNG',
+  'image/webp': 'WEBP',
+  'image/gif': 'GIF',
+  'application/pdf': 'PDF',
+  'video/mp4': 'MP4',
+  'video/webm': 'WEBM',
+  'audio/mpeg': 'MP3',
+  'audio/ogg': 'OGG',
+  'audio/wav': 'WAV',
+  'audio/mp4': 'M4A',
+  'text/plain': 'TXT',
+  'text/csv': 'CSV',
+  'text/markdown': 'MD',
+  'application/json': 'JSON',
+  'application/zip': 'ZIP',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'DOCX',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'XLSX',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'PPTX',
+  'application/msword': 'DOC',
+  'application/vnd.ms-excel': 'XLS',
+  'application/vnd.ms-powerpoint': 'PPT',
+};
+
+/** The short type of one Drive file, from its declared type, else its name's extension. */
+export function fileTypeLabel(contentType: string | null | undefined, filename: string): string {
+  const declared = normalizedContentType(contentType);
+  const known = TYPE_LABELS[declared];
+  if (known) return known;
+  if (declared !== '' && declared !== 'application/octet-stream') {
+    const subtype = declared.split('/')[1] ?? '';
+    if (subtype !== '' && subtype.length <= 10) return subtype.toUpperCase();
+  }
+  // filenameExtension yields nothing for a trailing dot or a hidden name, so those (and an
+  // extension too long to stay a short label) read as a plain File.
+  const extension = filenameExtension(filename);
+  return extension !== '' && extension.length <= 10 ? extension.toUpperCase() : 'File';
+}
+
+/** The meta line of one file card ("PNG · 1.5 KB"), or null for an asset with no file facts. */
+export function fileSummaryLabel(
+  summary: NonNullable<AssetResponse['fileSummary']> | null | undefined,
+  title: string
+): string | null {
+  if (!summary) return null;
+  const size = formatBytes(summary.sizeBytes);
+  const type = fileTypeLabel(summary.contentType, title);
+  return size === '' ? type : `${type} · ${size}`;
+}
 
 /** The place chip of a file in no Space the viewer can see: their own Drive, or someone else's. */
 export function placeLabel(ownerId: string, currentUserId: string): string {

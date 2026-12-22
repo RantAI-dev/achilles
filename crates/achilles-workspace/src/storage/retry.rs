@@ -79,7 +79,7 @@ where
 }
 
 /// Whether a fresh transaction may clear an error: the retryable-error rule of
-/// [`super::failure::is_retryable_error`] for database errors, and the hook's own
+/// [`achilles_db::is_retryable_error`] for database errors, and the hook's own
 /// `is_retryable` flag for storage hook errors.
 pub trait IsRetryable {
     fn is_retryable(&self) -> bool;
@@ -89,7 +89,11 @@ impl IsRetryable for WorkspaceError {
     fn is_retryable(&self) -> bool {
         match self {
             WorkspaceError::Hook(cause) => cause.is_retryable,
-            WorkspaceError::Database(cause) => super::failure::is_retryable_error(cause),
+            WorkspaceError::Database(cause) => achilles_db::is_retryable_error(cause),
+            // Tuple and audit writes carry the shared classification computed where their
+            // database error was known; a fresh transaction is their retry too.
+            WorkspaceError::Perm(err) => err.is_retryable(),
+            WorkspaceError::Audit(err) => err.is_retryable(),
             _ => false,
         }
     }
@@ -148,7 +152,34 @@ fn backoff_delay(attempt: u32, elapsed: Duration, random: u64) -> Option<Duratio
 /// during that attempt (`55P03`, after the 5 s `lock_timeout`) cannot consume the budget
 /// before the first retry. The purge callers run one asset per transaction, so a deadlock, a
 /// serialization failure or a lock timeout (`40P01`, `40001`, `55P03`) clears here.
-pub async fn retry_retryable<T, E, F, Fut>(mut op: F) -> Result<T, E>
+pub async fn retry_retryable<T, E, F, Fut>(op: F) -> Result<T, E>
+where
+    E: IsRetryable,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    retry_retryable_inner(op, None).await
+}
+
+/// [`retry_retryable`] with a caller's deadline: no retry starts at or past `deadline`, nor
+/// after a backoff that would cross it, so the caller answers by the deadline plus the one
+/// attempt already in flight. The backoff's own total limit still applies.
+pub async fn retry_retryable_within<T, E, F, Fut>(
+    op: F,
+    deadline: tokio::time::Instant,
+) -> Result<T, E>
+where
+    E: IsRetryable,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    retry_retryable_inner(op, Some(deadline)).await
+}
+
+async fn retry_retryable_inner<T, E, F, Fut>(
+    mut op: F,
+    deadline: Option<tokio::time::Instant>,
+) -> Result<T, E>
 where
     E: IsRetryable,
     F: FnMut() -> Fut,
@@ -160,15 +191,43 @@ where
         match op().await {
             Ok(value) => return Ok(value),
             Err(err) if retries < 3 && err.is_retryable() => {
+                if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
+                    return Err(err);
+                }
                 let origin = *first_failure.get_or_insert_with(tokio::time::Instant::now);
                 retries += 1;
                 let Some(delay) = backoff_delay(retries, origin.elapsed(), random_u64()) else {
                     return Err(err);
                 };
                 tokio::time::sleep(delay).await;
+                if deadline.is_some_and(|d| tokio::time::Instant::now() >= d) {
+                    return Err(err);
+                }
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+/// Runs `op` once, then once more when its error is retryable ([`IsRetryable`]) and
+/// `deadline` has not passed: one fresh transaction, no backoff, and no retry starts
+/// after the caller's deadline. [`retry_retryable`] is the multi-retry form for callers
+/// whose budget runs from the first failure; a caller with an absolute deadline (one
+/// request serving many transactions) needs this form so the deadline, not the failure,
+/// bounds the retries.
+pub async fn retry_once_before<T, E, F, Fut>(
+    deadline: tokio::time::Instant,
+    mut op: F,
+) -> Result<T, E>
+where
+    E: IsRetryable,
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, E>>,
+{
+    match op().await {
+        Ok(value) => Ok(value),
+        Err(err) if err.is_retryable() && tokio::time::Instant::now() < deadline => op().await,
+        Err(err) => Err(err),
     }
 }
 
@@ -195,7 +254,9 @@ mod tests {
 
     use tokio::time::Instant;
 
-    use super::{IsRetryable, RETRY_TOTAL_LIMIT, backoff_delay, retry_retryable};
+    use super::{
+        IsRetryable, RETRY_TOTAL_LIMIT, backoff_delay, retry_retryable, retry_retryable_within,
+    };
 
     /// An error whose retryability the test chooses.
     #[derive(Debug)]
@@ -367,6 +428,86 @@ mod tests {
             3,
             "one attempt and two retries fit inside the limit from the first failure"
         );
+    }
+
+    /// A deadline already spent when the first attempt fails starts no retry: the caller has
+    /// promised to answer by then, and only the attempt in flight may overrun.
+    #[tokio::test(start_paused = true)]
+    async fn within_a_spent_deadline_no_retry_starts() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let result: Result<(), Flaky> = retry_retryable_within(
+            || {
+                let seen = Arc::clone(&seen);
+                async move {
+                    *seen.lock().unwrap() += 1;
+                    Err(Flaky(true))
+                }
+            },
+            Instant::now(),
+        )
+        .await;
+        assert!(result.is_err(), "the retryable error is returned");
+        assert_eq!(
+            *calls.lock().unwrap(),
+            1,
+            "no retry starts at the spent deadline"
+        );
+    }
+
+    /// A deadline the backoff would cross also starts no retry, even though the retry's own
+    /// limit (five seconds from the first failure) still has room.
+    #[tokio::test(start_paused = true)]
+    async fn within_a_deadline_crossed_by_the_backoff_no_retry_starts() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let deadline = Instant::now() + Duration::from_millis(10);
+        let result: Result<(), Flaky> = retry_retryable_within(
+            || {
+                let seen = Arc::clone(&seen);
+                async move {
+                    *seen.lock().unwrap() += 1;
+                    Err(Flaky(true))
+                }
+            },
+            deadline,
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(
+            *calls.lock().unwrap(),
+            1,
+            "the 25 ms minimum backoff crosses a deadline 10 ms out, so no retry starts"
+        );
+    }
+
+    /// A deadline still ahead lets the retry run and succeed, as without one.
+    #[tokio::test(start_paused = true)]
+    async fn within_a_future_deadline_retries_run() {
+        let calls = Arc::new(Mutex::new(0_usize));
+        let seen = Arc::clone(&calls);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let result: Result<u32, Flaky> = retry_retryable_within(
+            || {
+                let seen = Arc::clone(&seen);
+                async move {
+                    let attempt = {
+                        let mut count = seen.lock().unwrap();
+                        *count += 1;
+                        *count
+                    };
+                    if attempt == 1 {
+                        Err(Flaky(true))
+                    } else {
+                        Ok(7)
+                    }
+                }
+            },
+            deadline,
+        )
+        .await;
+        assert_eq!(result.unwrap(), 7);
+        assert_eq!(*calls.lock().unwrap(), 2);
     }
 
     /// An error that clears on the second retry succeeds after two backoffs.

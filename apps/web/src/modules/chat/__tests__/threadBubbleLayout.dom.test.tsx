@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
+import { expectAbsent } from '../../../test/expectAbsent';
 import type { Member, Message } from '../../../api/clients/chat';
 import { AccessProvider } from '../../../api/AccessProvider';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
@@ -126,7 +127,7 @@ describe('thread panel bubble layout', () => {
     // The root is its own run: its name sits in it. Of Alice's two replies only the first names her.
     expect(within(bubbles[0]).getByText('Alice Chen')).toBeTruthy();
     expect(within(bubbles[1]).getByText('Alice Chen')).toBeTruthy();
-    expect(within(bubbles[2]).queryByText('Alice Chen')).toBeNull();
+    expectAbsent(within(bubbles[2]).queryByText('Alice Chen'));
     // The avatar sits under the run's last bubble, not above the thread.
     expect(document.querySelectorAll('[data-message-id="m3"] .user-avatar')).toHaveLength(1);
     expect(document.querySelectorAll('[data-message-id="m2"] .user-avatar')).toHaveLength(0);

@@ -689,23 +689,32 @@ async fn deliver(
             let handler = router.handler(&row.aggregate_type).ok_or_else(|| {
                 DeliverError::Row(OutboxError::UnknownAggregate(row.aggregate_type.clone()))
             })?;
-            let mut savepoint = (&mut **tx).begin().await.map_err(aborted)?;
-            match handler.deliveries(&mut savepoint, row).await {
-                Ok(deliveries) => {
-                    savepoint.commit().await.map_err(aborted)?;
-                    deliveries
-                }
-                Err(err) => {
-                    if let Err(rollback_err) = savepoint.rollback().await {
-                        // The retry records the rollback error; keep the handler's reason too.
-                        tracing::warn!(
-                            outbox_id = %row.id,
-                            error = %err,
-                            "outbox handler failed and its savepoint could not roll back"
-                        );
-                        return Err(aborted(rollback_err));
+            if handler.in_savepoint(row) {
+                let mut savepoint = (&mut **tx).begin().await.map_err(aborted)?;
+                match handler.deliveries(&mut savepoint, row).await {
+                    Ok(deliveries) => {
+                        savepoint.commit().await.map_err(aborted)?;
+                        deliveries
                     }
-                    return Err(DeliverError::Row(err));
+                    Err(err) => {
+                        if let Err(rollback_err) = savepoint.rollback().await {
+                            // The retry records the rollback error; keep the handler's reason too.
+                            tracing::warn!(
+                                outbox_id = %row.id,
+                                error = %err,
+                                "outbox handler failed and its savepoint could not roll back"
+                            );
+                            return Err(aborted(rollback_err));
+                        }
+                        return Err(DeliverError::Row(err));
+                    }
+                }
+            } else {
+                // No-SQL row (the handler opted out for this row): skip the per-row savepoint
+                // here aborts the batch transaction; the caller abandons and retries the batch.
+                match handler.deliveries(tx, row).await {
+                    Ok(deliveries) => deliveries,
+                    Err(err) => return Err(DeliverError::Row(err)),
                 }
             }
         }

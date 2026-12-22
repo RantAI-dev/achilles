@@ -5,8 +5,11 @@ import { workspaceKeys } from '../../api/queries/workspaceKeys';
 import type { AiExcludedFolder, WorkspaceSpace } from '../../types/achilles';
 import { resetAssetContent, setAssetContent } from '../assetContent';
 import {
+  budgetTopicAnswer,
   mapAsset,
+  mentionedAssetDetail,
   readCachedWorkspaceRows,
+  resolveAssetOwnerName,
   serverRetrievalCheck,
 } from '../cachedWorkspaceRows';
 
@@ -29,18 +32,32 @@ function spaceRow(patch: Partial<SpaceResponse>): SpaceResponse {
 }
 
 function assetRow(patch: Partial<AssetResponse>): AssetResponse {
-  return {
+  const row: AssetResponse = {
     id: 'asset-1',
     kind: 'doc',
     title: 'Employee handbook',
     owner: { id: 'u-owner', displayName: 'Owner' },
     space: { id: 'space-1', name: 'Company handbook' },
+    aiExcluded: false,
+    spaceScope: 'visible_space',
     isStarred: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-02T00:00:00.000Z',
     access: { role: 'viewer', canRename: false, canMove: false, canShare: false, canDuplicate: true },
     ...patch,
   };
+  if (patch.spaceScope === undefined) {
+    row.spaceScope = row.space ? 'visible_space' : 'hidden_space';
+  }
+  return row;
+}
+
+/** A pre-flag row: no explicit AI metadata at all, as an older server would send. */
+function legacyRow(patch: Partial<AssetResponse>): AssetResponse {
+  const row = { ...assetRow(patch) } as Partial<AssetResponse>;
+  delete row.aiExcluded;
+  delete row.spaceScope;
+  return row as AssetResponse;
 }
 
 const space = (patch: Partial<WorkspaceSpace>): WorkspaceSpace => ({
@@ -288,10 +305,14 @@ describe('mapAsset least-revealing defaults', () => {
       allowed: false,
       reason: 'confidential_excluded',
     });
-    // A listed file with no content entry has unknown exclusion, so it is excluded.
+    // A listed file with no content entry but an explicit server `false` is retrievable.
     const noEntry = mapAsset(assetRow({}));
-    expect(noEntry.aiExcluded).toBe(true);
-    expect(serverRetrievalCheck(noEntry, [space({})], [])).toEqual({
+    expect(noEntry.aiExcluded).toBe(false);
+    expect(serverRetrievalCheck(noEntry, [space({})], [])).toEqual({ allowed: true });
+    // A row with no explicit flag at all has unknown exclusion, so it is excluded.
+    const unknown = mapAsset(legacyRow({}));
+    expect(unknown.aiExcluded).toBe(true);
+    expect(serverRetrievalCheck(unknown, [space({})], [])).toEqual({
       allowed: false,
       reason: 'confidential_excluded',
     });
@@ -304,20 +325,32 @@ describe('mapAsset least-revealing defaults', () => {
 
   it('keeps a file with no seeded entry excluded after a runtime content entry is written', () => {
     try {
-      // Link-to-project and create-file write entries like these for server files.
+      // Link-to-project and create-file write entries like these for server files. An explicit
+      // server `false` decides: a runtime entry without an exclusion flag leaves it retrievable,
+      // and one with the flag excludes it.
       setAssetContent('server-only-file', { projectIds: ['p1'] });
       const linked = mapAsset(assetRow({ id: 'server-only-file', title: 'Blank document' }));
       expect(linked.projectIds).toEqual(['p1']);
-      expect(linked.aiExcluded).toBe(true);
-      expect(serverRetrievalCheck(linked, [space({})], [])).toEqual({
+      expect(linked.aiExcluded).toBe(false);
+      expect(serverRetrievalCheck(linked, [space({})], [])).toEqual({ allowed: true });
+
+      setAssetContent('server-only-file', { description: 'Blank document' });
+      const described = mapAsset(assetRow({ id: 'server-only-file', title: 'Blank document' }));
+      expect(described.aiExcluded).toBe(false);
+      expect(serverRetrievalCheck(described, [space({})], [])).toEqual({ allowed: true });
+
+      setAssetContent('server-only-file', { aiExcluded: true });
+      const excluded = mapAsset(assetRow({ id: 'server-only-file', title: 'Blank document' }));
+      expect(excluded.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(excluded, [space({})], [])).toEqual({
         allowed: false,
         reason: 'confidential_excluded',
       });
 
-      setAssetContent('server-only-file', { description: 'Blank document' });
-      const described = mapAsset(assetRow({ id: 'server-only-file', title: 'Blank document' }));
-      expect(described.aiExcluded).toBe(true);
-      expect(serverRetrievalCheck(described, [space({})], [])).toEqual({
+      // A row carrying no explicit flag stays excluded whatever runtime entry is written.
+      const unknown = mapAsset(legacyRow({ id: 'server-only-file', title: 'Blank document' }));
+      expect(unknown.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(unknown, [space({})], [])).toEqual({
         allowed: false,
         reason: 'confidential_excluded',
       });
@@ -422,6 +455,159 @@ describe('serverRetrievalCheck', () => {
     } finally {
       resetAssetContent();
     }
+  });
+
+  it('marks a hidden-Space row as hidden, never My Drive, and judges it by any active rule', () => {
+    const rule: AiExcludedFolder[] = [
+      { id: 'f-9', name: 'Legal & Contracts', department: 'Legal', itemCount: 1, excluded: true },
+    ];
+    // A direct grant into a hidden private Space: no Space on the row, scope proves it is
+    // not My Drive. Allowed with no rule active, refused while any rule is active.
+    const granted = mapAsset(
+      assetRow({ id: 'server-only-file', title: 'Grant notes', space: null, spaceScope: 'hidden_space' })
+    );
+    expect(granted.spaceScope).toBe('hidden_space');
+    expect(granted.spaceId).toBeUndefined();
+    expect(serverRetrievalCheck(granted, [], [])).toEqual({ allowed: true });
+    expect(serverRetrievalCheck(granted, [], rule)).toEqual({
+      allowed: false,
+      reason: 'folder_excluded',
+    });
+    // The person's own file in a Space they left reads the same way.
+    const own = mapAsset(
+      assetRow({ id: 'another-server-file', title: 'Left behind', space: null, spaceScope: 'hidden_space' })
+    );
+    expect(serverRetrievalCheck(own, [], [])).toEqual({ allowed: true });
+    expect(serverRetrievalCheck(own, [], rule)).toEqual({
+      allowed: false,
+      reason: 'folder_excluded',
+    });
+  });
+
+  it('allows a proven My Drive row while an unrelated rule is active', () => {
+    const rule: AiExcludedFolder[] = [
+      { id: 'f-9', name: 'Legal & Contracts', department: 'Legal', itemCount: 1, excluded: true },
+    ];
+    const mine = mapAsset(
+      assetRow({ id: 'server-only-file', title: 'Personal notes', space: null, spaceScope: 'my_drive' })
+    );
+    expect(mine.spaceScope).toBe('my_drive');
+    expect(serverRetrievalCheck(mine, [], rule)).toEqual({ allowed: true });
+    expect(serverRetrievalCheck(mine, [], [])).toEqual({ allowed: true });
+    // A rule that actually matches the file folder still excludes a My Drive file.
+    try {
+      setAssetContent('server-only-file', { folder: 'Legal & Contracts', aiExcluded: false });
+      const filed = mapAsset(
+        assetRow({ id: 'server-only-file', title: 'Personal notes', space: null, spaceScope: 'my_drive' })
+      );
+      expect(serverRetrievalCheck(filed, [], rule)).toEqual({
+        allowed: false,
+        reason: 'folder_excluded',
+      });
+    } finally {
+      resetAssetContent();
+    }
+  });
+
+  it('denies an explicitly AI-excluded server file even with no folder rules', () => {
+    const asset = mapAsset(assetRow({ id: 'server-only-file', aiExcluded: true }));
+    expect(asset.aiExcluded).toBe(true);
+    expect(serverRetrievalCheck(asset, [space({})], [])).toEqual({
+      allowed: false,
+      reason: 'confidential_excluded',
+    });
+  });
+
+  it('fails closed on internally inconsistent scope metadata', () => {
+    const inconsistent = [
+      assetRow({ spaceScope: 'visible_space', space: null }),
+      assetRow({ spaceScope: 'my_drive' }),
+      assetRow({ spaceScope: 'hidden_space' }),
+      legacyRow({}),
+    ];
+    for (const row of inconsistent) {
+      const mapped = mapAsset(row);
+      expect(mapped.aiExcluded).toBe(true);
+      expect(mapped.spaceScope).toBeUndefined();
+      expect(serverRetrievalCheck(mapped, [space({})], [])).toEqual({
+        allowed: false,
+        reason: 'confidential_excluded',
+      });
+    }
+  });
+
+  it('answers a budget topic from metadata only for an unseeded server sheet', () => {
+    const seeded = mapAsset(
+      assetRow({ id: '461c34b1-cc61-5594-941f-bcff5bc1d770', kind: 'sheet', title: 'Q4 Marketing Budget' })
+    );
+    expect(budgetTopicAnswer(seeded, 'Owner', '')).toContain('$24,500');
+    const serverOnly = mapAsset(
+      assetRow({ id: 'server-budget-sheet', kind: 'sheet', title: '2027 Budget Draft', space: null, spaceScope: 'my_drive' })
+    );
+    const answer = budgetTopicAnswer(serverOnly, 'Alex Morgan', '');
+    expect(answer).toContain('2027 Budget Draft');
+    expect(answer).toContain('Alex Morgan');
+    expect(answer).not.toContain('$24,500');
+    expect(answer).not.toContain('=(B7-C7)/B7');
+  });
+
+  it('never puts a hidden-Space row in My Drive', () => {
+    const hidden = mapAsset(
+      assetRow({ id: 'server-only-file', title: 'Grant notes', space: null, spaceScope: 'hidden_space' })
+    );
+    expect(hidden.driveSection).toBe('shared-drives');
+    const mine = mapAsset(
+      assetRow({ id: 'server-only-file', title: 'Personal notes', space: null, spaceScope: 'my_drive' })
+    );
+    expect(mine.driveSection).toBe('my-drive');
+  });
+
+  it('fails closed when the Space shape does not match the scope strictly', () => {
+    const withoutSpace = (patch: Partial<AssetResponse>) => {
+      const row = { ...assetRow(patch) } as Partial<AssetResponse>;
+      delete row.space;
+      return row as AssetResponse;
+    };
+    for (const row of [
+      withoutSpace({ spaceScope: 'my_drive', space: null }),
+      withoutSpace({ spaceScope: 'hidden_space', space: null }),
+      assetRow({ spaceScope: 'visible_space', space: {} as AssetResponse['space'] }),
+      assetRow({ spaceScope: 'visible_space', space: { id: 'space-1', name: '' } }),
+      assetRow({ spaceScope: 'visible_space', space: { id: 'space-1', name: '   ' } }),
+    ]) {
+      const mapped = mapAsset(row);
+      expect(mapped.spaceScope).toBeUndefined();
+      expect(mapped.aiExcluded).toBe(true);
+      expect(serverRetrievalCheck(mapped, [space({})], [])).toEqual({
+        allowed: false,
+        reason: 'confidential_excluded',
+      });
+    }
+  });
+
+  it('prefers the server row owner displayName over a conflicting directory name', () => {
+    const withServerName = mapAsset(
+      assetRow({ owner: { id: 'u-owner', displayName: 'Server Owner' } })
+    );
+    expect(resolveAssetOwnerName(withServerName, () => 'Stale Directory Name')).toBe(
+      'Server Owner'
+    );
+    const withBlankName = mapAsset(
+      assetRow({ owner: { id: 'u-owner', displayName: '   ' } })
+    );
+    expect(resolveAssetOwnerName(withBlankName, () => 'Directory Owner')).toBe('Directory Owner');
+    expect(resolveAssetOwnerName(withBlankName, () => undefined)).toBe('u-owner');
+  });
+
+  it('quotes slide KPI charts only for a seeded deck', () => {
+    const seeded = mapAsset(
+      assetRow({ id: '59cd5757-90e0-5c1d-b6c4-0d478fabfd8c', kind: 'slide', title: 'Seeded deck' })
+    );
+    expect(mentionedAssetDetail(seeded, 0)).toContain('live KPI charts');
+    const serverOnly = mapAsset(
+      assetRow({ id: 'server-only-deck', kind: 'slide', title: 'Server deck', space: null, spaceScope: 'my_drive' })
+    );
+    expect(mentionedAssetDetail(serverOnly, 0)).toBe('');
   });
 
   it('denies a file in an AI-excluded folder', () => {

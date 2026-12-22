@@ -1,0 +1,38 @@
+[package]
+name = "achilles-office"
+description = "Shared Office import/export infrastructure: job semaphore, ZIP/XML safety guard and the async import job runner."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# PostgreSQL tests. scripts/contract.sh enables it where TEST_DATABASE_URL is set.
+pg-tests = []
+
+[dependencies]
+achilles-blobs.workspace = true
+achilles-core.workspace = true
+achilles-db.workspace = true
+quick-xml.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+# The paused clock measures the semaphore queue-wait timeout in the unit tests.
+tokio = { workspace = true, features = ["test-util"] }
+
+[[test]]
+name = "import_jobs_pg"
+path = "tests/import_jobs_pg.rs"
+required-features = ["pg-tests"]
+
+[lints]
+workspace = true

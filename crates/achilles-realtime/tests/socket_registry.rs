@@ -146,31 +146,53 @@ fn fast_registry(sessions: Arc<CountingSessions>) -> Arc<SocketRegistry> {
 fn registry_defaults_are_the_ticket_caps() {
     let settings = RegistrySettings::default();
     assert_eq!(settings.max_gateway_per_user, 10);
-    assert_eq!(settings.max_document_per_user, 12);
+    assert_eq!(settings.max_document_per_user, 32);
+    assert_eq!(settings.max_pending_per_ip, 64);
     assert_eq!(settings.revalidate_interval, Duration::from_secs(60));
-    assert_eq!(GatewaySettings::default().max_document_sockets_per_user, 12);
+    assert_eq!(GatewaySettings::default().max_document_sockets_per_user, 32);
     assert_eq!(GatewaySettings::default().max_sockets_per_user, 10);
+    assert_eq!(GatewaySettings::default().max_pending_per_ip, 64);
+}
+
+// Behaviour 16 (W4-54): 32 document upgrades plus one gateway upgrade from one address, all
+// still waiting to authenticate, must fit the per-address pre-auth pool. At a limit of 20 the
+// 21st admission is refused Busy before anyone signs in.
+#[test]
+fn sixteen_32_document_upgrades_and_one_gateway_from_one_address_wait_together() {
+    let sessions = Arc::new(CountingSessions::default());
+    let registry = fast_registry(sessions);
+    let mut admissions = Vec::new();
+    for _ in 0..33 {
+        admissions.push(
+            registry
+                .admit(IP)
+                .expect("pre-auth admission from one address"),
+        );
+    }
+    for admission in &mut admissions {
+        admission.release_waiting();
+    }
 }
 
 // Behaviour 1.
 #[tokio::test]
-async fn one_caps_are_per_kind_10_gateway_and_12_document() {
+async fn one_caps_are_per_kind_10_gateway_and_32_document() {
     let world = World::new(fast());
     let registry = world.gateway.registry().clone();
     let me = world.user(Uuid::now_v7(), OrgRole::Member);
 
     let mut docs = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..32 {
         docs.push(document(&registry, &me));
     }
     let spare = registry.admit(IP).unwrap();
     assert_eq!(
         registry.claim(&spare, SocketKind::Document, &me).err(),
         Some(ClaimError::LimitReached),
-        "the 13th document lease"
+        "the 33rd document lease"
     );
 
-    // Twelve document leases leave all ten gateway sockets free.
+    // Thirty-two document leases leave all ten gateway sockets free.
     let mut sockets = Vec::new();
     for _ in 0..10 {
         sockets.push(world.connect(&me).await);
@@ -601,9 +623,9 @@ async fn twelve_concurrent_claims_never_pass_the_cap() {
         let registry = fast_registry(sessions.clone());
         let me = member(Uuid::now_v7());
         sessions.inner.add(&me);
-        let barrier = Arc::new(Barrier::new(32));
+        let barrier = Arc::new(Barrier::new(48));
         let mut tasks = Vec::new();
-        for n in 0..32u8 {
+        for n in 0..48u8 {
             let registry = registry.clone();
             let barrier = barrier.clone();
             let me = me.clone();
@@ -620,7 +642,7 @@ async fn twelve_concurrent_claims_never_pass_the_cap() {
             held.push(task.await.unwrap());
         }
         let won = held.iter().filter(|(_, lease)| lease.is_ok()).count();
-        assert_eq!(won, 12, "round {round}");
+        assert_eq!(won, 32, "round {round}");
     }
 }
 
