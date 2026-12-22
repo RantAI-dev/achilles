@@ -7,6 +7,15 @@ pub mod boot;
 pub mod handlers;
 pub(crate) mod restore;
 pub(crate) mod revocation;
+#[cfg(all(test, feature = "pg-tests"))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod socket_doubles;
 mod transport;
 pub(crate) mod versions;
 
