@@ -77,6 +77,31 @@ Quote replies (W2-17):
 A top-level DM message that also mentions the other member still makes both `chat_dm` and
 `chat_mention`, as before W2-14.
 
+## Docs comments and mentions (W4-4)
+
+The `docs` source reads `doc.comment_created`, `doc.comment_mentioned`, `doc.comment_deleted` and
+`doc.mentioned`, all `consumer_only` rows of the write's own transaction. A payload carries ids, never
+comment text: the preview is read when the row is consumed, and a comment deleted by then makes
+nothing. The consumer checks of the chat kinds apply.
+
+| Kind | From | Recipients | Target | Preview | Group key | Group seq |
+|---|---|---|---|---|---|---|
+| `docs_comment_mention` | a new comment or an edit | the people it newly mentions | `doc_comment:{commentId}` in the document | the comment | none | none |
+| `docs_comment_reply` | a reply | everyone who wrote or was mentioned in the thread before it, unless the reply mentions them | `doc_comment:{commentId}` in the document | the reply | none | none |
+| `docs_mention` | `POST /v1/docs/{assetId}/mentions` | the reported people | `asset:{assetId}` | the title | `mention:{assetId}:{actorId}` | database clock, microseconds |
+
+- The reply's recipient list is fixed in the event, under the thread lock. It is not filtered by
+  access there: `visible()` drops a participant who may no longer comment.
+- A comment row is never grouped. Each row points at one comment, so deleting that comment hides
+  exactly its preview.
+- A repeated body mention while unread raises `count` and, with a newer group seq, takes its time and
+  preview.
+- A row of a comment is visible while the comment exists, the document is not trashed and the viewer
+  holds commenter. A `docs_mention` row needs view access only. Otherwise the row is restricted.
+- `doc.comment_deleted` lists every deleted comment id. Each person with an unread row for one of them
+  gets `notification.restricted` with the new count, also one an edit no longer mentions. A lost role
+  or a trashed document sends no frame; the next count read is right.
+
 ## Previews of attachment-only messages
 
 When a message's trimmed body is empty and it has attachments, its preview is, in this order:
