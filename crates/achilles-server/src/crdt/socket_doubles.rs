@@ -35,7 +35,7 @@ use uuid::Uuid;
 #[path = "../../../achilles-perm/tests/support/pg.rs"]
 pub(super) mod pg;
 
-/// The empty generation-1 head every boot-gap socket below starts from.
+/// The empty generation-1 head every test socket starts from.
 pub(super) struct BootStore;
 
 impl RoomStore for BootStore {
@@ -242,7 +242,7 @@ impl DocTransport for ChanTransport {
 
 pub(super) const ORIGIN: &str = "https://app.achilles.test";
 
-/// A manager over the boot fakes, so a test's socket and the tailer share one room set.
+/// A manager over the fakes above, so a test's socket and the code under test share one room set.
 pub(super) fn boot_manager(access: Arc<BootAccess>, config: CollabConfig) -> Arc<RoomManager> {
     RoomManager::new(
         config,
@@ -269,7 +269,7 @@ impl BootMember {
     }
 }
 
-/// Sessions, tickets and admission for boot-gap sockets.
+/// Sessions, tickets and admission for test sockets.
 pub(super) struct BootNet {
     pub(super) registry: Arc<achilles_realtime::registry::SocketRegistry>,
     pub(super) tickets: Arc<achilles_realtime::ticket::TicketStore>,
