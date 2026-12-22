@@ -18,10 +18,9 @@ use super::from_blob_error;
 use super::upload_target::UploadTargetRef;
 use crate::WorkspaceService;
 use crate::assets::AssetRow;
-use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
+use crate::assets::row::{AssetRowLock, fetch_asset_row};
 use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
-use crate::share_links::gate::lock_access_inputs;
 use crate::storage::{lock_org_storage, reserve_uncounted};
 
 /// The pixel size of an image.
@@ -204,34 +203,7 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         asset_id: Uuid,
     ) -> Result<WorkspaceCaller, WorkspaceError> {
-        lock_organization_shared(conn, caller.org_id).await?;
-        let row = fetch_asset_row(&mut *conn, caller.org_id, asset_id, AssetRowLock::Share)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
-        let role = match lock_access_inputs(conn, caller.org_id, caller.user_id, &row).await {
-            Ok(role) => role,
-            Err(WorkspaceError::PermissionDenied) => {
-                // No view access outranks inactive membership.
-                if !self
-                    .check_asset_on(conn, caller, asset_id, "viewer")
-                    .await?
-                {
-                    return Err(WorkspaceError::NotFound);
-                }
-                return Err(WorkspaceError::PermissionDenied);
-            }
-            Err(err) => return Err(err),
-        };
-        let caller = WorkspaceCaller {
-            role,
-            ..caller.clone()
-        };
-        if !self
-            .check_asset_on(conn, &caller, asset_id, "viewer")
-            .await?
-        {
-            return Err(WorkspaceError::NotFound);
-        }
+        let (caller, row) = self.lock_viewed_asset(conn, caller, asset_id).await?;
         if !self
             .check_asset_on(conn, &caller, asset_id, "editor")
             .await?

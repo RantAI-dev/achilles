@@ -7,7 +7,6 @@ use uuid::Uuid;
 
 use crate::WorkspaceService;
 use crate::assets::create::create_asset;
-use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
 use crate::assets::view::{AccessContext, guest_copy_refused, load_view_with_access};
 use crate::assets::{AssetView, NewAsset, valid_title};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
@@ -35,31 +34,11 @@ impl WorkspaceService {
             return Err(WorkspaceError::NotFound);
         }
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        // The organization is locked before the source row, the order every duplicate hook assumes.
-        lock_organization_shared(&mut tx, caller.org_id).await?;
-        // The row is locked without the live check, so the fresh judgments below
-        // answer in precedence order: unseen after a revoke while waiting is 404,
-        // never 409 for a trashed asset the caller can no longer view.
-        let source = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::Share)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
-        // Judged again under the source lock, on this transaction: the caller's live
-        // membership and role, then viewer and active standing, before Trash. A
-        // revocation, demotion or deactivation committed while this request waited
-        // for the lock is what answers, and every check below runs as the live
-        // caller; a deactivated caller who keeps a viewer grant is refused here,
-        // never answered 409 for the trashed row.
-        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
+        // The organization is locked before the source row, the order every duplicate hook
+        // assumes. The source's access inputs stay locked to the commit, so no revocation or
+        // deactivation lands between this judgment and the copy of its content and images.
+        let (live, source) = self.lock_viewed_asset(&mut tx, caller, asset_id).await?;
         let ctx = WorkspaceContext::new(&live, self.perm.as_ref(), &self.hooks);
-        if !self
-            .check_asset_on(&mut tx, &live, asset_id, "viewer")
-            .await?
-        {
-            return Err(WorkspaceError::NotFound);
-        }
-        if !active {
-            return Err(WorkspaceError::PermissionDenied);
-        }
         if source.trashed_at.is_some() {
             return Err(WorkspaceError::AssetTrashed);
         }

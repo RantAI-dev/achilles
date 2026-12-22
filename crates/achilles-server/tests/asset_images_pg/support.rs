@@ -465,6 +465,31 @@ impl World {
         self.ok(request, StatusCode::CREATED).await;
     }
 
+    /// A user group with `member` in it that holds `role` on `asset`.
+    pub async fn group_grant(&self, asset: Uuid, member: &Person, role: &str) -> Uuid {
+        let body = json!({ "handle": "site-crew", "name": "Site crew" });
+        let request = call(
+            &self.owner,
+            "POST",
+            "/v1/user-groups".to_owned(),
+            Some(body),
+        );
+        let group = self.ok(request, StatusCode::CREATED).await["id"]
+            .as_str()
+            .unwrap()
+            .parse::<Uuid>()
+            .unwrap();
+        let uri = format!("/v1/user-groups/{group}/members");
+        let body = json!({ "userId": member.id });
+        let request = call(&self.owner, "POST", uri, Some(body));
+        self.ok(request, StatusCode::CREATED).await;
+        let uri = format!("/v1/workspace/assets/{asset}/grants");
+        let body = json!({ "groupId": group, "role": role });
+        let request = call(&self.owner, "POST", uri, Some(body));
+        self.ok(request, StatusCode::CREATED).await;
+        group
+    }
+
     /// Runs `sql` with `ids` bound in order and returns how many rows it touched.
     pub async fn exec(&self, sql: &'static str, ids: &[Uuid]) -> u64 {
         exec(&mut self.pool.acquire().await.unwrap(), sql, ids).await
