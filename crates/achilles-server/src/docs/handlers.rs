@@ -21,9 +21,10 @@ use super::types::{
     NotifyMentionsRequest, PatchCommentRequest, PersonRefResponse, ResolveThreadRequest,
     ThreadAccessResponse, ThreadPageResponse, ThreadResponse,
 };
+use crate::body_limit::DOCS_BODY_MAX_BYTES;
 use crate::middleware::ErrorEnvelope;
 use crate::org::{OrgCaller, OrgState};
-use crate::workspace::{query_value, read_json_exact, workspace_caller};
+use crate::workspace::{query_value, read_json_exact_within, workspace_caller};
 
 #[derive(utoipa::OpenApi)]
 #[openapi(
@@ -69,6 +70,13 @@ fn parse_path_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
             message: "Use a valid UUID.".to_owned(),
         }])
     })
+}
+
+async fn read_body<T: serde::de::DeserializeOwned>(
+    headers: &HeaderMap,
+    body: Body,
+) -> Result<T, ApiError> {
+    read_json_exact_within(headers, body, DOCS_BODY_MAX_BYTES).await
 }
 
 fn parse_status(raw: Option<&str>) -> Result<ThreadFilter, ApiError> {
@@ -183,7 +191,7 @@ pub(crate) async fn create_thread(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let req: CreateThreadRequest = match read_json_exact(&headers, body).await {
+    let req: CreateThreadRequest = match read_body(&headers, body).await {
         Ok(req) => req,
         Err(err) => return err.into_response(),
     };
@@ -284,7 +292,7 @@ pub(crate) async fn resolve_thread(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let req: ResolveThreadRequest = match read_json_exact(&headers, body).await {
+    let req: ResolveThreadRequest = match read_body(&headers, body).await {
         Ok(req) => req,
         Err(err) => return err.into_response(),
     };
@@ -390,7 +398,7 @@ pub(crate) async fn create_comment(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let req: CreateCommentRequest = match read_json_exact(&headers, body).await {
+    let req: CreateCommentRequest = match read_body(&headers, body).await {
         Ok(req) => req,
         Err(err) => return err.into_response(),
     };
@@ -485,7 +493,7 @@ pub(crate) async fn edit_comment(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let req: PatchCommentRequest = match read_json_exact(&headers, body).await {
+    let req: PatchCommentRequest = match read_body(&headers, body).await {
         Ok(req) => req,
         Err(err) => return err.into_response(),
     };
@@ -629,7 +637,7 @@ pub(crate) async fn notify_mentions(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
-    let req: NotifyMentionsRequest = match read_json_exact(&headers, body).await {
+    let req: NotifyMentionsRequest = match read_body(&headers, body).await {
         Ok(req) => req,
         Err(err) => return err.into_response(),
     };

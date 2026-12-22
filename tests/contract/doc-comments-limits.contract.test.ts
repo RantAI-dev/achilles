@@ -1,10 +1,20 @@
-// Docs comments at their edges: the numbers inside an anchor. Both doors must answer alike.
+// Docs comments at their edges: the numbers inside an anchor and the request body size. Both doors
+// must answer alike.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
-import { anchorFor, docsPath, fieldsOf, send, threadInput } from "./doc-comments-fixtures.ts";
+import {
+  anchorFor,
+  createThread,
+  docsPath,
+  fieldsOf,
+  granted,
+  reply,
+  send,
+  threadInput,
+} from "./doc-comments-fixtures.ts";
 import { ownedDoc } from "./crdt-fixtures.ts";
-import { type ContractTarget, describeContract } from "./harness.ts";
-import type { Person } from "./org-fixtures.ts";
+import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
+import { json, type Person } from "./org-fixtures.ts";
 
 setDefaultTimeout(90_000);
 
@@ -73,6 +83,49 @@ describeContract("docs-comments", (target) => {
         }
       }
       expect(seen).toEqual(wanted);
+    });
+  });
+
+  describe("body size", () => {
+    test("L2: the largest valid thread, reply and edit fit the body limit", async () => {
+      const t = target();
+      const { owner, assetId } = await doc(t);
+      const mentionUserIds: string[] = [];
+      for (let i = 0; i < 20; i++) mentionUserIds.push(await granted(t, owner, assetId, "commenter"));
+      const body = "😀".repeat(4000);
+      const input = threadInput({ body, quotedText: "😀".repeat(500), mentionUserIds });
+      expect(Buffer.byteLength(JSON.stringify(input))).toBeGreaterThan(16 * 1024);
+
+      const thread = await createThread(t, owner, assetId, input);
+      expect(thread.rootComment.mentions).toHaveLength(20);
+      await reply(t, owner, assetId, thread.id, body, mentionUserIds);
+      const path = docsPath(assetId, `/comments/${thread.rootComment.id}`);
+      const edited = await send(t, owner, "PATCH", path, { body, mentionUserIds });
+      await json(edited, 200);
+    });
+
+    test("L3: a body over 32 KiB is 413 on every write, and one just under it is read", async () => {
+      const t = target();
+      const { owner, assetId } = await doc(t);
+      const thread = await createThread(t, owner, assetId);
+      const big = "a".repeat(32 * 1024);
+      const writes: [string, string, unknown][] = [
+        ["POST", "/comment-threads", threadInput({ body: big })],
+        ["POST", `/comment-threads/${thread.id}/comments`, { body: big }],
+        ["PATCH", `/comment-threads/${thread.id}`, { isResolved: true, padding: big }],
+        ["PATCH", `/comments/${thread.rootComment.id}`, { body: big }],
+        ["POST", "/mentions", { userIds: [big] }],
+      ];
+      for (const [method, rest, body] of writes) {
+        const res = await send(t, owner, method, docsPath(assetId, rest), body);
+        expect(`${method} ${rest}: ${res.status}`).toBe(`${method} ${rest}: 413`);
+        await expectErrorEnvelope(res, "payload_too_large");
+      }
+
+      const under = threadInput({ body: "a".repeat(30 * 1024) });
+      const res = await send(t, owner, "POST", docsPath(assetId, "/comment-threads"), under);
+      const envelope = await expectErrorEnvelope(res, "invalid_request");
+      expect(fieldsOf(envelope)).toEqual(["/body"]);
     });
   });
 });

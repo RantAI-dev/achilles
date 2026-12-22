@@ -3,7 +3,7 @@
 
 import { stableJsonString } from '../chatStoreCards';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
-import { errorResponse, fieldError, parseUuid } from '../http';
+import { DOCS_BODY_MAX_BYTES, errorResponse, fieldError, parseUuid } from '../http';
 import type { IdempotencyScope } from '../idempotencyStore';
 import { readWorkspaceBody } from '../workspaceBody';
 
@@ -28,7 +28,7 @@ export async function readShaped<T>(
   ctx: RequestContext,
   shape: (obj: Record<string, unknown>) => T | null,
 ): Promise<{ ok: true; value: T } | { ok: false; response: Response }> {
-  const read = await readWorkspaceBody(ctx);
+  const read = await readWorkspaceBody(ctx, DOCS_BODY_MAX_BYTES);
   if (!read.ok) return read;
   const value = shape(read.obj);
   return value === null
