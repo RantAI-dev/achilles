@@ -2,14 +2,16 @@
 //! the snapshots, the organization's storage and the blobs, then pins, jobs, outbox and audit.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use sqlx::PgConnection;
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::{Request, Seen, Target, Tx};
+use crate::compact::pins::{self, BlobStates};
 use crate::compact::steps::{self, ContentUpdated, HeadLock};
-use crate::compact::{MergePlan, commit, pins, prepare};
+use crate::compact::{MergePlan, commit, prepare};
 use crate::error::CrdtError;
 use crate::store::CrdtStore;
 use crate::versions::{Restored, VersionChange, VersionError, VersionGuard, list, name, state};
@@ -18,6 +20,15 @@ use crate::versions::{Restored, VersionChange, VersionError, VersionGuard, list,
 const LIMIT_SQL: &str = "SELECT set_config('statement_timeout', $1, true), \
      set_config('lock_timeout', $1, true), \
      set_config('idle_in_transaction_session_timeout', $2, true)";
+
+const IDLE_LIMIT_SQL: &str = "SELECT set_config('idle_in_transaction_session_timeout', $1, true)";
+
+/// How far the server's own statement deadline runs ahead of ours, so ours always passes first and
+/// a `57014` never arrives before it.
+const STATEMENT_GRACE_MILLIS: u128 = 100;
+
+/// How long after the statement deadline an idle transaction is ended.
+const IDLE_GRACE_MILLIS: u128 = 500;
 
 const POINT_HEAD_SQL: &str = "UPDATE crdt_heads SET current_snapshot_id = $3, \
      generation = generation + 1, last_seq = 0, compacted_seq = 0, pending_count = 0, \
@@ -111,17 +122,18 @@ pub(super) async fn under_lock(
         None => BTreeSet::new(),
     };
 
-    let incomplete = lacks_pins(tx, org, target_id, &target.blob_ids).await?;
+    let blobs = lock_blobs(tx, store, org, target_id, target, merged.as_deref()).await?;
     sqlx::query(POINT_HEAD_SQL)
         .bind(org)
         .bind(asset)
         .bind(target_id)
-        .bind(incomplete)
+        .bind(blobs.target.pending)
         .execute(&mut **tx)
         .await
         .map_err(CrdtError::from)?;
+    pins::insert_pins(tx, org, asset, target_id, &blobs.target.ready).await?;
     if let Some(plan) = &merged {
-        let new_pins = keep(tx, store, plan).await?;
+        let new_pins = keep(tx, plan, &blobs.kept).await?;
         // The pointer has left the row, and the kept blobs are locked, so the row and its pins go.
         if let Some(current) = replaced {
             steps::delete_snapshot(tx, org, asset, current).await?;
@@ -164,14 +176,23 @@ pub(super) async fn under_lock(
     }))
 }
 
+/// Ends the transaction if it sits idle past `limit`, set before the head lock is asked for.
+pub(super) async fn limit_idle(conn: &mut PgConnection, limit: Duration) -> Result<(), CrdtError> {
+    sqlx::query(IDLE_LIMIT_SQL)
+        .bind((limit.as_millis() + IDLE_GRACE_MILLIS).to_string())
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Gives PostgreSQL what is left of the limit for this transaction, in one round trip.
 async fn limit(conn: &mut PgConnection, deadline: Instant) -> Result<(), CrdtError> {
     let left = deadline.saturating_duration_since(Instant::now());
-    // Rounded up and never zero, because zero means no timeout.
-    let millis = left.as_micros().div_ceil(1_000).max(1);
+    // Rounded up. The grace also keeps it above zero, which would mean no timeout.
+    let millis = left.as_micros().div_ceil(1_000) + STATEMENT_GRACE_MILLIS;
     sqlx::query(LIMIT_SQL)
         .bind(millis.to_string())
-        .bind((millis + 500).to_string())
+        .bind((millis + IDLE_GRACE_MILLIS).to_string())
         .execute(conn)
         .await?;
     Ok(())
@@ -200,37 +221,54 @@ async fn merge_here(locked: &mut Locked<'_>) -> Result<Option<Box<MergePlan>>, V
     Ok(Some(Box::new(plan)))
 }
 
-/// Whether the version names a blob it does not pin that is ready or still uploading. The worker
-/// then pins it, as for any head.
-async fn lacks_pins(
-    conn: &mut PgConnection,
-    org: Uuid,
-    version: Uuid,
-    blob_ids: &BTreeSet<Uuid>,
-) -> Result<bool, CrdtError> {
-    let existing = pins::pinned_blobs(conn, org, version).await?;
-    let missing: BTreeSet<Uuid> = blob_ids.difference(&existing).copied().collect();
-    let states = pins::classify(conn, org, &missing).await?;
-    Ok(states.pending || !states.ready.is_empty())
+/// The pins this restore adds, their blobs locked.
+struct NewPins {
+    /// For the version restored to.
+    target: BlobStates,
+    /// For the merged checkpoint.
+    kept: BlobStates,
 }
 
-/// Keeps the merged state as a superseded version: pins its ready blobs, the one call of
-/// `release_and_pin` in this transaction (plan P2), and returns what is pinned.
+/// Releases and locks, in one step for both snapshots, the ready blobs they do not pin yet (plan
+/// P2), before any pin is inserted or deleted (plan P9). The restore pins the version's blobs itself:
+/// left to the worker, restoring to and fro could put that off until a blob is reclaimed.
+async fn lock_blobs(
+    conn: &mut PgConnection,
+    store: &CrdtStore,
+    org: Uuid,
+    version: Uuid,
+    target: &Target,
+    merged: Option<&MergePlan>,
+) -> Result<NewPins, CrdtError> {
+    let existing = pins::pinned_blobs(conn, org, version).await?;
+    let missing: BTreeSet<Uuid> = target.blob_ids.difference(&existing).copied().collect();
+    let mut target = pins::classify(conn, org, &missing).await?;
+    let mut kept = match merged {
+        Some(plan) => pins::classify(conn, org, &plan.blob_ids).await?,
+        None => BlobStates::default(),
+    };
+    let union: BTreeSet<Uuid> = target.ready.iter().chain(&kept.ready).copied().collect();
+    let union: Vec<Uuid> = union.into_iter().collect();
+    let present = pins::release_and_lock(conn, store.releaser.as_ref(), org, &union).await?;
+    target.ready.retain(|id| present.contains(id));
+    kept.ready.retain(|id| present.contains(id));
+    Ok(NewPins { target, kept })
+}
+
+/// Keeps the merged state as a superseded version: pins its locked blobs and returns them.
 async fn keep(
     tx: &mut Tx,
-    store: &CrdtStore,
     plan: &MergePlan,
+    blobs: &BlobStates,
 ) -> Result<BTreeSet<Uuid>, CrdtError> {
     let (org, asset, id) = (plan.org_id, plan.asset_id, plan.snapshot_id);
-    let states = pins::classify(tx, org, &plan.blob_ids).await?;
-    let pinned =
-        pins::release_and_pin(tx, store.releaser.as_ref(), org, asset, id, &states.ready).await?;
+    pins::insert_pins(tx, org, asset, id, &blobs.ready).await?;
     sqlx::query(SUPERSEDE_SQL)
         .bind(org)
         .bind(asset)
         .bind(id)
-        .bind(states.pending)
+        .bind(blobs.pending)
         .execute(&mut **tx)
         .await?;
-    Ok(pinned)
+    Ok(blobs.ready.iter().copied().collect())
 }
