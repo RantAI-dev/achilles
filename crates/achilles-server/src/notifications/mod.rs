@@ -6,6 +6,7 @@ mod calls_source;
 mod chat_reactions;
 mod chat_source;
 mod chat_threads;
+mod docs_source;
 mod handlers;
 pub(crate) mod preview;
 mod publisher;
@@ -26,6 +27,7 @@ use sqlx::PgPool;
 pub(crate) use calendar_source::CalendarNotificationSource;
 pub(crate) use calls_source::CallsNotificationSource;
 pub(crate) use chat_source::ChatNotificationSource;
+pub(crate) use docs_source::DocsNotificationSource;
 pub(crate) use publisher::GatewayNotificationPublisher;
 pub(crate) use workspace_source::WorkspaceNotificationSource;
 
