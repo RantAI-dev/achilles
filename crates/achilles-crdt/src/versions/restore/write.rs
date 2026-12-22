@@ -23,8 +23,8 @@ const LIMIT_SQL: &str = "SELECT set_config('statement_timeout', $1, true), \
 
 const IDLE_LIMIT_SQL: &str = "SELECT set_config('idle_in_transaction_session_timeout', $1, true)";
 
-/// How far the server's own statement deadline runs ahead of ours, so ours always passes first and
-/// a `57014` never arrives before it.
+/// How much later than the deadline here PostgreSQL ends a statement, so a `57014` never arrives
+/// before the deadline has passed.
 const STATEMENT_GRACE_MILLIS: u128 = 100;
 
 /// How long after the statement deadline an idle transaction is ended.
