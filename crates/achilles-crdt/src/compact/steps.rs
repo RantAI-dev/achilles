@@ -27,7 +27,7 @@ const LOCK_ASSET_SQL: &str =
     "SELECT 1 FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR SHARE";
 
 const LOCK_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id, \
-     compaction_failures::bigint FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
+     compaction_failures::bigint, pins_incomplete FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
 
 const LOCK_SNAPSHOT_SQL: &str =
     "SELECT kind FROM crdt_snapshots WHERE org_id = $1 AND id = $2 FOR UPDATE";
@@ -85,6 +85,7 @@ pub(crate) struct HeadLock {
     pub(crate) current_snapshot_id: Option<Uuid>,
     /// `compaction_failures` as the lock read it. A re-pin that leaves blobs pending counts one more.
     pub(crate) compaction_failures: i64,
+    pub(crate) pins_incomplete: bool,
 }
 
 impl HeadLock {
@@ -121,19 +122,20 @@ pub(crate) async fn lock_head(
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Option<HeadLock>, CrdtError> {
-    let row: Option<(i64, i64, i64, Option<Uuid>, i64)> = sqlx::query_as(LOCK_HEAD_SQL)
+    let row: Option<(i64, i64, i64, Option<Uuid>, i64, bool)> = sqlx::query_as(LOCK_HEAD_SQL)
         .bind(org_id)
         .bind(asset_id)
         .fetch_optional(conn)
         .await?;
     Ok(row.map(
-        |(generation, last_seq, compacted_seq, current_snapshot_id, compaction_failures)| {
+        |(generation, last_seq, compacted_seq, current_snapshot_id, failures, pins_incomplete)| {
             HeadLock {
                 generation,
                 last_seq,
                 compacted_seq,
                 current_snapshot_id,
-                compaction_failures,
+                compaction_failures: failures,
+                pins_incomplete,
             }
         },
     ))

@@ -92,25 +92,7 @@ async fn merge(store: &CrdtStore, plan: MergePlan) -> Result<CompactOutcome, Crd
     if !steps::lock_asset(&mut tx, org, asset).await? {
         return abandon(tx, CompactOutcome::Gone).await;
     }
-    let meta = SnapshotMeta {
-        id: plan.snapshot_id,
-        org_id: org,
-        asset_id: asset,
-        size_bytes: plan.size_bytes,
-        sha256: plan.sha256,
-        storage_backend: StorageBackend::Pg,
-        storage_key: None,
-    };
-    steps::insert_snapshot(
-        &mut tx,
-        store.snapshots.as_ref(),
-        &meta,
-        plan.kind.snapshot_kind(),
-        plan.generation,
-        plan.last_seq,
-        &plan.stored,
-    )
-    .await?;
+    insert_merged(&mut tx, store, &plan).await?;
 
     let Some(head) = steps::lock_head(&mut tx, org, asset).await? else {
         return abandon(tx, CompactOutcome::Gone).await;
@@ -123,19 +105,64 @@ async fn merge(store: &CrdtStore, plan: MergePlan) -> Result<CompactOutcome, Crd
         return abandon(tx, CompactOutcome::Conflicted).await;
     }
 
+    apply_merged(&mut tx, store, &plan, plan.kind.snapshot_kind()).await?;
+    tx.commit().await?;
+    wake_outbox(store);
+    Ok(CompactOutcome::Compacted {
+        snapshot_id: plan.snapshot_id,
+        compacted_seq: plan.last_seq,
+    })
+}
+
+/// Inserts the snapshot row and payload of `plan`. The caller has locked the asset, not yet the head.
+pub(crate) async fn insert_merged(
+    tx: &mut Transaction<'static, Postgres>,
+    store: &CrdtStore,
+    plan: &MergePlan,
+) -> Result<(), CrdtError> {
+    let meta = SnapshotMeta {
+        id: plan.snapshot_id,
+        org_id: plan.org_id,
+        asset_id: plan.asset_id,
+        size_bytes: plan.size_bytes,
+        sha256: plan.sha256,
+        storage_backend: StorageBackend::Pg,
+        storage_key: None,
+    };
+    steps::insert_snapshot(
+        tx,
+        store.snapshots.as_ref(),
+        &meta,
+        plan.kind.snapshot_kind(),
+        plan.generation,
+        plan.last_seq,
+        &plan.stored,
+    )
+    .await
+}
+
+/// Moves the head to the inserted snapshot of `plan` and writes the outbox row with `reason`. The
+/// caller holds the head lock and has found the head unchanged.
+pub(crate) async fn apply_merged(
+    tx: &mut Transaction<'static, Postgres>,
+    store: &CrdtStore,
+    plan: &MergePlan,
+    reason: &'static str,
+) -> Result<(), CrdtError> {
+    let (org, asset) = (plan.org_id, plan.asset_id);
     // The previous snapshot is locked after the head. It is deleted only when it is `working`.
     let replaced = match plan.current_snapshot_id {
-        Some(previous) => previous_working(&mut tx, org, previous).await?,
+        Some(previous) => previous_working(tx, org, previous).await?,
         None => None,
     };
     let old_pins = match replaced {
-        Some(previous) => pins::pinned_blobs(&mut tx, org, previous).await?,
+        Some(previous) => pins::pinned_blobs(tx, org, previous).await?,
         None => BTreeSet::new(),
     };
 
-    let states = pins::classify(&mut tx, org, &plan.blob_ids).await?;
+    let states = pins::classify(tx, org, &plan.blob_ids).await?;
     steps::move_head(
-        &mut tx,
+        tx,
         org,
         asset,
         &HeadMove {
@@ -149,12 +176,12 @@ async fn merge(store: &CrdtStore, plan: MergePlan) -> Result<CompactOutcome, Crd
     )
     .await?;
     if let Some(previous) = replaced {
-        steps::delete_snapshot(&mut tx, org, asset, previous).await?;
+        steps::delete_snapshot(tx, org, asset, previous).await?;
     }
-    steps::delete_updates_through(&mut tx, org, asset, plan.generation, plan.last_seq).await?;
+    steps::delete_updates_through(tx, org, asset, plan.generation, plan.last_seq).await?;
 
     let pinned = pins::release_and_pin(
-        &mut tx,
+        tx,
         store.releaser.as_ref(),
         org,
         asset,
@@ -163,11 +190,11 @@ async fn merge(store: &CrdtStore, plan: MergePlan) -> Result<CompactOutcome, Crd
     )
     .await?;
     if replaced.is_some() {
-        pins::reclaim_dropped(&mut tx, org, &old_pins, &pinned).await?;
+        pins::reclaim_dropped(tx, org, &old_pins, &pinned).await?;
     }
 
     steps::insert_content_updated(
-        &mut tx,
+        tx,
         &ContentUpdated {
             org_id: org,
             asset_id: asset,
@@ -175,16 +202,10 @@ async fn merge(store: &CrdtStore, plan: MergePlan) -> Result<CompactOutcome, Crd
             generation: plan.generation,
             snapshot_id: plan.snapshot_id,
             compacted_seq: plan.last_seq,
-            reason: plan.kind.snapshot_kind(),
+            reason,
         },
     )
-    .await?;
-    tx.commit().await?;
-    wake_outbox(store);
-    Ok(CompactOutcome::Compacted {
-        snapshot_id: plan.snapshot_id,
-        compacted_seq: plan.last_seq,
-    })
+    .await
 }
 
 /// Re-pins the current snapshot (plan item 25a): pins the ready blobs its content references that no
@@ -264,7 +285,7 @@ async fn previous_working(
 }
 
 /// Wakes the outbox dispatcher after a commit. A wake with no waiter is kept for the next one.
-fn wake_outbox(store: &CrdtStore) {
+pub(crate) fn wake_outbox(store: &CrdtStore) {
     if let Some(wake) = &store.outbox_wake {
         wake.notify_one();
     }

@@ -13,12 +13,13 @@ use uuid::Uuid;
 use crate::codec;
 use crate::compact::merge;
 use crate::compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan, RepinPlan};
+use crate::config::CrdtConfig;
 use crate::error::CrdtError;
 use crate::extract::CompactionExtractor;
 use crate::snapshot::snapshot_meta;
 use crate::store::CrdtStore;
 
-const READ_ONLY_SQL: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
+pub(crate) const READ_ONLY_SQL: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY";
 
 const ASSET_SQL: &str = "SELECT org_id, kind FROM workspace_assets WHERE id = $1";
 
@@ -95,12 +96,12 @@ pub(crate) fn route(
 
 /// One head row as prepare reads it.
 #[derive(Debug, Clone, Copy)]
-struct HeadRead {
-    org_id: Uuid,
-    generation: i64,
-    last_seq: i64,
-    compacted_seq: i64,
-    current_snapshot_id: Option<Uuid>,
+pub(crate) struct HeadRead {
+    pub(crate) org_id: Uuid,
+    pub(crate) generation: i64,
+    pub(crate) last_seq: i64,
+    pub(crate) compacted_seq: i64,
+    pub(crate) current_snapshot_id: Option<Uuid>,
     pins_incomplete: bool,
     current: Current,
 }
@@ -180,31 +181,63 @@ pub(crate) async fn prepare(
             }))
         }
         Route::Merge => {
-            let payloads: Vec<&[u8]> = updates.iter().map(|(_, bytes)| bytes.as_slice()).collect();
-            let merged_bytes = to_i64(payloads.iter().map(|bytes| bytes.len()).sum::<usize>());
-            let doc = merge::replay(base.as_deref(), &payloads)?;
-            let encoded = merge::encode(&doc, store.config.max_snapshot_bytes)?;
-            let extracted = extractor.extract(&doc)?;
-            let stored = merge::compress(&encoded, store.config.zstd_level)?;
-            Ok(Prepared::Merge(MergePlan {
-                org_id,
+            let input = MergeInput {
+                head,
                 asset_id,
                 asset_kind,
                 kind,
-                generation: head.generation,
-                compacted_seq: head.compacted_seq,
-                current_snapshot_id: head.current_snapshot_id,
-                last_seq: head.last_seq,
-                merged_count: to_i64(updates.len()),
-                merged_bytes,
-                snapshot_id: Uuid::now_v7(),
-                size_bytes: to_i64(stored.len()),
-                sha256: codec::digest(&stored),
-                stored,
-                blob_ids: extracted.blob_ids,
-            }))
+                base,
+                updates,
+            };
+            build_merge(&input, extractor.as_ref(), &store.config).map(Prepared::Merge)
         }
     }
+}
+
+/// What a merge reads, so that it can also run on a blocking thread.
+pub(crate) struct MergeInput {
+    pub(crate) head: HeadRead,
+    pub(crate) asset_id: Uuid,
+    pub(crate) asset_kind: AssetKind,
+    pub(crate) kind: CompactKind,
+    pub(crate) base: Option<Vec<u8>>,
+    pub(crate) updates: Vec<(i64, Vec<u8>)>,
+}
+
+/// Merges the pending updates of `input` and extracts the content. It touches no database.
+pub(crate) fn build_merge(
+    input: &MergeInput,
+    extractor: &dyn CompactionExtractor,
+    config: &CrdtConfig,
+) -> Result<MergePlan, CrdtError> {
+    let head = &input.head;
+    let payloads: Vec<&[u8]> = input
+        .updates
+        .iter()
+        .map(|(_, bytes)| bytes.as_slice())
+        .collect();
+    let merged_bytes = to_i64(payloads.iter().map(|bytes| bytes.len()).sum::<usize>());
+    let doc = merge::replay(input.base.as_deref(), &payloads)?;
+    let encoded = merge::encode(&doc, config.max_snapshot_bytes)?;
+    let extracted = extractor.extract(&doc)?;
+    let stored = merge::compress(&encoded, config.zstd_level)?;
+    Ok(MergePlan {
+        org_id: head.org_id,
+        asset_id: input.asset_id,
+        asset_kind: input.asset_kind,
+        kind: input.kind,
+        generation: head.generation,
+        compacted_seq: head.compacted_seq,
+        current_snapshot_id: head.current_snapshot_id,
+        last_seq: head.last_seq,
+        merged_count: to_i64(input.updates.len()),
+        merged_bytes,
+        snapshot_id: Uuid::now_v7(),
+        size_bytes: to_i64(stored.len()),
+        sha256: codec::digest(&stored),
+        stored,
+        blob_ids: extracted.blob_ids,
+    })
 }
 
 /// The blob ids the content of `base` references, as the extractor reads them (plan item 25a).
@@ -217,7 +250,7 @@ fn referenced_blobs(
 }
 
 /// The asset's org and kind. `None` when no asset has `asset_id`.
-async fn asset_of(
+pub(crate) async fn asset_of(
     conn: &mut PgConnection,
     asset_id: Uuid,
 ) -> Result<Option<(Uuid, AssetKind)>, CrdtError> {
@@ -238,7 +271,7 @@ async fn asset_of(
 /// and pins flag, then the kind of that snapshot.
 type HeadColumns = (i64, i64, i64, Option<Uuid>, bool, Option<String>);
 
-async fn head_of(
+pub(crate) async fn head_of(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
@@ -264,7 +297,7 @@ async fn head_of(
 }
 
 /// The updates of the head's generation with `C < seq <= L`, ascending.
-async fn pending_updates(
+pub(crate) async fn pending_updates(
     conn: &mut PgConnection,
     head: &HeadRead,
     asset_id: Uuid,
@@ -281,7 +314,7 @@ async fn pending_updates(
 }
 
 /// The decompressed bytes of the snapshot `snapshot_id`, checked and bounded by the store's limits.
-async fn load_snapshot(
+pub(crate) async fn load_snapshot(
     conn: &mut PgConnection,
     store: &CrdtStore,
     org_id: Uuid,
@@ -293,7 +326,7 @@ async fn load_snapshot(
 }
 
 /// A count or a byte length as the `bigint` columns hold it.
-fn to_i64(n: impl TryInto<i64>) -> i64 {
+pub(crate) fn to_i64(n: impl TryInto<i64>) -> i64 {
     n.try_into().unwrap_or(i64::MAX)
 }
 
