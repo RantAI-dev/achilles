@@ -1,5 +1,5 @@
-//! Document sync routes (`/v1/crdt/{assetId}/*`): the scoped ticket, the whole-state
-//! read and the document socket. The room engine lives in `achilles-collab`; this module
+//! Document routes (`/v1/crdt/{assetId}/*`): the scoped ticket, the whole-state read, the
+//! document socket and the version history. The room engine lives in `achilles-collab`; this module
 //! wires it to the store, the Docs handler and the workspace access check.
 
 pub mod access;
@@ -7,6 +7,7 @@ pub mod boot;
 pub mod handlers;
 pub(crate) mod revocation;
 mod transport;
+pub(crate) mod versions;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,7 +20,7 @@ use achilles_realtime::ticket::TicketStore;
 use achilles_workspace::WorkspaceService;
 use axum::Router;
 use axum::extract::FromRef;
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use tokio::sync::Semaphore;
 
 use crate::auth::AuthState;
@@ -100,4 +101,12 @@ pub fn router() -> Router<CrdtState> {
         )
         .route("/v1/crdt/{assetId}/state", get(handlers::document_state))
         .route("/v1/crdt/{assetId}/ws", get(handlers::document_socket))
+        .route(
+            "/v1/crdt/{assetId}/versions",
+            get(versions::list_document_versions).post(versions::name_live_document_version),
+        )
+        .route(
+            "/v1/crdt/{assetId}/versions/{versionId}",
+            patch(versions::name_document_version),
+        )
 }

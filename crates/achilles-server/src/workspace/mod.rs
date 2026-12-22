@@ -75,7 +75,7 @@ pub(super) fn field_error(field: &str, message: &str) -> achilles_workspace::Wor
 }
 
 /// Parses one UUID request value, naming its field when it is not a UUID.
-pub(super) fn parse_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn parse_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| ApiError::from(field_error(field, "Use a valid UUID.")))
 }
 
@@ -95,7 +95,7 @@ pub(super) async fn read_json<T: DeserializeOwned>(
 /// Like [`read_json`], but deserializes the body bytes straight into `T` instead of through a
 /// JSON value, so a duplicated field is refused like the demo door's strict object read
 /// instead of silently keeping the last spelling.
-pub(super) async fn read_json_exact<T: DeserializeOwned>(
+pub(crate) async fn read_json_exact<T: DeserializeOwned>(
     headers: &HeaderMap,
     body: Body,
 ) -> Result<T, ApiError> {
@@ -119,7 +119,7 @@ pub(super) async fn read_json_exact<T: DeserializeOwned>(
 }
 
 /// One percent-decoded query value by name, without requiring the `query` extractor.
-pub(super) fn query_value(uri: &Uri, name: &str) -> Option<String> {
+pub(crate) fn query_value(uri: &Uri, name: &str) -> Option<String> {
     let query = uri.query()?;
     for pair in query.split('&') {
         if pair.is_empty() {
