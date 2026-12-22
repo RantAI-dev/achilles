@@ -32,6 +32,8 @@ pub struct Config {
     pub workspace: WorkspaceConfig,
     /// `ACHILLES_CRDT_MAX_FRAME_BYTES`: the document socket frame cap.
     pub crdt: CrdtSettings,
+    /// `ACHILLES_OFFICE_MAX_CONCURRENT_JOBS`: parallel Office import/export jobs.
+    pub office: OfficeConfig,
 }
 
 /// PostgreSQL connection pool configuration with redacted URL debug output.
@@ -107,6 +109,7 @@ pub use crate::crdt_config::CrdtSettings;
 /// Re-exported so `config` names the whole config surface in one place.
 pub use crate::ip_cidr::IpCidr;
 pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
+pub use crate::office_config::OfficeConfig;
 pub use crate::recording_config::RecordingConfig;
 pub use crate::s3_config::S3Config;
 pub use crate::workspace_config::WorkspaceConfig;
@@ -314,6 +317,7 @@ impl Config {
         let recording_template_url = crate::recording_config::parse_template_url(&non_empty)?;
         let workspace = crate::workspace_config::parse(&non_empty)?;
         let crdt = crate::crdt_config::parse(&non_empty)?;
+        let office = crate::office_config::parse(&non_empty)?;
 
         Ok(Self {
             host,
@@ -345,6 +349,7 @@ impl Config {
             recording_template_url,
             workspace,
             crdt,
+            office,
         })
     }
 }

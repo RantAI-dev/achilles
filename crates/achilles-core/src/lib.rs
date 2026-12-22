@@ -14,6 +14,7 @@ pub mod ip_cidr;
 pub mod mail;
 pub mod media_config;
 pub mod meetings;
+pub mod office_config;
 pub mod recording_config;
 pub mod request_id;
 pub mod s3_config;

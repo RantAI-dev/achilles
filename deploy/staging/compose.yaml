@@ -109,6 +109,7 @@ services:
       ACHILLES_RECORDING_ORG_QUOTA_BYTES: ${ACHILLES_RECORDING_ORG_QUOTA_BYTES:-}
       # Each organization's Workspace storage quota. Empty means the server default, 50 GiB.
       ACHILLES_WORKSPACE_ORG_QUOTA_BYTES: ${ACHILLES_WORKSPACE_ORG_QUOTA_BYTES:-}
+      ACHILLES_OFFICE_MAX_CONCURRENT_JOBS: ${ACHILLES_OFFICE_MAX_CONCURRENT_JOBS:-}
       # Empty means the server default (25 MiB; the server treats an empty value as unset).
       # staging.env can raise it (50 MiB) until multipart uploads ship (W4-12m).
       ACHILLES_BLOB_MAX_SIZE_BYTES: ${ACHILLES_BLOB_MAX_SIZE_BYTES:-}
