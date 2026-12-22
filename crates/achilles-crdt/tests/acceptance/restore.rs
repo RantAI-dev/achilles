@@ -18,7 +18,7 @@ use crate::compaction_support::{
 };
 use crate::duplicate_race::wait_for_lock_waits;
 use crate::support::{self, Snap};
-use crate::version_support::{Allow, Doc, Refuse, bookkeeping, refused, restored};
+use crate::version_support::{Allow, Doc, Refuse, bookkeeping, patient, refused, restored};
 
 /// A document named at `one`, then edited to `one two`. Returns it with its writer and the version.
 async fn edited_after_a_version() -> (Doc, Writer, Uuid) {
@@ -331,7 +331,8 @@ async fn b20_the_head_is_flagged_for_a_blob_the_target_lacks_only_while_the_blob
 async fn b20_a_blob_that_became_ready_is_pinned_by_the_restore_itself() {
     let doc = Doc::new().await;
     let releaser = RecordingReleaser::new();
-    let store = compaction_support::store(doc.pool()).with_reservation_releaser(releaser.clone());
+    let store =
+        patient(compaction_support::store(doc.pool())).with_reservation_releaser(releaser.clone());
     let mut writer = Writer::default();
     let uploaded = pending_blob(doc.pool(), doc.org, 10).await;
     doc.write(&[writer.text("one"), writer.blob_entry("a", uploaded)])

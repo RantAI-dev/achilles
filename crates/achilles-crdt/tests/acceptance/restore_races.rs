@@ -28,7 +28,7 @@ use crate::compaction_support::{
 use crate::duplicate_race::wait_for_lock_waits;
 use crate::reservation_ledger::{pin, reserve_row};
 use crate::support;
-use crate::version_support::{Allow, Between, Doc, Relay, refused, restored};
+use crate::version_support::{Allow, Between, Doc, Relay, patient, refused, restored};
 
 async fn edited_after_a_version() -> (Doc, Writer, Uuid) {
     let doc = Doc::new().await;
@@ -366,7 +366,7 @@ async fn a_restore_ended_to_break_a_deadlock_runs_again() {
     tokio::time::sleep(Duration::from_millis(1_200)).await;
     let guard = Arc::new(Allow::default());
     let restoring = tokio::spawn({
-        let store = compaction_support::store(doc.pool())
+        let store = patient(compaction_support::store(doc.pool()))
             .with_reservation_releaser(Arc::new(PgUploadReservationReleaser));
         let (scope, guard) = (doc.scope(), guard.clone());
         async move {
@@ -737,11 +737,8 @@ async fn restore_with_lost_reply(
     lands: bool,
 ) -> (tokio::task::JoinHandle<RestoreOutcome>, Arc<Notify>) {
     let (started, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    let store = compaction_support::store(doc.pool()).with_commit_seam_for_test(lost_reply(
-        started.clone(),
-        release.clone(),
-        lands,
-    ));
+    let store = patient(compaction_support::store(doc.pool()))
+        .with_commit_seam_for_test(lost_reply(started.clone(), release.clone(), lands));
     let scope = doc.scope();
     let restoring = tokio::spawn(async move {
         store
