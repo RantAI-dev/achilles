@@ -880,3 +880,112 @@ async fn a_handler_registered_with_a_quota_guard_releases_through_it() {
     );
     f.finish().await;
 }
+
+/// Answers "no reservation" to a job's first read and "reserved" to every later one, as when a
+/// reservation commits while the job waits for the blob row. Records what the job then calls.
+#[derive(Clone, Default)]
+struct ReservedLate {
+    reads: Arc<Mutex<u32>>,
+    calls: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl BlobQuotaGuard for ReservedLate {
+    fn reserve<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+        _size_bytes: i64,
+        _ttl: Duration,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            self.calls.lock().unwrap().push("release");
+            Ok(())
+        })
+    }
+
+    fn extend<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn drop_registrations<'a>(
+        &'a self,
+        conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async move {
+            sqlx::query("DELETE FROM quota_guard_registrations WHERE blob_id = $1")
+                .bind(blob_id)
+                .execute(&mut *conn)
+                .await?;
+            self.calls.lock().unwrap().push("drop_registrations");
+            Ok(())
+        })
+    }
+
+    fn has_reservation<'a>(
+        &'a self,
+        _conn: &'a mut sqlx::PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool, BlobError>> {
+        Box::pin(async move {
+            let mut reads = self.reads.lock().unwrap();
+            *reads += 1;
+            Ok(*reads > 1)
+        })
+    }
+}
+
+#[tokio::test]
+async fn reclaim_stops_at_a_reservation_that_appears_before_the_row_lock() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    sqlx::raw_sql(
+        "CREATE TABLE quota_guard_registrations \
+           (blob_id uuid NOT NULL REFERENCES blobs (id) ON DELETE NO ACTION)",
+    )
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let blob_id = insert_blob_row(&f, org_id, user_id, "ready").await;
+    let key = format!("blobs/{org_id}/{blob_id}/attempt");
+    f.store.put(&key, b"bytes", "image/png", "x.png");
+    sqlx::query("INSERT INTO quota_guard_registrations (blob_id) VALUES ($1)")
+        .bind(blob_id)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+
+    let guard = ReservedLate::default();
+    let handler = BlobReclaimHandler::new().with_quota_guard(Arc::new(guard.clone()));
+    run_reclaim(&f, &handler, org_id, blob_id).await;
+
+    assert_eq!(*guard.calls.lock().unwrap(), Vec::<&str>::new());
+    assert_eq!(*guard.reads.lock().unwrap(), 2);
+    assert_eq!(blob_count(&f, blob_id).await, 1, "the row stays");
+    let registrations: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM quota_guard_registrations WHERE blob_id = $1")
+            .bind(blob_id)
+            .fetch_one(&f.db.pool)
+            .await
+            .unwrap();
+    assert_eq!(registrations, 1, "the registration stays");
+    f.finish().await;
+}

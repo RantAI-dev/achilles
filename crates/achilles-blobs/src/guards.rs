@@ -111,6 +111,18 @@ pub trait BlobQuotaGuard: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// Deletes what only permits fetching the blob, such as its registrations as a document
+    /// image. `blob.reclaim` calls it under the blob row lock, just before it deletes the row; a
+    /// reference that keeps the blob rolls this back with the delete. The default does nothing.
+    fn drop_registrations<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        Box::pin(async { Ok(()) })
+    }
+
     /// Whether `blob_id` still has a reservation, checked without locking the org row. The
     /// default is `false`: a guard that never reserves never defers a reclaim.
     fn has_reservation<'a>(
