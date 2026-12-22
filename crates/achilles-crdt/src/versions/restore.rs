@@ -217,6 +217,8 @@ async fn attempt_write(
     if let Some(plan) = seen.as_ref().and_then(|seen| seen.merged.as_deref()) {
         commit::insert_merged(&mut tx, store, plan).await?;
     }
+    // PostgreSQL can grant the head lock and lose the connection before the server hears of it.
+    write::limit_idle(&mut tx, store.config.restore_lock_limit).await?;
     let head = steps::lock_head(&mut tx, org, asset).await?;
 
     let deadline = Instant::now() + store.config.restore_lock_limit;
@@ -248,6 +250,11 @@ async fn attempt_write(
             },
         })),
         done => {
+            // A statement cut off by the deadline may still be running. Its late 57014 would fail
+            // the rollback although PostgreSQL has released the locks, so take that reply first.
+            if done.is_err() {
+                let _ = sqlx::Connection::ping(&mut *tx).await;
+            }
             if let Err(err) = tx.rollback().await {
                 tracing::warn!(asset_id = %asset, error = %err, "rolling back a restore failed");
             }

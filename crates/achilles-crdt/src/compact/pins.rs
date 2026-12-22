@@ -80,14 +80,28 @@ pub(crate) async fn pinned_blobs(
 
 /// Releases the upload reservations of the `ready` blobs, then pins the ones still present. The
 /// order is the plan's (item 21): the release runs before any pin row is inserted, so the releaser
-/// sees the pins as they were. The ready blobs are locked `FOR KEY SHARE` in id order, which keeps a
-/// concurrent blob delete from slipping between the check and the pin. Returns the blobs pinned.
+/// sees the pins as they were. Returns the blobs pinned.
 pub(crate) async fn release_and_pin(
     conn: &mut PgConnection,
     releaser: &dyn UploadReservationReleaser<PgConnection>,
     org_id: Uuid,
     asset_id: Uuid,
     snapshot_id: Uuid,
+    ready: &[Uuid],
+) -> Result<BTreeSet<Uuid>, CrdtError> {
+    let present = release_and_lock(conn, releaser, org_id, ready).await?;
+    let ids: Vec<Uuid> = present.iter().copied().collect();
+    insert_pins(conn, org_id, asset_id, snapshot_id, &ids).await?;
+    Ok(present)
+}
+
+/// Releases the upload reservations of the `ready` blobs, then locks them `FOR KEY SHARE` in id
+/// order, which keeps a concurrent blob delete from slipping between the check and the pin. Returns
+/// the blobs still present.
+pub(crate) async fn release_and_lock(
+    conn: &mut PgConnection,
+    releaser: &dyn UploadReservationReleaser<PgConnection>,
+    org_id: Uuid,
     ready: &[Uuid],
 ) -> Result<BTreeSet<Uuid>, CrdtError> {
     releaser.release_pinned(&mut *conn, org_id, ready).await?;
@@ -97,25 +111,36 @@ pub(crate) async fn release_and_pin(
     let locked: Vec<Uuid> = sqlx::query_scalar(LOCK_READY_SQL)
         .bind(org_id)
         .bind(ready.to_vec())
-        .fetch_all(&mut *conn)
+        .fetch_all(conn)
         .await?;
-    let present: BTreeSet<Uuid> = locked.iter().copied().collect();
+    let present: BTreeSet<Uuid> = locked.into_iter().collect();
     for id in ready.iter().filter(|id| !present.contains(id)) {
         tracing::warn!(blob_id = %id, "blob disappeared before it was pinned");
     }
-    if locked.is_empty() {
-        return Ok(BTreeSet::new());
+    Ok(present)
+}
+
+/// Inserts the pin rows of `snapshot_id` for blobs that [`release_and_lock`] returned.
+pub(crate) async fn insert_pins(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    asset_id: Uuid,
+    snapshot_id: Uuid,
+    blob_ids: &[Uuid],
+) -> Result<(), CrdtError> {
+    if blob_ids.is_empty() {
+        return Ok(());
     }
-    let row_ids: Vec<Uuid> = locked.iter().map(|_| Uuid::now_v7()).collect();
+    let row_ids: Vec<Uuid> = blob_ids.iter().map(|_| Uuid::now_v7()).collect();
     sqlx::query(INSERT_PINS_SQL)
         .bind(row_ids)
         .bind(org_id)
         .bind(asset_id)
         .bind(snapshot_id)
-        .bind(locked.clone())
+        .bind(blob_ids.to_vec())
         .execute(conn)
         .await?;
-    Ok(present)
+    Ok(())
 }
 
 /// Schedules `blob.reclaim` for each blob that `old` pins and `new` does not (plan item 21). It runs
