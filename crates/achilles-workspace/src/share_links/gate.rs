@@ -52,7 +52,7 @@ const MAX_GATE_ATTEMPTS: u32 = 3;
 /// lock (and the link row lock, for a change) already. A missing membership, or one that is not
 /// active, is `PermissionDenied`: refused as for a person without access. A missing Space or
 /// team row locks nothing: the access read that follows decides, as today.
-pub(super) async fn lock_access_inputs(
+pub(crate) async fn lock_access_inputs(
     conn: &mut PgConnection,
     org_id: Uuid,
     caller_user_id: Uuid,

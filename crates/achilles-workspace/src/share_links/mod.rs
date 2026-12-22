@@ -8,7 +8,7 @@
 pub mod access;
 mod create;
 mod expiry;
-mod gate;
+pub(crate) mod gate;
 mod list;
 mod outbox;
 mod read;
