@@ -137,17 +137,7 @@ async fn begin_read(store: &CrdtStore) -> Result<Tx, CrdtError> {
 /// Loads and extracts the version before anything is written (plan item 19), so one that cannot be
 /// read never becomes the head.
 async fn load_target(store: &CrdtStore, request: &Request<'_>) -> Result<Target, VersionError> {
-    let (org, asset) = (request.scope.org_id, request.scope.asset_id);
-    // One snapshot for the check and the bytes, so a version thinned in between is not an error.
-    let mut tx = begin_read(store).await?;
-    let found = prepare::asset_of(&mut tx, asset).await?;
-    let Some((_, asset_kind)) = found.filter(|(owner, _)| *owner == org) else {
-        return Err(VersionError::NotFound);
-    };
-    checked_head(&mut tx, request).await?;
-    let bytes = prepare::load_snapshot(&mut tx, store, org, request.version_id).await?;
-    tx.commit().await.map_err(CrdtError::from)?;
-
+    let (asset_kind, bytes) = load_version(store, request).await?;
     let extractor = store
         .extractors
         .get(&asset_kind)
@@ -160,17 +150,31 @@ async fn load_target(store: &CrdtStore, request: &Request<'_>) -> Result<Target,
     })
 }
 
+/// The asset's kind and the version's bytes, once it has passed the checks.
+async fn load_version(
+    store: &CrdtStore,
+    request: &Request<'_>,
+) -> Result<(AssetKind, Vec<u8>), VersionError> {
+    let (org, asset) = (request.scope.org_id, request.scope.asset_id);
+    // One snapshot for the check and the bytes, so a version thinned in between is not an error.
+    let mut tx = begin_read(store).await?;
+    let found = prepare::asset_of(&mut tx, asset).await?;
+    let Some((_, asset_kind)) = found.filter(|(owner, _)| *owner == org) else {
+        return Err(VersionError::NotFound);
+    };
+    checked_head(&mut tx, request).await?;
+    let bytes = prepare::load_snapshot(&mut tx, store, org, request.version_id).await?;
+    tx.commit().await.map_err(CrdtError::from)?;
+    Ok((asset_kind, bytes))
+}
+
 /// The read phase of one attempt: the checks, then the merge outside any transaction (plan P3).
 async fn read(
     store: &CrdtStore,
     request: &Request<'_>,
     target: &Target,
 ) -> Result<Seen, VersionError> {
-    let mut tx = begin_read(store).await?;
-    let head = checked_head(&mut tx, request).await?;
-    let asset = request.scope.asset_id;
-    let pending = state::pending_of(store, &mut tx, asset, target.asset_kind, head).await?;
-    tx.commit().await.map_err(CrdtError::from)?;
+    let (head, pending) = read_pending(store, request, target.asset_kind).await?;
     let merged = match pending {
         Some(merge) => Some(Box::new(
             state::merged(&mut state::start_merge(store, merge)).await?,
@@ -178,6 +182,20 @@ async fn read(
         None => None,
     };
     Ok(Seen { head, merged })
+}
+
+/// The checked head and what a merge of it needs, in one read-only transaction.
+async fn read_pending(
+    store: &CrdtStore,
+    request: &Request<'_>,
+    asset_kind: AssetKind,
+) -> Result<(HeadRead, Option<state::Merge>), VersionError> {
+    let mut tx = begin_read(store).await?;
+    let head = checked_head(&mut tx, request).await?;
+    let asset = request.scope.asset_id;
+    let pending = state::pending_of(store, &mut tx, asset, asset_kind, head).await?;
+    tx.commit().await.map_err(CrdtError::from)?;
+    Ok((head, pending))
 }
 
 /// The write transaction of one attempt, up to its commit. `None` when the head no longer reads what
