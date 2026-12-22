@@ -6,10 +6,10 @@
 //! The submodules: `prepare` (the read and the decision), `merge` (the byte-level merge), `commit`
 //! (the transactions), `steps` (the SQL steps W4-3b reuses) and `pins` (blob pins and reclaim).
 
-mod commit;
-mod merge;
+pub(crate) mod commit;
+pub(crate) mod merge;
 pub(crate) mod pins;
-mod prepare;
+pub(crate) mod prepare;
 pub(crate) mod steps;
 
 use std::collections::BTreeSet;
@@ -84,30 +84,30 @@ pub enum Prepared {
 /// `(G, C, S)`.
 #[derive(Debug)]
 pub struct MergePlan {
-    org_id: Uuid,
-    asset_id: Uuid,
+    pub(crate) org_id: Uuid,
+    pub(crate) asset_id: Uuid,
     /// The asset's kind. It names the extractor and the outbox payload.
-    asset_kind: AssetKind,
+    pub(crate) asset_kind: AssetKind,
     /// The kind asked for. It sets the kind of the new snapshot: `working` or `checkpoint`.
-    kind: CompactKind,
+    pub(crate) kind: CompactKind,
     /// `G`, the generation prepare read.
-    generation: i64,
+    pub(crate) generation: i64,
     /// `C`, the compacted seq prepare read.
-    compacted_seq: i64,
+    pub(crate) compacted_seq: i64,
     /// `S`, the current snapshot prepare read.
-    current_snapshot_id: Option<Uuid>,
+    pub(crate) current_snapshot_id: Option<Uuid>,
     /// `L`, the last seq the merge covers.
-    last_seq: i64,
+    pub(crate) last_seq: i64,
     /// The updates the merge folds in, `L - C`, and their bytes.
-    merged_count: i64,
-    merged_bytes: i64,
+    pub(crate) merged_count: i64,
+    pub(crate) merged_bytes: i64,
     /// The new snapshot row: its id, stored size, SHA-256 and zstd bytes.
-    snapshot_id: Uuid,
-    size_bytes: i64,
-    sha256: [u8; 32],
-    stored: Vec<u8>,
+    pub(crate) snapshot_id: Uuid,
+    pub(crate) size_bytes: i64,
+    pub(crate) sha256: [u8; 32],
+    pub(crate) stored: Vec<u8>,
     /// The blob ids the extractor found in the merged document.
-    blob_ids: BTreeSet<Uuid>,
+    pub(crate) blob_ids: BTreeSet<Uuid>,
 }
 
 /// A promotion of the snapshot `snapshot_id`, prepared with no pending update. The commit promotes

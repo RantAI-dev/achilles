@@ -2,6 +2,11 @@
 //! `checkpoint` or `named` snapshot. This crate knows no roles: the caller passes a [`VersionGuard`]
 //! that judges access on the write transaction and writes the audit row in it.
 
+mod list;
+mod name;
+pub(crate) mod repin;
+mod state;
+
 use std::error::Error;
 
 use sqlx::PgConnection;
@@ -120,8 +125,7 @@ impl CrdtStore {
         after: Option<&VersionCursor>,
         limit: i64,
     ) -> Result<VersionPage, CrdtError> {
-        let _ = (org_id, asset_id, after, limit);
-        Err(CrdtError::AssetNotFound)
+        list::page(self, org_id, asset_id, after, limit).await
     }
 
     /// Gives the kept version `version_id` the name `name`, which the caller has validated.
@@ -132,8 +136,7 @@ impl CrdtStore {
         name: &str,
         guard: &dyn VersionGuard,
     ) -> Result<Version, VersionError> {
-        let _ = (scope, version_id, name, guard);
-        Err(VersionError::Contended)
+        name::rename(self, scope, version_id, name, guard).await
     }
 
     /// Keeps the live state as a version named `name`, which the caller has validated.
@@ -143,7 +146,6 @@ impl CrdtStore {
         name: &str,
         guard: &dyn VersionGuard,
     ) -> Result<Version, VersionError> {
-        let _ = (scope, name, guard);
-        Err(VersionError::Contended)
+        name::live_state(self, scope, name, guard).await
     }
 }

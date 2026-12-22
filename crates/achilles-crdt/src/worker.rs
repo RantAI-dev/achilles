@@ -15,6 +15,7 @@ use crate::compact::CompactKind;
 use crate::config::CompactionPolicy;
 use crate::policy::{HeadStats, SnapshotKind, decide};
 use crate::store::CrdtStore;
+use crate::versions::repin;
 
 /// The due heads, keyset-paged. A head is a candidate when it has pending updates, or it is dirty
 /// (the checkpoint rule), or its pins are incomplete with nothing pending. A backoff that has not
@@ -72,6 +73,9 @@ pub async fn run_compaction_worker(store: Arc<CrdtStore>, mut shutdown: watch::R
             return;
         }
         if poll(&store, &policy, &shutdown).await {
+            return;
+        }
+        if repin::run(&store, &policy, &shutdown).await {
             return;
         }
         if wait_for_next_poll(&mut shutdown, policy.poll_interval).await {
@@ -199,7 +203,7 @@ fn from_epoch(seconds: f64) -> SystemTime {
         .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
-fn snapshot_kind(name: &str) -> Option<SnapshotKind> {
+pub(crate) fn snapshot_kind(name: &str) -> Option<SnapshotKind> {
     match name {
         "working" => Some(SnapshotKind::Working),
         "checkpoint" => Some(SnapshotKind::Checkpoint),
