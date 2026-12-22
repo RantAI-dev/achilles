@@ -5,6 +5,7 @@ import { Dialog, DialogContent } from '../../../components/ui/dialog';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskProject } from '../../../types/achilles';
 import type { WorkSurface } from '../workSurface';
+import type { Choice } from '../workQuery/contract';
 import { inputClass, labelClass } from './formStyles';
 import type { CustomWorkType, WorkFilters } from './types';
 import { DEFAULT_FILTERS } from './types';
@@ -19,6 +20,9 @@ export interface FilterDialogProps {
   customTypes: CustomWorkType[];
   filters: WorkFilters;
   onChange: (filters: WorkFilters) => void;
+  productChoices?: Choice[];
+  featureChoices?: Choice[];
+  onReset?: () => void;
 }
 
 export const FilterDialog: React.FC<FilterDialogProps> = ({
@@ -30,11 +34,16 @@ export const FilterDialog: React.FC<FilterDialogProps> = ({
   customTypes,
   filters,
   onChange,
+  productChoices,
+  featureChoices,
+  onReset,
 }) => {
   const { users, teams, sprints } = useAchilles();
   const set = <K extends keyof WorkFilters>(key: K, value: WorkFilters[K]) => onChange({ ...filters, [key]: value });
-  const products = surface.teams.contexts.filter((context) => context.key.startsWith('product:'));
-  const features = featureOptions(items);
+  const products = productChoices ?? surface.teams.contexts
+    .filter((context) => context.key.startsWith('product:'))
+    .map((context) => ({ value: context.key, label: context.name }));
+  const features = featureChoices ?? featureOptions(items);
   const labels = labelOptions(items);
   const sprintNames = new Map(sprints.map((sprint) => [sprint.id, sprint.name]));
   for (const item of items) if (item.sprintId && !sprintNames.has(item.sprintId)) sprintNames.set(item.sprintId, item.sprintId);
@@ -52,8 +61,8 @@ export const FilterDialog: React.FC<FilterDialogProps> = ({
                 <option value="">Any product</option>
                 <option value="__none__">No product</option>
                 {products.map((product) => (
-                  <option key={product.key} value={product.key}>
-                    {product.name}
+                  <option key={product.value} value={product.value}>
+                    {product.label}
                   </option>
                 ))}
               </select>
@@ -202,7 +211,7 @@ export const FilterDialog: React.FC<FilterDialogProps> = ({
           </div>
         </div>
         <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border px-5 py-3">
-          <Button type="button" variant="ghost" onClick={() => onChange({ ...DEFAULT_FILTERS })}>
+          <Button type="button" variant="ghost" onClick={() => (onReset ? onReset() : onChange({ ...DEFAULT_FILTERS }))}>
             <RotateCcw className="h-3.5 w-3.5" />
             Reset
           </Button>

@@ -7,17 +7,18 @@ export interface SaveViewDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (name: string) => string | null;
+  initialName?: string;
 }
 
-export const SaveViewDialog: React.FC<SaveViewDialogProps> = ({ open, onOpenChange, onSave }) => {
+export const SaveViewDialog: React.FC<SaveViewDialogProps> = ({ open, onOpenChange, onSave, initialName = '' }) => {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
-    setName('');
+    setName(initialName);
     setError('');
-  }, [open]);
+  }, [open, initialName]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

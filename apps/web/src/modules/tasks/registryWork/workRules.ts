@@ -1,28 +1,26 @@
 import type { TaskItem, TaskProject, TaskStatus, Team, UserProfile } from '../../../types/achilles';
 import { canChangeWorkItem } from '../connectedWork/itemRules';
-import { formatTaskDueDate, isIsoDate } from '../../../lib/taskDates';
+import { formatTaskDueDate } from '../../../lib/taskDates';
 import { pendingPrerequisite, workChangeError, workParent } from '../../../lib/workHierarchy';
 import type { ContextKey, WorkTeams } from '../workTeams/contract';
+import type { Choice, Field } from '../workQuery/contract';
+import { buildSavedViewDefinition } from './explorerState';
 import type {
   ColumnPrefs,
-  CreateDraft,
   CustomWorkType,
   SavedView,
+  SavedViewInput,
   WorkFilters,
 } from './types';
 import { DEFAULT_COLUMNS, DEFAULT_FILTERS } from './types';
+export { infoForDraft, draftToTempTask, validateCreateDraft } from './draftRules';
 import {
-  applyTypePatch,
   flowFor,
   isApproval,
-  isBug,
-  isContent,
   isEpic,
-  isProposal,
   kindOf,
   stageIndex,
   stageLabel,
-  typeInfo,
 } from './workflow';
 
 type TaskExtras = TaskItem & {
@@ -36,6 +34,11 @@ type TaskExtras = TaskItem & {
   targetDate?: string;
 };
 
+export interface FilterAttribution {
+  productIds: string[];
+  featureIds: string[];
+}
+
 export interface FilterLookups {
   projects: TaskProject[];
   teams: Team[];
@@ -43,6 +46,7 @@ export interface FilterLookups {
   customTypes: CustomWorkType[];
   surface: Pick<WorkTeams, 'contexts' | 'focus'>;
   inContext: (task: TaskItem, key: ContextKey) => boolean;
+  attribution?: (task: TaskItem) => FilterAttribution | undefined;
 }
 
 export function uniqueItems(items: TaskItem[]): TaskItem[] {
@@ -238,6 +242,12 @@ export function productContextsOf(lookups: Pick<FilterLookups, 'surface'>) {
 
 export function matchesProduct(task: TaskItem, product: string, lookups: FilterLookups): boolean {
   if (!product) return true;
+  const attribution = lookups.attribution?.(task);
+  if (attribution) {
+    if (product === '__none__') return attribution.productIds.length === 0;
+    const raw = product.replace(/^product:/, '');
+    return attribution.productIds.includes(product) || attribution.productIds.includes(raw);
+  }
   if (product === '__none__') {
     if (productIdsOf(task).length > 0) return false;
     return !productContextsOf(lookups).some((context) => lookups.inContext(task, context.key));
@@ -257,7 +267,10 @@ export function matchesFilters(task: TaskItem, filters: WorkFilters, items: Task
     if (!haystack.includes(query)) return false;
   }
   if (!matchesProduct(task, filters.product, lookups)) return false;
-  if (filters.feature && !featureIdsOf(task).includes(filters.feature)) return false;
+  if (filters.feature) {
+    const features = lookups.attribution?.(task)?.featureIds ?? featureIdsOf(task);
+    if (!features.includes(filters.feature)) return false;
+  }
   if (filters.project) {
     if (filters.project === '__none__' ? !!task.projectId : task.projectId !== filters.project) return false;
   }
@@ -333,20 +346,27 @@ export function groupItems(items: TaskItem[], group: string, lookups: Pick<Filte
   return [...groups.entries()].map(([label, rows]) => ({ key: label, label, items: rows }));
 }
 
-export function activeFilterCaptions(filters: WorkFilters, lookups: FilterLookups): { key: string; caption: string }[] {
+export function activeFilterCaptions(
+  filters: WorkFilters,
+  lookups: FilterLookups,
+  choices?: Partial<Record<Field, Choice[]>>,
+): { key: string; caption: string }[] {
   const out: { key: string; caption: string }[] = [];
   const add = (key: keyof WorkFilters, caption: string) => out.push({ key, caption });
+  const choiceLabel = (field: Field, value: string, fallback: string) =>
+    choices?.[field]?.find((choice) => choice.value === value)?.label ?? fallback;
   if (filters.product) {
-    const ctx = lookups.surface.contexts.find((c) => c.key === filters.product);
-    add('product', filters.product === '__none__' ? 'No product' : `Product: ${ctx?.name ?? filters.product}`);
+    const raw = filters.product.replace(/^product:/, '');
+    const ctx = lookups.surface.contexts.find((c) => c.key === filters.product || c.key === `product:${raw}`);
+    add('product', filters.product === '__none__' ? 'No product' : `Product: ${choiceLabel('product', raw, ctx?.name ?? filters.product)}`);
   }
-  if (filters.feature) add('feature', `Feature: ${filters.feature}`);
+  if (filters.feature) add('feature', `Feature: ${choiceLabel('feature', filters.feature, filters.feature)}`);
   if (filters.project) {
     add('project', filters.project === '__none__' ? 'No project' : `Project: ${projectOf({ projectId: filters.project }, lookups.projects)?.name ?? filters.project}`);
   }
   if (filters.team) add('team', filters.team === '__none__' ? 'No team' : `Team: ${teamNameOf(filters.team, lookups.teams)}`);
   if (filters.assignee) add('assignee', `Assignee: ${userNameOf(filters.assignee, lookups.users)}`);
-  if (filters.type) add('type', `Type: ${filters.type}`);
+  if (filters.type) add('type', `Type: ${choiceLabel('type', filters.type.toLowerCase(), filters.type)}`);
   if (filters.status) {
     const labels: Record<string, string> = {
       open: 'Open',
@@ -362,7 +382,7 @@ export function activeFilterCaptions(filters: WorkFilters, lookups: FilterLookup
     add('status', `Status: ${labels[filters.status] ?? filters.status}`);
   }
   if (filters.priority) add('priority', `Priority: ${filters.priority[0]?.toUpperCase()}${filters.priority.slice(1)}`);
-  if (filters.sprint) add('sprint', filters.sprint === '__none__' ? 'Sprint: Backlog' : `Sprint: ${filters.sprint}`);
+  if (filters.sprint) add('sprint', filters.sprint === '__none__' ? 'Sprint: Backlog' : `Sprint: ${choiceLabel('sprint', filters.sprint, filters.sprint)}`);
   if (filters.archive !== 'hide') add('archive', filters.archive === 'only' ? 'Archived only' : 'Include archived');
   if (filters.source) add('source', `Source: ${filters.source}`);
   if (filters.label) add('label', `Label: ${filters.label}`);
@@ -377,80 +397,6 @@ export function hasActiveFilters(filters: WorkFilters): boolean {
     JSON.stringify({ ...filters, archive: 'hide' }) !== JSON.stringify({ ...DEFAULT_FILTERS, archive: 'hide' }) ||
     filters.archive !== 'hide'
   );
-}
-
-export function infoForDraft(draft: CreateDraft, customTypes: CustomWorkType[]) {
-  return typeInfo(draft.typeName, customTypes);
-}
-
-export function draftToTempTask(draft: CreateDraft, customTypes: CustomWorkType[]): TaskItem {
-  const info = typeInfo(draft.typeName, customTypes);
-  const typePatch = applyTypePatch(draft.typeName, customTypes);
-  return {
-    id: '__draft__',
-    key: 'DRAFT-1',
-    title: draft.title.trim(),
-    issueType: typePatch.issueType ?? info.issueType,
-    workType: typePatch.workType,
-    completed: false,
-    status: draft.status,
-    dueDate: draft.dueDate,
-    startDate: draft.startDate,
-    bucket: 'upcoming',
-    priority: draft.priority,
-    parentId: draft.parentId || undefined,
-    projectId: draft.projectId || undefined,
-    assigneeId: draft.assigneeId,
-    reporterId: draft.assigneeId,
-    sourceType: 'personal',
-    sourceLabel: 'Personal To-Do',
-    sourceModule: 'tasks',
-  };
-}
-
-export function validateCreateDraft(
-  draft: CreateDraft,
-  items: TaskItem[],
-  projects: TaskProject[],
-  customTypes: CustomWorkType[],
-): string | null {
-  const title = draft.title.trim();
-  if (!title || title.length > 160) return 'Use a title of 1 to 160 characters.';
-  const type = typeInfo(draft.typeName, customTypes);
-  if (draft.projectId) {
-    const project = projects.find((p) => p.id === draft.projectId);
-    if (!project || project.status === 'archived') return 'Choose an active project you can access.';
-  }
-  if (draft.startDate && draft.dueDate && draft.startDate > draft.dueDate) {
-    return 'Start date must be on or before the due date.';
-  }
-  if (draft.parentId) {
-    if (type.issueType === 'epic') return 'An epic must stay at the top level.';
-    const temp = draftToTempTask(draft, customTypes);
-    const issue = workChangeError([...items, temp], temp, { parentId: draft.parentId, title });
-    if (issue) return issue;
-  }
-  if (isBug({ issueType: type.issueType, workType: type.workType })) {
-    if (!draft.environment.trim()) return 'Add an environment for this bug.';
-    if (!draft.severity.trim()) return 'Choose a severity for this bug.';
-  }
-  if (isContent({ issueType: type.issueType, workType: type.workType })) {
-    if (!draft.channel.trim()) return 'Add a channel for this content.';
-    if (!draft.publishDate) return 'Choose a publication date.';
-  }
-  if (isProposal({ issueType: type.issueType, workType: type.workType })) {
-    if (!draft.account.trim()) return 'Add an account for this proposal.';
-    const seats = Number(draft.seats);
-    if (!Number.isInteger(seats) || seats <= 0) return 'Enter a positive number of seats.';
-  }
-  if (type.custom?.field) {
-    const { label, type: fieldType } = type.custom.field;
-    const value = draft.customValue.trim();
-    if (!value) return `Enter ${label}.`;
-    if (fieldType === 'number' && !Number.isFinite(Number(value))) return `Enter a valid number for ${label}.`;
-    if (fieldType === 'date' && !isIsoDate(value)) return `Enter a valid date for ${label}.`;
-  }
-  return null;
 }
 
 export interface BulkPatch {
@@ -548,18 +494,19 @@ export function createSavedView(
   ownerId: string,
   activeSaved: string,
   name: string,
-  data: Omit<SavedView, 'id' | 'ownerId' | 'name'>,
+  data: SavedViewInput,
 ): { views: SavedView[]; id: string; error: string | null } {
   const trimmed = name.trim();
   if (!trimmed) return { views, id: activeSaved, error: 'Enter a name for this view.' };
   const found = views.find((view) => view.ownerId === ownerId && view.name.toLowerCase() === trimmed.toLowerCase());
   if (found && found.id !== activeSaved) return { views, id: activeSaved, error: 'Use a unique name.' };
+  const definition = buildSavedViewDefinition(data);
   if (found) {
-    const next = views.map((view) => (view.id === found.id ? { ...view, name: trimmed, ...data } : view));
+    const next = views.map((view) => (view.id === found.id ? { ...view, name: trimmed, ...definition } : view));
     return { views: next, id: found.id, error: null };
   }
   const id = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
-  return { views: [...views, { id, ownerId, name: trimmed, ...data }], id, error: null };
+  return { views: [...views, { id, ownerId, name: trimmed, ...definition }], id, error: null };
 }
 
 export function columnsToToggleList(): { key: keyof ColumnPrefs; label: string }[] {

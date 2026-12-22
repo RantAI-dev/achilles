@@ -20,10 +20,12 @@ import { cn } from '../../../lib/cn';
 import { workChangeError } from '../../../lib/workHierarchy';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../types/achilles';
+import type { Explorer } from '../workQuery/contract';
+import { emptyExplorer } from '../workQuery/contract';
+import { filterRows } from '../workQuery/engine';
+import { ExplorerControls } from '../workQuery/ui';
 import type { WorkSurface } from '../workSurface';
-import { AllWorkBoard } from './AllWorkBoard';
-import { AllWorkList } from './AllWorkList';
-import { AllWorkTimeline } from './AllWorkTimeline';
+import { AllWorkResults } from './AllWorkResults';
 import { BulkDialog } from './BulkDialog';
 import { CreateWorkDialog } from './CreateWorkDialog';
 import { CustomTypeDialog } from './CustomTypeDialog';
@@ -41,7 +43,6 @@ import {
   cloneFilters,
   createSavedView,
   filterItems,
-  groupItems,
   hasActiveFilters,
   isTaskArchived,
   precheckBulk,
@@ -50,6 +51,21 @@ import {
   type BulkPatch,
   type FilterLookups,
 } from './workRules';
+import {
+  clearExplorerWhere,
+  cloneExplorer,
+  explorerFromLegacy,
+  explorerWithGroups,
+  explorerWithOrder,
+  groupFromExplorer,
+  groupsFromLegacyGroup,
+  hasExplorerWhere,
+  isSavedViewDirty,
+  orderingToSort,
+  sortToOrdering,
+} from './explorerState';
+import { useWorkQueryModel } from './useWorkQuery';
+import { legacyFilterLookup } from './workQueryAdapter';
 
 type DialogName = 'filter' | 'display' | 'bulk' | 'save' | 'create' | 'type' | null;
 
@@ -61,6 +77,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const [layout, setLayout] = useState<Layout>('List');
   const [group, setGroup] = useState<GroupKey>('');
   const [sort, setSort] = useState<SortKey>('Due date');
+  const [explorer, setExplorer] = useState<Explorer>(() => emptyExplorer());
   const [columns, setColumns] = useState<ColumnPrefs>({ ...DEFAULT_COLUMNS });
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [activeSaved, setActiveSaved] = useState('');
@@ -69,6 +86,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const [liveMessage, setLiveMessage] = useState('');
 
   const baseItems = useMemo(() => uniqueItems(surface.items), [surface.items]);
+  const queryModel = useWorkQueryModel(surface, baseItems, customTypes);
   const lookups = useMemo<FilterLookups>(
     () => ({
       projects: surface.projects,
@@ -77,16 +95,52 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
       customTypes,
       surface: surface.teams,
       inContext: surface.inContext,
+      attribution: legacyFilterLookup(queryModel),
     }),
-    [surface.projects, app.teams, app.users, customTypes, surface.teams, surface.inContext],
+    [surface.projects, app.teams, app.users, customTypes, surface.teams, surface.inContext, queryModel],
   );
-  const filtered = useMemo(() => sortItems(filterItems(baseItems, filters, lookups), sort), [baseItems, filters, lookups, sort]);
-  const groups = useMemo(() => groupItems(filtered, group, lookups), [filtered, group, lookups]);
-  const captions = activeFilterCaptions(filters, lookups);
+  const legacyFiltered = useMemo(
+    () => sortItems(filterItems(baseItems, filters, lookups), sort),
+    [baseItems, filters, lookups, sort],
+  );
+  const preExplorerRows = useMemo(
+    () => legacyFiltered.map((task) => queryModel.rowById.get(task.id)).filter((row): row is NonNullable<typeof row> => !!row),
+    [legacyFiltered, queryModel],
+  );
+  const queryRows = useMemo(
+    () => filterRows(preExplorerRows, explorer, queryModel.context),
+    [preExplorerRows, explorer, queryModel.context],
+  );
+  const itemById = useMemo(() => new Map(baseItems.map((item) => [item.id, item])), [baseItems]);
+  const filtered = useMemo(() => {
+    const seen = new Set<string>();
+    const out: TaskItem[] = [];
+    for (const row of queryRows) {
+      const item = itemById.get(row.id);
+      if (!item || seen.has(row.id)) continue;
+      seen.add(row.id);
+      out.push(item);
+    }
+    return out;
+  }, [queryRows, itemById]);
+  const visibleIdSet = useMemo(() => new Set(filtered.map((item) => item.id)), [filtered]);
+  const visibleSelected = useMemo(
+    () => new Set([...selected].filter((id) => visibleIdSet.has(id))),
+    [selected, visibleIdSet],
+  );
+  const captions = activeFilterCaptions(filters, lookups, queryModel.context.options);
+  const hasLocalFilters = hasActiveFilters(filters) || hasExplorerWhere(explorer);
   const focus = surface.teams.focus;
   const focusName = focus ? surface.teams.contexts.find((context) => context.key === focus)?.name ?? focus : '';
   const views = prefs.savedViews.filter((view) => view.ownerId === app.currentUser.id);
   const saved = views.find((view) => view.id === activeSaved);
+  const savedDirty = !!saved && isSavedViewDirty(saved, {
+    filters,
+    search: filters.q,
+    explorer,
+    layout,
+    columns,
+  });
   const canEdit = (task: TaskItem) => canEditTask(task, surface.projects, app.currentUser, app.teams);
 
   useEffect(() => {
@@ -146,7 +200,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   };
 
   const applyBulk = (patch: BulkPatch): string | null => {
-    const ids = [...selected];
+    const ids = [...visibleSelected];
     const problem = precheckBulk(ids, patch, baseItems, surface.projects, canEdit);
     if (problem) return problem;
     for (const id of ids) {
@@ -167,9 +221,15 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     }
     const view = views.find((row) => row.id === id);
     if (!view) return;
-    setFilters(cloneFilters(view.filters));
-    setSort(view.sort);
-    setGroup(view.group);
+    const restoredFilters = cloneFilters(view.filters ?? DEFAULT_FILTERS);
+    const legacy = view as typeof view & { sort?: SortKey; group?: GroupKey };
+    const restoredExplorer = view.explorer
+      ? cloneExplorer(view.explorer)
+      : explorerFromLegacy(restoredFilters, legacy.sort, legacy.group);
+    setFilters(restoredFilters);
+    setExplorer(restoredExplorer);
+    setSort(orderingToSort(restoredExplorer.order[0]) ?? 'Due date');
+    setGroup(groupFromExplorer(restoredExplorer.groups));
     setLayout(view.layout);
     setColumns({ ...view.columns });
     setActiveSaved(id);
@@ -178,8 +238,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const saveView = (name: string): string | null => {
     const result = createSavedView(prefs.savedViews, app.currentUser.id, activeSaved, name, {
       filters: cloneFilters(filters),
-      sort,
-      group,
+      search: filters.q,
+      explorer: cloneExplorer(explorer),
       layout,
       columns: { ...columns },
     });
@@ -198,6 +258,34 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const removeFilter = (key: string) => {
     if (key === 'archive') setFilters((prev) => ({ ...prev, archive: 'hide' }));
     else setFilters((prev) => ({ ...prev, [key]: '' }));
+  };
+
+  const handleExplorerChange = (next: Explorer) => {
+    const cloned = cloneExplorer(next);
+    const hadExplicitOrder = explorer.order.length > 0;
+    setExplorer(cloned);
+    setGroup(groupFromExplorer(cloned.groups));
+    if (cloned.order.length > 0) {
+      const mapped = orderingToSort(cloned.order[0]);
+      if (mapped) setSort(mapped);
+    } else if (hadExplicitOrder) {
+      setSort('Due date');
+    }
+  };
+
+  const handleGroupChange = (next: GroupKey) => {
+    setGroup(next);
+    setExplorer((current) => explorerWithGroups(current, groupsFromLegacyGroup(next)));
+  };
+
+  const handleSortChange = (next: SortKey) => {
+    setSort(next);
+    setExplorer((current) => explorerWithOrder(current, [sortToOrdering(next)]));
+  };
+
+  const resetLocal = () => {
+    setFilters({ ...DEFAULT_FILTERS });
+    setExplorer((current) => clearExplorerWhere(current));
   };
 
   const bulkCandidates = filtered.filter((task) => !isTaskArchived(task, surface.projects) && canEdit(task));
@@ -276,8 +364,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         <Button type="button" variant="outline" size="sm" aria-label="Bulk edit" onClick={() => setDialog('bulk')} className="max-md:h-11">
           <ListChecks className="h-3.5 w-3.5" />
           <span className="max-sm:sr-only">Bulk edit</span>
-          {selected.size > 0 && (
-            <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">{selected.size}</span>
+          {visibleSelected.size > 0 && (
+            <span className="rounded-full bg-primary/12 px-1.5 text-[11px] tabular-nums text-primary">{visibleSelected.size}</span>
           )}
         </Button>
         <Button type="button" variant="outline" size="sm" aria-label="Save view" onClick={() => setDialog('save')} className="max-md:h-11">
@@ -305,6 +393,11 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             <X className="h-3.5 w-3.5" />
           </Button>
         )}
+        {activeSaved && savedDirty && (
+          <span className="inline-flex h-5 items-center rounded-full bg-muted px-1.5 text-[10px] font-medium text-fg-2" data-saved-view-dirty>
+            Modified
+          </span>
+        )}
         <span className="flex-1" />
         <SegmentedControl
           ariaLabel="View"
@@ -316,6 +409,15 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             { value: 'Board', label: 'Board', icon: <Columns3 className="h-3.5 w-3.5" /> },
             { value: 'Timeline', label: 'Timeline', icon: <CalendarRange className="h-3.5 w-3.5" /> },
           ]}
+        />
+      </div>
+
+      <div className="min-w-0 w-full">
+        <ExplorerControls
+          value={explorer}
+          onChange={handleExplorerChange}
+          context={queryModel.context}
+          rows={preExplorerRows}
         />
       </div>
 
@@ -349,10 +451,10 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             </button>
           </span>
         )}
-        {hasActiveFilters(filters) && (
+        {hasLocalFilters && (
           <button
             type="button"
-            onClick={() => setFilters({ ...DEFAULT_FILTERS })}
+            onClick={resetLocal}
             className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
@@ -377,8 +479,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             Active filters and global focus stay visible above. Reset filters or clear focus to widen the list.
           </p>
           <div className="flex flex-wrap justify-center gap-2">
-            {hasActiveFilters(filters) && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setFilters({ ...DEFAULT_FILTERS })}>
+            {hasLocalFilters && (
+              <Button type="button" variant="outline" size="sm" onClick={resetLocal}>
                 Reset filters
               </Button>
             )}
@@ -391,53 +493,23 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         </div>
       ) : (
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto pb-24 md:pb-4">
-          {groups.map((workGroup) => (
-            <section key={workGroup.key || 'all'} aria-label={workGroup.label || 'All work'} className="space-y-2">
-              {workGroup.label && (
-                <h2 className="flex items-baseline gap-2 text-[13px] font-semibold text-foreground">
-                  {workGroup.label}
-                  <span className="text-[11px] font-normal tabular-nums text-fg-3">{workGroup.items.length}</span>
-                </h2>
-              )}
-              {layout === 'List' && (
-                <AllWorkList
-                  items={workGroup.items}
-                  allItems={baseItems}
-                  projects={surface.projects}
-                  teams={app.teams}
-                  getUser={app.getUserById}
-                  columns={columns}
-                  customTypes={customTypes}
-                  selectedIds={selected}
-                  onToggleSelect={toggleSelect}
-                  onOpen={openItem}
-                  caption={workGroup.label || 'Work items'}
-                />
-              )}
-              {layout === 'Board' && (
-                <AllWorkBoard
-                  items={workGroup.items}
-                  allItems={baseItems}
-                  projects={surface.projects}
-                  getUser={app.getUserById}
-                  customTypes={customTypes}
-                  selectedIds={selected}
-                  onToggleSelect={toggleSelect}
-                  onOpen={openItem}
-                  onMove={moveWork}
-                />
-              )}
-              {layout === 'Timeline' && (
-                <AllWorkTimeline
-                  items={workGroup.items}
-                  allItems={baseItems}
-                  projects={surface.projects}
-                  customTypes={customTypes}
-                  onOpen={openItem}
-                />
-              )}
-            </section>
-          ))}
+          <AllWorkResults
+            rows={queryRows}
+            groups={explorer.groups}
+            context={queryModel.context}
+            itemById={itemById}
+            allItems={baseItems}
+            projects={surface.projects}
+            teams={app.teams}
+            getUser={app.getUserById}
+            columns={columns}
+            customTypes={customTypes}
+            selectedIds={selected}
+            layout={layout}
+            onToggleSelect={toggleSelect}
+            onOpen={openItem}
+            onMove={moveWork}
+          />
         </div>
       )}
 
@@ -450,6 +522,9 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         customTypes={customTypes}
         filters={filters}
         onChange={setFilters}
+        productChoices={queryModel.context.options.product}
+        featureChoices={queryModel.context.options.feature}
+        onReset={resetLocal}
       />
       <DisplayDialog
         open={dialog === 'display'}
@@ -457,8 +532,8 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         group={group}
         sort={sort}
         columns={columns}
-        onGroupChange={setGroup}
-        onSortChange={setSort}
+        onGroupChange={handleGroupChange}
+        onSortChange={handleSortChange}
         onColumnsChange={setColumns}
       />
       <BulkDialog
@@ -467,7 +542,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         candidates={bulkCandidates}
         projects={surface.projects}
         teams={app.teams}
-        selectedIds={selected}
+        selectedIds={visibleSelected}
         onToggle={toggleSelect}
         onApply={applyBulk}
       />
@@ -475,6 +550,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         open={dialog === 'save'}
         onOpenChange={(open) => setDialog(open ? 'save' : null)}
         onSave={saveView}
+        initialName={saved?.name ?? ''}
       />
       <CreateWorkDialog
         open={dialog === 'create'}
