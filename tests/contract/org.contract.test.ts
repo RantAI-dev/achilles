@@ -407,6 +407,7 @@ describeContract("admin", (target) => {
     // W3-7 added calls (calls.contract.test.ts), listed exactly when meetings is.
     // calendar.recurrence: recurring events (calendar-recurrence.contract.test.ts).
     // calendar.rsvp and calendar.notifications: calendar-rsvp and calendar-notifications contract tests.
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace"]);
+    // docs.comments: comment threads and mentions on a document (doc-comments*.contract.test.ts).
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace"]);
   });
 });
