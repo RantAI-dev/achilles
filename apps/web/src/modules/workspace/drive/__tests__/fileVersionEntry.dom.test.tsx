@@ -183,6 +183,21 @@ describe('Upload new version', () => {
   });
 });
 
+describe('between opening the picker and the upload', () => {
+  it('asks against the type the file has once a file is chosen', async () => {
+    const file = await twoVersions();
+    mount();
+    await openMenuOf('notes.txt');
+    await userEvent.click(item('Upload new version')!);
+    await newVersion(me(), file.id, { filename: 'notes.png', text: 'pixels', contentType: 'image/png' });
+    await userEvent.upload(picker(), textFile('notes.txt', 'mine'));
+    const question = await screen.findByRole('dialog', { name: 'Replace a PNG with a TXT?' });
+    await userEvent.click(within(question).getByRole('button', { name: 'Replace' }));
+    // The number the person saw is still the one from before that upload.
+    await screen.findByText(/Someone else also uploaded a new version\./);
+  });
+});
+
 describe('the menus of the Drive list', () => {
   it('opens the history, draws each version with the Drive viewer and gives focus back', async () => {
     await twoVersions();
