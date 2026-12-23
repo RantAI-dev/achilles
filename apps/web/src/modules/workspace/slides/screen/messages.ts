@@ -6,10 +6,10 @@ import type { Refusal } from '../text/bodyLimits';
 const LONG = 'That text is too long for one box. Split it over more boxes.';
 
 export const REFUSALS: Record<Limited | Refusal | 'undo', string> = {
-  slides: 'This deck has 500 slides. Delete some to add more.',
+  slides: 'This deck can take no more slides for now. Wait until your changes are saved, or delete some slides.',
   pages: 'This deck can take no more new slides. Put further slides in a new deck.',
   elements: 'This deck can take no more objects. Put further objects in a new deck.',
-  pageElements: 'This slide has 500 objects. Delete some to add more.',
+  pageElements: 'This slide can take no more objects for now. Wait until your changes are saved, or delete some.',
   cells: 'This deck can take no more table cells. Put further tables in a new deck.',
   images: 'This deck can take no more pictures. Put further pictures in a new deck.',
   blocks: 'This deck is too large for that change. Make a smaller change, or start a new deck.',
