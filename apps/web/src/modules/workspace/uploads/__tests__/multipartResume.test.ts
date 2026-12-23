@@ -247,15 +247,26 @@ describe('after a reload', () => {
 describe('beside other uploads', () => {
   test('small_files_keep_their_slots', async () => {
     const demo = demoUploads();
-    demo.hooks.put = (partNumber, init, forward) => (partNumber ? hang(init) : forward());
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    demo.hooks.put = async (partNumber, init, forward) => {
+      if (partNumber) return hang(init);
+      await gate;
+      return forward();
+    };
     const queue = demo.queue();
     const small = (name: string) => new File([`%PDF-1.7 ${name}`], name, { type: 'application/pdf' });
     const [first, second] = queue.enqueue([bigFile('a.bin'), bigFile('b.bin')], null);
-    const smalls = queue.enqueue([small('a.pdf'), small('b.pdf'), small('c.pdf')], null);
-    for (const id of smalls) await reaches(queue, id, 'done');
+    const smalls = queue.enqueue(['a.pdf', 'b.pdf', 'c.pdf', 'd.pdf'].map(small), null);
+    // Three parts of the large file and three small files, all in flight together.
+    await until(
+      () => demo.puts.filter(Boolean).length === 3 && demo.puts.filter((n) => !n).length === 3,
+      () => demo.puts
+    );
     expect(demo.asked('POST', START)).toHaveLength(1);
     expect(row(queue, second).status).toBe('starting');
-    await until(() => demo.puts.filter(Boolean).length === 3, 'three parts in flight');
+    release();
+    for (const id of smalls) await reaches(queue, id, 'done');
     // The next large file starts once the first is out of the way.
     queue.cancel(first);
     await until(() => demo.asked('POST', START).length === 2, 'the second large file starts');
