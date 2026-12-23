@@ -11,6 +11,7 @@ import {
   type DocSnapshot,
   type DocState,
   type RecoveryCopy,
+  type TouchedReader,
 } from './types';
 import { UpdateQueue, type QueuedUpdate } from './updateQueue';
 
@@ -50,7 +51,10 @@ export class SessionState {
   readonly queue = new UpdateQueue();
   private dismissedKind: DocNotice['kind'] | null = null;
 
-  constructor(private readonly onOwnChange: () => void) {}
+  constructor(
+    private readonly onOwnChange: () => void,
+    private readonly touched: TouchedReader,
+  ) {}
 
   goTo(phase: DocPhase): void {
     if (phase !== this.phase) this.dismissedKind = null;
@@ -162,7 +166,7 @@ export class SessionState {
 
   private missing(taken: readonly QueuedUpdate[], fresh: Y.Doc | null): RecoveryCopy | null {
     if (!this.doc) return null;
-    return buildRecovery(this.doc, taken.map((entry) => entry.bytes), fresh);
+    return buildRecovery(this.doc, taken.map((entry) => entry.bytes), fresh, this.touched);
   }
 
   private readonly onUpdate = (update: Uint8Array, origin: unknown): void => {

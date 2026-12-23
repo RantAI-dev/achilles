@@ -7,7 +7,7 @@ import { LimitState } from './limit';
 import { NextStep } from './nextStep';
 import { PresenceController } from './presence';
 import { ReconnectBackoff } from './reconnect';
-import { buildUnsentCopy } from './recovery';
+import { buildUnsentCopy, readTextBlocks } from './recovery';
 import { createRefusalHandlers, type SessionCore } from './refusals';
 import { RestoreTracker } from './restore';
 import { applyServerBytes, canRead, fitsSocket, openState, type ReadState } from './serverBytes';
@@ -15,6 +15,7 @@ import { createSocketEndHandlers } from './sessionEnd';
 import { SessionState } from './sessionState';
 import { SnapshotStore } from './snapshot';
 import {
+  type DocOpenOptions,
   type DocSession,
   type DocSocket,
   type DocSyncDeps,
@@ -40,13 +41,14 @@ export function createDocSession(options: {
   title: string;
   userId: string;
   deps: DocSyncDeps;
+  touched?: DocOpenOptions['touched'];
 }): TrackedDocSession {
-  const { assetId, title, userId, deps } = options;
+  const { assetId, title, userId, deps, touched = readTextBlocks } = options;
 
   const state = new SessionState(() => {
     emit();
     if (joined && (state.phase === 'live' || state.phase === 'draining')) pumpQueue();
-  });
+  }, touched);
   const { queue } = state;
   const pacer = new FramePacer();
   const backoff = new ReconnectBackoff();
@@ -72,7 +74,7 @@ export function createDocSession(options: {
   let paceTimer: unknown = null;
   let holdHelloTimer: unknown = null;
 
-  const unsentSaver = new UnsentSaver(userId, assetId, title, deps.unsentText, deps.clock, () => ({
+  const unsentSaver = new UnsentSaver(userId, assetId, title, deps.unsentText, deps.clock, touched, () => ({
     doc: state.doc,
     queued: state.unsent().map((entry) => entry.bytes),
     recovery: state.recovery,
@@ -447,7 +449,7 @@ export function createDocSession(options: {
     },
     unsentCopy() {
       const unsent = state.unsent().map((entry) => entry.bytes);
-      return state.doc && unsent.length > 0 ? buildUnsentCopy(state.doc, unsent) : null;
+      return state.doc && unsent.length > 0 ? buildUnsentCopy(state.doc, unsent, touched) : null;
     },
     restoreStarted() {
       if (destroyed) return;

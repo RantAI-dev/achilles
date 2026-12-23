@@ -1,8 +1,7 @@
 // Throttled persistence of unsent blocks and open recovery copies in the tab's store.
 import type * as Y from 'yjs';
 import type { PmNode } from '../docCodec';
-import { blocksToPm, touchedBlocks } from './recovery';
-import type { DocClock, RecoveryCopy, UnsentTextStore } from './types';
+import type { DocClock, RecoveryCopy, TouchedReader, UnsentTextStore } from './types';
 
 const SAVE_INTERVAL_MS = 300;
 
@@ -20,6 +19,7 @@ export class UnsentSaver {
     private readonly title: string,
     private readonly store: UnsentTextStore,
     private readonly clock: DocClock,
+    private readonly touched: TouchedReader,
     private readonly getState: () => {
       doc: Y.Doc | null;
       queued: readonly Uint8Array[];
@@ -78,7 +78,7 @@ export class UnsentSaver {
     const blocks: PmNode[] = [];
     if (recovery) blocks.push(...recovery.blocks);
     if (doc && queued.length > 0) {
-      blocks.push(...blocksToPm(touchedBlocks(doc, queued)));
+      blocks.push(...this.touched(doc, queued));
     }
     this.dirty = false;
     this.lastSavedAt = this.clock.now();
