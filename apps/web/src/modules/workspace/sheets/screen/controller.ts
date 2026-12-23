@@ -5,9 +5,9 @@
 import type { DocSession } from '../../../../lib/docSync/types';
 import { selectCell } from '../grid/selection';
 import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
-import type { ActionResult, ActionReturn, RawChange, SheetTab, SheetView } from '../model/types';
+import type { ActionResult, ActionReturn, RawChange, Refusal, SheetTab, SheetView } from '../model/types';
 import { Editing } from './editing';
-import { STILL_WRITING, stoppedBy } from './refusalText';
+import { NO_LONGER_EDITABLE, partDone, REFUSAL_TEXT, STILL_WRITING, stoppedBy } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
 import type { PeerPlace } from './sheetPresence';
 import { Signal } from './signal';
@@ -19,6 +19,8 @@ export interface Notice {
   text: string;
   /** Typed text that was not written, offered for copying. */
   copy: string | null;
+  /** For a half-done action: how many writes there were when it ended. Undo is offered while no more came. */
+  undo: number | null;
 }
 
 /** Where a short reason is shown: at the selected cell or at the tabs. */
@@ -52,6 +54,8 @@ export class Controller {
   private readonly selections = new Map<string, IdSelection>();
   private shown: GridSelection | null = null;
   private noticeCount = 0;
+  /** This person's writes to the document so far, undo and redo among them. */
+  private writes = 0;
   private off: (() => void)[] = [];
 
   constructor(
@@ -143,10 +147,34 @@ export class Controller {
     this.emit();
   }
 
-  notify(text: string, copy: string | null = null): void {
+  notify(text: string, copy: string | null = null, undo: number | null = null): void {
     this.noticeCount += 1;
-    this.notices = [...this.notices, { id: this.noticeCount, text, copy }];
+    this.notices = [...this.notices, { id: this.noticeCount, text, copy, undo }];
     this.emit();
+  }
+
+  /** The part a half-done action wrote can be taken back while it is the last step. */
+  offersUndo(notice: Notice): boolean {
+    return notice.undo === this.writes && !this.progress && !this.readOnly && this.workbook!.model.canUndo;
+  }
+
+  undoPart = (id: number): void => {
+    this.after.focusGrid = true;
+    this.dismiss(id);
+    this.undo();
+  };
+
+  /** The document of `workbook` is no longer the one of the session, or is being loaded anew. */
+  reloading(workbook: Workbook): boolean {
+    const { doc, phase } = this.session.getSnapshot();
+    return this.workbook !== workbook || doc !== workbook.doc || phase === 'loading' || phase === 'joining';
+  }
+
+  /** Why the rest of a dropped action was not written; null when the document went away. */
+  private whyDropped(reason: Refusal | undefined, workbook: Workbook): string | null {
+    if (reason) return REFUSAL_TEXT[reason];
+    if (this.reloading(workbook)) return null;
+    return this.mayWrite(workbook.doc) ? null : NO_LONGER_EDITABLE;
   }
 
   /** A field went away under the person's hands: what they typed is handed back, and the grid gets the focus. */
@@ -170,27 +198,36 @@ export class Controller {
     this.emit();
   }
 
-  /** Runs an action of the model and says what stopped it, near where the person acted. */
-  run(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void): void {
+  /**
+   * Runs an action of the model and says what stopped it, near where the person acted. One that
+   * stopped half-way is told as a notice, with Undo for its part unless `undoable` is false.
+   */
+  run(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void, undoable = true): void {
     if (this.progress) return this.say(STILL_WRITING, place);
-    const { workbook } = this;
+    const workbook = this.workbook!;
+    const before = this.writes;
     const end = (result: ActionResult) => {
       // The document was loaded anew: its progress, callout and tabs belong to later actions.
-      if (this.workbook !== workbook) {
-        if (!('done' in result)) this.notify(stoppedBy(result));
-        return;
-      }
-      this.progress = null;
-      if ('done' in result) done?.(result.sheet);
-      else if ('dropped' in result) this.notify(stoppedBy(result));
-      else this.callout = { text: stoppedBy(result), place };
+      const current = this.workbook === workbook;
+      const wrote = current && this.writes !== before;
+      if (current) this.progress = null;
+      if ('done' in result) {
+        if (current) done?.(result.sheet);
+      } else if ('dropped' in result || wrote) {
+        const why = 'dropped' in result ? this.whyDropped(result.reason, workbook) : stoppedBy(result);
+        this.notify(partDone(why), null, wrote && undoable ? this.writes : null);
+      } else if (current) this.callout = { text: stoppedBy(result), place };
+      else this.notify(stoppedBy(result));
       this.emit();
     };
     const result = action();
     if (!(result instanceof Promise)) return end(result);
     this.progress = { done: 0, total: 0 };
     this.emit();
-    void result.then(end);
+    void result.then(end, (error: unknown) => {
+      console.error('A sheet action failed', error);
+      end({ dropped: true });
+    });
   }
 
   undo = (): void => this.step('undo');
@@ -205,22 +242,23 @@ export class Controller {
       const off = model.subscribe((changes, origin) => {
         if (origin === 'mine') for (const change of changes) if (change.kind !== 'book') changed.add(change.sheet);
       });
-      const end = (result: ActionResult) => {
-        off();
-        return result;
-      };
       const result = model[which]();
-      return result instanceof Promise ? result.then(end) : end(result);
+      if (result instanceof Promise) return result.finally(off);
+      off();
+      return result;
     };
-    this.run(replay, 'cell', () => {
+    const show = () => {
       const other = this.tabs.find((tab) => changed.has(tab.id));
       if (changed.size > 0 && !changed.has(this.sheetId) && other) this.open(other.id);
-    });
+    };
+    // No Undo for a half-done undo or redo: it would step further instead of reverting this one.
+    this.run(replay, 'cell', show, false);
   }
 
   private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
     const before = this.tabs;
     if (!this.workbook) return;
+    if (origin === 'mine') this.writes += 1;
     this.tabs = this.workbook.model.sheets();
     this.editing.documentChanged();
     if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.leave(before, origin);
