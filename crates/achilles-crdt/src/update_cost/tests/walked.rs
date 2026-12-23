@@ -200,3 +200,39 @@ fn a_smaller_client_beside_an_item_makes_it_walk_on() {
 
     assert_eq!(steps(&room, &update.encode()), [1, 3, 1]);
 }
+
+/// yrs splits a block at a right origin inside it, and then walks over each piece.
+#[test]
+fn a_block_that_the_update_splits_by_its_right_origins_is_walked_in_pieces() {
+    let doc = document(SERVER);
+    let list: ArrayRef = doc.get_or_insert_array("p");
+    list.push_back(&mut doc.transact_mut(), ArrayPrelim::default());
+    list.push_back(&mut doc.transact_mut(), ArrayPrelim::default());
+    let (first, second, between) = ((SERVER, 0), (SERVER, 1), 2);
+    apply(
+        &doc,
+        &written(&doc, between, |_, txn| {
+            let list = txn.get_or_insert_array("p");
+            list.insert_range(txn, 1, [1, 2, 3, 4]);
+        }),
+    );
+    let room = Room::load(doc);
+    let item = |origin, right| {
+        let mut spec = BlockSpec::inherited(origin, values(1));
+        spec.right_origin = Some(right);
+        RawBlock::item(spec)
+    };
+    let last = item(first, second);
+
+    let whole = UpdateSpec::one_client(CLIENT, 0, vec![last.clone()]).encode();
+    assert_eq!(steps(&room, &whole), [2]);
+
+    let mut blocks = vec![
+        item(second, (between, 1)),
+        item((CLIENT, 0), (between, 2)),
+        item((CLIENT, 1), (between, 3)),
+    ];
+    blocks.push(last);
+    let split = UpdateSpec::one_client(CLIENT, 0, blocks).encode();
+    assert!(steps(&room, &split).last() >= Some(&4));
+}
