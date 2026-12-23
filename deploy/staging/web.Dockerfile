@@ -5,6 +5,7 @@ FROM oven/bun:1.5.0 AS builder
 WORKDIR /src
 
 COPY apps/web/package.json apps/web/bun.lock ./apps/web/
+COPY apps/web/patches ./apps/web/patches
 RUN cd apps/web && bun install --frozen-lockfile
 
 COPY docs/REQUIREMENTS.md docs/ARCHITECTURE.md ./docs/
