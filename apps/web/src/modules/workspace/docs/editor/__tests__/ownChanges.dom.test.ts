@@ -215,7 +215,10 @@ describe('an editor that may not be edited', () => {
     const drop = () => {
       const dataTransfer = new DataTransfer();
       dataTransfer.setData('text/plain', 'dragged');
-      const event = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer });
+      const event = new DragEvent('drop', { bubbles: true, cancelable: true });
+      // happy-dom drops the data of the constructor, and finds no position without a layout.
+      Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+      editor.view.posAtCoords = () => ({ pos: 1, inside: 0 });
       editor.view.dom.dispatchEvent(event);
       return event.defaultPrevented;
     };
@@ -227,7 +230,32 @@ describe('an editor that may not be edited', () => {
   });
 });
 
+test('a drop into another editor takes nothing out of the one the drag began in', async () => {
+  const element = () => document.body.appendChild(document.createElement('div'));
+  const doc = loaded(p('kept'));
+  const from = open(doc, true, element());
+  const into = open(loaded(p('ab')), false, element());
+  from.commands.selectAll();
+  const before = written(doc);
+  from.view.dom.dispatchEvent(new DragEvent('dragstart', { bubbles: true }));
+  into.view.dom.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true }));
+  // Tiptap's paste rules would delete the selection 10 ms later.
+  await new Promise((done) => setTimeout(done, 30));
+  expect(unchanged(doc, before)).toBe(true);
+  expect(from.getText()).toBe('kept');
+});
+
 describe('undo', () => {
+  test('of an editor that is gone changes nothing', () => {
+    const { doc, editor } = both();
+    const manager = yUndoPluginKey.getState(editor.state)!.undoManager;
+    editor.destroy();
+    const before = written(doc);
+    manager.undo();
+    manager.redo();
+    expect(unchanged(doc, before)).toBe(true);
+  });
+
   const both = () => {
     const doc = loaded(p('start'), p('other'));
     const editor = open(doc);

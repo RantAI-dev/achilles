@@ -35,8 +35,9 @@ export const OwnChanges = Extension.create({
           const manager = yUndoPluginKey.getState(view.state)?.undoManager;
           if (manager) {
             const { undo, redo } = manager;
-            manager.undo = () => (editor.isEditable ? undo.call(manager) : null);
-            manager.redo = () => (editor.isEditable ? redo.call(manager) : null);
+            const may = () => editor.isEditable && !editor.isDestroyed;
+            manager.undo = () => (may() ? undo.call(manager) : null);
+            manager.redo = () => (may() ? redo.call(manager) : null);
           }
           return {};
         },
