@@ -17,11 +17,27 @@ contract_count_fails() {
   echo "${n:-0}"
 }
 
-# contract_pg_binaries <file>: reads the JSON lines `cargo test --no-run --message-format=json`
-# wrote to <file> and prints "<package directory><TAB><test executable>" for each test target built.
+# contract_pg_binaries <file> [<package directory>...]: reads the JSON lines
+# `cargo test --no-run --message-format=json` wrote to <file> and prints
+# "<package directory><TAB><test executable>" for each test target built, and for the library test
+# binary of each directory given. `--lib` builds one for every selected package; only those run.
 contract_pg_binaries() {
+  local file="$1"; shift
   jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .executable != null)
-    | "\(.manifest_path | rtrimstr("/Cargo.toml"))\t\(.executable)"' "$1"
+    | (.manifest_path | rtrimstr("/Cargo.toml")) as $dir
+    | select((.target.kind | index("test"))
+        or ((.target.kind | index("lib") or index("rlib")) and ($ARGS.positional | index($dir))))
+    | "\($dir)\t\(.executable)"' "$file" --args "$@"
+}
+
+# contract_pg_lib_deps <file> <package directory>...: from the same JSON lines, the dependency file
+# (beside the binary, with .d) of the library test binary of each directory given.
+contract_pg_lib_deps() {
+  local file="$1"; shift
+  jq -r 'select(.reason == "compiler-artifact" and .profile.test == true and .executable != null)
+    | (.manifest_path | rtrimstr("/Cargo.toml")) as $dir
+    | select((.target.kind | index("lib") or index("rlib")) and ($ARGS.positional | index($dir)))
+    | "\(.executable).d"' "$file" --args "$@"
 }
 
 # contract_free_port: a port the OS just reported free. Another process can take it before the server
@@ -93,5 +109,42 @@ contract_pg_unmarked() {
     | select(.kind == ["test"] and (((.["required-features"] // []) | index("pg-tests")) | not))
     | .src_path' "$1" | while IFS= read -r src; do
     if grep -Eq 'feature *= *"pg-tests"' "$src"; then printf '%s\n' "$src"; fi
+  done
+}
+
+# A crate can also keep PostgreSQL tests in its src/, behind the same feature. No test target names
+# them, so their files are found by their text.
+
+# contract_pg_src_files <metadata>: "<package><TAB><file>" for every Rust file under a package's src/
+# that names the pg-tests feature, the file relative to the workspace root, sorted.
+contract_pg_src_files() {
+  local root name dir file
+  root="$(jq -r .workspace_root "$1")"
+  jq -r '.packages[] | "\(.name)\t\(.manifest_path | rtrimstr("/Cargo.toml"))"' "$1" \
+    | while IFS=$'\t' read -r name dir; do
+      grep -rlE --include='*.rs' 'feature *= *"pg-tests"' "$dir/src" 2>/dev/null \
+        | while IFS= read -r file; do printf '%s\t%s\n' "$name" "${file#"$root"/}"; done
+    done | LC_ALL=C sort
+}
+
+# contract_pg_lib_packages <metadata>: the packages of those files that have a library and declare
+# the feature, so their library tests can be built with it.
+contract_pg_lib_packages() {
+  local name
+  contract_pg_src_files "$1" | cut -f1 | uniq | while IFS= read -r name; do
+    jq -e --arg name "$name" 'any(.packages[]; .name == $name and (.features | has("pg-tests"))
+      and any(.targets[]; .kind | index("lib") or index("rlib")))' "$1" >/dev/null && printf '%s\n' "$name"
+  done
+}
+
+# contract_pg_src_unrun <metadata> <dep-info file>...: the files above that no given library test
+# binary compiled, so their tests run in no step: a package without a library or without the
+# feature, a file only a binary target holds, or one no module includes. rustc's dependency file
+# has one "<file>:" line for each file it read.
+contract_pg_src_unrun() {
+  local meta="$1" file; shift
+  contract_pg_src_files "$meta" | cut -f2 | while IFS= read -r file; do
+    # With no dependency file grep would read the list itself from stdin.
+    [ $# -gt 0 ] && grep -qsxF -- "$file:" "$@" || printf '%s\n' "$file"
   done
 }

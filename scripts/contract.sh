@@ -11,8 +11,9 @@
 # scripts/check.sh runs the rust phase beside its other parts and the suite phase alone afterwards.
 #
 # It also runs the Rust PostgreSQL tests: every test target whose required-features name
-# `pg-tests`, read from `cargo metadata`, built with its crate's `pg-tests` feature, plus clippy over
-# those crates. Those need only TEST_DATABASE_URL. The test binaries run CONTRACT_PG_JOBS at a time
+# `pg-tests`, read from `cargo metadata`, and the library unit tests of every crate whose src/ gates
+# code on that feature, each built with its crate's `pg-tests` feature, plus clippy over those
+# crates. Those need only TEST_DATABASE_URL. The test binaries run CONTRACT_PG_JOBS at a time
 # (default 2).
 #
 # Needs TEST_DATABASE_URL and the TEST_S3_* variables. Without them it prints
@@ -71,30 +72,51 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
   fi
   mapfile -t pg_targets < <(contract_pg_targets "$pg_tmp/metadata.json")
   [ "${#pg_targets[@]}" -gt 0 ] || { echo "contract: cargo metadata lists no pg-tests test targets"; exit 1; }
+  # Crates with PostgreSQL tests in src/. Their whole library test binary runs: no name filter
+  # could tell the gated tests from the others without missing one.
+  mapfile -t pg_libs < <(contract_pg_lib_packages "$pg_tmp/metadata.json")
+  pg_lib_flag=(); [ "${#pg_libs[@]}" -eq 0 ] || pg_lib_flag=(--lib)
+  pg_lib_dirs=()
+  for crate in ${pg_libs[@]+"${pg_libs[@]}"}; do
+    pg_lib_dirs+=("$(jq -r --arg name "$crate" \
+      '.packages[] | select(.name == $name) | .manifest_path | rtrimstr("/Cargo.toml")' "$pg_tmp/metadata.json")")
+  done
   pg_args=(); pg_features=(); pg_tests=()
   while IFS= read -r crate; do pg_args+=(-p "$crate"); pg_features+=("$crate/pg-tests"); done \
-    < <(printf '%s\n' "${pg_targets[@]}" | cut -f1 | sort -u)
+    < <({ printf '%s\n' "${pg_targets[@]}" | cut -f1; printf '%s\n' ${pg_libs[@]+"${pg_libs[@]}"}; } | grep . | sort -u)
   while IFS= read -r name; do pg_tests+=(--test "$name"); done \
     < <(printf '%s\n' "${pg_targets[@]}" | cut -f2 | sort -u)
   features="$(IFS=,; echo "${pg_features[*]}")"
   # Compiling runs under nice, the tests at normal priority (see rust_full in scripts/check.sh).
   nice -n 10 cargo clippy --quiet --locked "${pg_args[@]}" --features "$features" --all-targets -- -D warnings \
     || { echo "contract: clippy failed on the PostgreSQL tests"; exit 1; }
-  # One build of every PostgreSQL target with one feature set, so nothing is compiled twice. Each
-  # test makes its own database, so the binaries run side by side, CONTRACT_PG_JOBS at a time.
+  # One build of every PostgreSQL target with one feature set, so no dependency is compiled twice.
+  # --lib also builds a harness for each other selected package: a second build with only pg_libs
+  # would resolve other features (no tokio test-util) and recompile most of the workspace.
+  # Each test makes its own database, so the binaries run side by side, CONTRACT_PG_JOBS at a time.
   nice -n 10 cargo test --quiet --locked "${pg_args[@]}" --features "$features" --no-run --message-format=json \
-    "${pg_tests[@]}" >"$pg_tmp/build.json" || {
+    ${pg_lib_flag[@]+"${pg_lib_flag[@]}"} "${pg_tests[@]}" >"$pg_tmp/build.json" || {
       jq -r 'select(.reason == "compiler-message") | .message.rendered' "$pg_tmp/build.json" | tail -n 40
       echo "contract: the Rust PostgreSQL tests did not build"; exit 1
     }
-  contract_pg_binaries "$pg_tmp/build.json" >"$pg_tmp/bins.tsv" \
+  contract_pg_binaries "$pg_tmp/build.json" ${pg_lib_dirs[@]+"${pg_lib_dirs[@]}"} >"$pg_tmp/bins.tsv" \
     || { echo "contract: could not read cargo's list of test binaries"; exit 1; }
   mapfile -t pg_bins <"$pg_tmp/bins.tsv"
-  # One binary per target. More means a target name also matched a target without pg-tests in
-  # another of these crates; fewer means cargo skipped one.
-  pg_want=${#pg_targets[@]}
+  # One binary per target and per library. More means a target name also matched a target without
+  # pg-tests in another of these crates; fewer means cargo skipped one.
+  pg_want=$((${#pg_targets[@]} + ${#pg_libs[@]}))
   [ "${#pg_bins[@]}" -eq "$pg_want" ] \
     || { echo "contract: cargo built ${#pg_bins[@]} PostgreSQL test binaries, expected $pg_want"; exit 1; }
+  # Every file under a src/ that gates on pg-tests must be compiled into a library binary run here.
+  mapfile -t pg_lib_deps < <(contract_pg_lib_deps "$pg_tmp/build.json" ${pg_lib_dirs[@]+"${pg_lib_dirs[@]}"})
+  mapfile -t pg_unrun < <(contract_pg_src_unrun "$pg_tmp/metadata.json" ${pg_lib_deps[@]+"${pg_lib_deps[@]}"})
+  if [ "${#pg_unrun[@]}" -gt 0 ]; then
+    echo "contract: these files gate code on the pg-tests feature, but no library test binary of this step"
+    echo "contract: compiles them, so their tests run nowhere. Move the tests into the library of a crate"
+    echo "contract: that declares the feature, or into a [[test]] with required-features = [\"pg-tests\"]:"
+    printf '  %s\n' "${pg_unrun[@]}"
+    exit 1
+  fi
   # Two at a time: only the web checks before the unit tests (sync-docs, schema, typecheck) run
   # beside this phase, and more at once pushed a 1 s notification latency test over its budget at
   # load average 31.
@@ -134,7 +156,7 @@ if [ -n "${TEST_DATABASE_URL:-}" ] && [ "$phase" != suite ]; then
       dir="${bin%%$'\t'*}"; exe="${bin#*$'\t'}"; out="$pg_tmp/$(basename "$dir")-$(basename "$exe")"
       printf '%ss %s %s\n' "$(cat "$out.secs" 2>/dev/null || echo 0)" "$(basename "$dir")" "$(basename "$exe" | sed 's/-[0-9a-f]*$//')"
     done | sort -rn | head -n 3 | tr '\n' ',' | sed 's/,$//; s/,/, /g')"
-  echo "contract: ${#pg_bins[@]} Rust PostgreSQL test binaries, $pg_jobs at a time; slowest: $pg_slowest"
+  echo "contract: ${#pg_bins[@]} Rust PostgreSQL test binaries (${#pg_libs[@]} library), $pg_jobs at a time; slowest: $pg_slowest"
   [ "$pg_failed" -eq 0 ] || { echo "contract: the Rust PostgreSQL tests failed"; exit 1; }
   pg_ran=1
 fi
