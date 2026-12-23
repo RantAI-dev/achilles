@@ -28,6 +28,9 @@ export type CalcChange =
   | { kind: 'sheet'; sheet: string; value: Omit<CalcSheet, 'cells' | 'cellStyles'> }
   | { kind: 'book'; value: CalcBook };
 
+/** The whole state of the document at one moment. */
+export interface CalcState { book: CalcBook; sheets: [string, CalcSheet][] }
+
 export type CalcValue = { value: number | boolean | string | { error: string }; text: string };
 
 /** The engine as the worker sees it. Every call may throw; after a throw the instance is not used again. */
@@ -45,7 +48,8 @@ export interface CalcSnapshot {
 }
 
 export interface CalcClient {
-  load(book: CalcBook, sheets: [string, CalcSheet][]): void;
+  /** The document is there, or was replaced: calculate what `snapshot()` gives. */
+  load(): void;
   change(changes: CalcChange[]): void;
   valueOf(sheet: string, key: string): CalcValue | null;
   /** Changed since the last finished calculation, so the value shown is old. */

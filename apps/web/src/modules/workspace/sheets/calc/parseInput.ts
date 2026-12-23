@@ -1,0 +1,40 @@
+import { readLocale } from './locale';
+import { isGeneral, TEXT } from './numberFormats';
+import { parseDate } from './parseDate';
+import { parseNumber } from './parseNumber';
+
+export type ParsedInput =
+  | { kind: 'empty' }
+  | { kind: 'formula'; text: string }
+  | { kind: 'value'; value: number | boolean | string; numFmt?: string };
+
+export interface InputContext {
+  /** The workbook's. */
+  locale?: string;
+  /** The cell's. */
+  numFmt?: string;
+}
+
+const literal = (value: string): ParsedInput => ({ kind: 'value', value });
+
+/** What the text a person typed into a cell means, as Google Sheets and Excel read it. */
+export function parseInput(text: string, { locale, numFmt }: InputContext): ParsedInput {
+  if (text === '') return { kind: 'empty' };
+  if (numFmt === TEXT) return literal(text);
+  if (text.startsWith("'")) return literal(text.slice(1));
+  if (text.startsWith('=') && text.length > 1) return { kind: 'formula', text };
+
+  const trimmed = text.trim();
+  if (/^(true|false)$/i.test(trimmed)) return { kind: 'value', value: trimmed.toLowerCase() === 'true' };
+  const read = readLocale(locale);
+  const parsed = parseNumber(trimmed, read) ?? parseDate(trimmed, read);
+  if (!parsed) return literal(text);
+  return parsed.numFmt && isGeneral(numFmt)
+    ? { kind: 'value', value: parsed.value, numFmt: parsed.numFmt }
+    : { kind: 'value', value: parsed.value };
+}
+
+/** The stored form of a literal text, which `'` keeps from being read as a formula or an escape. */
+export function toStoredText(value: string): string {
+  return value.startsWith('=') || value.startsWith("'") ? `'${value}` : value;
+}
