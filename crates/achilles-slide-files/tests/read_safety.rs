@@ -82,6 +82,37 @@ fn text_is_never_cut() {
 }
 
 #[test]
+fn a_relationship_loop_ends() {
+    let mut pptx = Pptx::default();
+    let own = pptx.next_slide();
+    let master = "ppt/slideMasters/slideMaster1.xml";
+    let looped = pptx
+        .writer
+        .relate(Some(master), &kind("slideLayout"), master)
+        .unwrap();
+    // The master as its own layout and a second time its layout; the slide twice and the
+    // presentation as a slide.
+    pptx.layout_ids = format!(r#"<p:sldLayoutId r:id="{looped}"/><p:sldLayoutId r:id="rId1"/>"#);
+    let presentation = "ppt/presentation.xml";
+    let again = pptx
+        .writer
+        .relate(Some(presentation), &kind("slide"), presentation)
+        .unwrap();
+    pptx.slide_ids =
+        format!(r#"<p:sldId id="900" r:id="rId2"/><p:sldId id="901" r:id="{again}"/>"#);
+    pptx.slide_with(
+        "",
+        &(picture("rId2") + &text_box(&["kept"])),
+        "",
+        &[Rel::Part("image", &own), Rel::Part("notesSlide", &own)],
+    );
+    let (read, deck) = read(&pptx.build());
+    assert_eq!(deck.slides.len(), 1);
+    assert_eq!(slide(&deck, 0).page.elements.len(), 1);
+    assert_eq!(dropped(&read), [("pictures", 1)]);
+}
+
+#[test]
 fn an_external_target_is_never_opened() {
     let linked = r#"<p:pic><p:nvPicPr><p:cNvPr id="3" name="p"/></p:nvPicPr><p:blipFill><a:blip r:link="rId2"/></p:blipFill></p:pic>"#;
     let mut pptx = Pptx::default();

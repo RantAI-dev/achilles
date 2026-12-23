@@ -25,6 +25,25 @@ fn theme(name: &'static str) -> Color {
 }
 
 #[test]
+fn a_title_without_a_position_takes_the_layouts() {
+    let title = r#"<p:ph type="title"/>"#;
+    let mut pptx = Pptx::default();
+    pptx.layout = shape(title, &xfrm([10, 20, 3000, 4000]), &words("<a:p/>"));
+    pptx.slide(&shape(
+        title,
+        "",
+        &words(&format!("<a:p>{}</a:p>", run("", "Plan"))),
+    ));
+    let (_, deck) = read(&pptx.build());
+
+    let element = element(slide(&deck, 0), 0);
+    assert_eq!(element.placeholder, Some(("title", 0)));
+    assert_eq!(element.frame.from, Source::Layout);
+    assert_eq!(element.frame.value, [10, 20, 3000, 4000]);
+    assert_eq!(deck.layouts[0].page.elements[0].frame.from, Source::Own);
+}
+
+#[test]
 fn theme_colours_stay_names() {
     let fill = r#"<a:solidFill><a:schemeClr val="accent2"><a:lumMod val="75000"/></a:schemeClr></a:solidFill>"#;
     let styled = r#"<p:style><a:lnRef idx="2"><a:schemeClr val="accent3"/></a:lnRef><a:fillRef idx="1"><a:schemeClr val="accent1"/></a:fillRef><a:effectRef idx="0"><a:schemeClr val="accent1"/></a:effectRef><a:fontRef idx="minor"><a:schemeClr val="lt1"/></a:fontRef></p:style>"#;
@@ -52,6 +71,53 @@ fn theme_colours_stay_names() {
         panic!("a shape");
     };
     assert_eq!(body[0].runs[0].style.color.value, theme("lt1"));
+}
+
+#[test]
+fn a_slide_keeps_what_it_sets_over_its_layout() {
+    let background = r#"<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs><a:gs pos="0"><a:schemeClr val="bg2"/></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></p:bgPr></p:bg>"#;
+    let mut pptx = Pptx::default();
+    let rest = r#"<p:clrMapOvr><a:overrideClrMapping bg1="dk1" tx1="lt1"/></p:clrMapOvr>"#;
+    pptx.slide_with(r#"show="0" showMasterSp="0""#, "", rest, &[]);
+    let (_, deck) = read(&pptx.build());
+    let first = slide(&deck, 0);
+    assert!(first.hidden && first.hide_parent);
+    assert_eq!(first.page.bg.from, Source::Default);
+
+    let mut pptx = Pptx::default();
+    pptx.background = background.to_owned();
+    pptx.slide("");
+    let (_, deck) = read_support::read(&pptx.build());
+    assert_eq!(slide(&deck, 0).page.bg.from, Source::Own);
+    let Fill::Gradient { angle, stops } = &slide(&deck, 0).page.bg.value else {
+        panic!("a gradient");
+    };
+    assert_eq!(*angle, 5_400_000);
+    assert_eq!(stops[0], (0, theme("bg2")));
+}
+
+#[test]
+fn what_is_not_read_yet_is_counted() {
+    let table = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl/></a:graphicData></a:graphic></p:graphicFrame>"#;
+    let said = "ppt/notesSlides/notesSlide1.xml";
+    let silent = "ppt/notesSlides/notesSlide2.xml";
+    let body = r#"<p:ph type="body" idx="1"/>"#;
+    let notes = |text: &str| part("notes", "", &tree(&shape(body, "", &words(text))));
+    let mut pptx = Pptx::default();
+    pptx.add(said, notes(&format!("<a:p>{}</a:p>", run("", "say this"))));
+    pptx.add(silent, notes("<a:p/>"));
+    let fade = "<p:transition><p:fade/></p:transition>";
+    pptx.slide_with("", table, fade, &[Rel::Part("notesSlide", said)]);
+    pptx.slide_with("", "", "", &[Rel::Part("notesSlide", silent)]);
+    let (read, deck) = read(&pptx.build());
+
+    assert_eq!(
+        dropped(&read),
+        [("notes", 1), ("tables", 1), ("transitions", 1)]
+    );
+    assert!(slide(&deck, 0).page.elements.is_empty());
+    assert_eq!(slide(&deck, 0).transition.kind, "none");
+    assert!(slide(&deck, 0).notes[0].runs.is_empty());
 }
 
 #[test]
