@@ -171,7 +171,8 @@ impl SheetCalc {
         Ok(())
     }
 
-    /// Applies a `CalcChange[]`, all of it or none.
+    /// Applies a `CalcChange[]`: all of it, or none when it is not one. A cell whose value breaks
+    /// the rules is not refused. It reads as absent, as in `load`, so what the cell held is gone.
     pub fn apply(&mut self, changes: &str) -> Result<(), JsError> {
         self.0.apply(changes).map_err(JsError::new)
     }
