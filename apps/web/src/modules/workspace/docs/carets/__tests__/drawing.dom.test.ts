@@ -237,6 +237,24 @@ describe('drawing carets', () => {
     expect(before(ada.editor(), node)).toBe('Our Shared');
   });
 
+  test('keeps its node when all carets are drawn again', async () => {
+    const { h, ada, grace, sync } = await two();
+    grace.select(AFTER_SHARED);
+    await sync();
+    const [node] = ada.carets();
+    const own = () => ada.carets().find((caret) => caret.dataset.docCaret === node.dataset.docCaret)!;
+    // Somebody else's caret moves.
+    // Read from the other editor, so grace's own caret stays where it is.
+    h.room.awareness(stranger('c-1', stateAt(ada.editor(), 16)));
+    await sync();
+    expect(ada.carets().length).toBe(2);
+    expect(own() === node).toBe(true);
+    // Somebody else types, which finds every place again.
+    h.room.edit((fragment) => fragment.push([paragraph('Third')]));
+    await sync();
+    expect(own() === node).toBe(true);
+  });
+
   test('stays before what this person types at the same place', async () => {
     const { ada, grace, sync } = await two();
     grace.select(AFTER_SHARED);
