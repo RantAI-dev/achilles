@@ -6,25 +6,66 @@ use std::collections::BTreeSet;
 
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{
-    BlobCheckError, BoxFuture, Changes, CompactionExtractor, CrdtAssetHandler, ExtractError,
-    ExtractedContent, HandlerLimits, HandlerViolation, RootKind, WireUpdate, index_behind_document,
-    resolve_update,
+    BlobCheckError, BlockEstimate, BlockLimits, BoxFuture, Changes, CompactionExtractor,
+    CrdtAssetHandler, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind,
+    WireUpdate, index_behind_document, resolve_update,
 };
-use achilles_slide_codec::limits::{MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
+use achilles_slide_codec::limits::{MAX_BLOCKS, MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
 use uuid::Uuid;
 use yrs::Doc;
 
 use crate::room_state::{SlidesRoomState, Staged};
 use crate::schema::DECLARED;
-use crate::{grammar, room_state, validate};
+use crate::{grammar, room_state, update_cost, validate};
+
+/// The estimated blocks that pass between two counts of a document at its block limit.
+const BLOCK_RECOUNT_INTERVAL: usize = 30_000;
 
 /// The Slides handler. The server does not register it yet.
-#[derive(Debug, Default)]
-pub struct SlidesHandler;
+#[derive(Debug)]
+pub struct SlidesHandler {
+    blocks: BlockLimits,
+    /// The most one update may cost to apply.
+    cost: u64,
+}
+
+impl Default for SlidesHandler {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SlidesHandler {
+    /// The handler with the limits of `achilles_slide_codec::limits`.
     pub fn new() -> Self {
-        Self
+        Self {
+            blocks: BlockLimits {
+                max: MAX_BLOCKS,
+                recount_interval: BLOCK_RECOUNT_INTERVAL,
+            },
+            cost: update_cost::MAX_UPDATE_COST,
+        }
+    }
+
+    /// The handler with a small block limit, so a test reaches it with a small document.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_block_limits(max: usize, recount_interval: usize) -> Self {
+        Self {
+            blocks: BlockLimits {
+                max,
+                recount_interval,
+            },
+            ..Self::new()
+        }
+    }
+
+    /// The handler with a small cost limit, so a test reaches it with a small update.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_cost_limit(cost: u64) -> Self {
+        Self {
+            cost,
+            ..Self::new()
+        }
     }
 }
 
@@ -75,12 +116,15 @@ impl CrdtAssetHandler for SlidesHandler {
             state.poisoned = true;
             return Err(HandlerViolation::Structural);
         }
-        // The first content, the counts and the cost bound are checked here once built.
+        // The first content is checked here once built.
         let mut resolution = resolve_update(doc, &state.index, update)?;
         let additions = grammar::check_wire(&state.index, &state.structure, update, &resolution)?;
+        let cost = update_cost::check(doc, state, update, &resolution, self.cost)?;
         state.staged = Some(Staged {
             places: resolution.take_staged(),
             additions,
+            index: cost,
+            blocks: BlockEstimate::of_update(update),
         });
         // The cost is not counted yet, and an uncounted update must not pass as an ordinary one.
         Ok(u64::MAX)
@@ -92,7 +136,7 @@ impl CrdtAssetHandler for SlidesHandler {
         changes: &Changes,
         state: &mut (dyn Any + Send),
     ) -> Result<BTreeSet<Uuid>, HandlerViolation> {
-        validate::validate_changes(doc, changes, state)
+        validate::validate_changes(doc, changes, state, self.blocks)
     }
 
     /// The blob check is not built yet, so no picture is taken: only an empty set passes.
