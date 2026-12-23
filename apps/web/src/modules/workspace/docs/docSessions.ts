@@ -54,25 +54,35 @@ export function useDocSession(userId: string, assetId: string, title: string) {
 
 /**
  * What the history panel tells the open document about its own restore. The session is held until the
- * answer, so leaving the screen meanwhile does not lose it.
+ * answer, so leaving the screen meanwhile does not lose it. A client that arrives after the screen has
+ * gone opens nothing: another person may be signed in by then.
  */
 export function useOwnRestore(file: { id: string; title: string } | undefined, live: boolean) {
   const load = useLoadDocSessions();
   const { currentUser } = useAchilles();
-  const held = useRef<Promise<ReturnType<DocSessions['open']>>[]>([]);
+  const held = useRef<Promise<ReturnType<DocSessions['open']> | null>[]>([]);
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
   if (!live || !file) return {};
   return {
     onRestoreStarted() {
-      const opened = load().then((sessions) => sessions.open(currentUser.id, file.id, file.title));
+      const opened = load().then((sessions) =>
+        shown.current ? sessions.open(currentUser.id, file.id, file.title) : null,
+      );
       held.current.push(opened);
       // A client that does not load has no editor to lock.
-      opened.then(({ session }) => session.restoreStarted(), () => {});
+      opened.then((doc) => doc?.session.restoreStarted(), () => {});
     },
     onRestoreSettled(outcome: RestoreOutcome) {
       held.current.shift()?.then(
-        ({ session, release }) => {
-          session.restoreSettled(outcome);
-          release();
+        (doc) => {
+          doc?.session.restoreSettled(outcome);
+          doc?.release();
         },
         () => {},
       );
