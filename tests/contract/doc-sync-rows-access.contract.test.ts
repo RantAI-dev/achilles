@@ -112,6 +112,20 @@ forEveryDoor(({ door: open }) => {
     expect(xmlOf(docOfState((await door.state(doc)).update))).toBe("");
   });
 
+  // The raise did not reach the open socket, so lowering the person again takes nothing from it.
+  test("a viewer raised to editor and lowered again stays connected", async () => {
+    const door = open();
+    const doc = await door.doc();
+    const writer = await enter(door, doc.owner, doc);
+    const member = await joinAs(door, doc, "viewer");
+    await door.setRole(member.who, doc, "editor");
+    await door.setRole(member.who, doc, "viewer");
+    await afterARecheck(door, doc);
+    await write(writer, "Still readable");
+    await member.socket.next(TAG.UPDATE);
+    expect(tags(member.socket)).toEqual([TAG.SYNC, TAG.UPDATE]);
+  });
+
   // Item 27.
   test("a restore closes every member as a conflict, and only the new generation is taken", async () => {
     const door = open();
