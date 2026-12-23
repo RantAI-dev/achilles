@@ -208,8 +208,13 @@ export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
     if (held.sent) onDrag(null);
   };
 
-  const onLost = (event: PointerEvent) => {
+  const onPointerCancel = (event: PointerEvent) => {
     if (press.current?.pointer === event.pointerId) cancel();
+  };
+
+  const onLostPointerCapture = (event: PointerEvent) => {
+    // It bubbles: what a box under the overlay gives up is not the overlay's loss.
+    if (event.target === event.currentTarget) onPointerCancel(event);
   };
 
   const { page, own, editable } = input;
@@ -246,5 +251,5 @@ export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
     // Both read refs only, so those of the first render do.
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return { preview, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onLost, onLostPointerCapture: onLost } };
+  return { preview, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture } };
 }

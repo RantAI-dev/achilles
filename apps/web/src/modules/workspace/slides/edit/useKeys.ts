@@ -73,8 +73,7 @@ export function useKeys(input: Input, root: RefObject<HTMLDivElement | null>) {
     edited.current = editing;
     if (was === null || editing !== null) return;
     // Back to the box, unless the edit ended because the focus went somewhere else.
-    const active = document.activeElement;
-    if (!active || active === document.body || root.current?.contains(active)) boxButton(root.current, was)?.focus({ preventScroll: true });
+    if (!document.activeElement || document.activeElement === document.body) boxButton(root.current, was)?.focus({ preventScroll: true });
   }, [editing, root]);
 
   useEffect(() => {
