@@ -9,8 +9,10 @@
 )]
 
 use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
-use achilles_sheet_codec::{CellContent, Pos, Props, Workbook};
+use achilles_sheet_codec::{CellContent, Pos, Props, Style, Workbook};
 
+use crate::engine_text::PANICS_ON_A_VALUE;
+use crate::evaluate::attempt;
 use crate::lex::lex;
 use crate::{CalcError, Value, Values, evaluate, to_a1, to_stable};
 
@@ -139,10 +141,121 @@ fn a_formula_the_engine_must_not_have_shows_an_error_and_the_others_calculate() 
     assert_eq!(alone("=`r1,c2`+1"), Value::Number(8.0));
 }
 
+fn number_error() -> Value {
+    Value::Error {
+        error: "#NUM!".to_owned(),
+    }
+}
+
 #[test]
-fn a_panic_of_the_engine_is_an_error_of_the_calculation() {
-    let cells = [(1, 1, "=EDATE(1,1E+20)")];
-    let workbook = book(vec![sheet("Sheet1", 1, 1, &cells)]);
+fn a_value_the_engine_cannot_take_leaves_the_other_cells_calculated() {
+    let cells = [
+        (1, 1, "45000"),
+        (1, 2, "1E+20"),
+        (1, 3, "=EDATE(`r1,c1`,`r1,c2`)"),
+        (1, 4, "=`r1,c3`+1"),
+        (1, 5, "=SUM(`r1,c1`,1)"),
+    ];
+    let values = evaluate(&book(vec![sheet("Sheet1", 1, 5, &cells)])).unwrap();
+    assert_eq!(*value(&values, 0, 1, 3), number_error());
+    assert_eq!(*value(&values, 0, 1, 4), number_error());
+    assert_eq!(*value(&values, 0, 1, 5), Value::Number(45_001.0));
+}
+
+#[test]
+fn a_function_name_in_a_string_or_a_defined_name_is_no_call() {
+    let cells = [
+        (1, 1, "100000"),
+        (1, 2, "=_xlfn.DOLLAR (1,`r1,c1`)"),
+        (1, 3, "=\"DOLLAR(\"&Date"),
+    ];
+    let mut raw = raw(vec![sheet("Sheet1", 1, 3, &cells)]);
+    raw.names
+        .insert("Date".to_owned(), "=`s1!r1,c1`".to_owned());
+    let values = evaluate(&raw.assemble()).unwrap();
+    assert_eq!(*value(&values, 0, 1, 2), number_error());
+    let text = Value::Text("DOLLAR(100000".to_owned());
+    assert_eq!(*value(&values, 0, 1, 3), text);
+}
+
+/// One formula the engine panics on for each function of the list. `B1:B3` holds 1 to 3.
+const PANICKING: [&str; 35] = [
+    "=BASE(2,2,1E+300)",
+    "=BESSELI(1,1E+300)",
+    "=BESSELJ(1,1E+300)",
+    "=BETAINV(1E-300,1,1)",
+    "=CHOOSECOLS(1,-1E+300)",
+    "=CHOOSEROWS(1,-1E+300)",
+    "=DATE(1,1E+300,1)",
+    "=DAVERAGE(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DB(2,2,1E+300,2)",
+    "=DCOUNT(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DCOUNTA(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DGET(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DMAX(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DMIN(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DOLLAR(1,1E+300)",
+    "=DPRODUCT(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DROP(1,-1E+300)",
+    "=DSTDEV(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DSTDEVP(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DSUM(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DVAR(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=DVARP(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=EDATE(1,1E+300)",
+    "=EXPAND(1,1E+300)",
+    "=F.DIST.RT(1E+300,1E+300,1)",
+    "=FDIST(1E+300,1E+300,1)",
+    "=FIXED(1,1E+300)",
+    "=MULTINOMIAL(1E+300,1)",
+    "=OFFSET(`r1,c2:r3,c2`,1E+300,`r1,c2:r3,c2`)",
+    "=PERMUT(1E+300,0.5)",
+    "=TAKE(1,-1E+300)",
+    r#"=TEXT(1,"0."&REPT("0",30000)&REPT("0",30000)&REPT("0",30000))"#,
+    "=TEXTAFTER(1,1,-1E+300)",
+    "=TEXTBEFORE(1,1,-1E+300)",
+    "=TEXTSPLIT(\"\u{130}-\u{130}-\u{130}\",\"\u{130}\u{130}\u{130} a b\",\"-\",FALSE,1)",
+];
+
+#[test]
+fn every_listed_function_leaves_the_other_cells_calculated() {
+    let mut names = Vec::new();
+    for formula in PANICKING {
+        let cells = [
+            (1, 1, formula),
+            (1, 2, "1"),
+            (2, 1, "=SUM(`r1,c2:r3,c2`)"),
+            (2, 2, "2"),
+            (3, 2, "3"),
+        ];
+        let workbook = book(vec![sheet("Sheet1", 3, 2, &cells)]);
+        assert!(attempt(&workbook, false).is_none(), "no panic: {formula}");
+        let values = evaluate(&workbook).unwrap();
+        assert_eq!(*value(&values, 0, 1, 1), number_error(), "{formula}");
+        assert_eq!(*value(&values, 0, 2, 1), Value::Number(6.0), "{formula}");
+        let name = formula.split('(').next().unwrap();
+        names.push(name.trim_start_matches('='));
+    }
+    assert_eq!(names, PANICS_ON_A_VALUE);
+}
+
+#[test]
+fn a_workbook_that_calculates_keeps_every_call() {
+    assert_eq!(alone("=DATE(2026,12,23)"), Value::Number(46_379.0));
+}
+
+#[test]
+fn a_panic_the_second_time_too_is_an_error_of_the_calculation() {
+    // A stored number format is far shorter, so no document reaches this.
+    let mut workbook = book(vec![sheet("Sheet1", 1, 1, &[(1, 1, "1.5")])]);
+    let style = Style {
+        num_fmt: Some(format!("0.{}", "0".repeat(70_000))),
+        ..Style::default()
+    };
+    workbook.styles.insert("long".to_owned(), style);
+    workbook.sheets[0]
+        .cell_styles
+        .insert(Pos::new(1, 1), "long".to_owned());
     assert_eq!(
         evaluate(&workbook),
         Err(CalcError::Engine("the engine stopped".to_owned()))

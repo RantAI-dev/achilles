@@ -45,9 +45,71 @@ fn takes(lexed: &[Lexed]) -> bool {
 
 /// Whether `name` calls `function`, with or without a file format's prefix such as `_xlfn.`.
 fn is_function(name: &str, function: &str) -> bool {
-    name.rsplit('.')
-        .next()
-        .is_some_and(|last| last.eq_ignore_ascii_case(function))
+    let bare = ["_xlfn.", "_xlws."].iter().fold(name, |rest, prefix| {
+        match rest.split_at_checked(prefix.len()) {
+            Some((start, after)) if start.eq_ignore_ascii_case(prefix) => after,
+            _ => rest,
+        }
+    });
+    bare.eq_ignore_ascii_case(function)
+}
+
+/// Functions of IronCalc 0.9.1 that panic on some value they are handed, some only where overflow
+/// is checked. Made by reading it for unchecked date, width, count, index and slice arithmetic, and
+/// by calling its functions with extreme values. The search was not exhaustive: make it again when
+/// the engine changes.
+pub(crate) const PANICS_ON_A_VALUE: &[&str] = &[
+    "BASE",
+    "BESSELI",
+    "BESSELJ",
+    "BETAINV",
+    "CHOOSECOLS",
+    "CHOOSEROWS",
+    "DATE",
+    "DAVERAGE",
+    "DB",
+    "DCOUNT",
+    "DCOUNTA",
+    "DGET",
+    "DMAX",
+    "DMIN",
+    "DOLLAR",
+    "DPRODUCT",
+    "DROP",
+    "DSTDEV",
+    "DSTDEVP",
+    "DSUM",
+    "DVAR",
+    "DVARP",
+    "EDATE",
+    "EXPAND",
+    "F.DIST.RT",
+    "FDIST",
+    "FIXED",
+    "MULTINOMIAL",
+    "OFFSET",
+    "PERMUT",
+    "TAKE",
+    "TEXT",
+    "TEXTAFTER",
+    "TEXTBEFORE",
+    "TEXTSPLIT",
+];
+
+/// Whether `a1` calls one of [`PANICS_ON_A_VALUE`]. A name in a string, or one no `(` follows, is
+/// no call.
+pub(crate) fn calls_a_panicking_function(a1: &str) -> bool {
+    lex(a1).is_some_and(|lexed| {
+        lexed.windows(2).any(|pair| {
+            matches!(
+                pair,
+                [
+                    Lexed { token: TokenType::Ident(name), .. },
+                    Lexed { token: TokenType::LeftParenthesis, .. },
+                ] if PANICS_ON_A_VALUE.iter().any(|function| is_function(name, function))
+            )
+        })
+    })
 }
 
 /// Calls the engine panics on. `WRAPCOLS` and `WRAPROWS` make a list as long as the count they are
