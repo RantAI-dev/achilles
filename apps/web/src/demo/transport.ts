@@ -146,7 +146,7 @@ import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { checkDemoOrigin } from './originGuard';
-import { createContractSocketClass } from './socket';
+import { createDemoSocketClass } from './docSocket';
 import { type ContractFixturesApi, DemoStore } from './store';
 
 export type { DemoFetch, DemoFetchOptions };
@@ -568,7 +568,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
   browserSession: false,
 });
 
-export const contractSocket = createContractSocketClass(contractStore);
+export const contractSocket = createDemoSocketClass(contractStore);
 
 /**
  * The contract harness's fixtures for the demo target (tests/contract/harness.ts `ContractFixtures`),

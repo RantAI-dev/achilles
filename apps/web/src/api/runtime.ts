@@ -4,6 +4,7 @@ import { type FeatureKey, type FeatureRoute, routeFeature } from './access';
 import { expandCapabilities } from './capabilities';
 import type { ApiConfig } from './config';
 import type { DemoNotifyDraft, DemoRuntime } from './demoRuntimeTypes';
+import type { DocSocket } from '../lib/docSync/types';
 import { createFetchTransport, type FetchLike } from './http';
 import { createLiveKitAdapter } from './media/livekitSession';
 import type { MediaSessionAdapter } from './media/mediaSession';
@@ -14,11 +15,17 @@ import { createBrowserWs, noopWs, type WsState, type WsTransport } from './ws';
 
 type MeResponse = components['schemas']['MeResponse'];
 type WsTicketResponse = components['schemas']['WsTicketResponse'];
+type DocSessions = import('../lib/docSync/sessions').DocSessions;
+
+/** What `loadDocSessions` imports on its first call. */
+export type DocSyncModule = Pick<typeof import('../lib/docSync/sessions'), 'createDocSessions'>;
 
 export interface AppRuntimeDeps {
   fetch?: FetchLike;
   onUnauthorized?: () => void;
   migrated?: readonly string[];
+  /** Stands in for the import of the sync client, so a test can make it fail. */
+  importDocSync?: () => Promise<DocSyncModule>;
 }
 
 export interface AppRuntime {
@@ -35,6 +42,10 @@ export interface AppRuntime {
   /** Sends a demo-only notification when the notifications route is `demo`. */
   notifyDemo(draft: DemoNotifyDraft): void;
   mediaAdapter(): MediaSessionAdapter;
+  /** A document socket on the door that serves `docs.versions`; a hidden route throws. */
+  createDocSocket(assetId: string): DocSocket;
+  /** The sync client, imported on the first call. Every caller gets the same list. */
+  loadDocSessions(): Promise<DocSessions>;
   createDataSource(me: MeResponse): WorkspaceDataSource;
 }
 
@@ -264,6 +275,12 @@ export function createAppRuntime(
         return demo.mediaAdapter;
       }
       throw new Error('Meetings media is not available.');
+    },
+    createDocSocket(): DocSocket {
+      throw new Error('not built');
+    },
+    loadDocSessions(): Promise<DocSessions> {
+      throw new Error('not built');
     },
     createDataSource(me: MeResponse): WorkspaceDataSource {
       if (config.mode === 'demo') {

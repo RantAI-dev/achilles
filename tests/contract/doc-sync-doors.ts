@@ -110,11 +110,8 @@ export interface Doors {
   unless(leftOut: LeftOut, register: () => void): void;
 }
 
-/**
- * The module name of these suites. `describeContract` runs a suite on the demo too once its module is
- * in `MIGRATED_MODULES`; this name is not, because the demo has no document socket yet.
- */
-export const DOC_SYNC = "crdt-doc-sync";
+/** The feature that serves the document socket. It is migrated, so its suites run on the demo too. */
+export const DOC_SYNC = "docs.versions";
 
 /** Registers `suite` for the server, the demo and the fake room. */
 export function forEveryDoor(suite: (doors: Doors) => void): void {
