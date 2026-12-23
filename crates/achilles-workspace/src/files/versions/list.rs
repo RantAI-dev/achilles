@@ -37,7 +37,9 @@ fn after(cursor: Option<&str>, asset_id: Uuid) -> Result<Option<i32>, WorkspaceE
         return Ok(None);
     };
     match decode_payload::<VersionCursor>(raw) {
-        Ok(cursor) if cursor.v == CURSOR_VERSION && cursor.asset == asset_id => {
+        Ok(cursor)
+            if cursor.v == CURSOR_VERSION && cursor.asset == asset_id && cursor.number >= 1 =>
+        {
             Ok(Some(cursor.number))
         }
         _ => Err(WorkspaceError::field(
