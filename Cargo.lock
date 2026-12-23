@@ -377,6 +377,8 @@ dependencies = [
  "achilles-crdt",
  "achilles-sheet-codec",
  "achilles-sheets",
+ "base64ct",
+ "serde_json",
  "uuid",
  "yrs",
 ]

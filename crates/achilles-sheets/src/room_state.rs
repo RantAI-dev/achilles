@@ -5,7 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use achilles_crdt::{PlaceIndex, StagedPlaces, Wid, WireError, WireUpdate, resolve_build};
+use achilles_crdt::{
+    BlockIndex, HandlerViolation, PlaceIndex, StagedBlocks, StagedPlaces, Wid, WireError,
+    WireUpdate, resolve_build,
+};
 use yrs::{Doc, ReadTxn, StateVector, Transact};
 
 use crate::counts::{self, Roots, Totals};
@@ -28,10 +31,14 @@ pub(crate) struct Staged {
     pub(crate) additions: Additions,
     /// The blocks this update adds to the estimate.
     pub(crate) blocks: usize,
+    /// What it adds to the block index.
+    pub(crate) index: StagedBlocks,
 }
 
 pub(crate) struct SheetsRoomState {
     pub(crate) index: PlaceIndex,
+    /// The blocks of the document, which the cost of an update is counted from.
+    pub(crate) block_index: BlockIndex,
     /// In id order, so a delete range is checked against structure with one lookup.
     pub(crate) nodes: BTreeMap<Wid, Slot>,
     /// The keys of `sheets`.
@@ -55,6 +62,7 @@ impl SheetsRoomState {
     fn new(index: PlaceIndex) -> Self {
         Self {
             index,
+            block_index: BlockIndex::default(),
             nodes: BTreeMap::new(),
             sheet_ids: HashSet::new(),
             totals: Totals::default(),
@@ -84,6 +92,12 @@ pub(crate) fn encoded(doc: &Doc) -> Result<WireUpdate, WireError> {
     WireUpdate::decode(&bytes)
 }
 
+/// The block index of the document `wire` is the whole of.
+pub(crate) fn block_index(doc: &Doc, wire: &WireUpdate) -> Result<BlockIndex, HandlerViolation> {
+    let (_, resolution) = resolve_build(doc, wire)?;
+    Ok(BlockIndex::build(wire, &resolution))
+}
+
 /// The state of the document as it stands. A document built with garbage collection skipped, or
 /// counting offsets in bytes, is poisoned: the place index relies on both.
 pub(crate) fn build(doc: &Doc) -> SheetsRoomState {
@@ -107,6 +121,7 @@ pub(crate) fn build(doc: &Doc) -> SheetsRoomState {
     };
     let txn = doc.transact();
     let mut state = SheetsRoomState::new(index);
+    state.block_index = BlockIndex::build(&wire, &resolution);
     state.blocks = wire.iter_blocks().count();
     state.empty = state.blocks == 0;
     // A stored document past a limit still loads: a limit refuses only what grows it.

@@ -10,7 +10,7 @@ use yrs::branch::BranchID;
 use yrs::{Doc, Transact};
 
 use crate::counts::{self, Roots};
-use crate::room_state::{SheetsRoomState, encoded};
+use crate::room_state::{SheetsRoomState, block_index, encoded};
 use crate::schema::{NAMES, ORDER, ROOTS, STYLES};
 use crate::test_support::{count_block_recount, count_steps};
 
@@ -55,6 +55,7 @@ fn validate(
     let staged = state.staged.take().ok_or(HandlerViolation::Structural)?;
     state.empty &= staged.places.ranges.is_empty();
     state.index.commit(staged.places);
+    state.block_index.commit(staged.index);
 
     let touched: BTreeSet<Wid> = changes
         .changed
@@ -90,10 +91,9 @@ fn check_blocks(
     if state.since_recount < limits.recount_interval {
         return Err(HandlerViolation::TooManyNodes);
     }
-    let blocks = encoded(doc)
-        .map_err(|_| HandlerViolation::Structural)?
-        .iter_blocks()
-        .count();
+    let wire = encoded(doc).map_err(|_| HandlerViolation::Structural)?;
+    let blocks = wire.iter_blocks().count();
+    state.block_index = block_index(doc, &wire)?;
     count_block_recount();
     count_steps(blocks);
     state.blocks = blocks;
