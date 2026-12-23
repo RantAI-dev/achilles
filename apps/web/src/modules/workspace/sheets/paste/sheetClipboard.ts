@@ -59,10 +59,7 @@ export function createSheetClipboard(): SheetClipboard {
     if (!cut || values) return pasteTable(c, incoming);
     if (cut.spent) return c.say(ONCE, 'cell');
     const from = cut.intact();
-    if (from && cut.marked) {
-      if (moveCut(c, last!.table, cut.sheet, from)) cut.spend();
-      return;
-    }
+    if (from && cut.marked) return moveCut(c, last!.table, cut.sheet, from, cut.spend);
     cut.end();
     pasteTable(c, incoming, from ? CALLED_OFF : CHANGED);
   };
