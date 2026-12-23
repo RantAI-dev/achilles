@@ -3,24 +3,15 @@ import { useMemo, useRef, type MouseEvent } from 'react';
 import type { Page, SlideElement } from '../deck';
 import { boxLabel, pageLabel } from '../stage/labels';
 import { EMU_PER_PX } from '../stage/units';
-import { pagePoint, type Point } from './geometry';
+import { corners, pagePoint, type Point } from './geometry';
 import { hitTest } from './hitTest';
 import type { EditCommand } from './keys';
+import { Peers, type Peer } from './Peers';
 import { pressed } from './selection';
 import { place, SelectionChrome, type Shown } from './SelectionChrome';
 import { itemOf, type Placement, type Placements } from './transform';
 import { reach, useDrag } from './useDrag';
 import { groupIds, useKeys, written } from './useKeys';
-
-export interface Peer {
-  id: string;
-  name: string;
-  /** Index into the tones of people. */
-  tone: number;
-  ids: readonly string[];
-  /** Where their boxes are while they drag them. */
-  frames?: Placements;
-}
 
 export interface OverlayProps {
   page: Page;
@@ -41,6 +32,15 @@ export interface OverlayProps {
   onPaste?: (event: ClipboardEvent) => void;
 }
 
+/**
+ * Everything but the box: what is cut away takes no pointer, so the editor under the overlay gets
+ * it. The outer path reaches past the page for what is drawn beside it.
+ */
+function holeAt(element: SlideElement, css: (emu: number) => number) {
+  const [a, b, c, d] = corners(element.frame, element.rot).map(([x, y]) => `${Math.round(css(x))} ${Math.round(css(y))}`);
+  return `path(evenodd, 'M-9999 -9999H99999V99999H-9999Z M${a}L${b}L${c}L${d}Z')`;
+}
+
 function shown(element: SlideElement, moved: Placement | undefined): Shown {
   const item = { ...itemOf(element), line: element.kind === 'line' };
   if (!moved) return item;
@@ -58,6 +58,8 @@ export function Overlay(props: OverlayProps) {
   const css = (emu: number) => (emu / EMU_PER_PX) * scale;
   const items = own.map((element) => ({ element, item: shown(element, preview?.places[element.id]) }));
 
+  const edited = own.find((element) => element.id === editing);
+
   const onDoubleClick = (event: MouseEvent) => {
     const point = pagePoint([event.clientX, event.clientY], event.currentTarget.getBoundingClientRect(), scale);
     const hit = hitTest(page.elements, point, reach(6, scale), page.type);
@@ -71,7 +73,7 @@ export function Overlay(props: OverlayProps) {
       aria-label={`Boxes of ${pageLabel(page)}`}
       tabIndex={-1}
       className="absolute top-0 left-0 outline-none select-none"
-      style={{ width: css(page.size[0]), height: css(page.size[1]), cursor: preview?.copy ? 'copy' : undefined }}
+      style={{ width: css(page.size[0]), height: css(page.size[1]), cursor: preview?.copy ? 'copy' : undefined, clipPath: edited && holeAt(edited, css) }}
       onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}
       {...handlers}
@@ -95,6 +97,7 @@ export function Overlay(props: OverlayProps) {
           />
         );
       })}
+      {props.peers && <Peers peers={props.peers} own={own} css={css} />}
       <SelectionChrome
         chosen={items.filter(({ element }) => selection.includes(element.id)).map(({ item }) => item)}
         lines={preview?.lines ?? []}
