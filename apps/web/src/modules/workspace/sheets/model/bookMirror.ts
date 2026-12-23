@@ -24,7 +24,8 @@ export class BookMirror {
   /** Every entry of `sheets`, also those that are not in the workbook. */
   readonly all = new Map<string, SheetMirror>();
   private readonly owners = new Map<unknown, SheetMirror>();
-  private roots!: ReturnType<typeof rootsOf>;
+  /** The roots of the document that is read. */
+  roots!: ReturnType<typeof rootsOf>;
 
   constructor(doc: Y.Doc) {
     this.load(doc);

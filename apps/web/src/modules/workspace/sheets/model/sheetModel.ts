@@ -4,7 +4,9 @@ import * as Y from 'yjs';
 import { setCells } from './actions/cells';
 import { clearFormat, setStyle } from './actions/format';
 import { deleteLines, hideLines, insertLines, resizeLines } from './actions/lines';
+import { freeze, merge, unmerge } from './actions/merges';
 import type { Context, Prepared } from './actions/plan';
+import { addSheet, colorSheet, deleteSheet, duplicateSheet, moveSheet, renameSheet, setSheetState } from './actions/sheets';
 import { BookMirror, rootsOf } from './bookMirror';
 import { avoidSeedClient } from './ids';
 import { sizeOf, transactions } from './plan';
@@ -35,8 +37,8 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
   const origins = { tracked: Symbol('sheet edit'), structure: Symbol('sheet structure') };
   const history = new History(rootsOf(doc), origins.tracked);
   const book = new BookMirror(seeded ? doc : standIn());
-  const context: Context = { book };
   const views = viewsOf(book);
+  const context: Context = { book, views };
   const listeners = new Set<Listener>();
   const queue: [RawChange[], Origin][] = [];
   const runner = new Runner(options);
@@ -126,6 +128,16 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     hideCols: (sheet, from, to) => submit(() => hideLines(context, sheet, 'cols', from, to, true)),
     showRows: (sheet, from, to) => submit(() => hideLines(context, sheet, 'rows', from, to, false)),
     showCols: (sheet, from, to) => submit(() => hideLines(context, sheet, 'cols', from, to, false)),
+    merge: (sheet, area) => submit(() => merge(context, sheet, area)),
+    unmerge: (sheet, area) => submit(() => unmerge(context, sheet, area)),
+    freeze: (sheet, rows, cols) => submit(() => freeze(context, sheet, rows, cols)),
+    addSheet: (name) => submit(() => addSheet(context, name)),
+    duplicateSheet: (id, name) => submit(() => duplicateSheet(context, id, name)),
+    renameSheet: (id, name) => submit(() => renameSheet(context, id, name)),
+    deleteSheet: (id) => submit(() => deleteSheet(context, id)),
+    moveSheet: (id, to) => submit(() => moveSheet(context, id, to)),
+    colorSheet: (id, color) => submit(() => colorSheet(context, id, color)),
+    setSheetState: (id, state) => submit(() => setSheetState(context, id, state)),
   } as SheetActions;
 
   const destroy = () => {
