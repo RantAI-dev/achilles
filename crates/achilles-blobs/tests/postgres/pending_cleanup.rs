@@ -6,7 +6,7 @@ use achilles_blobs::{
 };
 use sqlx::{PgConnection, PgPool};
 
-use super::orphan_keys::queued_keys;
+use super::orphan_keys::{queued_keys, wait_for_lock_waiters};
 use super::*;
 
 const DEFAULT: BlobCleanupConfig = BlobCleanupConfig::DEFAULT;
@@ -19,6 +19,8 @@ struct LedgerGuard {
     /// Run once from `lock_org_storage`, between the candidate read and the row lock.
     on_lock: Mutex<Option<(PgPool, String)>>,
     fail_release_of: Mutex<Option<Uuid>>,
+    /// Every `drop_registrations` call, as `(org, blob)`.
+    dropped: Mutex<Vec<(Uuid, Uuid)>>,
 }
 
 async fn lock_storage(conn: &mut PgConnection, org_id: Uuid) -> Result<(), BlobError> {
@@ -110,6 +112,16 @@ impl BlobQuotaGuard for LedgerGuard {
             .await?;
             Ok(())
         })
+    }
+
+    fn drop_registrations<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        org_id: Uuid,
+        blob_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), BlobError>> {
+        self.dropped.lock().unwrap().push((org_id, blob_id));
+        Box::pin(async { Ok(()) })
     }
 
     fn lock_org_storage<'a>(
@@ -270,6 +282,7 @@ async fn an_expired_pending_blob_frees_its_reservation_once() {
     let report = s.clean().await;
     assert_eq!((report.deleted, report.failed), (1, 0));
     assert_eq!(s.clean().await, PendingCleanupReport::default());
+    assert_eq!(*s.guard.dropped.lock().unwrap(), [(s.org, gone)]);
 
     assert_eq!(s.reserved_bytes().await, size());
     assert_eq!(s.status(gone).await, None);
@@ -286,26 +299,76 @@ async fn an_expired_pending_blob_frees_its_reservation_once() {
     s.f.finish().await;
 }
 
+/// Runs both while the org's ledger row is held, so each has done its first reads before either
+/// writes, and `first` is queued on that row ahead of `second`.
+async fn queued_on_the_ledger<A, B>(
+    s: &Stage,
+    first: impl Future<Output = A>,
+    second: impl Future<Output = B>,
+) -> (A, B) {
+    let pool = &s.f.db.pool;
+    let mut holder = pool.begin().await.unwrap();
+    lock_storage(&mut holder, s.org).await.unwrap();
+    tokio::join!(first, async {
+        wait_for_lock_waiters(pool, "%", 1).await;
+        let (out, ()) = tokio::join!(second, async {
+            wait_for_lock_waiters(pool, "%", 2).await;
+            holder.commit().await.unwrap();
+        });
+        out
+    })
+}
+
 #[tokio::test]
 async fn a_cancel_beside_the_cleanup_releases_once() {
     let s = Stage::new().await;
-    let gone = s.expired().await;
     s.pending().await;
 
-    let (cancelled, report) = tokio::join!(s.service.cancel(&s.me, gone), s.clean());
+    // The cancel writes first: the clean-up listed the blob and then finds it gone.
+    let gone = s.expired().await;
+    let (cancelled, report) =
+        queued_on_the_ledger(&s, s.service.cancel(&s.me, gone), s.clean()).await;
+    cancelled.unwrap();
+    assert_eq!((report.deleted, report.left, report.failed), (0, 1, 0));
+    assert_eq!(s.reserved_bytes().await, size());
 
-    // `cancel` reads the row before it checks the permission, so a clean-up that commits between
-    // the two has taken the tuples and it answers Denied.
+    // The clean-up writes first: the cancel had passed its checks and then finds no row.
+    let gone = s.expired().await;
+    let (report, cancelled) =
+        queued_on_the_ledger(&s, s.clean(), s.service.cancel(&s.me, gone)).await;
+    assert_eq!((report.deleted, report.failed), (1, 0));
     assert!(
-        matches!(
-            cancelled,
-            Ok(()) | Err(BlobError::NotFound | BlobError::Denied)
-        ),
+        matches!(cancelled, Err(BlobError::NotFound)),
         "{cancelled:?}"
     );
-    assert_eq!(report.failed, 0);
     assert_eq!(s.status(gone).await, None);
     assert_eq!(s.reserved_bytes().await, size());
+    s.f.finish().await;
+}
+
+#[tokio::test]
+async fn a_row_being_changed_is_waited_for_and_read_again() {
+    let s = Stage::new().await;
+    let id = s.expired().await;
+    let mut other = s.f.db.pool.begin().await.unwrap();
+    sqlx::query(
+        "UPDATE blobs SET status = 'ready', storage_key = 'blobs/o/b/a', uploaded_at = now() \
+         WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&mut *other)
+    .await
+    .unwrap();
+
+    let (report, ()) = tokio::join!(s.clean(), async {
+        wait_for_lock_waiters(&s.f.db.pool, "%", 1).await;
+        other.commit().await.unwrap();
+    });
+
+    assert_eq!((report.left, report.deleted), (1, 0));
+    assert_eq!(s.status(id).await.as_deref(), Some("ready"));
+    assert_eq!(s.reservations(id).await, 1);
+    assert!(queued_keys(&s.f.db.pool).await.is_empty());
     s.f.finish().await;
 }
 
@@ -442,20 +505,24 @@ async fn the_uploads_sweep_leaves_young_and_pending_objects() {
     let leftover = staging_key(s.org, ready);
     let orphan = staging_key(s.org, Uuid::now_v7());
     let young = staging_key(s.org, Uuid::now_v7());
-    for key in [&leftover, &orphan, &young] {
+    // A pending row has this blob id, but in another organization.
+    let foreign = staging_key(Uuid::now_v7(), pending);
+    for key in [&leftover, &orphan, &young, &foreign] {
         store.put(key, BYTES, "text/plain", "a.txt");
     }
     let now_ms: i64 = sqlx::query_scalar("SELECT trunc(extract(epoch FROM now()) * 1000)::bigint")
         .fetch_one(&s.f.db.pool)
         .await
         .unwrap();
-    store.set_last_modified_ms(&young, now_ms - 3_600_000);
+    let hour_ms = 3_600_000;
+    store.set_last_modified_ms(&young, now_ms - 23 * hour_ms);
+    store.set_last_modified_ms(&orphan, now_ms - 25 * hour_ms);
     store.set_list_page_size(Some(1));
 
     let report = run_uploads_sweep_once(&s.deps(), DEFAULT).await.unwrap();
 
-    assert_eq!((report.queued, report.strange), (2, 0));
-    let mut expected = vec![leftover, orphan];
+    assert_eq!((report.queued, report.strange), (3, 0));
+    let mut expected = vec![leftover, orphan, foreign];
     expected.sort();
     assert_eq!(queued_keys(&s.f.db.pool).await, expected);
     assert!(store.object(&staging_key(s.org, pending)).is_some());
