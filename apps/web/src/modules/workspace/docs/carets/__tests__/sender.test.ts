@@ -32,7 +32,8 @@ function setup() {
   const places = () =>
     sent.map((state) => {
       if (state === null) return null;
-      const cursor = readCursor(state)!;
+      // As it arrives: the wire is JSON.
+      const cursor = readCursor(JSON.parse(JSON.stringify(state)))!;
       return [1, 2, 3].find((index) => sameCursor(cursor, at(index)));
     });
   return { sender, sent, page, advance, places };
@@ -47,7 +48,7 @@ describe('what this person sends', () => {
     sender.update(true, here(1));
     sender.update(true, here(2));
     expect(places()).toEqual([1, 2]);
-    expect(sent[0]).toEqual(cursorState(at(1)));
+    expect(JSON.stringify(sent[0])).toBe(JSON.stringify(cursorState(at(1))));
   });
 
   test('nothing for a person who never put the caret in the text', () => {
