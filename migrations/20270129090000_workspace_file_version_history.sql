@@ -1,17 +1,35 @@
 -- Drive file version history: columns, constraints, and the trigger that keeps superseded_at
 -- for every writer of workspace_assets.current_file_version_id.
 
--- Fail fast instead of queueing every organization and file write behind a long transaction.
--- SET LOCAL ends with the migration. If a lock timeout occurs, the migration transaction rolls
--- back, nothing is changed and no row is written to _sqlx_migrations; run `achilles-server migrate`
--- again once the blocking transaction finishes.
-SET LOCAL lock_timeout = '5s';
+-- Lock both tables up front, and never wait long while holding one. A request of the running
+-- release may read the two in either order (the daily storage recount reads the versions first),
+-- so no order of ours is safe to wait in: it would end in a deadlock that PostgreSQL breaks by
+-- failing one side. Each try waits less than deadlock_timeout (1 s by default) and a failed one
+-- gives both locks back, so the other session goes on and a later try gets them.
+-- After 5 s in total the last lock timeout is raised: the migration transaction rolls back,
+-- nothing is changed and no row is written to _sqlx_migrations, so run `achilles-server migrate`
+-- again once the blocking transaction finishes. SET LOCAL ends with the migration.
+SET LOCAL lock_timeout = '200ms';
 
--- Take every table lock up front in canonical order. A weaker lock on workspace_assets deadlocks
--- with a trash or thumbnail commit that already read workspace_file_versions.
-LOCK TABLE organizations IN SHARE ROW EXCLUSIVE MODE;
-LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE;
-LOCK TABLE workspace_file_versions IN ACCESS EXCLUSIVE MODE;
+DO $$
+DECLARE
+    give_up_at timestamptz := clock_timestamp() + interval '5 seconds';
+BEGIN
+    LOOP
+        -- A block with an EXCEPTION clause is a subtransaction: its rollback releases its locks.
+        BEGIN
+            LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE;
+            LOCK TABLE workspace_file_versions IN ACCESS EXCLUSIVE MODE;
+            EXIT;
+        EXCEPTION WHEN lock_not_available OR deadlock_detected THEN
+            IF clock_timestamp() >= give_up_at THEN
+                RAISE;
+            END IF;
+        END;
+        PERFORM pg_sleep(0.05);
+    END LOOP;
+END;
+$$;
 
 ALTER TABLE workspace_file_versions
     ADD COLUMN superseded_at timestamptz NULL,
