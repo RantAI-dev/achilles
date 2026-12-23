@@ -7,12 +7,14 @@ export function isPlain(cell: StoredCell): cell is PlainCell {
   return typeof cell !== 'object' && !(typeof cell === 'string' && cell.startsWith('='));
 }
 
-/** Significant digits the general format shows. */
+/** Significant digits the general format shows, unless the whole part has more. */
 const GENERAL_DIGITS = 11;
 
 function generalNumber(value: number, locale: string | undefined): string {
-  const whole = Number.isInteger(value) && Math.abs(value) < 1e15;
-  const rounded = whole ? value : Number(value.toPrecision(GENERAL_DIGITS));
+  const size = Math.abs(value);
+  // Below 1e15 no digit of the whole part is lost: a rounded amount would look exact.
+  const digits = size < 1e15 ? Math.max(GENERAL_DIGITS, String(Math.trunc(size)).length) : GENERAL_DIGITS;
+  const rounded = Number(value.toPrecision(digits));
   const text = Math.abs(rounded) < 1e15 ? String(rounded) : rounded.toExponential();
   return text.replace('e', 'E').replace('.', decimalSign(readLocale(locale)));
 }

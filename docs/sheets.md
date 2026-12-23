@@ -71,8 +71,9 @@ with exactly those two keys.
 - Any other string is literal text.
 - An empty string is refused. A cleared cell has no entry.
 - An error constant is the formula `=#N/A`.
-- A number with no `numFmt`, or `General` in any case, shows in full when it is whole and below 1e15,
-  else with at most 11 significant digits; a CSV export writes it with up to 15.
+- A number with no `numFmt`, or `General` in any case, shows with at most 11 significant digits, or
+  as many as its whole part has when it is below 1e15 and that is more; a CSV export writes it with
+  up to 15.
 
 Text is at most 32,767 UTF-16 units and a formula at most 8,192.
 
