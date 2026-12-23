@@ -1,8 +1,10 @@
 //! What it costs yrs to find the place of each new block.
 //!
 //! To place a block, yrs walks right from its left origin over blocks with that origin and over
-//! their descendants. Where no other block has the origin, or all others lie right of the new
-//! block's right origin, the walk ends at once.
+//! their descendants. The walk ends at once where no other block has the origin, where all others
+//! lie right of the new block's right origin, or where each has the new block's right origin and
+//! no smaller client. yrs places the blocks of one client in clock order, so of its own update
+//! the later ones are not there yet.
 
 use std::collections::{HashMap, HashSet};
 
@@ -10,11 +12,22 @@ use super::index::Left;
 use super::{COPIES_PER_STEP, Count, New, UpdateTooCostly};
 use crate::wire::Wid;
 
+/// What the new blocks of one origin have in common.
+struct Alike {
+    /// The right origin of them all, where they share one.
+    right: Option<Option<Wid>>,
+    least_client: u64,
+}
+
 /// The new blocks by their origins, and the chains of right origins read so far.
 #[derive(Default)]
 struct Walks {
     /// How many new blocks share an origin.
     followers: HashMap<Left, u64>,
+    alike: HashMap<Left, Alike>,
+    /// Of those, the ones of one client, and how many of them are placed.
+    own: HashMap<(Left, u64), u64>,
+    placed: HashMap<(Left, u64), u64>,
     /// The origin and right origin of each new block, by its first new clock.
     blocks: HashMap<Wid, (Left, Option<Wid>)>,
     /// The blocks a chain of right origins holds from a block on. `None` while it is being read.
@@ -28,6 +41,14 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         for new in new {
             if let (Some(left), Some(_)) = (new.shared(), new.place) {
                 *walks.followers.entry(left).or_default() += 1;
+                let client = new.id().client;
+                let alike = walks.alike.entry(left).or_insert(Alike {
+                    right: Some(new.right()),
+                    least_client: client,
+                });
+                alike.right = alike.right.filter(|&right| right == new.right());
+                alike.least_client = alike.least_client.min(client);
+                *walks.own.entry((left, new.id().client)).or_default() += 1;
                 walks.blocks.insert(new.id(), (left, new.right()));
             }
         }
@@ -77,12 +98,25 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         let Some(left) = new.shared() else {
             return Ok(all);
         };
-        let listed = walks.followers.get(&left).copied().unwrap_or_default();
+        let mut listed = walks.followers.get(&left).copied().unwrap_or_default();
+        let of_client = (left, new.id().client);
+        let placed = walks.placed.entry(of_client).or_default();
+        *placed += 1;
+        // Where the right origin is new, the later blocks of the client cannot lie before it.
+        // Elsewhere they are counted as if they did.
+        if new
+            .right()
+            .is_some_and(|right| right.clock >= self.end(right.client))
+        {
+            let own = walks.own.get(&of_client).copied().unwrap_or_default();
+            listed -= own.saturating_sub(*placed);
+        }
         // The rest of a new block the origin lies in.
         let inside = matches!(left, Left::After(id) if self.goes_on(id));
         let new_others = (listed + u64::from(inside)).saturating_sub(1);
-        let others = new_others + self.blocks.followers(left);
-        if others == 0 {
+        let stored = self.blocks.followers(left);
+        let others = new_others + stored;
+        if others == 0 || stored == 0 && self.stops_at_first(walks, left, new) {
             return Ok(1);
         }
         if let Some(right) = new.right()
@@ -96,6 +130,24 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
             .origin
             .is_some_and(|origin| origin.clock >= self.end(origin.client));
         Ok(if fresh { added } else { all })
+    }
+
+    /// Whether yrs stops at whichever new block of the origin `left` it looks at first.
+    fn stops_at_first(&self, walks: &Walks, left: Left, new: &New<'_>) -> bool {
+        let alike =
+            |right: Option<Wid>, client: u64| right == new.right() && client >= new.id().client;
+        let listed = walks.alike.get(&left);
+        let listed = listed.is_none_or(|held| {
+            held.right
+                .is_some_and(|right| alike(right, held.least_client))
+        });
+        // The rest of a new block the origin lies in.
+        let rest = match left {
+            Left::After(id) if self.goes_on(id) => self.update.block_at(id),
+            _ => None,
+        };
+        let rest = rest.and_then(|block| Some((block.item()?.right_origin, block.id.client)));
+        listed && rest.is_none_or(|(right, client)| alike(right, client))
     }
 
     /// Whether a new block of the update holds `id` and the clock after it.

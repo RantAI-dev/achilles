@@ -235,6 +235,13 @@ fn hostile(model: &Model, client: u64, random: &mut Random) -> Vec<u8> {
     }
     // A few places over and over, so that origins are shared.
     let near = 1 + random.below(held.len() as u32);
+    // Half of the updates write every block before the same clock, or before none.
+    let shared = (random.below(2) == 0).then(|| {
+        let at = random.below(held.len() as u32) as usize;
+        (random.below(2) == 0)
+            .then(|| held.get(at).copied())
+            .flatten()
+    });
     let mut blocks = Vec::new();
     let mut clock = start;
     for _ in 0..=random.below(5) {
@@ -244,7 +251,10 @@ fn hostile(model: &Model, client: u64, random: &mut Random) -> Vec<u8> {
             held.get(at).copied()
         };
         let origin = (random.below(5) > 0).then(|| pick(random)).flatten();
-        let right = (random.below(3) > 0).then(|| pick(random)).flatten();
+        let right = match shared {
+            Some(right) => right,
+            None => (random.below(3) > 0).then(|| pick(random)).flatten(),
+        };
         let values = (0..count)
             .map(|at| AnySpec::BigInt(value(client, clock + at)))
             .collect();
