@@ -14,7 +14,7 @@ use super::rule::expired_versions;
 use crate::error::WorkspaceError;
 use crate::storage::failure::invariant;
 use crate::storage::{
-    RefDelta, apply_ref_deltas, lock_org_storage, lock_organization_row, read_row,
+    OrgStorage, RefDelta, apply_ref_deltas, lock_org_storage, lock_organization_row, read_row,
 };
 
 /// The most versions one transaction deletes.
@@ -124,6 +124,10 @@ async fn under_the_file_lock(
     if chosen.is_empty() {
         return Ok(Step::Done(0));
     }
+    // Before the delete, not after it: a cancelled upload holds the storage row while the foreign
+    // key of its blob waits for the version rows. Not earlier either, because every upload of the
+    // organization waits for this row until the commit.
+    let before = lock_org_storage(tx, org_id).await?;
     let ids: Vec<Uuid> = chosen.iter().map(|(id, ..)| *id).collect();
     let gone = sqlx::query(DELETE_SQL)
         .bind(org_id)
@@ -139,17 +143,18 @@ async fn under_the_file_lock(
             chosen.len()
         ))));
     }
-    give_back(tx, file, &chosen).await?;
+    give_back(tx, file, &chosen, before).await?;
     Ok(Step::Done(gone))
 }
 
 /// Takes the references of the deleted versions out of the ledger, which schedules the reclaim of
-/// the blobs that reach zero, and writes the audit row. It comes last, because the organization's
-/// storage row it locks holds up every upload and Trash of the organization until the commit.
+/// the blobs that reach zero, and writes the audit row. `before` is the organization's storage row,
+/// which the caller has locked.
 async fn give_back(
     tx: &mut PgConnection,
     file: FileVersionThinningCursor,
     chosen: &[Chosen],
+    before: OrgStorage,
 ) -> Result<(), WorkspaceError> {
     let FileVersionThinningCursor { org_id, asset_id } = file;
     let deltas: Vec<RefDelta> = chosen
@@ -165,7 +170,6 @@ async fn give_back(
             trashed: 0,
         })
         .collect();
-    let before = lock_org_storage(tx, org_id).await?;
     apply_ref_deltas(tx, org_id, &deltas).await?;
     let after = read_row(tx, org_id).await?;
     // A blob that a file in Trash still uses moves from one counter to the other, so the sum is
