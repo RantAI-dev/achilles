@@ -1,27 +1,16 @@
 //! The version list and the download of one version: one snapshot, the fields of odd rows, the
 //! cursor's scope, who may read, no storage, and a fixed number of statements.
 
-use std::sync::Arc;
-use std::time::Duration;
-
-use achilles_auth::{AuthService, AuthSettings, LogOnly};
-use achilles_core::config::WebConfig;
-use achilles_perm::{PermissionService, PgPermissionService};
-use achilles_server::{
-    AppState, AuthState, OrgState, ProbeError, ReadinessProbe, build_app_with_org,
-};
-use axum::body::Body;
-use axum::http::{Request, StatusCode, header};
-use http_body_util::BodyExt;
+use axum::http::StatusCode;
 use serde_json::Value;
 use sqlx::{Connection, PgConnection};
-use tower::ServiceExt;
 use uuid::Uuid;
 
 use crate::events::Events;
 use crate::history::{History, download, expect, history, list, listed, restore};
+use crate::no_storage;
 use crate::rows::release;
-use crate::world::{Person, ROOMY, World, jpeg, put_thumbnail};
+use crate::world::{ROOMY, World, jpeg, put_thumbnail};
 
 /// A connection that holds the version rows whole, so a read of them waits until [`release`].
 async fn holding_versions(world: &World) -> PgConnection {
@@ -263,61 +252,6 @@ async fn a_version_or_a_cursor_of_another_file_is_refused() {
     h.world.finish().await;
 }
 
-struct OkProbe;
-impl ReadinessProbe for OkProbe {
-    fn check_postgres(
-        &self,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProbeError>> + Send + '_>>
-    {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-/// One request to the same database through a server that has no object storage.
-async fn without_storage(
-    world: &World,
-    who: &Person,
-    method: &str,
-    uri: String,
-    body: Option<Value>,
-) -> (StatusCode, Value) {
-    let origin = "http://web.allowed.test";
-    let settings = AuthSettings {
-        web_origin: origin.to_owned(),
-        session_ttl: Duration::from_secs(3600),
-        session_idle_timeout: Duration::from_secs(1800),
-    };
-    let auth = AuthService::new(world.pool.clone(), Arc::new(LogOnly), settings);
-    let web = WebConfig {
-        cors_allowed_origins: Vec::new(),
-        web_origin: origin.to_owned(),
-        trusted_proxies: Vec::new(),
-    };
-    let auth = AuthState::new(Arc::new(auth), web, true, Duration::from_secs(3600));
-    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(world.pool.clone()));
-    let org = OrgState::new(auth, world.pool.clone(), perm);
-    let app = build_app_with_org(
-        AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
-        org,
-        None,
-    );
-    let request = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::COOKIE, &who.cookie)
-        .header(header::ORIGIN, origin)
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(body.map_or_else(Body::empty, |value| Body::from(value.to_string())))
-        .unwrap();
-    let res = app.oneshot(request).await.unwrap();
-    let status = res.status();
-    let bytes = res.into_body().collect().await.unwrap().to_bytes();
-    (
-        status,
-        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
-    )
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn without_storage_only_the_download_is_unavailable() {
     let h = history(2, ROOMY).await;
@@ -330,14 +264,14 @@ async fn without_storage_only_the_download_is_unavailable() {
         format!("{base}/{first}/download"),
         format!("{base}/latest/download"),
     ] {
-        let reply = without_storage(&h.world, who, "GET", uri, None).await;
+        let reply = no_storage::send(&h.world, who, "GET", uri, None).await;
         expect(&reply, StatusCode::SERVICE_UNAVAILABLE, "unavailable");
     }
-    let (status, page) = without_storage(&h.world, who, "GET", base.clone(), None).await;
+    let (status, page) = no_storage::send(&h.world, who, "GET", base.clone(), None).await;
     assert_eq!(status, StatusCode::OK, "{page}");
     let body = serde_json::json!({ "expectedCurrentVersionId": h.versions[1] });
     let uri = format!("{base}/{first}/restore");
-    let (status, answer) = without_storage(&h.world, who, "POST", uri, Some(body)).await;
+    let (status, answer) = no_storage::send(&h.world, who, "POST", uri, Some(body)).await;
     assert_eq!(status, StatusCode::CREATED, "{answer}");
     h.world.finish().await;
 }

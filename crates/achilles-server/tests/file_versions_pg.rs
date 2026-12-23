@@ -22,6 +22,8 @@ mod history_reads;
 mod migration;
 #[path = "file_versions_pg/new_version.rs"]
 mod new_version;
+#[path = "file_versions_pg/no_storage.rs"]
+mod no_storage;
 #[path = "file_versions_pg/restore.rs"]
 mod restore;
 #[path = "file_versions_pg/restore_races.rs"]
