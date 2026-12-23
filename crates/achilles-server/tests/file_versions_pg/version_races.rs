@@ -400,3 +400,30 @@ async fn a_thumbnail_that_commits_before_the_upload_stays_on_the_old_version() {
     assert_eq!(world.current(asset).await, 2);
     world.finish().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_same_bytes_upload_waits_for_the_older_blob_before_it_locks_the_refs_row() {
+    let world = World::new(ROOMY).await;
+    let bytes = filled(1, 1_000);
+    let (asset, older) = world.file(&bytes).await;
+    let uploaded = world.ready(&world.owner, asset, &bytes).await;
+    // The blob row as `blob.reclaim` holds it while its delete reads the refs row.
+    let sql = "SELECT id FROM blobs WHERE id = $1 FOR UPDATE";
+    let holder = world.holding(sql, older).await;
+    let posted = world.spawn(post_version(&world.owner, asset, uploaded));
+    world.queued(1, &posted).await;
+
+    let refs = "SELECT blob_id FROM workspace_blob_refs WHERE blob_id = $1 FOR KEY SHARE NOWAIT";
+    let free: Uuid = sqlx::query_scalar(refs)
+        .bind(older)
+        .fetch_one(&world.pool)
+        .await
+        .expect("the refs row is free while the POST waits for the blob");
+    assert_eq!(free, older);
+    release(holder).await;
+
+    expect(&posted.await.unwrap(), StatusCode::CREATED, "");
+    assert_eq!(world.refs(older).await, Some((2, 0)));
+    assert_eq!(world.ledger().await, (1_000, 0, 0));
+    world.finish().await;
+}
