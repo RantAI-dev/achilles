@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { MessagesSquare } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import type { AssetGrantResponse } from '../../api/clients/workspace';
 import { formatMutationError } from '../../api/errors';
@@ -34,6 +35,10 @@ type Picked =
 /** A subject with no display name still gets a usable row: the email, or a plain fallback. */
 function subjectName(grant: AssetGrantResponse): string {
   const subject = grant.subject;
+  // A chat is named only to a reader who is in it, and a direct message has no name.
+  if (subject.type === 'conversation') {
+    return `Everyone in ${subject.displayName?.trim() || 'a chat'}`;
+  }
   if (subject.displayName?.trim()) return subject.displayName.trim();
   if (subject.email) return subject.email;
   return subject.type === 'group' ? 'Group' : 'Person no longer listed';
@@ -79,6 +84,7 @@ const GrantRow: React.FC<GrantRowProps> = ({
   const leaveButton = useRef<HTMLButtonElement>(null);
 
   const name = subjectName(grant);
+  const isChat = grant.subject.type === 'conversation';
   const isOwn = grant.subject.type === 'user' && grant.subject.id === currentUserId;
   const aboveCeiling = isAboveCeiling(grant.role, ceiling);
   const pending = updateGrant.isPending || removeGrant.isPending;
@@ -100,17 +106,33 @@ const GrantRow: React.FC<GrantRowProps> = ({
   return (
     <div className="px-3 py-2 space-y-1.5">
       <div className="flex flex-wrap items-center gap-2.5">
-        {profile ? (
+        {isChat ? (
+          <span
+            aria-hidden="true"
+            className="h-6 w-6 rounded-full bg-muted text-muted-foreground flex items-center justify-center shrink-0"
+          >
+            <MessagesSquare className="h-3.5 w-3.5" />
+          </span>
+        ) : profile ? (
           <UserAvatar user={profile} size="xs" showPresence />
         ) : (
           <InitialsAvatar name={name} />
         )}
-        <div className="min-w-0 flex-1">
+        {/* A chat row says who it lets in, so it wraps in full; on a narrow screen its controls move below. */}
+        <div className={isChat ? 'min-w-40 flex-1' : 'min-w-0 flex-1'}>
           <span className="flex flex-wrap items-center gap-1.5">
-            <span className="text-xs font-medium text-foreground truncate">{name}</span>
+            <span className={`text-xs font-medium text-foreground ${isChat ? 'min-w-0 break-words' : 'truncate'}`}>
+              {name}
+            </span>
+            {isChat && <Mark>Chat</Mark>}
             {grant.subject.type === 'guest' && <Mark>Guest</Mark>}
             {grant.subject.type === 'group' && <Mark>Group</Mark>}
           </span>
+          {isChat && (
+            <span className="text-[11px] text-muted-foreground block">
+              Includes people who join later. Guests and other organizations are not included.
+            </span>
+          )}
           {grant.subject.email && grant.subject.email !== name && (
             <span className="text-[11px] text-muted-foreground truncate block">
               {grant.subject.email}
