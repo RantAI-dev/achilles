@@ -197,7 +197,9 @@ impl BlobService {
         size: u64,
     ) -> Result<MultipartUpload, BlobError> {
         let mut tx: Transaction<'static, Postgres> = achilles_db::begin_request(&self.pool).await?;
-        lock_organization(&mut tx, caller.org_id).await?;
+        if !lock_organization(&mut tx, caller.org_id).await? {
+            return Err(BlobError::NotFound);
+        }
         // The lock makes `started_upload` wait until this transaction has ended.
         sqlx::query("SELECT 1 FROM blobs WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
             .bind(caller.org_id)

@@ -188,16 +188,7 @@ impl BlobService {
         let row = self.owned_upload(caller, id).await?;
         let size = u64::try_from(row.upload.size_bytes)
             .map_err(|_| BlobError::Internal("negative blob size in database".to_owned()))?;
-        let distinct: BTreeSet<u32> = part_numbers.iter().copied().collect();
-        let lengths: Option<Vec<(u32, u64)>> = part_numbers
-            .iter()
-            .map(|&number| multipart::part_length(size, number).map(|length| (number, length)))
-            .collect();
-        let lengths = lengths.filter(|_| {
-            (1..=MAX_PART_URLS).contains(&part_numbers.len())
-                && distinct.len() == part_numbers.len()
-        });
-        let Some(lengths) = lengths else {
+        let Some(lengths) = part_lengths(size, part_numbers) else {
             return Err(BlobError::Invalid(vec![field_error(
                 "/partNumbers",
                 "invalid_value",
@@ -279,4 +270,20 @@ impl BlobService {
             Err(err) => Err(BlobError::Upstream(err.to_string())),
         }
     }
+}
+
+/// Every number with the length of its part, or `None` unless they are 1 to 100 different parts of
+/// the upload. The count is judged first, so a long list costs nothing.
+fn part_lengths(size: u64, part_numbers: &[u32]) -> Option<Vec<(u32, u64)>> {
+    if !(1..=MAX_PART_URLS).contains(&part_numbers.len()) {
+        return None;
+    }
+    let distinct: BTreeSet<u32> = part_numbers.iter().copied().collect();
+    if distinct.len() != part_numbers.len() {
+        return None;
+    }
+    part_numbers
+        .iter()
+        .map(|&number| multipart::part_length(size, number).map(|length| (number, length)))
+        .collect()
 }
