@@ -1,17 +1,11 @@
 // Where a paste finds room, what it says when there is none, and what others do while it runs.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { act, fireEvent } from '@testing-library/react';
-import * as Y from 'yjs';
 import { selectCell } from '../../grid/selection';
-import { createSheetModel } from '../../model/sheetModel';
-import type { SheetModel } from '../../model/types';
-import { Controller } from '../../screen/controller';
-import { Workbook } from '../../screen/workbook';
-import { FakeCalc } from '../../screen/__tests__/support/fakeCalc';
-import { person, room, useGridSize, type Mounted } from '../../screen/__tests__/support/mount';
-import { StandInText } from '../../screen/__tests__/support/standInText';
+import { useGridSize, type Mounted } from '../../screen/__tests__/support/mount';
 import type { ClipCell, ClipTable } from '../../clipboard/types';
 import { pasteTable } from '../pasteTable';
+import { headless } from './headless';
 import { callout, data, filled, notices, open, paste, select, sheetOf } from './support';
 
 useGridSize(beforeAll, afterAll);
@@ -88,39 +82,18 @@ function large(): ClipTable {
   return { ...MANY, cells, merges: [] };
 }
 
-/** An editor without a screen, whose large actions wait until they are released. */
-async function editor() {
-  const { h } = room();
-  const me = await person(h, 'ada');
-  const doc = me.session.getSnapshot().doc as Y.Doc;
-  const controller = new Controller(me.session, new StandInText(), () => ({ year: 2026, month: 12, day: 23 }));
-  const waiting: (() => void)[] = [];
-  const workbook = new Workbook(doc, new FakeCalc(), {
-    editable: () => controller.mayWrite(doc),
-    pause: () => new Promise<void>((resolve) => waiting.push(resolve)),
-  });
-  controller.attach(workbook);
-  const sheet = controller.sheetId;
-  /** Another person, whose writes this editor sees as theirs. */
-  const grace: SheetModel = createSheetModel(doc, { editable: () => true });
+async function pasting() {
+  const editor = await headless();
   const start = async (row: number) => {
-    controller.place(selectCell([], { row, col: 1 }));
-    await act(async () => pasteTable(controller, { table: large(), origin: 'web', values: false, stands: null }));
+    editor.controller.place(selectCell([], { row, col: 1 }));
+    await act(async () => pasteTable(editor.controller, { table: large(), origin: 'web', values: false, stands: null }));
   };
-  const release = () =>
-    act(async () => {
-      for (let n = 0; n < 500; n += 1) {
-        waiting.shift()?.();
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
-        if (!controller.progress) return;
-      }
-    });
-  return { h, controller, workbook, sheet, grace, start, release, waiting };
+  return { ...editor, start };
 }
 
 describe('a large paste', () => {
   test('writes to the rows it was meant for while another inserts and deletes', async () => {
-    const { controller, workbook, sheet, grace, start, release, waiting } = await editor();
+    const { controller, workbook, sheet, grace, start, release, waiting } = await pasting();
     await start(101);
     expect(waiting.length).toBe(1);
     await act(async () => void grace.actions.insertRows(sheet, 1, 2));
@@ -140,7 +113,7 @@ describe('a large paste', () => {
   });
 
   test('that stops half-way says so', async () => {
-    const { h, controller, start, release, waiting } = await editor();
+    const { h, controller, start, release, waiting } = await pasting();
     await start(101);
     expect(waiting.length).toBe(1);
     await act(() => void h.room.setRole('ada', 'viewer'));

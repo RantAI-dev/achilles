@@ -21,6 +21,13 @@ export interface Incoming {
   stands: PasteContext['stands'];
 }
 
+/** For a paste that does not go where the selection is now, as part of a step that has begun. */
+export interface Into {
+  step: SheetActions;
+  view: SheetView;
+  selection: GridSelection;
+}
+
 /**
  * A selection of whole lines is as long as the sheet on its open side, where a copy that was cut to
  * the used cells would repeat. Only one value fills such a selection.
@@ -88,13 +95,13 @@ const underMerge = (merges: readonly Area[], row: number, col: number): boolean 
 };
 
 /** `also` is said after the paste, with what could not be taken over. */
-export function pasteTable(c: Controller, { table, origin, values, stands }: Incoming, also?: string): void {
+export function pasteTable(c: Controller, { table, origin, values, stands }: Incoming, also?: string, into?: Into): void {
   if (c.progress) return c.say(STILL_WRITING, 'cell');
   const { model } = c.workbook!;
-  const view = c.view();
+  const view = into?.view ?? c.view();
   const sheet = view.id;
   const clip = values ? { ...table, merges: [] } : table;
-  const plan = planPaste(clip, targetOf(clip, c.selection()), { rows: view.rowCount, cols: view.colCount, merges: view.merges });
+  const plan = planPaste(clip, targetOf(clip, into?.selection ?? c.selection()), { rows: view.rowCount, cols: view.colCount, merges: view.merges });
   if (!plan.ok) return c.say(NO_ROOM[plan.reason], 'cell');
 
   const { area } = plan;
@@ -116,7 +123,7 @@ export function pasteTable(c: Controller, { table, origin, values, stands }: Inc
     stands,
     covered: values ? new Set() : arrayCovered({ model }, table, stands),
   };
-  const step = model.oneStep();
+  const step = into?.step ?? model.oneStep();
   const local = (a: Area): Area => ({ top: a.top - area.top, left: a.left - area.left, bottom: a.bottom - area.top, right: a.right - area.left });
 
   // An expression, not a declaration: only so does it know that the plan is one that goes ahead.
