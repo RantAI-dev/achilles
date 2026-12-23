@@ -34,7 +34,6 @@ import {
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
 setDefaultTimeout(30_000);
 
-const DAY_MS = 86_400_000;
 const PLAN_V1 = textFile("plan.txt", "the first draft of the plan");
 const PLAN_V2 = textFile("plan-v2.csv", "item,cost\nbudget,400\n", "text/csv");
 
@@ -236,8 +235,9 @@ describeContract("drive.versions", (target) => {
 
     const freed = await pinned(org.owner, asset.id, first, false);
     expect(freed.pinnedCount).toBe(0);
-    expect(freed.version).toEqual({ ...old, keptUntil: freed.version.keptUntil });
-    expect(Date.parse(freed.version.keptUntil as string)).toBeGreaterThanOrEqual(Date.now() + DAY_MS - 60_000);
+    // Superseded moments ago, so the date is the one it had. The day an unpin gives shows only on an
+    // old version, which the server's own tests make.
+    expect(freed.version).toEqual(old);
     const unpinnedOnce = await historyOf(org.owner, asset.id);
     expect(await pinned(org.member, asset.id, first, false)).toEqual(freed);
     expect(await historyOf(org.owner, asset.id)).toEqual(unpinnedOnce);
