@@ -265,3 +265,30 @@ async fn the_idle_clock_starts_again_when_the_socket_is_read_again() {
     pass(Duration::from_secs(2)).await;
     closed(&mut full, 4408).await;
 }
+
+/// The queue stops the reading by its bytes long before it holds as many frames as it may.
+#[tokio::test(start_paused = true)]
+async fn a_queue_full_by_bytes_whose_turn_never_comes_closes_1013() {
+    let rig = Rig::with_config(CollabConfig {
+        idle_timeout: Duration::from_secs(5),
+        byte_rate_burst: 32 << 20,
+        apply_slots: 1,
+        ..CollabConfig::default()
+    });
+    let ada = rig.person();
+    let elsewhere = rig.join(&ada, Uuid::now_v7()).await;
+    rig.handler.hold(11);
+    send(&elsewhere, 11).await;
+    rig.applying(11).await;
+    let mut full = rig.join(&ada, Uuid::now_v7()).await;
+    let writer = Peer::new(1);
+    let long = "x".repeat(900_000);
+    for _ in 0..5 {
+        full.update(GENERATION, writer.paragraph(&long));
+    }
+    // Longer than the idle timeout: the clock stands only because the socket is not read.
+    pass(Duration::from_secs(29)).await;
+    silent(&mut full).await;
+    pass(Duration::from_secs(2)).await;
+    closed(&mut full, 1013).await;
+}
