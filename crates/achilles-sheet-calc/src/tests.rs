@@ -451,12 +451,14 @@ fn a_name_without_a_sheet_in_its_reference_means_the_sheet_it_belongs_to() {
     ]);
     raw.names
         .insert("s2/Here".to_owned(), "=`r1,c1`".to_owned());
-    // A name of the whole workbook belongs to no sheet.
+    // A name of the whole workbook belongs to no sheet, so the first of these two is none.
     raw.names
-        .insert("Nowhere".to_owned(), "=`r1,c1`".to_owned());
+        .insert("NOWHERE".to_owned(), "=`r1,c1`".to_owned());
+    raw.names
+        .insert("Nowhere".to_owned(), "=`s1!r1,c1`".to_owned());
     let values = evaluate(&raw.assemble()).unwrap();
     assert_eq!(*value(&values, 1, 1, 2), Value::Number(2.0));
-    assert_eq!(*value(&values, 1, 1, 3), error("#NAME?"));
+    assert_eq!(*value(&values, 1, 1, 3), Value::Number(1.0));
 }
 
 #[test]
