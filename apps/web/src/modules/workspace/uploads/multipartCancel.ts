@@ -21,14 +21,17 @@ export async function discardUpload(
 ): Promise<'gone' | 'attached'> {
   const { transport } = host.deps;
   for (;;) {
+    // Nothing is asked once the queue has ended: it could go out as the next person.
+    if (host.lifetime.aborted) return 'gone';
     try {
       try {
         await abortMultipartUpload(transport, blobId);
       } catch (err) {
         if (!isApiError(err, 'conflict')) throw err;
+        if (host.lifetime.aborted) return 'gone';
         const { upload } = await getMultipartUpload(transport, blobId);
         if (upload.state === 'completing' || upload.state === 'verifying') throw new StillChecked();
-        if (upload.state === 'ready') await cancelBlob(transport, blobId);
+        if (upload.state === 'ready' && !host.lifetime.aborted) await cancelBlob(transport, blobId);
       }
       host.deps.onBlobCancelled?.();
       return 'gone';

@@ -108,13 +108,17 @@ async function start(host: MultipartHost, item: InternalItem): Promise<void> {
   } finally {
     release?.();
   }
-  // Not aborted by a cancel: it must learn the id of what it has to delete.
-  const { upload } = await startMultipartUpload(host.deps.transport, {
-    filename: source.name,
-    contentType: source.type || 'application/octet-stream',
-    sizeBytes: source.size,
-    ...(item.view.spaceId ? { spaceId: item.view.spaceId } : {}),
-  });
+  // Only the queue's end aborts it: a cancel must still learn the id of what it has to delete.
+  const { upload } = await startMultipartUpload(
+    host.deps.transport,
+    {
+      filename: source.name,
+      contentType: source.type || 'application/octet-stream',
+      sizeBytes: source.size,
+      ...(item.view.spaceId ? { spaceId: item.view.spaceId } : {}),
+    },
+    host.lifetime
+  );
   if (signal.aborted) {
     void discardUpload(host, upload.blobId);
     throw createAbortError();

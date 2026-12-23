@@ -147,8 +147,10 @@ function endSessions(keep = false): void {
   sessions.clear();
 }
 
-registerBeforeSignOut(() => {
-  const sending = [...sessions.values()].map((session) => session.queue.stopForSignOut()).filter((sent) => sent !== null);
+registerBeforeSignOut((signal) => {
+  const sending = [...sessions.values()]
+    .map((session) => session.queue.stopForSignOut(signal))
+    .filter((sent) => sent !== null);
   return sending.length > 0 ? Promise.allSettled(sending) : null;
 });
 
