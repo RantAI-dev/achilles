@@ -1,6 +1,6 @@
 import type { Axis } from './axisGeometry';
 import { mergeIndex } from './mergeIndex';
-import type { Area, GridSelection, Pos } from './types';
+import type { AfterCommit, Area, GridSelection, Pos } from './types';
 
 /** What moving and selecting need to know about a sheet. */
 export interface SheetModel {
@@ -69,10 +69,20 @@ export function selectAll(sheet: SheetModel, active?: Pos): GridSelection {
   return selectWhole(sheet, active ?? { row: sheet.rows.first(), col: sheet.cols.first() }, area, 'all');
 }
 
-/** The corner of the area that moves when the selection grows: the one away from the anchor. */
-export function leadOf({ anchor, area }: GridSelection): Pos {
+/**
+ * The corner of the area that moves when the selection grows: on each axis the side further from the
+ * anchor, or from the merge that holds it. Where neither is further, the side `toward` the key.
+ */
+export function leadOf({ anchor, area }: GridSelection, merges: readonly Area[], toward?: AfterCommit): Pos {
+  const box = mergeAt(merges, anchor.row, anchor.col) ?? areaOf(anchor, anchor);
+  const pick = (low: number, high: number, from: number, to: number, back: boolean) => {
+    const under = from - low;
+    const over = high - to;
+    if (under === over) return back ? low : high;
+    return under > over ? low : high;
+  };
   return {
-    row: anchor.row - area.top > area.bottom - anchor.row ? area.top : area.bottom,
-    col: anchor.col - area.left > area.right - anchor.col ? area.left : area.right,
+    row: pick(area.top, area.bottom, box.top, box.bottom, toward === 'up'),
+    col: pick(area.left, area.right, box.left, box.right, toward === 'left'),
   };
 }
