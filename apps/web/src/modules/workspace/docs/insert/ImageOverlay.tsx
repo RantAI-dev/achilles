@@ -6,6 +6,7 @@ import { useAccess } from '../../../../api/AccessProvider';
 import { useFeatureTransport, useRuntime } from '../../../../api/RuntimeProvider';
 import type { DocPartProps } from '../editor/parts';
 import { DocImageView } from './DocImageView';
+import { ImageMenu } from './ImageMenu';
 import { createUploads, IMAGE_TYPES, type ImageUploads } from './imageUploads';
 import { portalsOf } from './portals';
 import { UploadPlaceholder } from './UploadPlaceholder';
@@ -83,15 +84,18 @@ export const ImageOverlay: React.FC<DocPartProps> = (props) => {
         }
         const { src, alt, title, width, height } = content.node.attrs;
         return createPortal(
-          <DocImageView
-            assetId={assetId}
-            src={src}
-            alt={alt}
-            title={title}
-            width={width}
-            height={height}
-            selected={content.selected}
-          />,
+          <div className="relative">
+            <DocImageView
+              assetId={assetId}
+              src={src}
+              alt={alt}
+              title={title}
+              width={width}
+              height={height}
+              selected={content.selected}
+            />
+            {content.selected && <ImageMenu editor={editor} getPos={content.getPos} />}
+          </div>,
           dom,
           String(key),
         );
