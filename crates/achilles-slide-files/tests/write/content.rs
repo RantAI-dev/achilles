@@ -443,26 +443,6 @@ fn linked(addresses: &[&str]) -> Deck {
 }
 
 #[test]
-fn an_address_is_written_as_a_uri() {
-    let cases = [
-        (
-            "https://example.com/50%/a b%20c",
-            "https://example.com/50%25/a%20b%20c",
-        ),
-        ("https://example.com/a#b#c", "https://example.com/a#b%23c"),
-        ("https://[::1]/x[1]", "https://[::1]/x%5B1%5D"),
-        (r"https://example.com\a?b=\", "https://example.com/a?b=%5C"),
-        ("https://example.com/é", "https://example.com/%C3%A9"),
-    ];
-    let package = Package::of(&linked(&cases.map(|case| case.0)));
-    let links = package.links(Some(SLIDE_1));
-    let outside = links.into_iter().filter(|link| link.1 == "hyperlink");
-    let written: Vec<Target> = outside.map(|link| link.2).collect();
-    let wanted = cases.map(|case| Target::External(case.1.to_owned()));
-    assert_eq!(written, wanted);
-}
-
-#[test]
 fn a_link_inside_the_app_is_left_out() {
     let written = written(&linked(&["/docs/plan", "#top", "/ppt/slides/slide1.xml"]));
     assert!(written.dropped.is_empty());

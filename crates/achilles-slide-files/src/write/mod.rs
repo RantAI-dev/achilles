@@ -1,6 +1,5 @@
 //! A read deck as the parts of a PresentationML package.
 
-mod address;
 mod object;
 mod page;
 mod paint;
