@@ -33,6 +33,8 @@ struct UploadStore {
     /// The key and upload of every abort.
     aborts: Mutex<Vec<(String, String)>>,
     endless: bool,
+    /// A key whose upload is listed under its own id, as stores other than R2 list every one.
+    same_id: Option<String>,
 }
 
 impl UploadStore {
@@ -119,9 +121,14 @@ impl ObjectStore for UploadStore {
                     })
             };
             for listed in &mut page.uploads {
-                let id = format!("{}~{answer}", listed.upload_id);
-                let upload = std::mem::replace(&mut listed.upload_id, id.clone());
-                self.listed.lock().unwrap().insert(id, upload);
+                let upload = listed.upload_id.clone();
+                if self.same_id.as_ref() != Some(&listed.key) {
+                    listed.upload_id = format!("{upload}~{answer}");
+                }
+                self.listed
+                    .lock()
+                    .unwrap()
+                    .insert(listed.upload_id.clone(), upload);
             }
             Ok(page)
         })
@@ -287,8 +294,16 @@ async fn an_upload_with_a_row_is_left() {
     // The id of a row does not protect another key.
     let unheld = key_with(Uuid::now_v7());
     listed.push(upload(&unheld, "upload-1", old));
+    let store = Arc::new(UploadStore {
+        pages: Mutex::new(VecDeque::from([UploadsPage {
+            uploads: listed,
+            next: None,
+        }])),
+        same_id: Some(unheld.clone()),
+        ..UploadStore::default()
+    });
 
-    let report = sweep(&f, &UploadStore::listing(listed)).await;
+    let report = sweep(&f, &store).await;
 
     assert_eq!((report.known, report.queued), (5, 1));
     assert_eq!(queued_keys(&f.db.pool).await, [unheld]);
@@ -317,6 +332,50 @@ async fn a_key_of_a_ready_blob_is_left() {
 
     assert_eq!((report.known, report.queued), (1, 0));
     assert!(queued_keys(&f.db.pool).await.is_empty());
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_key_of_a_pending_blob_is_left_until_the_blob_is_gone() {
+    let f = Fixture::new().await;
+    let org = f.create_org("Pending Org").await;
+    let user = f.create_user(org, "member").await;
+    let pending = unready_blob(&f.db.pool, org, user, Unready::SinglePending).await;
+    // A multipart start commits its blob first: until S3 answers there is no upload row.
+    sqlx::query("UPDATE blobs SET upload_kind = 'multipart' WHERE id = $1")
+        .bind(pending)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    // Only `pending` holds a key this way: a ready blob holds its own key and no other.
+    let ready = unready_blob(&f.db.pool, org, user, Unready::SinglePending).await;
+    sqlx::query(
+        "UPDATE blobs SET status = 'ready', storage_key = $2, uploaded_at = now() WHERE id = $1",
+    )
+    .bind(ready)
+    .bind(final_key(org, ready, Uuid::now_v7()))
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let key = final_key(org, pending, Uuid::now_v7());
+    let left_over = final_key(org, ready, Uuid::now_v7());
+    let old = Some(hours_ago(25));
+
+    let store = UploadStore::listing(vec![upload(&key, "a", old), upload(&left_over, "b", old)]);
+    let report = sweep(&f, &store).await;
+
+    assert_eq!((report.known, report.queued), (1, 1));
+    assert_eq!(queued_keys(&f.db.pool).await, [left_over]);
+
+    sqlx::query("DELETE FROM blobs WHERE id = $1")
+        .bind(pending)
+        .execute(&f.db.pool)
+        .await
+        .unwrap();
+    let report = sweep(&f, &UploadStore::listing(vec![upload(&key, "a", old)])).await;
+
+    assert_eq!((report.known, report.queued), (0, 1));
+    assert!(queued_keys(&f.db.pool).await.contains(&key));
     f.finish().await;
 }
 
@@ -383,6 +442,11 @@ async fn a_strange_key_is_left_alone() {
         format!("blobs/{org}/{blob}/{}", attempt.simple()),
         format!("blobs/{}/{blob}/{attempt}", org.to_string().to_uppercase()),
         format!("uploads/{org}/{blob}"),
+        // Not ours to sweep, in their real forms and in the shape of a blob key.
+        format!("egress/{org}/{blob}.mp4"),
+        format!("egress/{org}/{blob}/{attempt}"),
+        "_smoke/multipart-20261224T000000Z-0a1b2c3d4e5f/complete.bin".to_owned(),
+        format!("_smoke/{org}/{blob}/{attempt}"),
     ];
     let store = UploadStore::listing(
         keys.iter()
@@ -440,6 +504,42 @@ async fn a_listing_that_never_ends_stops() {
             "WARN message=blob unknown uploads sweep stopped at its page limit;pages=1000;",
             "INFO message=blob unknown uploads sweep pass finished;scanned=1000;queued=0;young=0;\
              known=0;strange=1000;undated=0;",
+        ]
+    );
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_pass_queues_at_most_1000_uploads() {
+    let f = Fixture::new().await;
+    let page = |next| UploadsPage {
+        uploads: (0..600)
+            .map(|n| {
+                upload(
+                    &key_with(Uuid::now_v7()),
+                    &n.to_string(),
+                    Some(hours_ago(25)),
+                )
+            })
+            .collect(),
+        next,
+    };
+    // The second page holds more than the limit still has room for.
+    let store =
+        UploadStore::with_pages([page(Some(marker("a"))), page(Some(marker("b"))), page(None)]);
+    record_events();
+
+    let report = sweep(&f, &store).await;
+
+    assert_eq!((report.scanned, report.queued), (1_200, 1_000));
+    assert_eq!(store.asked.lock().unwrap().len(), 2);
+    assert_eq!(queued_keys(&f.db.pool).await.len(), 1_000);
+    assert_eq!(
+        EVENTS.take(),
+        [
+            "WARN message=blob unknown uploads sweep stopped at its queue limit;queued=1000;",
+            "INFO message=blob unknown uploads sweep pass finished;scanned=1200;queued=1000;young=0;\
+             known=0;strange=0;undated=0;",
         ]
     );
     f.finish().await;
