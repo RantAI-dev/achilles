@@ -76,6 +76,7 @@ impl Room {
         slot: Option<OwnedSemaphorePermit>,
     ) -> Flow {
         let conn = update.conn;
+        // No check of `update.deadline`: it ends a wait, and this one's turn has come.
         if update.bytes.as_slice() == Update::EMPTY_V1 {
             self.ack(conn);
             return Flow::Continue;
