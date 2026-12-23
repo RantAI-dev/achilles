@@ -167,6 +167,10 @@
 ^crates/achilles-sheets/tests/(grammar|structure)\.rs$
 ^crates/achilles-sheets/tests/limits\.rs$
 ^crates/achilles-sheets/tests/(support|fixtures)/
+^crates/achilles-sheets/tests/(fixtures|projection)\.rs$
+^apps/web/src/lib/__tests__/fixtures/sheet-doc-cases\.json$
+^tests/contract/crdt-sheet\.contract\.test\.ts$
+^crates/achilles-server/tests/sheet_document_pg\.rs$
 
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
