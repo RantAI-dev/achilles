@@ -35,7 +35,7 @@ fn stands(page: &mut PageRefs<'_, '_>, element: &Element) -> bool {
 }
 
 /// All objects of one page, in drawing order. The objects of a group stay one only when they
-/// stand next to each other and none is a placeholder.
+/// stand next to each other and none is a placeholder or a table, which PowerPoint cannot group.
 pub(super) fn objects(
     page: &mut PageRefs<'_, '_>,
     writer: &mut XmlWriter,
@@ -52,7 +52,10 @@ pub(super) fn objects(
                 let run = rest.iter().take_while(same).count();
                 let all = shown.iter().filter(|e| e.group.as_ref() == Some(group));
                 let all: Vec<_> = all.collect();
-                let together = run == all.len() && all.iter().all(|e| e.placeholder.is_none());
+                let may_group = |e: &Element| {
+                    e.placeholder.is_none() && !matches!(e.content, Content::Table(_))
+                };
+                let together = run == all.len() && all.iter().all(|e| may_group(e));
                 if run > 1 && together {
                     write_group(page, writer, rest.get(..run).unwrap_or_default())?;
                     at += run;

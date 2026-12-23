@@ -35,6 +35,8 @@ fn content(name: &str) -> String {
 /// The bytes of a .pptx that shows `deck`. `pictures` is keyed by the image id of `deck.images`;
 /// what names an entry without a file is left out and listed in `dropped`.
 ///
+/// `deck` must be one that the codec read: its limits hold the work and the numbers.
+///
 /// # Errors
 ///
 /// [`OfficeError::PayloadTooLarge`] past `max_bytes`.
