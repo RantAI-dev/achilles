@@ -43,7 +43,7 @@ describe('seeded file versions', () => {
         const bytes = await (await fetch(download.url)).arrayBuffer();
         const digest = await crypto.subtle.digest('SHA-256', bytes);
         const sha = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-        expect([version.filename, sha, bytes.byteLength]).toEqual([version.filename, version.sha256, download.sizeBytes]);
+        expect([download.filename, sha, bytes.byteLength]).toEqual([version.filename, version.sha256, download.sizeBytes]);
       }
     }
   });
