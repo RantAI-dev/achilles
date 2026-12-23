@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Plus, Search } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
-import type { TaskIssueType, TaskPriority } from '../../../../types/achilles';
+import type { TaskIssueType, TaskItem, TaskPriority } from '../../../../types/achilles';
 import { productWorkRows, type ProductWorkRow } from '../model/membership';
 import { featureById } from '../model/catalog';
 import { useProductWorkStore } from '../store';
@@ -20,6 +20,7 @@ import type { TabBase } from '../ui/types';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { workTableRow } from '../../registryWork/AllWorkList';
 import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
+import { isTaskArchived } from '../../registryWork/workRules';
 import { buildOutline, useOutlineFold, WorkOutline, type OutlineColumn } from '../../workOutline';
 
 export const AllWorkTab: React.FC<
@@ -84,8 +85,9 @@ export const AllWorkTab: React.FC<
   const rowContext = { allItems: items, projects, teams: app.teams, getUser, customTypes: prefs.customTypes };
   const fold = useOutlineFold(`product-work|${productKey}|${viewerId}`);
   const narrowed = !!normalized || statusFilter !== 'all';
-  const pool = rows.filter((row) => showArchived || !row.archived);
-  const toRow = (row: ProductWorkRow) => workTableRow(row.task, rowContext);
+  // An epic outside the product still shows, greyed, above the work that is in it.
+  const pool = items.filter((task) => showArchived || !isTaskArchived(task, projects));
+  const toRow = (task: TaskItem) => workTableRow(task, rowContext);
   const byId = new Map(filtered.map((row) => [row.task.id, row]));
   const inHiddenProject = (row: ProductWorkRow) => row.reasons.projectIds.some((id) => !projectMap.has(id));
   // A linked project is the usual reason and has its own column; only the others need saying.
@@ -226,7 +228,7 @@ export const AllWorkTab: React.FC<
       ) : (
         <WorkOutline
           label="Product work"
-          nodes={buildOutline(filtered.map(toRow), pool.map(toRow))}
+          nodes={buildOutline(filtered.map((row) => toRow(row.task)), pool.map(toRow))}
           fold={narrowed ? { ...fold, isFolded: () => false } : fold}
           showProject
           onOpen={(id) => open({ kind: 'item', id })}
