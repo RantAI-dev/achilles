@@ -110,6 +110,10 @@ export interface BlobRecord {
   expiresAtMs: number;
   stagedBytes: Uint8Array | null;
   finalBytes: Uint8Array | null;
+  /** A `ready` upload in parts is held as a Blob, never as bytes: it may be far larger than memory. */
+  finalBlob?: Blob | null;
+  /** The first bytes of an image held as a Blob, for the dimension probe that cannot await. */
+  headBytes?: Uint8Array | null;
   /** The type `detectMediaType` found in the bytes at complete; null before that (room media reads it). */
   detectedType: string | null;
   /** Fixture blobs: where the bytes are fetched on first download, instead of being uploaded. */

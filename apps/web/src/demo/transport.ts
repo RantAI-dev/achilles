@@ -109,6 +109,7 @@ import {
   handleUpdateDepartment,
 } from './handlers/departments';
 import { CALL_ROUTE_SPECS } from './handlers/callRoutes';
+import { MULTIPART_ROUTE_SPECS } from './handlers/multipart';
 import { MEETING_ROUTE_SPECS } from './handlers/meetingRoutes';
 import { WORKSPACE_ROUTE_SPECS } from './handlers/workspaceRoutes';
 import { createWorkspaceContractHook } from './workspaceContract';
@@ -173,6 +174,7 @@ interface RouteEntry {
 
 const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
+const MULTIPART_ROUTES: RouteEntry[] = MULTIPART_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
 const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) =>
   route(pattern, caller, methods)
 );
@@ -263,6 +265,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id/pins', true, { GET: handleListPins }),
   route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
   route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
+  ...MULTIPART_ROUTES,
   route('/v1/blobs', true, { POST: handleCreateBlob }),
   route('/v1/blobs/:id', true, { GET: handleGetBlob, DELETE: handleDeleteBlob }),
   route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
