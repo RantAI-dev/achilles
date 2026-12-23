@@ -54,12 +54,10 @@ async fn a_join_whose_reply_fails_still_ends_the_room_after_the_grace() {
     client.hello(GENERATION, EMPTY_STATE_VECTOR.to_vec());
     // The socket is gone before the room can answer its join: wait until its join reached the
     // room (the load is entered) so the abort lands while the reply is outstanding.
-    for _ in 0..100_000 {
-        if h.store.loads() >= 1 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+    assert!(
+        support::wait_until(|| h.store.loads() >= 1).await,
+        "the join reached the room"
+    );
     client.abort_task();
     h.store.release_loads();
     await_checkpoint(&h).await;

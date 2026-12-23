@@ -214,12 +214,7 @@ async fn a_socket_with_32_frames_in_flight_stops_reading_until_the_room_drains()
         .expect("the stalled update fits");
     h.settle().await;
     // The apply runs on the blocking pool; give it turns until the check is entered.
-    for _ in 0..10_000 {
-        if h.handler.blob_checks() == 1 {
-            break;
-        }
-        tokio::task::yield_now().await;
-    }
+    support::wait_until(|| h.handler.blob_checks() == 1).await;
     assert_eq!(
         h.handler.blob_checks(),
         1,
@@ -267,7 +262,10 @@ async fn a_socket_with_32_frames_in_flight_stops_reading_until_the_room_drains()
     while sent < 41 {
         match inbound_tx.try_send(DocInbound::Binary(frames[sent].clone())) {
             Ok(()) => sent += 1,
-            Err(mpsc::error::TrySendError::Full(_)) => tokio::task::yield_now().await,
+            Err(mpsc::error::TrySendError::Full(_)) => assert!(
+                support::wait_until(|| inbound_tx.capacity() > 0).await,
+                "the socket reads again"
+            ),
             Err(error) => panic!("the channel closed: {error}"),
         }
     }
