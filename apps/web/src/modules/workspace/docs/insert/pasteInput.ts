@@ -12,6 +12,7 @@ import { ownUndoStep, uploadsOf, type ImageUploads } from './imageUploads';
 import { DOC_LIMITS, limitProblem, TOO_LARGE, utf8Length } from './limits';
 import { changePlaces, placeOf } from './pendingPlaces';
 import { readHtml, type Pasted } from './readHtml';
+import { onEvenTable } from './wholeTable';
 
 export const PASTE_NOT_ADDED = 'The paste was not added.';
 export const PICTURE_NOT_COPIED = 'A picture could not be copied here, so only its description was pasted.';
@@ -70,8 +71,11 @@ function sliceOf(blocks: readonly Node[], fromEditor: boolean): Slice {
 function intoCells(state: EditorState, slice: Slice): Transaction | null {
   if (!isInTable(state)) return null;
   let made: Transaction | null = null;
-  const view = { state, dispatch: (tr: Transaction) => void (made = tr) } as unknown as EditorView;
-  return pasteCells(view, null as never, slice) ? made : null;
+  onEvenTable((even, dispatch) => pasteCells({ state: even, dispatch } as unknown as EditorView, null as never, slice))(
+    state,
+    (tr) => void (made = tr),
+  );
+  return made;
 }
 
 /** Dispatches `tr` as one undo step of its own, unless it would pass a limit. */
