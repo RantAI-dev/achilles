@@ -32,6 +32,32 @@ describe('full screen', () => {
     expect(screen.full === null).toBe(true);
   });
 
+  it('is left again when it is granted only after the show is gone', async () => {
+    const grants: (() => void)[] = [];
+    Object.defineProperty(Element.prototype, 'requestFullscreen', {
+      configurable: true,
+      value(this: Element) {
+        return new Promise<void>((done) => {
+          grants.push(() => {
+            screen.full = this;
+            document.dispatchEvent(new Event('fullscreenchange'));
+            done();
+          });
+        });
+      },
+    });
+    const grantAll = () => act(async () => grants.splice(0).forEach((grant) => grant()));
+    // A show that is up keeps it, also one that React has taken down and put up again.
+    const view = mount({}, { wrapper: StrictMode });
+    await grantAll();
+    expect(screen.full === document.documentElement).toBe(true);
+    view.unmount();
+    screen.full = null;
+    mount().unmount();
+    await grantAll();
+    expect(screen.full === null).toBe(true);
+  });
+
   it('may be refused: the show fills the window instead', async () => {
     screen.refuses = true;
     const { ends } = mount();
