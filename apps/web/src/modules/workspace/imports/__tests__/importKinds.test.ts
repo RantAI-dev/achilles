@@ -29,6 +29,15 @@ describe('office import kinds', () => {
     for (const key of WORD_KEYS) expect(words[key].length).toBeGreaterThan(3);
   });
 
+  it('says of what was changed how it was changed, never that it was dropped', () => {
+    const words = OFFICE_IMPORT_KINDS[0].leftOut;
+    expect(words.trackedChanges).toMatch(/accepted/i);
+    expect(words.footnotes).toMatch(/moved to the end/i);
+    expect(words.textBoxes).toMatch(/plain text/i);
+    expect(words.equations).toMatch(/plain text/i);
+    for (const key of ['numbering', 'listLevels', 'tables']) expect(words[key]).toMatch(/simplified/i);
+  });
+
   it('refuses an empty file and one over the server limit', () => {
     const word = OFFICE_IMPORT_KINDS[0];
     expect(checkImportFile(word, { name: 'a.docx', size: 0 }, UNKNOWN_UPLOAD_LIMITS).refusal).toBeTruthy();
