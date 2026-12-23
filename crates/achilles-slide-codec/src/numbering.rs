@@ -1,9 +1,7 @@
 //! R10: the number of a numbered paragraph and the sign it reads as.
 
+use crate::defaults::MAX_LETTERED_NUMBER;
 use crate::limits::MAX_LEVEL_STYLES;
-
-/// Above this, letters and Roman numbers are written as digits.
-const LAST_WRITTEN: u32 = 3_999;
 
 /// A paragraph that a later one of its level can go on from.
 #[derive(Debug, Clone, Copy)]
@@ -57,7 +55,7 @@ pub fn sign(number: u32, numbering: &str) -> String {
     let mut marks = numbering.chars();
     let style = marks.next().unwrap_or('1');
     let end = marks.next().unwrap_or('.');
-    let written = (1..=LAST_WRITTEN).contains(&number);
+    let written = (1..=MAX_LETTERED_NUMBER).contains(&number);
     let mut sign = match style {
         'a' | 'A' if written => letters(number),
         'i' | 'I' if written => roman(number),

@@ -5,16 +5,15 @@ use std::collections::{HashMap, HashSet};
 
 use crate::color::{Color, ColorBase};
 use crate::deck::{Paragraph, ParagraphStyle, Run, RunContent, Source, Sourced, TextStyle};
-use crate::keys::element_key;
+use crate::defaults;
+use crate::keys::{Kind, element_key};
 use crate::numbering::Numbering;
 use crate::paint::{Fill, Line, Link};
 use crate::parse::{Boxed, Piece, StoredElement, StoredPage, StoredParagraph};
 use crate::props::Fit;
 use crate::text::{Inline, Mark, TextProps};
 
-pub(crate) const INSET: [i64; 4] = [91_440, 45_720, 91_440, 45_720];
 const SIZE: u32 = 1_800;
-pub(crate) const NOTES_SIZE: u32 = 1_200;
 const LINE_SPACING: u32 = 100_000;
 
 /// The roles that stand for each other; every other role stands alone.
@@ -131,25 +130,21 @@ impl<'s, 'a> Chain<'s, 'a> {
         found.unwrap_or(Sourced::new(absent, Source::Default))
     }
 
-    /// A key that goes with `lead`: taken no further along the chain than the element that
-    /// `lead` comes from, so an element with its own `lead` takes it from nowhere else.
-    fn with<T>(
-        &self,
-        leads: impl Fn(&Boxed) -> bool,
-        key: &str,
-        get: impl Fn(&'s Boxed) -> Option<T>,
-    ) -> Option<Sourced<T>> {
-        element_key(self.own.kind, key)?;
-        let mut links = self.links();
-        let mut led = false;
-        links
-            .by_ref()
-            .take_while(|(element, _)| {
-                let take = !led;
-                led = leads(&element.boxed);
-                take
-            })
-            .find_map(|(element, from)| get(&element.boxed).map(|v| Sourced::new(v, from)))
+    /// What a group of keys is read from: the first link that has its leading key, else the
+    /// element itself. A key the source lacks is absent, however far up it is set.
+    fn source(&self, lead: &str, has: impl Fn(&Boxed) -> bool) -> (&'s Boxed, Source) {
+        let led = element_key(self.own.kind, lead)
+            .and_then(|_| self.links().find(|(element, _)| has(&element.boxed)));
+        let (element, from) = led.unwrap_or((self.own, Source::Own));
+        (&element.boxed, from)
+    }
+
+    /// A key of a group, as far as the element's kind has it.
+    fn of<T>(&self, key: &str, found: Option<T>, from: Source, absent: T) -> Sourced<T> {
+        match element_key(self.own.kind, key).and(found) {
+            Some(value) => Sourced::new(value, from),
+            None => Sourced::new(absent, Source::Default),
+        }
     }
 
     /// `frame`, `rot` and `flip`. Without any frame the middle half of a slide of `size`.
@@ -163,33 +158,25 @@ impl<'s, 'a> Chain<'s, 'a> {
     ) {
         let [width, height] = size.map(i64::from);
         let middle = [width / 4, height / 4, width / 2, height / 2];
-        let frame = self.value("frame", |b| b.frame, middle);
-        let rot = self.with(|b| b.frame.is_some(), "rot", |b| b.rot);
-        let flip = self.with(|b| b.frame.is_some(), "flip", |b| b.flip.map(Some));
+        let (found, from) = self.source("frame", |b| b.frame.is_some());
         (
-            frame,
-            rot.unwrap_or(Sourced::new(0, Source::Default)),
-            flip.unwrap_or(Sourced::new(None, Source::Default)),
+            self.of("frame", found.frame, from, middle),
+            self.of("rot", found.rot, from, defaults::ROTATION),
+            self.of("flip", found.flip.map(Some), from, None),
         )
     }
 
-    /// `geom` and `adjust`. No `geom` is `straight` on a line and `rect` on anything else.
+    /// `geom` and `adjust`. No `geom` is that of a straight line on a line, else of a rectangle.
     pub fn shaped(&self) -> (Sourced<String>, Sourced<Option<Vec<i32>>>) {
-        let absent = if self.own.kind == crate::keys::Kind::Line {
-            "straight"
+        let absent = if self.own.kind == Kind::Line {
+            defaults::LINE_GEOM
         } else {
-            "rect"
+            defaults::GEOM
         };
-        let geom = self.first("geom", |b| b.geom.as_ref());
-        let geom = geom.map(|found| Sourced::new(found.value.clone(), found.from));
-        let adjust = self.with(
-            |b| b.geom.is_some(),
-            "adjust",
-            |b| b.adjust.clone().map(Some),
-        );
+        let (found, from) = self.source("geom", |b| b.geom.is_some());
         (
-            geom.unwrap_or(Sourced::new(absent.to_owned(), Source::Default)),
-            adjust.unwrap_or(Sourced::new(None, Source::Default)),
+            self.of("geom", found.geom.clone(), from, absent.to_owned()),
+            self.of("adjust", found.adjust.clone().map(Some), from, None),
         )
     }
 
@@ -204,15 +191,15 @@ impl<'s, 'a> Chain<'s, 'a> {
     }
 
     pub fn inset(&self) -> Sourced<[i64; 4]> {
-        self.value("inset", |b| b.inset, INSET)
+        self.value("inset", |b| b.inset, defaults::INSET.map(i64::from))
     }
 
     pub fn v_align(&self) -> Sourced<&'static str> {
-        self.value("vAlign", |b| b.v_align, "top")
+        self.value("vAlign", |b| b.v_align, defaults::V_ALIGN)
     }
 
     pub fn fit(&self) -> Sourced<Fit> {
-        self.value("fit", |b| b.fit, Fit::None)
+        self.value("fit", |b| b.fit, defaults::FIT)
     }
 
     /// The level styles of the element and its counterparts, the nearest first.
@@ -260,7 +247,7 @@ impl<'s> TextChain<'s> {
     pub fn notes() -> Self {
         Self {
             styles: Vec::new(),
-            size: NOTES_SIZE,
+            size: defaults::NOTES_FONT_SIZE,
         }
     }
 

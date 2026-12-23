@@ -20,6 +20,7 @@ impl Text {
                 match &run.content {
                     RunContent::Text(text) => self.0.push_str(text),
                     RunContent::Break => self.0.push('\n'),
+                    // The place of a slide is not a word on it.
                     RunContent::SlideNumber => {}
                 }
             }

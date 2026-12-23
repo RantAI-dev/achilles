@@ -66,6 +66,8 @@ const PARAGRAPH: Obj = {
 };
 
 export const run = (text: string, over: Obj = {}): Obj => ({ text, ...CHARS, ...over });
+/** A slide number as it is shown (R13), without a mark. */
+export const slideNumber = (shown: string): Obj => ({ slideNumber: shown, ...CHARS });
 export const para = (runs: Json[] = [], over: Obj = {}): Obj => ({
   ...PARAGRAPH,
   ...CHARS,
