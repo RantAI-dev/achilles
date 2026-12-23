@@ -242,6 +242,9 @@ export class ImageUploads {
   }
 }
 
+/** For the toolbar's button and the item of the `/` menu. */
+export const canAddImage = (editor: Editor): boolean => editor.isEditable;
+
 const controllers = new WeakMap<Editor, ImageUploads>();
 
 export const uploadsOf = (editor: Editor): ImageUploads | undefined => controllers.get(editor);

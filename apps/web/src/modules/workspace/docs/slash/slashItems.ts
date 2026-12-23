@@ -40,8 +40,11 @@ const commands = (group: SlashItem['group'], actions: BlockCommand[]): MenuItem[
     icon: action.icon,
     group,
     action,
+    canRun: (editor) => action.command(editor.can().chain()).run(),
     run: action.run,
   }));
+
+const fits = (editor: Editor, item: MenuItem) => item.canRun?.(editor) ?? true;
 
 /** Every item that can run where the caret is, in the order of the groups. */
 export function menuItems(editor: Editor): MenuItem[] {
@@ -51,16 +54,14 @@ export function menuItems(editor: Editor): MenuItem[] {
     ...commands('insert', BLOCK_ACTIONS),
     ...DOC_PARTS.flatMap((part) => part.slashItems ?? []),
   ];
-  const possible = all.filter((item) => !item.action || fits(editor, item.action));
+  const possible = all.filter((item) => fits(editor, item));
   return GROUPS.flatMap((group) => possible.filter((item) => item.group === group.id));
 }
-
-const fits = (editor: Editor, action: BlockCommand) => action.command(editor.can().chain()).run();
 
 /** Takes the `/word` away and runs the item; false, with nothing changed, when it cannot run here. */
 export function takeItem(editor: Editor, item: MenuItem, { from, to }: Suggestion): boolean {
   // Asked of the document as it is now: it may have changed since the list was drawn.
-  if (item.action && !fits(editor, item.action)) return false;
+  if (!fits(editor, item)) return false;
   // Without this, one undo would take the typing of the word back too, or typing after the choice.
   const separate = () => yUndoPluginKey.getState(editor.state)?.undoManager.stopCapturing();
   separate();
