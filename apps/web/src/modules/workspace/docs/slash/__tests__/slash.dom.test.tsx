@@ -331,6 +331,14 @@ describe('the / menu', () => {
     expect(closed()).toBe(true);
   }, 20000);
 
+  it('5: only takes the word away for the type the block has, and leaves it where it is', async () => {
+    await opened();
+    act(() => void editor().commands.toggleBulletList());
+    write('/text');
+    key('Enter');
+    expect(lastBlock()).toBe('bulletList:');
+  }, 20000);
+
   it('5: hands an item of a part the text without the word', async () => {
     const seen: string[] = [];
     addPart({ name: 'files', slashItems: [item('Picture', 'insert', (given) => seen.push(given.state.doc.lastChild!.textContent))] });
