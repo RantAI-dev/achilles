@@ -49,29 +49,42 @@ impl XmlWriter {
         self.element(name, attributes, |_| {});
     }
 
-    /// Writes an element that holds text only, with `xml:space="preserve"` when a blank at
-    /// either end would otherwise be trimmed by the application that reads it.
+    /// Writes an element that holds text only. No attribute is added: DrawingML's `a:t` is a
+    /// plain `xsd:string`, which allows none.
     pub fn text_element(
         &mut self,
         name: &'static str,
         attributes: &[(&'static str, &str)],
         text: &str,
     ) {
-        let mut allowed = text.chars().filter(|ch| is_xml_char(*ch));
-        let first = allowed.next();
-        let last = allowed.next_back().or(first);
-        let is_blank = |ch: Option<char>| matches!(ch, Some(' ' | '\t' | '\r' | '\n'));
         self.start(name, attributes);
-        if (is_blank(first) || is_blank(last))
-            && !attributes.iter().any(|(key, _)| *key == SPACE_ATTRIBUTE)
-        {
-            self.attribute(SPACE_ATTRIBUTE, "preserve");
-        }
-        if first.is_some() {
+        if text.chars().any(is_xml_char) {
             self.close_tag();
             self.escape(text, false);
         }
         self.end(name);
+    }
+
+    /// [`Self::text_element`] with `xml:space="preserve"` when a blank at either end would
+    /// otherwise be trimmed by the application that reads it. Only for an element whose schema
+    /// allows the attribute, such as Word's `w:t`.
+    pub fn text_element_preserving_space(
+        &mut self,
+        name: &'static str,
+        attributes: &[(&'static str, &str)],
+        text: &str,
+    ) {
+        let mut written = text.chars().filter(|ch| is_xml_char(*ch));
+        let first = written.next();
+        let last = written.next_back().or(first);
+        let is_blank = |ch: Option<char>| matches!(ch, Some(' ' | '\t' | '\r' | '\n'));
+        let mut attributes = attributes.to_vec();
+        if (is_blank(first) || is_blank(last))
+            && !attributes.iter().any(|(key, _)| *key == SPACE_ATTRIBUTE)
+        {
+            attributes.push((SPACE_ATTRIBUTE, "preserve"));
+        }
+        self.text_element(name, &attributes, text);
     }
 
     fn start(&mut self, name: &'static str, attributes: &[(&'static str, &str)]) {
