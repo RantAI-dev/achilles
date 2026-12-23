@@ -85,6 +85,30 @@ export const CASES: Case[] = [
     },
   },
   {
+    name: 'each body at one table crossing begins its lists again (R7, R10)',
+    doc: {
+      pages: {
+        m: master,
+        l: layout,
+        s: {
+          ...slide,
+          elements: {
+            x: {
+              kind: 'table', pos: 'A', frame: [0, 0, 5, 5], rows: { r: { pos: 'V', size: 10 } }, cols: { c: { pos: 'V', size: 20 } },
+              cells: {
+                'r:c:a': { body: [{ attrs: { list: 'number' }, content: ['one'] }, { attrs: { list: 'number' }, content: ['two'] }] },
+                'r:c:b': { body: [{ attrs: { list: 'number' }, content: ['three'] }] },
+              },
+            },
+          },
+        },
+      },
+    },
+    pages: {
+      s: { elements: [{ cells: [{ bodies: [{ key: 'r:c:a', paragraphs: [{ sign: '1.' }, { sign: '2.' }] }, { key: 'r:c:b', paragraphs: [{ sign: '1.' }] }] }] }] },
+    },
+  },
+  {
     name: 'slides with one position are numbered by id, and a deleted one is no page (R13)',
     doc: { pages: { m: master, l: layout, b: slide, a: slide, c: { ...slide, deleted: true } } },
     pages: { a: { number: 1 }, b: { number: 2 }, c: null },
