@@ -16,7 +16,7 @@ pub(in crate::seed_dev) enum RoomMediaAction {
     Skip,
 }
 
-type StoredBlobRow = (Uuid, String, Option<String>, String, i64, Vec<u8>);
+type StoredBlobRow = (Uuid, String, Option<String>, String, i64, Option<Vec<u8>>);
 type StoredMediaRow = (Uuid, Uuid, i32, String);
 
 pub(super) async fn classify_room_media(
@@ -39,7 +39,7 @@ pub(super) async fn classify_room_media(
                 && detected.as_deref() == Some(item.content_type.as_str())
                 && content_type == item.content_type
                 && size == i64::try_from(item.bytes.len()).unwrap_or(-1)
-                && sha256.as_slice() == item.sha256.as_slice();
+                && sha256.as_deref() == Some(item.sha256.as_slice());
             if !matches {
                 return Err(format!(
                     "conflict: blob {} does not match room photo fixture {}",
