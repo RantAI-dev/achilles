@@ -53,10 +53,11 @@ pub use reclaim::{
 };
 pub use service::{
     Blob, BlobDownload, BlobService, BlobStatus, Caller, CreatedBlob, DownloadOptions,
-    DownloadTarget, EXPORT_DOWNLOAD_TTL, ExportObject, MAX_SERVER_OBJECT_BYTES, NewBlob,
-    NewServerObject, OwnedBlob, RasterImage, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
-    SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget, VerifiedServerObject, export_key, final_key,
-    is_raster_type, staging_key,
+    DownloadTarget, EXPORT_DOWNLOAD_TTL, ExportObject, MAX_SERVER_OBJECT_BYTES,
+    MultipartExpiryReport, MultipartState, MultipartUpload, NewBlob, NewMultipartUpload,
+    NewServerObject, OwnedBlob, PartUrl, PartUrls, RasterImage, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,
+    SERVER_OBJECT_STREAM_TIMEOUT, UploadTarget, UploadedPart, VerifiedServerObject, export_key,
+    final_key, is_raster_type, run_multipart_expiry_once, staging_key,
 };
 pub use store::{
     BoxFuture, CompletedPart, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError,
