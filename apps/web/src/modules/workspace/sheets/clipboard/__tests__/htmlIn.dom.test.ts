@@ -126,6 +126,36 @@ describe('readHtml from a web page', () => {
   });
 });
 
+describe('readHtml of odd but valid HTML', () => {
+  it('takes a width that rounds to nothing as no width', () => {
+    const cols = (...widths: string[]) => `<table><colgroup>${widths.map((w) => `<col width="${w}">`).join('')}</colgroup>`
+      + '<tr><td>a</td><td>b</td></tr></table>';
+    expect(read(cols('0.4', '80')).colSizes).toEqual([undefined, 80]);
+    expect(read(cols('0.4')).colSizes).toBeUndefined();
+  });
+
+  it('hides DISPLAY:NONE and keeps the lines of WHITE-SPACE:PRE', () => {
+    const table = read('<table><tr><td style="WHITE-SPACE: PRE">a\nb<span STYLE="DISPLAY: NONE">no</span></td></tr></table>');
+    expect(texts(table)).toEqual([['a\nb']]);
+  });
+
+  it('applies a rule for TD written in capitals', () => {
+    const table = read('<style>TD {color:red} Td.A {font-weight:bold}</style><table><tr><td class="A">x</td></tr></table>');
+    expect(table.cells.get('1:1')?.style).toEqual({ color: '#FF0000', bold: true });
+  });
+
+  it('gives the class that stands later in the stylesheet the last word', () => {
+    const table = read('<style>.b {color:blue; font-style:italic} .a {color:red}</style>'
+      + '<table><tr><td class="a b">x</td><td class="b a">y</td></tr></table>');
+    for (const key of ['1:1', '1:2']) expect(table.cells.get(key)?.style).toEqual({ color: '#FF0000', italic: true });
+  });
+
+  it('takes an empty string of Google Sheets as no value', () => {
+    const table = read('<table><tr><td data-sheets-value=\'{"1":2,"2":""}\'>x</td></tr></table>');
+    expect(table.cells.get('1:1')).toEqual({ text: 'x' });
+  });
+});
+
 describe('readHtml of what toHtml wrote', () => {
   it('gives texts, values, styles, merges and widths back', () => {
     const table: ClipTable = {
@@ -140,6 +170,15 @@ describe('readHtml of what toHtml wrote', () => {
       ]),
     };
     expect(read(toHtml(table))).toEqual(table);
+  });
+
+  it('keeps line breaks at the end of a text and spaces beside them', () => {
+    const written = ['a\n', '\n', 'a\n\n', 'a \nb', 'a\n b'];
+    const table: ClipTable = {
+      rows: 1, cols: written.length, merges: [],
+      cells: new Map(written.map((text, i) => [`1:${i + 1}`, { text }])),
+    };
+    expect(texts(read(toHtml(table)))).toEqual([written]);
   });
 });
 

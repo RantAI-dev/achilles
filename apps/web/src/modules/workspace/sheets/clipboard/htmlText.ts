@@ -33,7 +33,7 @@ const COLLAPSIBLE = /[ \t\r\n\f]+/g;
 
 export const isHidden = (element: Element): boolean => {
   const style = element.getAttribute('style');
-  return !!style && style.includes('display') && readDeclarations(style).get('display')?.toLowerCase() === 'none';
+  return !!style && /display/i.test(style) && readDeclarations(style).get('display')?.toLowerCase() === 'none';
 };
 
 /** The elements and texts inside `root`, as lines and spaces a browser would show. */
@@ -106,7 +106,7 @@ export function cellText(root: Element, space: Space, dropped: Set<Dropped>): st
     }
     if (tag === 'TD' || tag === 'TH') pendingSpace = true;
     const style = element.getAttribute('style');
-    const own = style?.includes('white-space') ? readDeclarations(style).get('white-space') : undefined;
+    const own = style && /white-space/i.test(style) ? readDeclarations(style).get('white-space') : undefined;
     enter(element, spaceOf(own ?? (tag === 'PRE' ? 'pre' : undefined), item.space));
   }
   // A break that ends the last line shows no line of its own.

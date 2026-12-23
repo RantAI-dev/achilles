@@ -50,8 +50,15 @@ function attributes(element: Element, into: Declarations): void {
 function rules(element: Element, sheet: StyleSheet, into: Declarations): void {
   const classes = element.getAttribute('class');
   if (classes) {
+    // Between two classes the one later in the stylesheet wins, not the one later in the attribute.
+    const taken = new Map<string, number>();
     for (const name of new Set(classes.split(/\s+/))) {
-      for (const [property, value] of sheet.classes.get(name) ?? []) into.set(property, value);
+      for (const [property, value] of sheet.classes.get(name) ?? []) {
+        const rank = sheet.ranks.get(name)?.get(property) ?? 0;
+        if (rank < (taken.get(property) ?? 0)) continue;
+        taken.set(property, rank);
+        into.set(property, value);
+      }
     }
   }
   const style = element.getAttribute('style');
@@ -120,7 +127,8 @@ function valueOf(td: Element, text: string): ClipCell['value'] {
   if (sheets) {
     const type = field(sheets, '1');
     const value = field(sheets, String(type));
-    if (type === 2 && typeof value === 'string' && value.length <= MAX_TEXT) return value;
+    // An empty text is an empty cell, so it is no value.
+    if (type === 2 && typeof value === 'string' && value.length <= MAX_TEXT) return value || undefined;
     if (type === 3 && Number.isFinite(value)) return value as number;
     if (type === 4 && (value === 0 || value === 1 || typeof value === 'boolean')) return Boolean(value);
     return undefined;
