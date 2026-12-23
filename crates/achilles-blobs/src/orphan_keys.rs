@@ -190,6 +190,7 @@ async fn claim_next(
     pass_start: &str,
     lease_ms: i64,
 ) -> Result<Option<Claim>, BlobError> {
+    let mut tx = achilles_db::begin_request(pool).await?;
     let row: Option<(String, Option<String>, i32, String)> = sqlx::query_as(
         "UPDATE blob_orphan_keys \
          SET next_attempt_at = now() + $2 * interval '1 millisecond', updated_at = now() \
@@ -203,8 +204,9 @@ async fn claim_next(
     )
     .bind(pass_start)
     .bind(lease_ms)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(
         row.map(|(storage_key, upload_id, attempts, version)| Claim {
             storage_key,
