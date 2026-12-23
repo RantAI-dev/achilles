@@ -1,14 +1,22 @@
 /* A deck shown over the whole app. */
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Dialog as BaseDialog } from '@base-ui/react/dialog';
+import { Presentation } from 'lucide-react';
+import { Button } from '../../../../components/ui/button';
 import type { Page, Paragraph } from '../deck';
 import type { ImageUrl } from '../stage/pictures';
 import { cn } from '../../../../lib/cn';
+import { BlockedNotice } from './BlockedNotice';
 import { MODIFIERS, showKey } from './keys';
+import { NOTE_SIZE, Notes } from './Notes';
+import { PresenterView } from './PresenterView';
 import { ShowBar } from './ShowBar';
 import { Slides } from './Slides';
 import { usePointing } from './usePointing';
 import { usePreload } from './usePreload';
+import { usePresenterWindow } from './usePresenterWindow';
+import { useTimer } from './useTimer';
 import { useTransition } from './useTransition';
 import { useHeldFocus, useScreen } from './useScreen';
 import { useShow, type ShowSlide } from './useShow';
@@ -38,7 +46,10 @@ export function Presenter(props: PresenterProps) {
   const digits = useRef('');
   const shown = show.at === null ? null : page(show.at);
   const transition = useTransition(shown, show.left, show.move);
-  usePreload(show.following === null ? null : page(show.following), imageUrl);
+  const next = show.following === null ? null : page(show.following);
+  usePreload(next, imageUrl);
+  const timer = useTimer();
+  const [noteSize, setNoteSize] = useState(NOTE_SIZE);
   const said = show.at === null ? 'End of the show' : [`Slide ${show.number} of ${slides.length}`, slides[show.number - 1]?.name].filter(Boolean).join(', ');
 
   const onKey = (event: KeyboardEvent) => {
@@ -65,11 +76,13 @@ export function Presenter(props: PresenterProps) {
     else if (action === 'first') show.first();
     else if (action === 'last') show.last();
     else if (action === 'black' || action === 'white') setBlank(action);
+    else if (action === 'window') presenter.open();
     else if (action === 'end') onEnd();
     else return;
     event.preventDefault();
   };
 
+  const presenter = usePresenterWindow({ title: props.title, onOpen: screen.spare, onKey });
   const keys = useRef(onKey);
   useEffect(() => {
     keys.current = onKey;
@@ -87,6 +100,13 @@ export function Presenter(props: PresenterProps) {
     tap: () => (blank ? setBlank(null) : show.next()),
   });
   useHeldFocus(pointing.root);
+
+  const notes = (children?: React.ReactNode) => (
+    <Notes paragraphs={show.at === null ? [] : props.notes(show.at)} number={shown?.number ?? null} size={noteSize} onSize={setNoteSize} onPage={show.goTo}>
+      {children}
+    </Notes>
+  );
+  const notesHeight = presenter.blocked === 'notes' ? Math.round(height * 0.35) : 0;
 
   return (
     <BaseDialog.Root open>
@@ -109,24 +129,57 @@ export function Presenter(props: PresenterProps) {
               leaving={transition.running && show.left ? page(show.left.id) : null}
               move={show.move}
               width={width}
-              height={height}
+              height={height - notesHeight}
               imageUrl={imageUrl}
               onPage={show.goTo}
             />
           ) : (
             show.at === null && (
-              <p className="flex h-full items-center justify-center text-sm" style={{ color: BLANK.white }}>
+              <p className="flex items-center justify-center text-sm" style={{ color: BLANK.white, height: height - notesHeight }}>
                 End of the show. One more step ends it.
               </p>
             )
           )}
+          {notesHeight > 0 && (
+            // Below the bar stays free, which lies over this corner.
+            <div data-controls className="flex flex-col bg-background p-3 pb-14 text-foreground" style={{ height: notesHeight }}>
+              {notes(
+                <Button variant="ghost" size="sm" className="ml-auto" onClick={presenter.dismiss}>
+                  Hide notes
+                </Button>,
+              )}
+            </div>
+          )}
           {blank && <div data-blank={blank} className="absolute inset-0" style={{ background: BLANK[blank] }} />}
-          <ShowBar shown={pointing.shown} number={show.number} total={slides.length} onBack={show.back} onNext={show.next} onEnd={() => onEnd()} onFocus={pointing.hold} />
+          <ShowBar shown={pointing.shown} number={show.number} total={slides.length} onBack={show.back} onNext={show.next} onEnd={() => onEnd()} onFocus={pointing.hold}>
+            <Button variant="ghost" size="iconSm" aria-label="Presenter's window" title="Presenter's window (S)" onClick={presenter.open}>
+              <Presentation className="size-4" />
+            </Button>
+          </ShowBar>
+          {presenter.blocked === 'told' && <BlockedNotice onShowNotes={presenter.showNotes} onDismiss={presenter.dismiss} />}
           <div data-say aria-live="polite" className="sr-only">
             {said}
           </div>
         </BaseDialog.Popup>
       </BaseDialog.Portal>
+      {/* Outside the popup, or a click in the other window would also count as one on the slide. */}
+      {presenter.win &&
+        createPortal(
+          <PresenterView
+            win={presenter.win}
+            page={shown}
+            next={next}
+            blank={blank}
+            number={show.number}
+            total={slides.length}
+            timer={timer}
+            notes={notes()}
+            imageUrl={imageUrl}
+            onBack={show.back}
+            onNext={show.next}
+          />,
+          presenter.win.document.body,
+        )}
     </BaseDialog.Root>
   );
 }
