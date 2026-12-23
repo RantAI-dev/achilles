@@ -212,13 +212,16 @@ fn the_handler_is_the_sheet_kind_with_the_five_roots_and_references_no_blob() {
             ("styles", RootKind::Map),
         ]
     );
-    let ids = std::collections::BTreeSet::new();
-    let mut future = handler.check_blobs(uuid::Uuid::nil(), &ids);
-    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
-    assert!(matches!(
-        future.as_mut().poll(&mut context),
-        std::task::Poll::Ready(Ok(()))
-    ));
+    for ids in [vec![], vec![uuid::Uuid::from_u128(1)]] {
+        let allowed = ids.is_empty();
+        let ids = ids.into_iter().collect();
+        let mut future = handler.check_blobs(uuid::Uuid::nil(), &ids);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        let std::task::Poll::Ready(answer) = future.as_mut().poll(&mut context) else {
+            panic!("the answer needs no wait");
+        };
+        assert_eq!(answer.is_ok(), allowed);
+    }
 }
 
 #[test]
@@ -245,23 +248,9 @@ fn the_search_text_is_the_names_and_the_literal_values_in_grid_order() {
     let empty = SheetSpec::new("s3", 2, 2).named("Spare");
     let built = build(&[budget, notes, empty], &[]);
     let content = SheetsHandler::new().extract(&loaded(&built.bytes)).unwrap();
-    let lines: Vec<&str> = content
-        .text
-        .lines()
-        .filter(|line| !line.is_empty())
-        .collect();
     assert_eq!(
-        lines,
-        vec![
-            "Budget",
-            "Item\tCost",
-            "Pens\t2.5",
-            "=literal",
-            "merged",
-            "Notes",
-            "7",
-            "Spare"
-        ]
+        content.text,
+        "Budget\nItem\tCost\nPens\t2.5\n=literal\nmerged\nNotes\n7\nSpare"
     );
     assert!(content.blob_ids.is_empty());
 }
