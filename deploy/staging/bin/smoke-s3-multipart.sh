@@ -48,6 +48,8 @@ started=0
 # Upload ids by object name, for the clean-up.
 declare -A open_uploads=()
 declare -A objects=()
+# Names whose create call was sent and has not given an upload id back.
+declare -A unanswered=()
 
 cacert_args=()
 if [ "$mode" = local ]; then
@@ -201,6 +203,7 @@ listed_etag() {
 create_upload() {
   local base="$tmpdir/create-$1" id
   objects["$1"]=1
+  unanswered["$1"]=1
   call "$base" signed "$(url_of "$1")?uploads=" -X POST \
     -H 'Content-Type: application/octet-stream' -H 'Content-Length: 0' \
     -H "Content-Disposition: attachment; filename=\"$1\""
@@ -208,6 +211,7 @@ create_upload() {
   id="$(sed -n 's/.*<UploadId>\([^<]*\)<\/UploadId>.*/\1/p' "$base.body" | head -n1)"
   [ -n "$id" ] || die_at "HTTP 200 without an upload id"
   open_uploads["$1"]="$id"
+  unset "unanswered[$1]"
   upload_id="$id"
 }
 
@@ -263,7 +267,7 @@ cleanup() {
         done
       done < <(blocks "$base.body" Upload)
     else
-      left+=("${!objects[@]}")
+      left+=("${!unanswered[@]}")
     fi
     for name in "${!objects[@]}"; do
       call "$base" signed "$(url_of "$name")" -X DELETE
@@ -280,6 +284,7 @@ cleanup() {
     done
     [ "$status" -ne 0 ] || status=1
   fi
+  [ "$status" -ne 0 ] || say "multipart probe ok ($mode)"
   exit "$status"
 }
 trap cleanup EXIT
@@ -339,6 +344,10 @@ listed="$(blocks "$tmpdir/parts.body" Part | while IFS= read -r block; do
   printf '%s %s\n' "$(text_of "$block" PartNumber)" "$(text_of "$block" Size)"
 done | sort -u)" || listed=""
 [ "$listed" = "$(printf '1 %s\n2 16' "$PART_BYTES")" ] || die_at "HTTP 200 with the wrong parts"
+# The server refuses a listed part without a time.
+blocks "$tmpdir/parts.body" Part | while IFS= read -r block; do
+  [ -n "$(text_of "$block" LastModified)" ] || exit 1
+done || die_at "HTTP 200 with a part without LastModified"
 say "list parts ok"
 
 # A different form does not stop the run, so one run still answers every step; it fails at the end.
@@ -447,5 +456,4 @@ if [ -n "$etag_different" ]; then
   step="part ETag form"
   die_at "DIFFERENT, see above"
 fi
-
-say "multipart probe ok ($mode)"
+# The last line, "multipart probe ok", comes from the clean-up once nothing is left behind.

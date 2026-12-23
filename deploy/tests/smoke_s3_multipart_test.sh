@@ -136,7 +136,8 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(work, "ops"), "a", encoding="utf-8") as fh:
                 fh.write(f"{op} {name}\n")
         etag, self.foreign = None, bool(fault and fault[3] == "foreign")
-        if self.foreign:
+        self.untimed = bool(fault and fault[3] == "untimed")
+        if self.foreign or self.untimed:
             fault = None
         if fault and fault[3] == "etag":
             etag, fault = fault[4], None
@@ -181,9 +182,10 @@ class Handler(BaseHTTPRequestHandler):
         if op == "PARTS":
             # SeaweedFS writes the quotes as &#34;.
             quote = "&#34;" if mode == "local" else "&quot;"
+            when = "" if self.untimed else "<LastModified>2026-11-11T08:30:00.000Z</LastModified>"
             return self.xml("ListPartsResult", "<IsTruncated>false</IsTruncated>" + "".join(
                 f"<Part><ETag>{(odd_etag or e).replace(chr(34), quote)}</ETag>"
-                f"<PartNumber>{n}</PartNumber><Size>{len(b)}</Size></Part>"
+                f"<PartNumber>{n}</PartNumber><Size>{len(b)}</Size>{when}</Part>"
                 for n, (e, b) in sorted(pending["parts"].items())))
         if op == "COMPLETE":
             named = re.findall(rb"<PartNumber>(\d+)</PartNumber><ETag>([^<]+)</ETag>", body)
@@ -272,7 +274,7 @@ teardown() {
   rm -rf "$T"
 }
 
-# fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag|foreign> [code|seconds|value]
+# fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag|foreign|untimed> [code|seconds|value]
 fault() { printf '%s\n' "$*" >>"$T/rules"; }
 
 run_probe() {
@@ -357,6 +359,7 @@ create|CREATE complete.bin 1 500 InternalError
 upload two parts|PART complete.bin 2 500 InternalError
 refuse a part with a wrong length|PART complete.bin 3 accept
 list parts|PARTS complete.bin 1 500 InternalError
+list parts|PARTS complete.bin 1 untimed
 list uploads|LIST - 1 500 InternalError
 complete|COMPLETE complete.bin 1 500 InternalError
 complete|COMPLETE complete.bin 1 200 InternalError
@@ -464,6 +467,24 @@ run_probe
 expect_rc 1
 out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
 nothing_leaks
+teardown
+
+setup "no ok line when the clean-up fails" external
+fault DELETE burst.bin 0 500 InternalError
+run_probe
+expect_rc 1
+out_has "clean-up FAILED: remove by hand burst.bin (prefix _smoke/multipart-"
+out_lacks "multipart probe ok"
+nothing_leaks
+teardown
+
+setup "a failed clean-up listing names no upload that is known to be gone" external
+fault LIST - 2 500 InternalError
+run_probe
+expect_rc 0
+out_lacks "clean-up FAILED"
+[ "$(tail -n1 "$T/out")" = "$(grep -F "multipart probe ok (external)" "$T/out")" ] || fail "the ok line is not the last"
+left_nothing
 teardown
 
 # Ctrl-C, Ctrl-\ and a lost terminal reach the whole process group, SIGTERM only the script.
