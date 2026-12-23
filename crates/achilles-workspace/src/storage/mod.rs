@@ -18,7 +18,10 @@
 //! `trashed_at` locks the org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger
 //! delta. W4-2d must follow this rule, and the daily reconciliation depends on it. Every writer of
 //! a version row also holds its file's `workspace_assets` row, locked or inserted in the same
-//! transaction, so version rows need no lock of their own.
+//! transaction, so version rows need no lock of their own. The hourly pass that deletes old
+//! versions (`files::versions`) is such a writer: it locks the organization row, then the file
+//! `FOR UPDATE`, deletes the version rows, and only then takes the org storage row for its ledger
+//! delta, because every upload of the organization waits for that row.
 //!
 //! Doc and Slide image uploads reserve through the same upload-init route. Compaction
 //! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
@@ -52,8 +55,9 @@ pub use ledger::{
     OrgStorage, RefDelta, apply_ref_delta, apply_ref_deltas, lock_org_storage, take_reservation,
     used_bytes,
 };
-pub(crate) use ledger::{lock_organization_row, reserve_uncounted};
+pub(crate) use ledger::{lock_organization_row, read_row, reserve_uncounted};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};
+pub(crate) use purge_trash::wait_for_shutdown;
 pub use purge_trash::{
     PURGE_TRASH_FIRST_DELAY, PURGE_TRASH_INTERVAL, PURGE_TRASH_PAGE_SQL, PurgeTrashReport,
     run_purge_trash_loop, run_purge_trash_once,
