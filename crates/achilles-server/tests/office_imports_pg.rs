@@ -306,3 +306,20 @@ async fn the_tenth_request_sent_twice_at_once_queues_one_job() {
     assert_eq!(id_of(&first), id_of(&second));
     world.finish().await;
 }
+
+#[tokio::test]
+async fn a_repeat_does_not_depend_on_the_formats_of_this_server() {
+    let world = World::new().await;
+    let (job, blob) = world.queued(&world.owner, None).await;
+    // As a server that imports the format queued it.
+    sqlx::query("UPDATE office_import_jobs SET format = 'pptx' WHERE id = $1")
+        .bind(job)
+        .execute(&world.pool)
+        .await
+        .unwrap();
+    let body = json!({ "blobId": blob, "format": "pptx" });
+    let (status, again) = world.start(&world.owner, body).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(id_of(&again), job);
+    world.finish().await;
+}
