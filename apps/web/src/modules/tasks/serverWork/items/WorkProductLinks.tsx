@@ -4,12 +4,18 @@ import { ArrowUpRight } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import { formatMutationError } from '../../../../api/errors';
-import type { WorkItemDetail } from '../../../../api/clients/work/items';
+import type { ReplaceWorkLinks, WorkItemDetail } from '../../../../api/clients/work/items';
 import type { WorkProduct } from '../../../../api/clients/work/contexts';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { Section } from '../../taskDetailParts';
-import { useWorkApi, isWorkConflict, isGuestUser } from './api';
+import { useWorkApi, useWorkScope, isWorkConflict, isGuestUser } from './api';
 import { reasonLabel } from './labels';
+import { WorkRelationsFeatureLinks } from './WorkRelationsFeatureLinks';
+import {
+  buildLinkReplacement,
+  conflictRefreshMessage,
+  invalidateWorkScope,
+} from './workRelationLinks';
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
@@ -34,33 +40,38 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
 }) => {
   const api = useWorkApi();
   const app = useAchilles();
+  const scope = useWorkScope();
+  const actorKey = `${scope.epoch}:${scope.orgId}:${scope.userId}`;
   const isGuest = isGuestUser(app.currentUser.orgRole);
   const [selected, setSelected] = useState<string[]>(() => [...detail.productIds]);
   const baselineRef = useRef<string[]>([...detail.productIds]);
   const selectedRef = useRef<string[]>(selected);
   selectedRef.current = selected;
   const itemRef = useRef(detail.id);
+  const actorRef = useRef(actorKey);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [conflict, setConflict] = useState(false);
 
   useEffect(() => {
     const previous = baselineRef.current;
-    if (detail.id !== itemRef.current || sameIds(selectedRef.current, previous)) {
+    const switched = detail.id !== itemRef.current || actorKey !== actorRef.current;
+    if (switched || sameIds(selectedRef.current, previous)) {
       setSelected([...detail.productIds]);
     }
+    if (switched) {
+      setError('');
+      setNotice('');
+      setConflict(false);
+    }
     itemRef.current = detail.id;
+    actorRef.current = actorKey;
     baselineRef.current = [...detail.productIds];
-  }, [detail.id, detail.version]);
+  }, [detail.id, detail.version, actorKey]);
 
   const mutation = useMutation({
-    mutationFn: (input: {
-      expectedVersion: number;
-      productIds: string[];
-      featureIds: string[];
-      blockedByIds: string[];
-      relatedIds: string[];
-      duplicateOfId: string | null;
-    }) => api.items.replaceWorkItemLinks(detail.id, input),
+    mutationFn: (input: { itemId: string; body: ReplaceWorkLinks }) =>
+      api.items.replaceWorkItemLinks(input.itemId, input.body),
   });
 
   const canManage = detail.capabilities.canManageLinks && !detail.isArchived && !isGuest;
@@ -91,32 +102,37 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
     setNotice('');
     try {
       const updated = await mutation.mutateAsync({
-        expectedVersion: detail.version,
-        productIds: selected,
-        featureIds: detail.featureIds,
-        blockedByIds: detail.blockedByIds,
-        relatedIds: detail.relatedIds,
-        duplicateOfId: detail.duplicateOfId ?? null,
+        itemId: detail.id,
+        body: buildLinkReplacement(detail, { productIds: selected }),
       });
       api.putDetail(updated);
-      await api.invalidate();
+      await invalidateWorkScope(api.queryClient, api.scope);
+      setConflict(false);
       setSelected([...updated.productIds]);
       baselineRef.current = [...updated.productIds];
       setNotice('Product links updated.');
     } catch (caught) {
       if (isWorkConflict(caught)) {
-        await api.invalidate();
-        setError(
-          `${formatMutationError(caught)} Latest values were loaded; review your selection and save again.`,
-        );
+        setConflict(true);
+        setError(conflictRefreshMessage(caught));
       } else {
+        setConflict(false);
         setError(formatMutationError(caught));
       }
     }
   };
 
+  const refreshLatest = async () => {
+    if (mutation.isPending) return;
+    await invalidateWorkScope(api.queryClient, api.scope);
+    setConflict(false);
+    setError('');
+    setNotice('Latest values loaded. Review your product links and try again.');
+  };
+
   return (
-    <Section title="Product links">
+    <>
+      <Section title="Product links">
       {contributions.length > 0 ? (
         <ul className="space-y-1">
           {contributions.map((contribution) => {
@@ -196,6 +212,19 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
             </button>
           )}
         </fieldset>
+        {conflict && (
+          <div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void refreshLatest()}
+              className="max-md:h-11"
+            >
+              Refresh latest
+            </Button>
+          </div>
+        )}
         {error && (
           <p
             role="alert"
@@ -221,6 +250,14 @@ export const WorkProductLinks: React.FC<WorkProductLinksProps> = ({
           </Button>
         </div>
       </form>
-    </Section>
+      </Section>
+      <WorkRelationsFeatureLinks
+        detail={detail}
+        products={products}
+        hasMoreProducts={hasMoreProducts}
+        loadingMoreProducts={loadingMoreProducts}
+        onLoadMoreProducts={onLoadMoreProducts}
+      />
+    </>
   );
 };
