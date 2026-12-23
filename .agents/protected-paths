@@ -296,7 +296,3 @@
 
 # W4-7 the tests that pin what a written PowerPoint file holds, with their fixtures.
 ^crates/achilles-slide-files/tests/
-
-# W4-7 the tests of reading a PowerPoint file as a deck, and their packages.
-^crates/achilles-slide-files/tests/read_(deck|safety|live)\.rs$
-^crates/achilles-slide-files/tests/read_support/
