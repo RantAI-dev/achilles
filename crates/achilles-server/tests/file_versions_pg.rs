@@ -24,5 +24,7 @@ mod store;
 mod support;
 #[path = "file_versions_pg/thumbnail.rs"]
 mod thumbnail;
+#[path = "file_versions_pg/version_races.rs"]
+mod version_races;
 #[path = "file_versions_pg/world.rs"]
 mod world;
