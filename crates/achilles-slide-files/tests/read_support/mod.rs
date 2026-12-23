@@ -100,6 +100,9 @@ pub struct Pptx {
     pub formats: String,
     /// Leaves `p:sldIdLst` out, as a presentation without slides may.
     pub unlisted: bool,
+    /// What stands in the master's `p:txStyles`, and in `p:defaultTextStyle`.
+    pub styles: String,
+    pub defaults: String,
     slides: Vec<String>,
 }
 
@@ -128,6 +131,8 @@ impl Default for Pptx {
             background: String::new(),
             formats: String::new(),
             unlisted: false,
+            styles: String::new(),
+            defaults: String::new(),
             slides: Vec::new(),
         }
     }
@@ -186,13 +191,15 @@ impl Pptx {
             false => format!("<p:sldIdLst>{slides}</p:sldIdLst>"),
         };
         let presentation = format!(
-            r#"<p:sldMasterIdLst><p:sldMasterId r:id="rId1"/></p:sldMasterIdLst>{slides}<p:sldSz cx="12192000" cy="6858000"/>"#
+            r#"<p:sldMasterIdLst><p:sldMasterId r:id="rId1"/></p:sldMasterIdLst>{slides}<p:sldSz cx="12192000" cy="6858000"/><p:defaultTextStyle>{}</p:defaultTextStyle>"#,
+            self.defaults
         );
         self.add(PRESENTATION, part("presentation", "", &presentation));
         let master = format!(
-            r#"{}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId r:id="rId1"/>{}</p:sldLayoutIdLst>"#,
+            r#"{}<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId r:id="rId1"/>{}</p:sldLayoutIdLst><p:txStyles>{}</p:txStyles>"#,
             tree(&self.master),
-            self.layout_ids
+            self.layout_ids,
+            self.styles
         );
         self.add(MASTER, part("sldMaster", "", &master));
         let layout = tree(&self.layout);
