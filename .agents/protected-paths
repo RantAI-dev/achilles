@@ -293,3 +293,6 @@
 # W4-7 acceptance tests of a deck on the document socket and through the store boot wires.
 ^tests/contract/crdt-slide\.contract\.test\.ts$
 ^crates/achilles-server/tests/slide_document_pg\.rs$
+
+# W4-7 the tests that pin what a written PowerPoint file holds, with their fixtures.
+^crates/achilles-slide-files/tests/

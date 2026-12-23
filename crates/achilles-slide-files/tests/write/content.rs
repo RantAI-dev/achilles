@@ -419,3 +419,24 @@ fn a_value_that_names_a_theme_colour_keeps_the_name_and_its_changes() {
     );
     assert_eq!(styles.all("a:latin")[0].attr("typeface"), Some("+mj-lt"));
 }
+
+#[test]
+fn a_relative_link_is_never_mistaken_for_a_part() {
+    let shape = |position: &str, link: serde_json::Value| {
+        serde_json::json!({"kind": "shape", "pos": position, "geom": "rect",
+            "frame": [0, 0, 100, 100], "link": link, "body": []})
+    };
+    let parts = serde_json::json!({"pages": {"s": {"type": "slide", "pos": "V", "elements": {
+        "a": shape("A", serde_json::json!({"page": "s"})),
+        "b": shape("B", serde_json::json!({"href": "/ppt/slides/slide1.xml"})),
+    }}}});
+    let package = Package::of(&deck(&parts));
+    let slide = package.xml(SLIDE_1);
+    let goes = |name: &str| {
+        let id = slide.object(name).all("a:hlinkClick")[0].attr("r:id");
+        target(&package, SLIDE_1, id.unwrap())
+    };
+    assert_eq!(goes("Shape 1"), part(SLIDE_1));
+    let relative = Target::External("/ppt/slides/slide1.xml".to_owned());
+    assert_eq!(goes("Shape 2"), relative);
+}
