@@ -1,5 +1,8 @@
 //! The daily sweep for unfinished uploads under `blobs/` whose key no row holds. A server that
 //! stops between the S3 start and its database write leaves one, and S3 bills for it unseen.
+//!
+//! One bucket belongs to one database: an upload under `blobs/` without a row counts as garbage.
+//! Keys of recordings (`egress/`) and storage probes (`_smoke/`) are never touched.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -25,6 +28,8 @@ const QUEUE_BATCH: usize = 500;
 /// A marker holds an upload id, which R2 writes anew in every answer, so a listing that circles
 /// may never repeat one. This ends such a pass.
 const MAX_PAGES: usize = 1_000;
+/// The drain takes 100 keys every 5 minutes, and newer keys would wait behind a longer queue.
+const MAX_QUEUED: usize = 1_000;
 
 /// Counts of one sweep of the unfinished uploads.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,7 +39,7 @@ pub struct UnknownUploadsSweepReport {
     pub queued: usize,
     /// Younger than the minimum age.
     pub young: usize,
-    /// Old, and an upload row or a blob holds its key.
+    /// Old, and an upload row or a blob holds its key, or its blob is still pending.
     pub known: usize,
     /// Keys not shaped `blobs/{org}/{blob}/{attempt}`, which the sweep never touches.
     pub strange: usize,
@@ -120,13 +125,23 @@ async fn sweep(
             }
         }
         let listed = old.len();
-        let unknown = without_a_row(&deps.pool, old).await?;
+        let mut unknown = without_a_row(&deps.pool, old).await?;
         report.known += listed - unknown.len();
+        let room = MAX_QUEUED - report.queued;
+        let cut_short = unknown.len() > room;
+        unknown.truncate(room);
         for batch in unknown.chunks(QUEUE_BATCH) {
             queue(&deps.pool, batch).await?;
             report.queued += batch.len();
         }
 
+        if report.queued == MAX_QUEUED && (cut_short || page.next.is_some()) {
+            tracing::warn!(
+                queued = report.queued,
+                "blob unknown uploads sweep stopped at its queue limit"
+            );
+            break;
+        }
         let Some(next) = page.next else { break };
         if pages == MAX_PAGES {
             tracing::warn!(
@@ -176,6 +191,8 @@ fn started_ms(initiated_ms: Option<i64>, attempt_id: Uuid) -> Option<i64> {
 /// The uploads of one page whose key no row holds. Never by upload id: R2 gives another one in
 /// every listing. A key is used for one create call, so a second upload of a known key, which a
 /// repeated call could leave, stays until the row is gone or the storage's own 7-day limit.
+/// A start commits its blob before it asks S3, so the row of a pending blob's upload may come at
+/// any moment, however old the clocks make the upload look.
 async fn without_a_row(
     pool: &PgPool,
     mut uploads: Vec<UnfinishedUpload>,
@@ -185,8 +202,11 @@ async fn without_a_row(
     }
     let keys: Vec<&str> = uploads.iter().map(|u| u.key.as_str()).collect();
     let held: HashSet<String> = sqlx::query_scalar(
-        "SELECT storage_key FROM blob_multipart_uploads WHERE storage_key = ANY($1) \
-         UNION ALL SELECT storage_key FROM blobs WHERE storage_key = ANY($1)",
+        "SELECT key FROM unnest($1::text[]) AS listed (key) \
+         WHERE EXISTS (SELECT 1 FROM blob_multipart_uploads WHERE storage_key = key) \
+            OR EXISTS (SELECT 1 FROM blobs WHERE storage_key = key) \
+            OR EXISTS (SELECT 1 FROM blobs WHERE org_id = split_part(key, '/', 2)::uuid \
+                       AND id = split_part(key, '/', 3)::uuid AND status = 'pending')",
     )
     .bind(keys)
     .fetch_all(pool)
