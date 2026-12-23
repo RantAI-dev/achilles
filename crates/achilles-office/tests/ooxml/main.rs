@@ -4,6 +4,7 @@
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 
 mod color;
+mod color_presets;
 mod generated;
 mod package;
 mod relationships;
