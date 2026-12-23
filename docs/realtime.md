@@ -130,8 +130,23 @@ Close codes:
 | 4413 | Applying the update costs more than the server spends on one document update. `ERROR` says `update_too_costly`. Nothing of it is stored. | Treat it like `4400`: stop reconnecting, move the queue to a recovery copy, reload `GET .../state` into a new document read-only, and rejoin only when the person continues editing. |
 | 4429 | Too many sockets or frames, or too many frames refused with `4400` or `4413` on this asset. | Back off, then reconnect. |
 | 1009 | A message longer than `ACHILLES_CRDT_MAX_FRAME_BYTES`, or an update past a size limit. | Treat it like `4400`: stop reconnecting, move the queue to a recovery copy, reload `GET .../state` into a new document read-only, and rejoin only when the person continues editing. |
-| 1013 | A dependency is down, or the room did not open. | Reconnect later. |
+| 1013 | A dependency is down, the room did not open, or your update waited 30 seconds to be applied ([Applying updates](#applying-updates)). | Reconnect later and send the queued updates again. |
 | 1001 | The server is shutting down. | Reconnect later. |
+
+### Applying updates
+
+The server applies the updates of one person one at a time, over all their documents, tabs and
+devices. A few updates are costly to apply, such as a very large deletion, and the server applies
+only so many of those at once, over all people. An ordinary edit never waits for that. Awareness
+never waits at all.
+
+An update that has waited 30 seconds, for your turn or for the server to be free, closes the socket
+with `1013`. Nothing acknowledged is lost and nothing unacknowledged was stored: reconnect and send
+the queue again, in order.
+
+While updates of yours wait, the server may stop reading the socket, once 32 frames or 4 MiB are
+queued on it. It does not close it for that, and reads on as the queue drains, so a long queue
+built up offline gets through.
 
 When a permission is deleted, the server rechecks the affected document sockets within about
 a second: each server process tails the `permission.revoked` outbox rows the delete wrote and
