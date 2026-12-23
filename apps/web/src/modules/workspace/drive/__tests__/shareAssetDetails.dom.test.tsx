@@ -5,10 +5,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { QueryClient } from '@tanstack/react-query';
 import userEvent from '@testing-library/user-event';
 import type { AssetResponse, ShareLinkPageResponse } from '../../../../api/clients/workspace';
+import { demoRuntime } from '../../../../api/demoRuntime';
+import { createDocFromChat } from '../../../../api/clients/docCreate';
 import { ApiError } from '../../../../api/errors';
 import {
   ALEX_ID,
   JORDAN_ID,
+  MAYA_ID,
   TAYLOR_ID,
   navigateToEntity,
   resetDemo,
@@ -20,6 +23,7 @@ import {
 import {
   LAUNCH_PLAN,
   LAUNCH_PLAN_ID,
+  closeDialog,
   grantViaApi,
   linkViaApi,
   mountAs,
@@ -30,6 +34,27 @@ import {
 const ROADMAP = 'Product Roadmap';
 const LAUNCH_PLAN_PATH = `/v1/workspace/assets/${LAUNCH_PLAN_ID}`;
 const LINK = { role: 'viewer', audience: 'members', expiresAt: null };
+
+/** A Doc made from a new chat of Alex's, on the demo door itself, before mounting. */
+async function docFromChat(chat: Record<string, unknown>, title: string): Promise<void> {
+  demoRuntime!.fetch.setActingUser(ALEX_ID);
+  const post = async (path: string, body: unknown) => {
+    const res = await demoRuntime!.fetch(path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    // 200 for a direct message that already exists.
+    expect(res.status).toBeLessThan(300);
+    return res.json();
+  };
+  const { id } = (await post('/v1/conversations', chat)) as { id: string };
+  await createDocFromChat(
+    { request: <T,>(req: { path: string; body?: unknown }) => post(req.path, req.body) as Promise<T> },
+    id,
+    { title }
+  );
+}
 
 const refuse = () => {
   throw new ApiError({ status: 409, code: 'conflict', message: 'Refused for this test.' });
@@ -48,6 +73,26 @@ async function typePerson(dialog: HTMLElement, text: string): Promise<HTMLInputE
 }
 
 describe('the share dialog in detail', () => {
+  it('a chat row says who the chat lets in, and names the chat only when it has a name', async () => {
+    await docFromChat({ kind: 'channel', name: 'Tim peluncuran', memberIds: [MAYA_ID] }, 'Rencana peluncuran');
+    await docFromChat({ kind: 'dm', userId: JORDAN_ID }, 'Catatan mingguan');
+    mountAs(ALEX_ID);
+    const note = 'Includes people who join later. Guests and other organizations are not included.';
+
+    const named = await openShareFromRow('Rencana peluncuran');
+    expect(await within(named).findByText('Everyone in Tim peluncuran')).toBeTruthy();
+    expect(within(named).getByText('Chat')).toBeTruthy();
+    // The note wraps: a cut line would hide who is left out.
+    expect(within(named).getByText(note).className).not.toContain('truncate');
+    expect(within(named).getByRole('button', { name: 'Remove Everyone in Tim peluncuran' })).toBeTruthy();
+    await closeDialog(named);
+
+    const unnamed = await openShareFromRow('Catatan mingguan');
+    expect(await within(unnamed).findByText('Everyone in a chat')).toBeTruthy();
+    await userEvent.click(within(unnamed).getByRole('button', { name: 'Remove Everyone in a chat' }));
+    await waitFor(() => expect(within(unnamed).queryAllByText(note)).toHaveLength(0));
+  });
+
   it('arrows and Enter pick a suggestion; Escape closes the list and not the dialog', async () => {
     mountAs(ALEX_ID);
     const dialog = await openShareFromRow(LAUNCH_PLAN);
