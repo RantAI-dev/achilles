@@ -5,10 +5,14 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 
-use yrs::IdSet;
+use yrs::{Doc, IdSet, ReadTxn, StateVector, Transact};
 
-use crate::places::{NominalPlace, Resolution};
+use crate::handler::HandlerViolation;
+use crate::places::{NominalPlace, Resolution, resolve_build};
 use crate::wire::{Wid, WireBlock, WireUpdate};
+
+/// An index this far above its document is built again before an update is refused.
+const DRIFT_RECOUNT: usize = 1_000;
 
 /// What a block's left origin says about where it sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -382,5 +386,21 @@ impl BlockIndex {
     /// it was built and those yrs may have joined since. A new build takes it back to 0.
     pub fn drift(&self) -> usize {
         self.drift
+    }
+
+    /// Builds the index again from `doc` where it has run far enough ahead of it, which a caller
+    /// does before it refuses an update on its count. Gives the blocks read, or `None` where the
+    /// index is near enough.
+    pub fn recount(&mut self, doc: &Doc) -> Result<Option<usize>, HandlerViolation> {
+        if self.drift < DRIFT_RECOUNT {
+            return Ok(None);
+        }
+        let bytes = doc
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default());
+        let wire = WireUpdate::decode(&bytes).map_err(|_| HandlerViolation::Structural)?;
+        let (_, resolution) = resolve_build(doc, &wire)?;
+        *self = Self::build(&wire, &resolution);
+        Ok(Some(wire.iter_blocks().count()))
     }
 }
