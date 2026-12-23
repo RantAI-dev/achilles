@@ -225,15 +225,9 @@ fn gate(
     if !owns(bindings, &known, &inserted, user) {
         return Gate::Invalid("client id of another user".to_owned());
     }
-    let fresh: Vec<ClientID> = inserted
-        .iter()
-        .filter(|(client, ranges)| {
-            let held = known.get(client);
-            ranges.iter().any(|range| range.end > held)
-        })
-        .map(|(client, _)| *client)
-        .collect();
-    let adds_content = !update.insertions(false).is_empty();
+    let fresh: Vec<ClientID> = past(&known, &inserted).collect();
+    // What the room already holds adds nothing, such as an update sent again after a lost ACK.
+    let adds_content = past(&known, &update.insertions(false)).next().is_some();
     if !fits(sizes, bytes.len(), adds_content, max_document_bytes, || {
         doc::measure(&live.doc)
     }) {
@@ -248,6 +242,17 @@ fn gate(
         Ok(applied) => Gate::Applied { applied, fresh },
         Err(failure) => Gate::Refused(failure),
     }
+}
+
+/// The clients of `inserted` with a clock the room does not have.
+fn past<'a>(known: &'a StateVector, inserted: &'a IdSet) -> impl Iterator<Item = ClientID> + 'a {
+    inserted
+        .iter()
+        .filter(|(client, ranges)| {
+            let held = known.get(client);
+            ranges.iter().any(|range| range.end > held)
+        })
+        .map(|(client, _)| *client)
 }
 
 /// True when no client the update writes has a clock gap against the room: its ranges joined
@@ -365,7 +370,10 @@ fn apply_update(
 mod tests {
     use std::cell::Cell;
 
-    use super::{Sizes, fits};
+    use yrs::updates::decoder::Decode;
+    use yrs::{Doc, ReadTxn, StateVector, Text, Transact, Update};
+
+    use super::{Sizes, fits, past};
 
     fn sizes(estimate: usize, real: usize, applied_since: usize, deleted_since: bool) -> Sizes {
         Sizes {
@@ -437,6 +445,32 @@ mod tests {
         assert!(accepted);
         assert_eq!(calls.get(), 0, "no encode happens for a non-adding update");
         assert_eq!(sizes.estimate, 20_000, "the estimate is untouched");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used, reason = "tests")]
+    fn an_update_the_room_already_holds_adds_no_content() {
+        let writer = Doc::with_client_id(1);
+        let text = writer.get_or_insert_text("body");
+        let update = |from: &StateVector| {
+            let bytes = writer.transact().encode_state_as_update_v1(from);
+            Update::decode_v1(&bytes)
+                .expect("decodes")
+                .insertions(false)
+        };
+        text.insert(&mut writer.transact_mut(), 0, "one");
+        let first = update(&StateVector::default());
+        let known = writer.transact().state_vector();
+        assert!(past(&StateVector::default(), &first).next().is_some());
+        assert!(past(&known, &first).next().is_none());
+
+        // Half of it is new: that is content.
+        text.insert(&mut writer.transact_mut(), 3, " two");
+        assert!(
+            past(&known, &update(&StateVector::default()))
+                .next()
+                .is_some()
+        );
     }
 
     #[test]
