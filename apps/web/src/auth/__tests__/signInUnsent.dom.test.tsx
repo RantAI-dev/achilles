@@ -284,11 +284,14 @@ describe('a clean-up that fails', () => {
     return { s, sessions, second, repair: () => void (sessions.destroyAll = destroyAll) };
   }
 
-  it('asks nothing about sessions it could not end', async () => {
-    const { second } = await stuck();
+  it('still asks about the new person\'s own open document', async () => {
+    const { s, sessions, second } = await stuck();
+    s.tab.setOnline(true);
+    await s.typeOffline(sessions, 'grace');
+    // Not in the store yet: only the open session knows of it.
+    expect(createUnsentTextStore(sessionStorage).list('grace')).toEqual([]);
     await second.leave();
-    expect(screen.queryByRole('dialog') === null).toBe(true);
-    await waitFor(() => expect(second.went).toEqual(['/login']));
+    expect(screen.queryByRole('dialog')?.textContent ?? '').toContain('Weekly plan');
   });
 
   it('ends them the next time, as nothing was marked as done', async () => {

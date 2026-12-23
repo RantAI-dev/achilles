@@ -12,8 +12,6 @@ import { discardAllText, earlierText, storedText } from '../modules/workspace/do
 
 /** Who each runtime was last cleaned for: the sessions it has loaded since are that person's. */
 const cleanedFor = new WeakMap<AppRuntime, string>();
-/** Runtimes whose sessions could not be ended: they may hold another person's documents. */
-const unended = new WeakSet<AppRuntime>();
 
 function dropOthersText(userId: string, runtime: AppRuntime): void {
   if (cleanedFor.get(runtime) !== userId) {
@@ -21,11 +19,9 @@ function dropOthersText(userId: string, runtime: AppRuntime): void {
       // Before the next step: a session that is ended writes what it had not stored yet.
       runtime.loadedDocSessions?.()?.destroyAll();
       cleanedFor.set(runtime, userId);
-      unended.delete(runtime);
     } catch {
       // Not marked as done, so it is tried again. Nothing here may keep the person from the app.
       cleanedFor.delete(runtime);
-      unended.add(runtime);
     }
   }
   try {
@@ -34,9 +30,6 @@ function dropOthersText(userId: string, runtime: AppRuntime): void {
     // As above.
   }
 }
-
-/** The loaded sessions, unless another person's documents may be in them. */
-const readableSessions = (runtime: AppRuntime) => (unended.has(runtime) ? null : runtime.loadedDocSessions?.());
 
 /** Holds the app back until nothing of another person is left for it to open or read. */
 export function OwnDocumentTextOnly({
@@ -77,7 +70,7 @@ function orNone<T>(read: () => T[]): T[] {
 /** The documents with text that would be lost. It loads nothing. */
 function unsavedDocuments(userId: string, runtime: AppRuntime): Unsaved[] {
   const found = new Map<string, string>();
-  for (const doc of orNone(() => readableSessions(runtime)?.unsent() ?? [])) found.set(doc.assetId, doc.title);
+  for (const doc of orNone(() => runtime.loadedDocSessions?.()?.unsent() ?? [])) found.set(doc.assetId, doc.title);
   for (const { entry } of orNone(() => storedText(userId))) {
     if (!found.has(entry.assetId)) found.set(entry.assetId, entry.title);
   }
@@ -87,7 +80,7 @@ function unsavedDocuments(userId: string, runtime: AppRuntime): Unsaved[] {
 /** What the open session of a document holds, or null where there is none to ask. */
 function sessionBlocks(userId: string, runtime: AppRuntime, assetId: string, title: string): PmNode[] | null {
   try {
-    const sessions = readableSessions(runtime);
+    const sessions = runtime.loadedDocSessions?.();
     const live = sessions?.unsent().find((doc) => doc.assetId === assetId);
     if (!sessions || !live) return null;
     // The document is in the list, so this is the session it has and no new one.
@@ -156,7 +149,7 @@ export function useSignOutQuestion(userId: string, runtime: AppRuntime) {
     // Ending the sessions after a yes tells this too, and must not bring the question back.
     const read = () => reply.current && setAsked({ userId, documents: unsavedDocuments(userId, runtime) });
     try {
-      return readableSessions(runtime)?.subscribe(read);
+      return runtime.loadedDocSessions?.()?.subscribe(read);
     } catch {
       // The question then stays as it was opened.
       return undefined;
