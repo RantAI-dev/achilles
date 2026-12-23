@@ -2,6 +2,7 @@
 // Contains no yjs or codec imports so the app shell stays light.
 import type { BrowserSessionState } from './browserSession';
 import { memberCaller } from './docCommentsAccess';
+import { hasDocument } from './docKinds';
 import type { DemoStore } from './store';
 import { assetAccess, canViewAsset } from './workspaceAccess';
 
@@ -56,7 +57,7 @@ export function docRoleFor(store: DemoStore, orgId: string, userId: string, asse
   const caller = memberCaller(store, orgId, userId);
   if (!caller) return null;
   const asset = store.workspace.assets.get(assetId);
-  if (!asset || asset.kind !== 'doc' || asset.trashedAt !== null || !canViewAsset(store, asset, caller)) {
+  if (!asset || !hasDocument(asset.kind) || asset.trashedAt !== null || !canViewAsset(store, asset, caller)) {
     return null;
   }
   const access = assetAccess(store, asset, caller);
