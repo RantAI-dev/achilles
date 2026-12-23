@@ -49,6 +49,8 @@ export interface DemoRuntime {
   DocWebSocket?: DocSocketClass;
   notify?: (draft: DemoNotifyDraft) => void;
   mediaAdapter?: MediaSessionAdapter;
+  /** Door 1's app only: adds the example files that carry a version history. */
+  showExampleFiles?: () => void;
   /**
    * The prototype content of each workspace asset, keyed by asset id. demoRuntime.ts sets it from the
    * fixture; `createDemoRuntime` alone does not, so the field is optional on the type.
