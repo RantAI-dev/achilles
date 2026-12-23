@@ -386,7 +386,8 @@ fn a_cropped_picture_fill_covers_its_shape() {
             other => panic!("a picture fill, not {other:?}"),
         })
         .collect();
-    assert_eq!(modes, [Some("cover"), Some("cover"), None, None]);
+    // A fill without a `mode` reads as stretched.
+    assert_eq!(modes, ["cover", "cover", "stretch", "stretch"].map(Some));
 }
 
 #[test]
