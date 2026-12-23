@@ -138,20 +138,51 @@ fn lying_central_directory_size_is_refused_by_the_streaming_counter() {
     assert_eq!(err.code(), "payload_too_large");
 }
 
+/// A stored archive of `count` empty parts.
+fn empty_parts(count: usize) -> Vec<u8> {
+    let names: Vec<String> = (0..count).map(|at| format!("part{at}.xml")).collect();
+    let entries: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), &[][..])).collect();
+    stored_zip(&entries)
+}
+
+/// The archive with `count` written in its footer as the number of its entries.
+fn declaring(mut bytes: Vec<u8>, count: usize) -> Vec<u8> {
+    let footer = bytes.len() - 22;
+    let count = u16::try_from(count).unwrap().to_le_bytes();
+    bytes[footer + 8..footer + 10].copy_from_slice(&count);
+    bytes[footer + 10..footer + 12].copy_from_slice(&count);
+    bytes
+}
+
 #[test]
-fn archive_with_2001_entries_is_refused_as_too_large() {
-    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-    for index in 0..2_001 {
-        writer
-            .start_file(format!("part{index}.xml"), options)
-            .unwrap();
+fn each_format_refuses_one_entry_past_its_own_limit() {
+    for (format, most) in [
+        (OfficeFormat::Docx, 2_000),
+        (OfficeFormat::Xlsx, 2_000),
+        (OfficeFormat::Pptx, 5_000),
+    ] {
+        let entries = extract_safe_entries(&empty_parts(most), format).unwrap();
+        assert_eq!(entries.len(), most, "{format:?}");
+        let err = extract_safe_entries(&empty_parts(most + 1), format).unwrap_err();
+        assert_eq!(err, OfficeError::PayloadTooLarge, "{format:?}");
+        assert_eq!(err.status(), 413);
+        assert_eq!(err.code(), "payload_too_large");
     }
-    let bytes = writer.finish().unwrap().into_inner();
-    let err = extract_safe_entries(&bytes, OfficeFormat::Pptx).unwrap_err();
-    assert_eq!(err, OfficeError::PayloadTooLarge);
-    assert_eq!(err.status(), 413);
-    assert_eq!(err.code(), "payload_too_large");
+}
+
+#[test]
+fn the_declared_count_and_the_counted_one_both_meet_the_limit_of_the_format() {
+    for format in [OfficeFormat::Docx, OfficeFormat::Xlsx, OfficeFormat::Pptx] {
+        let most = format.limits().max_entries;
+        // Only the early check calls this too large: a walk finds one entry.
+        let declared = declaring(empty_parts(1), most + 1);
+        let err = extract_safe_entries(&declared, format).unwrap_err();
+        assert_eq!(err, OfficeError::PayloadTooLarge, "{format:?} declared");
+        // The footer stays inside the limit, so the walk has to refuse it.
+        let counted = declaring(empty_parts(most + 1), most);
+        let err = extract_safe_entries(&counted, format).unwrap_err();
+        assert_eq!(err, OfficeError::PayloadTooLarge, "{format:?} counted");
+    }
 }
 
 #[test]

@@ -8,9 +8,9 @@
 //! streaming megabytes is refused when the counter crosses the limit.
 //!
 //! Limits, all [`OfficeError::PayloadTooLarge`] (`413 payload_too_large`) unless noted:
-//! compressed input over `max_compressed_bytes`; more than `max_entries` entries (2,000);
-//! cumulative decompressed bytes over `max_decompressed_bytes`; and, once more than 1 MiB has
-//! decompressed, a cumulative expansion ratio over 100:1 against the compressed input.
+//! compressed input over `max_compressed_bytes`; more than `max_entries` entries (2,000, a pptx
+//! 5,000); cumulative decompressed bytes over `max_decompressed_bytes`; and, once more than 1 MiB
+//! has decompressed, a cumulative expansion ratio over 100:1 against the compressed input.
 //! Unsafe entry paths (traversal, absolute, NUL) and corrupt archives are
 //! [`OfficeError::Invalid`] (`400 invalid_request`); bytes that are not a ZIP at all are
 //! [`OfficeError::UnsupportedMediaType`] (`415 unsupported_media_type`).
