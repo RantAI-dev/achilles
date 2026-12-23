@@ -392,6 +392,18 @@ wait_for_stall() {
   fail "$1 within 30 s"
 }
 BASH_FLAGS=(); ENV_FLAGS=()
+# Waits until the probe itself sits in a sleep of <seconds>.
+wait_for_sleep() {
+  local pid
+  for _ in $(seq 1 300); do
+    # shellcheck disable=SC2013 # a list of pids
+    for pid in $(cat "/proc/$PROBE_PID/task/$PROBE_PID/children" 2>/dev/null); do
+      [ "$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline")" != "sleep $1 " ] || return 0
+    done
+    sleep 0.1
+  done
+  fail "no wait of $1 s within 30 s"
+}
 
 expect_rc() { [ "$(cat "$T/rc")" = "$1" ] || fail "exit $(cat "$T/rc"), want $1: $(tail -5 "$T/out")"; }
 out_has() { grep -qF -- "$1" "$T/out" || fail "output lacks '$1': $(tail -5 "$T/out")"; }
@@ -730,6 +742,24 @@ for signal in INT TERM HUP QUIT; do
   nothing_leaks
   teardown
 done
+
+# A signal to the script alone must not sit out a wait between two asks of the listing.
+setup "SIGTERM in a wait for the listing" external
+fault LIST - 0 hide complete.bin
+SMOKE_LIST_WAITS=30 start_probe
+wait_for_sleep 30
+kill -TERM "$PROBE_PID"
+for _ in $(seq 1 30); do grep -q '^ABORT complete.bin' "$T/ops" && break; sleep 0.1; done
+grep -q '^ABORT complete.bin' "$T/ops" || fail "the clean-up did not start within 3 s"
+end_probe
+expect_rc 143
+if kill -0 -- "-$PROBE_PID" 2>/dev/null; then
+  fail "a process was left behind"
+  kill -KILL -- "-$PROBE_PID"
+fi
+left_nothing
+nothing_leaks
+teardown
 
 # A second signal right as the clean-up starts, sent on purpose: bash passes one hangup on to the
 # group again, and a lost terminal may send several. The DEBUG trap runs before the clean-up's first
