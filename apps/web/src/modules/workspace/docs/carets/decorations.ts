@@ -71,3 +71,15 @@ export function sameDrawing(a: DecorationSet, b: DecorationSet): boolean {
     set.find().map((one) => `${one.from} ${one.to} ${one.spec.key as string}`).sort().join();
   return read(a) === read(b);
 }
+
+/** Brings the caret of a person into view, also one that is not among those drawn. */
+export function scrollToCaret(view: EditorView, peer: Peer): void {
+  let target: Element | null =
+    [...view.dom.querySelectorAll<HTMLElement>('[data-doc-caret]')].find((one) => one.dataset.docCaret === peer.connId) ?? null;
+  const place = !target && peer.cursor ? placeOf(view.state, peer.cursor) : null;
+  if (place) {
+    const { node } = view.domAtPos(place.head);
+    target = node instanceof Element ? node : node.parentElement;
+  }
+  target?.scrollIntoView({ block: 'center' });
+}
