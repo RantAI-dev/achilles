@@ -97,7 +97,7 @@ export function createWorkspaceContractHook(store: DemoStore) {
     refsRow(orgId: string, blobId: string): { sizeBytes: number; liveRefCount: number; trashedRefCount: number } | null {
       let liveRefCount = 0;
       let trashedRefCount = 0;
-      for (const version of store.workspaceFiles.versionsByAsset.values()) {
+      for (const version of store.workspaceFiles.history.all()) {
         if (version.orgId !== orgId) continue;
         const referenced = version.blobId === blobId || version.thumbnailBlobId === blobId;
         if (!referenced) continue;
@@ -112,15 +112,16 @@ export function createWorkspaceContractHook(store: DemoStore) {
     },
     /** Every file version of one asset, in insertion order. */
     fileVersionsOf(orgId: string, assetId: string) {
-      return [...store.workspaceFiles.versionsByAsset.values()]
-        .filter((version) => version.orgId === orgId && version.assetId === assetId)
-        .sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0))
+      return store.workspaceFiles.history
+        .of(assetId)
+        .filter((version) => version.orgId === orgId)
+        .reverse()
         .map((version) => ({
           id: version.id,
           versionNumber: version.versionNumber,
           blobId: version.blobId,
           thumbnailBlobId: version.thumbnailBlobId,
-          isPinned: false,
+          isPinned: version.isPinned,
           createdBy: version.createdBy,
         }));
     },

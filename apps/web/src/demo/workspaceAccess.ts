@@ -259,7 +259,7 @@ export function toAssetResponse(
           versionNumber: version.versionNumber,
           sizeBytes: versionBlob?.sizeBytes ?? 0,
           contentType: versionBlob?.contentType ?? '',
-          filename: versionBlob?.filename ?? asset.title,
+          filename: version.filename,
           hasThumbnail: version.thumbnailBlobId !== null,
         }
       : null,
