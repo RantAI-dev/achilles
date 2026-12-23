@@ -13,12 +13,16 @@ import { commentsStore, NEW_DRAFT, type Named } from './commentsStore';
 import { placeUnder } from './placeUnder';
 import { useSelectionChanges } from './usePlaces';
 
-/** Gives up the comment and leaves the person at the text. */
+/** Puts the form away and leaves the person at the text. What was typed stays for the next one. */
 function closeComposer({ session, editor }: DocPartProps): void {
-  const store = commentsStore(session);
-  store.getState().discard(NEW_DRAFT);
-  store.getState().compose(null);
+  commentsStore(session).getState().compose(null);
   if (!editor.isDestroyed) editor.view.dom.focus({ preventScroll: true });
+}
+
+/** Gives the comment up. */
+function discardComposer(props: DocPartProps): void {
+  commentsStore(props.session).getState().discard(NEW_DRAFT);
+  closeComposer(props);
 }
 
 const Form: React.FC<DocPartProps & { composer: AnchorDraft; range: TextRange | null }> = (props) => {
@@ -84,7 +88,7 @@ const Form: React.FC<DocPartProps & { composer: AnchorDraft; range: TextRange | 
         autoFocus
         disabled={!range}
         onSubmit={send}
-        onCancel={() => closeComposer(props)}
+        onCancel={() => discardComposer(props)}
       />
     </div>
   );
@@ -103,9 +107,10 @@ export const Composer: React.FC<DocPartProps & { composer: AnchorDraft; range: T
 
   const close = () => closeComposer(props);
   if (phone) {
+    // A swipe or Back is too easy a way to lose a comment: only Cancel gives it up.
     return (
       <SheetDialog open onOpenChange={(open) => !open && close()}>
-        <SheetDialogContent title="New comment" description="A comment on the chosen text.">
+        <SheetDialogContent title="New comment" description="A comment on the chosen text." closeLabel="Close">
           <div className="min-h-0 flex-1 overflow-y-auto p-4">
             <Form {...props} />
           </div>
