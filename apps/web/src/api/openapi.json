@@ -15673,7 +15673,7 @@
     "/v1/workspace/assets/{assetId}/thumbnail": {
       "put": {
         "tags": [],
-        "summary": "Sets a browser thumbnail on a Drive file: permission is judged before the body is read,\nthe body is capped while it is read, and the checked bytes are stored as a ready blob\nreserved against the org quota before the commit transaction lands them on the version.",
+        "summary": "Sets a browser thumbnail on a Drive file: permission and version are judged before the body is read,\nthe body is capped while it is read, and the checked bytes are stored as a ready blob\nreserved against the org quota before the commit transaction lands them on the version.",
         "operationId": "set_asset_thumbnail",
         "parameters": [
           {
@@ -15681,6 +15681,15 @@
             "in": "path",
             "description": "Asset id",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "query",
+            "description": "The version the thumbnail was drawn from. It must be the current one; without it the file must be at version 1.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -15713,7 +15722,7 @@
             }
           },
           "400": {
-            "description": "Invalid asset id, content type or thumbnail bytes",
+            "description": "Invalid asset id, versionId, content type or thumbnail bytes",
             "content": {
               "application/json": {
                 "schema": {
@@ -15753,7 +15762,7 @@
             }
           },
           "409": {
-            "description": "Asset is not a live image file, it changed, or the org quota is full",
+            "description": "Asset is not a live image file, the thumbnail is not of its current version, or the org quota is full",
             "content": {
               "application/json": {
                 "schema": {
