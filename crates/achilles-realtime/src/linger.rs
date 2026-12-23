@@ -39,3 +39,21 @@ impl LingerPlaces {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_shutdown_that_came_before_the_wait_ends_it_at_once() {
+        let signal = watch::Sender::new(false);
+        signal.send_replace(true);
+        // Subscribed after the signal, so this receiver sees no change any more, only the value.
+        let places = LingerPlaces::new(1);
+        let waited = places.wait(signal.subscribe(), std::future::pending());
+        let ended = tokio::time::timeout(Duration::from_secs(2), waited).await;
+        assert!(ended.is_ok());
+    }
+}

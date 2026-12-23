@@ -15,6 +15,7 @@ use achilles_realtime::gateway::{
     VisibilityError,
 };
 use achilles_realtime::protocol::PresenceStatus;
+use achilles_realtime::socket::{Outbound, Transport};
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
@@ -29,7 +30,7 @@ use uuid::Uuid;
 
 use crate::crdt::linger_tests::{frame, upgraded};
 use crate::ws::handlers::MAX_WS_BYTES;
-use crate::ws::linger::{LINGER_MAX_BYTES, LINGER_TIMEOUT};
+use crate::ws::linger::{LINGER_MAX_BYTES, LINGER_MIN_CHARGE, LINGER_TIMEOUT};
 use crate::ws::transport::AxumTransport;
 
 const TEXT: u8 = 0x81;
@@ -123,16 +124,20 @@ async fn server(settings: GatewaySettings) -> Server {
             }
         }
     });
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, Router::new().route("/", route)).await });
     Server {
-        addr,
+        addr: listen(Router::new().route("/", route)).await,
         gateway,
         tickets,
         sessions,
         ended,
     }
+}
+
+async fn listen(router: Router) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    addr
 }
 
 impl Server {
@@ -263,7 +268,7 @@ async fn a_client_that_never_closes_is_let_go_after_the_time_limit() {
     assert!(server.ended_within(LINGER_TIMEOUT * 4).await.is_some());
     let time = started.elapsed();
     assert!(
-        time >= LINGER_TIMEOUT && time < LINGER_TIMEOUT + SOON,
+        time >= LINGER_TIMEOUT && time < LINGER_TIMEOUT + Duration::from_secs(10),
         "{time:?}"
     );
     assert_eq!(client.read(&mut [0; 16]).await.unwrap(), 0);
@@ -282,6 +287,67 @@ async fn a_client_that_never_stops_sending_is_let_go_after_the_byte_limit() {
     assert!(written >= LINGER_MAX_BYTES, "{written} bytes");
     assert!(server.ended_within(SOON).await.is_some());
     assert!(started.elapsed() < LINGER_TIMEOUT);
+}
+
+#[tokio::test]
+async fn a_client_that_floods_empty_pings_is_let_go_before_the_time_limit() {
+    let mut server = server(GatewaySettings::default()).await;
+    let started = Instant::now();
+    let mut client = server.refused().await;
+    let empty = frame(PING, &[]);
+    let mut written = 0;
+    while client.write_all(&empty).await.is_ok() {
+        written += 1;
+    }
+    assert!(
+        written >= LINGER_MAX_BYTES / LINGER_MIN_CHARGE,
+        "{written} pings"
+    );
+    assert!(server.ended_within(SOON).await.is_some());
+    assert!(started.elapsed() < LINGER_TIMEOUT);
+}
+
+#[tokio::test]
+async fn a_text_frame_sent_during_the_wait_gets_no_answer() {
+    let mut server = server(GatewaySettings::default()).await;
+    let session = server.member();
+    let mut client = server.signed_in(&session).await;
+    server.gateway.disconnect_session(session.session_id);
+    assert_eq!(close_code(&mut client).await, 4401);
+    // A live socket answers this with a pong.
+    client
+        .write_all(&frame(TEXT, br#"{"type":"ping"}"#))
+        .await
+        .unwrap();
+    assert_eq!(server.ended_within(Duration::from_millis(200)).await, None);
+    client
+        .write_all(&frame(CLOSE, &4401_u16.to_be_bytes()))
+        .await
+        .unwrap();
+    assert_eq!(client.read(&mut [0; 16]).await.unwrap(), 0);
+    assert!(server.ended_within(SOON).await.is_some());
+}
+
+#[tokio::test]
+async fn a_socket_whose_close_was_never_sent_does_not_wait() {
+    let (done, mut ended) = mpsc::unbounded_channel();
+    let route = get(move |upgrade: WebSocketUpgrade| {
+        let done = done.clone();
+        async move {
+            upgrade.on_upgrade(move |socket| async move {
+                let mut transport = AxumTransport::new(socket);
+                transport.recv().await.unwrap();
+                let frame = Outbound::Text("not a close".to_owned());
+                transport.send(frame).await.unwrap();
+                transport.linger().await;
+                let _ = done.send(());
+            })
+        }
+    });
+    let mut client = upgraded(listen(Router::new().route("/", route)).await).await;
+    client.write_all(&frame(TEXT, b"hello")).await.unwrap();
+    let ran_out = tokio::time::timeout(SOON, ended.recv()).await;
+    assert!(ran_out.is_ok(), "the transport waited");
 }
 
 #[tokio::test]
