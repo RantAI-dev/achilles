@@ -3,17 +3,15 @@
 //! the file already holds are stored once.
 
 use achilles_blobs::{BlobError, blob_still_referenced, lock_ready_blob, schedule_blob_reclaim};
-use achilles_core::asset_kind::AssetKind;
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-use super::view::{FileVersion, load_version};
+use super::append::{NewVersion, append_version};
+use super::view::FileVersion;
 use crate::WorkspaceService;
-use crate::assets::AssetRow;
-use crate::assets::row::{AssetRowLock, fetch_asset_row};
-use crate::assets::view::{AssetView, load_view};
-use crate::caller::{WorkspaceCaller, WorkspaceContext};
+use crate::assets::view::AssetView;
+use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
 use crate::files::from_blob_error;
 use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation};
@@ -34,28 +32,7 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         asset_id: Uuid,
     ) -> Result<(), WorkspaceError> {
-        let mut tx = achilles_db::begin_request(&self.pool).await?;
-        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            .execute(&mut *tx)
-            .await?;
-        let (live, active) = self.live_caller_on(&mut tx, caller).await?;
-        if !self
-            .check_asset_on(&mut tx, &live, asset_id, "viewer")
-            .await?
-        {
-            return Err(WorkspaceError::NotFound);
-        }
-        if !active
-            || !self
-                .check_asset_on(&mut tx, &live, asset_id, "editor")
-                .await?
-        {
-            return Err(WorkspaceError::PermissionDenied);
-        }
-        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
-        live_file(&row)?;
+        let tx = self.editor_snapshot(caller, asset_id).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -70,16 +47,7 @@ impl WorkspaceService {
         blob_id: Uuid,
     ) -> Result<AddedVersion, WorkspaceError> {
         let mut tx = achilles_db::begin_request(&self.pool).await?;
-        let (caller, row) = self
-            .lock_viewed_asset_with(&mut tx, caller, asset_id, AssetRowLock::Update)
-            .await?;
-        if !self
-            .check_asset_on(&mut tx, &caller, asset_id, "editor")
-            .await?
-        {
-            return Err(WorkspaceError::PermissionDenied);
-        }
-        live_file(&row)?;
+        let caller = self.lock_editable_file(&mut tx, caller, asset_id).await?;
 
         let made = version_of_upload(&mut tx, &caller, asset_id, blob_id).await?;
         let created = made.is_none();
@@ -91,14 +59,9 @@ impl WorkspaceService {
             }
         };
 
-        let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
-        let ctx = WorkspaceContext::new(&caller, self.perm.as_ref(), &self.hooks);
-        let asset = load_view(&mut tx, &ctx, &row).await?;
-        let version = load_version(&mut tx, caller.org_id, asset_id, version_id)
-            .await?
-            .ok_or(WorkspaceError::NotFound)?;
+        let (asset, version) = self
+            .file_and_version(&mut tx, &caller, asset_id, version_id)
+            .await?;
         tx.commit().await?;
         Ok(AddedVersion {
             asset,
@@ -167,32 +130,18 @@ impl WorkspaceService {
             schedule_blob_reclaim(conn, org_id, blob_id).await?;
         }
 
-        let version_id = Uuid::now_v7();
-        let number: i32 = sqlx::query_scalar(
-            "INSERT INTO workspace_file_versions \
-             (id, org_id, asset_id, version_number, blob_id, is_pinned, created_by, \
-              uploaded_blob_id, filename) \
-             SELECT $1, $2, $3, coalesce(max(version_number), 0) + 1, $4, false, $5, $6, $7 \
-             FROM workspace_file_versions WHERE org_id = $2 AND asset_id = $3 \
-             RETURNING version_number",
+        let (version_id, number) = append_version(
+            conn,
+            caller,
+            asset_id,
+            NewVersion {
+                blob_id: stored,
+                thumbnail_blob_id: None,
+                uploaded_blob_id: Some(blob_id),
+                filename: Some(&ready.filename),
+                restored_from_version: None,
+            },
         )
-        .bind(version_id)
-        .bind(org_id)
-        .bind(asset_id)
-        .bind(stored)
-        .bind(caller.user_id)
-        .bind(blob_id)
-        .bind(&ready.filename)
-        .fetch_one(&mut *conn)
-        .await?;
-        sqlx::query(
-            "UPDATE workspace_assets SET current_file_version_id = $3, updated_at = now() \
-             WHERE org_id = $1 AND id = $2",
-        )
-        .bind(org_id)
-        .bind(asset_id)
-        .bind(version_id)
-        .execute(&mut *conn)
         .await?;
         caller
             .audit(
@@ -209,17 +158,6 @@ impl WorkspaceService {
             .await?;
         Ok(version_id)
     }
-}
-
-/// `409 conflict` for a kind that has no versions, then `409 asset_trashed`.
-fn live_file(row: &AssetRow) -> Result<(), WorkspaceError> {
-    if row.kind != AssetKind::File {
-        return Err(WorkspaceError::Conflict("Only a Drive file has versions."));
-    }
-    if row.trashed_at.is_some() {
-        return Err(WorkspaceError::AssetTrashed);
-    }
-    Ok(())
 }
 
 /// The version this caller's upload of `blob_id` made on the file.
