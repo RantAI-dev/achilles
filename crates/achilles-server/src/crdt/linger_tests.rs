@@ -158,13 +158,15 @@ async fn a_client_that_trickles_is_let_go_after_the_same_time_limit() {
     let (addr, mut times) = refusing_server().await;
     let mut client = refused_client(addr).await;
     let trickle = async {
-        while client.write_all(&frame(BINARY, b"x")).await.is_ok() {
+        // A write may fail just before the server reports the end, so the report alone decides.
+        loop {
+            let _ = client.write_all(&frame(BINARY, b"x")).await;
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     };
     let time = tokio::select! {
         time = stayed(&mut times) => time,
-        () = trickle => panic!("the connection ended first"),
+        () = trickle => unreachable!(),
     };
     assert!(
         time >= LINGER_TIMEOUT && time < LINGER_TIMEOUT + Duration::from_secs(1),
