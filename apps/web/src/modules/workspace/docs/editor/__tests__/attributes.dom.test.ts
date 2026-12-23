@@ -319,7 +319,7 @@ describe('what has no button yet', () => {
     const mention = block('mention', [], { id: UUID, label: 'Ada' });
     const { editor } = open(image, block('paragraph', [mention]), block('table', [row(cell('a'))]));
     const { dom } = editor.view;
-    expect(dom.querySelector('img')).toBeNull();
+    expect(dom.querySelector('img:not(.ProseMirror-separator)')).toBeNull();
     expect(dom.innerHTML).not.toContain('/v1/blobs/');
     expect(dom.querySelector('[data-doc-image]')?.getAttribute('aria-label')).toBe('A chart');
     expect(dom.querySelector('[data-type="mention"]')?.textContent).toBe('@Ada');
