@@ -239,3 +239,7 @@
 # W4-4 Markdown export: the acceptance tests, written before the build.
 ^tests/contract/doc-markdown-export\.contract\.test\.ts$
 ^crates/achilles-server/tests/doc_markdown_export_pg\.rs$
+
+# File version history acceptance tests, written before the build (contract tests are under tests/contract/).
+^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
+^crates/achilles-server/tests/file_versions_pg(\.rs$|/)
