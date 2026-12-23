@@ -152,6 +152,46 @@ describe('a damaged document', () => {
   });
 });
 
+describe('a value of the wrong type', () => {
+  const wrong = [5000, true, null, ['x'], { x: 1 }, new Uint8Array([1])];
+
+  test('in a field of a sheet reads as if it were not there', () => {
+    for (const value of [...wrong, 'x', 1.5, -1, 1001]) {
+      both(
+        (doc) =>
+          doc.transact(() => {
+            const fields = typeof value === 'string' ? ['frozenRows', 'frozenCols'] : ['name', 'color', 'frozenRows', 'frozenCols'];
+            for (const key of fields) sheet(doc).set(key, value);
+          }),
+        (model) => {
+          const { name, color, frozenRows, frozenCols } = model.raw.sheets.get('s1') ?? {};
+          expect([name, color, frozenRows, frozenCols]).toEqual([typeof value === 'string' ? 'Sheet1' : undefined, undefined, 0, 0]);
+          expect(model.sheets()[0].name).toBe(typeof value === 'string' ? 'Sheet1' : 'Sheet');
+        },
+      );
+    }
+  });
+
+  test('in the roots of the workbook is left out', () => {
+    for (const value of [...wrong.filter((held) => Object.getPrototypeOf(held ?? '') !== Object.prototype), new Y.Map()]) {
+      both(
+        (doc) =>
+          doc.transact(() => {
+            const put = () => (value instanceof Y.Map ? new Y.Map() : value);
+            doc.getMap('styles').set('st', put());
+            doc.getMap('names').set('total', put());
+            doc.getMap('settings').set('locale', put());
+            doc.getMap('settings').set('timeZone', put());
+          }),
+        (model) => {
+          const { styles, names, locale, timeZone } = model.raw;
+          expect([[...styles.keys()], [...names.keys()], locale, timeZone]).toEqual([[], [], undefined, undefined]);
+        },
+      );
+    }
+  });
+});
+
 describe('a sheet replaced in the map of sheets', () => {
   function told(act: (doc: Y.Doc) => void): RawChange[] {
     const doc = seededDoc();

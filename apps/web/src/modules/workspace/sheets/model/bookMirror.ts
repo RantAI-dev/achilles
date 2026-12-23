@@ -6,6 +6,10 @@ import type { RawChange, RawSheet, RawWorkbook, SheetStyle } from './types';
 
 type Changed = Map<unknown, Set<string | null>>;
 
+/** A plain object, which a number, a list, bytes or a shared type are not. */
+const isObject = (value: unknown): value is SheetStyle =>
+  typeof value === 'object' && value !== null && Object.getPrototypeOf(value) === Object.prototype;
+
 export function rootsOf(doc: Y.Doc) {
   return {
     order: doc.getArray<string>('order'),
@@ -158,8 +162,9 @@ export class BookMirror {
   }
 
   private readStyle(id: string): void {
-    const style = this.roots.styles.get(id);
-    if (style === undefined) this.styleMap.delete(id);
+    const style: unknown = this.roots.styles.get(id);
+    // A value of another type is no style, and likewise for names and settings.
+    if (!isObject(style)) this.styleMap.delete(id);
     else this.styleMap.set(id, style);
   }
 
@@ -169,14 +174,18 @@ export class BookMirror {
 
   /** A name of a sheet that is not in the workbook is not part of it (rule R2). */
   private readName(key: string): void {
-    const formula = this.roots.names.get(key);
+    const formula: unknown = this.roots.names.get(key);
     const slash = key.indexOf('/');
-    if (formula === undefined || (slash >= 0 && !this.sheetMap.has(key.slice(0, slash)))) this.nameMap.delete(key);
+    if (typeof formula !== 'string' || (slash >= 0 && !this.sheetMap.has(key.slice(0, slash)))) this.nameMap.delete(key);
     else this.nameMap.set(key, formula);
   }
 
   private readSettings(): void {
-    this.raw.locale = this.roots.settings.get('locale');
-    this.raw.timeZone = this.roots.settings.get('timeZone');
+    const text = (key: string): string | undefined => {
+      const value: unknown = this.roots.settings.get(key);
+      return typeof value === 'string' ? value : undefined;
+    };
+    this.raw.locale = text('locale');
+    this.raw.timeZone = text('timeZone');
   }
 }
