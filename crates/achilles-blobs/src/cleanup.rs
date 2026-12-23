@@ -175,8 +175,8 @@ enum Removal {
     Referenced,
 }
 
-/// Deletes one expired pending blob in its own transaction. Every early return drops the
-/// transaction, which rolls the release back.
+/// Deletes one expired pending blob in its own transaction. A blob that stays is rolled back,
+/// release included, before returning, so the next row of its org does not wait for that.
 async fn remove_one(
     deps: &BlobCleanupDeps,
     grace_ms: i64,
@@ -197,6 +197,7 @@ async fn remove_one(
     .fetch_optional(&mut *tx)
     .await?;
     if still_expired != Some(true) {
+        tx.rollback().await?;
         return Ok(Removal::Left);
     }
     let tuples = blob_tuples(&mut tx, org_id, blob_id).await?;
@@ -204,6 +205,7 @@ async fn remove_one(
         .drop_registrations(&mut tx, org_id, blob_id)
         .await?;
     if !delete_row_unless_referenced(&mut tx, org_id, blob_id).await? {
+        tx.rollback().await?;
         return Ok(Removal::Referenced);
     }
     if !tuples.is_empty() {
@@ -330,7 +332,7 @@ async fn queue_unowned(
 }
 
 /// The ids of a key exactly shaped `uploads/{org}/{blob}`.
-fn staged_ids(key: &str) -> Option<(Uuid, Uuid)> {
+pub(crate) fn staged_ids(key: &str) -> Option<(Uuid, Uuid)> {
     let (org, blob) = key.strip_prefix(UPLOADS_PREFIX)?.split_once('/')?;
     let org_id = Uuid::parse_str(org).ok()?;
     let blob_id = Uuid::parse_str(blob).ok()?;

@@ -15,22 +15,20 @@ use super::*;
 
 const DEFAULT: BlobCleanupConfig = BlobCleanupConfig::DEFAULT;
 
-/// The fake store with a delete that can be held open or slowed down, and multipart aborts.
+/// The fake store with a delete that can be held open, and multipart aborts.
 pub(super) struct GatedStore {
     inner: Arc<FakeStore>,
     gate: Mutex<Option<(Arc<Notify>, Arc<Notify>)>>,
-    delay: Duration,
     /// The key and upload id of every abort, with the deletes made before it.
     aborts: Mutex<Vec<(String, String, usize)>>,
     fail_abort: Mutex<Option<StoreError>>,
 }
 
 impl GatedStore {
-    fn new(inner: Arc<FakeStore>, delay: Duration) -> Arc<Self> {
+    fn new(inner: Arc<FakeStore>) -> Arc<Self> {
         Arc::new(Self {
             inner,
             gate: Mutex::new(None),
-            delay,
             aborts: Mutex::default(),
             fail_abort: Mutex::default(),
         })
@@ -86,7 +84,6 @@ impl ObjectStore for GatedStore {
                 entered.notify_one();
                 release.notified().await;
             }
-            tokio::time::sleep(self.delay).await;
             self.inner.delete(key).await
         })
     }
@@ -134,6 +131,30 @@ async fn make_due(pool: &PgPool) {
         .unwrap();
 }
 
+/// Waits until `count` sessions of this test's database wait for a lock whose event is like
+/// `event`. It gives up before the server's 5 s `lock_timeout` would.
+pub(super) async fn wait_for_lock_waiters(pool: &PgPool, event: &str, count: i64) {
+    let reached = async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock' AND wait_event LIKE $1",
+            )
+            .bind(event)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if waiting >= count {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(4), reached)
+        .await
+        .unwrap_or_else(|_| panic!("never saw {count} sessions waiting for {event}"));
+}
+
 fn put_object(store: &FakeStore, key: &str) {
     store.put(key, b"bytes", "text/plain", "a.txt");
 }
@@ -169,7 +190,7 @@ async fn a_key_named_by_a_live_blob_is_dropped_not_deleted() {
     .unwrap();
     put_object(&f.store, &key);
     enqueue(&f.db.pool, &key, Some("up-1"), Duration::ZERO).await;
-    let store = GatedStore::new(f.store.clone(), Duration::ZERO);
+    let store = GatedStore::new(f.store.clone());
 
     let report = run_orphan_drain_once(&deps(&f, store.clone()), DEFAULT)
         .await
@@ -181,6 +202,38 @@ async fn a_key_named_by_a_live_blob_is_dropped_not_deleted() {
     );
     assert!(f.store.deletes().is_empty(), "{:?}", f.store.deletes());
     assert!(store.aborts.lock().unwrap().is_empty(), "no abort either");
+    assert!(f.store.object(&key).is_some());
+    assert!(queued_keys(&f.db.pool).await.is_empty());
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_queued_key_of_a_pending_upload_is_dropped_not_deleted() {
+    let f = Fixture::new().await;
+    let org = f.create_org("Org").await;
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO blobs (id, org_id, sha256, size, content_type, filename, status, expires_at) \
+         VALUES ($1, $2, $3, 5, 'text/plain', 'a.txt', 'pending', now() + interval '15 minutes')",
+    )
+    .bind(id)
+    .bind(org)
+    .bind([7u8; 32].as_slice())
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let key = staging_key(org, id);
+    put_object(&f.store, &key);
+    enqueue(&f.db.pool, &key, None, Duration::ZERO).await;
+
+    let report = run_orphan_drain_once(&deps(&f, f.store.clone()), DEFAULT)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (report.claimed, report.dropped_named, report.deleted),
+        (1, 1, 0)
+    );
     assert!(f.store.object(&key).is_some());
     assert!(queued_keys(&f.db.pool).await.is_empty());
     f.finish().await;
@@ -240,7 +293,7 @@ async fn a_failed_delete_is_tried_again_later() {
 #[tokio::test]
 async fn an_enqueue_during_a_delete_survives() {
     let f = Fixture::new().await;
-    let store = GatedStore::new(f.store.clone(), Duration::ZERO);
+    let store = GatedStore::new(f.store.clone());
     let deps = deps(&f, store.clone());
     let key = "uploads/some-org/some-blob";
 
@@ -370,15 +423,37 @@ async fn two_drains_never_take_the_same_key() {
     for key in &keys {
         enqueue(&f.db.pool, key, None, Duration::ZERO).await;
     }
-    // A slow delete keeps both passes running over the same queue.
-    let store = GatedStore::new(f.store.clone(), Duration::from_millis(10));
-    let deps = deps(&f, store);
+    // Holds each claim before it commits, so the second pass claims while the first still has its
+    // row. It must take another row and reach the same gate, not wait for that row.
+    sqlx::raw_sql(
+        "CREATE FUNCTION test_hold_update() RETURNS trigger LANGUAGE plpgsql AS \
+         'BEGIN PERFORM pg_advisory_xact_lock_shared(1); RETURN NEW; END'; \
+         CREATE TRIGGER test_hold_update BEFORE UPDATE ON blob_orphan_keys \
+         FOR EACH ROW EXECUTE FUNCTION test_hold_update()",
+    )
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let mut gate = f.db.pool.acquire().await.unwrap();
+    sqlx::query("SELECT pg_advisory_lock(1)")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let deps = deps(&f, f.store.clone());
 
-    // Without the advisory lock, so only the claim keeps them apart.
-    let (first, second) = tokio::join!(
+    // Without the advisory lock of the job, so only the claim keeps them apart.
+    let (first, second, ()) = tokio::join!(
         drain_orphan_keys(&deps, DEFAULT),
-        drain_orphan_keys(&deps, DEFAULT)
+        drain_orphan_keys(&deps, DEFAULT),
+        async {
+            wait_for_lock_waiters(&f.db.pool, "advisory", 2).await;
+            sqlx::query("SELECT pg_advisory_unlock(1)")
+                .execute(&mut *gate)
+                .await
+                .unwrap();
+        }
     );
+    drop(gate);
     let (first, second) = (first.unwrap(), second.unwrap());
 
     assert!(
@@ -424,7 +499,7 @@ async fn a_drain_skips_while_another_server_holds_its_lock() {
 #[tokio::test]
 async fn an_upload_is_aborted_before_its_object_is_deleted() {
     let f = Fixture::new().await;
-    let store = GatedStore::new(f.store.clone(), Duration::ZERO);
+    let store = GatedStore::new(f.store.clone());
     let deps = deps(&f, store.clone());
     let key = "blobs/o/b/a";
     enqueue(&f.db.pool, key, Some("up-1"), Duration::ZERO).await;
@@ -446,6 +521,14 @@ async fn an_upload_is_aborted_before_its_object_is_deleted() {
     assert_eq!(f.store.deletes(), [key]);
     let last_abort = store.aborts.lock().unwrap().last().cloned();
     assert_eq!(last_abort, Some((key.to_owned(), "up-1".to_owned(), 0)));
+    assert!(queued_keys(&f.db.pool).await.is_empty());
+
+    // An upload the store no longer knows counts as aborted.
+    enqueue(&f.db.pool, key, Some("up-2"), Duration::ZERO).await;
+    *store.fail_abort.lock().unwrap() = Some(StoreError::NoSuchUpload);
+    let unknown = run_orphan_drain_once(&deps, DEFAULT).await.unwrap();
+    assert_eq!((unknown.failed, unknown.deleted), (0, 1));
+    assert_eq!(f.store.deletes(), [key, key]);
     assert!(queued_keys(&f.db.pool).await.is_empty());
     f.finish().await;
 }
@@ -498,7 +581,7 @@ async fn the_migrations_run_on_a_database_with_existing_rows() {
 
     let (blobs, queued, index_valid): (i64, i64, bool) = sqlx::query_as(
         "SELECT (SELECT count(*) FROM blobs), (SELECT count(*) FROM blob_orphan_keys), \
-         (SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_blobs_expires_at'::regclass)",
+         (SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_blobs_expires_at_id'::regclass)",
     )
     .fetch_one(&pool)
     .await
