@@ -25,13 +25,21 @@ export function resizeHeld(c: Controller, { sheet, axis, ids }: HeldLines, size:
   const { model } = c.workbook!;
   if (!model.raw.order.includes(sheet)) return;
   const view = c.view(sheet);
-  const now = () => runs(ids, 0, ids.length - 1, (id) => (axis === 'row' ? view.rowOf(id) : view.colOf(id)));
-  if (!now().length) return;
+  const numberOf = (id: string) => (axis === 'row' ? view.rowOf(id) : view.colOf(id));
+  const now = (left: string[]) => runs(left, 0, left.length - 1, numberOf);
+  if (!now(ids).length) return;
   const step = model.oneStep();
   const resize = axis === 'row' ? step.resizeRows : step.resizeCols;
   const each = function* (): Generator<ActionReturn> {
-    // Asked again after each: lines may have moved while the last ones were written.
-    for (let n = 0, found = now(); n < found.length; n += 1, found = now()) yield resize(sheet, found[n][0], found[n][1], size);
+    // Asked again after each: lines may have moved, and groups grown together, while the last ones were written.
+    for (let left = ids, [run] = now(left); run; [run] = now(left)) {
+      const [first, last] = run;
+      left = left.filter((id) => {
+        const at = numberOf(id);
+        return at !== null && (at < first || at > last);
+      });
+      yield resize(sheet, first, last, size);
+    }
   };
   c.run(() => inTurn(each()), 'cell');
 }
