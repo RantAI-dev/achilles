@@ -34,6 +34,7 @@ use crate::ws::handlers::WsTicketResponse;
         crate::crdt::versions::list_document_versions,
         crate::crdt::versions::name_live_document_version,
         crate::crdt::versions::name_document_version,
+        crate::crdt::version_state::document_version_state,
         crate::crdt::restore::restore_document_version,
     ),
     components(schemas(

@@ -25,6 +25,7 @@ pub(crate) mod revocation;
 )]
 mod socket_doubles;
 mod transport;
+pub(crate) mod version_state;
 pub(crate) mod versions;
 
 use std::collections::HashSet;
@@ -136,6 +137,10 @@ pub fn router() -> Router<CrdtState> {
         .route(
             "/v1/crdt/{assetId}/versions/{versionId}",
             patch(versions::name_document_version),
+        )
+        .route(
+            "/v1/crdt/{assetId}/versions/{versionId}/state",
+            get(version_state::document_version_state),
         )
         .route(
             "/v1/crdt/{assetId}/versions/{versionId}/restore",
