@@ -23,12 +23,18 @@ mod guards;
 mod mime_guard;
 #[path = "postgres/multipart.rs"]
 mod multipart;
+#[path = "postgres/multipart_complete.rs"]
+mod multipart_complete;
 #[path = "postgres/multipart_migrations.rs"]
 mod multipart_migrations;
 #[path = "postgres/multipart_service.rs"]
 mod multipart_service;
+#[path = "postgres/multipart_stage.rs"]
+mod multipart_stage;
 #[path = "postgres/multipart_tables.rs"]
 mod multipart_tables;
+#[path = "postgres/multipart_verify.rs"]
+mod multipart_verify;
 #[path = "postgres/orphan_keys.rs"]
 mod orphan_keys;
 #[path = "postgres/pending_cleanup.rs"]
