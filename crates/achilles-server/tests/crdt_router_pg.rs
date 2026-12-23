@@ -586,23 +586,27 @@ async fn a_version_read_refuses_an_editor_made_a_viewer_during_the_request() {
         "Mira",
     )
     .await;
-    sqlx::query(
-        "INSERT INTO permission_tuples \
-         (id, org_id, object_type, object_id, relation, subject_type, subject_id) \
-         VALUES ($1, $2, 'asset', $3, 'editor', 'user', $4)",
-    )
-    .bind(Uuid::now_v7())
-    .bind(served.org_id)
-    .bind(served.view.id)
-    .bind(mira)
-    .execute(&served.pool)
-    .await
-    .unwrap();
+    // An editor's grant holds the lower roles too, as the share dialog writes it.
+    for relation in ["viewer", "commenter", "editor"] {
+        sqlx::query(
+            "INSERT INTO permission_tuples \
+             (id, org_id, object_type, object_id, relation, subject_type, subject_id) \
+             VALUES ($1, $2, 'asset', $3, $4, 'user', $5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(served.org_id)
+        .bind(served.view.id)
+        .bind(relation)
+        .bind(mira)
+        .execute(&served.pool)
+        .await
+        .unwrap();
+    }
     let (status, _headers, body) = read_while_the_right_ends(
         &served,
         &cookie,
         version,
-        "UPDATE permission_tuples SET relation = 'viewer' \
+        "DELETE FROM permission_tuples \
          WHERE object_id = $1 AND subject_id = $2 AND relation = 'editor'",
         (served.view.id, mira),
     )
@@ -646,8 +650,11 @@ async fn version_answers_that_nobody_takes_are_bounded_and_hold_up_no_document()
     assert_eq!(status, StatusCode::OK, "the live document still opens");
 
     // One answer taken, one dropped by its client: both give their place back.
-    let taken = untaken.pop().unwrap().into_body().collect().await.unwrap();
-    assert!(!taken.to_bytes().is_empty());
+    let taken = untaken.pop().unwrap();
+    let length = taken.headers()[header::CONTENT_LENGTH].clone();
+    let bytes = taken.into_body().collect().await.unwrap().to_bytes();
+    assert!(!bytes.is_empty());
+    assert_eq!(length.to_str().unwrap(), bytes.len().to_string());
     assert_eq!(ask().await.status(), StatusCode::OK);
     drop(untaken.pop());
     assert_eq!(ask().await.status(), StatusCode::OK);
