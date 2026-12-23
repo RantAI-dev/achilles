@@ -3,9 +3,16 @@
 import type { PmNode } from '../../../../lib/docCodec';
 import type { DocOpenOptions } from '../../../../lib/docSync/types';
 import { blocksToText } from '../../docs/blocksToText';
-import { readSheetWork } from '../screen/sheetWork';
+import { sheetWorkReader } from '../screen/sheetWork';
 
-export const sheetOpenOptions = (): DocOpenOptions => ({ touched: readSheetWork });
+/** By asset, what the last screen of it calls its sheets. */
+const shown = new Map<string, () => ReadonlyMap<string, string> | undefined>();
+
+export function nameSheetsAs(assetId: string, names: () => ReadonlyMap<string, string> | undefined): void {
+  shown.set(assetId, names);
+}
+
+export const sheetOpenOptions = (assetId: string): DocOpenOptions => ({ touched: sheetWorkReader(() => shown.get(assetId)?.()) });
 
 /** One line for each cell, as `readSheetWork` gave them. */
 export const linesText = (blocks: readonly PmNode[] | undefined): string => blocksToText(blocks ?? []);
