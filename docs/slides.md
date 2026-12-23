@@ -296,7 +296,8 @@ The file with the bytes of the seed comes with the server's live handler.
   `numbering` do. A paragraph made by a line break inside a list takes all attributes of the one
   before it.
 - **W11.** An action that changes many separate places, such as a fill on every cell of a large
-  table or a replace-all, goes in transactions of at most 500 places each.
+  table or a replace-all, goes in transactions of at most 500 places each. Close the undo manager's
+  capture after each, so that its undo keeps to that too. The UI may undo them as one step.
 
 ## Reading rules
 
