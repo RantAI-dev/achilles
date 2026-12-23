@@ -247,6 +247,21 @@ fn one_attribute_under_two_prefixes_is_refused() {
     );
 }
 
+#[test]
+fn a_choice_that_requires_nothing_is_passed_over_for_the_fallback() {
+    // `Requires` is mandatory, and the fallback is the content meant for every reader.
+    for choice in [
+        "<mc:Choice>",
+        "<mc:Choice Requires=\"\">",
+        "<mc:Choice Requires=\" \">",
+    ] {
+        let xml = format!(
+            r#"<r xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:AlternateContent>{choice}<chosen/></mc:Choice><mc:Fallback><fallback/></mc:Fallback></mc:AlternateContent></r>"#
+        );
+        assert_eq!(names(&xml, &[P14]), ["r", "fallback"], "{choice}");
+    }
+}
+
 fn nested(depth: usize) -> String {
     format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth))
 }
