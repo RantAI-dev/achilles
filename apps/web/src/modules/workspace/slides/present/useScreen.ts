@@ -44,15 +44,33 @@ export function useScreen(onEnd: (reason?: 'empty') => void) {
 
   // The whole page, so that what is drawn beside the overlay stays visible.
   const root = useRef<HTMLElement | null>(document.documentElement);
-  const { isFullscreen, enter } = useFullscreen(root);
-  useEffect(() => void enter(), [enter]);
   const spared = useRef(0);
   const spare = useCallback(() => void (spared.current = Date.now()), []);
-  const was = useRef(false);
+  /** A clean-up of this component is leaving the full screen, which the browser says only later. */
+  const leaving = useRef(false);
+  // Declared before `useFullscreen`: taken away before its clean-up can leave the full screen.
   useEffect(() => {
-    if (was.current && !isFullscreen && Date.now() - spared.current > SPARED_MS) end();
-    was.current = isFullscreen;
-  }, [isFullscreen, end]);
+    // Of this mount only: what an earlier one saw says nothing here.
+    let had = false;
+    const changed = () => {
+      const full = document.fullscreenElement === root.current;
+      if (had && !full && !leaving.current && Date.now() - spared.current > SPARED_MS) end();
+      if (!full) leaving.current = false;
+      had = full;
+    };
+    document.addEventListener('fullscreenchange', changed);
+    return () => document.removeEventListener('fullscreenchange', changed);
+  }, [end]);
+  const { enter } = useFullscreen(root);
+  useEffect(() => void enter(), [enter]);
+  // Declared after `useFullscreen`: its clean-up has asked to leave, and the full screen is still there.
+  useEffect(
+    () => () => {
+      leaving.current = document.fullscreenElement === root.current;
+      spared.current = 0;
+    },
+    [],
+  );
 
   useWakeLock();
   return { end, spare };
