@@ -1,17 +1,20 @@
 // Runs actions one after another. A small one is done when the call returns; a very large one gives
 // the page time to draw between its transactions.
-import type { ActionResult, ActionReturn, SheetModelOptions } from './types';
+import type { ActionResult, ActionReturn, Refusal, SheetModelOptions } from './types';
 
 /** A run that yields between its transactions, only when another one follows. */
 export interface Run {
   /** How much `steps` will count to. */
   total: number;
   large: boolean;
-  steps: Generator<number, void>;
+  steps: Generator<number, Refusal | void>;
   result: ActionResult;
   /** Called when the run ends, also when the rest is dropped. */
   end(): void;
 }
+
+/** The result of a run whose steps came to their end, or stopped for a reason. */
+const ended = (run: Run, reason: Refusal | void): ActionResult => (reason ? { dropped: true, reason } : run.result);
 
 export class Runner {
   private readonly waiting: (() => void)[] = [];
@@ -64,8 +67,11 @@ export class Runner {
         return this.pace(run).finally(() => this.release());
       }
       try {
-        while (!run.steps.next().done) if (this.barred()) return { dropped: true };
-        return run.result;
+        for (;;) {
+          const next = run.steps.next();
+          if (next.done) return ended(run, next.value);
+          if (this.barred()) return { dropped: true };
+        }
       } finally {
         run.end();
       }
@@ -77,13 +83,14 @@ export class Runner {
   private async pace(run: Run): Promise<ActionResult> {
     const pause = this.options.pause ?? (() => new Promise<void>((resolve) => setTimeout(resolve)));
     try {
-      for (let next = run.steps.next(); !next.done; next = run.steps.next()) {
+      let next = run.steps.next();
+      for (; !next.done; next = run.steps.next()) {
         this.options.onProgress?.(next.value, run.total);
         await pause();
         if (this.barred()) return { dropped: true };
       }
-      this.options.onProgress?.(run.total, run.total);
-      return run.result;
+      if (!next.value) this.options.onProgress?.(run.total, run.total);
+      return ended(run, next.value);
     } finally {
       run.end();
     }

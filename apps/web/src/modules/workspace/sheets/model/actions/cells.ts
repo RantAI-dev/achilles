@@ -1,5 +1,5 @@
-import { MAX_CELLS } from '../limits';
 import type { Write } from '../plan';
+import { full } from '../room';
 import type { StoredCell } from '../types';
 import { cellRefusal } from '../validate';
 import { type Context, type Prepared, refused, within } from './plan';
@@ -32,9 +32,8 @@ export function setCells({ book }: Context, sheetId: string, cells: readonly Cel
       changes.sort((a, b) => Number(a[1] !== null) - Number(b[1] !== null));
       let added = 0;
       for (const [key, value] of changes) added += (value === null ? 0 : 1) - list.count(key);
-      let held = 0;
-      for (const other of book.all.values()) held += other.cells.items;
-      if (added > 0 && held + added > MAX_CELLS) return refused('cells');
+      const reason = full(book, 'cells', added);
+      if (reason) return refused(reason);
       return { steps: [{ kind: 'entries', sheet: sheetId, list: 'cells', writes: changes }] };
     },
   };
