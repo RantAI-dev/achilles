@@ -45,6 +45,35 @@ describe('empty, formula and text', () => {
   });
 });
 
+describe('a formula that starts with a sign', () => {
+  test.each([
+    '+A1', '-A1', '+a1', '+$A$1', '-AB$12', '+XFD1048576', '+ZZZ9999999', '+A1+B1', '-A1*2', '+A1:B3', '+A1 + 2', '-A1%', '+A1&"x"',
+    '+SUM(A1:A3)', '-sum(1,2)', '+LOG10(2)', '+_xlfn.XLOOKUP(1)', '+(1+2)', '-(5)', "+'Sheet 2'!A1", "-'It''s'!B2",
+  ])('%p', (text) => {
+    expect(read(text)).toEqual({ kind: 'formula', text: `=${text}` });
+    expect(read(text, 'id-ID')).toEqual({ kind: 'formula', text: `=${text}` });
+  });
+
+  test.each([
+    '-', '+', '--A1', '+-A1', '- A1', '+ SUM(1)', '+62 812 3456 7890', '+62-812-3456', '+ABCD1', '+A12345678', '+A', '+A1B', '+H2O',
+    '+A1 more', '-A1.', '+SUM', '+SUM (1)', '+1(2)', '+Sheet 2', "+'open", "+'Sheet 2' A1", '- item (one)', '-TRUE', ' +A1',
+  ])('%p stays text', (text) => {
+    expect(read(text)).toEqual(value(text));
+  });
+
+  test('a number with a sign stays a number', () => {
+    expect(read('+5')).toEqual(value(5));
+    expect(read('-12.5%')).toEqual(value(-0.125, '0.00%'));
+    expect(read('-Rp5', 'id-ID')).toEqual(value(-5, '"Rp"#,##0'));
+    expect(read('+Rp5000', 'id-ID')).toEqual(value(5000, '"Rp"#,##0'));
+  });
+
+  test('is text after an apostrophe and in a text cell', () => {
+    expect(read("'+A1")).toEqual(value('+A1'));
+    expect(read('+A1', 'en-US', '@')).toEqual(value('+A1'));
+  });
+});
+
 describe('booleans', () => {
   test('in any case', () => {
     expect(read('TRUE')).toEqual(value(true));
