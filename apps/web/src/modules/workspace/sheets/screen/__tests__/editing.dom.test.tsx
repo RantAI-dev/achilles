@@ -1,3 +1,4 @@
+import { fireEvent } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { expectAbsent } from '../../../../../test/expectAbsent';
 import { mount, room, useGridSize } from './support/mount';
@@ -121,5 +122,16 @@ describe('editing a cell', () => {
     await sheet.settle();
     expect(sheet.stored(3, 1)).toBeUndefined();
     expect(sheet.getByRole('alert').textContent).toContain('Formulas cannot be edited now');
+  });
+
+  it('stays on its sheet when a tab is clicked and the formula cannot be written', async () => {
+    const sheet = await mount(room((model) => void model.actions.addSheet('Second')));
+    sheet.type('=SUM(');
+    fireEvent.click(sheet.getByRole('tab', { name: 'Second' }));
+    await sheet.settle();
+
+    expect(sheet.getByRole('tab', { selected: true }).textContent).toBe('Sheet1');
+    expect(sheet.getByRole('alert').textContent).toContain('This formula cannot be read');
+    expect(sheet.input().value).toBe('=SUM(');
   });
 });
