@@ -7,7 +7,7 @@ import { TEXT } from './defaults';
 import type { Fonts } from './keyValues';
 import { formatNumber, numberParagraphs } from './numbering';
 import { color, fontSize, link, PARAGRAPH_RULES, type LevelStyle, type LinkValue, type Numbering, type ParagraphProps } from './styleValues';
-import { font, record, whole } from './values';
+import { font, only, whole } from './values';
 
 export type RawItem = { text: string; marks: Readonly<Record<string, unknown>> } | { el: 'hardBreak' | 'slideNumber' };
 export interface RawParagraph { attrs: Readonly<Record<string, unknown>>; items: readonly RawItem[] }
@@ -48,14 +48,14 @@ const realFont = (name: string, fonts: Fonts) => (name === '+major' ? fonts.majo
 
 /** A mark that turns a property on or, with `off`, off; anything else leaves it. */
 function toggled(mark: unknown, before: boolean): boolean {
-  const map = record(mark);
+  const map = only(mark, ['off']);
   if (!map) return before;
   if (map.off === undefined || map.off === false) return true;
   return map.off === true ? false : before;
 }
 
 function styled(base: RunStyle, marks: Readonly<Record<string, unknown>>, theme: Theme): RunStyle {
-  const value = (name: string) => record(marks[name])?.value;
+  const value = (name: string) => only(marks[name], ['value'])?.value;
   const family = font(value('font'));
   const paint = color(value('color'));
   return {

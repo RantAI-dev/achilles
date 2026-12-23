@@ -92,6 +92,18 @@ describe('lists and bodies', () => {
     expect(model.textRules({ page: 's', element: 'x', cell: 'r:c:a' })!.paragraph({}).base.size).toBe(1400);
   });
 
+  test('a mark with a key this reader does not know is left out', () => {
+    const rules = reader(docOf(DECK)).textRules({ page: 's', element: 'b' })!;
+    const plain = rules.run({}, {});
+    const marks = {
+      bold: { later: 1 },
+      size: { value: 3000, later: 1 },
+      font: { value: 'Verdana', later: 1 },
+      color: { value: { c: '#FF0000' }, later: 1 },
+    };
+    expect(rules.run({}, marks)).toEqual(plain);
+  });
+
   test('a listener that throws keeps nobody from hearing, now or later', () => {
     const doc = docOf(DECK);
     const model = reader(doc);
