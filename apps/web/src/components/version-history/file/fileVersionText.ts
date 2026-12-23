@@ -4,6 +4,7 @@ export const FILE_VERSION_TEXT = {
   choose: 'Choose a version to see it.',
   offline: 'No connection. The version history could not be loaded.',
   outOfDate: 'This list may be out of date.',
+  offlinePreview: 'No connection. The preview appears when you are back online.',
   fileGone: 'This file is not available any more.',
   trashed: 'This file is in Trash. Restore it from Trash to see its versions.',
   noHistory: 'This file has no version history.',
