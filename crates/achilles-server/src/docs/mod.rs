@@ -1,8 +1,10 @@
-//! Docs comments, mentions, and mention-candidate HTTP routes.
+//! Docs comments, mentions and mention candidates, and a Doc created from a chat.
 //!
 //! No Rust string literal under `crates/` may contain `/v1/docs/` because `rust_reads_test.sh`
 //! treats `docs/` in a string literal as a read of the repository `docs/` directory.
 
+pub(crate) mod card;
+mod from_chat;
 pub(crate) mod handlers;
 pub(crate) mod types;
 
@@ -18,7 +20,7 @@ fn docs_route(suffix: &str) -> String {
     format!("{DOCS_PREFIX}{suffix}")
 }
 
-/// All Docs comments and mentions routes, mounted in `module_routes`.
+/// All Docs routes, mounted in `module_routes`.
 pub(crate) fn router() -> Router<OrgState> {
     Router::new()
         .route(
@@ -47,11 +49,18 @@ pub(crate) fn router() -> Router<OrgState> {
             &docs_route("/{assetId}/mentions"),
             post(handlers::notify_mentions),
         )
+        // `{id}`, as the chat routes under this prefix name it: the router refuses two names.
+        .route(
+            "/v1/conversations/{id}/docs",
+            post(from_chat::create_doc_from_chat),
+        )
         .layer(axum::extract::DefaultBodyLimit::max(DOCS_BODY_MAX_BYTES))
 }
 
-/// OpenAPI paths and schemas for Docs comments and mentions.
+/// OpenAPI paths and schemas of the Docs routes.
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
-    handlers::DocsDoc::openapi()
+    let mut doc = handlers::DocsDoc::openapi();
+    doc.merge(from_chat::FromChatDoc::openapi());
+    doc
 }

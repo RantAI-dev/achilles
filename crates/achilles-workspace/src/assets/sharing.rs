@@ -156,6 +156,36 @@ async fn resolve_target(
 }
 
 impl WorkspaceService {
+    /// Grants a chat Editor on an asset the same transaction just created. Audited as a share,
+    /// with no `workspace.asset_shared` outbox row: the chat hears of it through its card.
+    pub(super) async fn grant_chat_editor(
+        &self,
+        conn: &mut PgConnection,
+        ctx: &WorkspaceContext<'_>,
+        asset_id: Uuid,
+        conversation_id: Uuid,
+    ) -> Result<(), WorkspaceError> {
+        let subject = GrantSubject::Conversation(conversation_id);
+        set_principal_role(conn, ctx, asset_id, subject, Some(AssetRole::Editor)).await?;
+        let stored = read::by_subject(conn, ctx.caller.org_id, asset_id, subject)
+            .await?
+            .ok_or_else(read::missing_row)?;
+        ctx.caller
+            .audit(
+                conn,
+                "workspace.asset_shared",
+                "asset",
+                asset_id,
+                json!({
+                    "grantId": stored.id,
+                    "subjectType": subject.subject_type(),
+                    "subjectId": conversation_id,
+                    "role": AssetRole::Editor.as_str(),
+                }),
+            )
+            .await
+    }
+
     /// `NotFound` unless the caller may view the asset: the check runs before any row is read.
     pub(crate) async fn require_viewable(
         &self,
