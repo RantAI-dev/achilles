@@ -31225,11 +31225,24 @@
           "name"
         ],
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "headId": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji."
           },
           "name": {
             "type": "string"
@@ -31738,6 +31751,12 @@
               "null"
             ]
           },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -31746,6 +31765,13 @@
           },
           "handle": {
             "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji."
           },
           "leadId": {
             "type": "string"
@@ -31808,6 +31834,12 @@
           "name"
         ],
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -31816,6 +31848,13 @@
           },
           "handle": {
             "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji."
           },
           "memberIds": {
             "type": [
@@ -32121,6 +32160,13 @@
           "updatedAt"
         ],
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while\nnobody picked one."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -32130,6 +32176,13 @@
               "null"
             ],
             "description": "`null` when there is no head, or the head's membership is deactivated."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji; absent while nobody picked one."
           },
           "id": {
             "type": "string"
@@ -40149,11 +40202,25 @@
         "type": "object",
         "description": "Request body to update a department. An absent key leaves the field unchanged; `null` makes the\ndepartment a root (`parentId`) or clears its head (`headId`); `null` on `name` is a `400`.",
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` goes back to the automatic color."
+          },
           "headId": {
             "type": [
               "string",
               "null"
             ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji; `null` goes back to the automatic icon."
           },
           "name": {
             "type": [
@@ -40662,10 +40729,17 @@
       },
       "PatchTeamRequest": {
         "type": "object",
-        "description": "Request body to update a team. Explicit `null` is rejected with `400` on every\nfield except `defaultSpaceId`, where it clears the team's default Space.",
+        "description": "Request body to update a team. Explicit `null` is rejected with `400` on every\nfield except `defaultSpaceId`, `icon` and `color`, where it clears the value.",
         "properties": {
           "autoSpace": {
             "type": "boolean"
+          },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` goes back to the automatic color."
           },
           "defaultSpaceId": {
             "type": [
@@ -40679,6 +40753,13 @@
           "handle": {
             "type": "string"
           },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji; `null` goes back to the automatic icon."
+          },
           "leadId": {
             "type": "string"
           },
@@ -40690,13 +40771,27 @@
       },
       "PatchUserGroupRequest": {
         "type": "object",
-        "description": "Request body to update a user group. An absent key leaves the field unchanged; `null` on any\nfield is a `400`.",
+        "description": "Request body to update a user group. An absent key leaves the field unchanged; `null` clears\n`icon` and `color` and is a `400` on the others.",
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` goes back to the automatic color."
+          },
           "description": {
             "type": "string"
           },
           "handle": {
             "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji; `null` goes back to the automatic icon."
           },
           "name": {
             "type": "string"
@@ -44125,6 +44220,13 @@
           "autoSpace": {
             "type": "boolean"
           },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while\nnobody picked one."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -44139,6 +44241,13 @@
           },
           "handle": {
             "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji; absent while nobody picked one."
           },
           "id": {
             "type": "string"
@@ -45095,6 +45204,13 @@
           "updatedAt"
         ],
         "properties": {
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while\nnobody picked one."
+          },
           "createdAt": {
             "type": "string"
           },
@@ -45104,6 +45220,13 @@
           "handle": {
             "type": "string",
             "description": "`@mention` handle without the `@`; a separate namespace from team handles."
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji; absent while nobody picked one."
           },
           "id": {
             "type": "string"
@@ -46320,6 +46443,12 @@
           "autoSpace": {
             "type": "boolean"
           },
+          "color": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "description": {
             "type": [
               "string",
@@ -46328,6 +46457,13 @@
           },
           "handle": {
             "type": "string"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An icon name or one emoji. Left out of the retry hash while absent, so older keys still replay."
           },
           "leadId": {
             "type": "string"

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDirectory } from '../../api/queries/useContacts';
 import { useCreateTeam } from '../../api/queries/useTeams';
@@ -8,6 +7,7 @@ import {
   invalidateSpaceReads,
   useWorkspaceQueryClient,
 } from '../../api/queries/workspaceKeys';
+import { AppearancePicker } from '../../components/appearance/AppearancePicker';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -20,7 +20,9 @@ import { Select, type SelectOption } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { useAchilles } from '../../store/AchillesContext';
 import { formatMutationError } from '../../api/errors';
+import { type Appearance, appearanceChanges } from '../../lib/appearance';
 import { useFormIdempotencyKey } from '../../lib/useFormIdempotencyKey';
+import { teamVisual } from '../tasks/workTeams/teamVisual';
 import { buildTeamPickerCandidates } from './teamPickers';
 
 interface CreateTeamDialogProps {
@@ -51,6 +53,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
   const [teamHandle, setTeamHandle] = useState('');
   const [handleEdited, setHandleEdited] = useState(false);
   const [teamDescription, setTeamDescription] = useState('');
+  const [look, setLook] = useState<Required<Appearance>>({ icon: null, color: null });
   const [teamLeadId, setTeamLeadId] = useState<string>(currentUser.id);
   const [autoCreateSpace, setAutoCreateSpace] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +83,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
       setTeamHandle('');
       setHandleEdited(false);
       setTeamDescription('');
+      setLook({ icon: null, color: null });
       setTeamLeadId(currentUser.id);
       setAutoCreateSpace(true);
       setError(null);
@@ -105,6 +109,7 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
           leadId: teamLeadId,
           memberIds: Array.from(new Set([teamLeadId, currentUser.id])),
           autoSpace: resolvedAutoSpace,
+          ...appearanceChanges(look),
         },
         idempotencyKey: createKey.getKey(),
       });
@@ -130,16 +135,11 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
       <DialogContent className="max-w-md p-0 overflow-hidden max-h-[80vh] flex flex-col" showCloseButton={false}>
         <form onSubmit={handleSubmit} className="flex flex-col min-h-0 flex-1 overflow-hidden">
           <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
-            <div className="flex items-start gap-3 min-w-0">
-              <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
-                <Users className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <DialogTitle>New Team</DialogTitle>
-                <DialogDescription className="mt-0.5">
-                  Add a people &amp; permissions group for Approvals, Projects, and Spaces.
-                </DialogDescription>
-              </div>
+            <div className="min-w-0">
+              <DialogTitle>New Team</DialogTitle>
+              <DialogDescription className="mt-0.5">
+                Add a people &amp; permissions group for Approvals, Projects, and Spaces.
+              </DialogDescription>
             </div>
             <DialogClose disabled={createTeamMutation.isPending} />
           </div>
@@ -149,22 +149,25 @@ export const CreateTeamDialog: React.FC<CreateTeamDialogProps> = ({ open, onOpen
               <label htmlFor="create-team-name" className="text-xs font-medium text-foreground block">
                 Team Name
               </label>
-              <input
-                id="create-team-name"
-                type="text"
-                autoFocus
-                required
-                value={teamName}
-                onChange={(e) => {
-                  const nextName = e.target.value;
-                  setTeamName(nextName);
-                  if (!handleEdited) {
-                    setTeamHandle(slugifyHandle(nextName));
-                  }
-                }}
-                placeholder="e.g., Growth Marketing, Platform Security"
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
+              <div className="flex items-center gap-2">
+                <AppearancePicker label="Team icon" auto={teamVisual(teamName)} value={look} onChange={setLook} tileClassName="h-9 w-9" />
+                <input
+                  id="create-team-name"
+                  type="text"
+                  autoFocus
+                  required
+                  value={teamName}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setTeamName(nextName);
+                    if (!handleEdited) {
+                      setTeamHandle(slugifyHandle(nextName));
+                    }
+                  }}
+                  placeholder="e.g., Growth Marketing, Platform Security"
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">

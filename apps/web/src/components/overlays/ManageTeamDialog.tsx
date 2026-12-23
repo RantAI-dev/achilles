@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Lock, Trash2, Users } from 'lucide-react';
+import { Lock, Trash2 } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import type { PatchTeamRequest } from '../../api/clients/teams';
 import { useDirectory } from '../../api/queries/useContacts';
@@ -15,8 +15,11 @@ import { formatMutationError } from '../../api/errors';
 import { buildTeamPickerCandidates, defaultSpaceSelectOptions, leadSelectOptions, normalizeHandleInput } from '../../modules/admin/teamPickers';
 import { useAchilles } from '../../store/AchillesContext';
 import type { Team } from '../../types/achilles';
+import { type Appearance, appearanceChanges } from '../../lib/appearance';
 import { canDeleteOrCreateTeam, canManageTeam } from '../../lib/permissions';
+import { teamVisual } from '../../modules/tasks/workTeams/teamVisual';
 import { useWorkTeams } from '../../modules/tasks/workTeams/useWorkTeams';
+import { AppearancePicker } from '../appearance/AppearancePicker';
 import { Button } from '../ui/button';
 import { TeamMemberPicker } from './TeamMemberPicker';
 import {
@@ -67,6 +70,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [description, setDescription] = useState('');
+  const [look, setLook] = useState<Required<Appearance>>({ icon: null, color: null });
   const [leadId, setLeadId] = useState('');
   const [memberIds, setMemberIds] = useState<string[]>([]);
   /** The Space picked in this dialog; null while nobody picked, so a save never writes back an old one. */
@@ -91,6 +95,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
     setName(team.name);
     setHandle(team.handle);
     setDescription(team.description);
+    setLook({ icon: team.icon ?? null, color: team.color ?? null });
     setLeadId(team.leadId);
     setMemberIds(Array.from(new Set([team.leadId, ...team.memberIds])));
     setPickedSpaceId(null);
@@ -181,6 +186,7 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
         if (cleanedHandle !== team.handle) patch.handle = cleanedHandle;
         if (nextDescription !== team.description) patch.description = nextDescription;
         if (effectiveLeadId !== team.leadId) patch.leadId = effectiveLeadId;
+        Object.assign(patch, appearanceChanges(look, team));
         if (pickedSpaceId !== null) {
           const nextSpaceId = pickedSpaceId === '__none__' ? null : pickedSpaceId;
           if (nextSpaceId !== (team.defaultSpaceId ?? null)) {
@@ -268,9 +274,14 @@ export const ManageTeamDialog: React.FC<ManageTeamDialogProps> = ({
             {/* Header */}
             <div className="px-5 py-4 border-b border-border flex items-start justify-between gap-3 shrink-0">
               <div className="flex items-start gap-3 min-w-0">
-                <div className="h-9 w-9 rounded-lg border border-border bg-muted/60 text-foreground flex items-center justify-center shrink-0">
-                  <Users className="h-4 w-4" />
-                </div>
+                <AppearancePicker
+                  label="Team icon"
+                  auto={teamVisual(name)}
+                  value={look}
+                  onChange={setLook}
+                  disabled={!isOrgAdminUser}
+                  tileClassName="h-9 w-9"
+                />
                 <div className="min-w-0">
                   <DialogTitle className="truncate">Manage Team</DialogTitle>
                   <DialogDescription className="mt-0.5 truncate">

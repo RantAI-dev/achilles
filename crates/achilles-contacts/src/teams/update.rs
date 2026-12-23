@@ -18,6 +18,7 @@ use achilles_perm::PgTupleWriter;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::appearance::{Appearance, AppearancePatch};
 use crate::caller::Caller;
 use crate::error::ContactsError;
 
@@ -31,6 +32,18 @@ use super::{
 };
 
 const MAX_TX_ATTEMPTS: u32 = 3;
+
+/// The locked team row: handle, name, description, lead, auto Space, default Space, icon, colour.
+type ExistingTeam = (
+    String,
+    String,
+    String,
+    Uuid,
+    bool,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+);
 
 /// No retry of this request starts at or after this much time since the first attempt
 /// began, the same bound the team-delete loop uses.
@@ -85,6 +98,7 @@ impl TeamService {
             input.default_space_id,
             &mut errors,
         );
+        input.appearance.validate(&mut errors);
         if let Some(lid) = parsed.lead_id
             && !is_eligible_member(&self.pool, caller.org_id, lid).await?
         {
@@ -123,7 +137,10 @@ impl TeamService {
         let mut attempt = 0;
         loop {
             attempt += 1;
-            match self.update_once(caller, team_id, &parsed).await {
+            match self
+                .update_once(caller, team_id, &parsed, &input.appearance)
+                .await
+            {
                 Ok(team) => return Ok(team),
                 Err(err)
                     if attempt < MAX_TX_ATTEMPTS
@@ -141,6 +158,7 @@ impl TeamService {
         caller: &Caller,
         team_id: Uuid,
         parsed: &ValidatedUpdateFields,
+        appearance: &AppearancePatch,
     ) -> Result<Team, ContactsError> {
         let org = caller.org()?;
         let audit_ctx = caller.audit_context()?;
@@ -148,8 +166,8 @@ impl TeamService {
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
         // The team row is locked first; every Space lock below comes after it.
-        let existing = sqlx::query_as::<_, (String, String, String, Uuid, bool, Option<Uuid>)>(
-            "SELECT handle, name, description, lead_id, auto_space, default_space_id \
+        let existing = sqlx::query_as::<_, ExistingTeam>(
+            "SELECT handle, name, description, lead_id, auto_space, default_space_id, icon, color \
                  FROM teams \
                  WHERE id = $1 AND org_id = $2 \
                  FOR UPDATE",
@@ -167,7 +185,11 @@ impl TeamService {
             old_lead_id,
             old_auto_space,
             old_default_space_id,
+            old_icon,
+            old_color,
         ) = existing;
+        let old_appearance = Appearance::stored(old_icon, old_color);
+        let new_appearance = old_appearance.patched(appearance);
         let new_handle = parsed.handle.clone().unwrap_or_else(|| old_handle.clone());
         let new_name = parsed.name.clone().unwrap_or_else(|| old_name.clone());
         let new_description = parsed
@@ -268,6 +290,7 @@ impl TeamService {
         if new_default_space_id != old_default_space_id {
             changed_fields.push("defaultSpaceId");
         }
+        changed_fields.extend(old_appearance.changed_fields(&new_appearance));
 
         if changed_fields.is_empty() {
             let team = fetch_team(&mut tx, caller.org_id, team_id)
@@ -290,8 +313,8 @@ impl TeamService {
         sqlx::query(
             "UPDATE teams \
              SET handle = $1, name = $2, description = $3, lead_id = $4, auto_space = $5, \
-                 default_space_id = $6, updated_at = now() \
-             WHERE id = $7 AND org_id = $8",
+                 default_space_id = $6, icon = $7, color = $8, updated_at = now() \
+             WHERE id = $9 AND org_id = $10",
         )
         .bind(&new_handle)
         .bind(&new_name)
@@ -299,6 +322,8 @@ impl TeamService {
         .bind(new_lead_id)
         .bind(new_auto_space)
         .bind(new_default_space_id)
+        .bind(new_appearance.icon())
+        .bind(new_appearance.color())
         .bind(team_id)
         .bind(caller.org_id)
         .execute(&mut *tx)

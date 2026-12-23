@@ -1,6 +1,7 @@
 //! The department tree under `/v1/departments*` (W2-7).
 
 use achilles_contacts::PageRequest;
+use achilles_contacts::appearance::AppearancePatch;
 use achilles_contacts::departments::{
     CreateDepartment, Department, DepartmentService, UpdateDepartment,
 };
@@ -59,18 +60,28 @@ pub(crate) struct DepartmentResponse {
     /// Direct members whose membership is not deactivated (invited members included). Children's
     /// members are not counted.
     pub member_count: i64,
+    /// An icon name or one emoji; absent while nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// `blue`, `purple`, `teal`, `green`, `yellow`, `orange`, `red`, `pink` or `gray`; absent while
+    /// nobody picked one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
 
 impl From<Department> for DepartmentResponse {
     fn from(dept: Department) -> Self {
+        let (icon, color) = dept.appearance.into_parts();
         Self {
             id: dept.id.to_string(),
             name: dept.name,
             parent_id: dept.parent_id.map(|id| id.to_string()),
             head_id: dept.head_id.map(|id| id.to_string()),
             member_count: dept.member_count,
+            icon,
+            color,
             created_at: dept.created_at,
             updated_at: dept.updated_at,
         }
@@ -93,6 +104,9 @@ pub(crate) struct CreateDepartmentRequest {
     /// Absent or `null` creates a root department.
     pub parent_id: Option<String>,
     pub head_id: Option<String>,
+    /// An icon name or one emoji.
+    pub icon: Option<String>,
+    pub color: Option<String>,
 }
 
 /// Request body to update a department. An absent key leaves the field unchanged; `null` makes the
@@ -109,6 +123,14 @@ pub(crate) struct PatchDepartmentRequest {
     #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
     #[schema(value_type = Option<String>, required = false)]
     pub head_id: Option<Option<String>>,
+    /// An icon name or one emoji; `null` goes back to the automatic icon.
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub icon: Option<Option<String>>,
+    /// `null` goes back to the automatic color.
+    #[serde(default, deserialize_with = "crate::json_fields::deserialize_present")]
+    #[schema(value_type = Option<String>, required = false)]
+    pub color: Option<Option<String>>,
 }
 
 /// Lists the departments of the caller's organization in id order.
@@ -171,13 +193,17 @@ pub(crate) async fn create_department(
     OrgCaller(caller): OrgCaller,
     Json(request): Json<CreateDepartmentRequest>,
 ) -> Response {
+    let appearance = AppearancePatch::picked(request.icon, request.color);
     let input = CreateDepartment {
         name: request.name,
         parent_id: request.parent_id,
         head_id: request.head_id,
     };
     let service = DepartmentService::new(state.pool().clone());
-    match service.create(&caller, input).await {
+    match service
+        .create_with_appearance(&caller, input, &appearance)
+        .await
+    {
         Ok(dept) => (StatusCode::CREATED, Json(DepartmentResponse::from(dept))).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
@@ -212,6 +238,10 @@ pub(crate) async fn update_department(
         name: request.name,
         parent_id: request.parent_id,
         head_id: request.head_id,
+        appearance: AppearancePatch {
+            icon: request.icon,
+            color: request.color,
+        },
     };
     let service = DepartmentService::new(state.pool().clone());
     match service.update(&caller, department_id, input).await {

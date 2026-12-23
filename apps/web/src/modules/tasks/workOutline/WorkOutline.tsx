@@ -15,6 +15,8 @@ export interface OutlineItem extends OutlineSource {
   /** Type name as people read it: "Epic", "Content", "Approval". */
   kind: string;
   team?: string;
+  /** The colour of the team's icon; read from its name when absent. */
+  teamTone?: string;
   project?: { name: string; color?: string };
   status: { label: string; tone: string };
   /** Why the work cannot move. The pill then says "Blocked" and keeps the status in its tooltip. */
@@ -136,9 +138,9 @@ export const OutlineStatus: React.FC<{ item: Pick<OutlineItem, 'status' | 'block
   );
 };
 
-export const TeamCell: React.FC<{ name?: string }> = ({ name }) =>
+export const TeamCell: React.FC<{ name?: string; tone?: string }> = ({ name, tone }) =>
   name ? (
-    <span className={cn(teamVisual(name).tone, 'flex min-w-0 items-center gap-2')}>
+    <span className={cn(tone ?? teamVisual(name).tone, 'flex min-w-0 items-center gap-2')}>
       <span className="h-2 w-2 shrink-0 rounded-[3px] bg-[var(--ce-bar)]" aria-hidden="true" />
       <span className="truncate text-fg-2" title={name}>{name}</span>
     </span>
@@ -341,7 +343,7 @@ export const WorkOutline: React.FC<WorkOutlineProps> = ({
                 </span>
               </div>
               {showProject && <div role="gridcell" className={cn('min-w-0', FROM_LG)}><ProjectCell project={item.project} /></div>}
-              {!hideTeam && <div role="gridcell" className={cn('min-w-0', teamFrom)}><TeamCell name={item.team} /></div>}
+              {!hideTeam && <div role="gridcell" className={cn('min-w-0', teamFrom)}><TeamCell name={item.team} tone={item.teamTone} /></div>}
               <div
                 role="gridcell"
                 className="flex min-w-0 @max-[480px]:col-start-1 @max-[480px]:row-start-2 @max-[480px]:pl-(--outline-indent)"

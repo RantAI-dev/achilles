@@ -4,6 +4,7 @@ use serde_json::json;
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
+use crate::appearance::{Appearance, AppearancePatch};
 use crate::caller::Caller;
 use crate::error::ContactsError;
 use crate::members::is_eligible as is_eligible_member;
@@ -36,6 +37,7 @@ macro_rules! select_department_columns {
                    AND om.deactivated_at IS NULL \
                    AND u.status IN ('active', 'invited') \
                    AND om.role <> 'guest') AS member_count, \
+                d.icon, d.color, \
                 to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS created_at, \
                 to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"') AS updated_at \
          FROM departments d \
@@ -52,6 +54,7 @@ pub struct Department {
     pub parent_id: Option<Uuid>,
     pub head_id: Option<Uuid>,
     pub member_count: i64,
+    pub appearance: Appearance,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -71,6 +74,7 @@ pub struct UpdateDepartment {
     pub name: Option<Option<String>>,
     pub parent_id: Option<Option<String>>,
     pub head_id: Option<Option<String>>,
+    pub appearance: AppearancePatch,
 }
 
 /// Department tree operations scoped to the caller's organization.
@@ -84,19 +88,30 @@ enum Patch<T> {
     Set(T),
 }
 
+/// The locked department row: name, parent, head, icon, colour.
+type ExistingDepartment = (
+    String,
+    Option<Uuid>,
+    Option<Uuid>,
+    Option<String>,
+    Option<String>,
+);
+
 type DepartmentRow = (
     Uuid,
     String,
     Option<Uuid>,
     Option<Uuid>,
     i64,
+    Option<String>,
+    Option<String>,
     String,
     String,
 );
 
 impl From<DepartmentRow> for Department {
     fn from(
-        (id, name, parent_id, head_id, member_count, created_at, updated_at): DepartmentRow,
+        (id, name, parent_id, head_id, member_count, icon, color, created_at, updated_at): DepartmentRow,
     ) -> Self {
         Self {
             id,
@@ -104,6 +119,7 @@ impl From<DepartmentRow> for Department {
             parent_id,
             head_id,
             member_count,
+            appearance: Appearance::stored(icon, color),
             created_at,
             updated_at,
         }
@@ -151,6 +167,17 @@ impl DepartmentService {
         self.create_with_id(caller, Uuid::now_v7(), input).await
     }
 
+    /// [`Self::create`] with the icon and colour picked in the create form.
+    pub async fn create_with_appearance(
+        &self,
+        caller: &Caller,
+        input: CreateDepartment,
+        appearance: &AppearancePatch,
+    ) -> Result<Department, ContactsError> {
+        self.create_inner(caller, Uuid::now_v7(), input, appearance)
+            .await
+    }
+
     /// Creates a department with a caller-supplied `department_id`.
     ///
     /// `seed-dev` only; HTTP handlers never call this.
@@ -159,6 +186,17 @@ impl DepartmentService {
         caller: &Caller,
         department_id: Uuid,
         input: CreateDepartment,
+    ) -> Result<Department, ContactsError> {
+        self.create_inner(caller, department_id, input, &AppearancePatch::default())
+            .await
+    }
+
+    async fn create_inner(
+        &self,
+        caller: &Caller,
+        department_id: Uuid,
+        input: CreateDepartment,
+        appearance: &AppearancePatch,
     ) -> Result<Department, ContactsError> {
         caller.require_not_guest()?;
         caller.require_org_admin()?;
@@ -173,6 +211,8 @@ impl DepartmentService {
         };
         let parent_id = parse_optional_uuid(input.parent_id, "/parentId", &mut errors);
         let head_id = parse_optional_uuid(input.head_id, "/headId", &mut errors);
+        appearance.validate(&mut errors);
+        let appearance = Appearance::default().patched(appearance);
 
         if let Some(hid) = head_id
             && !is_eligible_member(&self.pool, caller.org_id, hid).await?
@@ -219,14 +259,16 @@ impl DepartmentService {
         }
 
         sqlx::query(
-            "INSERT INTO departments (id, org_id, parent_id, name, head_id) \
-             VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO departments (id, org_id, parent_id, name, head_id, icon, color) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
         )
         .bind(department_id)
         .bind(caller.org_id)
         .bind(parent_id)
         .bind(&name)
         .bind(head_id)
+        .bind(appearance.icon())
+        .bind(appearance.color())
         .execute(&mut *tx)
         .await
         .map_err(map_department_db_error)?;
@@ -278,6 +320,7 @@ impl DepartmentService {
         };
         let parent_patch = parse_patch_uuid(input.parent_id, "/parentId", &mut errors);
         let head_patch = parse_patch_uuid(input.head_id, "/headId", &mut errors);
+        input.appearance.validate(&mut errors);
 
         if let Patch::Set(Some(hid)) = head_patch
             && !is_eligible_member(&self.pool, caller.org_id, hid).await?
@@ -297,8 +340,8 @@ impl DepartmentService {
         acquire_department_lock(&mut tx, caller.org_id).await?;
         caller.recheck(&mut tx).await?;
 
-        let existing = sqlx::query_as::<_, (String, Option<Uuid>, Option<Uuid>)>(
-            "SELECT name, parent_id, head_id \
+        let existing = sqlx::query_as::<_, ExistingDepartment>(
+            "SELECT name, parent_id, head_id, icon, color \
              FROM departments WHERE id = $1 AND org_id = $2 FOR UPDATE",
         )
         .bind(department_id)
@@ -307,7 +350,9 @@ impl DepartmentService {
         .await?
         .ok_or(ContactsError::NotFound)?;
 
-        let (old_name, old_parent_id, old_head_id) = existing;
+        let (old_name, old_parent_id, old_head_id, old_icon, old_color) = existing;
+        let old_appearance = Appearance::stored(old_icon, old_color);
+        let new_appearance = old_appearance.patched(&input.appearance);
         let new_name = match name_patch {
             Patch::Keep => old_name.clone(),
             Patch::Set(v) => v,
@@ -341,6 +386,7 @@ impl DepartmentService {
         if new_head_id != old_head_id {
             changed_fields.push("headId");
         }
+        changed_fields.extend(old_appearance.changed_fields(&new_appearance));
 
         if !changed_fields.is_empty() {
             if new_parent_id != old_parent_id
@@ -361,12 +407,15 @@ impl DepartmentService {
 
             sqlx::query(
                 "UPDATE departments \
-                 SET name = $1, parent_id = $2, head_id = $3, updated_at = now() \
-                 WHERE id = $4 AND org_id = $5",
+                 SET name = $1, parent_id = $2, head_id = $3, icon = $4, color = $5, \
+                     updated_at = now() \
+                 WHERE id = $6 AND org_id = $7",
             )
             .bind(&new_name)
             .bind(new_parent_id)
             .bind(new_head_id)
+            .bind(new_appearance.icon())
+            .bind(new_appearance.color())
             .bind(department_id)
             .bind(caller.org_id)
             .execute(&mut *tx)

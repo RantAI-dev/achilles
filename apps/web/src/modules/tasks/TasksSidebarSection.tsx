@@ -238,7 +238,7 @@ const LocalSidebar: React.FC = () => {
                     onClick={() => openTeam(team.id)}
                     className={itemClass(active)}
                   >
-                    <TeamIcon name={team.name} />
+                    <TeamIcon name={team.name} id={team.id} />
                     <span className="truncate">{team.name}</span>
                   </button>
                   <button type="button" onClick={() => surface.teams.togglePin(team.id)}

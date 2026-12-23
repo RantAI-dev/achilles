@@ -1,3 +1,5 @@
+import type { Appearance } from '../lib/appearance';
+
 export type AppMode = 'prototype' | 'docs';
 
 export type ModuleId =
@@ -37,7 +39,7 @@ export interface UserProfile {
   avatarColor: string;
 }
 
-export interface Team {
+export interface Team extends Appearance {
   id: string;
   name: string;
   handle: string; // e.g. 'product', 'engineering', 'design', 'finance'
