@@ -82,7 +82,7 @@ describe('the bar', () => {
     tap(button('Previous slide'));
     expect(onScreen()).toEqual(['Slide 1, Welcome']);
     tap(button('End presenting'));
-    expect(ends.calls).toEqual([undefined]);
+    expect(ends.calls).toStrictEqual([undefined]);
   });
 
   it('takes no focus from the slide with a press, and gets Enter once the keys are in it', () => {

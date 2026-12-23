@@ -22,9 +22,9 @@ describe('which slide is shown', () => {
     press('Backspace');
     expect(onScreen()).toEqual(['Slide 4, Thanks']);
     press('PageDown');
-    expect(ends.calls).toEqual([]);
+    expect(ends.calls).toStrictEqual([]);
     press('Enter');
-    expect(ends.calls).toEqual([undefined]);
+    expect(ends.calls).toStrictEqual([undefined]);
   });
 
   it('goes by each key of next and back, and to either end', () => {
@@ -69,7 +69,7 @@ describe('which slide is shown', () => {
     }
     press('b');
     press('Escape');
-    expect(ends.calls).toEqual([undefined]);
+    expect(ends.calls).toStrictEqual([undefined]);
   });
 
   it('ends on Escape, and lets nothing below get a key', () => {
@@ -81,7 +81,7 @@ describe('which slide is shown', () => {
     press('k', { ctrlKey: true });
     expect(below).toEqual([]);
     expect(press('k', { ctrlKey: true })).toBe(true);
-    expect(ends.calls).toEqual([undefined]);
+    expect(ends.calls).toStrictEqual([undefined]);
     for (const node of [window, document]) node.removeEventListener('keydown', listen as EventListener);
   });
 
