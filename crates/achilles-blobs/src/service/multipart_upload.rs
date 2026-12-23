@@ -97,7 +97,7 @@ pub(super) struct UploadRow {
     pub(super) upload: MultipartUpload,
     pub(super) storage_key: String,
     pub(super) upload_id: String,
-    expired: bool,
+    pub(super) expired: bool,
     now_ms: i64,
     expires_at_ms: i64,
 }

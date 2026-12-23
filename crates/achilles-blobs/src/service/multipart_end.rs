@@ -48,6 +48,53 @@ pub(super) enum Ended {
     Untouched,
 }
 
+/// An upload that ends without becoming a file: `aborted` or `failed`.
+pub(super) struct Ending<'a> {
+    pub(super) org_id: Uuid,
+    pub(super) blob_id: Uuid,
+    pub(super) state: MultipartState,
+    pub(super) storage_key: &'a str,
+    pub(super) upload_id: &'a str,
+    /// How long the drain waits before its first try.
+    pub(super) delay: Duration,
+}
+
+/// Fails the blob, releases its reservation, moves the upload to its end state and queues the key.
+/// The caller holds the organization and the upload row, and writes the audit row.
+pub(super) async fn take_back(
+    conn: &mut PgConnection,
+    guard: &dyn BlobQuotaGuard,
+    ending: Ending<'_>,
+) -> Result<(), BlobError> {
+    let (org_id, blob_id) = (ending.org_id, ending.blob_id);
+    guard.lock_org_storage(conn, org_id).await?;
+    guard.release(conn, org_id, blob_id).await?;
+    sqlx::query(
+        "UPDATE blobs SET status = 'failed', updated_at = now() WHERE org_id = $1 AND id = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query(
+        "UPDATE blob_multipart_uploads \
+         SET state = $3, next_verify_at = NULL, verify_lease_until = NULL, updated_at = now() \
+         WHERE org_id = $1 AND blob_id = $2",
+    )
+    .bind(org_id)
+    .bind(blob_id)
+    .bind(ending.state.as_str())
+    .execute(&mut *conn)
+    .await?;
+    enqueue_orphan_key(
+        conn,
+        ending.storage_key,
+        Some(ending.upload_id),
+        ending.delay,
+    )
+    .await
+}
+
 /// Moves an `open` upload to `aborted` in one transaction: the blob fails, the reservation is
 /// released and the key is queued.
 pub(super) async fn end_open_upload(
@@ -84,24 +131,15 @@ pub(super) async fn end_open_upload(
         return Ok(Ended::Already(state));
     }
 
-    guard.lock_org_storage(&mut tx, org_id).await?;
-    guard.release(&mut tx, org_id, blob_id).await?;
-    sqlx::query(
-        "UPDATE blobs SET status = 'failed', updated_at = now() WHERE org_id = $1 AND id = $2",
-    )
-    .bind(org_id)
-    .bind(blob_id)
-    .execute(&mut *tx)
-    .await?;
-    sqlx::query(
-        "UPDATE blob_multipart_uploads SET state = 'aborted', updated_at = now() \
-         WHERE org_id = $1 AND blob_id = $2",
-    )
-    .bind(org_id)
-    .bind(blob_id)
-    .execute(&mut *tx)
-    .await?;
-    enqueue_orphan_key(&mut tx, &storage_key, Some(&upload_id), ABORT_DRAIN_DELAY).await?;
+    let ending = Ending {
+        org_id,
+        blob_id,
+        state: MultipartState::Aborted,
+        storage_key: &storage_key,
+        upload_id: &upload_id,
+        delay: ABORT_DRAIN_DELAY,
+    };
+    take_back(&mut tx, guard, ending).await?;
     let metadata = match by.expired_before {
         Some(_) => json!({ "reason": "upload_expired" }),
         None => json!({}),
