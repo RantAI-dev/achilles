@@ -502,3 +502,23 @@ async fn a_read_under_way_while_its_reader_is_removed_shows_nothing_that_came_af
         world.finish().await;
     }
 }
+
+#[tokio::test]
+async fn a_repeat_that_waits_while_its_creator_is_removed_from_the_chat_is_not_found() {
+    let world = World::new().await;
+    let creator = world.member("dimas").await;
+    let chat = world.channel(&world.owner, "Rollout", &[&creator]).await;
+    let request = || create_doc(&creator, chat, "Rollout checklist").keyed("rollout-1");
+    world.ok(request(), StatusCode::CREATED).await;
+    let (mut holder, pid) = world.holder().await;
+    let row = "SELECT 1 FROM org_members WHERE org_id = $1 AND user_id = $2 FOR UPDATE";
+    exec(&mut holder, row, &[world.org_id, creator.id]).await;
+    let (_, repeat) = world.behind(pid, request()).await;
+    remove_from_chat(&mut holder, chat, creator.id).await;
+    commit(holder).await;
+
+    let (status, body) = repeat.await.unwrap();
+    let refused = (StatusCode::NOT_FOUND, Some("not_found"));
+    assert_eq!((status, body["error"]["code"].as_str()), refused, "{body}");
+    world.finish().await;
+}

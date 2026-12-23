@@ -202,6 +202,27 @@ async fn post_card(
     Ok(())
 }
 
+/// A replay posts no card, so nothing else judges the chat again: a creator removed while it
+/// waited must not learn who is in the chat now. The lock holds a removal off until commit.
+async fn lock_roster_row(
+    conn: &mut PgConnection,
+    caller: &Caller,
+    conversation_id: Uuid,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "SELECT 1 FROM conversation_members \
+         WHERE conversation_id = $1 AND org_id = $2 AND user_id = $3 FOR KEY SHARE",
+    )
+    .bind(conversation_id)
+    .bind(caller.org_id)
+    .bind(caller.user_id)
+    .fetch_optional(conn)
+    .await
+    .map_err(database)?
+    .map(drop)
+    .ok_or_else(|| ApiError::new(ErrorCode::NotFound))
+}
+
 /// One transaction: the key, the Workspace rows, then the chat counter. Nothing inside it asks
 /// the pool for a second connection.
 async fn create(
@@ -255,7 +276,9 @@ async fn create(
     }
     // Either way the membership is locked and judged again; the session's copy may be stale.
     let actor = if replay {
-        workspace.lock_chat_doc_creator(&mut tx, &actor).await?
+        let locked = workspace.lock_chat_doc_creator(&mut tx, &actor).await?;
+        lock_roster_row(&mut tx, caller, conversation_id).await?;
+        locked
     } else {
         workspace
             .create_chat_doc(&mut tx, &actor, asset_id, title, conversation_id)

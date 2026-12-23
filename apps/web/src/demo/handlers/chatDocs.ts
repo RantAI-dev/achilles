@@ -81,6 +81,10 @@ export async function handleCreateChatDoc(ctx: RequestContext): Promise<Response
 
   const read = await readShaped(ctx, (obj) => (Object.keys(obj).every((k) => k === 'title') ? { title: obj.title } : null));
   if (!read.ok) return read.response;
+  // The roster may have changed while the body was on its way.
+  if (!requireConversationMember(ctx.store, conversationId, caller.orgId, caller.userId)) {
+    return errorResponse('not_found', ctx.requestId);
+  }
   const errors: FieldError[] = [];
   const title = typeof read.value.title === 'string' ? validTitle(read.value.title) : null;
   if (title === null) errors.push(fieldError('/title', 'invalid', 'Title must be between 1 and 255 characters.'));
