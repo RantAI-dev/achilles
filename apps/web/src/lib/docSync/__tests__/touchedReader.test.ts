@@ -210,3 +210,110 @@ describe('a reader that throws', () => {
     expect(rowsOf(h.room.doc).toArray()).toEqual(['first', 'after']);
   });
 });
+
+describe('the tab keeps the text read well when the reader fails later', () => {
+  const ways = [
+    [
+      'throws',
+      (): PmNode[] => {
+        throw new Error('bad reader');
+      },
+    ],
+    ['returns nothing', () => undefined as unknown as PmNode[]],
+  ] as const;
+
+  /** A live document whose reader can be broken and mended, then cut off so that changes stay unsent. */
+  async function failing(fail: () => PmNode[]) {
+    const state = { broken: false };
+    const s = await live((doc, updates) => (state.broken ? fail() : readSheet(doc, updates)));
+    await s.cutOff();
+    const set = async (key: string, value: string) => {
+      cellsOf(docOf(s.session)).set(key, value);
+      await s.h.advance(300);
+    };
+    return { ...s, state, set };
+  }
+
+  for (const [way, fail] of ways) {
+    test(`when it ${way}: keeps them, says not stored, and writes all again on a good read`, async () => {
+      const { sessions, stored, state, set } = await failing(fail);
+      await set('A1', 'Costs');
+      expect(stored()).toEqual([['A1=Costs']]);
+      expect(sessions.allStored()).toBe(true);
+
+      state.broken = true;
+      await set('B2', '1');
+      expect(stored()).toEqual([['A1=Costs']]);
+      expect(sessions.allStored()).toBe(false);
+
+      state.broken = false;
+      await set('B3', '2');
+      expect(stored()).toEqual([['A1=Costs', 'B2=1', 'B3=2']]);
+      expect(sessions.allStored()).toBe(true);
+    });
+  }
+
+  test('keeps them after the blocks of an open recovery', async () => {
+    const { h, tab, session, sessions, stored, cutOff, state, set } = await failing(ways[0][1]);
+    cellsOf(docOf(session)).set('B2', '12');
+    h.room.nextUpdate({ refuse: 4400 });
+    tab.setOnline(true);
+    await h.advance(5_000);
+    session.continueEditing();
+    await h.settle();
+    await cutOff();
+    await set('A1', 'Costs');
+    expect(stored()).toEqual([['B2=12', 'A1=Costs']]);
+
+    state.broken = true;
+    await set('B3', '2');
+    expect(stored()).toEqual([['B2=12', 'A1=Costs']]);
+    expect(sessions.allStored()).toBe(false);
+  });
+
+  test('says not stored when the first read fails', async () => {
+    const { sessions, stored, state, set } = await failing(ways[0][1]);
+    state.broken = true;
+    await set('B2', '1');
+    expect(stored()).toEqual([[]]);
+    expect(sessions.allStored()).toBe(false);
+
+    state.broken = false;
+    await set('B3', '2');
+    expect(stored()).toEqual([['B2=1', 'B3=2']]);
+    expect(sessions.allStored()).toBe(true);
+  });
+
+  test('drops them once the queue is empty', async () => {
+    const { h, tab, stored, cutOff, state, set } = await failing(ways[0][1]);
+    await set('A1', 'Costs');
+    tab.setOnline(true);
+    await h.advance(5_000);
+    expect(stored()).toEqual([]);
+
+    await cutOff();
+    state.broken = true;
+    await set('B2', '1');
+    expect(stored()).toEqual([[]]);
+  });
+
+  test('keeps them when the session is destroyed and the reader returns nothing', async () => {
+    const { session, sessions, stored, state, set } = await failing(ways[1][1]);
+    await set('A1', 'Costs');
+    state.broken = true;
+    cellsOf(docOf(session)).set('B2', '1');
+    expect(session.unsentCopy()).toEqual({ blocks: [], deletionsLost: true });
+    expect(() => sessions.destroyAll()).not.toThrow();
+    expect(stored()).toEqual([['A1=Costs']]);
+  });
+
+  test('offers an empty recovery when the reader returns nothing', async () => {
+    const { h, tab, session, state } = await failing(ways[1][1]);
+    state.broken = true;
+    cellsOf(docOf(session)).set('A1', 'Costs');
+    h.room.nextUpdate({ refuse: 4400 });
+    tab.setOnline(true);
+    await h.advance(5_000);
+    expect(session.getSnapshot().recovery).toEqual({ blocks: [], deletionsLost: true });
+  });
+});

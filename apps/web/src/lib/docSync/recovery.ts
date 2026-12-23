@@ -185,17 +185,21 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
 
 const readTextBlocks: TouchedReader = (doc, updates) => blocksToPm(touchedBlocks(doc, updates));
 
+/** Null when the reader failed, which is not the same as finding nothing. */
+export type BlockRead = (doc: Y.Doc, updates: readonly Uint8Array[]) => PmNode[] | null;
+
 /**
- * The reader of a document: its own, or the one for text. A reader of its own that throws gives an
- * empty copy, so the rest of the person's work and the session go on.
+ * The reader of a document: its own, or the one for text. A reader of its own that fails must not
+ * end the session, so it answers null and each caller says what is left of the person's work.
  */
-export function readerFor(own?: TouchedReader): TouchedReader {
+export function readerFor(own?: TouchedReader): BlockRead {
   if (!own) return readTextBlocks;
   return (doc, updates) => {
     try {
-      return own(doc, updates);
+      const blocks: unknown = own(doc, updates);
+      return Array.isArray(blocks) ? (blocks as PmNode[]) : null;
     } catch {
-      return [];
+      return null;
     }
   };
 }

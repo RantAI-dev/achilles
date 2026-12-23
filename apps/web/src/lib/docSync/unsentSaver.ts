@@ -1,7 +1,8 @@
 // Throttled persistence of unsent blocks and open recovery copies in the tab's store.
 import type * as Y from 'yjs';
 import type { PmNode } from '../docCodec';
-import type { DocClock, RecoveryCopy, TouchedReader, UnsentTextStore } from './types';
+import type { BlockRead } from './recovery';
+import type { DocClock, RecoveryCopy, UnsentTextStore } from './types';
 
 const SAVE_INTERVAL_MS = 300;
 
@@ -11,6 +12,8 @@ export class UnsentSaver {
   private dirty = false;
   private saved = true;
   private destroyed = false;
+  /** The blocks of the queue as last read well, saved again when a read fails. */
+  private lastRead: PmNode[] = [];
   private seen: unknown[] = [null, null, 0, null];
 
   constructor(
@@ -19,7 +22,7 @@ export class UnsentSaver {
     private readonly title: string,
     private readonly store: UnsentTextStore,
     private readonly clock: DocClock,
-    private readonly touched: TouchedReader,
+    private readonly read: BlockRead,
     private readonly getState: () => {
       doc: Y.Doc | null;
       queued: readonly Uint8Array[];
@@ -35,6 +38,7 @@ export class UnsentSaver {
   /** Called on every change of the session, so no way of changing the unsent text is missed. */
   observe(): void {
     const { queued, recovery } = this.getState();
+    if (queued.length === 0) this.lastRead = [];
     const now = [queued[0] ?? null, queued.at(-1) ?? null, queued.length, recovery];
     if (now.every((value, i) => value === this.seen[i])) return;
     this.seen = now;
@@ -77,18 +81,24 @@ export class UnsentSaver {
     if (queued.length === 0 && recovery === null) return this.forget();
     const blocks: PmNode[] = [];
     if (recovery) blocks.push(...recovery.blocks);
+    let failed = false;
     if (doc && queued.length > 0) {
-      blocks.push(...this.touched(doc, queued));
+      const read = this.read(doc, queued);
+      if (read) this.lastRead = read;
+      else failed = true;
+      blocks.push(...this.lastRead);
     }
     this.dirty = false;
     this.lastSavedAt = this.clock.now();
-    this.saved = this.store.save({
+    const written = this.store.save({
       userId: this.userId,
       assetId: this.assetId,
       title: this.title,
       blocks,
       savedAt: this.lastSavedAt,
     });
+    // What the store holds is behind the queue, so closing the page must still ask.
+    this.saved = written && !failed;
   }
 
   private clearTimer(): void {
