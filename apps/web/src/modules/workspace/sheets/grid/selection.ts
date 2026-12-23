@@ -1,4 +1,5 @@
 import type { Axis } from './axisGeometry';
+import { mergeIndex } from './mergeIndex';
 import type { Area, GridSelection, Pos } from './types';
 
 /** What moving and selecting need to know about a sheet. */
@@ -25,14 +26,11 @@ export function areaOf(a: Pos, b: Pos): Area {
 export const contains = (area: Area, row: number, col: number): boolean =>
   row >= area.top && row <= area.bottom && col >= area.left && col <= area.right;
 
-export const intersects = (a: Area, b: Area): boolean =>
-  a.left <= b.right && a.right >= b.left && a.top <= b.bottom && a.bottom >= b.top;
-
 export const sameArea = (a: Area, b: Area): boolean =>
   a.top === b.top && a.left === b.left && a.bottom === b.bottom && a.right === b.right;
 
 export const mergeAt = (merges: readonly Area[], row: number, col: number): Area | undefined =>
-  merges.find((merge) => contains(merge, row, col));
+  mergeIndex(merges).at(row, col);
 
 /** The cell that holds a merge's content, or the cell itself. */
 export function anchorOf(merges: readonly Area[], pos: Pos): Pos {
@@ -40,26 +38,7 @@ export function anchorOf(merges: readonly Area[], pos: Pos): Pos {
   return merge ? { row: merge.top, col: merge.left } : pos;
 }
 
-export function growToMerges(area: Area, merges: readonly Area[]): Area {
-  let grown = area;
-  for (let again = true; again; ) {
-    again = false;
-    for (const merge of merges) {
-      if (!intersects(grown, merge)) continue;
-      const next = {
-        top: Math.min(grown.top, merge.top),
-        left: Math.min(grown.left, merge.left),
-        bottom: Math.max(grown.bottom, merge.bottom),
-        right: Math.max(grown.right, merge.right),
-      };
-      if (!sameArea(next, grown)) {
-        grown = next;
-        again = true;
-      }
-    }
-  }
-  return grown;
-}
+export const growToMerges = (area: Area, merges: readonly Area[]): Area => mergeIndex(merges).grow(area);
 
 export function selectRange(merges: readonly Area[], from: Pos, to: Pos): GridSelection {
   const anchor = anchorOf(merges, from);
