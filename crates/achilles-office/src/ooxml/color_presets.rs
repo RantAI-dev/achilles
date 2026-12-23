@@ -36,6 +36,7 @@ const PRESETS: [(&str, u32); 140] = [
     ("darkOrchid", 0x9932CC),
     ("darkRed", 0x8B0000),
     ("darkSalmon", 0xE9967A),
+    // ECMA-376 prints 143,188,139 for `dkSeaGreen`; CSS differs and we follow CSS.
     ("darkSeaGreen", 0x8FBC8F),
     ("darkSlateBlue", 0x483D8B),
     ("darkSlateGray", 0x2F4F4F),
@@ -69,6 +70,7 @@ const PRESETS: [(&str, u32); 140] = [
     ("lightBlue", 0xADD8E6),
     ("lightCoral", 0xF08080),
     ("lightCyan", 0xE0FFFF),
+    // ECMA-376 prints 250,250,120 for `ltGoldenrodYellow`; CSS differs and we follow CSS.
     ("lightGoldenrodYellow", 0xFAFAD2),
     ("lightGray", 0xD3D3D3),
     ("lightGreen", 0x90EE90),
