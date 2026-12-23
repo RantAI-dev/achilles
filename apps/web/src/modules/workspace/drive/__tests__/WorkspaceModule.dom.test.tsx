@@ -116,6 +116,8 @@ describe('Drive page on the demo door', () => {
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => (item.textContent ?? '').trim())).toEqual([
       'Upload files',
+      // The demo builds no import, so the item is there and disabled.
+      'Import a Word documentNeeds a server',
       'Document',
       'Spreadsheet',
       'Presentation',

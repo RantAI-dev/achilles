@@ -485,6 +485,7 @@ const WorkspaceScreens: React.FC<{ driveUploads: DriveUploadsHandle }> = ({ driv
           onOpenBaseTemplate={openBaseTemplateModal}
           canUpload={canUpload}
           onUploadFiles={handleUploadFiles}
+          importPlace={{ spaceId: selectedSpaceId, onOpenAsset: setActiveAssetId }}
           showSort={!isRecent && !isTrash}
           inTrash={isTrash}
           inSpace={Boolean(selectedSpaceId)}
