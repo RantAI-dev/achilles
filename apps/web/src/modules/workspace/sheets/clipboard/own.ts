@@ -3,7 +3,7 @@ import {
 } from './limits';
 import { readStyle } from './ownStyle';
 import { entries, field, must, number, record, text, whole } from './ownValues';
-import type { Area, ClipCell, ClipSource, ClipTable, StoredCell } from './types';
+import type { Area, ClipCell, ClipSource, ClipTable, Dropped, StoredCell } from './types';
 
 const VERSION = 1;
 const KEY = /^([1-9]\d{0,5}):([1-9]\d{0,4})$/;
@@ -18,33 +18,56 @@ export function toOwn({ rows, cols, cells, merges, colSizes, source }: ClipTable
   return JSON.stringify({ version: VERSION, rows, cols, cells: [...cells], merges, colSizes, source });
 }
 
-function formula(value: unknown, max: number): string {
-  const read = text(value, max);
-  must(read.startsWith('='));
-  return read;
+function string(value: unknown): string {
+  must(typeof value === 'string');
+  return value;
 }
 
-function stored(value: unknown): StoredCell {
+/** Whether a formula is taken. One that is not costs only itself, never the paste. */
+const takes = (formula: string, max: number) => formula.startsWith('=') && formula.length <= max;
+
+/** `null` for a formula that is not taken. */
+function stored(value: unknown): StoredCell | null {
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return number(value);
   if (typeof value === 'string') {
     must(value !== '');
-    // One more than a text holds, for the `'` that escapes it.
-    return value.startsWith('=') ? formula(value, MAX_FORMULA) : text(value, MAX_TEXT + 1);
+    if (value.startsWith('=')) return takes(value, MAX_FORMULA) ? value : null;
+    // The `'` that escapes a text comes on top of it.
+    return text(value, value.startsWith("'") ? MAX_TEXT + 1 : MAX_TEXT);
   }
   const array = record(value);
   const to = text(field(array, 'to'), 33);
   must(Object.keys(array).length === 2 && ARRAY_END.test(to));
-  return { f: formula(field(array, 'f'), MAX_FORMULA), to };
+  const f = string(field(array, 'f'));
+  return takes(f, MAX_FORMULA) ? { f, to } : null;
 }
 
-function cell(value: unknown): ClipCell {
+const holdsFormula = (held: StoredCell) => typeof held === 'object' || (typeof held === 'string' && held.startsWith('='));
+
+function cell(value: unknown, dropped: Set<Dropped>): ClipCell {
   const from = record(value);
   const read: ClipCell = { text: text(field(from, 'text'), MAX_TEXT) };
-  if (Object.hasOwn(from, 'stored')) read.stored = stored(from.stored);
-  if (Object.hasOwn(from, 'formula')) read.formula = formula(from.formula, MAX_TEXT);
-  if (Object.hasOwn(from, 'r1c1')) read.r1c1 = formula(from.r1c1, MAX_FORMULA);
-  if (Object.hasOwn(from, 'value')) {
+  let refused = false;
+  if (Object.hasOwn(from, 'stored')) {
+    const held = stored(from.stored);
+    if (held === null) refused = true;
+    else read.stored = held;
+  }
+  for (const [name, max] of [['formula', MAX_TEXT], ['r1c1', MAX_FORMULA]] as const) {
+    if (!Object.hasOwn(from, name)) continue;
+    const written = string(from[name]);
+    if (takes(written, max)) read[name] = written;
+    else refused = true;
+  }
+  // One form of a formula without the others would not say the same, so all of them go.
+  if (refused) {
+    dropped.add('formulas');
+    delete read.formula;
+    delete read.r1c1;
+    if (read.stored !== undefined && holdsFormula(read.stored)) delete read.stored;
+  }
+  if (Object.hasOwn(from, 'value') && from.value !== '') {
     const held = from.value;
     read.value = typeof held === 'boolean' ? held : typeof held === 'string' ? text(held, MAX_TEXT) : number(held);
   }
@@ -52,13 +75,13 @@ function cell(value: unknown): ClipCell {
   return read;
 }
 
-function cellsOf(value: unknown, rows: number, cols: number): Map<string, ClipCell> {
+function cellsOf(value: unknown, rows: number, cols: number, dropped: Set<Dropped>): Map<string, ClipCell> {
   const cells = new Map<string, ClipCell>();
   for (const entry of entries(value, MAX_CELLS)) {
     const [key, held] = entries(entry, 2);
     const place = KEY.exec(text(key, 12));
     must(place !== null && Number(place[1]) <= rows && Number(place[2]) <= cols && !cells.has(place[0]));
-    cells.set(place[0], cell(held));
+    cells.set(place[0], cell(held, dropped));
   }
   return cells;
 }
@@ -103,9 +126,11 @@ function table(value: unknown): ClipTable {
   must(field(from, 'version') === VERSION);
   const rows = whole(field(from, 'rows'), 1, MAX_ROWS);
   const cols = whole(field(from, 'cols'), 1, MAX_COLS);
+  const dropped = new Set<Dropped>();
   const read: ClipTable = {
-    rows, cols, cells: cellsOf(field(from, 'cells'), rows, cols), merges: mergesOf(field(from, 'merges'), rows, cols),
+    rows, cols, cells: cellsOf(field(from, 'cells'), rows, cols, dropped), merges: mergesOf(field(from, 'merges'), rows, cols),
   };
+  if (dropped.size) read.dropped = [...dropped];
   if (Object.hasOwn(from, 'colSizes')) {
     read.colSizes = entries(from.colSizes, cols).map((size) => {
       if (size === null) return undefined;
