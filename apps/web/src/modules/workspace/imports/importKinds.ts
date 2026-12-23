@@ -8,6 +8,8 @@ export interface OfficeImportKind {
   files: readonly { ending: string; format: OfficeImportFormat; maxBytes: number }[];
   /** Words for the feature keys an import reports as left out or changed. */
   leftOut: Readonly<Record<string, string>>;
+  /** The only screen that shows the result, when a browser has to choose it; without it, no entry. */
+  opensIn?: 'sheet-editor';
 }
 
 const MIB = 1024 * 1024;
@@ -46,8 +48,17 @@ export const WORD_IMPORT_KIND: OfficeImportKind = {
   },
 };
 
+export const CSV_IMPORT_KIND: OfficeImportKind = {
+  id: 'csv',
+  menuLabel: 'Import a CSV file',
+  title: 'Import a CSV file',
+  files: [{ ending: '.csv', format: 'csv', maxBytes: 10 * MIB }],
+  leftOut: {},
+  opensIn: 'sheet-editor',
+};
+
 /**
  * The kinds the menu offers. `office.import` is announced once any format imports, so a kind is
  * added here by the change that gives the server its importer; before that its start answers 400.
  */
-export const OFFICE_IMPORT_KINDS: readonly OfficeImportKind[] = [];
+export const OFFICE_IMPORT_KINDS: readonly OfficeImportKind[] = [CSV_IMPORT_KIND];
