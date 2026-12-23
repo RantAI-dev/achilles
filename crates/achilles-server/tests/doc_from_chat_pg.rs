@@ -21,7 +21,7 @@ use achilles_perm::{
 use achilles_server::access_frames::{AssetTrashedHandler, PermissionRevokedHandler};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
-use sqlx::Row;
+use sqlx::{PgConnection, Row};
 use support::{Person, World, call, comment, commit, create_doc, exec, id_of, logged};
 use uuid::Uuid;
 
@@ -454,4 +454,51 @@ async fn a_grant_of_an_unknown_subject_type_is_left_out_and_fails_nothing() {
         .ok(comment(&world.owner, doc), StatusCode::CREATED)
         .await;
     world.finish().await;
+}
+
+/// What a removal writes, on the connection that holds a request.
+async fn remove_from_chat(holder: &mut PgConnection, chat: Uuid, user: Uuid) {
+    let roster = "DELETE FROM conversation_members WHERE conversation_id = $1 AND user_id = $2";
+    assert_eq!(exec(holder, roster, &[chat, user]).await, 1);
+    let tuple = "DELETE FROM permission_tuples WHERE object_type = 'conversation' \
+                 AND object_id = $1 AND subject_id = $2";
+    assert_eq!(exec(holder, tuple, &[chat, user]).await, 1);
+}
+
+#[tokio::test]
+async fn a_read_under_way_while_its_reader_is_removed_shows_nothing_that_came_after() {
+    for listed in [true, false] {
+        let world = World::new().await;
+        let reader = world.member("sari").await;
+        let chat = world.channel(&world.owner, "Site crew", &[&reader]).await;
+        let shared = world.doc_from(&world.owner, chat, "Site report").await;
+        let private = world.asset(&world.owner, "doc", "Budget").await;
+        let uri = if listed {
+            "/v1/workspace/assets?view=shared_with_me".to_owned()
+        } else {
+            format!("/v1/workspace/assets/{shared}")
+        };
+        // The read has judged the reader's chats and waits here to read the assets.
+        let (mut holder, pid) = world.holder().await;
+        let lock = "LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE";
+        exec(&mut holder, lock, &[]).await;
+        let (_, read) = world.behind(pid, call(&reader, "GET", uri, None)).await;
+        remove_from_chat(&mut holder, chat, reader.id).await;
+        let rename = "UPDATE workspace_assets SET title = 'Renamed afterwards' WHERE id = $1";
+        exec(&mut holder, rename, &[shared]).await;
+        let grant = "INSERT INTO workspace_asset_grants (id, org_id, asset_id, subject_type, \
+                     subject_id, role) \
+                     VALUES (gen_random_uuid(), $1, $2, 'conversation', $3, 'editor')";
+        exec(&mut holder, grant, &[world.org_id, private, chat]).await;
+        commit(holder).await;
+
+        let (status, body) = read.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let titles: Vec<&Value> = match body["data"].as_array() {
+            Some(rows) => rows.iter().map(|row| &row["title"]).collect(),
+            None => vec![&body["title"]],
+        };
+        assert_eq!(titles, ["Site report"], "listed: {listed}");
+        world.finish().await;
+    }
 }
