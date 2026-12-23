@@ -204,3 +204,11 @@ required-features = ["pg-tests"]
 [[test]]
 name = "asset_images_pg"
 required-features = ["pg-tests"]
+
+[[test]]
+name = "chat_grant_name_pg"
+required-features = ["pg-tests"]
+
+[[test]]
+name = "doc_from_chat_pg"
+required-features = ["pg-tests"]
