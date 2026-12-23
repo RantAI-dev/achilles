@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use yrs::undo::UndoManager;
-use yrs::{Any, Array, ArrayPrelim, ArrayRef, Map, MapRef, Out};
+use yrs::{Any, Array, ArrayPrelim, ArrayRef, Map, MapPrelim, MapRef, Out};
 
 use super::*;
 
@@ -70,8 +70,18 @@ impl Writer {
         self.doc.transact().get_map("m").unwrap()
     }
 
+    /// The map after the lists in `lists`, which is never deleted either.
+    fn nested_map(&self) -> MapRef {
+        let txn = self.doc.transact();
+        let lists = txn.get_array("lists").unwrap();
+        match lists.get(&txn, 3) {
+            Some(Out::YMap(map)) => map,
+            other => panic!("not a map: {other:?}"),
+        }
+    }
+
     fn step(&mut self, random: &mut Random) {
-        match random.below(10) {
+        match random.below(12) {
             0..=2 => {
                 let list = self.list(random);
                 let mut txn = self.doc.transact_mut_with("local");
@@ -108,8 +118,18 @@ impl Writer {
             7 => {
                 self.undo.undo_blocking();
             }
-            _ => {
+            8 | 9 => {
                 self.undo.redo_blocking();
+            }
+            _ => {
+                let map = self.nested_map();
+                let key = format!("k{}", random.below(4));
+                let mut txn = self.doc.transact_mut_with("local");
+                if random.below(3) == 0 {
+                    map.remove(&mut txn, &key);
+                } else {
+                    map.insert(&mut txn, key, Any::Null);
+                }
             }
         }
     }
@@ -215,6 +235,7 @@ fn server() -> Doc {
     for _ in 0..3 {
         lists.push_back(&mut txn, ArrayPrelim::from([1, 2, 3]));
     }
+    lists.push_back(&mut txn, MapPrelim::default());
     root.insert_range(&mut txn, 0, [1, 2, 3, 4]);
     map.insert(&mut txn, "k0", Any::Null);
     drop(txn);
@@ -265,6 +286,7 @@ fn the_index_never_counts_short_and_a_new_build_is_exact() {
         let recounted = Room::load(copy(&room.doc, SERVER + 2));
         assert_eq!(recounted.blocks.drift(), 0);
         assert_eq!(compare(&recounted, 600), 0);
+        assert!(!recounted.blocks.keys.is_empty());
         let (_, places) = places_of(&recounted.doc, &recounted.blocks);
         assert_eq!(recounted.blocks.places, places);
     }
