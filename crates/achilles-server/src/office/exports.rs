@@ -1,6 +1,8 @@
-//! The one way a finished Office export reaches a person.
+//! The one way a finished Office export of Sheets, Slides or Word reaches a person
+//! (docs/ARCHITECTURE.md §4.6). A caller holds its Office permit around rendering the file and
+//! around [`store_export`].
 
-use achilles_blobs::BlobService;
+use achilles_blobs::{BlobError, BlobService};
 use achilles_core::asset_kind::AssetKind;
 use achilles_core::error::ApiError;
 use achilles_core::error_codes::ErrorCode;
@@ -10,6 +12,12 @@ use bytes::Bytes;
 use serde::Serialize;
 use uuid::Uuid;
 
+const MIB: u64 = 1_048_576;
+/// The longest filename the blob layer takes, in characters.
+const MAX_FILENAME_CHARS: usize = 255;
+/// What a client waits before it asks again when the object store did not answer.
+const STORE_RETRY_AFTER_SECONDS: u64 = 5;
+
 /// Something the source holds that the exported file does not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct DroppedFeature {
@@ -17,7 +25,7 @@ pub struct DroppedFeature {
     pub count: u64,
 }
 
-/// A stored export and where to fetch it.
+/// A stored export and where to fetch it, for 300 seconds.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OfficeExportView {
@@ -26,21 +34,93 @@ pub struct OfficeExportView {
     pub filename: String,
     pub url: String,
     pub url_expires_at: String,
+    /// Left out when nothing was dropped.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub dropped: Vec<DroppedFeature>,
 }
 
-#[allow(clippy::too_many_arguments, clippy::unused_async, reason = "stub")]
+/// The export cap of `format`. Not the configured blob maximum, and not the import limits of
+/// [`OfficeFormat::limits`].
+const fn max_export_bytes(format: OfficeFormat) -> u64 {
+    match format {
+        OfficeFormat::Csv => 50 * MIB,
+        OfficeFormat::Docx | OfficeFormat::Xlsx | OfficeFormat::Pptx => 100 * MIB,
+    }
+}
+
+/// A title may hold `/` and `\`, and a CSV's name adds a sheet's name, while the blob layer
+/// refuses those, control characters and more than 255 characters.
+fn safe_filename(raw: &str, format: OfficeFormat) -> String {
+    let extension = format!(".{}", format.as_str());
+    let (stem, extension) = match raw.strip_suffix(&extension) {
+        Some(stem) => (stem, extension.as_str()),
+        None => (raw, ""),
+    };
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c == '/' || c == '\\' || c.is_control() {
+                '-'
+            } else {
+                c
+            }
+        })
+        .take(MAX_FILENAME_CHARS - extension.len())
+        .collect();
+    format!("{stem}{extension}").trim().to_owned()
+}
+
+/// An object store that did not answer is `503` here, not the `502` and `504` of the blob routes.
+fn store_refusal(err: BlobError) -> ApiError {
+    let unavailable =
+        ApiError::new(ErrorCode::Unavailable).with_retry_after(STORE_RETRY_AFTER_SECONDS);
+    match err {
+        BlobError::Timeout => unavailable.with_cause("the object store timed out"),
+        BlobError::Upstream(cause) => unavailable.with_cause(cause),
+        other => other.into(),
+    }
+}
+
+/// Stores a rendered export and answers where to fetch it. The caller is judged again first and
+/// the audit row committed, so a person who lost access while the file was rendered gets `404`
+/// and no URL leaves unrecorded. `name` makes the filename from the asset's title.
+#[allow(clippy::too_many_arguments, reason = "fixed contract")]
 pub async fn store_export(
-    _blobs: &BlobService,
-    _workspace: &WorkspaceService,
-    _caller: &WorkspaceCaller,
-    _asset_id: Uuid,
-    _kind: AssetKind,
-    _format: OfficeFormat,
-    _name: impl FnOnce(&str) -> String,
-    _bytes: Bytes,
-    _dropped: Vec<DroppedFeature>,
+    blobs: &BlobService,
+    workspace: &WorkspaceService,
+    caller: &WorkspaceCaller,
+    asset_id: Uuid,
+    kind: AssetKind,
+    format: OfficeFormat,
+    name: impl FnOnce(&str) -> String,
+    bytes: Bytes,
+    dropped: Vec<DroppedFeature>,
 ) -> Result<OfficeExportView, ApiError> {
-    Err(ApiError::new(ErrorCode::Internal))
+    let title = workspace
+        .record_export(caller, asset_id, kind, format.as_str())
+        .await?;
+    let filename = safe_filename(&name(&title), format);
+    let blob_caller = achilles_blobs::Caller {
+        org_id: caller.org_id,
+        user_id: caller.user_id,
+        is_guest: caller.is_guest(),
+        request_id: caller.request_id.clone(),
+    };
+    // Accepted: an export that fails from here on leaves its audit row without a file.
+    let stored = blobs
+        .put_export_up_to(&blob_caller, &filename, bytes, max_export_bytes(format))
+        .await
+        .map_err(store_refusal)?;
+    let target = blobs
+        .download_export(&blob_caller, stored.export_id, &filename)
+        .await
+        .map_err(store_refusal)?;
+    Ok(OfficeExportView {
+        id: stored.export_id.to_string(),
+        format: format.as_str().to_owned(),
+        filename,
+        url: target.url,
+        url_expires_at: target.expires_at,
+        dropped,
+    })
 }
