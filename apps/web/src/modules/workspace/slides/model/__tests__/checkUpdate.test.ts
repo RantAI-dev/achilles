@@ -78,7 +78,7 @@ describe('an update that follows the contract', () => {
       doc.getMap('settings').set('size', [1_000_000, 1_000_000]);
     }],
   ];
-  for (const [name, change] of good) test(name, () => expect(said(change)).toEqual([]));
+  for (const [name, change] of good) test(name, () => expect(said(change)).toStrictEqual([]));
 
   test('the seed into an empty document', () => {
     expect(checkUpdate(new Y.Doc(), seedUpdate())).toEqual([]);
@@ -98,6 +98,12 @@ describe('an update that breaks the contract', () => {
     ['a deleted element', /^pages\/s\/elements\/a: deleted, replaced/, ({ elements }) => elements.delete('a')],
     ['a fixed key written again', /a\/kind: deleted, replaced or written again/, ({ a }) => a.set('kind', 'shape')],
     ['a fixed key written later', /a\/ph: written after its thing was made/, ({ a }) => a.set('ph', ['body', 1])],
+    ['a cell key with more than three parts', /cells\/r:c:n:zz!: bad key/, ({ elements }) =>
+      (elements.get('g')!.get('cells') as Y.Map<Shared>).set('r:c:n:zz!', cellOf({}))],
+    ['a fixed key written twice by the update that made it', /elements\/n\/kind: a fixed key written twice/, ({ elements }) => {
+      elements.set('n', elementOf({ ...box('B'), deleted: true }));
+      elements.get('n')!.set('kind', 'shape');
+    }],
     ['a picture entry changed', /^images\/i: deleted, replaced or written again/, ({ doc }) => doc.getMap('images').set('i', [BLOB, 3, 3])],
     ['a required key deleted', /^pages\/s\/elements\/a: missing geom/, ({ a }) => a.delete('geom')],
     ['a frame deleted without a placeholder', /a: missing frame/, ({ a }) => a.delete('frame')],
