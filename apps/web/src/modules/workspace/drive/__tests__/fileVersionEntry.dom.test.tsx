@@ -239,6 +239,7 @@ describe('between opening the picker and the upload', () => {
     await leave();
     await release();
     const question = await screen.findByRole('dialog', { name: 'Replace a TXT with a PNG?' });
+    within(question).getByText(/becomes the new version of notes\.txt\./);
     await userEvent.click(within(question).getByRole('button', { name: 'Replace' }));
     await screen.findByText('New version saved');
   });
