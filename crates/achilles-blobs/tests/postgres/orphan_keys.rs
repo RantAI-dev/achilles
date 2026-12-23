@@ -591,3 +591,29 @@ async fn the_migrations_run_on_a_database_with_existing_rows() {
     pool.close().await;
     finish_all(&mut guard, &admin).await;
 }
+
+#[tokio::test]
+async fn a_key_the_drain_may_delete_is_never_registered() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let bytes = b"\x00\x00\x00\x18ftypisom\x00\x00\x00\x00isommp41";
+    for prefix in ["blobs", "uploads"] {
+        let key = format!("{prefix}/{org_id}/{}", Uuid::now_v7());
+        f.store.put(&key, bytes, "video/mp4", "a.mp4");
+        let refused = f
+            .service
+            .register_server_object(org_id, &key, "a.mp4", "video/mp4", 1024)
+            .await;
+        assert!(
+            matches!(&refused, Err(BlobError::Invalid(errors))
+                if errors.iter().any(|e| e.field == "/storageKey")),
+            "{key}: {refused:?}"
+        );
+    }
+    let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM blobs")
+        .fetch_one(&f.db.pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    f.finish().await;
+}
