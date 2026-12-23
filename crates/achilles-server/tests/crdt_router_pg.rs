@@ -492,7 +492,8 @@ async fn wait_for_a_blocked_reader(pool: &PgPool) {
     for _ in 0..200 {
         let blocked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted \
-             AND relation = 'workspace_assets'::regclass)",
+             AND relation = 'workspace_assets'::regclass \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
         )
         .fetch_one(pool)
         .await
@@ -649,12 +650,15 @@ async fn version_answers_that_nobody_takes_are_bounded_and_hold_up_no_document()
     let (status, _headers, _body) = request_state(app, cookie, served.view.id).await;
     assert_eq!(status, StatusCode::OK, "the live document still opens");
 
-    // One answer taken, one dropped by its client: both give their place back.
+    // An answer keeps its place until its bytes are gone, taken or dropped by its client.
     let taken = untaken.pop().unwrap();
     let length = taken.headers()[header::CONTENT_LENGTH].clone();
     let bytes = taken.into_body().collect().await.unwrap().to_bytes();
     assert!(!bytes.is_empty());
     assert_eq!(length.to_str().unwrap(), bytes.len().to_string());
+    let status = ask().await.status();
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "still in memory");
+    drop(bytes);
     assert_eq!(ask().await.status(), StatusCode::OK);
     drop(untaken.pop());
     assert_eq!(ask().await.status(), StatusCode::OK);
