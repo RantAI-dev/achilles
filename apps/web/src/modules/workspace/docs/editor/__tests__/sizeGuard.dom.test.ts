@@ -222,6 +222,27 @@ describe('deleting more than one update may bring back', () => {
     expect(Math.max(...w.sizes)).toBeLessThanOrEqual(MAX_UPDATE_BYTES);
   });
 
+  test.each<[string, (w: Watched) => void]>([
+    ['one list', ({ editor }) => void (editor.commands.selectAll(), editor.commands.deleteSelection())],
+    ['one table', ({ editor }) => void (editor.commands.setTextSelection(5), editor.commands.deleteTable())],
+  ])('is done in steps inside %s too', async (kind, remove) => {
+    const paragraphs = longParagraphs(9);
+    const holder =
+      kind === 'one list'
+        ? block('bulletList', paragraphs.map((inner) => block('listItem', [inner])))
+        : block('table', paragraphs.map((inner) => block('tableRow', [block('tableCell', [inner])])));
+    const w = await watched([holder, p('end')]);
+    const original = shared(w.doc);
+    remove(w);
+    expect(w.refused).toBe(0);
+    expect(w.editor.getText().replace(/\s/g, '')).not.toContain('a');
+    expect(w.undoManager.undoStack.length).toBeGreaterThan(1);
+    while (w.undoManager.undoStack.length > 0 && w.steps.length === 0) w.editor.commands.undo();
+    expect(w.steps).toEqual([]);
+    expect(shared(w.doc)).toBe(original);
+    expect(Math.max(...w.sizes)).toBeLessThanOrEqual(MAX_UPDATE_BYTES);
+  });
+
   test('is made whole when it is small', async () => {
     const w = await watched(longParagraphs(5));
     w.editor.commands.selectAll();

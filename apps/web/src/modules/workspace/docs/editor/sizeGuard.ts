@@ -4,7 +4,7 @@ import { Extension } from '@tiptap/core';
 import type { Node } from '@tiptap/pm/model';
 import { Plugin } from '@tiptap/pm/state';
 import { MAX_UPDATE_BYTES, writtenBytes } from './changeSize';
-import { breaksLimit } from './docLimits';
+import { breaksLimit, countAhead } from './docLimits';
 import { fromBinding, rootOf } from './ownChanges';
 import { deleteInSteps } from './splitDeletion';
 
@@ -21,8 +21,8 @@ export const sizeGuard = ({ onRefused }: { onRefused?: () => void }) =>
       return [
         new Plugin({
           state: {
-            // Counts the loaded document now, not at the first key press.
-            init: (_, state) => void breaksLimit(state.doc, state.doc),
+            // Counts the loaded document now, not at the first change that needs it.
+            init: (_, state) => countAhead(state.doc),
             apply: () => undefined,
           },
           filterTransaction(tr, state) {
