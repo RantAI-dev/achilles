@@ -289,3 +289,7 @@
 ^crates/achilles-slides/tests/(limits|cost|first_content|projection|images_pg)\.rs$
 ^crates/achilles-slides/tests/fixtures/slide-seed\.v1\.bin$
 ^crates/achilles-collab/tests/asset_blob_check\.rs$
+
+# W4-7 acceptance tests of a deck on the document socket and through the store boot wires.
+^tests/contract/crdt-slide\.contract\.test\.ts$
+^crates/achilles-server/tests/slide_document_pg\.rs$
