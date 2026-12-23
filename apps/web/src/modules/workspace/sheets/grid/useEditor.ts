@@ -9,7 +9,7 @@ import { pageSize } from './viewport';
 
 const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta'];
 
-const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
+export const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** Idle again: nothing but the selected placeholder. */
 function rest(element: HTMLTextAreaElement): void {
@@ -288,6 +288,9 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
           break;
         case 'format':
           props.onShortcut(action.name);
+          break;
+        case 'fill':
+          props.fill?.key(action.direction);
           break;
         case 'undo':
           props.onUndo();

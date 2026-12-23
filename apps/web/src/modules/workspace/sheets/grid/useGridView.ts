@@ -13,7 +13,7 @@ import { areaRect, HEADER_HEIGHT, makeView, revealOffsets, type View } from './v
 /** How long after the last change the parts that are not drawn each frame catch up. */
 const SETTLE = 120;
 
-export type SceneExtras = Pick<Scene, 'tags' | 'pointArea' | 'guide'>;
+export type SceneExtras = Pick<Scene, 'tags' | 'pointArea' | 'guide' | 'handle'>;
 
 export interface DrawHooks {
   extras(): SceneExtras;
