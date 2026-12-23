@@ -1,0 +1,214 @@
+/**
+ * The state of one open sheet editor, outside React: which sheet is open, what is selected on each
+ * and what the person was told. A signal says when to render again.
+ */
+import type { DocSession } from '../../../../lib/docSync/types';
+import { selectCell } from '../grid/selection';
+import type { GridSelection, SheetGridHandle } from '../grid/types';
+import type { ActionResult, ActionReturn, RawChange, SheetTab, SheetView } from '../model/types';
+import { Editing } from './editing';
+import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
+import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
+import { SheetHistory } from './sheetHistory';
+import { Signal } from './signal';
+import type { SheetText } from './types';
+import type { Workbook } from './workbook';
+
+export interface Notice {
+  id: number;
+  text: string;
+  /** Typed text that was not written, offered for copying. */
+  copy: string | null;
+}
+
+/** Where a short reason is shown: at the selected cell or at the tabs. */
+export type Place = 'cell' | 'tabs';
+
+export interface Callout {
+  text: string;
+  place: Place;
+}
+
+export type Today = () => { year: number; month: number; day: number };
+
+export class Controller {
+  readonly signal = new Signal();
+  readonly editing = new Editing(this);
+  workbook: Workbook | null = null;
+  history: SheetHistory | null = null;
+  grid: SheetGridHandle | null = null;
+  sheetId = '';
+  tabs: SheetTab[] = [];
+  notices: Notice[] = [];
+  callout: Callout | null = null;
+  /** A large action that is still being written. */
+  progress: { done: number; total: number } | null = null;
+  phone = false;
+  /** What the screen should do once it has rendered. */
+  after: { reveal?: boolean; focusGrid?: boolean } = {};
+  private readonly selections = new Map<string, IdSelection>();
+  private shown: GridSelection | null = null;
+  private noticeCount = 0;
+  private off: (() => void)[] = [];
+
+  constructor(
+    readonly session: DocSession,
+    public text: SheetText,
+    public today: Today,
+  ) {}
+
+  emit(): void {
+    this.signal.emit();
+  }
+
+  mayWrite(doc: unknown): boolean {
+    const snapshot = this.session.getSnapshot();
+    return snapshot.editable && snapshot.doc === doc && !this.phone;
+  }
+
+  get readOnly(): boolean {
+    return !this.workbook || !this.mayWrite(this.workbook.doc);
+  }
+
+  attach(workbook: Workbook): void {
+    this.workbook = workbook;
+    this.history = new SheetHistory(workbook.model);
+    this.tabs = workbook.model.sheets();
+    if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.sheetId = this.tabs[0]?.id ?? workbook.model.raw.order[0];
+    this.shown = null;
+    this.text.setStructure(workbook.structure());
+    this.off = [
+      workbook.model.subscribe((changes, origin) => this.follow(changes, origin)),
+      this.session.subscribe(() => {
+        this.editing.sessionChanged();
+        this.emit();
+      }),
+    ];
+    this.emit();
+  }
+
+  detach(): void {
+    this.editing.drop('the document was reloaded');
+    for (const off of this.off) off();
+    this.off = [];
+    this.workbook = null;
+    this.history = null;
+    this.progress = null;
+    this.emit();
+  }
+
+  /** The view of the open sheet. */
+  view(sheetId = this.sheetId): SheetView {
+    if (!this.workbook) throw new Error('no workbook');
+    return this.workbook.model.view(sheetId);
+  }
+
+  selection(): GridSelection {
+    const view = this.view();
+    let held = this.selections.get(view.id);
+    if (!held) this.selections.set(view.id, (held = toIds(view, selectCell(view.merges, { row: 1, col: 1 }))));
+    const next = toPositions(view, held);
+    if (!this.shown || !sameSelection(this.shown, next)) this.shown = next;
+    return this.shown;
+  }
+
+  /** Moves the selection of the open sheet, also while a commit is under way. */
+  place(selection: GridSelection): void {
+    this.selections.set(this.sheetId, toIds(this.view(), selection));
+    this.callout = null;
+    this.emit();
+  }
+
+  /** What the grid reports. A commit that failed, or that went back to another sheet, is not moved off. */
+  select = (selection: GridSelection): void => {
+    if (this.editing.holdsSelection()) return;
+    this.place(selection);
+  };
+
+  open(sheetId: string): void {
+    if (sheetId === this.sheetId) return;
+    this.sheetId = sheetId;
+    this.callout = null;
+    this.emit();
+  }
+
+  say(text: string, place: Place): void {
+    this.callout = { text, place };
+    this.emit();
+  }
+
+  notify(text: string, copy: string | null = null): void {
+    this.noticeCount += 1;
+    this.notices = [...this.notices, { id: this.noticeCount, text, copy }];
+    this.emit();
+  }
+
+  dismiss(id: number): void {
+    this.notices = this.notices.filter((notice) => notice.id !== id);
+    this.emit();
+  }
+
+  /** Runs an action of the model and says what stopped it, near where the person acted. */
+  run(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void): void {
+    if (this.progress) return this.say(STILL_WRITING, place);
+    const end = (result: ActionResult) => {
+      this.progress = null;
+      if ('done' in result) done?.(result.sheet);
+      else if ('refused' in result) this.callout = { text: REFUSAL_TEXT[result.refused], place };
+      else if ('readOnly' in result) this.callout = { text: NO_LONGER_EDITABLE, place };
+      else this.notify(REST_NOT_WRITTEN);
+      this.emit();
+    };
+    const result = action();
+    if (!(result instanceof Promise)) return end(result);
+    this.progress = { done: 0, total: 0 };
+    this.emit();
+    void result.then(end);
+  }
+
+  undo = (): void => this.step('undo');
+  redo = (): void => this.step('redo');
+
+  /** A step on another sheet opens that sheet. */
+  private step(which: 'undo' | 'redo'): void {
+    const { history } = this;
+    if (!history || this.readOnly || this.editing.edit) return;
+    const changed = new Set<string>();
+    this.run(
+      () =>
+        history[which]((changes) => {
+          for (const change of changes) if (change.kind !== 'book') changed.add(change.sheet);
+        }),
+      'cell',
+      () => {
+        const other = this.tabs.find((tab) => changed.has(tab.id));
+        if (changed.size > 0 && !changed.has(this.sheetId) && other) this.open(other.id);
+      },
+    );
+  }
+
+  private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
+    const before = this.tabs;
+    if (!this.workbook) return;
+    this.tabs = this.workbook.model.sheets();
+    this.editing.documentChanged();
+    if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.leave(before, origin);
+    if (changes.some((change) => change.kind === 'sheet' || change.kind === 'book')) this.editing.structureChanged();
+    this.emit();
+  }
+
+  /** The open sheet is gone or hidden: the next one opens. */
+  private leave(before: SheetTab[], origin: 'mine' | 'other'): void {
+    const index = before.findIndex((tab) => tab.id === this.sheetId);
+    const near = [...before.slice(index + 1), ...before.slice(0, Math.max(index, 0)).reverse()];
+    const next = near.find((tab) => this.tabs.some((now) => now.id === tab.id)) ?? this.tabs[0];
+    if (!next) return;
+    const gone = before[index];
+    const hidden = this.workbook?.model.raw.order.includes(this.sheetId);
+    this.sheetId = next.id;
+    this.callout = null;
+    if (origin !== 'other' || !gone) return;
+    const name = this.tabs.find((tab) => tab.id === next.id)?.name ?? next.name;
+    this.notify(`“${gone.name}” was ${hidden ? 'hidden' : 'deleted'}. Now showing “${name}”.`);
+  }
+}

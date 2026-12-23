@@ -1,0 +1,50 @@
+/** A cell's content as a person types it, and what typed text is written as. */
+import { editText } from '../calc/editText';
+import { parseInput, toStoredText } from '../calc/parseInput';
+import { isPlain } from '../calc/provisional';
+import type { SheetModel, SheetView, StoredCell } from '../model/types';
+import type { SheetText } from './types';
+
+export const FORMULAS_UNAVAILABLE = 'Formulas cannot be edited now';
+
+const PROBLEMS = { syntax: 'This formula cannot be read', tooLong: 'This formula is too long' };
+
+export const isFormula = (stored: StoredCell | undefined): boolean => stored !== undefined && !isPlain(stored);
+
+/** What an edit of the cell opens with; null for a formula while formulas cannot be shown. */
+export function contentOf(model: SheetModel, view: SheetView, row: number, col: number, text: SheetText): string | null {
+  const stored = view.cellAt(row, col);
+  if (stored === undefined) return '';
+  if (isPlain(stored)) return editText(stored, view.styleAt(row, col)?.numFmt, model.raw.locale);
+  if (text.getSnapshot() !== 'ready') return null;
+  return text.toA1(typeof stored === 'object' ? stored.f : (stored as string), view.id);
+}
+
+export type Write =
+  | { kind: 'problem'; problem: string }
+  /** `numFmt`: a format the text brought, to be set together with the value. */
+  | { kind: 'write'; value: StoredCell | null; numFmt?: string };
+
+export function writeFor(
+  model: SheetModel,
+  view: SheetView,
+  row: number,
+  col: number,
+  typed: string,
+  text: SheetText,
+  today: { year: number; month: number; day: number },
+): Write {
+  const numFmt = view.styleAt(row, col)?.numFmt;
+  const parsed = parseInput(typed, { locale: model.raw.locale, numFmt, today });
+  if (parsed.kind === 'empty') return { kind: 'write', value: null };
+  if (parsed.kind === 'value') {
+    const value = typeof parsed.value === 'string' ? toStoredText(parsed.value) : parsed.value;
+    return { kind: 'write', value, numFmt: parsed.numFmt };
+  }
+  if (text.getSnapshot() !== 'ready') return { kind: 'problem', problem: FORMULAS_UNAVAILABLE };
+  const stable = text.toStable(parsed.text, view.id);
+  if ('error' in stable) return { kind: 'problem', problem: PROBLEMS[stable.error] };
+  const before = view.cellAt(row, col);
+  // An array formula keeps its area.
+  return { kind: 'write', value: typeof before === 'object' ? { f: stable.ok, to: before.to } : stable.ok };
+}
