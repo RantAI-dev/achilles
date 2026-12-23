@@ -11,6 +11,7 @@
 mod support;
 
 use achilles_sheet_calc::{Value, Values, evaluate};
+use achilles_sheet_codec::raw::RawCell;
 use achilles_sheet_codec::{Pos, Workbook};
 use support::{put, raw_book, raw_sheet};
 
@@ -115,4 +116,50 @@ fn cells_outside_a_cycle_are_calculated() {
     let values = evaluate(&raw_book(vec![sheet]).assemble()).unwrap();
     assert_eq!(*value(&values, 0, 1, 3), Value::Number(5.0));
     assert_eq!(*value(&values, 0, 2, 1), Value::Number(10.0));
+}
+
+fn shown(locale: &str, numbers: &[f64]) -> Vec<String> {
+    let mut sheet = raw_sheet("Sheet1", "r1", "c1 c2 c3 c4 c5 c6 c7");
+    for (col, number) in (1..).zip(numbers) {
+        sheet
+            .cells
+            .push((format!("r1:c{col}"), RawCell::Number(*number)));
+    }
+    let mut book = raw_book(vec![sheet]);
+    book.locale = Some(locale.to_owned());
+    let values = evaluate(&book.assemble()).unwrap();
+    let texts = values.sheets[0].cells.values();
+    texts.map(|cell| cell.text.clone()).collect()
+}
+
+#[test]
+fn a_general_number_takes_a_decimal_comma_in_id_id_alone() {
+    for locale in ["en-US", "en-GB", "de-DE", "fr", "es", "id", "xx"] {
+        assert_eq!(shown(locale, &[0.5]), ["0.5"], "{locale}");
+    }
+    assert_eq!(shown("id-ID", &[0.5]), ["0,5"]);
+}
+
+/// A half goes away from zero; what only looks like one, such as 1.00000000135, goes down.
+#[test]
+fn a_general_number_is_rounded_to_11_digits_as_the_web_rounds_it() {
+    let numbers = [
+        1_234_567_890.25,
+        1_234_567_890.75,
+        -2.000_000_000_05,
+        1.000_000_001_35,
+        0.000_000_123_456_789_012,
+        -0.0,
+        5e-324,
+    ];
+    let want = [
+        "1234567890.3",
+        "1234567890.8",
+        "-2.0000000001",
+        "1.0000000013",
+        "1.2345678901E-7",
+        "0",
+        "5E-324",
+    ];
+    assert_eq!(shown("en", &numbers), want);
 }
