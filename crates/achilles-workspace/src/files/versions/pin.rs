@@ -46,10 +46,11 @@ impl WorkspaceService {
                     "This file has as many versions kept forever as it may have.",
                 ));
             }
-            // `unpinned_at` starts the day in which a wrong click can be undone.
+            // `unpinned_at` starts the day in which a wrong click can be undone, so it is read from
+            // the clock: `now()` is older than the wait for the file's row.
             let (number, blob_id, size_bytes): (i32, Uuid, i64) = sqlx::query_as(
                 "UPDATE workspace_file_versions v SET is_pinned = $4, \
-                     unpinned_at = CASE WHEN $4 THEN NULL ELSE now() END, updated_at = now() \
+                     unpinned_at = CASE WHEN $4 THEN NULL ELSE clock_timestamp() END, updated_at = now() \
                  FROM blobs b \
                  WHERE v.org_id = $1 AND v.asset_id = $2 AND v.id = $3 \
                    AND b.org_id = v.org_id AND b.id = v.blob_id \
