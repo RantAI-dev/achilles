@@ -398,6 +398,23 @@ pub fn id_of(shared: &impl AsRef<Branch>) -> (u64, u32) {
     }
 }
 
+/// The id of the first paragraph of `e1` in the stored deck.
+pub fn paragraph_id() -> (u64, u32) {
+    let client = base().client();
+    let txn = client.doc.transact();
+    id_of(&paragraph(&txn, &client.roots.body(&txn, "e1"), 0))
+}
+
+/// The id of its run of text.
+pub fn run_id() -> (u64, u32) {
+    let client = base().client();
+    let txn = client.doc.transact();
+    match paragraph(&txn, &client.roots.body(&txn, "e1"), 0).get(&txn, 0) {
+        Some(XmlOut::Text(run)) => id_of(&run),
+        _ => panic!("no run"),
+    }
+}
+
 // ---- The deck the tests start from
 
 /// A master `m1`, a layout `l1` and a slide `s1` with a text `e1` that says "Hello", a placeholder

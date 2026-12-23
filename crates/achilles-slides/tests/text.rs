@@ -9,16 +9,34 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use support::encoder::{BlockSpec, ContentSpec, RawBlock, UpdateSpec};
-use support::{CLIENT, Roots, any, base, body_at, id_of, map_at, paragraph, run_of};
+use support::{
+    CLIENT, Client, OTHER, Room, Roots, S, any, base, body_at, map_at, paragraph, paragraph_id,
+    run_id, run_of,
+};
 use yrs::types::Attrs;
 use yrs::{
-    Text, Transact, TransactionMut, Xml, XmlElementPrelim, XmlElementRef, XmlFragment,
-    XmlFragmentRef, XmlTextPrelim,
+    Text, TransactionMut, Xml, XmlElementPrelim, XmlElementRef, XmlFragment, XmlFragmentRef,
+    XmlTextPrelim,
 };
 
 type Change = fn(&mut TransactionMut<'_>, &Roots);
+
+/// One block of `CLIENT`, written under a shared type of the stored deck.
+fn child(parent: (u64, u32), content: ContentSpec) -> Vec<u8> {
+    let blocks = vec![RawBlock::item(BlockSpec::child(parent, content))];
+    UpdateSpec::one_client(CLIENT, 0, blocks).encode()
+}
+
+fn format(key: &str, value: &str) -> ContentSpec {
+    ContentSpec::Format {
+        key: key.to_owned(),
+        value_json: value.to_owned(),
+    }
+}
 /// One text body of the stored deck.
 type Body = fn(&TransactionMut<'_>, &Roots) -> XmlFragmentRef;
 
@@ -189,23 +207,12 @@ fn nothing_else_is_in_a_text() {
     base.accepted(&typed, "typed text");
 }
 
-/// The id of the first paragraph of `e1`.
-fn paragraph_id() -> (u64, u32) {
-    let client = base().client();
-    let txn = client.doc.transact();
-    let body = client.roots.body(&txn, "e1");
-    id_of(&paragraph(&txn, &body, 0))
-}
-
 /// Plain Yjs text belongs in a run, not among the children of a paragraph.
 #[test]
 fn text_stands_in_a_run_only() {
     let base = base();
     let under = paragraph_id();
-    let block = |content| {
-        let blocks = vec![RawBlock::item(BlockSpec::child(under, content))];
-        UpdateSpec::one_client(CLIENT, 0, blocks).encode()
-    };
+    let block = |content| child(under, content);
     base.refused(&block(ContentSpec::Text("x".into())), "bare text");
     base.refused(&block(ContentSpec::Doc), "a subdocument");
     base.refused(&block(ContentSpec::Binary(vec![1])), "bytes");
@@ -226,4 +233,58 @@ fn a_new_paragraph_takes_the_attributes_before_it() {
         next.push_back(txn, XmlTextPrelim::new("second"));
     };
     base.accepted(&base.edit(split), "a line break in a list");
+}
+
+/// Yjs takes the last of a key that the JSON of a mark holds twice, and so does the rule.
+#[test]
+fn a_repeated_key_in_a_mark_reads_as_its_last() {
+    let base = base();
+    let bold = |value: &str| child(run_id(), format("bold", value));
+    base.accepted(&bold(r#"{"off":1,"off":true}"#), "the valid one last");
+    base.refused(&bold(r#"{"off":true,"off":1}"#), "the invalid one last");
+}
+
+/// A deleted value carries nothing but its key, and the key is still one of a paragraph.
+#[test]
+fn a_deleted_value_names_an_attribute_of_the_page() {
+    let base = base();
+    let gone = |name: &str| {
+        let block = BlockSpec::child(paragraph_id(), ContentSpec::Deleted(1)).with_parent_sub(name);
+        UpdateSpec::one_client(CLIENT, 0, vec![RawBlock::item(block)])
+            .with_deletes(vec![(CLIENT, vec![(0, 1)])])
+            .encode()
+    };
+    base.refused(&gone("color"), "an attribute of no name");
+    base.accepted(&gone("align"), "an attribute of the page");
+}
+
+/// What lands under a deleted paragraph is collected, and still has to be what a paragraph holds.
+#[test]
+fn under_a_deleted_paragraph_only_what_a_paragraph_holds_lands() {
+    let base = base();
+    let removal = Client::new(OTHER, &base.bytes).edit(|txn, roots| {
+        roots.body(txn, "e1").remove_range(txn, 0, 1);
+    });
+    let element = |name: &str| ContentSpec::TypeXmlElement(name.to_owned());
+    for (content, allowed) in [
+        (format("bold", "{}"), true),
+        (format("bold", "true"), false),
+        (format("blink", "{}"), false),
+        (element("hardBreak"), true),
+        (element("paragraph"), false),
+        (ContentSpec::TypeXmlText, true),
+        (ContentSpec::TypeOther(1), false),
+    ] {
+        let case = format!("{content:?}");
+        let mut room = base.room();
+        room.run(&removal).unwrap();
+        let update = child(paragraph_id(), content);
+        if allowed {
+            assert_eq!(room.run(&update), Ok(BTreeSet::new()), "{case}");
+            let again = Room::load(&room.snapshot());
+            assert_eq!(room.structure(), again.structure(), "{case}");
+        } else {
+            assert_eq!(room.check(&update), Err(S), "{case}");
+        }
+    }
 }
