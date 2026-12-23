@@ -32,6 +32,8 @@ export interface DriveSessionDeps {
 export interface DriveUploadSession {
   readonly queue: DriveUploadQueue;
   readonly scheduler: RefreshScheduler;
+  /** Rows whose storage banner was dismissed. They outlive the screen, as their rows do. */
+  readonly dismissedQuotaRows: Set<string>;
   /** The session's upload limits, written by the screen whenever it renders. */
   limits: UploadLimits;
   /** The Drive screen shows; the answer is what leaving it does. */
@@ -102,6 +104,7 @@ function createSession(id: string, key: DriveSessionKey, deps: DriveSessionDeps)
     id,
     queue,
     scheduler,
+    dismissedQuotaRows: new Set(),
     limits: UNKNOWN_UPLOAD_LIMITS,
     attach() {
       screens += 1;
