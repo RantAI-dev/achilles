@@ -2,6 +2,7 @@
 import { act } from '@testing-library/react';
 import { describe, expect, it } from 'bun:test';
 import * as Y from 'yjs';
+import { createSheetModel } from '../../model/sheetModel';
 import type { ActionResult, ActionReturn, SheetActions } from '../../model/types';
 import { Controller } from '../controller';
 import { Workbook } from '../workbook';
@@ -53,6 +54,28 @@ describe('a write that is promised', () => {
     expect(controller.notices.map(({ text, copy }) => [text, copy])).toEqual([[`Your edit was not saved: ${reason}.`, 'typed']]);
   });
 
+  // A promise that fails must not be left unheard, which would fail this run.
+  it('gives the text back when its promise is rejected', async () => {
+    const { controller, answering, commit } = await editor();
+    answering('setCells', () => Promise.reject(new Error('lost')));
+
+    expect(await commit('typed')).toBe(true);
+    expect(controller.notices.map(({ text, copy }) => [text, copy])).toEqual([
+      ['Your edit was not saved: the document changed, so the rest of the change was not written.', 'typed'],
+    ]);
+  });
+
+  it('says that the format was not applied when its promise is rejected', async () => {
+    const { controller, workbook, answering, commit } = await editor();
+    answering('setStyle', () => Promise.reject(new Error('lost')));
+    await commit('50%');
+
+    expect(workbook.model.view('s1').cellAt(1, 1)).toBe(0.5);
+    expect(controller.notices.map((notice) => notice.text)).toEqual([
+      'The number format was not applied: the document changed, so the rest of the change was not written.',
+    ]);
+  });
+
   it('says nothing when it is done', async () => {
     const { controller, workbook, promising, commit } = await editor();
     promising('setCells');
@@ -101,5 +124,44 @@ describe('a value that brings its format', () => {
     expect(await commit('50%')).toBe(true);
     expect(cell(workbook)).toEqual([0.5, undefined]);
     expect(controller.notices.map((notice) => notice.text)).toEqual(['The number format was not applied: this workbook cannot hold more different styles.']);
+  });
+});
+
+/** An editor whose model is held by a large write until `release` is called. */
+async function behindALargeWrite() {
+  const { h } = room();
+  const me = await person(h, 'ada');
+  const doc = me.session.getSnapshot().doc as Y.Doc;
+  const controller = new Controller(me.session, new StandInText(), () => ({ year: 2026, month: 12, day: 23 }));
+  const pauses: (() => void)[] = [];
+  const options = { editable: () => true, pause: () => new Promise<void>((resolve) => void pauses.push(resolve)) };
+  const workbook = new Workbook(doc, new FakeCalc(), options);
+  controller.attach(workbook);
+  const many = Array.from({ length: 6000 }, (_, i) => [101 + (i % 600), 1 + Math.floor(i / 600), 1] as const);
+  void workbook.model.actions.setCells('s1', many);
+  const others = createSheetModel(doc, { editable: () => true });
+  const release = async () => {
+    while (pauses.length > 0) await act(async () => pauses.shift()!());
+  };
+  return { controller, workbook, others, release, pauses };
+}
+
+// The model turns numbers into ids when it is called, not when its turn comes: this holds that.
+describe('a value and its format that wait behind another action', () => {
+  const at = (workbook: Workbook, row: number) => [workbook.model.view('s1').cellAt(row, 1), workbook.model.view('s1').styleAt(row, 1)?.numFmt];
+
+  it('both reach the cell that was edited, where it stands by then', async () => {
+    const { controller, workbook, others, release, pauses } = await behindALargeWrite();
+    expect(pauses.length).toBeGreaterThan(0);
+    await act(async () => {
+      controller.editing.start({ row: 1, col: 1 }, '50%');
+      controller.editing.commit();
+    });
+    await act(async () => void others.actions.insertRows('s1', 1, 1));
+    await release();
+
+    expect(at(workbook, 2)).toEqual([0.5, expect.stringContaining('%')]);
+    expect(at(workbook, 1)).toEqual([undefined, undefined]);
+    expect(controller.notices).toEqual([]);
   });
 });
