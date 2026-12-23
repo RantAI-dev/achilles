@@ -93,9 +93,13 @@ function view(asset: AssetResponse, mint: MintFileDownload, external = noBytes, 
   );
 }
 
+/** The hook calls load() in an effect, which may run after the new src is already in the DOM. */
+const effectsRan = () => act(async () => {});
+
 /** A player whose load() forgets position, speed and playing, as a browser's does. */
 async function player(label: string) {
   const element = (await screen.findByLabelText(label)) as HTMLMediaElement;
+  await effectsRan();
   const state = { currentTime: 0, playbackRate: 1, paused: true, plays: 0, loads: [] as (string | null)[] };
   const field = <K extends 'currentTime' | 'playbackRate'>(name: K) => ({
     configurable: true,
@@ -119,7 +123,10 @@ async function player(label: string) {
   return { element, state };
 }
 
-const srcIs = (element: HTMLElement, url: string) => waitFor(() => expect(element.getAttribute('src')).toBe(url));
+const srcIs = async (element: HTMLElement, url: string) => {
+  await waitFor(() => expect(element.getAttribute('src')).toBe(url));
+  await effectsRan();
+};
 const link = (n: number) => `https://files.test/link-${n}`;
 
 describe.each(['video', 'audio'] as const)('a %s preview whose link expired', (kind) => {
