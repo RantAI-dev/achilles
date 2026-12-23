@@ -87,10 +87,31 @@ describe('the / menu', () => {
     expect(closed()).toBe(true);
   }, 20000);
 
-  it.each(['commenter', 'viewer'] as const)('1: never for a %s', async (role) => {
-    await opened({ before: (h) => h.room.setRole(ALEX_ID, role) });
+  it.each([
+    ['editor', false, 'paragraph:/'],
+    ['commenter', true, 'paragraph:'],
+    ['viewer', true, 'paragraph:'],
+  ] as const)('1: typing a slash as %s', async (role, isClosed, block) => {
+    // The line is made before the role is lowered, so every role types at the same place.
+    const doc = await opened();
+    if (role !== 'editor') {
+      act(() => doc.h.room.setRole(ALEX_ID, role));
+      await doc.settle();
+    }
     write('/');
     await wait();
+    expect(lastBlock()).toBe(block);
+    expect(closed()).toBe(isClosed);
+  }, 20000);
+
+  it('1: closes when the role is lowered while it is open', async () => {
+    const doc = await opened();
+    write('/');
+    await doc.settle();
+    expect(closed()).toBe(false);
+    act(() => doc.h.room.setRole(ALEX_ID, 'commenter'));
+    await doc.settle();
+    expect(editor().isEditable).toBe(false);
     expect(closed()).toBe(true);
   }, 20000);
 
