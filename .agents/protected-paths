@@ -165,6 +165,7 @@
 
 # W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
 ^crates/achilles-sheets/tests/(grammar|structure)\.rs$
+^crates/achilles-sheets/tests/limits\.rs$
 ^crates/achilles-sheets/tests/(support|fixtures)/
 
 # WebAssembly pipeline acceptance test, written by the lead before the build.
