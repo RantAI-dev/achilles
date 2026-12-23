@@ -109,16 +109,18 @@ forEveryDoor(({ door: open, target, unless }) => {
     const busy = await door.member(doc, "editor");
     // Sockets of /v1/ws do not count: ten are open while all 32 places are taken.
     const chats = door.kind === "fake" ? [] : await gatewaySockets(target(), busy, 10);
-    const freeOne = await door.fillPlaces(busy, doc);
-    const extra = await authed(door, busy, doc);
-    await refused(extra, 4429, "rate_limited");
-    expect(tags(extra)).toEqual([TAG.ERROR]);
-    // The fake refuses by a switch, so it cannot show that the count is per person (placeCount).
-    if (door.kind !== "fake") (await enter(door, doc.owner, doc)).socket.close();
-    await freeOne();
-    const again = await enterWhenFree(door, busy, doc);
-    again.close();
-    for (const chat of chats) chat.close();
+    try {
+      const freeOne = await door.fillPlaces(busy, doc);
+      const extra = await authed(door, busy, doc);
+      await refused(extra, 4429, "rate_limited");
+      expect(tags(extra)).toEqual([TAG.ERROR]);
+      // The fake refuses by a switch, so it cannot show that the count is per person (placeCount).
+      if (door.kind !== "fake") await enter(door, doc.owner, doc);
+      await freeOne();
+      await enterWhenFree(door, busy, doc);
+    } finally {
+      for (const chat of chats) chat.close();
+    }
   });
 
   unless("placeCount", () => {
@@ -347,6 +349,8 @@ forEveryDoor(({ door: open, target, unless }) => {
     await release();
     await refused(socket, 4400, "invalid_request");
     expect(tags(socket).at(-1)).toBe(TAG.ERROR);
-    expect(xmlOf(docOfState((await door.state(doc)).update))).toBe("<paragraph>Hire a second designer</paragraph>");
+    // The document takes frames and joins in order, so whoever joins now comes after the change.
+    const { sync } = await enter(door, doc.owner, doc);
+    expect(xmlOf(docOfState(sync.diff))).toBe("<paragraph>Hire a second designer</paragraph>");
   });
 });
