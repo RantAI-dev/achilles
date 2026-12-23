@@ -114,13 +114,15 @@ impl Group {
 }
 
 /// The tree being read.
-struct Walk<'a, 'p, 't> {
+struct Walk<'a, 'p, 't, 'x> {
     reader: &'a mut Reader<'p>,
     part: &'a Part<'t>,
     /// The groups around the object, the outermost first.
     groups: Vec<Group>,
     /// The group id of the outermost group.
     group: Option<String>,
+    /// The `grpSpPr` of the nearest group around that paints: what an `a:grpFill` shows.
+    group_fill: Option<&'x Xml>,
     out: Vec<Element>,
 }
 
@@ -135,6 +137,7 @@ pub(crate) fn elements(
         part,
         groups: Vec::new(),
         group: None,
+        group_fill: None,
         out: Vec::new(),
     };
     if let Some(tree) = tree {
@@ -212,6 +215,12 @@ fn adjust(geometry: Option<&Xml>) -> Option<Vec<yrs::Any>> {
     (!values.is_empty() && values.len() == guides.all("gd").count()).then_some(values)
 }
 
+/// Whether the properties of a shape or a group set a fill of their own.
+fn paints(properties: &Xml) -> bool {
+    let fills = ["noFill", "solidFill", "gradFill", "blipFill", "pattFill"];
+    fills.iter().any(|name| properties.child(name).is_some())
+}
+
 fn line_name(preset: &str) -> Option<&'static str> {
     if preset == "line" || preset == "straightConnector1" {
         return Some("straight");
@@ -230,8 +239,8 @@ fn crop(source: Option<&Xml>) -> Option<Vec<yrs::Any>> {
     (leaves && sides != [0; 4]).then(|| sides.map(num).to_vec())
 }
 
-impl Walk<'_, '_, '_> {
-    fn tree(&mut self, tree: &Xml) -> Result<(), OfficeError> {
+impl<'x> Walk<'_, '_, '_, 'x> {
+    fn tree(&mut self, tree: &'x Xml) -> Result<(), OfficeError> {
         for node in &tree.kids {
             let kind = &*node.name;
             if matches!(kind, "nvGrpSpPr" | "grpSpPr" | "extLst") {
@@ -257,7 +266,7 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
-    fn group(&mut self, node: &Xml) -> Result<(), OfficeError> {
+    fn group(&mut self, node: &'x Xml) -> Result<(), OfficeError> {
         let outermost = self.group.is_none();
         if outermost {
             self.group = Some(self.reader.ids.next());
@@ -266,7 +275,11 @@ impl Walk<'_, '_, '_> {
         let group = Group::of(node.child("grpSpPr"));
         let around = self.groups.len();
         self.groups.extend(group);
+        let around_fill = self.group_fill;
+        let painted = node.child("grpSpPr").filter(|p| paints(p));
+        self.group_fill = painted.or(around_fill);
         self.tree(node)?;
+        self.group_fill = around_fill;
         self.groups.truncate(around);
         if outermost {
             self.group = None;
@@ -353,7 +366,10 @@ impl Walk<'_, '_, '_> {
         let text_box = object.nv.and_then(|nv| nv.child("cNvSpPr"));
         let text_box = text_box.and_then(|c| c.flag("txBox")) == Some(true);
         let plain = preset.is_none_or(|preset| preset == "rect");
-        let worded = tx_body.is_some_and(|body| body.find("t").is_some_and(|t| !t.text.is_empty()));
+        let worded = tx_body.is_some_and(|body| {
+            let mut runs = body.all("p").flat_map(|paragraph| &paragraph.kids);
+            runs.any(|run| run.child("t").is_some_and(|t| !t.text.is_empty()))
+        });
         if custom {
             self.reader.dropped.add(CUSTOM_SHAPES);
             if !worded {
@@ -377,15 +393,14 @@ impl Walk<'_, '_, '_> {
         }
         let styled = Styled::of(node.child("style"), self.part.theme);
         if let (Some(properties), "text" | "shape", false) = (properties, kind, custom) {
-            let own = [
-                "noFill",
-                "solidFill",
-                "gradFill",
-                "blipFill",
-                "pattFill",
-                "grpFill",
-            ];
-            let fill = if own.iter().any(|name| properties.child(name).is_some()) {
+            // A gradient or a picture of a group goes over each of its objects alone, not once
+            // over the group: close enough.
+            let fill = if properties.child("grpFill").is_some() {
+                match self.group_fill {
+                    Some(group) => fill::fill(self.reader, self.part, group, None)?,
+                    None => None,
+                }
+            } else if paints(properties) {
                 fill::fill(self.reader, self.part, properties, None)?
             } else {
                 styled.fill

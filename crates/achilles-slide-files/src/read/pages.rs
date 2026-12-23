@@ -151,6 +151,10 @@ fn background(
         return fill::fill(reader, part, properties, None);
     }
     let reference = background.child("bgRef");
+    let index = reference.and_then(|node| node.int("idx"));
+    if let Some(feature) = index.and_then(|index| part.theme.background_loss(index)) {
+        reader.dropped.add(feature);
+    }
     let color = reference.and_then(|node| super::color::color(node, None));
     Ok(color.map(|color| map(vec![("type", text("solid")), ("color", color)])))
 }
