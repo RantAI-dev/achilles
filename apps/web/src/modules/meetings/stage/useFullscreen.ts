@@ -52,7 +52,7 @@ export function useFullscreen(ref: RefObject<HTMLElement | null>): FullscreenCon
       enteredRef.current = element;
       await element.requestFullscreen();
     } catch {
-      enteredRef.current = null;
+      // `enteredRef` stays: when it was asked for twice, the browser may refuse one and grant the other.
       setIsFullscreen(document.fullscreenElement === element);
     }
   }, [ref]);
