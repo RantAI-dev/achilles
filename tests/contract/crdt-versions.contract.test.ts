@@ -55,6 +55,8 @@ describeContract("docs.versions", (target) => {
       expect(fieldsOf(await expectErrorEnvelope(badAsset, "invalid_request"))).toEqual(["/assetId"]);
       const badVersion = await api(target(), "PATCH", `${versionsPath(asset.id)}/not-a-uuid`, { cookie: owner.cookie, body: { name: "Draft" } });
       expect(fieldsOf(await expectErrorEnvelope(badVersion, "invalid_request"))).toEqual(["/versionId"]);
+      const both = await api(target(), "PATCH", `${versionsPath("neither")}/not-a-uuid`, { cookie: owner.cookie, body: { name: "Draft" } });
+      expect(fieldsOf(await expectErrorEnvelope(both, "invalid_request"))).toEqual(["/assetId", "/versionId"]);
     });
 
     test("3: a stranger, a missing, foreign, trashed, sheet or form asset is 404 on every route", async () => {

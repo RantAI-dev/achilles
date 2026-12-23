@@ -9,7 +9,7 @@ import { readWorkspaceBody } from '../workspaceBody';
 
 type Opened = { ok: true; caller: CallerContext; ids: string[] } | { ok: false; response: Response };
 
-export function openRequest(ctx: RequestContext, ...params: ('assetId' | 'threadId' | 'commentId' | 'versionId')[]): Opened {
+export function openRequest(ctx: RequestContext, ...params: ('assetId' | 'threadId' | 'commentId')[]): Opened {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth;
   const ids: string[] = [];
