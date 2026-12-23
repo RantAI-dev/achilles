@@ -26,8 +26,9 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
   const [resizing, setResizing] = useForSheet<GridAxisName>(controller);
   const moved = useRef(false);
   const workbook = controller.workbook!;
-  const source = workbook.source(controller.sheetId);
-  const name = controller.tabs.find((tab) => tab.id === controller.sheetId)?.name ?? '';
+  const { sheetId } = controller;
+  const source = workbook.source(sheetId);
+  const name = controller.tabs.find((tab) => tab.id === sheetId)?.name ?? '';
   const selection = controller.selection();
   const edit = editing.edit;
   const problem = edit?.problem ?? (callout?.place === 'cell' ? callout.text : null);
@@ -104,6 +105,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
             setResizing(null);
             toGrid();
           }}
+          onGone={(typed) => controller.fieldGone(sheetId, 'new size', typed)}
           onResize={(size) => {
             const { area } = selection;
             setResizing(null);
