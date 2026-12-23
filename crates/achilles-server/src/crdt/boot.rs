@@ -610,12 +610,12 @@ mod tests {
 
         let mut gates = Vec::new();
         let mut handles = Vec::new();
-        for _ in 0..8 {
+        for _ in 0..9 {
             let (gate, handle) = gated_worker();
             gates.push(gate);
             handles.push(handle);
         }
-        let [h1, h2, h3, h4, h5, h6, h7, h8]: [JoinHandle<()>; 8] = handles.try_into().unwrap();
+        let [h1, h2, h3, h4, h5, h6, h7, h8, h9]: [JoinHandle<()>; 9] = handles.try_into().unwrap();
 
         // Real recording workers over an unreachable pool: only the storage
         // reconcile loop is spawned, sleeping until its shutdown signal. The
@@ -650,6 +650,7 @@ mod tests {
             h6,
             h7,
             h8,
+            h9,
             recording_workers,
         ));
         let last_handle = match last {
@@ -663,8 +664,9 @@ mod tests {
             LastBlocker::Handle(3) => "the recovery handle was released",
             LastBlocker::Handle(4) => "the purge trash handle was released",
             LastBlocker::Handle(5) => "the version thinning handle was released",
-            LastBlocker::Handle(6) => "the session repair handle was released",
-            LastBlocker::Handle(7) => "the leftover repair handle was released",
+            LastBlocker::Handle(6) => "the file version thinning handle was released",
+            LastBlocker::Handle(7) => "the session repair handle was released",
+            LastBlocker::Handle(8) => "the leftover repair handle was released",
             LastBlocker::Handle(_) => "a worker handle was released",
             LastBlocker::Recording => "the recording workers stopped",
             LastBlocker::Compaction => "the compaction worker was released",
@@ -808,6 +810,7 @@ mod tests {
             LastBlocker::Handle(5),
             LastBlocker::Handle(6),
             LastBlocker::Handle(7),
+            LastBlocker::Handle(8),
             LastBlocker::Recording,
             LastBlocker::Compaction,
             LastBlocker::Tailer,
