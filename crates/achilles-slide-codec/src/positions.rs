@@ -13,8 +13,9 @@ const CAP: i64 = 1 << 40;
 /// `n` positions, in order, between `before` and `after`; an end that is `None` is open. `random`
 /// is the caller's random number.
 ///
-/// No new thing is an empty list, whatever the neighbours are. Otherwise it gives nothing when no position of 256 characters is left between the two (equal neighbours have
-/// none), when a neighbour is not a position, and when `n` is more than any list can hold.
+/// No new thing is an empty list, whatever the neighbours are. Otherwise it gives nothing when no
+/// position of 256 characters is left between the two (equal neighbours have none), when a
+/// neighbour is not a position, and when `n` is more than any list can hold.
 #[must_use]
 pub fn between(
     before: Option<&str>,
