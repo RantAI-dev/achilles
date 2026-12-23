@@ -8,6 +8,7 @@ import {
   docRoleFor,
   MAX_DOC_SOCKETS_PER_USER,
 } from './docSockets';
+import { isPlainObject } from './handlers/chatShared';
 import { hasDuplicateTopLevelKey } from './jsonKeys';
 import { createContractSocketClass, type ContractSocketOptions, hasForbiddenQueryParam, resolveSocketOrigin } from './socket';
 import type { DemoStore } from './store';
@@ -49,10 +50,6 @@ interface ListenerEntry {
   once: boolean;
 }
 type OutboxItem = { kind: 'message'; data: ArrayBuffer } | { kind: 'close'; code: number };
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function parseAssetId(rawUrl: string): string | null {
   try {
