@@ -1,4 +1,5 @@
-import React, { useId } from 'react';
+import React, { useId, useState, useSyncExternalStore } from 'react';
+import { onlineManager } from '@tanstack/react-query';
 import { ChevronLeft, Download } from 'lucide-react';
 import type { FileVersion } from '../../../api/clients/fileVersionTypes';
 import { cn } from '../../../lib/cn';
@@ -23,6 +24,27 @@ interface FileVersionPreviewPaneProps {
   renderPreview: RenderVersionPreview;
   className?: string;
 }
+
+const subscribeOnline = (changed: () => void) => onlineManager.subscribe(changed);
+const isOnline = () => onlineManager.isOnline();
+
+/**
+ * The viewers hold their read back while there is no connection, and would only spin. One chosen
+ * offline says so and draws when the connection is back; one already drawn stays.
+ */
+const WhenReachable: React.FC<{ children: () => React.ReactNode }> = ({ children }) => {
+  const online = useSyncExternalStore(subscribeOnline, isOnline);
+  const [reached, setReached] = useState(online);
+  if (online && !reached) setReached(true);
+  if (!reached) {
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        {FILE_VERSION_TEXT.offlinePreview}
+      </p>
+    );
+  }
+  return <>{children()}</>;
+};
 
 /** The chosen version, read-only, with the ways to download, restore and keep it. */
 export const FileVersionPreviewPane: React.FC<FileVersionPreviewPaneProps> = ({
@@ -71,12 +93,14 @@ export const FileVersionPreviewPane: React.FC<FileVersionPreviewPaneProps> = ({
         tabIndex={0}
         className="min-h-0 flex-1 overflow-y-auto px-5 py-4 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/40"
       >
-        <React.Fragment key={version.id}>
-          {renderPreview(version, {
-            mint: history.mintFor(version.id),
-            download: () => void history.download(version),
-          })}
-        </React.Fragment>
+        <WhenReachable key={version.id}>
+          {() =>
+            renderPreview(version, {
+              mint: history.mintFor(version.id),
+              download: () => void history.download(version),
+            })
+          }
+        </WhenReachable>
       </div>
 
       <div className="shrink-0 space-y-2 border-t border-border px-5 py-3">

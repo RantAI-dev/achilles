@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { screen, waitFor, within } from '@testing-library/react';
+import { onlineManager } from '@tanstack/react-query';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { restoreFileVersion, setFileVersionPin, listFileVersions } from '../../../../api/clients/fileVersions';
 import { newVersion, newFile, ENGINEERING_SPACE } from '../../../../demo/__tests__/fileVersionsHarness';
@@ -319,6 +320,21 @@ describe('what can go wrong', () => {
     offline = false;
     await press('Try again');
     expect((await rows()).length).toBe(3);
+  });
+
+  it('says so instead of spinning when a version is chosen with no connection', async () => {
+    const w = await threeVersions();
+    await openPanel(w.alex, w.file.id);
+    await rows();
+    try {
+      act(() => onlineManager.setOnline(false));
+      await chooseRow(1);
+      expect(screen.getByText('No connection. The preview appears when you are back online.')).toBeTruthy();
+      expect(screen.queryByTestId('preview') === null).toBe(true);
+    } finally {
+      act(() => onlineManager.setOnline(true));
+    }
+    expect((await screen.findByTestId('preview')).textContent).toContain('plan.pdf');
   });
 
   it('says there is no connection when a pin gets no answer', async () => {
