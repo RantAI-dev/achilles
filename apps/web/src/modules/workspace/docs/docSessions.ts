@@ -1,9 +1,10 @@
 // The document sync client of the runtime, and what the Drive tells it from outside the screen.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AssetResponse } from '../../../api/clients/workspace';
 import type { AppRuntime } from '../../../api/runtime';
 import { useRuntime, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import type { DocSessions } from '../../../lib/docSync/sessions';
-import type { DocSession, RestoreOutcome } from '../../../lib/docSync/types';
+import type { DocOpenOptions, DocSession, RestoreOutcome } from '../../../lib/docSync/types';
 import { useAchilles } from '../../../store/AchillesContext';
 
 // The app hands its whole runtime to the provider; the handle's type names less of it.
@@ -17,8 +18,11 @@ export function useLoadDocSessions(): () => Promise<DocSessions> {
   );
 }
 
-/** The session of one open document, held while the screen shows it. */
-export function useDocSession(userId: string, assetId: string, title: string) {
+/**
+ * The session of one open document or sheet, held while the screen shows it. `options` are those of
+ * the moment of opening.
+ */
+export function useDocSession(userId: string, assetId: string, title: string, options?: DocOpenOptions) {
   const load = useLoadDocSessions();
   const [attempt, setAttempt] = useState(0);
   const [held, setHeld] = useState<{ userId: string; session: DocSession | null } | null>(null);
@@ -28,7 +32,7 @@ export function useDocSession(userId: string, assetId: string, title: string) {
     load().then(
       (sessions) => {
         if (cancelled) return;
-        const opened = sessions.open(userId, assetId, title);
+        const opened = sessions.open(userId, assetId, title, options);
         release = opened.release;
         setHeld({ userId, session: opened.session });
       },
@@ -57,7 +61,10 @@ export function useDocSession(userId: string, assetId: string, title: string) {
  * answer, so leaving the screen meanwhile does not lose it. A client that arrives for another document,
  * person or door than the restore was started for opens nothing: opening can delete stored text.
  */
-export function useOwnRestore(file: { id: string; title: string } | undefined, live: boolean) {
+export function useOwnRestore(
+  file: { id: string; title: string; kind?: AssetResponse['kind'] } | undefined,
+  live: boolean,
+) {
   const load = useLoadDocSessions();
   const { currentUser } = useAchilles();
   const held = useRef<{ id: string; opened: Promise<ReturnType<DocSessions['open']> | null> }[]>([]);
@@ -70,12 +77,17 @@ export function useOwnRestore(file: { id: string; title: string } | undefined, l
     };
   }, [file?.id, currentUser.id, live]);
   if (!live || !file) return {};
+  const open = async () => {
+    const at = scope.current;
+    // Loaded only for a sheet: its reader brings yjs.
+    const sheet = file.kind === 'sheet' ? await import('../sheets/live/sheetSessions') : null;
+    const sessions = await load();
+    if (!at || at !== scope.current) return null;
+    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions());
+  };
   return {
     onRestoreStarted() {
-      const at = scope.current;
-      const opened = load().then((sessions) =>
-        at && at === scope.current ? sessions.open(currentUser.id, file.id, file.title) : null,
-      );
+      const opened = open();
       held.current.push({ id: file.id, opened });
       // A client that does not load has no editor to lock.
       opened.then((doc) => doc?.session.restoreStarted(), () => {});
