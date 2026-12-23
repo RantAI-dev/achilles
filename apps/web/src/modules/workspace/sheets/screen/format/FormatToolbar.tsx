@@ -7,6 +7,7 @@ import { useToolbarFocus } from '../../../docs/useToolbarFocus';
 import type { Controller } from '../controller';
 import { UndoButtons } from '../UndoButtons';
 import { AlignControls } from './AlignControls';
+import { BorderControl } from './BorderControl';
 import { ColorControl } from './ColorControl';
 import { FontMenu, SizeControl } from './FontControls';
 import { MergeControl } from './MergeControl';
@@ -61,6 +62,7 @@ export function FormatToolbar({ controller }: { controller: Controller }) {
       <ColorControl controller={controller} part="color" style={style} />
       <ColorControl controller={controller} part="fill" style={style} />
       <Divide />
+      <BorderControl controller={controller} />
       <MergeControl controller={controller} target={target} />
       <Divide />
       <AlignControls controller={controller} style={style} />
