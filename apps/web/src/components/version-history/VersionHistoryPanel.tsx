@@ -3,9 +3,12 @@ import type { DocumentVersion, RestoredDocumentVersion } from '../../api/clients
 import type { RestoreOutcome } from '../../lib/docSync/types';
 import { VersionHistoryBody } from './VersionHistoryBody';
 import { VersionHistoryFrame } from './VersionHistoryFrame';
+import type { VersionNoun } from './versionText';
 
 export interface VersionHistoryPanelProps {
   assetId: string;
+  /** What the texts call it; a document by default. */
+  noun?: VersionNoun;
   title: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -23,11 +26,12 @@ export interface VersionHistoryPanelProps {
 }
 
 /**
- * The version history of one document: a dialog, or a sheet on a phone. It knows nothing about the
- * kind of document; the editor that mounts it draws the versions.
+ * The version history of one document: a dialog, or a sheet on a phone. It knows the kind of
+ * document only by its noun; the editor that mounts it draws the versions.
  */
 export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
   assetId,
+  noun,
   title,
   open,
   onOpenChange,
@@ -44,6 +48,7 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
         <VersionHistoryBody
           key={assetId}
           assetId={assetId}
+          noun={noun}
           open={open}
           wide={wide}
           onClose={() => onOpenChange(false)}
