@@ -121,7 +121,7 @@ const prepared = new WeakMap<readonly Frame[], { size: Page['size']; axes: reado
  */
 export function guides(moving: Frame, others: readonly Frame[], size: Page['size'], tolerance: number): Snap {
   let ready = prepared.get(others);
-  if (!ready || ready.size !== size) {
+  if (!ready || ready.size[0] !== size[0] || ready.size[1] !== size[1]) {
     ready = { size, axes: [targets(others, size, 0), targets(others, size, 1)] };
     prepared.set(others, ready);
   }

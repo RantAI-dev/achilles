@@ -79,5 +79,9 @@ it('reads the other boxes once for a drag', () => {
   reads = 0;
   snap([200, 300, 30, 30], others);
   snap([400, 500, 30, 30], others);
+  // The page may come as a new object on each event of the drag.
+  guides([300, 400, 30, 30], others, [...page], 5);
   expect(reads).toBe(0);
+  guides([300, 400, 30, 30], others, [page[0], page[1] + 1], 5);
+  expect(reads > 0).toBe(true);
 });
