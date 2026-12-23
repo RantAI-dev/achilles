@@ -16,6 +16,15 @@ export function randomOf(seed: number): Random {
 
 type List = Y.Array<unknown>;
 
+/** Deletes a batch of a batched list, which no good client does (W3). */
+function dropBatch(list: List, random: Random): (() => void) | null {
+  const held = listsOf(list);
+  const batch = held[random(held.length)];
+  if (!batch) return null;
+  const parent = batch.parent as List;
+  return () => parent.delete(parent.toArray().indexOf(batch), 1);
+}
+
 const listsOf = (list: List): List[] =>
   list.toArray().flatMap((item) => (item instanceof Y.Array ? [item as List, ...listsOf(item as List)] : []));
 
@@ -131,7 +140,7 @@ export class Writer {
     const some = () => ids[random(ids.length)] ?? 'gone';
     const merges = sheet.get('merges') as Y.Map<string>;
     const style = ['st0', 'st1', 'st2', 'unknown'][random(4)];
-    switch (random(24)) {
+    switch (random(26)) {
       case 0:
       case 1:
       case 2:
@@ -174,6 +183,18 @@ export class Writer {
       case 9: {
         const batch = this.batch(flags, random);
         return this.act(() => batch.push([some()]));
+      }
+      case 24: {
+        const outer = this.batch(flags, random);
+        const inner = new Y.Array<unknown>();
+        this.structure(() => outer.insert(random(outer.length + 1), [inner]));
+        return this.act(() => inner.push([some()]));
+      }
+      case 25: {
+        // Now and then only, so that the list keeps some.
+        const drop = random(3) === 0 ? dropBatch(flags, random) : null;
+        if (drop) this.act(drop);
+        return;
       }
       case 10: {
         const held = listsOf(flags).filter((batch) => batch.length > 0);
