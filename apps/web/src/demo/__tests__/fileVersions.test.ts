@@ -17,6 +17,7 @@ import {
 } from '../../api/clients/workspaceFiles';
 import { createDemoFetchWithStore } from '../transport';
 import { DemoStore } from '../store';
+import { encodeWorkspaceCursor, listScope } from '../workspaceLists';
 import {
   COMPANY_SPACE,
   ENGINEERING_SPACE,
@@ -229,6 +230,17 @@ describe('the list', () => {
     const age = Date.parse(first.data[1].keptUntil!) - Date.parse(first.data[1].supersededAt!);
     expect(age).toBe(30 * 24 * 60 * 60 * 1000);
     expect(rest.data[0].keptUntil).toBeNull();
+  });
+
+  test('a well-formed cursor whose key is not a positive whole number is 400 on /cursor', async () => {
+    const alex = await world().signIn('alex');
+    const file = await newFile(alex, { text: 'one' });
+    const scope = listScope({ list: 'file-versions', assetId: file.id });
+    for (const k of [['junk'], ['2.5'], ['0'], []]) {
+      const cursor = encodeWorkspaceCursor(scope, { k, id: file.currentVersion!.id });
+      const error = await refusal(listFileVersions(alex.transport, file.id, { cursor }));
+      expect([k, error.status, error.fieldErrors.map((f) => f.field)]).toEqual([k, 400, ['/cursor']]);
+    }
   });
 
   test('a version of a deleted account names nobody', async () => {
