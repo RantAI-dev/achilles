@@ -20,11 +20,11 @@ use achilles_core::config::WebConfig;
 use achilles_core::s3_config::S3Config;
 use achilles_notify::{NotificationEvent, NotificationPublisher, NotificationRegistry};
 use achilles_perm::PgPermissionService;
+use achilles_realtime::BoxFuture;
 use achilles_realtime::bus::BroadcastBus;
 use achilles_realtime::clock::SystemClock;
 use achilles_realtime::gateway::{
-    BoxFuture, Gateway, GatewaySettings, PresenceVisibility, SessionCheck, SessionCheckError,
-    VisibilityError,
+    Gateway, GatewaySettings, PresenceVisibility, SessionCheck, SessionCheckError, VisibilityError,
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_server::{
