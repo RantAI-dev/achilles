@@ -1,5 +1,5 @@
-//! The daily sweep of unfinished uploads no row names: what it leaves, what it queues for the
-//! drain to abort, and when a pass fails.
+//! The daily sweep of unfinished uploads whose key no row holds: what it leaves, what it queues
+//! for the drain to abort, and when a pass ends early.
 
 use std::fmt;
 use std::time::SystemTime;
@@ -26,7 +26,11 @@ struct UploadStore {
     pages: Mutex<VecDeque<UploadsPage>>,
     /// The prefix and marker of every list call.
     asked: Mutex<Vec<(String, Option<UploadMarker>)>>,
+    /// Each id a listing gave, with the id of the upload it names.
+    listed: Mutex<HashMap<String, String>>,
+    /// The key and upload of every abort.
     aborts: Mutex<Vec<(String, String)>>,
+    endless: bool,
 }
 
 impl UploadStore {
@@ -78,10 +82,10 @@ impl ObjectStore for UploadStore {
         upload_id: &'a str,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
-            self.aborts
-                .lock()
-                .unwrap()
-                .push((key.to_owned(), upload_id.to_owned()));
+            let Some(upload) = self.listed.lock().unwrap().get(upload_id).cloned() else {
+                return Err(StoreError::NoSuchUpload);
+            };
+            self.aborts.lock().unwrap().push((key.to_owned(), upload));
             Ok(())
         })
     }
@@ -92,19 +96,32 @@ impl ObjectStore for UploadStore {
         after: Option<&'a UploadMarker>,
     ) -> BoxFuture<'a, Result<UploadsPage, StoreError>> {
         Box::pin(async move {
-            self.asked
-                .lock()
-                .unwrap()
-                .push((prefix.to_owned(), after.cloned()));
-            Ok(self
-                .pages
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or(UploadsPage {
-                    uploads: Vec::new(),
-                    next: None,
-                }))
+            let answer = {
+                let mut asked = self.asked.lock().unwrap();
+                asked.push((prefix.to_owned(), after.cloned()));
+                asked.len()
+            };
+            let mut page = if self.endless {
+                UploadsPage {
+                    uploads: vec![upload("blobs/strange", "a", None)],
+                    next: Some(marker(&answer.to_string())),
+                }
+            } else {
+                self.pages
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(UploadsPage {
+                        uploads: Vec::new(),
+                        next: None,
+                    })
+            };
+            for listed in &mut page.uploads {
+                let id = format!("{}~{answer}", listed.upload_id);
+                let upload = std::mem::replace(&mut listed.upload_id, id.clone());
+                self.listed.lock().unwrap().insert(id, upload);
+            }
+            Ok(page)
         })
     }
 }
@@ -222,8 +239,8 @@ async fn an_old_unknown_upload_is_queued_and_aborted() {
     assert_eq!(
         queued(&f.db.pool).await,
         [
-            (keys[0].clone(), Some("first".to_owned())),
-            (keys[1].clone(), Some("second".to_owned())),
+            (keys[0].clone(), Some("first~1".to_owned())),
+            (keys[1].clone(), Some("second~2".to_owned())),
         ]
     );
     assert!(store.aborts().is_empty(), "the sweep itself aborts nothing");
@@ -247,25 +264,47 @@ async fn an_old_unknown_upload_is_queued_and_aborted() {
 #[tokio::test]
 async fn an_upload_with_a_row_is_left() {
     let f = Fixture::new().await;
-    let [open, aborted, other_id, other_key] = std::array::from_fn(|_| key_with(Uuid::now_v7()));
+    let [open, aborted, unheld] = std::array::from_fn(|_| key_with(Uuid::now_v7()));
     row_for(&f, &open, "open").await;
     row_for(&f, &aborted, "aborted").await;
-    row_for(&f, &other_id, "open").await;
     let old = Some(hours_ago(25));
+    // The mock lists none of them under the stored `upload-1`.
     let store = UploadStore::listing(vec![
         upload(&open, "upload-1", old),
         upload(&aborted, "upload-1", old),
-        // Neither the key alone nor the upload id alone is a match.
-        upload(&other_id, "upload-2", old),
-        upload(&other_key, "upload-1", old),
+        // The id of a row does not protect another key.
+        upload(&unheld, "upload-1", old),
     ]);
 
     let report = sweep(&f, &store).await;
 
-    assert_eq!((report.known, report.queued), (2, 2));
-    let mut expected = [other_id, other_key];
-    expected.sort();
-    assert_eq!(queued_keys(&f.db.pool).await, expected);
+    assert_eq!((report.known, report.queued), (2, 1));
+    assert_eq!(queued_keys(&f.db.pool).await, [unheld]);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_key_of_a_ready_blob_is_left() {
+    let f = Fixture::new().await;
+    let org = f.create_org("Ready Org").await;
+    let user = f.create_user(org, "member").await;
+    let blob = unready_blob(&f.db.pool, org, user, Unready::SinglePending).await;
+    let key = key_with(Uuid::now_v7());
+    // No upload row: only `blobs` holds the key.
+    sqlx::query(
+        "UPDATE blobs SET status = 'ready', storage_key = $2, uploaded_at = now() WHERE id = $1",
+    )
+    .bind(blob)
+    .bind(&key)
+    .execute(&f.db.pool)
+    .await
+    .unwrap();
+    let store = UploadStore::listing(vec![upload(&key, "a", Some(hours_ago(25)))]);
+
+    let report = sweep(&f, &store).await;
+
+    assert_eq!((report.known, report.queued), (1, 0));
+    assert!(queued_keys(&f.db.pool).await.is_empty());
     f.finish().await;
 }
 
@@ -357,7 +396,7 @@ async fn a_strange_key_is_left_alone() {
 async fn a_repeated_marker_fails_the_pass() {
     let f = Fixture::new().await;
     let page = |upload_id| UploadsPage {
-        uploads: Vec::new(),
+        uploads: vec![upload("blobs/strange", "a", None)],
         next: Some(marker(upload_id)),
     };
     // Not the same marker twice in a row, which the S3 client itself refuses.
@@ -367,6 +406,47 @@ async fn a_repeated_marker_fails_the_pass() {
 
     assert!(matches!(result, Err(BlobError::Upstream(_))), "{result:?}");
     assert_eq!(store.asked.lock().unwrap().len(), 3);
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn a_listing_that_never_ends_stops() {
+    let f = Fixture::new().await;
+    let store = Arc::new(UploadStore {
+        endless: true,
+        ..UploadStore::default()
+    });
+    let events = Events::default();
+    let guard = tracing::subscriber::set_default(events.clone());
+
+    let report = sweep(&f, &store).await;
+
+    drop(guard);
+    assert_eq!((report.scanned, report.strange), (1_000, 1_000));
+    assert_eq!(store.asked.lock().unwrap().len(), 1_000);
+    assert_eq!(
+        *events.0.lock().unwrap(),
+        [
+            "message=blob unknown uploads sweep stopped at its page limit;pages=1000;",
+            "message=blob unknown uploads sweep pass finished;scanned=1000;queued=0;young=0;\
+             known=0;strange=1000;undated=0;",
+        ]
+    );
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn an_empty_page_that_is_not_the_last_fails_the_pass() {
+    let f = Fixture::new().await;
+    let store = UploadStore::with_pages([UploadsPage {
+        uploads: Vec::new(),
+        next: Some(marker("a")),
+    }]);
+
+    let result = run_unknown_uploads_sweep_once(&deps(&f, store.clone()), DEFAULT).await;
+
+    assert!(matches!(result, Err(BlobError::Upstream(_))), "{result:?}");
+    assert_eq!(store.asked.lock().unwrap().len(), 1);
     f.finish().await;
 }
 
@@ -414,27 +494,6 @@ async fn the_unknown_uploads_are_queued_in_batches_of_500() {
             .await
             .unwrap();
     assert_eq!(batches, [1, 500]);
-    f.finish().await;
-}
-
-/// The drain sends no abort for a key a row names: the sweep queues the upload again each day.
-#[tokio::test]
-async fn a_queued_upload_on_a_live_key_keeps_the_object() {
-    let f = Fixture::new().await;
-    let key = key_with(Uuid::now_v7());
-    row_for(&f, &key, "open").await;
-    let store = UploadStore::listing(vec![upload(&key, "upload-2", Some(hours_ago(25)))]);
-    store.inner.put(&key, b"bytes", "text/plain", "a.txt");
-    assert_eq!(sweep(&f, &store).await.queued, 1);
-
-    let drained = drain_orphan_keys(&deps(&f, store.clone()), DEFAULT)
-        .await
-        .unwrap();
-
-    assert_eq!((drained.dropped_named, drained.deleted), (1, 0));
-    assert!(store.aborts().is_empty());
-    assert!(store.inner.object(&key).is_some());
-    assert!(queued_keys(&f.db.pool).await.is_empty());
     f.finish().await;
 }
 
