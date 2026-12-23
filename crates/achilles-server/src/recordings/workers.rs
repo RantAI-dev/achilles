@@ -6,8 +6,9 @@ use std::sync::Arc;
 use achilles_blobs::{
     BlobCleanupDeps, BlobService, EGRESS_GC_INTERVAL, EXPORT_GC_INTERVAL, EgressGcDeps,
     ExportGcDeps, ORPHAN_DRAIN_INTERVAL, ObjectStore, PENDING_CLEANUP_INTERVAL,
-    UPLOADS_SWEEP_INTERVAL, run_egress_gc_loop, run_export_gc_loop, run_multipart_verifier,
-    run_orphan_drain_loop, run_pending_cleanup_loop, run_uploads_sweep_loop,
+    UNKNOWN_UPLOADS_SWEEP_INTERVAL, UPLOADS_SWEEP_INTERVAL, run_egress_gc_loop, run_export_gc_loop,
+    run_multipart_verifier, run_orphan_drain_loop, run_pending_cleanup_loop,
+    run_unknown_uploads_sweep_loop, run_uploads_sweep_loop,
 };
 use achilles_meetings::{
     EgressPlane, RecordingHashDeps, RecordingReconcileDeps, RecordingWakes,
@@ -33,6 +34,7 @@ pub(crate) struct RecordingWorkers {
     pending_cleanup: Option<JoinHandle<()>>,
     uploads_sweep: Option<JoinHandle<()>>,
     multipart_verifier: Option<JoinHandle<()>>,
+    unknown_uploads_sweep: Option<JoinHandle<()>>,
     storage_reconcile: JoinHandle<()>,
 }
 
@@ -40,7 +42,7 @@ impl RecordingWorkers {
     /// Spawns each worker whose required subsystem is configured:
     /// - `run_recording_reconcile` whenever a media/egress plane is configured (even with the flag off);
     /// - `run_recording_hash_worker`, `run_multipart_verifier`, `run_egress_gc_loop`,
-    ///   `run_export_gc_loop` and the three blob clean-up loops whenever S3 is configured.
+    ///   `run_export_gc_loop` and the four blob clean-up loops whenever S3 is configured.
     /// - `run_storage_reconcile_loop` always: the Workspace storage ledger needs no object storage.
     pub(crate) fn spawn(
         pool: &PgPool,
@@ -111,10 +113,17 @@ impl RecordingWorkers {
                 shutdown_tx.subscribe(),
             ))
         });
-        let uploads_sweep = cleanup.map(|deps| {
+        let uploads_sweep = cleanup.clone().map(|deps| {
             tokio::spawn(run_uploads_sweep_loop(
                 deps,
                 UPLOADS_SWEEP_INTERVAL,
+                shutdown_tx.subscribe(),
+            ))
+        });
+        let unknown_uploads_sweep = cleanup.map(|deps| {
+            tokio::spawn(run_unknown_uploads_sweep_loop(
+                deps,
+                UNKNOWN_UPLOADS_SWEEP_INTERVAL,
                 shutdown_tx.subscribe(),
             ))
         });
@@ -144,6 +153,7 @@ impl RecordingWorkers {
             pending_cleanup,
             uploads_sweep,
             multipart_verifier,
+            unknown_uploads_sweep,
             storage_reconcile,
         }
     }
@@ -159,6 +169,7 @@ impl RecordingWorkers {
             join_opt("blob pending cleanup", self.pending_cleanup),
             join_opt("blob uploads sweep", self.uploads_sweep),
             join_opt("multipart verifier", self.multipart_verifier),
+            join_opt("blob unknown uploads sweep", self.unknown_uploads_sweep),
             join_opt("storage reconcile", Some(self.storage_reconcile)),
         );
     }
@@ -229,8 +240,9 @@ mod tests {
                     workers.orphan_drain.is_some(),
                     workers.pending_cleanup.is_some(),
                     workers.uploads_sweep.is_some(),
+                    workers.unknown_uploads_sweep.is_some(),
                 ],
-                [configured; 3]
+                [configured; 4]
             );
             shutdown_tx.send(true).unwrap();
             tokio::time::timeout(Duration::from_secs(5), workers.join())
