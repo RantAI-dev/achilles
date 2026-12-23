@@ -22,6 +22,9 @@ export interface ContactPerson {
   departmentName: string;
   /** Presence from the shell; undefined when the shell does not know this person. */
   status?: PresenceStatus;
+  /** From the directory; absent for a guest's list and for people who set none. */
+  timeZone?: string | null;
+  workingHours?: DirectoryEntryResponse['workingHours'];
 }
 
 export function matchesPerson(person: ContactPerson, search: string): boolean {
@@ -74,6 +77,8 @@ export function useScopedPeople(): ScopedPeople {
       email: e.email,
       departmentName: showDepartments && e.departmentId ? (deptName.get(e.departmentId) ?? '') : '',
       status: userById.get(e.id)?.status,
+      timeZone: e.timeZone,
+      workingHours: e.workingHours,
     });
     const fromUser = (u: UserProfile): ContactPerson => ({
       id: u.id,

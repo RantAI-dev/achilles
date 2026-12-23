@@ -180,4 +180,12 @@ describe('ContactsModule team Space menu item', () => {
     expect(screen.getByTestId('nav-space').textContent).toBe(SPACE_ID);
     expect(screen.getByTestId('nav-section').textContent).toBe('wiki');
   });
+
+  it("names the team's lead in its list and says what the team is for", async () => {
+    mountTeams(() => Response.json({ data: [], nextCursor: null }));
+    expect(await screen.findByText(TEAM.description)).toBeTruthy();
+    const leads = screen.getAllByRole('button', { name: /Team lead/ });
+    expect(leads).toHaveLength(1);
+    expect(leads[0].textContent).toContain(SNAP.users.find((u) => u.id === TEAM.leadId)!.name);
+  });
 });

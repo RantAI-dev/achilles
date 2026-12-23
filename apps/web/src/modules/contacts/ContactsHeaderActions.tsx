@@ -80,8 +80,8 @@ export const ContactsHeaderActions: React.FC<ContactsHeaderActionsProps> = ({
       )
     )}
     {!isPhone && peopleTab && !isGuest && canChat && (
-      <Button variant="default" size="md" onClick={startGroupChat}>
-        <MessageSquarePlus className="h-4 w-4" />
+      <Button variant="outline" size="sm" onClick={startGroupChat}>
+        <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
         New group chat
       </Button>
     )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Mail, MoreHorizontal, X } from 'lucide-react';
+import { Globe, Mail, MoreHorizontal, SearchX } from 'lucide-react';
 import type { ExternalContact } from '../../api/clients/contacts';
 import {
   useAcceptExternalContact,
@@ -8,12 +8,15 @@ import {
   useRemoveExternalContact,
 } from '../../api/queries/useContacts';
 import { formatMutationError } from '../../api/errors';
+import { Button } from '../../components/ui/button';
 import { MenuContent, MenuItem, MenuRoot, MenuTrigger } from '../../components/ui/menu';
 import { Tooltip } from '../../components/ui/tooltip';
 import { cn } from '../../lib/cn';
 import { getInitials } from '../../lib/initials';
 import { toneClass, toneForColor } from '../../lib/calendarTone';
-import { ListEmpty } from './PeopleList';
+import { LIST_ROW, ListEmpty, ListHeader } from './PeopleList';
+
+const ADDED = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
 export function filterExternalContacts(contacts: readonly ExternalContact[], search: string): ExternalContact[] {
   const q = search.trim().toLowerCase();
@@ -46,12 +49,8 @@ function bucketOf(c: ExternalContact): Bucket {
   return c.direction === 'incoming' ? 'incoming' : 'invited';
 }
 
-const STATUS_TEXT: Record<Bucket, string> = {
-  incoming: 'Wants to connect',
-  connected: 'Connected',
-  invited: 'Invited',
-  blocked: 'Blocked',
-};
+const EXTERNAL_GRID =
+  'grid items-center gap-4 grid-cols-[minmax(0,1fr)_auto] @2xl/list:grid-cols-[minmax(0,1.3fr)_minmax(0,1.2fr)_minmax(0,0.6fr)_12rem]';
 
 const ROUND = 'relative z-10 grid h-8 w-8 place-items-center rounded-full transition-colors duration-150 cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40';
 
@@ -140,17 +139,22 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
   if (isLoading) return <ListEmpty>Loading external contacts…</ListEmpty>;
   if (loadError) return <ListEmpty role="alert">{formatMutationError(loadError)}</ListEmpty>;
   if (visible.length === 0) {
-    return <ListEmpty ref={emptyRef} tabIndex={-1}>{search.trim() ? `No external contacts match “${search}”.` : 'No external contacts yet. Add one by email.'}</ListEmpty>;
+    return <ListEmpty icon={search.trim() ? SearchX : Globe} ref={emptyRef} tabIndex={-1}>{search.trim() ? `No external contacts match “${search}”.` : 'No external contacts yet. Add one by email.'}</ListEmpty>;
   }
 
   return (
-    <div ref={listRef} tabIndex={-1} className="mx-auto w-full max-w-[1040px] px-6 pt-3 pb-10 focus:outline-none">
+    <div ref={listRef} tabIndex={-1} className="@container/list px-4 pb-10 focus:outline-none">
+      <ListHeader className={EXTERNAL_GRID}>
+        <span>Name</span>
+        <span className="hidden @2xl/list:block">Email</span>
+        <span className="hidden @2xl/list:block">Added</span>
+      </ListHeader>
       {BUCKETS.map(({ id: bucket, title }) => {
         const rows = visible.filter((c) => bucketOf(c) === bucket);
         if (rows.length === 0) return null;
         return (
-          <div key={bucket} data-bucket={bucket} className="mb-5">
-            <p id={`external-${bucket}`} data-heading={bucket} tabIndex={-1} className="mb-1 pt-2 text-xs font-medium text-fg-3 focus:outline-none">
+          <div key={bucket} data-bucket={bucket} className="mb-3">
+            <p id={`external-${bucket}`} data-heading={bucket} tabIndex={-1} className="px-2 pt-5 pb-1.5 text-[13px] font-medium text-foreground focus:outline-none">
               {title}
             </p>
             <div role="list" aria-labelledby={`external-${bucket}`}>
@@ -164,12 +168,12 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
                   role="listitem"
                   data-row-id={c.id}
                   aria-label={`${name} ${c.email}`}
-                  className="group -mx-3 grid grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,0.9fr)] items-center gap-4 max-md:grid-cols-[minmax(0,1fr)_auto] rounded-xl px-3 py-2.5 transition-colors duration-150 hover:bg-hover/70 focus-within:bg-hover/70 has-[[data-popup-open]]:bg-hover/70"
+                  className={cn(LIST_ROW, EXTERNAL_GRID, 'hover:bg-hover focus-within:bg-hover has-[[data-popup-open]]:bg-hover')}
                 >
                   <div className="flex min-w-0 items-center gap-3">
                     <ExternalAvatar contact={c} />
                     <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-foreground">{name}</p>
+                      <p className="truncate text-sm font-medium text-foreground max-md:text-[15px]">{name}</p>
                       <p className="truncate text-[13px] text-fg-2">
                         {c.contact ? c.contact.organizationName : bucket === 'invited' ? 'Waiting for a reply' : ''}
                       </p>
@@ -180,42 +184,41 @@ export function ExternalContactsTab({ search = '' }: { search?: string } = {}) {
                       )}
                     </div>
                   </div>
-                  <span className="truncate text-[13px] text-fg-2 max-md:hidden">{c.contact ? c.email : ''}</span>
-                  <div className="flex h-8 items-center gap-1.5">
-                    {bucket === 'incoming' ? (
+                  <span className="hidden truncate text-[13px] text-fg-2 @2xl/list:block">{c.contact ? c.email : ''}</span>
+                  <time dateTime={c.createdAt} className="hidden truncate text-[13px] tabular-nums text-fg-2 @2xl/list:block">
+                    {ADDED.format(new Date(c.createdAt))}
+                  </time>
+                  <div className="flex h-8 items-center justify-end gap-1.5">
+                    {bucket === 'incoming' && (
                       <>
-                        <Tooltip content="Accept" side="top">
-                          <button
-                            type="button"
-                            aria-label="Accept"
-                            disabled={busy}
-                            onClick={() => void run(c.id, () => acceptMutation.mutateAsync(c.id), true)}
-                            className={cn(ROUND, 'cal-tone-green bg-[var(--ce-bg)] text-[var(--ce-text)] hover:bg-[var(--ce-bg-hover)]')}
-                          >
-                            <Check className="h-4 w-4" />
-                          </button>
-                        </Tooltip>
-                        <Tooltip content="Decline" side="top">
-                          <button
-                            type="button"
-                            aria-label="Decline"
-                            disabled={busy}
-                            onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id), true)}
-                            className={cn(ROUND, 'cal-tone-red bg-muted text-fg-2 hover:bg-[var(--ce-bg)] hover:text-[var(--ce-text)]')}
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        </Tooltip>
+                        <Button
+                          variant="default"
+                          size="sm"
+                          aria-label="Accept"
+                          className="relative z-10 max-md:h-10"
+                          disabled={busy}
+                          onClick={() => void run(c.id, () => acceptMutation.mutateAsync(c.id), true)}
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-label="Decline"
+                          className="relative z-10 max-md:h-10"
+                          disabled={busy}
+                          onClick={() => void run(c.id, () => removeMutation.mutateAsync(c.id), true)}
+                        >
+                          Decline
+                        </Button>
                       </>
-                    ) : (
-                      <span className="truncate text-[13px] text-fg-2">{STATUS_TEXT[bucket]}</span>
                     )}
                     <MenuRoot>
                       <Tooltip content="More" side="top">
                         <MenuTrigger
                           aria-label={`More for ${name}`}
                           disabled={busy}
-                          className={cn(ROUND, 'transition-[opacity,background-color,color] ml-auto shrink-0 text-muted-foreground opacity-0 max-md:opacity-100 hover:bg-background hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 data-[popup-open]:opacity-100 data-[popup-open]:bg-background')}
+                          className={cn(ROUND, 'transition-[opacity,background-color,color] shrink-0 text-muted-foreground opacity-0 max-md:opacity-100 hover:bg-background hover:text-foreground group-hover:opacity-100 group-focus-within:opacity-100 data-[popup-open]:opacity-100 data-[popup-open]:bg-background')}
                         >
                           <MoreHorizontal className="h-4 w-4" />
                         </MenuTrigger>

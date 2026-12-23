@@ -3,7 +3,7 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { tick } from '../../../auth/__tests__/fakeServer';
 import { expectAbsent } from '../../../test/expectAbsent';
-import { PRODUCT_DEPARTMENT_ID, mountDirectory } from './directoryHarness';
+import { ENGINEERING_DEPARTMENT_ID, PRODUCT_DEPARTMENT_ID, mountDirectory } from './directoryHarness';
 
 describe('people rows and the profile panel', () => {
   it('offers Message on each row and New group chat in the header when chat is on', async () => {
@@ -79,5 +79,24 @@ describe('people rows and the profile panel', () => {
     expectAbsent(screen.queryByText('No contacts yet.'));
     expect(screen.getByRole('heading', { level: 1, name: 'Groups' })).toBeTruthy();
     expect(screen.getByText('Loading people')).toBeTruthy();
+  }, 15000);
+
+  it('shows local times only in a list that spans time zones, and only with the calendar', async () => {
+    const capabilities = ['contacts', 'contacts.departments', 'calendar'];
+    const all = mountDirectory({ capabilities });
+    await screen.findByText('Hannah Brooks');
+    expect(screen.getByText('Local time')).toBeTruthy();
+    all.view.unmount();
+
+    // Jordan and David share a zone, so the same time on both rows would say nothing.
+    const one = mountDirectory({ capabilities, departmentId: ENGINEERING_DEPARTMENT_ID });
+    await screen.findByText('David Kim');
+    expectAbsent(screen.queryByText('Hannah Brooks'));
+    expectAbsent(screen.queryByText('Local time'));
+    one.view.unmount();
+
+    mountDirectory({ capabilities: ['contacts', 'contacts.departments'] });
+    await screen.findByText('Hannah Brooks');
+    expectAbsent(screen.queryByText('Local time'));
   }, 15000);
 });
