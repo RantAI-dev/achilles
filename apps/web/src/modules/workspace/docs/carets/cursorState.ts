@@ -36,13 +36,14 @@ function readPosition(value: unknown): Y.RelativePosition | null {
   const type = own(value, 'type') ?? null;
   const tname = own(value, 'tname') ?? null;
   const item = own(value, 'item') ?? null;
-  const assoc = own(value, 'assoc') ?? 0;
+  const assoc = own(value, 'assoc');
   if (type !== null && !isId(type)) return null;
   if (item !== null && !isId(item)) return null;
   if (tname !== null && (typeof tname !== 'string' || tname.length > MAX_NAME)) return null;
   // Yjs throws on a position that names nothing.
   if (type === null && tname === null && item === null) return null;
-  if (!Number.isSafeInteger(assoc)) return null;
+  // An editor's positions are bound to the character on the left (-1) or not (0). Yjs writes no other here.
+  if (assoc !== -1 && assoc !== 0) return null;
   return Y.createRelativePositionFromJSON(value);
 }
 

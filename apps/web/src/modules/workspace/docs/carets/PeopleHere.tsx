@@ -21,6 +21,7 @@ interface Person {
   role: DocRole;
   /** The caret that moved last, of all their tabs. */
   caret: Peer | null;
+  heard: number;
 }
 
 /** One entry per other person, however many tabs they have. */
@@ -29,7 +30,9 @@ function peopleOf(peers: readonly Peer[], me: string): Person[] {
   for (const peer of peers) {
     const { userId, name, role } = peer;
     if (userId === me) continue;
-    const person = people.get(userId) ?? { userId, name, role, caret: null };
+    const person = people.get(userId) ?? { userId, name, role, caret: null, heard: 0 };
+    // A rename reaches each tab only with the next thing it says, so the latest has the newest name.
+    if (peer.heard > person.heard) Object.assign(person, { name, heard: peer.heard });
     if (RANK[role] > RANK[person.role]) person.role = role;
     if (peer.cursor && (!person.caret || peer.moved > person.caret.moved)) person.caret = peer;
     people.set(userId, person);

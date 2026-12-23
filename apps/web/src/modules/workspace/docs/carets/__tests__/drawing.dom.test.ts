@@ -6,8 +6,11 @@ import { fragmentOf, paragraph, textAt } from '../../../../../lib/docSync/__test
 import * as wire from '../../../../../lib/docSync/__tests__/support/wire';
 import { detachDom } from '../../../../../test/dom';
 import { openDom, type, unchanged, written } from '../../editor/__tests__/helpers';
-import { cursorState } from '../cursorState';
+import { cursorState, readCursor } from '../cursorState';
+import { personTone } from '../decorations';
 import { flagSide } from '../flag';
+import { caretKey } from '../plugin';
+import { cursorAt } from '../positions';
 import { before, leave, person, stateAt, stranger, two } from './twoPeople';
 
 beforeAll(openDom);
@@ -76,6 +79,45 @@ describe('the caret of another person', () => {
     expect(ada.carets().map((caret) => caret.textContent)).toEqual(['Eve']);
   });
 
+  test('carries the new name and colour of a person who did not move', async () => {
+    const { h, ada, sync } = await two();
+    const [from, to] = [stateAt(ada.editor(), 1), stateAt(ada.editor(), AFTER_SHARED)] as { cursor: { head: object } }[];
+    const state = { cursor: { anchor: from.cursor.head, head: to.cursor.head } };
+    const hears = async (userId: string, displayName: string) => {
+      h.room.awareness(stranger('c-1', state, { userId, displayName }));
+      await sync();
+    };
+    const tint = () => ada.editor().view.dom.querySelector('[data-doc-selection]')!;
+    await hears('eve', 'Eve');
+    expect(ada.carets()[0].textContent).toBe('Eve');
+    await hears('eve', 'Evelyn');
+    expect(ada.carets().map((caret) => caret.textContent)).toEqual(['Evelyn']);
+
+    const other = ['b', 'c', 'd', 'e', 'f', 'g'].find((id) => personTone(id) !== personTone('eve'))!;
+    await hears(other, 'Evelyn');
+    expect(ada.carets()[0].className).toContain(personTone(other));
+    expect(tint().className).toContain(personTone(other));
+  });
+
+  test('is read from every position this editor can make', async () => {
+    const { h, ada, sync } = await two(['Shared plan', '', 'Second point']);
+    h.room.edit((fragment) => fragment.push([new Y.XmlElement('horizontalRule')]));
+    await sync();
+    const editor = ada.editor();
+    const unread: number[] = [];
+    const read = (position: number) => {
+      const state = JSON.parse(JSON.stringify(cursorState(cursorAt(editor.state)!))) as unknown;
+      if (readCursor(state) === null) unread.push(position);
+    };
+    for (let position = 0; position <= editor.state.doc.content.size; position += 1) {
+      editor.commands.setTextSelection(position);
+      read(position);
+    }
+    editor.commands.selectAll();
+    read(-1);
+    expect(unread).toEqual([]);
+  });
+
   test('goes away with a null state', async () => {
     const { h, ada, sync } = await two();
     h.room.awareness(stranger('c-1', stateAt(ada.editor(), 3)));
@@ -98,10 +140,10 @@ describe('the caret of another person', () => {
         { cursor: 'x' },
         { cursor: { anchor: good.cursor.anchor } },
         { cursor: { anchor: {}, head: {} } },
-        { cursor: { anchor: { item: { client: 1, clock: -5 } }, head: good.cursor.head } },
-        { cursor: { anchor: { tname: 'other' }, head: { tname: 'other' } } },
-        { cursor: { anchor: { item: { client: 999, clock: 5 } }, head: good.cursor.head } },
-        { cursor: { anchor: { type: { client: 999, clock: 5 } }, head: good.cursor.head } },
+        { cursor: { anchor: { item: { client: 1, clock: -5 }, assoc: 0 }, head: good.cursor.head } },
+        { cursor: { anchor: { tname: 'other', assoc: 0 }, head: { tname: 'other', assoc: 0 } } },
+        { cursor: { anchor: { item: { client: 999, clock: 5 }, assoc: 0 }, head: good.cursor.head } },
+        { cursor: { anchor: { type: { client: 999, clock: 5 }, assoc: 0 }, head: good.cursor.head } },
       ];
       wrong.forEach((state, i) => h.room.awareness(stranger(`c-${i}`, state)));
       await sync();
@@ -192,6 +234,7 @@ describe('the flag with the name', () => {
     await h.advance(2_000);
     expect(shown()).toBe(true);
     await h.advance(1_000);
+    ada.draw();
     expect(shown()).toBe(false);
     grace.select(3);
     await sync();
@@ -203,10 +246,32 @@ describe('the flag with the name', () => {
     grace.select(AFTER_SHARED);
     await sync();
     await h.advance(5_000);
+    ada.draw();
     ada.select(1);
     type(ada.editor(), 'Our ');
     await sync();
     expect(ada.carets()[0].hasAttribute('data-shown')).toBe(false);
+  });
+
+  test('reads the layout once a frame, however many transactions come', async () => {
+    const { ada, grace, sync } = await two();
+    grace.select(AFTER_SHARED);
+    await sync();
+    const measure = Element.prototype.getBoundingClientRect;
+    let reads = 0;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      if (this.hasAttribute('data-doc-caret')) reads += 1;
+      return measure.call(this);
+    };
+    try {
+      ada.select(20);
+      for (const letter of 'Our ') type(ada.editor(), letter);
+      expect(reads).toBe(0);
+      ada.draw();
+      expect(reads).toBe(1);
+    } finally {
+      Element.prototype.getBoundingClientRect = measure;
+    }
   });
 
   test('goes below the line at the top and stays inside the paper at the right', () => {
@@ -331,5 +396,67 @@ describe('drawing carets', () => {
     expect(changes.length).toBe(1);
     expect(unchanged(doc, seen)).toBe(false);
     expect(steps()).toBe(stack + 1);
+  });
+});
+
+describe('while this person composes text', () => {
+  const compose = (dom: Element, step: 'start' | 'end') =>
+    dom.dispatchEvent(new Event(`composition${step}`, { bubbles: true }));
+
+  /** Ada composes; `redraws` counts the transactions of the carets alone. */
+  async function composing() {
+    const started = await two();
+    const { h, ada } = started;
+    const state = stateAt(ada.editor(), 3);
+    ada.select(20);
+    await started.sync();
+    const editor = ada.editor();
+    let redraws = 0;
+    editor.on('transaction', ({ transaction }) => {
+      if (transaction.getMeta(caretKey) !== undefined) redraws += 1;
+    });
+    compose(editor.view.dom, 'start');
+    expect(editor.view.composing).toBe(true);
+    const arrives = async () => {
+      h.room.awareness(stranger('c-1', state));
+      await h.settle();
+      ada.draw();
+      ada.draw();
+    };
+    return { ...started, editor, arrives, redraws: () => redraws };
+  }
+
+  test('no caret is redrawn, and all of it once afterwards', async () => {
+    const { h, ada, editor, arrives, redraws, sync } = await composing();
+    h.room.edit((fragment) => fragment.push([paragraph('Third')]));
+    await sync();
+    expect(editor.getText()).toContain('Third');
+    await arrives();
+    expect(redraws()).toBe(0);
+    expect(ada.carets().length).toBe(0);
+
+    // Another composition begins before the frame.
+    compose(editor.view.dom, 'end');
+    compose(editor.view.dom, 'start');
+    ada.draw();
+    expect(redraws()).toBe(0);
+
+    compose(editor.view.dom, 'end');
+    expect(redraws()).toBe(0);
+    ada.draw();
+    ada.draw();
+    expect(redraws()).toBe(1);
+    expect(ada.carets().length).toBe(1);
+  });
+
+  test('nothing is drawn after the editor is gone', async () => {
+    const { ada, editor, arrives, redraws } = await composing();
+    const dom = editor.view.dom;
+    await arrives();
+    ada.follow.destroy();
+    compose(dom, 'end');
+    expect(ada.waiting()).toBe(0);
+    ada.draw();
+    expect(redraws()).toBe(0);
   });
 });

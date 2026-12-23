@@ -10,7 +10,7 @@ import { peersOf, type Peers } from './peers';
 import { cursorAt } from './positions';
 import { createCaretSender } from './sender';
 
-const caretKey = new PluginKey<DecorationSet>('docCarets');
+export const caretKey = new PluginKey<DecorationSet>('docCarets');
 
 /** How long the name stays after the caret moved. */
 const FLAG_MS = 3_000;
@@ -48,6 +48,7 @@ function caretView(view: EditorView, session: DocSession, peers: Peers, env: Car
   const sender = createCaretSender({ send: (state) => session.setAwareness(state), clock, visible: env.visible });
   let cancelFrame: (() => void) | null = null;
   let flagTimer: unknown = null;
+  let stale = false;
 
   const report = (active = holdsCaret(view)) => sender.update(active, () => cursorAt(view.state));
 
@@ -63,18 +64,29 @@ function caretView(view: EditorView, session: DocSession, peers: Peers, env: Car
       next = Math.min(next, left);
       placeFlag(caret, view.dom);
     }
-    if (next !== Infinity) flagTimer = clock.setTimeout(showFlags, next);
+    if (next !== Infinity) flagTimer = clock.setTimeout(schedule, next);
   };
 
-  const redraw = () => {
+  const paint = () => {
+    // A redraw beside a composition can end it, so ours waits. Another person's text does not.
+    if (stale && !view.composing) {
+      stale = false;
+      const next = caretDecorations(view.state, peers.list());
+      if (!sameDrawing(caretKey.getState(view.state)!, next)) {
+        view.dispatch(view.state.tr.setMeta(caretKey, next).setMeta('addToHistory', false));
+      }
+    }
+    showFlags();
+    // Only now: the redraw's own transaction needs no second frame.
     cancelFrame = null;
-    const next = caretDecorations(view.state, peers.list());
-    if (sameDrawing(caretKey.getState(view.state)!, next)) showFlags();
-    else view.dispatch(view.state.tr.setMeta(caretKey, next).setMeta('addToHistory', false));
   };
-  // One redraw for all that arrives until the next frame.
-  const schedule = () => {
-    cancelFrame ??= env.frame(redraw);
+  // One frame for all that arrives until then, and one reading of the layout.
+  function schedule() {
+    cancelFrame ??= env.frame(paint);
+  }
+  const redraw = () => {
+    stale = true;
+    schedule();
   };
 
   const focused = () => report();
@@ -87,23 +99,27 @@ function caretView(view: EditorView, session: DocSession, peers: Peers, env: Car
   const document = view.dom.ownerDocument;
   view.dom.addEventListener('focusin', focused);
   view.dom.addEventListener('focusout', blurred);
+  // ProseMirror has not finished yet: the next frame looks again whether it composes.
+  view.dom.addEventListener('compositionend', schedule);
   document.addEventListener('selectionchange', selected);
-  const unsubscribe = peers.subscribe(schedule);
+  const unsubscribe = peers.subscribe(redraw);
   const unwatch = env.onVisibility(() => report());
-  if (peers.list().length > 0) schedule();
+  if (peers.list().length > 0) redraw();
 
   return {
     update(_: EditorView, previous: { doc: unknown }) {
       report();
+      if (peers.list().length === 0) return;
       // A change made here reaches the shared document only now: the places are exact from the next frame.
-      if (previous.doc !== view.state.doc && peers.list().length > 0) schedule();
-      showFlags();
+      if (previous.doc !== view.state.doc) redraw();
+      else schedule();
     },
     destroy() {
       cancelFrame?.();
       if (flagTimer !== null) clock.clearTimeout(flagTimer);
       view.dom.removeEventListener('focusin', focused);
       view.dom.removeEventListener('focusout', blurred);
+      view.dom.removeEventListener('compositionend', schedule);
       document.removeEventListener('selectionchange', selected);
       unsubscribe();
       unwatch();
