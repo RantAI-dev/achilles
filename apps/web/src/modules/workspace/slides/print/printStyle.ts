@@ -12,6 +12,7 @@ export function printStyle(size: Page['size']): string {
 @page { size: ${width} ${height}; margin: 0 }
 [data-print-list] { position: absolute; top: 0; left: -100000px }
 @media print {
+  :root { color-scheme: light !important }
   html, body { display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; background: none !important }
   body > :not([data-print-list]) { display: none !important }
   [data-print-list] { position: static }
