@@ -489,6 +489,7 @@ fn a_small_edit_of_a_large_deck_reads_little() {
         assert_eq!(room.run(&update).err(), None);
         steps()
     };
+    assert!(read(&small) > 0);
     assert_eq!(read(&large), read(&small));
 }
 
