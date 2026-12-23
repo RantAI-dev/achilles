@@ -1,0 +1,154 @@
+// Reports text a person typed that went with a block somebody else changed at the same moment. A
+// split, a wrap or a move deletes the block and writes it anew, without what was typed into it since.
+import * as Y from 'yjs';
+import type { PmNode } from '../../../../lib/docCodec';
+import { SERVER_ORIGIN, type DocClock } from '../../../../lib/docSync/types';
+import { watchReceived } from './receivedUpdates';
+import { deletedText, movedChars, TypedChars, writtenText, type Char, type Deleted } from './typedText';
+
+/** How long nothing may arrive before the loss is taken as real. */
+const SETTLE_MS = 1000;
+
+interface Lost {
+  order: number;
+  value: string;
+  /** The deleted stretch it was part of, and where in it. */
+  from: Deleted;
+  at: number;
+}
+
+/** The text of each textblock of the shared document. */
+function textblocks(node: Y.XmlFragment | Y.XmlElement, into: string[] = []): string[] {
+  let text = '';
+  for (const child of node.toArray()) {
+    if (child instanceof Y.XmlElement) textblocks(child, into);
+    else if (child instanceof Y.XmlText) {
+      for (const part of child.toDelta() as { insert: unknown }[]) text += String(part.insert);
+    }
+  }
+  if (text) into.push(text);
+  return into;
+}
+
+/** How often `text` stands in the blocks. */
+const count = (blocks: string[], text: string): number =>
+  blocks.reduce((found, block) => found + block.split(text).length - 1, 0);
+
+/** The characters that were typed one after the other and stood side by side, as stretches. */
+function runsOf(lost: Lost[]): Lost[][] {
+  const runs: Lost[][] = [];
+  for (const one of lost.sort((a, b) => a.order - b.order)) {
+    const last = runs.at(-1)?.at(-1);
+    if (last && last.from === one.from && last.order + 1 === one.order && last.at + 1 === one.at) runs.at(-1)!.push(one);
+    else runs.push([one]);
+  }
+  return runs;
+}
+
+const textOf = (run: { value: string }[]): string => run.map((one) => one.value).join('');
+
+/** Watches what `doc` does from now on. The returned function stops it. */
+export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode[]) => void): () => void {
+  const typed = new TypedChars();
+  const received = watchReceived(doc);
+  let order = 0;
+  /** Stretches taken by remote changes that have not settled yet. */
+  let pending: { order: number; text: string; before: number }[] = [];
+  let timer: unknown = null;
+
+  const settle = () => {
+    timer = null;
+    const blocks = textblocks(doc.getXmlFragment('default'));
+    // Still there if it stands as often as before the change that took it: somebody's copy shows it.
+    const gone = pending.filter(({ text, before }) => count(blocks, text) < before);
+    pending = [];
+    if (gone.length === 0) return;
+    report(gone.map(({ text }) => ({ type: 'paragraph', content: [{ type: 'text', text }] })));
+  };
+
+  /** Notes what one transaction took, and how often each stretch stood there before it. */
+  const hold = (lost: Lost[], deleted: Deleted[], written: Char[][]) => {
+    if (lost.length === 0) return;
+    const blocks = textblocks(doc.getXmlFragment('default'));
+    const took = deleted.map(({ chars }) => textOf(chars));
+    const brought = written
+      .map((stretch) => stretch.filter((char) => !Y.getItem(doc.store, Y.createID(char.client, char.clock)).deleted))
+      .map((stretch) => textOf(stretch));
+    for (const run of runsOf(lost)) {
+      const text = textOf(run);
+      const before = count(blocks, text) - count(brought, text) + count(took, text);
+      pending.push({ order: run[0].order, text, before });
+    }
+    pending.sort((a, b) => a.order - b.order);
+  };
+
+  const read = (transaction: Y.Transaction) => {
+    const remote = transaction.origin === SERVER_ORIGIN;
+    const updates = received.take().map((update) => Y.decodeUpdate(update));
+    const isNew = (id: Y.ID) => id.clock >= (transaction.beforeState.get(id.client) ?? 0);
+
+    const written: Char[][] = [];
+    for (const [client, end] of transaction.afterState) {
+      const start = transaction.beforeState.get(client) ?? 0;
+      const structs = doc.store.clients.get(client);
+      if (end > start && structs) written.push(...writtenText(structs.slice(Y.findIndexSS(structs, start)), isNew));
+    }
+    // What arrives inside a block deleted here is dropped at once; the received bytes still have it.
+    if (updates.length > 0) {
+      written.length = 0;
+      for (const { structs } of updates) written.push(...writtenText(structs, isNew));
+    }
+
+    const texts = new Set<Y.AbstractType<unknown>>();
+    Y.iterateDeletedStructs(transaction, transaction.deleteSet, (struct) => {
+      if (struct instanceof Y.Item && struct.content instanceof Y.ContentString) {
+        texts.add(struct.parent as Y.AbstractType<unknown>);
+      }
+    });
+    const deleted = [...texts].flatMap((text) => deletedText(text, transaction));
+    // A remote change names what its maker had; this person's own changes had everything.
+    const had = ({ client, clock }: Char) =>
+      !remote || updates.some(({ ds }) => Y.isDeleted(ds, Y.createID(client, clock)));
+    const moved = movedChars(deleted, written, had);
+
+    const lost: Lost[] = [];
+    for (const stretch of deleted) {
+      for (const [index, char] of stretch.chars.entries()) {
+        const at = typed.take(char.client, char.clock);
+        if (at === undefined) continue;
+        const copy = moved.get(char);
+        if (copy) {
+          typed.add(copy.client, copy.clock, at);
+          const struct = Y.getItem(doc.store, Y.createID(copy.client, copy.clock));
+          // Moved along, and alive: nothing is lost.
+          if (!struct.deleted) continue;
+          typed.take(copy.client, copy.clock);
+        } else if (had(char)) {
+          // Deleted by this person, or by one who had it and meant to.
+          continue;
+        }
+        lost.push({ order: at, value: char.value, from: stretch, at: index });
+      }
+    }
+
+    if (!remote) {
+      const copies = new Set(moved.values());
+      for (const stretch of written) {
+        for (const char of stretch) if (!copies.has(char)) typed.add(char.client, char.clock, order++);
+      }
+      return;
+    }
+    hold(lost, deleted, written);
+    if (pending.length > 0) {
+      if (timer !== null) clock.clearTimeout(timer);
+      timer = clock.setTimeout(settle, SETTLE_MS);
+    }
+  };
+
+  doc.on('afterTransaction', read);
+  return () => {
+    doc.off('afterTransaction', read);
+    received.stop();
+    if (timer !== null) clock.clearTimeout(timer);
+  };
+}

@@ -1,9 +1,11 @@
 // The editor of one shared document. It never sets content: what it shows is the document's.
 import { Editor, type Extensions } from '@tiptap/core';
 import type * as Y from 'yjs';
+import type { PmNode } from '../../../../lib/docCodec';
 import type { DocClock, DocSession } from '../../../../lib/docSync/types';
 import { CleanDocument } from './cleanDocument';
 import { docExtensions } from './extensions';
+import { watchLostText } from './lostText';
 import { mending } from './mend';
 import { OwnChanges } from './ownChanges';
 import type { DocEditorEvent, DocEditorHandle } from './parts';
@@ -31,11 +33,15 @@ export interface DocEditorOptions extends DocEditorTiming {
   /** The document holds what cannot be shown. The editor is read-only until it is mended. */
   onBroken?: () => void;
   onMended?: () => void;
+  /** Text of this person that went with a block somebody else changed at the same moment. */
+  onTextLost?: (text: PmNode[]) => void;
 }
 
 export function createDocEditor(options: DocEditorOptions): Editor {
-  const { doc, editable, element, extensions = [], onBroken, onMended } = options;
+  const { doc, editable, element, extensions = [], onBroken, onMended, onTextLost } = options;
   const { clock = systemClock, random = Math.random } = options;
+  // Before the editor, so what it writes on its first render is seen too.
+  const stopWatching = onTextLost && watchLostText(doc, clock, onTextLost);
   return new Editor({
     element: element ?? document.createElement('div'),
     extensions: [
@@ -52,6 +58,7 @@ export function createDocEditor(options: DocEditorOptions): Editor {
     enablePasteRules: false,
     // The mending reports it, and sees the document become valid again. Without a handler Tiptap throws.
     onContentError: () => {},
+    onDestroy: () => stopWatching?.(),
   });
 }
 
@@ -68,9 +75,12 @@ export function followSession(session: DocSession, options: FollowOptions = {}):
   let broken = false;
   const changes = new Set<() => void>();
   const events = new Set<(event: DocEditorEvent) => void>();
+  const emit = (event: DocEditorEvent) => {
+    for (const run of events) run(event);
+  };
   const report = (kind: 'broken' | 'mended') => {
     broken = kind === 'broken';
-    for (const run of events) run({ kind });
+    emit({ kind });
   };
   const create = (of: Y.Doc, editable: boolean) =>
     createDocEditor({
@@ -82,6 +92,7 @@ export function followSession(session: DocSession, options: FollowOptions = {}):
       extensions: extensions?.(of),
       onBroken: () => report('broken'),
       onMended: () => report('mended'),
+      onTextLost: (text) => emit({ kind: 'textLost', text }),
     });
   const follow = () => {
     const snapshot = session.getSnapshot();
