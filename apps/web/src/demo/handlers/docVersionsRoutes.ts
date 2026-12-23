@@ -1,6 +1,7 @@
 // The demo door of the document state and version routes (crates/achilles-server/src/crdt).
 
 import type { components } from '../../api/schema.gen';
+import { hasDocument } from '../docKinds';
 import type { DocStateRecord, DocVersionRecord } from '../docVersionsStore';
 import {
   charLength,
@@ -36,7 +37,7 @@ type Opened =
 
 /**
  * Session, path ids, then the access rule in the server's order: a document the caller cannot see, a
- * trashed one and another kind are all 404; then `editor` routes refuse anyone who may not edit it.
+ * trashed one and a kind without a document are all 404; then `editor` routes refuse anyone who may not edit it.
  * Editor means `canRename`, not the role: an owner in a view-only Space may not edit.
  */
 function openDocument(ctx: RequestContext, editor: boolean, params: ('assetId' | 'versionId')[]): Opened {
@@ -50,7 +51,7 @@ function openDocument(ctx: RequestContext, editor: boolean, params: ('assetId' |
   }
   const [assetId, versionId = ''] = ids as string[];
   const asset = viewedAsset(ctx.store, open.caller, assetId);
-  if (!asset || asset.kind !== 'doc' || asset.trashedAt !== null) return { ok: false, response: notFound(ctx) };
+  if (!asset || !hasDocument(asset.kind) || asset.trashedAt !== null) return { ok: false, response: notFound(ctx) };
   if (editor && !assetAccess(ctx.store, asset, open.caller).canRename) {
     return { ok: false, response: errorResponse('permission_denied', ctx.requestId) };
   }
