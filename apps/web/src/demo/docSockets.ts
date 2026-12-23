@@ -35,7 +35,8 @@ export interface DemoDocRoomHandle {
   readonly assetId: string;
   readonly generation: number;
   commentChanged(threadId: string, change: DemoCommentChange): void;
-  closeForRestore(): void;
+  /** Ends the room: `conflict` after a restore, `state_refetch` when the same generation got another state. */
+  closeEveryone(why: 'conflict' | 'state_refetch'): void;
   drop(): void;
 }
 
@@ -111,9 +112,11 @@ export class DocSockets {
     }
   }
 
-  /** Called when the stored state was replaced behind the room (e.g. `contractDocuments.write`). */
+  /** The stored state was replaced behind the room. Its next save would undo that, so its members read again. */
   stateReplaced(assetId: string): void {
+    const room = this.rooms.get(assetId);
     this.rooms.delete(assetId);
+    room?.closeEveryone('state_refetch');
   }
 
   dropAsset(assetId: string): void {
@@ -184,7 +187,7 @@ export class DocSockets {
       const doc = store.docVersions.documents.get(room.assetId);
       if (!doc || doc.generation !== room.generation) {
         this.rooms.delete(room.assetId);
-        room.closeForRestore();
+        room.closeEveryone('conflict');
       }
     }
 
