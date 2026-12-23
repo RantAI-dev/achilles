@@ -33,7 +33,7 @@ use achilles_server::{
 };
 use axum::Router;
 use axum::body::Body;
-use axum::http::{Method, Request, StatusCode, Uri};
+use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -43,6 +43,9 @@ use uuid::Uuid;
 
 const WEB_ORIGIN: &str = "http://web.allowed.test";
 const UPLOAD_ID: &str = "stub-upload-id-nobody-may-read";
+/// The words of every refusal of the stub, its error code among them.
+const S3_CODE: &str = "StubRefusedCode";
+const S3_WORDS: &str = "stub-s3-words-nobody-may-read";
 
 struct OkProbe;
 
@@ -190,13 +193,13 @@ impl App {
         }
     }
 
-    /// The status, `Retry-After` and body of one signed-in request.
+    /// The status, headers and body of one signed-in request.
     async fn call(
         &self,
         method: &str,
         path: &str,
         body: Option<Value>,
-    ) -> (u16, Option<String>, String) {
+    ) -> (u16, HeaderMap, String) {
         let mut request = Request::builder()
             .method(method)
             .uri(path)
@@ -213,13 +216,14 @@ impl App {
             .await
             .unwrap();
         let status = response.status().as_u16();
-        let retry = response
-            .headers()
-            .get("Retry-After")
-            .map(|value| value.to_str().unwrap().to_owned());
+        let headers = response.headers().clone();
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        (status, retry, String::from_utf8(bytes.to_vec()).unwrap())
+        (status, headers, String::from_utf8(bytes.to_vec()).unwrap())
     }
+}
+
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).map(|value| value.to_str().unwrap())
 }
 
 fn start_body() -> Value {
@@ -252,29 +256,37 @@ async fn without_storage_every_multipart_route_answers_503() {
         ("DELETE", upload, None),
     ];
     for (method, path, body) in routes {
-        let (status, retry, answer) = app.call(method, &path, body).await;
+        let (status, headers, answer) = app.call(method, &path, body).await;
         let answer: Value = serde_json::from_str(&answer).unwrap();
         assert_eq!(status, 503, "{method} {path}");
         assert_eq!(answer["error"]["code"], "unavailable", "{method} {path}");
-        assert_eq!(retry.as_deref(), Some("60"), "{method} {path}");
+        assert_eq!(
+            header(&headers, "retry-after"),
+            Some("60"),
+            "{method} {path}"
+        );
     }
     db.finish().await;
 }
 
-/// An S3 that starts uploads and refuses every list of parts.
-async fn stub_s3() -> String {
-    async fn answer(method: Method, uri: Uri) -> (StatusCode, String) {
-        if method == Method::POST && uri.query().is_some_and(|q| q.contains("uploads")) {
+/// An S3 that refuses every list of parts, and the start of an upload too unless `starts`.
+async fn stub_s3(starts: bool) -> String {
+    let answer = move |method: Method, uri: Uri| async move {
+        let create = method == Method::POST && uri.query().is_some_and(|q| q.contains("uploads"));
+        if create && starts {
             let body = format!(
                 "<InitiateMultipartUploadResult><UploadId>{UPLOAD_ID}</UploadId>\
                  </InitiateMultipartUploadResult>"
             );
             (StatusCode::OK, body)
         } else {
-            let body = "<Error><Code>InternalError</Code></Error>".to_owned();
+            let body = format!(
+                "<Error><Code>{S3_CODE}</Code><Message>{S3_WORDS}</Message>\
+                 <UploadId>{UPLOAD_ID}</UploadId></Error>"
+            );
             (StatusCode::INTERNAL_SERVER_ERROR, body)
         }
-    }
+    };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
@@ -313,13 +325,37 @@ fn recorded_log() -> Log {
     LOG.clone()
 }
 
+// That nothing is kept is `a_failed_create_releases_the_reservation` in achilles-blobs.
+#[tokio::test]
+async fn a_refused_start_is_502_and_says_nothing_of_s3() {
+    recorded_log();
+    let db = pg::TestDb::new().await;
+    let app = App::new(&db.pool, Some(stub_s3(false).await)).await;
+
+    let (status, _, body) = app
+        .call(
+            "POST",
+            "/v1/workspace/uploads/multipart",
+            Some(start_body()),
+        )
+        .await;
+
+    assert_eq!(status, 502, "{body}");
+    let answer: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(answer["error"]["code"], "upstream_failed", "{body}");
+    for text in [UPLOAD_ID, S3_CODE, S3_WORDS, "CreateMultipartUpload"] {
+        assert!(!body.contains(text), "{text} is in the answer: {body}");
+    }
+    db.finish().await;
+}
+
 #[tokio::test]
 async fn a_part_url_never_reaches_the_log() {
     let log = recorded_log();
     let db = pg::TestDb::new().await;
-    let app = App::new(&db.pool, Some(stub_s3().await)).await;
+    let app = App::new(&db.pool, Some(stub_s3(true).await)).await;
 
-    let (url, failed) = {
+    let (url, asked, failed) = {
         let (status, _, body) = app
             .call(
                 "POST",
@@ -332,7 +368,7 @@ async fn a_part_url_never_reaches_the_log() {
         let id = started["upload"]["blobId"].as_str().unwrap().to_owned();
         let upload = format!("/v1/blobs/multipart/{id}");
 
-        let (status, _, body) = app
+        let (status, headers, body) = app
             .call(
                 "POST",
                 &format!("{upload}/parts"),
@@ -340,6 +376,7 @@ async fn a_part_url_never_reaches_the_log() {
             )
             .await;
         assert_eq!(status, 200, "{body}");
+        let asked = header(&headers, "x-request-id").unwrap().to_owned();
         let urls: Value = serde_json::from_str(&body).unwrap();
         let url = urls["parts"][0]["url"].as_str().unwrap().to_owned();
 
@@ -352,28 +389,33 @@ async fn a_part_url_never_reaches_the_log() {
                 Some(json!({ "parts": [{ "partNumber": 1, "etag": "ab" }] })),
             )
             .await;
-        (url, [status_answer, complete_answer])
+        (url, asked, [status_answer, complete_answer])
     };
 
     assert!(url.contains(UPLOAD_ID), "{url}");
     let signature = url.split("X-Amz-Signature=").nth(1).unwrap();
     let signature = signature.split('&').next().unwrap();
-    for (status, _, body) in failed {
-        assert_eq!(status, 502, "{body}");
-        assert!(!body.contains(UPLOAD_ID), "{body}");
-    }
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    // The other test logs the same route with a 503.
+    // The log is shared by every test here, so each line is found by its own request id.
+    let logged = |id: &str, text: &str| {
+        log.lines()
+            .any(|line| line.contains(id) && line.contains(text))
+    };
     assert!(
-        log.lines().any(|line| {
-            line.contains("/v1/blobs/multipart/{id}/parts") && line.contains("\"status\":200")
-        }),
+        logged(&asked, "/v1/blobs/multipart/{id}/parts"),
         "the request was not logged: {log}"
     );
-    assert!(
-        log.contains("ListParts returned 500"),
-        "the cause was not logged: {log}"
-    );
+    for (status, headers, body) in failed {
+        assert_eq!(status, 502, "{body}");
+        assert!(!body.contains(UPLOAD_ID), "{body}");
+        assert!(
+            logged(
+                header(&headers, "x-request-id").unwrap(),
+                "ListParts returned 500"
+            ),
+            "the cause was not logged: {log}"
+        );
+    }
     for secret in [UPLOAD_ID, signature, "X-Amz-"] {
         assert!(!log.contains(secret), "{secret} reached the log: {log}");
     }
