@@ -4,15 +4,22 @@
 mod a1;
 mod engine_text;
 mod evaluate;
+#[cfg(test)]
+mod here_tests;
 mod lex;
 mod model;
 mod read;
+mod retarget;
+#[cfg(test)]
+mod retarget_tests;
 mod stable;
 #[cfg(test)]
 mod tests;
 mod values;
 
 pub use a1::to_a1;
-pub use evaluate::{CalcError, evaluate};
+pub use evaluate::{CalcError, HERE_MAX_NESTING, evaluate, evaluate_here};
+pub use lex::readable_formula;
+pub use retarget::retarget;
 pub use stable::{Stabilizer, StableError, to_stable};
 pub use values::{CellValue, SheetValues, Value, Values};

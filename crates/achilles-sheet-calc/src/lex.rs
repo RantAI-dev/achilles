@@ -87,6 +87,16 @@ fn authored(mut token: TokenType, text: &str) -> TokenType {
     token
 }
 
+/// Whether the lexer reads the whole of a typed formula. An open string or sheet name is not read.
+#[must_use]
+pub fn readable_formula(formula: &str) -> bool {
+    lex(formula).is_some_and(|lexed| {
+        !lexed
+            .iter()
+            .any(|one| matches!(one.token, TokenType::Illegal(_)))
+    })
+}
+
 /// Whether the lexer's own reading of the formula would count a column past what it can hold, so
 /// the engine must not get it.
 pub(crate) fn has_long_column(formula: &str) -> bool {

@@ -13,6 +13,10 @@ use crate::read::read;
 /// reserved: a page is used once the calculation reaches it.
 const STACK_BYTES: usize = 256 << 20;
 
+/// How deeply one formula may nest in [`evaluate_here`]: a level for each operator of an argument
+/// and for each bracket around it. The stack of a browser holds far fewer than [`evaluate`]'s does.
+pub const HERE_MAX_NESTING: usize = 256;
+
 /// Why a workbook was not calculated. A formula that cannot be parsed or calculated is not one of
 /// these: its cell shows an error.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -46,6 +50,21 @@ pub fn evaluate(workbook: &Workbook) -> Result<Values, CalcError> {
         .unwrap_or_else(|| Err(CalcError::Engine("the engine stopped".to_owned())))
 }
 
+/// [`evaluate`] for a build without threads and with a small stack, such as WebAssembly: it
+/// calculates on the calling thread and catches nothing, so a panic reaches the caller. A formula
+/// nested past [`HERE_MAX_NESTING`] shows `#NAME?`. A chain of cells that read one another has no
+/// bound: the engine unwinds and replays it.
+///
+/// With `careful`, a formula that calls a function known to panic shows `#NUM!`, as in the second
+/// calculation of [`evaluate`]: for the next try after a panic.
+///
+/// # Errors
+///
+/// [`CalcError`] when the engine takes no model of this workbook.
+pub fn evaluate_here(workbook: &Workbook, careful: bool) -> Result<Values, CalcError> {
+    calculate(workbook, careful, HERE_MAX_NESTING)
+}
+
 /// One calculation, or `None` when the engine panicked.
 pub(crate) fn attempt(
     workbook: &Workbook,
@@ -55,7 +74,9 @@ pub(crate) fn attempt(
         let spawned = thread::Builder::new()
             .name("sheet-calc".to_owned())
             .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, move || calculate(workbook, refuse_panicking));
+            .spawn_scoped(scope, move || {
+                calculate(workbook, refuse_panicking, usize::MAX)
+            });
         match spawned {
             Ok(running) => running.join().ok(),
             Err(error) => Some(Err(CalcError::NoThread(error.to_string()))),
@@ -63,8 +84,12 @@ pub(crate) fn attempt(
     })
 }
 
-fn calculate(workbook: &Workbook, refuse_panicking: bool) -> Result<Values, CalcError> {
-    let mut model = build(workbook, refuse_panicking).map_err(CalcError::Engine)?;
+fn calculate(
+    workbook: &Workbook,
+    refuse_panicking: bool,
+    max_nesting: usize,
+) -> Result<Values, CalcError> {
+    let mut model = build(workbook, refuse_panicking, max_nesting).map_err(CalcError::Engine)?;
     model.evaluate();
     read(workbook, &model).map_err(CalcError::Engine)
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = ["doc-codec"]
+members = ["doc-codec", "sheet-calc", "sheet-input", "sheet-text"]
 resolver = "3"
 
 [workspace.package]
