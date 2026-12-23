@@ -3,7 +3,7 @@
 
 /// What the next value is. A head of a list or a map carries its count; the items follow.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Head<'a> {
+pub enum Head<'a> {
     Bool(bool),
     Number(f64),
     Text(&'a str),
@@ -15,16 +15,16 @@ pub(crate) enum Head<'a> {
 
 /// `None` from a method means the bytes end early; the wire decoder already refused that.
 #[derive(Debug)]
-pub(crate) struct ValueReader<'a> {
+pub struct ValueReader<'a> {
     bytes: &'a [u8],
 }
 
 impl<'a> ValueReader<'a> {
-    pub(crate) fn new(bytes: &'a [u8]) -> Self {
+    pub fn new(bytes: &'a [u8]) -> Self {
         Self { bytes }
     }
 
-    pub(crate) fn head(&mut self) -> Option<Head<'a>> {
+    pub fn head(&mut self) -> Option<Head<'a>> {
         Some(match self.byte()? {
             125 => Head::Number(self.integer()?),
             124 => Head::Number(f64::from(f32::from_be_bytes(self.array()?))),
@@ -39,7 +39,7 @@ impl<'a> ValueReader<'a> {
     }
 
     /// A string without its head: the key of a map entry.
-    pub(crate) fn text(&mut self) -> Option<&'a str> {
+    pub fn text(&mut self) -> Option<&'a str> {
         let len = usize::try_from(self.count()?).ok()?;
         std::str::from_utf8(self.take(len)?).ok()
     }

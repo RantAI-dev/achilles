@@ -4,22 +4,15 @@
 use std::any::Any;
 use std::collections::BTreeSet;
 
-use achilles_crdt::{Changes, HandlerViolation, Wid};
+use achilles_crdt::{BlockLimits, Changes, HandlerViolation, Wid};
 use uuid::Uuid;
 use yrs::branch::BranchID;
 use yrs::{Doc, Transact};
 
 use crate::counts::{self, Roots};
-use crate::room_state::{SheetsRoomState, block_index, encoded};
+use crate::room_state::SheetsRoomState;
 use crate::schema::{NAMES, ORDER, ROOTS, STYLES};
 use crate::test_support::{count_block_recount, count_steps};
-
-/// The block limit and how many estimated blocks pass between two recounts.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct BlockLimits {
-    pub(crate) max: usize,
-    pub(crate) recount_interval: usize,
-}
 
 /// Every error poisons the state, so a caller that does not rebuild it is refused at its next
 /// check instead of reading half-updated counts.
@@ -72,34 +65,10 @@ fn validate(
         names: changed(NAMES),
     };
     counts::apply(state, &doc.transact(), staged.additions, touched, roots)?;
-    check_blocks(doc, state, staged.blocks, limits)
-}
-
-/// The estimate grows with every update. Past the limit the document is recounted, at most once
-/// per interval, and the change is refused in between.
-fn check_blocks(
-    doc: &Doc,
-    state: &mut SheetsRoomState,
-    added: usize,
-    limits: BlockLimits,
-) -> Result<(), HandlerViolation> {
-    state.blocks = state.blocks.saturating_add(added);
-    state.since_recount = state.since_recount.saturating_add(added);
-    if state.blocks <= limits.max {
-        return Ok(());
-    }
-    if state.since_recount < limits.recount_interval {
-        return Err(HandlerViolation::TooManyNodes);
-    }
-    let wire = encoded(doc).map_err(|_| HandlerViolation::Structural)?;
-    let blocks = wire.iter_blocks().count();
-    state.block_index = block_index(doc, &wire)?;
-    count_block_recount();
-    count_steps(blocks);
-    state.blocks = blocks;
-    state.since_recount = 0;
-    if blocks > limits.max {
-        return Err(HandlerViolation::TooManyNodes);
-    }
-    Ok(())
+    state
+        .estimate
+        .add(doc, &mut state.block_index, staged.blocks, limits, |read| {
+            count_block_recount();
+            count_steps(read);
+        })
 }

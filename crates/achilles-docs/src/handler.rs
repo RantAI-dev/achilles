@@ -7,15 +7,16 @@ use std::collections::BTreeSet;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::{
     BlobCheckError, BoxFuture, Changes, CompactionExtractor, CrdtAssetHandler, ExtractError,
-    ExtractedContent, HandlerLimits, HandlerViolation, RootKind, WireUpdate, resolve_update,
+    ExtractedContent, HandlerLimits, HandlerViolation, RootKind, WireUpdate, check_org_blobs,
+    index_behind_document, resolve_update,
 };
 use sqlx::PgPool;
 use uuid::Uuid;
-use yrs::{Doc, ReadTxn, Transact};
+use yrs::Doc;
 
 use crate::room_state::DocsRoomState;
 use crate::room_state::Staged;
-use crate::{ROOT, blobs, extract, grammar, room_state, update_cost, validate};
+use crate::{ROOT, extract, grammar, room_state, update_cost, validate};
 
 /// The Docs handler. Registered on the store for `AssetKind::Doc`, and on the room manager.
 pub struct DocsHandler {
@@ -128,16 +129,6 @@ impl CrdtAssetHandler for DocsHandler {
         org_id: Uuid,
         ids: &'a BTreeSet<Uuid>,
     ) -> BoxFuture<'a, Result<(), BlobCheckError>> {
-        Box::pin(blobs::check(&self.pool, org_id, ids))
+        Box::pin(check_org_blobs(&self.pool, org_id, ids))
     }
-}
-
-/// Whether the applied document holds clocks the committed index does not. That happens
-/// only when an apply landed without its validation committing, so the state can no
-/// longer be trusted to seat the next update.
-fn index_behind_document(doc: &Doc, index: &achilles_crdt::PlaceIndex) -> bool {
-    let txn = doc.transact();
-    txn.state_vector()
-        .iter()
-        .any(|(client, clock)| index.known_clock(client.get()) < *clock)
 }
