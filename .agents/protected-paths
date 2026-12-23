@@ -160,6 +160,9 @@
 ^crates/achilles-doc-codec/tests/acceptance\.rs$
 ^apps/web/src/lib/__tests__/fixtures/doc-(extract|markdown|validate|y)-cases\.json$
 
+# W4-6 acceptance tests of the sheet codec, written before the build.
+^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
+
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
