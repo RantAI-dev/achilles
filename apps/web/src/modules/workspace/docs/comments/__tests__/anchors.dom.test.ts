@@ -1,7 +1,7 @@
 // The anchor and the quote of a selection, and back (docs/doc-comments.md "Anchors and quotes").
 import type { Editor } from '@tiptap/core';
 import { CellSelection } from '@tiptap/pm/tables';
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import * as Y from 'yjs';
 import { isItemAnchor } from '../../../../../demo/docCommentAnchor';
 import type { PmNode } from '../../../../../lib/docCodec';
@@ -10,6 +10,7 @@ import { detachDom } from '../../../../../test/dom';
 import { createDocEditor } from '../../editor/docEditor';
 import { block, cell, fromServer, loaded, openDom, p, row, text } from '../../editor/__tests__/helpers';
 import { anchorSelection, findText, resolveAnchor, type AnchorDraft } from '../anchors';
+import { search } from '../movedText';
 
 const editors: Editor[] = [];
 const PERSON = '11111111-1111-4111-8111-111111111111';
@@ -304,6 +305,31 @@ describe('text that was written anew where it stood', () => {
     const split = booked();
     enter('the hall', 2)(split.editor);
     expect(found(split.editor, split.draft, 4) === null).toBe(true);
+  });
+
+  test('looks again only when a block it read has changed', () => {
+    const lines = ['Far before', 'One', 'Intro', 'Book the hall today', 'Outro', 'Two', 'Far after'];
+    const { editor, draft } = booked(...lines.map((line) => p(line)));
+    const second = draftOf(editor, around(editor, 'today'));
+    quote(editor);
+    const both = () => [found(editor, draft), found(editor, second)];
+    expect(both()).toEqual(['the hall', 'today']);
+    const looks = spyOn(search, 'onlyMatch');
+    try {
+      for (const needle of ['before', 'after']) {
+        editor.commands.insertContentAt(at(editor, needle), 'and ');
+        expect(both()).toEqual(['the hall', 'today']);
+      }
+      expect(looks).toHaveBeenCalledTimes(0);
+      for (const [needle, times] of [['Book', 2], ['Outro', 4]] as const) {
+        editor.commands.insertContentAt(at(editor, needle), 'So ');
+        expect(both()).toEqual(['the hall', 'today']);
+        expect(both()).toEqual(['the hall', 'today']);
+        expect(looks).toHaveBeenCalledTimes(times);
+      }
+    } finally {
+      looks.mockRestore();
+    }
   });
 
   test('a quote that may have been cut off is not looked for again', () => {

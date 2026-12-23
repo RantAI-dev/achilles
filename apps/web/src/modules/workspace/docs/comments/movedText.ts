@@ -21,8 +21,15 @@ interface End {
  * collect the deleted items at once, and then nothing else says where they were.
  */
 const seen = new WeakMap<Y.Doc, Map<string, Blocks>>();
-/** One second look per thread and text. */
-const looked = new WeakMap<Node, Map<string, TextRange | null>>();
+/** What the last second look of a thread read and found. `match` counts from the first block read. */
+interface Look {
+  read: readonly Node[];
+  quoted: string;
+  match: TextRange | null;
+}
+
+/** By the ends. A block's node stays the same object until it changes, so a look is good until then. */
+const looked = new WeakMap<Y.Doc, Map<string, Look>>();
 
 /** The item `id` names, or the one an undo of this browser put in its place. */
 function structAt(doc: Y.Doc, id: Y.ID): Y.Item | Y.GC | null {
@@ -55,30 +62,33 @@ function placeOf(doc: Y.Doc, id: Y.ID): number | null {
   return place;
 }
 
-/** The only place from the block `first` to the block `last` that reads as the quote, newlines aside. */
-function onlyMatch(doc: Node, first: number, last: number, quoted: string): TextRange | null {
-  const wanted = quoted.replaceAll('\n', '');
-  if (!wanted) return null;
-  let start = 0;
-  for (let i = 0; i < first; i += 1) start += doc.child(i).nodeSize;
-  let end = start;
-  for (let i = first; i <= last; i += 1) end += doc.child(i).nodeSize;
-  let text = '';
-  const positions: number[] = [];
-  doc.nodesBetween(start, end, (node, pos) => {
-    if (!node.isText && !node.isLeaf) return;
-    const own = node.isText ? node.text! : '\ufffc';
-    for (let i = 0; i < own.length; i += 1) {
-      if (own[i] === '\n' || isControl(own[i])) continue;
-      text += own[i];
-      positions.push(pos + i);
-    }
-  });
-  const at = text.indexOf(wanted);
-  if (at < 0 || text.indexOf(wanted, at + 1) >= 0) return null;
-  const range = { from: positions[at], to: positions[at + wanted.length - 1] + 1 };
-  return quoteBetween(doc, range).replaceAll('\n', '') === wanted ? range : null;
-}
+/** An object, so that a test can count the looks. */
+export const search = {
+  /** The only place from the block `first` to the block `last` that reads as the quote, newlines aside. */
+  onlyMatch(doc: Node, first: number, last: number, quoted: string): TextRange | null {
+    const wanted = quoted.replaceAll('\n', '');
+    if (!wanted) return null;
+    let start = 0;
+    for (let i = 0; i < first; i += 1) start += doc.child(i).nodeSize;
+    let end = start;
+    for (let i = first; i <= last; i += 1) end += doc.child(i).nodeSize;
+    let text = '';
+    const positions: number[] = [];
+    doc.nodesBetween(start, end, (node, pos) => {
+      if (!node.isText && !node.isLeaf) return;
+      const own = node.isText ? node.text! : '\ufffc';
+      for (let i = 0; i < own.length; i += 1) {
+        if (own[i] === '\n' || isControl(own[i])) continue;
+        text += own[i];
+        positions.push(pos + i);
+      }
+    });
+    const at = text.indexOf(wanted);
+    if (at < 0 || text.indexOf(wanted, at + 1) >= 0) return null;
+    const range = { from: positions[at], to: positions[at + wanted.length - 1] + 1 };
+    return quoteBetween(doc, range).replaceAll('\n', '') === wanted ? range : null;
+  },
+};
 
 /** The blocks that hold the ends of `range` now. */
 function blocksAt(doc: Node, root: Y.XmlFragment, { from, to }: TextRange): Blocks {
@@ -113,23 +123,25 @@ export function followText(state: EditorState, thread: AnchorDraft, resolved: Te
   }
   if ([...thread.quotedText].length >= MAX_QUOTE_CODE_POINTS) return resolved;
 
-  const found = looked.get(state.doc) ?? new Map<string, TextRange | null>();
-  looked.set(state.doc, found);
-  if (!found.has(key)) {
-    const places = blocks.flatMap((block) => (block && placeOf(doc, block)) ?? []);
-    const count = state.doc.childCount;
-    // A block on either side too: a split or a join moves the text by one.
-    const match =
-      places.length === 0
-        ? null
-        : onlyMatch(
-            state.doc,
-            Math.max(0, Math.min(...places, count - 1) - 1),
-            Math.min(count - 1, Math.max(...places) + 1),
-            thread.quotedText,
-          );
-    found.set(key, match);
+  const places = blocks.flatMap((block) => (block && placeOf(doc, block)) ?? []);
+  if (places.length === 0) return resolved;
+  const count = state.doc.childCount;
+  // A block on either side too: a split or a join moves the text by one.
+  const first = Math.max(0, Math.min(...places, count - 1) - 1);
+  const last = Math.min(count - 1, Math.max(...places) + 1);
+  const read = Array.from({ length: last - first + 1 }, (_, i) => state.doc.child(first + i));
+  let start = 0;
+  for (let i = 0; i < first; i += 1) start += state.doc.child(i).nodeSize;
+
+  const looks = looked.get(doc) ?? new Map<string, Look>();
+  looked.set(doc, looks);
+  let look = looks.get(key);
+  const same = look?.quoted === thread.quotedText && look.read.length === read.length;
+  if (!look || !same || look.read.some((node, i) => node !== read[i])) {
+    const match = search.onlyMatch(state.doc, first, last, thread.quotedText);
     if (match) known.set(key, blocksAt(state.doc, sync.type as Y.XmlFragment, match));
+    look = { read, quoted: thread.quotedText, match: match && { from: match.from - start, to: match.to - start } };
+    looks.set(key, look);
   }
-  return found.get(key) ?? resolved;
+  return look.match ? { from: start + look.match.from, to: start + look.match.to } : resolved;
 }
