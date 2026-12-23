@@ -23,7 +23,8 @@ const Menu: React.FC<DocPartProps> = ({ editor }) => {
   const take = (index: number) => {
     // Asked anew: somebody else may have changed the text since the list was drawn.
     const now = slashSuggest.openIn(editor);
-    if (now && now.query === suggestion?.query) takeItem(editor, items[index], now);
+    if (!now || now.query !== suggestion?.query) return;
+    if (!takeItem(editor, items[index], now)) slashSuggest.escape(editor);
   };
 
   useEffect(() => {
