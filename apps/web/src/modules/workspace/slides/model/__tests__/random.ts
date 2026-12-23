@@ -1,10 +1,10 @@
-/** A fixed stream of numbers from 0 to 1, so that a run is the same every time. */
-export function seeded(seed: number): () => number {
-  let state = seed >>> 0;
+/** splitmix64, the stream the server crate's tests use, so that both make the same positions. */
+export function seeded(seed: number): () => bigint {
+  let state = BigInt(seed);
   return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let mixed = Math.imul(state ^ (state >>> 15), state | 1);
-    mixed ^= mixed + Math.imul(mixed ^ (mixed >>> 7), mixed | 61);
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+    state = BigInt.asUintN(64, state + 0x9e3779b97f4a7c15n);
+    let mixed = BigInt.asUintN(64, (state ^ (state >> 30n)) * 0xbf58476d1ce4e5b9n);
+    mixed = BigInt.asUintN(64, (mixed ^ (mixed >> 27n)) * 0x94d049bb133111ebn);
+    return mixed ^ (mixed >> 31n);
   };
 }
