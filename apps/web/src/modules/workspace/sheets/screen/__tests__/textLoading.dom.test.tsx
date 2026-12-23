@@ -85,17 +85,23 @@ describe('a formula typed while the text functions load', () => {
     expect(sheet.bar().value).toBe(written);
   });
 
-  it('points at its cell again when a deleted row comes back', async () => {
+  it.each([
+    ['=A2', '=A2'],
+    ['=A2', '=A2+5'],
+    ['=A2', '=A2+A1'],
+    ['=SUM(A1:A2)', '=SUM(A1:A2)+5'],
+  ])('points at its cell again when a deleted row comes back: %s, then %s', async (before, after) => {
     const { sheet, bea, ready } = await loading();
-    sheet.type('=A2');
+    sheet.type(before);
     const { model } = bea;
     act(() => void model().actions.deleteRows('s1', 2, 2));
     await sheet.settle(180);
+    if (after !== before) sheet.type(after);
     act(() => void model().undo());
     await sheet.settle(180);
     await ready();
 
-    expect(sheet.bar().value).toBe('=A2');
+    expect(sheet.bar().value).toBe(after);
   });
 
   it('moves a formula composed after the first change with the second', async () => {

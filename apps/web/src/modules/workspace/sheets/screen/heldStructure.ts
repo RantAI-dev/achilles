@@ -71,7 +71,7 @@ export class HeldStructure {
     this.typed(text, caret);
     const standing = this.standing(text);
     const last = this.stood.at(-1);
-    // With no reference typed since the last change, the two move every one of them as one.
+    // With no reference typed since the last change, no structure in between is needed.
     if (last && standing.every((reference) => last.has(reference))) this.changes[this.changes.length - 1] = structure;
     else {
       this.changes.push(structure);
@@ -79,14 +79,17 @@ export class HeldStructure {
     }
   }
 
-  /** Hands the changes to the text functions in order, moving before each the references that were there when it came. */
+  /**
+   * Hands the changes to the text functions in order. A reference moves from the structure it was typed
+   * for straight to the last one, so that a row that was deleted and came back in between is no `#REF!`.
+   */
   release(functions: SheetText, sheet: string, texts: Texts): Texts {
     let { text, caret, opened } = texts;
     const since = this.standing(text ?? '').map((reference) => this.stood.findIndex((stood) => stood.has(reference)));
+    const last = this.changes[this.changes.length - 1];
+    if (opened !== null && last) opened = move(functions, sheet, opened, 0, last, () => true).text;
     this.changes.forEach((next, change) => {
-      const older = (index: number) => since[index] >= 0 && since[index] <= change;
-      if (text !== null) ({ text, caret } = move(functions, sheet, text, caret, next, older));
-      if (opened !== null) opened = move(functions, sheet, opened, 0, next, () => true).text;
+      if (text !== null) ({ text, caret } = move(functions, sheet, text, caret, last, (index) => since[index] === change));
       functions.setStructure(next);
     });
     this.changes = [];
@@ -100,13 +103,13 @@ export class HeldStructure {
   }
 }
 
-function move(functions: SheetText, sheet: string, formula: string, caret: number, next: SheetStructure, older: (index: number) => boolean) {
+function move(functions: SheetText, sheet: string, formula: string, caret: number, next: SheetStructure, moves: (index: number) => boolean) {
   let text = formula;
   let at = caret;
   let shift = 0;
   referencesIn(formula).forEach((reference, index) => {
-    if (!older(index)) return;
-    // Alone, so that the text functions move this one and no younger one.
+    if (!moves(index)) return;
+    // Alone, so that the text functions move this one and no other.
     const moved = functions.retarget(`=${reference.text}`, sheet, reference.text.length + 1, next).text.slice(1);
     const from = reference.at + shift;
     const to = from + reference.text.length;
