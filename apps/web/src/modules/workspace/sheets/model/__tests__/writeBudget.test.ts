@@ -26,6 +26,17 @@ describe('every update stays within rule W4', () => {
     withinW4(found);
   }, 60_000);
 
+  test('a cut and paste of 40,000 cells that formulas refer to', async () => {
+    const { doc, model } = open({}, seededDoc());
+    const view = model.view('s1');
+    await done(model.actions.setCells('s1', block(20_000, 20, (i) => i)));
+    await done(model.actions.setCells('s1', block(20_000, 20, (i) => `=\`r${Math.floor(i / 20) + 1},c${(i % 20) + 1}\``).map(([row, col, value]) => [row, col + 6, value] as const)));
+    const found = measure(doc);
+    await done(model.actions.moveCells('s1', { top: 1, left: 1, bottom: 1000, right: 6 }, 's1', 1, 21));
+    expect([view.cellAt(1, 1), view.cellAt(1, 21), view.cellAt(1, 7)]).toEqual([undefined, 0, '=`r1,c21`']);
+    withinW4(found);
+  }, 60_000);
+
   test('long texts are split by their bytes', async () => {
     const { doc, model } = open({}, seededDoc());
     const found = measure(doc);
