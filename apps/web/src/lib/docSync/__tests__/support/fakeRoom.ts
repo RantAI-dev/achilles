@@ -35,6 +35,8 @@ const ERROR_CODES: Record<number, string> = {
   4429: 'rate_limited',
 };
 const TICKET_MS = 30_000;
+const MAX_MESSAGE = 1024 * 1024;
+const MAX_AWARENESS = 4096;
 
 /**
  * The real server is yrs, which keeps the formats it gets. A Y.Doc would tidy redundant formats of a
@@ -58,6 +60,13 @@ export class RoomConnection {
   /** HELLO arrived and its SYNC is held. */
   helloSeen = false;
   openedAt: number;
+  /** The role the socket acts with, read when it joined. */
+  memberRole: Role | null = null;
+  /** Binary frames that arrived after a HELLO whose SYNC is held. */
+  pending: Uint8Array[] = [];
+  presence: unknown = null;
+  /** It had a presence once, so its leaving is announced. */
+  hadPresence = false;
 
   constructor(
     private readonly room: FakeRoom,
@@ -83,11 +92,14 @@ export class RoomConnection {
     if (this.stage === 'closed') return;
     this.stage = 'closed';
     this.link.close(code);
+    this.room.left(this);
   }
 
   clientClosed(): void {
     this.closedByClient = true;
+    if (this.stage === 'closed') return;
     this.stage = 'closed';
+    this.room.left(this);
   }
 
   /** The binary frames of one tag. */
@@ -140,11 +152,16 @@ export class FakeRoom {
 
   /**
    * Changes what a person may do; null takes the view away. A live member who lost the view, or
-   * dropped below editor, is closed 4403 unless `close` is false.
+   * dropped below editor, is closed 4403 unless `close` is false. A socket already joined takes a
+   * lower role at once and a higher one only when it joins again, as on the server.
    */
   setRole(userId: string, role: Role | null, options: { close?: boolean } = {}): void {
     const before = this.role(userId);
     this.roles.set(userId, role);
+    const rank = (held: Role | null) => (held === null ? -1 : wire.ROLE_BYTES[held]);
+    for (const conn of this.joined()) {
+      if (conn.userId === userId && rank(role) < rank(conn.memberRole)) conn.memberRole = role;
+    }
     const lost = role === null || (before === 'editor' && role !== 'editor');
     if (!lost || options.close === false) return;
     for (const conn of this.live()) {
@@ -168,6 +185,16 @@ export class FakeRoom {
 
   snapshot(): Uint8Array {
     return Y.encodeStateAsUpdate(this.doc);
+  }
+
+  /** The session of a person ends: their tickets die and their sockets close 4401. */
+  endSession(userId: string): void {
+    for (const [ticket, held] of this.tickets) {
+      if (held.userId === userId) this.tickets.delete(ticket);
+    }
+    for (const conn of this.live()) {
+      if (conn.userId === userId) this.end(conn, 4401);
+    }
   }
 
   // --- the socket
@@ -206,9 +233,14 @@ export class FakeRoom {
   handle(conn: RoomConnection, text: boolean, bytes: Uint8Array): void {
     if (conn.stage === 'auth') return this.auth(conn, text, bytes);
     if (text) return this.end(conn, 4400);
+    // Too big a message is closed with no ERROR frame.
+    if (bytes.length > MAX_MESSAGE) return conn.end(1009);
     if (conn.stage === 'hello') {
-      // The server reads on after HELLO, so awareness may come before the SYNC has arrived.
-      if (conn.helloSeen && bytes[0] === wire.TAG.awareness) return;
+      // The server reads on after HELLO: what comes before the SYNC is handled after it, in order.
+      if (conn.helloSeen) {
+        conn.pending.push(bytes);
+        return;
+      }
       if (bytes[0] !== wire.TAG.hello) return this.end(conn, 4400);
       return this.hello(conn, bytes);
     }
@@ -219,7 +251,12 @@ export class FakeRoom {
 
   private auth(conn: RoomConnection, text: boolean, bytes: Uint8Array): void {
     if (!text) return this.end(conn, 4401);
-    const frame = JSON.parse(wire.fromUtf8(bytes)) as { type?: string; ticket?: string };
+    let frame: { type?: string; ticket?: string };
+    try {
+      frame = (JSON.parse(wire.fromUtf8(bytes)) ?? {}) as typeof frame;
+    } catch {
+      return this.end(conn, 4401);
+    }
     const ticket = this.tickets.get(frame.ticket ?? '');
     this.tickets.delete(frame.ticket ?? '');
     if (frame.type !== 'auth' || !ticket || this.now() - ticket.at > TICKET_MS) return this.end(conn, 4401);
@@ -230,7 +267,14 @@ export class FakeRoom {
   }
 
   private hello(conn: RoomConnection, bytes: Uint8Array): void {
-    const { generation, rest } = wire.readGenerationFrame(bytes);
+    let generation: number;
+    let rest: Uint8Array;
+    try {
+      ({ generation, rest } = wire.readGenerationFrame(bytes));
+      Y.decodeStateVector(rest);
+    } catch {
+      return this.end(conn, 4400);
+    }
     if (this.limit === 'onHello') return this.end(conn, 4429);
     if (this.dropOnHello) return this.drop(conn);
     if (generation !== this.generation) return this.end(conn, 4409);
@@ -250,8 +294,12 @@ export class FakeRoom {
     const role = this.role(conn.userId);
     if (role === null) return this.end(conn, 4403);
     conn.stage = 'joined';
+    conn.memberRole = role;
     const diff = Y.encodeStateAsUpdate(this.doc, stateVector);
     conn.send(wire.syncFrame(this.generation, wire.ROLE_BYTES[role], Y.encodeStateVector(this.doc), diff));
+    for (const other of this.joined()) {
+      if (other !== conn && other.presence !== null) conn.send(this.presenceFrame(other));
+    }
   }
 
   holdSync(): void {
@@ -261,7 +309,11 @@ export class FakeRoom {
   releaseSync(): void {
     this.syncsHeld = false;
     for (const held of this.heldSyncs.splice(0)) {
-      if (held.conn.stage !== 'closed') this.sync(held.conn, held.stateVector);
+      if (held.conn.stage === 'closed') continue;
+      this.sync(held.conn, held.stateVector);
+      for (const bytes of held.conn.pending.splice(0)) {
+        if ((held.conn.stage as string) !== 'closed') this.handle(held.conn, false, bytes);
+      }
     }
   }
 
@@ -283,9 +335,17 @@ export class FakeRoom {
   }
 
   private update(conn: RoomConnection, bytes: Uint8Array): void {
-    const { generation, rest } = wire.readGenerationFrame(bytes);
+    let generation: number;
+    let rest: Uint8Array;
+    try {
+      ({ generation, rest } = wire.readGenerationFrame(bytes));
+    } catch {
+      return this.end(conn, 4400);
+    }
+    // An empty update is acknowledged for every role, before any check.
+    if (rest.length === 2 && rest[0] === 0 && rest[1] === 0) return conn.send(wire.ackFrame(this.generation, this.seq));
+    if (conn.memberRole !== 'editor') return this.end(conn, 4403);
     if (generation !== this.generation) return this.end(conn, 4409);
-    if (this.role(conn.userId) !== 'editor') return this.end(conn, 4403);
     const fault = this.takeFault();
     if (typeof fault === 'object') return this.end(conn, fault.refuse, fault.error);
     if (fault === 'dropBeforeCommit') return this.drop(conn);
@@ -302,9 +362,11 @@ export class FakeRoom {
     } finally {
       this.doc.off('update', watch);
     }
-    if (changed) this.fanOut(wire.updateFrame(this.generation, rest), conn);
+    if (changed) {
+      this.seq += 1;
+      this.fanOut(wire.updateFrame(this.generation, rest), conn);
+    }
     if (fault === 'dropAfterCommit') return this.drop(conn);
-    this.seq += 1;
     const ack = wire.ackFrame(this.generation, this.seq);
     if (this.acksHeld) this.heldAcks.push({ conn, frame: ack });
     else conn.send(ack);
@@ -312,8 +374,8 @@ export class FakeRoom {
   }
 
   /**
-   * No clock gap for any client, and no deletion of a clock the room does not have: the server
-   * refuses both (docs/realtime.md on the order after SYNC). Throws on bytes that do not decode.
+   * No clock gap for any client, no Skip over a clock the room does not have, and no deletion of
+   * one: the server refuses all three (docs/realtime.md on the order after SYNC). Throws on bytes that do not decode.
    */
   private acceptable(update: Uint8Array): boolean {
     const { structs, ds } = Y.decodeUpdate(update);
@@ -321,8 +383,11 @@ export class FakeRoom {
     const covered = new Map(known);
     const ordered = [...structs].sort((a, b) => a.id.client - b.id.client || a.id.clock - b.id.clock);
     for (const struct of ordered) {
-      if (struct instanceof Y.Skip) continue;
       const end = covered.get(struct.id.client) ?? 0;
+      if (struct instanceof Y.Skip) {
+        if (struct.id.clock + struct.length > end) return false;
+        continue;
+      }
       if (struct.id.clock > end) return false;
       covered.set(struct.id.client, Math.max(end, struct.id.clock + struct.length));
     }
@@ -374,13 +439,40 @@ export class FakeRoom {
     this.doc = next;
     this.generation += 1;
     this.heldAcks = [];
+    // Everyone goes at once, so nobody is told that the others left.
+    for (const conn of this.live()) conn.hadPresence = false;
     for (const conn of this.live()) this.end(conn, 4409);
   }
 
   private relayAwareness(conn: RoomConnection, bytes: Uint8Array): void {
-    const state = bytes.length > 1 ? (JSON.parse(wire.fromUtf8(bytes.slice(1))) as unknown) : null;
-    const peer = { connId: conn.id, userId: conn.userId, displayName: conn.userId, role: this.role(conn.userId), state };
-    this.fanOut(wire.jsonFrame(wire.TAG.awareness, peer), conn);
+    const payload = bytes.slice(1);
+    let state: unknown = null;
+    if (payload.length > 0) {
+      if (payload.length > MAX_AWARENESS) return this.end(conn, 4400);
+      try {
+        state = JSON.parse(wire.fromUtf8(payload)) as unknown;
+      } catch {
+        return this.end(conn, 4400);
+      }
+      if (typeof state !== 'object' || state === null || Array.isArray(state)) return this.end(conn, 4400);
+    }
+    conn.presence = state;
+    conn.hadPresence ||= state !== null;
+    this.fanOut(this.presenceFrame(conn), conn);
+  }
+
+  private presenceFrame(conn: RoomConnection): Uint8Array {
+    const { id: connId, userId, presence: state } = conn;
+    const peer = { connId, userId, displayName: userId, role: conn.memberRole, state };
+    return wire.jsonFrame(wire.TAG.awareness, peer);
+  }
+
+  /** A member's socket ended: the others learn it, if they ever saw its presence. */
+  left(conn: RoomConnection): void {
+    if (!conn.hadPresence) return;
+    conn.hadPresence = false;
+    conn.presence = null;
+    this.fanOut(this.presenceFrame(conn), conn);
   }
 
   awareness(peer: unknown): void {
@@ -388,6 +480,9 @@ export class FakeRoom {
   }
 
   comment(threadId: string, change: 'created' | 'updated' | 'deleted'): void {
-    this.fanOut(wire.jsonFrame(wire.TAG.comments, { threadId, change }));
+    const frame = wire.jsonFrame(wire.TAG.comments, { threadId, change });
+    for (const conn of this.joined()) {
+      if (conn.memberRole !== 'viewer') conn.send(frame);
+    }
   }
 }
