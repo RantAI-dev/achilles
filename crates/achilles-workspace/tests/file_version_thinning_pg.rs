@@ -6,7 +6,8 @@
     clippy::indexing_slicing,
     reason = "tests"
 )]
-//! Which locks a file version thinning pass holds, and for how long. What it deletes is tested in
+//! Which locks a file version thinning pass holds, in which order and for how long, and what only
+//! shows from inside its deleting transaction. The rest of what it deletes is tested in
 //! `file_versions_pg` of achilles-server. Needs `--features pg-tests` and `TEST_DATABASE_URL`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
@@ -16,14 +17,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use achilles_blobs::{BlobService, Caller, S3ObjectStore};
+use achilles_core::s3_config::S3Config;
 use achilles_core::workspace_hooks::{
     BoxFuture, LegalHoldGuard, NoopLegalHoldGuard, StorageHookError,
 };
+use achilles_perm::PgPermissionService;
 use achilles_workspace::files::{
     FileVersionThinningLimits, FileVersionThinningOutcome, FileVersionThinningReport,
     run_file_version_thinning_once,
 };
-use achilles_workspace::storage::reconcile_org;
+use achilles_workspace::storage::{Contributors, PgBlobQuotaGuard, reconcile_org};
 use pg::TestDb;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::task::JoinHandle;
@@ -156,11 +160,29 @@ async fn is_free(pool: &PgPool, sql: &'static str, id: Uuid) -> bool {
     }
 }
 
-/// Waits until `passing` waits for a lock that `holder` has. It asks on the holder's connection,
-/// because the pool of a test is small.
+/// Some backend waits for a lock that this connection has.
+const BEHIND_ME: &str = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+     WHERE datname = current_database() AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))";
+
+/// Some backend waits for one that itself waits for a lock that this connection has.
+const BEHIND_THE_PASS: &str = "SELECT EXISTS (SELECT 1 FROM pg_stat_activity p \
+     JOIN pg_stat_activity q ON p.pid = ANY (pg_blocking_pids(q.pid)) \
+     WHERE p.datname = current_database() AND pg_backend_pid() = ANY (pg_blocking_pids(p.pid)))";
+
+/// Waits until `passing` waits for a lock that `holder` has.
 async fn wait_for_the_pass<T>(
     holder: &mut Transaction<'static, Postgres>,
     passing: &JoinHandle<T>,
+) {
+    wait_until(holder, BEHIND_ME, passing).await;
+}
+
+/// Waits until `waiting` is true for `holder`, while `task` may not end. It asks on the holder's
+/// connection, because the pool of a test is small.
+async fn wait_until<T>(
+    holder: &mut Transaction<'static, Postgres>,
+    waiting: &'static str,
+    task: &JoinHandle<T>,
 ) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
@@ -169,18 +191,15 @@ async fn wait_for_the_pass<T>(
             .execute(&mut **holder)
             .await
             .unwrap();
-        let waiting: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
-             AND pg_backend_pid() = ANY (pg_blocking_pids(pid)))",
-        )
-        .fetch_one(&mut **holder)
-        .await
-        .unwrap();
-        if waiting {
+        let waits: bool = sqlx::query_scalar(waiting)
+            .fetch_one(&mut **holder)
+            .await
+            .unwrap();
+        if waits {
             return;
         }
-        assert!(!passing.is_finished(), "the pass ended without waiting");
-        assert!(Instant::now() < deadline, "the pass never waited");
+        assert!(!task.is_finished(), "the task ended without waiting");
+        assert!(Instant::now() < deadline, "the task never waited");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
@@ -202,26 +221,85 @@ impl LegalHoldGuard<PgConnection> for Counting {
     }
 }
 
+/// Holds nothing, and runs its SQL when it is asked under the lock of the file, which is the second
+/// question, on the pass's own connection. `now()` there is the `now()` the versions are judged by.
+struct UnderTheLock {
+    sql: &'static str,
+    asked: AtomicUsize,
+}
+
+impl UnderTheLock {
+    fn run(sql: &'static str) -> Self {
+        Self {
+            sql,
+            asked: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl LegalHoldGuard<PgConnection> for UnderTheLock {
+    fn held<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        _org_id: Uuid,
+        _object_type: &'a str,
+        _object_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, StorageHookError>> {
+        Box::pin(async move {
+            if self.asked.fetch_add(1, Ordering::SeqCst) == 1 {
+                let done = sqlx::query(self.sql).execute(conn).await.unwrap();
+                assert_eq!(done.rows_affected(), 1);
+            }
+            Ok(Vec::new())
+        })
+    }
+}
+
 const FILE: &str = "SELECT 1 FROM workspace_assets WHERE id = $1 FOR UPDATE NOWAIT";
 const ORG_STORAGE: &str = "SELECT 1 FROM workspace_org_storage WHERE org_id = $1 FOR UPDATE NOWAIT";
 
-/// Every upload of an organization waits for its storage row, so a pass may only take it when the
-/// versions are already gone.
-#[tokio::test]
-async fn the_org_storage_row_is_free_until_the_versions_are_deleted() {
-    let db = TestDb::new().await;
-    let pool = &db.pool;
-    let (org, asset) = one_to_go(pool).await;
-    after_the_delete(pool, "SELECT pg_advisory_xact_lock_shared(4711)").await;
+/// Stops whoever runs it until the transaction of [`barrier`] ends.
+const STOP: &str = "SELECT pg_advisory_xact_lock_shared(4711)";
+
+async fn barrier(pool: &PgPool) -> Transaction<'static, Postgres> {
     let mut barrier = pool.begin().await.unwrap();
     sqlx::query("SELECT pg_advisory_xact_lock(4711)")
         .execute(&mut *barrier)
         .await
         .unwrap();
-    let passing = tokio::spawn({
-        let pool = pool.clone();
-        async move { pass(&pool, &NoopLegalHoldGuard, Duration::from_secs(30)).await }
-    });
+    barrier
+}
+
+/// A pass in a task, with time enough under the lock to be stopped there.
+fn passing(
+    pool: &PgPool,
+    hold: impl LegalHoldGuard<PgConnection> + 'static,
+) -> JoinHandle<FileVersionThinningReport> {
+    let pool = pool.clone();
+    tokio::spawn(async move { pass(&pool, &hold, Duration::from_secs(30)).await })
+}
+
+/// The versions of `asset` that are still there, ascending.
+async fn numbers(pool: &PgPool, asset: Uuid) -> Vec<i32> {
+    sqlx::query_scalar(
+        "SELECT version_number FROM workspace_file_versions WHERE asset_id = $1 \
+         ORDER BY version_number",
+    )
+    .bind(asset)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+/// Every upload of an organization waits for its storage row, so a pass may not hold it while it
+/// waits for the answer about a hold.
+#[tokio::test]
+async fn the_org_storage_row_is_free_while_the_hold_is_asked_under_the_file_lock() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (org, asset) = one_to_go(pool).await;
+    let mut barrier = barrier(pool).await;
+    let passing = passing(pool, UnderTheLock::run(STOP));
     wait_for_the_pass(&mut barrier, &passing).await;
 
     assert!(!is_free(pool, FILE, asset).await, "the file is locked");
@@ -232,6 +310,104 @@ async fn the_org_storage_row_is_free_until_the_versions_are_deleted() {
 
     barrier.rollback().await.unwrap();
     assert_eq!(passing.await.unwrap().deleted, 1);
+    assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
+    db.finish().await;
+}
+
+/// The upload service, with the storage ledger behind it. A cancel of a finished upload never
+/// calls the store, so there is none at the address.
+fn uploads(pool: &PgPool) -> BlobService {
+    let config = S3Config {
+        endpoint: "http://127.0.0.1:9".to_owned(),
+        public_endpoint: "http://127.0.0.1:9".to_owned(),
+        bucket: "harbour".to_owned(),
+        region: "us-east-1".to_owned(),
+        access_key_id: "test-key".to_owned(),
+        secret_access_key: "test-secret".to_owned(),
+        timeout: Duration::from_secs(5),
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 1_000_000,
+    };
+    let contributors: Contributors = Arc::from(Vec::new());
+    BlobService::new(
+        pool.clone(),
+        Arc::new(PgPermissionService::new(pool.clone())),
+        Arc::new(S3ObjectStore::new(&config).unwrap()),
+        config,
+    )
+    .with_quota_guard(Arc::new(PgBlobQuotaGuard::new(u64::MAX, contributors)))
+}
+
+/// Makes the owner of `asset` the uploader of the blob of its version 1, and returns both.
+async fn uploaded_by_the_owner(pool: &PgPool, org: Uuid, asset: Uuid) -> (Caller, Uuid) {
+    let (blob, user): (Uuid, Uuid) = sqlx::query_as(
+        "UPDATE blobs b SET uploaded_by = a.owner_id \
+         FROM workspace_file_versions v JOIN workspace_assets a ON a.id = v.asset_id \
+         WHERE v.asset_id = $1 AND v.version_number = 1 AND b.id = v.blob_id \
+         RETURNING b.id, a.owner_id",
+    )
+    .bind(asset)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+             (id, org_id, object_type, object_id, relation, subject_type, subject_id) \
+         VALUES (gen_random_uuid(), $1, 'blob', $2, 'owner', 'user', $3)",
+    )
+    .bind(org)
+    .bind(blob)
+    .bind(user)
+    .execute(pool)
+    .await
+    .unwrap();
+    let caller = Caller {
+        org_id: org,
+        user_id: user,
+        is_guest: false,
+        request_id: None,
+    };
+    (caller, blob)
+}
+
+/// A cancel holds the organization's storage row while its trial delete of the blob waits for the
+/// version rows that refer to it. A pass that asks for the storage row only after its delete
+/// closes the circle, and PostgreSQL ends one of the two.
+#[tokio::test]
+async fn a_cancel_of_an_old_versions_upload_during_the_delete_waits_and_both_end_well() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (org, asset) = one_to_go(pool).await;
+    let (caller, blob) = uploaded_by_the_owner(pool, org, asset).await;
+    let uploads = uploads(pool);
+    after_the_delete(pool, STOP).await;
+    let mut barrier = barrier(pool).await;
+    let passing = passing(pool, NoopLegalHoldGuard);
+    wait_for_the_pass(&mut barrier, &passing).await;
+    let cancelling = tokio::spawn(async move { uploads.cancel(&caller, blob).await });
+    wait_until(&mut barrier, BEHIND_THE_PASS, &cancelling).await;
+
+    barrier.rollback().await.unwrap();
+    let (done, cancelled) = (passing.await.unwrap(), cancelling.await.unwrap());
+
+    assert_eq!(
+        (done.failed, done.deleted),
+        (0, 1),
+        "the pass, next to a cancel that gave {cancelled:?}"
+    );
+    cancelled.unwrap();
+    assert_eq!(numbers(pool, asset).await, [2]);
+    let reclaims: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM scheduled_jobs \
+         WHERE org_id = $1 AND kind = 'blob.reclaim' AND payload->>'blobId' = $2",
+    )
+    .bind(org)
+    .bind(blob.to_string())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(reclaims, 1, "the cancel finds the reclaim of the pass");
     assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
     db.finish().await;
 }
@@ -256,13 +432,7 @@ async fn a_statement_that_hangs_gives_the_file_back_soon_after_the_limit() {
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    let left: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM workspace_file_versions WHERE asset_id = $1")
-            .bind(asset)
-            .fetch_one(pool)
-            .await
-            .unwrap();
-    assert_eq!(left, 2);
+    assert_eq!(numbers(pool, asset).await, [1, 2]);
     assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
     db.finish().await;
 }

@@ -18,10 +18,13 @@
 //! `trashed_at` locks the org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger
 //! delta. W4-2d must follow this rule, and the daily reconciliation depends on it. Every writer of
 //! a version row also holds its file's `workspace_assets` row, locked or inserted in the same
-//! transaction, so version rows need no lock of their own. The hourly pass that deletes old
-//! versions (`files::versions`) is such a writer: it locks the organization row, then the file
-//! `FOR UPDATE`, deletes the version rows, and only then takes the org storage row for its ledger
-//! delta, because every upload of the organization waits for that row.
+//! transaction, so no writer locks a version row by itself. But a `DELETE FROM blobs` does, without
+//! the file: its foreign key check takes `FOR KEY SHARE` on the version rows that refer to the blob,
+//! and waits for one that is being deleted. A cancelled upload tries that delete while it holds the
+//! org storage row. So a transaction takes the org storage row before it deletes a version row. The
+//! hourly pass that deletes old versions (`files::versions`) locks the organization row, then the
+//! file `FOR UPDATE`, chooses the versions, and only then takes the org storage row, because every
+//! upload of the organization waits for that row.
 //!
 //! Doc and Slide image uploads reserve through the same upload-init route. Compaction
 //! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
