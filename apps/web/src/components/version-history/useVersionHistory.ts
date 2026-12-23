@@ -13,7 +13,7 @@ import {
 import { useSessionEpoch } from '../../api/RuntimeProvider';
 import { invalidateAssetReads, useWorkspaceQueryClient } from '../../api/queries/workspaceKeys';
 import type { RestoreOutcome } from '../../lib/docSync/types';
-import { VERSION_TEXT } from './versionText';
+import { kindText, VERSION_TEXT, type VersionNoun } from './versionText';
 
 /** Where a name form was opened, so Cancel can give focus back. */
 export type NamingFrom = 'list' | 'preview' | 'message';
@@ -43,6 +43,7 @@ const isUncertain = (error: unknown) => {
 
 interface Options {
   assetId: string;
+  noun?: VersionNoun;
   wide: boolean;
   focus: (key: string) => void;
   onRestored?: (restored: RestoredDocumentVersion) => void;
@@ -57,6 +58,7 @@ interface Options {
  */
 export function useVersionHistory(options: Options) {
   const { assetId, wide, focus, onRestored, onRestoreStarted, onRestoreSettled, onAccessRefused } = options;
+  const words = kindText(options.noun ?? 'document');
   const list = useDocVersionList(assetId);
   const versions = versionRows(list.data);
   const snapshot = useVersionSnapshot(assetId);
@@ -265,7 +267,7 @@ export function useVersionHistory(options: Options) {
         const read = await reread;
         if (chosenId.current !== versionId) return;
         if (read.isError) fail(VERSION_TEXT.maybeUnsaved);
-        else fail(read.data?.pages[0]?.generation === generation ? VERSION_TEXT.notChanged : VERSION_TEXT.changed);
+        else fail(read.data?.pages[0]?.generation === generation ? words.notChanged : words.changed);
       } else {
         fail(formatMutationError(error));
       }
@@ -295,7 +297,7 @@ export function useVersionHistory(options: Options) {
     restoring,
     restored,
     problem,
-    stopped: refused ? VERSION_TEXT.refused : gone ? VERSION_TEXT.documentGone : null,
+    stopped: refused ? VERSION_TEXT.refused : gone ? words.documentGone : null,
     choose,
     back,
     openNaming,

@@ -1,79 +1,18 @@
 // The whole path on the demo door: the real sync client, the demo's document socket and its store.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
-import { act, cleanup, fireEvent, waitFor, within, type RenderResult } from '@testing-library/react';
-import { openDocSocket } from '../../../../../api/docSocket';
-import { createFetchTransport, type Transport } from '../../../../../api/http';
-import type { RuntimeHandle } from '../../../../../api/RuntimeProvider';
-import orgFixture from '../../../../../demo/fixtures/org.json';
-import { createDemoDocSocketClass } from '../../../../../demo/docSocket';
-import { SESSION_COOKIE } from '../../../../../demo/http';
-import { DemoStore } from '../../../../../demo/store';
-import { createDemoFetchWithStore } from '../../../../../demo/transport';
-import { createBrowserDocDeps } from '../../../../../lib/docSync/browserDeps';
-import { createDocSessions, type DocSessions } from '../../../../../lib/docSync/sessions';
-import { ALEX_ID, ELENA_ID, mountDrive, openWorkspaceAsset, PersonaSwitcher, switchToUser } from '../../../drive/__tests__/demoDriveHarness';
-import { SHEET_CHOICE_KEY } from '../../../docs/liveEditor';
+import { fireEvent, waitFor, within, type RenderResult } from '@testing-library/react';
+import { ALEX_ID, ELENA_ID } from '../../../drive/__tests__/demoDriveHarness';
 import { at } from '../../screen/__tests__/support/mount';
-import { BUDGET_ID, useSheetBrowser } from './sheetHarness';
-
-// The demo holds a request with a session cookie to the server's rule: it names where it comes from.
-const ORIGIN = 'http://localhost:5173';
-
-const tabs: DocSessions[] = [];
+import { closeAll, server } from './demoDoor';
+import { useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
-
-function closeAll(): void {
-  cleanup();
-  for (const tab of tabs.splice(0)) tab.destroyAll();
-}
 
 afterEach(() => {
   closeAll();
   localStorage.clear();
   sessionStorage.clear();
 });
-
-/** One demo server with its own store; each browser tab signs in with a session of its own. */
-function server() {
-  const store = new DemoStore();
-  const demoFetch = createDemoFetchWithStore(store);
-  const DemoSocket = createDemoDocSocketClass(store);
-  class DocWebSocket extends DemoSocket {
-    constructor(url: string) {
-      super(url, { headers: { origin: ORIGIN } });
-    }
-  }
-  let signedIn = 0;
-
-  return function openTab(userId: string): RenderResult {
-    const token = `sheet-screen-${++signedIn}`;
-    store.createSession(token, userId, orgFixture.id);
-    const inner = createFetchTransport({ fetch: demoFetch, baseUrl: '' });
-    const transport: Transport = {
-      request: (req) =>
-        inner.request({ ...req, headers: { ...req.headers, cookie: `${SESSION_COOKIE}=${token}`, origin: ORIGIN } }),
-    };
-    const sessions = createDocSessions(
-      createBrowserDocDeps({
-        transport,
-        openSocket: (assetId) => openDocSocket(`ws://demo.invalid/v1/crdt/${encodeURIComponent(assetId)}/ws`, DocWebSocket),
-      }),
-    );
-    tabs.push(sessions);
-    const runtime: RuntimeHandle & { loadDocSessions(): Promise<DocSessions> } = {
-      router: { auth: transport, forFeature: () => transport, external: () => demoFetch },
-      setActingUser: () => {},
-      resetDemo: () => {},
-      loadDocSessions: () => Promise.resolve(sessions),
-    };
-    localStorage.setItem(SHEET_CHOICE_KEY, 'on');
-    const view = mountDrive(runtime, { extra: <PersonaSwitcher /> });
-    act(() => switchToUser!(userId));
-    act(() => openWorkspaceAsset!(BUDGET_ID));
-    return view;
-  };
-}
 
 const screenOf = (view: RenderResult) => view.container.querySelector<HTMLElement>('[data-sheet-screen]')!;
 const statusOf = (view: RenderResult) => within(screenOf(view)).getAllByRole('status')[0].textContent;
@@ -105,7 +44,7 @@ const shows = (view: RenderResult, row: number, col: number, value: string) =>
 
 describe('a shared sheet on the demo door', () => {
   it('is written by two people, undone, renamed and still there when loaded again', async () => {
-    const openTab = server();
+    const { openTab } = server();
     const alex = openTab(ALEX_ID);
     await saved(alex);
     const elena = openTab(ELENA_ID);
