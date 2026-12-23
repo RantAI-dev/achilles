@@ -145,6 +145,23 @@ test('a change at every depth the mirror tells apart reads as a new reader reads
   }
 });
 
+test('a cell map set again under another key is read at its new crossing', () => {
+  const doc = docOf(RICH);
+  const followed = reader(doc);
+  followed.page('s');
+  const table = childMap(doc.getMap<Shared>('pages').get('s')!, 'elements').get('x')!;
+  const cells = childMap(table, 'cells');
+  const cell = cells.get('r:c:a')!;
+  // Yjs throws, but by then the map stands at the new key.
+  expect(() =>
+    doc.transact(() => {
+      cells.delete('r:c:a');
+      cells.set('r:d:a', cell);
+    }),
+  ).toThrow();
+  expect(followed.page('s')).toEqual(reader(doc).page('s')!);
+});
+
 describe('what a change costs', () => {
   const setUp = () => {
     const doc = docOf(GROUPS);

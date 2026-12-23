@@ -142,7 +142,8 @@ export class Mirror {
 
   private cell(key: string, map: Y.Map<unknown>): CellEntry | null {
     let found = this.cells.get(map);
-    if (found === undefined) this.cells.set(map, (found = readCell(key, map)));
+    // A map can come back under another key, so what was read counts only for its own key.
+    if (found?.key !== key) this.cells.set(map, (found = readCell(key, map)));
     return found;
   }
 
