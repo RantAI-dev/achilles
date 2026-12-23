@@ -245,7 +245,8 @@ function handleListVersions(ctx: RequestContext): Response {
   let after = null;
   if (query.values.has('cursor')) {
     after = decodeWorkspaceCursor(query.values.get('cursor') ?? '', scope);
-    if (after === null) errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
+    // The key is the version number the next page starts below.
+    if (after === null || !/^[1-9]\d*$/.test(after.k[0] ?? '')) errors.push(fieldError('/cursor', 'invalid', 'Cursor is invalid.'));
   }
   if (errors.length > 0 || !limit.ok) return invalid(ctx.requestId, errors);
   const file = openFile(ctx, session.value);
