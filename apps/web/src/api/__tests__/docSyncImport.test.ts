@@ -83,6 +83,17 @@ describe('what loads at start', () => {
   test('the table of kinds loads no yjs', () => {
     expect(walk('demo/docKinds.ts').heavy).toEqual([]);
   });
+
+  test('the sheet rules are something the walk would catch', () => {
+    expect(walk('demo/sheetRules.ts').heavy).not.toEqual([]);
+  });
+
+  // The model brings yjs through most of its files, not all, so it is named as well.
+  test('holds neither the sheet rules nor the sheet model', () => {
+    const rules = /^demo\/sheet(Rules|Schema|Values|Counts)\.ts$|^modules\/workspace\/sheets\/model\//;
+    expect(walk('demo/sheetRules.ts').files.filter((file) => rules.test(file)).length).toBeGreaterThan(4);
+    expect(shell.files.filter((file) => rules.test(file))).toEqual([]);
+  });
 });
 
 // Plan 31: the shell may read unsent text, so its store stays free of yjs.
