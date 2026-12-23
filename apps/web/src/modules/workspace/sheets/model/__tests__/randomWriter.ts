@@ -16,6 +16,15 @@ export function randomOf(seed: number): Random {
 
 type List = Y.Array<unknown>;
 
+/** Deletes a batch of a batched list, which no good client does (W3). */
+function dropBatch(list: List, random: Random): (() => void) | null {
+  const held = listsOf(list);
+  const batch = held[random(held.length)];
+  if (!batch) return null;
+  const parent = batch.parent as List;
+  return () => parent.delete(parent.toArray().indexOf(batch), 1);
+}
+
 const listsOf = (list: List): List[] =>
   list.toArray().flatMap((item) => (item instanceof Y.Array ? [item as List, ...listsOf(item as List)] : []));
 
@@ -131,7 +140,7 @@ export class Writer {
     const some = () => ids[random(ids.length)] ?? 'gone';
     const merges = sheet.get('merges') as Y.Map<string>;
     const style = ['st0', 'st1', 'st2', 'unknown'][random(4)];
-    switch (random(22)) {
+    switch (random(26)) {
       case 0:
       case 1:
       case 2:
@@ -144,7 +153,8 @@ export class Writer {
         return this.setEntry(sheet, axis === 'rows' ? 'rowProps' : 'colProps', some(), [undefined, { size: 30 }, { hidden: true }, { style }, {}][random(5)], random(8) === 0, random);
       case 6: {
         const batch = this.batch(list, random);
-        const added = Array.from({ length: 1 + random(3) }, () => (random(10) === 0 ? some() : this.id(axis[0])));
+        // Repeats, also of ids that a batch inside this one holds.
+        const added = Array.from({ length: 1 + random(3) }, () => (random(3) === 0 ? some() : this.id(axis[0])));
         const strings = added.filter((item) => item !== 'gone');
         return this.act(() => batch.insert(random(batch.length + 1), strings));
       }
@@ -152,12 +162,39 @@ export class Writer {
         const outer = this.batch(list, random);
         const inner = new Y.Array<unknown>();
         this.structure(() => outer.insert(random(outer.length + 1), [inner]));
-        return this.act(() => inner.push([this.id(axis[0]), this.id(axis[0])]));
+        return this.act(() => inner.push([this.id(axis[0]), random(2) === 0 ? some() : this.id(axis[0])]));
+      }
+      case 22:
+      case 23: {
+        // An id that a batch inside another holds, written or taken away around that batch.
+        const inner = listsOf(list).filter((batch) => batch.parent !== list && batch.toArray().some((item) => typeof item === 'string'));
+        const batch = inner[random(inner.length)];
+        if (!batch) return;
+        const outer = batch.parent as List;
+        const held = batch.toArray().filter((item) => typeof item === 'string');
+        const id = held[random(held.length)];
+        const copies = outer.toArray().flatMap((item, i) => (item === id ? [i] : []));
+        return this.act(() => {
+          if (copies.length > 0 && random(2) === 0) outer.delete(copies[random(copies.length)], 1);
+          else outer.insert(random(outer.length + 1), [id]);
+        });
       }
       case 8:
       case 9: {
         const batch = this.batch(flags, random);
         return this.act(() => batch.push([some()]));
+      }
+      case 24: {
+        const outer = this.batch(flags, random);
+        const inner = new Y.Array<unknown>();
+        this.structure(() => outer.insert(random(outer.length + 1), [inner]));
+        return this.act(() => inner.push([some()]));
+      }
+      case 25: {
+        // Now and then only, so that the list keeps some.
+        const drop = random(3) === 0 ? dropBatch(flags, random) : null;
+        if (drop) this.act(drop);
+        return;
       }
       case 10: {
         const held = listsOf(flags).filter((batch) => batch.length > 0);

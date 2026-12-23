@@ -2,6 +2,7 @@
 import * as Y from 'yjs';
 import { AxisTree } from './axisTree';
 import { EntryList } from './entryList';
+import { MAX_FROZEN } from './limits';
 import { MergeBoxes } from './mergeBoxes';
 import type { Area, AxisProps, RawChange, RawSheet, StoredCell } from './types';
 
@@ -161,12 +162,21 @@ export class SheetMirror {
 
   private readFields(): void {
     const { map, raw } = this;
+    // The server takes no document with a field of another type: here it reads as if it were not there.
+    const text = (key: string): string | undefined => {
+      const value = map.get(key);
+      return typeof value === 'string' ? value : undefined;
+    };
+    const frozen = (key: string): number => {
+      const value = map.get(key);
+      return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_FROZEN ? value : 0;
+    };
     const fields = {
-      name: map.get('name') as string | undefined,
+      name: text('name'),
       state: map.get('state') === 'hidden' ? ('hidden' as const) : ('visible' as const),
-      color: map.get('color') as string | undefined,
-      frozenRows: (map.get('frozenRows') as number | undefined) ?? 0,
-      frozenCols: (map.get('frozenCols') as number | undefined) ?? 0,
+      color: text('color'),
+      frozenRows: frozen('frozenRows'),
+      frozenCols: frozen('frozenCols'),
     };
     for (const [key, value] of Object.entries(fields)) {
       if (raw[key as keyof typeof fields] !== value) this.reshaped = true;
@@ -177,7 +187,9 @@ export class SheetMirror {
   private readMerges(): void {
     const merges = this.map.get('merges');
     this.merged.clear();
-    if (merges instanceof Y.Map) for (const [first, last] of merges.entries()) this.merged.set(first, last as string);
+    if (merges instanceof Y.Map) {
+      for (const [first, last] of merges.entries()) if (typeof last === 'string') this.merged.set(first, last);
+    }
     this.boxes = null;
     this.reshaped = true;
   }

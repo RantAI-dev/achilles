@@ -158,31 +158,84 @@ describe('sizes and hidden rows and columns', () => {
   });
 });
 
-describe('a sheet with a batch of 8,192 rows', () => {
+describe('a sheet with a batch of 8,000 rows', () => {
   test('takes inserts in a batch of their own, and other edits', async () => {
-    const doc = importedDoc(8_192);
+    const doc = importedDoc(8_000);
     const { model } = open({}, doc);
     const view = model.view('big');
-    numbered(model, 8_192, 'big');
+    numbered(model, 8_000, 'big');
     const found = measure(doc);
     for (let i = 0; i < 3; i += 1) model.actions.insertRows('big', 4_000, 2);
     model.actions.insertRows('big', 1, 2);
     model.actions.insertRows('big', view.rowCount + 1, 2);
     await done(model.actions.insertRows('big', 6_000, 2_000));
-    expect(view.rowCount).toBe(8_192 + 10 + 2_000);
+    expect(view.rowCount).toBe(8_000 + 10 + 2_000);
     expect(column(model, [3, 4_002, 4_008], 'big')).toEqual([1, undefined, 4_000]);
     const rows = doc.getMap<Y.Map<unknown>>('sheets').get('big')?.get('rows') as Y.Array<Y.Array<unknown>>;
     // The long batch takes a batch or two in its middle, not the ids of every insert.
-    expect(Math.max(...rows.toArray().map((batch) => batch.length))).toBeLessThanOrEqual(8_200);
+    expect(Math.max(...rows.toArray().map((batch) => batch.length))).toBeLessThanOrEqual(8_192);
     await done(model.actions.deleteRows('big', 100, 2_600));
     await done(model.actions.resizeRows('big', 1, 100, 30));
-    expect(view.rowCount).toBe(8_192 + 10 + 2_000 - 2_501);
+    expect(view.rowCount).toBe(8_000 + 10 + 2_000 - 2_501);
     expect(found.items).toBeLessThanOrEqual(500);
     expect(found.bytes).toBeLessThanOrEqual(256 * 1024);
     await done(model.undo());
     await done(model.undo());
-    expect(view.rowCount).toBe(8_192 + 10 + 2_000);
+    expect(view.rowCount).toBe(8_000 + 10 + 2_000);
     const anew = open({}, doc).model;
     expect(workbookOf(anew)).toEqual(workbookOf(model));
   }, 60_000);
+});
+
+/** A sheet whose row ids stand 32 batches deep, the most that is read. */
+function deepDoc(): Y.Doc {
+  const doc = importedDoc(0);
+  let batch = (doc.getMap<Y.Map<unknown>>('sheets').get('big')?.get('rows') as Y.Array<Y.Array<unknown>>).get(0);
+  doc.transact(() => {
+    for (let level = 1; level <= 32; level += 1) {
+      const inner = new Y.Array<unknown>();
+      batch.push([inner]);
+      batch = inner;
+    }
+    batch.push(['q1', 'q2']);
+  }, 'remote');
+  return doc;
+}
+
+describe('a batch takes no more than 8,192 items', () => {
+  test('a full one has no place in its middle, and still one at either end', async () => {
+    const doc = importedDoc(8_192);
+    const { model } = open({}, doc);
+    const found = measure(doc);
+    expect(model.actions.insertRows('big', 4_000, 1)).toEqual({ refused: 'rows' });
+    expect(model.actions.insertRows('big', 4_000, 5_000)).toEqual({ refused: 'rows' });
+    expect(found.updates).toBe(0);
+    await done(model.actions.insertRows('big', 1, 300));
+    await done(model.actions.insertRows('big', model.view('big').rowCount + 1, 300));
+    expect(model.view('big').rowCount).toBe(8_792);
+    expect(batchesOf(doc, 'big', 'rows').longest).toBe(8_192);
+  });
+
+  test('the last room of one is taken, and no more', async () => {
+    const doc = importedDoc(8_191);
+    const { model } = open({}, doc);
+    await done(model.actions.insertRows('big', 4_000, 1));
+    expect(model.actions.insertRows('big', 6_000, 1)).toEqual({ refused: 'rows' });
+    // The batch made for the first insert still takes more.
+    await done(model.actions.insertRows('big', 4_000, 1));
+    expect(batchesOf(doc, 'big', 'rows').longest).toBe(8_192);
+  });
+
+  test('also where batches cannot nest deeper', async () => {
+    const doc = deepDoc();
+    const { model } = open({}, doc);
+    const found = measure(doc);
+    expect(model.view('big').rowCount).toBe(2);
+    expect(model.actions.insertRows('big', 2, 9_000)).toEqual({ refused: 'rows' });
+    expect(found.updates).toBe(0);
+    await done(model.actions.insertRows('big', 2, 500));
+    expect([model.view('big').rowCount, model.view('big').rowAt(502)]).toEqual([502, 'q2']);
+    expect(batchesOf(doc, 'big', 'rows').deepest).toBe(32);
+    expect(found.list).toBeLessThanOrEqual(2_000);
+  });
 });

@@ -140,6 +140,38 @@ describe('deleting a sheet', () => {
   });
 });
 
+describe('an id that stands many times in the tabs', () => {
+  test('counts every place among the deletes of one update', async () => {
+    const { doc, model } = open({}, seededDoc());
+    const id = added(model.actions.addSheet('Plan'));
+    await done(model.actions.setCells(id, fill(195)));
+    doc.transact(() => doc.getArray('order').push(Array.from({ length: 150 }, () => id)), 'remote');
+    const found = measure(doc);
+    await done(model.actions.deleteSheet(id));
+    expect([names(model), doc.getArray('order').toArray()]).toEqual([['Sheet1'], ['s1']]);
+    expect(found.items).toBeLessThanOrEqual(500);
+  });
+});
+
+describe('a copy whose names outgrow a limit', () => {
+  test('is refused for a formula that the longer ids make too long', () => {
+    const { doc, model } = open({}, seededDoc());
+    doc.transact(() => doc.getMap('names').set('s1/total', formula(`=${Array.from({ length: 1_000 }, () => '{r1,c1}').join('+')}`)));
+    const found = measure(doc);
+    expect(model.actions.duplicateSheet('s1', 'Copy')).toEqual({ refused: 'formulaLength' });
+    expect(found.updates).toBe(0);
+  });
+
+  test('is refused for a key that the longer sheet id makes too long', () => {
+    const { doc, model } = open({}, seededDoc());
+    // 1,019 bytes with the id of the source.
+    doc.transact(() => doc.getMap('names').set(`s1/${'\u{20000}'.repeat(254)}`, '=1'));
+    const found = measure(doc);
+    expect(model.actions.duplicateSheet('s1', 'Copy')).toEqual({ refused: 'names' });
+    expect(found.updates).toBe(0);
+  });
+});
+
 describe('the other actions on tabs', () => {
   test('rename, move, colour and hide', () => {
     const { model } = open();

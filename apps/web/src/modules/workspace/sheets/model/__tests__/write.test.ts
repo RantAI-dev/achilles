@@ -195,3 +195,29 @@ describe('the limit of cells', () => {
     expect(sheet.cellAt(1, 1)).toBe(1);
   }, 60_000);
 });
+
+describe('a limit that others fill during a pause', () => {
+  test('ends the run before the transaction that would pass it', async () => {
+    const doc = seededDoc();
+    let filled = false;
+    const { model } = open(
+      {
+        pause: async () => {
+          if (filled) return;
+          filled = true;
+          const batch = new Y.Array<[string, number]>();
+          doc.transact(() => {
+            cellsOf(doc).push([batch]);
+            batch.push(Array.from({ length: 247_000 }, (_, i) => [`x${i}:c1`, 1] as [string, number]));
+          }, 'remote');
+        },
+      },
+      doc,
+    );
+    const cells = Array.from({ length: 300 * 26 }, (_, i) => [Math.floor(i / 26) + 1, (i % 26) + 1, i] as [number, number, number]);
+    expect(await model.actions.setCells('s1', cells)).toEqual({ dropped: true, reason: 'cells' });
+    expect(entries(doc).length).toBeLessThanOrEqual(250_000);
+    // Most of the room that was left is used.
+    expect(entries(doc).length).toBeGreaterThan(249_000);
+  }, 60_000);
+});

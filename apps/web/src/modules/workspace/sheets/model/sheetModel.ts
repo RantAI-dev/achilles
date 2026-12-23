@@ -62,36 +62,48 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     if (telling) return;
     telling = true;
     for (let next = queue.shift(); next; next = queue.shift()) {
-      for (const listener of listeners) listener(...next);
+      for (const listener of listeners) {
+        try {
+          listener(...next);
+        } catch (error) {
+          // Thrown again from a timer, so it is reported and neither the others nor the action stop.
+          setTimeout(() => {
+            throw error;
+          }, 0);
+        }
+      }
     }
     telling = false;
   };
 
-  /** The seed's exact bytes go in before the first edit of an empty document. */
-  const beforeWriting = () => {
+  /** The seed's exact bytes go in before the first edit of an empty document. True when they did. */
+  const beforeWriting = (): boolean => {
     avoidSeedClient(doc);
-    if (seeded) return;
+    if (seeded) return false;
     // The stand-in shows the same already, so there is nothing to tell.
     seeded = true;
     Y.applyUpdate(doc, SHEET_SEED, origins.structure);
     book.load(doc);
+    return true;
   };
 
-  const submit = (prepare: () => Prepared): ActionReturn => {
+  const submit = (prepare: () => Prepared, group?: number): ActionReturn => {
     if (runner.gone) return { dropped: true };
     if (!options.editable()) return { readOnly: true };
     const prepared = prepare();
     if ('refused' in prepared) return prepared;
     return runner.submit((): Run | ActionResult => {
-      const planned = prepared.plan();
+      let planned = prepared.plan();
+      // Nothing is written, not even the seed, for an action that is refused or changes nothing.
+      // A plan made on the stand-in holds its types, so after the seed the plan is made again.
+      if (!('refused' in planned) && sizeOf(planned.steps) > 0 && beforeWriting()) planned = prepared.plan();
       if ('refused' in planned) return planned;
       const result: ActionResult = planned.sheet === undefined ? { done: true } : { done: true, sheet: planned.sheet };
       const total = sizeOf(planned.steps);
       if (total === 0) return result;
-      beforeWriting();
-      history.begin();
+      history.begin(group);
       const steps = transactions(doc, book, planned.steps, origins, () => history.stopCapturing());
-      return { total, large: total > LARGE_ITEMS, steps, result, end: () => history.end() };
+      return { total, large: total > LARGE_ITEMS, steps, result, halt: planned.halt, end: () => history.end() };
     });
   };
 
@@ -103,32 +115,37 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       return { total, large: total > LARGE_TRANSACTIONS, steps: history.replay(kind), result: { done: true }, end: () => {} };
     });
 
-  const actions: SheetActions = {
-    setCells: (sheet, cells) => submit(() => setCells(context, sheet, cells)),
-    setStyle: (sheet, area, change) => submit(() => setStyle(context, sheet, area, change)),
-    clearFormat: (sheet, area) => submit(() => clearFormat(context, sheet, area)),
-    insertRows: (sheet, before, count) => submit(() => insertLines(context, sheet, 'rows', before, count)),
-    insertCols: (sheet, before, count) => submit(() => insertLines(context, sheet, 'cols', before, count)),
-    deleteRows: (sheet, from, to) => submit(() => deleteLines(context, sheet, 'rows', from, to)),
-    deleteCols: (sheet, from, to) => submit(() => deleteLines(context, sheet, 'cols', from, to)),
-    resizeRows: (sheet, from, to, size) => submit(() => resizeLines(context, sheet, 'rows', from, to, size)),
-    resizeCols: (sheet, from, to, size) => submit(() => resizeLines(context, sheet, 'cols', from, to, size)),
-    hideRows: (sheet, from, to) => submit(() => hideLines(context, sheet, 'rows', from, to, true)),
-    hideCols: (sheet, from, to) => submit(() => hideLines(context, sheet, 'cols', from, to, true)),
-    showRows: (sheet, from, to) => submit(() => hideLines(context, sheet, 'rows', from, to, false)),
-    showCols: (sheet, from, to) => submit(() => hideLines(context, sheet, 'cols', from, to, false)),
-    merge: (sheet, area) => submit(() => merge(context, sheet, area)),
-    unmerge: (sheet, area) => submit(() => unmerge(context, sheet, area)),
-    freeze: (sheet, rows, cols) => submit(() => freeze(context, sheet, rows, cols)),
-    addSheet: (name) => submit(() => addSheet(context, name)),
-    duplicateSheet: (id, name) => submit(() => duplicateSheet(context, id, name)),
-    renameSheet: (id, name) => submit(() => renameSheet(context, id, name)),
-    deleteSheet: (id) => submit(() => deleteSheet(context, id)),
-    moveSheet: (id, to) => submit(() => moveSheet(context, id, to)),
-    colorSheet: (id, color) => submit(() => colorSheet(context, id, color)),
-    setSheetState: (id, state) => submit(() => setSheetState(context, id, state)),
-    moveCells: (sheet, area, toSheet, row, col) => submit(() => moveCells(context, sheet, area, toSheet, row, col)),
+  /** The actions; with `group`, all of them are one step to undo. */
+  const actionsFor = (group?: number): SheetActions => {
+    const run = (prepare: () => Prepared) => submit(prepare, group);
+    return {
+      setCells: (sheet, cells) => run(() => setCells(context, sheet, cells)),
+      setStyle: (sheet, area, change) => run(() => setStyle(context, sheet, area, change)),
+      clearFormat: (sheet, area) => run(() => clearFormat(context, sheet, area)),
+      insertRows: (sheet, before, count) => run(() => insertLines(context, sheet, 'rows', before, count)),
+      insertCols: (sheet, before, count) => run(() => insertLines(context, sheet, 'cols', before, count)),
+      deleteRows: (sheet, from, to) => run(() => deleteLines(context, sheet, 'rows', from, to)),
+      deleteCols: (sheet, from, to) => run(() => deleteLines(context, sheet, 'cols', from, to)),
+      resizeRows: (sheet, from, to, size) => run(() => resizeLines(context, sheet, 'rows', from, to, size)),
+      resizeCols: (sheet, from, to, size) => run(() => resizeLines(context, sheet, 'cols', from, to, size)),
+      hideRows: (sheet, from, to) => run(() => hideLines(context, sheet, 'rows', from, to, true)),
+      hideCols: (sheet, from, to) => run(() => hideLines(context, sheet, 'cols', from, to, true)),
+      showRows: (sheet, from, to) => run(() => hideLines(context, sheet, 'rows', from, to, false)),
+      showCols: (sheet, from, to) => run(() => hideLines(context, sheet, 'cols', from, to, false)),
+      merge: (sheet, area) => run(() => merge(context, sheet, area)),
+      unmerge: (sheet, area) => run(() => unmerge(context, sheet, area)),
+      freeze: (sheet, rows, cols) => run(() => freeze(context, sheet, rows, cols)),
+      addSheet: (name) => run(() => addSheet(context, name)),
+      duplicateSheet: (id, name) => run(() => duplicateSheet(context, id, name)),
+      renameSheet: (id, name) => run(() => renameSheet(context, id, name)),
+      deleteSheet: (id) => run(() => deleteSheet(context, id)),
+      moveSheet: (id, to) => run(() => moveSheet(context, id, to)),
+      colorSheet: (id, color) => run(() => colorSheet(context, id, color)),
+      setSheetState: (id, state) => run(() => setSheetState(context, id, state)),
+      moveCells: (sheet, area, toSheet, row, col) => run(() => moveCells(context, sheet, area, toSheet, row, col)),
+    };
   };
+  const actions = actionsFor();
 
   const destroy = () => {
     runner.gone = true;
@@ -167,6 +184,7 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
       return () => listeners.delete(run);
     },
     actions,
+    oneStep: () => actionsFor(history.group()),
     undo: () => replay('undo'),
     redo: () => replay('redo'),
     get canUndo() {

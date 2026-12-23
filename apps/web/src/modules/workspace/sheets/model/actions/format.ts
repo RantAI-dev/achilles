@@ -1,6 +1,7 @@
 // Styles of cells and of whole rows and columns.
-import { MAX_CELL_STYLES, MAX_PROPS, MAX_STYLES } from '../limits';
+import { MAX_CELL_STYLES } from '../limits';
 import type { Step, Write } from '../plan';
+import { full } from '../room';
 import type { SheetMirror } from '../sheetMirror';
 import { canonical, changeAllowed, mergeStyle, styleId } from '../styles';
 import type { Area, AxisProps, SheetStyle, StyleChange } from '../types';
@@ -144,19 +145,18 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
   };
   if (!visit()) return refused('cellStyles');
 
-  if (table.size + out.styles.size > MAX_STYLES && out.styles.size > 0) return refused('styles');
   const added = (list: 'rowProps' | 'colProps' | 'cellStyles', writes: Write[]) =>
-    writes.reduce((sum, [key, value]) => sum + (value === null ? 0 : 1) - sheet[list].holding(key).length, 0);
-  let props = 0;
-  let cellStyles = 0;
-  for (const other of book.all.values()) {
-    props += other.rowProps.items + other.colProps.items;
-    cellStyles += other.cellStyles.items;
+    writes.reduce((sum, [key, value]) => sum + (value === null ? 0 : 1) - sheet[list].count(key), 0);
+  const reason =
+    full(book, 'styles', out.styles.size) ??
+    full(book, 'props', added('rowProps', out.rowProps) + added('colProps', out.colProps)) ??
+    full(book, 'cellStyles', added('cellStyles', out.cellStyles));
+  if (reason) return refused(reason);
+
+  // What clears a key goes first, so that the list never holds more than it does in the end.
+  for (const writes of [out.rowProps, out.colProps, out.cellStyles]) {
+    writes.sort(([, a], [, b]) => Number(a !== null) - Number(b !== null));
   }
-  const newProps = added('rowProps', out.rowProps) + added('colProps', out.colProps);
-  if (newProps > 0 && props + newProps > MAX_PROPS) return refused('props');
-  const newCellStyles = added('cellStyles', out.cellStyles);
-  if (newCellStyles > 0 && cellStyles + newCellStyles > MAX_CELL_STYLES) return refused('cellStyles');
 
   // The table is outside undo: an id that undo or another writer points at stays.
   const steps: Step[] = [...out.styles].map(([id, style]) => ({
@@ -164,6 +164,7 @@ function plan({ book }: Context, sheetId: string, target: Target, restyle: Resty
     tracked: false,
     items: 1,
     bytes: canonical(style).length + id.length,
+    adds: [['styles', 1]],
     run: () => book.setStyle(id, style),
   }));
   steps.push(
