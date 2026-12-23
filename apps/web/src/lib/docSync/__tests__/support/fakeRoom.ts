@@ -39,6 +39,9 @@ const MAX_MESSAGE = 1024 * 1024;
 const MAX_AUTH = 4096;
 const MAX_AWARENESS = 4096;
 
+/** The display name the fake's directory holds for a person: never the id, so the two cannot be mixed up. */
+export const nameOf = (userId: string): string => `Name of ${userId}`;
+
 /**
  * The real server is yrs, which keeps the formats it gets. A Y.Doc would tidy redundant formats of a
  * remote change by itself, and then hold something no member holds.
@@ -472,7 +475,7 @@ export class FakeRoom {
 
   private presenceFrame(conn: RoomConnection): Uint8Array {
     const { id: connId, userId, presence: state } = conn;
-    const peer = { connId, userId, displayName: userId, role: conn.memberRole, state };
+    const peer = { connId, userId, displayName: nameOf(userId), role: conn.memberRole, state };
     return wire.jsonFrame(wire.TAG.awareness, peer);
   }
 
