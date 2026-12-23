@@ -56,6 +56,8 @@ pub const MAX_FORMULA_DEPTH: usize = 64;
 pub const MAX_SHEET_NAME_UTF16: usize = 31;
 /// Characters of a defined name.
 pub const MAX_NAME_LEN: usize = 255;
+/// Bytes of a key of `names`, the longest map key the server takes.
+pub const MAX_NAME_KEY_BYTES: usize = 1_024;
 /// Characters of `settings.locale` and `settings.timeZone`.
 pub const MAX_SETTING_LEN: usize = 64;
 /// Frozen rows or columns.
