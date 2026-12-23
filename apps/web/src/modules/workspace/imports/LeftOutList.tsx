@@ -19,7 +19,7 @@ export const LeftOutList: React.FC<LeftOutListProps> = ({ dropped, words }) => {
   if (other > 0) counts.set(OTHER, other);
   if (counts.size === 0) return null;
   return (
-    <ul className="max-h-48 overflow-y-auto divide-y divide-border rounded-md border border-border text-sm">
+    <ul className="max-h-[40vh] overflow-y-auto divide-y divide-border rounded-md border border-border text-sm">
       {[...counts].map(([label, count]) => (
         <li key={label} className="flex items-start justify-between gap-3 px-3 py-1.5">
           <span className="min-w-0 break-words">{label}</span>
