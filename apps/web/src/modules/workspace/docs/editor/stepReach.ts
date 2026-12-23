@@ -76,10 +76,17 @@ function textNow(block: Y.XmlElement): number {
   return found;
 }
 
-/** An upper bound for the rows and columns the table may have afterwards. */
-function tableAfter(table: Shared, brought: Set<Y.Item>): { rows: number; cols: number } {
+/**
+ * An upper bound for the rows and columns the table may have afterwards. `returning` holds, per table
+ * or row made anew, what left the one it replaces and is still listed there.
+ */
+function tableAfter(
+  table: Shared,
+  brought: Set<Y.Item>,
+  returning: Map<Shared, Y.XmlElement[]>,
+): { rows: number; cols: number } {
   const there = (type: Shared) => {
-    const found: Y.XmlElement[] = [];
+    const found = [...(returning.get(type) ?? [])];
     for (let item = type._start; item; item = item.right) {
       if (item.deleted && !brought.has(item)) continue;
       if (item.content instanceof Y.ContentType && item.content.type instanceof Y.XmlElement) {
@@ -122,6 +129,7 @@ export function needsTrial(doc: Y.Doc, stack: StackItem[], shown: Node, limits: 
   let blocks = held.maxTopLevelBlockNodes;
   const texts = new Map<Y.XmlElement, number>();
   const tables = new Set<Shared>();
+  const returning = new Map<Shared, Y.XmlElement[]>();
   for (const item of brought) {
     size += bytesIn(item);
     const parent = now(doc, item.parent as Shared);
@@ -131,7 +139,10 @@ export function needsTrial(doc: Y.Doc, stack: StackItem[], shown: Node, limits: 
       if (parent === root) blocks += 1;
       let depth = 1;
       for (let above = parent; above !== root && above._item; above = parentOf(doc, above)!) depth += 1;
-      if (content.type instanceof Y.XmlElement && depth > limits.maxDepth) return true;
+      if (content.type instanceof Y.XmlElement) {
+        if (depth > limits.maxDepth) return true;
+        if (parent !== item.parent) returning.set(parent, [...(returning.get(parent) ?? []), content.type]);
+      }
     } else if (content instanceof Y.ContentString || content instanceof Y.ContentFormat) {
       // Text that goes into the middle of a run makes two more nodes of it.
       nodes += 2;
@@ -147,7 +158,7 @@ export function needsTrial(doc: Y.Doc, stack: StackItem[], shown: Node, limits: 
   if (size > MAX_UPDATE_BYTES / 2 || nodes > limits.maxNodes || blocks > limits.maxTopLevelBlockNodes) return true;
   for (const found of texts.values()) if (found > limits.maxTextblockBytes) return true;
   for (const table of tables) {
-    const { rows, cols } = tableAfter(table, brought);
+    const { rows, cols } = tableAfter(table, brought, returning);
     if (rows > limits.maxTableRows || cols > limits.maxTableCols) return true;
   }
   return false;

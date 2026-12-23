@@ -5,6 +5,8 @@ use achilles_core::config::Config;
 use achilles_db::{Db, DbError};
 use achilles_server::{ServerError, bootstrap, logging, openapi, run, seed_dev};
 
+mod office_worker;
+
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -24,6 +26,9 @@ fn main() -> ExitCode {
         [arg] if arg == "migrate" => return migrate(),
         [arg, rest @ ..] if arg == "bootstrap" => return bootstrap::run_cli(rest),
         [arg, rest @ ..] if arg == "seed-dev" => return seed_dev::run_cli(rest),
+        [arg, rest @ ..] if arg == achilles_office::SUBCOMMAND => {
+            return office_worker::run_cli(rest);
+        }
         _ => {
             eprintln!("{}", bootstrap::USAGE);
             return ExitCode::from(2);

@@ -67,7 +67,9 @@ impl Room {
         let mut state = self.handler.room_state(&self.doc);
         let empty = WireUpdate::decode(&[0, 0]).unwrap();
         assert_eq!(
-            self.handler.check_update(&self.doc, &empty, &mut *state),
+            self.handler
+                .check_update(&self.doc, &empty, &mut *state)
+                .map(drop),
             Ok(())
         );
     }

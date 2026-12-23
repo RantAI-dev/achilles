@@ -45,9 +45,16 @@ export class TypedChars {
     else list.splice(at, 0, { clock, length: 1, order });
   }
 
-  /** Each stretch held, with the client that wrote it. */
-  *[Symbol.iterator](): Generator<Range & { client: number }> {
-    for (const [client, list] of this.ranges) for (const range of list) yield { client, ...range };
+  /** The parts of the held stretches that lie within `length` clocks of `client`, from `clock` on. */
+  *within(client: number, clock: number, length: number): Generator<Range> {
+    const list = this.ranges.get(client) ?? [];
+    const end = clock + length;
+    for (let at = this.find(list, clock); at < list.length && list[at].clock < end; at += 1) {
+      const range = list[at];
+      const from = Math.max(range.clock, clock);
+      const to = Math.min(range.clock + range.length, end);
+      yield { clock: from, length: to - from, order: range.order + from - range.clock };
+    }
   }
 
   /** Forgets one character and says when it was typed; undefined for one not held. */
@@ -207,7 +214,7 @@ export function movedChars(
 /**
  * The characters of `mine` that an undo or redo of `transaction` brought back, under their new ids,
  * each with the order it was typed in and the version it replaces. Yjs links what it deleted to what
- * it wrote in its place.
+ * it wrote in its place. Only what the step names is looked at, however much was ever typed here.
  */
 export function broughtBack(
   mine: TypedChars,
@@ -215,18 +222,24 @@ export function broughtBack(
   transaction: Y.Transaction,
 ): Map<string, { order: number; from: Y.ID }> {
   const back = new Map<string, { order: number; from: Y.ID }>();
-  for (const { client, clock, length, order } of mine) {
-    for (let at = 0; at < length; at += 1) {
-      let id = Y.createID(client, clock + at);
-      let item = Y.getItem(store, id);
-      let from = id;
-      while (item instanceof Y.Item && item.redone) {
-        from = id;
-        id = Y.createID(item.redone.client, item.redone.clock + id.clock - item.id.clock);
-        item = Y.getItem(store, id);
+  // Set while the step's own transaction is being told.
+  const step = (transaction.origin as Y.UndoManager).currStackItem;
+  for (const [client, ranges] of step?.deletions.clients ?? []) {
+    for (const range of ranges) {
+      for (const { clock, length, order } of mine.within(client, range.clock, range.len)) {
+        for (let at = 0; at < length; at += 1) {
+          let id = Y.createID(client, clock + at);
+          let item = Y.getItem(store, id);
+          let from = id;
+          while (item instanceof Y.Item && item.redone) {
+            from = id;
+            id = Y.createID(item.redone.client, item.redone.clock + id.clock - item.id.clock);
+            item = Y.getItem(store, id);
+          }
+          if (id.clock < (transaction.beforeState.get(id.client) ?? 0)) continue;
+          back.set(`${id.client}:${id.clock}`, { order: order + at, from });
+        }
       }
-      if (id.clock < (transaction.beforeState.get(id.client) ?? 0)) continue;
-      back.set(`${id.client}:${id.clock}`, { order: order + at, from });
     }
   }
   return back;

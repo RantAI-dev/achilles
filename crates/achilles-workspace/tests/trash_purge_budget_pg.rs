@@ -11,6 +11,8 @@
 //! walk without an extra empty-page read. Needs `--features pg-tests` and
 //! `TEST_DATABASE_URL`.
 
+#[path = "trash_purge_budget_pg/frozen_clock.rs"]
+mod frozen_clock;
 #[path = "trash_purge_budget_pg/late_start.rs"]
 mod late_start;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
@@ -39,6 +41,7 @@ use achilles_workspace::assets::trash_summary::{
 use achilles_workspace::caller::WorkspaceCaller;
 use achilles_workspace::files::DriveDuplicateHook;
 use achilles_workspace::storage::PgUploadReservationReleaser;
+use frozen_clock::{PurgeTakes, on_clock_frozen_until, on_frozen_clock, real_sleep};
 use pg::TestDb;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{PgConnection, PgPool};
@@ -244,28 +247,6 @@ async fn empty_trash_with_no_time_budget_purges_nothing_and_reports_more() {
     db.finish().await;
 }
 
-/// Sleeps mid-purge, so a small walk budget lapses between assets.
-struct SlowHook;
-
-impl AssetPurgeHook<PgConnection> for SlowHook {
-    fn name(&self) -> &'static str {
-        "slow"
-    }
-
-    fn purge_asset<'a>(
-        &'a self,
-        _conn: &'a mut PgConnection,
-        _org_id: Uuid,
-        _asset_id: Uuid,
-        _kind: AssetKind,
-    ) -> BoxFuture<'a, Result<(), StorageHookError>> {
-        Box::pin(async move {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            Ok(())
-        })
-    }
-}
-
 #[tokio::test]
 async fn empty_trash_stops_at_its_time_budget_and_resumes_from_the_cursor() {
     let db = TestDb::new().await;
@@ -276,23 +257,24 @@ async fn empty_trash_stops_at_its_time_budget_and_resumes_from_the_cursor() {
     trashed_docs(&pool, org_id, owner, 10).await;
 
     let hooks = WorkspaceHooks::builder()
-        .with_purge_hook(Arc::new(SlowHook))
+        .with_purge_hook(Arc::new(PurgeTakes(Duration::from_millis(50))))
         .build()
         .unwrap();
     let guarded = service(pool.clone(), hooks);
-    let first = guarded
-        .empty_trash_within(&me, 500, None, Duration::from_millis(300))
+    let budget = Duration::from_millis(300);
+    let first = on_frozen_clock(guarded.empty_trash_within(&me, 500, None, budget))
         .await
         .unwrap();
-    assert!(
-        (1..10).contains(&first.purged_count),
-        "the budget stops the walk partway: purged {}",
-        first.purged_count
+    assert_eq!(
+        first.purged_count, 6,
+        "six 50 ms purges spend the 300 ms budget and a seventh does not start"
     );
     assert!(first.has_more);
     let cursor = first.next_cursor.clone().expect("walk stopped mid-Trash");
 
-    let rest = guarded.empty_trash(&me, 500, Some(&cursor)).await.unwrap();
+    let rest = on_frozen_clock(guarded.empty_trash(&me, 500, Some(&cursor)))
+        .await
+        .unwrap();
     assert_eq!(
         first.purged_count + rest.purged_count,
         10,
@@ -447,8 +429,8 @@ async fn empty_trash_counts_the_managed_space_read_against_its_budget() {
 }
 
 /// Holds every asset but one: the walk's three `held` calls are fast, every later
-/// (probe) call sleeps 600 ms and counts itself, so the probe's first page alone
-/// crosses any budget the fast walk finished inside.
+/// (probe) call spends 600 ms of the frozen clock, so the probe's first page alone
+/// crosses the budget the walk finished inside.
 struct SlowHeldGuard {
     purgeable: Uuid,
     calls: Arc<Mutex<usize>>,
@@ -469,7 +451,7 @@ impl LegalHoldGuard<PgConnection> for SlowHeldGuard {
                 *calls
             };
             if call > 3 {
-                tokio::time::sleep(Duration::from_millis(600)).await;
+                tokio::time::advance(Duration::from_millis(600)).await;
             }
             Ok(ids
                 .iter()
@@ -492,7 +474,7 @@ async fn empty_trash_probe_stops_at_the_deadline() {
     let owner = member(&pool, org_id, "owner", OrgRole::Owner).await;
     let me = owner_caller(owner, org_id);
     // 250 held, one purgeable, 250 held, newest first: the walk spends three held calls
-    // (about 600 ms) reaching the purgeable row, then its attempt limit ends the walk.
+    // reaching the purgeable row, then its attempt limit ends the walk.
     let ids = trashed_docs(&pool, org_id, owner, 501).await;
     let purgeable = ids[250];
 
@@ -505,12 +487,13 @@ async fn empty_trash_probe_stops_at_the_deadline() {
         .build()
         .unwrap();
     let svc = service(pool.clone(), hooks);
-    let started = std::time::Instant::now();
-    let emptied = svc
-        .empty_trash_within(&me, 1, None, Duration::from_millis(600))
-        .await
-        .unwrap();
-    let elapsed = started.elapsed();
+    let (emptied, elapsed) = on_frozen_clock(async {
+        let started = tokio::time::Instant::now();
+        let budget = Duration::from_millis(600);
+        let emptied = svc.empty_trash_within(&me, 1, None, budget).await;
+        (emptied.unwrap(), started.elapsed())
+    })
+    .await;
     assert_eq!(emptied.purged_count, 1, "the one purgeable row went");
     assert!(
         emptied.has_more,
@@ -518,13 +501,11 @@ async fn empty_trash_probe_stops_at_the_deadline() {
     );
     assert_eq!(asset_rows(&pool, org_id, purgeable).await, 0);
     let held_calls = *calls.lock().unwrap();
-    assert!(
-        held_calls <= 4,
-        "three walk calls and at most one probe page: {held_calls}"
-    );
-    assert!(
-        elapsed < Duration::from_millis(600 + 600 + 250),
-        "the probe overruns the budget by at most one slow page unit: {elapsed:?}"
+    assert_eq!(held_calls, 4, "three walk calls and one probe page");
+    assert_eq!(
+        elapsed,
+        Duration::from_millis(600),
+        "the probe spends one slow page and starts no other"
     );
 
     pool.close().await;
@@ -544,25 +525,26 @@ async fn empty_trash_total_time_stays_bounded_over_twenty_walks() {
         let me = owner_caller(owner, org_id);
         let ids = trashed_docs(&pool, org_id, owner, 10).await;
         let hooks = WorkspaceHooks::builder()
-            .with_purge_hook(Arc::new(SlowHook))
+            .with_purge_hook(Arc::new(PurgeTakes(Duration::from_millis(50))))
             .build()
             .unwrap();
         let svc = service(pool.clone(), hooks);
-        let started = std::time::Instant::now();
-        let emptied = svc
-            .empty_trash_within(&me, 500, None, Duration::from_millis(220))
-            .await
-            .unwrap();
-        let elapsed = started.elapsed();
-        assert!(
-            (1..10).contains(&emptied.purged_count),
-            "walk {walk}: the 220 ms budget stops a 50 ms-per-asset walk partway: {}",
-            emptied.purged_count
+        let (emptied, elapsed) = on_frozen_clock(async {
+            let started = tokio::time::Instant::now();
+            let budget = Duration::from_millis(220);
+            let emptied = svc.empty_trash_within(&me, 500, None, budget).await;
+            (emptied.unwrap(), started.elapsed())
+        })
+        .await;
+        assert_eq!(
+            emptied.purged_count, 5,
+            "walk {walk}: the 220 ms budget stops a 50 ms-per-asset walk after five"
         );
         assert!(emptied.has_more, "walk {walk}");
-        assert!(
-            elapsed < Duration::from_millis(220 + 50 + 1_000),
-            "walk {walk}: budget plus one in-flight unit, plus page and audit room: {elapsed:?}"
+        assert_eq!(
+            elapsed,
+            Duration::from_millis(250),
+            "walk {walk}: the budget plus what is left of the purge in flight"
         );
         let mut gone = 0_usize;
         for id in &ids {
@@ -1004,14 +986,15 @@ async fn a_summary_job_failed_as_unknown_kind_is_recovered_once_the_handler_regi
 
 /// Terminates every backend of this database except its own, in a tight loop, until
 /// `stop` is set. With `only_commit`, only backends executing COMMIT are terminated.
+/// With `first_purge`, it waits for a committed purge and reports it before the first cut.
 fn spawn_terminator(
     pool: PgPool,
     stop: Arc<AtomicBool>,
     only_commit: bool,
-    wait_for_first_purge: bool,
+    first_purge: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        if wait_for_first_purge {
+        if let Some(first_purge) = first_purge {
             loop {
                 let purged: i64 = sqlx::query_scalar(
                     "SELECT count(*) FROM audit_logs \
@@ -1025,8 +1008,9 @@ fn spawn_terminator(
                 if purged > 0 || stop.load(Ordering::Relaxed) {
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(2)).await;
+                real_sleep(Duration::from_millis(2)).await;
             }
+            let _ = first_purge.send(());
         }
         let sql = if only_commit {
             "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
@@ -1075,10 +1059,15 @@ async fn a_cut_between_the_purges_and_the_audit_still_records_the_count() {
     let svc = service(pool.clone(), plain_hooks());
 
     let stop = Arc::new(AtomicBool::new(false));
-    let terminator = spawn_terminator(pool.clone(), Arc::clone(&stop), false, true);
-    let cut = svc
-        .empty_trash_within(&me, 500, None, Duration::from_millis(1_200))
-        .await;
+    let (armed, first_purge) = tokio::sync::oneshot::channel();
+    let terminator = spawn_terminator(pool.clone(), Arc::clone(&stop), false, Some(armed));
+    // The clock starts when the cutting does, so a busy machine cannot spend the budget before
+    // there is a committed purge to cut after.
+    let thaw = async {
+        let _ = first_purge.await;
+    };
+    let walk = svc.empty_trash_within(&me, 500, None, Duration::from_millis(1_200));
+    let cut = on_clock_frozen_until(thaw, walk).await;
     stop.store(true, Ordering::Relaxed);
     let _ = terminator.await;
     let _ = cut;
@@ -1142,7 +1131,7 @@ async fn a_cut_during_the_commit_still_records_the_count_twenty_times() {
         let ids = trashed_docs(&pool, org_id, owner, 4).await;
 
         let stop = Arc::new(AtomicBool::new(false));
-        let terminator = spawn_terminator(pool.clone(), Arc::clone(&stop), true, false);
+        let terminator = spawn_terminator(pool.clone(), Arc::clone(&stop), true, None);
         let _ = svc.empty_trash(&me, 500, None).await;
         stop.store(true, Ordering::Relaxed);
         let _ = terminator.await;
@@ -1949,14 +1938,14 @@ async fn a_purge_commit_reply_lost_at_the_deadline_counts_once_in_the_response_a
         }
     });
     let hooks = WorkspaceHooks::builder()
-        .with_purge_hook(Arc::new(SlowAssetHook(Duration::from_millis(700))))
+        .with_purge_hook(Arc::new(PurgeTakes(Duration::from_millis(700))))
         .with_reservation_releaser(Arc::new(PgUploadReservationReleaser))
         .with_duplicate_hook(Arc::new(DriveDuplicateHook))
         .build()
         .unwrap();
     let svc = service(pool.clone(), hooks).with_commit_seam_for_test(seam);
-    let emptied = svc
-        .empty_trash_within(&me, 500, None, Duration::from_millis(300))
+    let budget = Duration::from_millis(300);
+    let emptied = on_frozen_clock(svc.empty_trash_within(&me, 500, None, budget))
         .await
         .unwrap();
     assert_eq!(

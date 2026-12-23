@@ -170,7 +170,8 @@ no content. The marks are:
 | `size` | `{"value": whole, 100 to 400,000}` |
 | `font` | `{"value": font}` |
 
-Each mark is a format of its own. Writing `null` ends a mark.
+Each mark is a format of its own. Writing `null` ends a mark. When the JSON of a mark's value holds
+a key twice, the last one counts.
 
 ## Shape names
 
@@ -266,6 +267,11 @@ The file with the bytes of the seed comes with the server's live handler.
 - **W3.** A new `body` or `notes` starts with one empty `paragraph`, made in the same transaction, so
   an editor that opens it writes nothing.
 - **W4.** Use one undo manager for the whole deck: the roots, and the origin of the text binding.
+  An undo or redo never leaves a required key absent. Where someone else's value lies between yours
+  and the one before it, `Y.UndoManager` deletes yours and writes nothing back, so give it a
+  `deleteFilter` that refuses the values of required keys, `frame` and `image` of an element without
+  `ph` among them. Your value then stays. The server refuses such an update and fills nothing in: a
+  value of its own would move the thing for everybody.
 - **W5.** A new position lies between its neighbours'. Choose it at random among the shortest that
   leave at least 1,000 choices; at an open end stay within 1,000 steps of the last one. Several new
   things take evenly spread positions in one random part of the gap. Never write a new position for
@@ -291,7 +297,7 @@ The file with the bytes of the seed comes with the server's live handler.
 
 - **R1.** A reader skips what it does not know and never fails.
 - **R2.** A slide whose `parent` is missing, deleted or no layout takes the first layout of the first
-  master. A layout whose `parent` is missing, deleted or no master takes the first master. All other
+  master, and that master alone when it has none. A layout whose `parent` is missing, deleted or no master takes the first master. All other
   rules mean these parents when they say layout and master. "First" is by `pos`, then id, among those
   not deleted, else among all.
 - **R3.** Drawing order: the master's elements, the layout's, the slide's, each by `pos` then id.
@@ -325,10 +331,14 @@ The file with the bytes of the seed comes with the server's live handler.
   `shade` (linear part * shade), `mod` and `off` (HSL lightness of the sRGB parts, times mod plus
   off, held in 0 to 1), `alpha`. Linear means the sRGB transfer function of IEC 61966-2-1: at or
   below 0.04045 the part / 12.92, else ((part + 0.055) / 1.055) ^ 2.4, and back. Work in 64-bit
-  floats and round once, at the end, to the nearest of 0 to 255, a half upwards.
+  floats and round once, at the end, to the nearest of 0 to 255, a half upwards. A master without
+  usable `colors` or `fonts` gives a theme name no colour, and `+major` and `+minor` no font. Notes
+  take no `colorMap`: a name goes through the standard map and then the `colors` of the slide's
+  master.
 - **R7.** Several cells at one crossing: each of `fill`, the borders, `spanTo`, `vAlign` and `inset`
   comes from the lowest key that has it; the bodies stand one below the other in key order, leaving
-  out empty ones after the first. No cell reads as an empty one.
+  out empty ones after the first. No cell reads as an empty one. A body is empty when it has at most
+  one paragraph and nothing in it. Each body stays one of its own, so its lists begin again.
 - **R8.** A merge runs from its cell to `spanTo`. A cell in a deleted row or column is not shown and
   its merge does not count. An end that is deleted moves to the nearest one not deleted towards the
   start; an end that is unknown or before the start means no merge. Merges are taken by row, then
@@ -354,3 +364,12 @@ The file with the bytes of the seed comes with the server's live handler.
 - **R13.** A `slideNumber` shows the place of its slide, counted from 1, among the slides that are
   not deleted, by `pos` then id. Hidden slides count. On a layout or master shown alone it shows
   `#`.
+
+## Search text
+
+The text a deck is found by takes the slides in reading order, hidden ones too, deleted ones not. Of
+each slide come first its own title placeholders (the title family), then its other elements in
+drawing order, a table cell by cell by row and then column without the covered ones, and then its
+notes. Each paragraph is a line, an empty one none, and a `hardBreak` breaks the line. Slide numbers,
+names, `alt` texts and what a layout or master draws are left out. It is cut at 1 MiB, at a
+character.

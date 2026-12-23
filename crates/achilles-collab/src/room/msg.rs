@@ -5,10 +5,12 @@ use std::sync::Arc;
 use achilles_auth::SessionContext;
 use serde_json::Value;
 use tokio::sync::{OwnedSemaphorePermit, oneshot, watch};
+use tokio::time::Instant;
 use uuid::Uuid;
 use yrs::StateVector;
 
 use crate::access::{AccessError, DocumentAccess};
+use crate::lanes::Turn;
 use crate::outbox::Outbox;
 use crate::protocol::Close;
 
@@ -16,12 +18,7 @@ use crate::protocol::Close;
 /// a frame carries is the socket's in-flight slot: it is released when the room is done with it.
 pub(crate) enum RoomMsg {
     Join(Box<Join>),
-    Update {
-        conn: Uuid,
-        generation: i64,
-        update: Vec<u8>,
-        _permit: OwnedSemaphorePermit,
-    },
+    Update(PendingUpdate),
     /// `state` is `Value::Null` for a cleared awareness.
     Awareness {
         conn: Uuid,
@@ -50,6 +47,18 @@ pub(crate) enum RoomMsg {
     Shutdown {
         done: oneshot::Sender<()>,
     },
+}
+
+/// One update of one member, from its socket until its apply.
+pub(crate) struct PendingUpdate {
+    pub(crate) conn: Uuid,
+    pub(crate) generation: i64,
+    pub(crate) bytes: Vec<u8>,
+    /// The sender's turn: no other update of theirs applies while this one holds it.
+    pub(crate) turn: Turn,
+    /// When it stops waiting for a slot.
+    pub(crate) deadline: Instant,
+    pub(crate) _permit: OwnedSemaphorePermit,
 }
 
 /// One member's access check: the answer, or the error that keeps the member.

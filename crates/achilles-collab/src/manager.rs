@@ -16,6 +16,7 @@ use uuid::Uuid;
 use crate::access::{AccessCheck, AccessError, DocumentAccess};
 use crate::checkpoint::Checkpoints;
 use crate::config::CollabConfig;
+use crate::lanes::{Lane, Lanes};
 use crate::protocol::{
     CLOSE_FORBIDDEN, CLOSE_GOING_AWAY, CLOSE_RATE_LIMITED, CLOSE_TRY_AGAIN_LATER, Close,
 };
@@ -54,6 +55,10 @@ pub(crate) struct Shared {
     /// Bounds how many rooms load at once (plan item 13).
     pub(crate) loads: Arc<Semaphore>,
     pub(crate) caps: Caps,
+    /// One update of a person at a time.
+    pub(crate) lanes: Lanes,
+    /// The heavy applies that run at once, over every room.
+    pub(crate) slots: Arc<Semaphore>,
     /// Bounds access checks in flight across every room, so revalidation rounds
     /// cannot drain the database pool between them.
     pub(crate) checks: Arc<Semaphore>,
@@ -119,6 +124,8 @@ impl RoomManager {
             checks: Arc::new(Semaphore::new(config.access_check_concurrency.max(1))),
             lingering: Arc::new(Semaphore::new(config.max_lingering)),
             rooms: Mutex::new(Rooms::default()),
+            lanes: Lanes::default(),
+            slots: Arc::new(Semaphore::new(config.apply_slots.max(1))),
             access_epoch: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             serve_pause: Mutex::new(None),
@@ -263,6 +270,23 @@ impl RoomManager {
     #[cfg(feature = "test-support")]
     pub fn is_shutting_down(&self) -> bool {
         lock(&self.shared.rooms).is_closing()
+    }
+
+    /// The slots no heavy update holds. A test probe.
+    #[cfg(feature = "test-support")]
+    pub fn free_apply_slots(&self) -> usize {
+        self.shared.slots.available_permits()
+    }
+
+    /// The people a lane is kept for. A test probe.
+    #[cfg(feature = "test-support")]
+    pub fn lanes_kept(&self) -> usize {
+        self.shared.lanes.len()
+    }
+
+    /// The lane of `user`, shared by all their sockets.
+    pub(crate) fn lane(&self, user: Uuid) -> Lane {
+        self.shared.lanes.of(user)
     }
 
     pub(crate) fn config(&self) -> &CollabConfig {
@@ -487,7 +511,7 @@ mod tests {
             _doc: &Doc,
             _update: &WireUpdate,
             _state: &mut (dyn Any + Send),
-        ) -> Result<(), HandlerViolation> {
+        ) -> Result<u64, HandlerViolation> {
             unimplemented!("the handler is never called")
         }
 

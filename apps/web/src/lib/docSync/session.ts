@@ -10,6 +10,7 @@ import { ReconnectBackoff } from './reconnect';
 import { buildUnsentCopy, unsavedReader } from './recovery';
 import { createRefusalHandlers, type SessionCore } from './refusals';
 import { RestoreTracker } from './restore';
+import { runEach } from './runEach';
 import { applyServerBytes, canRead, fitsSocket, openState, type ReadState } from './serverBytes';
 import { createSocketEndHandlers } from './sessionEnd';
 import { SessionState } from './sessionState';
@@ -256,7 +257,11 @@ export function createDocSession(options: {
         const updates = waitingUpdates;
         waitingSync = null;
         waitingUpdates = [];
-        if (pending && !applyServer(pending.fetchedState, pending.diff, ...updates)) {
+        // Each change by itself, as while live: read in one step, a deletion in one hides what another took.
+        const read = pending && applyServer(pending.fetchedState, pending.diff) && updates.every((one) => isCurrent(id) && applyServer(one));
+        // Whoever follows the document may have ended the session between two changes.
+        if (!isCurrent(id)) return;
+        if (pending && !read) {
           loseSocket(ws, id);
           return emit();
         }
@@ -474,16 +479,19 @@ export function createDocSession(options: {
     onComments: (run: (threadId: string | null) => void) => presence.onComments(run),
     destroy() {
       if (destroyed) return;
-      unsentSaver.flush();
+      // First, while the session still reads: what the store does not have yet.
+      runEach(() => unsentSaver.flush());
       destroyed = true;
-      cancelActiveWork();
-      next.close();
-      unsubPage();
-      unsubPeers();
-      state.unbind();
-      presence.destroy();
-      unsentSaver.destroy();
-      store.clear();
+      runEach(
+        cancelActiveWork,
+        () => next.close(),
+        unsubPage,
+        unsubPeers,
+        () => state.unbind(),
+        () => presence.destroy(),
+        () => unsentSaver.destroy(),
+        () => store.clear(),
+      );
     },
   };
 }

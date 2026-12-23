@@ -181,8 +181,8 @@ impl CrdtAssetHandler for BootHandler {
         _doc: &yrs::Doc,
         _update: &WireUpdate,
         _state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
-        Ok(())
+    ) -> Result<u64, HandlerViolation> {
+        Ok(0)
     }
 
     fn validate_changes(

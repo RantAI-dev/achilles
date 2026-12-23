@@ -5,7 +5,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { desktopAlerts } from '../../lib/notifications/desktopAlerts';
 import { watchLogout } from '../../lib/notifications/desktopAlerts';
-import { SessionProvider } from '../SessionContext';
+import { SessionProvider } from '../SessionProvider';
 import { useSession } from '../SessionContext';
 import { resetAllStores } from '../../store/resetRegistry';
 import type { AppRuntime } from '../../api/runtime';

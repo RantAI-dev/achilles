@@ -195,6 +195,7 @@ impl WorkspaceService {
         tx.commit().await?;
         Ok(ResolvedDownload {
             blob_id,
+            filename: None,
             share_link_id: None,
             asset_id,
         })

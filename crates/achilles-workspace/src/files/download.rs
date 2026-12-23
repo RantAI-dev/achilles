@@ -40,9 +40,11 @@ impl std::fmt::Debug for ShareLinkRef {
 
 /// The blob a download hands out, and the asset and link it belongs to or was authorised
 /// by when one was.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResolvedDownload {
     pub blob_id: Uuid,
+    /// The file version's own name; `None` where the blob's name stands, as for a thumbnail.
+    pub filename: Option<String>,
     pub share_link_id: Option<Uuid>,
     pub asset_id: Uuid,
 }
@@ -69,7 +71,7 @@ impl WorkspaceService {
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
         }
-        let blob_id = resolve_blob(
+        let (blob_id, filename) = resolve_blob(
             &self.pool,
             caller.org_id,
             asset_id,
@@ -79,6 +81,7 @@ impl WorkspaceService {
         .await?;
         Ok(ResolvedDownload {
             blob_id,
+            filename,
             share_link_id: None,
             asset_id,
         })
@@ -100,7 +103,7 @@ impl WorkspaceService {
             ShareLinkRef::Token(token) => link_access(&mut tx, &ctx, token).await?,
             ShareLinkRef::LinkId(link_id) => link_access_by_id(&mut tx, &ctx, *link_id).await?,
         };
-        let blob_id = resolve_blob(
+        let (blob_id, filename) = resolve_blob(
             &mut *tx,
             caller.org_id,
             opened.asset_id,
@@ -111,6 +114,7 @@ impl WorkspaceService {
         tx.commit().await?;
         Ok(ResolvedDownload {
             blob_id,
+            filename,
             share_link_id: Some(opened.link_id),
             asset_id: opened.asset_id,
         })
@@ -118,25 +122,33 @@ impl WorkspaceService {
 }
 
 /// One asset row joined with its current file version: the kind, whether it is in Trash,
-/// the version's file and thumbnail blobs, and whether a current version exists.
-type ResolvedRow = (String, bool, Option<Uuid>, Option<Uuid>, bool);
+/// the version's file and thumbnail blobs, whether a current version exists, and its own name.
+type ResolvedRow = (
+    String,
+    bool,
+    Option<Uuid>,
+    Option<Uuid>,
+    bool,
+    Option<String>,
+);
 
-/// The blob `variant` hands out for one asset in one org, from the asset row joined with
-/// its current file version. The org filter is on the asset, so another org's id answers
-/// exactly like an unknown one.
+/// The blob `variant` hands out for one asset in one org, with the version's name for its
+/// file, from the asset row joined with its current file version. The org filter is on the
+/// asset, so another org's id answers exactly like an unknown one.
 async fn resolve_blob<'e, E>(
     executor: E,
     org_id: Uuid,
     asset_id: Uuid,
     variant: DownloadVariant,
     trashed: TrashedAnswer,
-) -> Result<Uuid, WorkspaceError>
+) -> Result<(Uuid, Option<String>), WorkspaceError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
     let row: Option<ResolvedRow> = sqlx::query_as(
         "SELECT a.kind, a.trashed_at IS NOT NULL AS trashed, \
-         v.blob_id, v.thumbnail_blob_id, a.current_file_version_id IS NOT NULL AS has_version \
+         v.blob_id, v.thumbnail_blob_id, a.current_file_version_id IS NOT NULL AS has_version, \
+         v.filename \
          FROM workspace_assets a \
          LEFT JOIN workspace_file_versions v \
            ON v.org_id = a.org_id AND v.asset_id = a.id AND v.id = a.current_file_version_id \
@@ -146,7 +158,7 @@ where
     .bind(asset_id)
     .fetch_optional(executor)
     .await?;
-    let Some((kind, is_trashed, blob_id, thumbnail_blob_id, has_version)) = row else {
+    let Some((kind, is_trashed, blob_id, thumbnail_blob_id, has_version, filename)) = row else {
         return Err(WorkspaceError::NotFound);
     };
     if is_trashed {
@@ -166,10 +178,16 @@ where
         ));
     }
     match variant {
-        DownloadVariant::File => blob_id.ok_or(WorkspaceError::Conflict(
-            "This file has no uploaded content yet.",
-        )),
-        DownloadVariant::Thumbnail => thumbnail_blob_id.ok_or(WorkspaceError::NotFound),
+        DownloadVariant::File => {
+            blob_id
+                .map(|blob_id| (blob_id, filename))
+                .ok_or(WorkspaceError::Conflict(
+                    "This file has no uploaded content yet.",
+                ))
+        }
+        DownloadVariant::Thumbnail => thumbnail_blob_id
+            .map(|blob_id| (blob_id, None))
+            .ok_or(WorkspaceError::NotFound),
     }
 }
 

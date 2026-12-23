@@ -553,14 +553,15 @@ pub(crate) async fn load_view_with_access(
     Ok(view)
 }
 
-/// The asset's current file version joined with its blob, in this org only.
+/// The asset's current file version joined with its blob, in this org only. A version that
+/// shares an older blob keeps the name it was uploaded with.
 pub(crate) async fn load_current_version(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Option<CurrentVersionView>, WorkspaceError> {
     let row: Option<(Uuid, i32, i64, String, String, bool)> = sqlx::query_as(
-        "SELECT v.id, v.version_number, b.size, b.content_type, b.filename, \
+        "SELECT v.id, v.version_number, b.size, b.content_type, coalesce(v.filename, b.filename), \
          v.thumbnail_blob_id IS NOT NULL \
          FROM workspace_assets a \
          JOIN workspace_file_versions v \

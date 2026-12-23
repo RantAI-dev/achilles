@@ -54,25 +54,40 @@ export function useDocSession(userId: string, assetId: string, title: string) {
 
 /**
  * What the history panel tells the open document about its own restore. The session is held until the
- * answer, so leaving the screen meanwhile does not lose it.
+ * answer, so leaving the screen meanwhile does not lose it. A client that arrives for another document,
+ * person or door than the restore was started for opens nothing: opening can delete stored text.
  */
 export function useOwnRestore(file: { id: string; title: string } | undefined, live: boolean) {
   const load = useLoadDocSessions();
   const { currentUser } = useAchilles();
-  const held = useRef<Promise<ReturnType<DocSessions['open']>>[]>([]);
+  const held = useRef<{ id: string; opened: Promise<ReturnType<DocSessions['open']> | null> }[]>([]);
+  /** A new one for each document, person and door; null once the screen has gone. */
+  const scope = useRef<object | null>(null);
+  useEffect(() => {
+    scope.current = {};
+    return () => {
+      scope.current = null;
+    };
+  }, [file?.id, currentUser.id, live]);
   if (!live || !file) return {};
   return {
     onRestoreStarted() {
-      const opened = load().then((sessions) => sessions.open(currentUser.id, file.id, file.title));
-      held.current.push(opened);
+      const at = scope.current;
+      const opened = load().then((sessions) =>
+        at && at === scope.current ? sessions.open(currentUser.id, file.id, file.title) : null,
+      );
+      held.current.push({ id: file.id, opened });
       // A client that does not load has no editor to lock.
-      opened.then(({ session }) => session.restoreStarted(), () => {});
+      opened.then((doc) => doc?.session.restoreStarted(), () => {});
     },
     onRestoreSettled(outcome: RestoreOutcome) {
-      held.current.shift()?.then(
-        ({ session, release }) => {
-          session.restoreSettled(outcome);
-          release();
+      // Restores of two documents may be answered in the other order.
+      const own = held.current.findIndex(({ id }) => id === file.id);
+      if (own < 0) return;
+      held.current.splice(own, 1)[0].opened.then(
+        (doc) => {
+          doc?.session.restoreSettled(outcome);
+          doc?.release();
         },
         () => {},
       );

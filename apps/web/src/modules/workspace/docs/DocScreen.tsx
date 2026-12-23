@@ -9,6 +9,7 @@ import type { DocSession } from '../../../lib/docSync/types';
 import { useAchilles } from '../../../store/AchillesContext';
 import { blocksToText } from './blocksToText';
 import { DocRecovery } from './DocRecovery';
+import { DocEarlierText } from './EarlierText';
 import { useDocSession } from './docSessions';
 import { DocToolbar } from './DocToolbar';
 import type { DocPartContext } from './editor/parts';
@@ -73,6 +74,7 @@ const OpenDocument: React.FC<{ session: DocSession; me: DocPartContext['me'] }> 
       />
       <EditorNotices notices={notices} onDismiss={(notice) => thenToText(() => dismiss(notice))()} />
       <DocRecovery session={session} snapshot={snapshot} />
+      <DocEarlierText userId={me.id} assetId={session.assetId} focusWhenGone={() => editor?.view.dom ?? null} />
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1 overflow-y-auto">
           {/* The editor draws into it; React gives it no children. */}

@@ -28,8 +28,12 @@ export function nextNotices(
     case 'changeTooLarge':
       return { ...state, changeTooLarge: true };
     // A second loss must not replace the first: this is the only copy of both.
-    case 'stepTooLarge':
-      return { ...state, stepTooLarge: [...(state.stepTooLarge ?? []), ...event.text] };
+    case 'stepTooLarge': {
+      const known = state.stepTooLarge ?? [];
+      // A refused step stays the next one, so trying it again hands over the same text.
+      if (JSON.stringify(known.slice(-event.text.length)) === JSON.stringify(event.text)) return state;
+      return { ...state, stepTooLarge: [...known, ...event.text] };
+    }
     case 'textLost':
       return { ...state, textLost: [...(state.textLost ?? []), ...event.text] };
     case 'dismiss':

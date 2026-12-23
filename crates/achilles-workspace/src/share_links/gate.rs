@@ -66,10 +66,22 @@ impl WorkspaceService {
         caller: &WorkspaceCaller,
         asset_id: Uuid,
     ) -> Result<(WorkspaceCaller, AssetRow), WorkspaceError> {
+        self.lock_viewed_asset_with(conn, caller, asset_id, AssetRowLock::Share)
+            .await
+    }
+
+    /// [`Self::lock_viewed_asset`] with the asset row lock the caller's write needs.
+    pub(crate) async fn lock_viewed_asset_with(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        lock: AssetRowLock,
+    ) -> Result<(WorkspaceCaller, AssetRow), WorkspaceError> {
         lock_organization_shared(conn, caller.org_id).await?;
         // Locked without the live check: a caller who lost the view while waiting is told
         // `NotFound`, never that the asset is in Trash.
-        let row = fetch_asset_row(&mut *conn, caller.org_id, asset_id, AssetRowLock::Share)
+        let row = fetch_asset_row(&mut *conn, caller.org_id, asset_id, lock)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
         let role = match lock_access_inputs(conn, caller.org_id, caller.user_id, &row).await {

@@ -391,6 +391,7 @@ impl BlobService {
                 use_detected_type: false,
                 share_link_id: None,
                 asset_id: None,
+                filename: None,
             },
         )
         .await
