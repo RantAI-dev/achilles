@@ -438,31 +438,32 @@ pub fn asset_view(
     }
 }
 
-/// The caller's direct grant role on one asset, if any principal holds one. Principals
-/// name subjects in W4-2a (the caller alone); the highest role wins if several match.
+/// The caller's direct grant role on one asset, if any principal holds one; the highest role
+/// wins. One query for all principals: a person can be in hundreds of chats.
 pub(crate) async fn grant_role_for(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,
     principals: &Principals,
 ) -> Result<Option<AssetRole>, WorkspaceError> {
-    let mut best: Option<AssetRole> = None;
-    for principal in &principals.items {
-        let stored: Option<String> = sqlx::query_scalar(
-            "SELECT role FROM workspace_asset_grants \
-             WHERE org_id = $1 AND asset_id = $2 AND subject_type = $3 AND subject_id = $4",
-        )
-        .bind(org_id)
-        .bind(asset_id)
-        .bind(principal.subject_type())
-        .bind(principal.subject_id())
-        .fetch_optional(&mut *conn)
-        .await?;
-        if let Some(role) = stored.as_deref().and_then(AssetRole::parse) {
-            best = best.max(Some(role));
-        }
-    }
-    Ok(best)
+    let types: Vec<&str> = principals.items.iter().map(|p| p.subject_type()).collect();
+    let ids: Vec<Uuid> = principals.items.iter().map(|p| p.subject_id()).collect();
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT role FROM workspace_asset_grants \
+         WHERE org_id = $1 AND asset_id = $2 \
+           AND (subject_type, subject_id) IN \
+               (SELECT unnest($3::text[]), unnest($4::uuid[]))",
+    )
+    .bind(org_id)
+    .bind(asset_id)
+    .bind(&types)
+    .bind(&ids)
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(stored
+        .iter()
+        .filter_map(|role| AssetRole::parse(role))
+        .max())
 }
 
 /// Whether `user_id` starred `asset_id` in this org.

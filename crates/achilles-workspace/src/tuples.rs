@@ -194,8 +194,8 @@ const fn role_relations(role: AssetRole) -> &'static [&'static str] {
 }
 
 /// The tuples of one direct grant. A `user` or `guest` subject gets the explicit relation set
-/// of the role. A `group` or `team` subject gets the same set as usersets `<kind>:<id>#member`,
-/// so a group editor also passes `viewer` and `commenter` checks (W4-2b, decision 1).
+/// of the role. A `group`, `team` or `conversation` subject gets the same set as usersets
+/// `<kind>:<id>#member`, so a group editor also passes `viewer` and `commenter` checks (W4-2b, decision 1).
 pub fn grant_tuples(
     _org_id: Uuid,
     asset_id: Uuid,
@@ -229,6 +229,14 @@ pub fn grant_tuples(
                 add(
                     &mut tuples,
                     userset_tuple(&asset, name, "team", id, "member"),
+                );
+            }
+        }
+        GrantSubject::Conversation(id) => {
+            for name in role_relations(role) {
+                add(
+                    &mut tuples,
+                    userset_tuple(&asset, name, "conversation", id, "member"),
                 );
             }
         }

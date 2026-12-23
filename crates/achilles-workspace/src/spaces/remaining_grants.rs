@@ -505,6 +505,7 @@ impl WorkspaceService {
             "guest" => GrantSubject::Guest(stored_id),
             "group" => GrantSubject::Group(stored_id),
             "team" => GrantSubject::Team(stored_id),
+            "conversation" => GrantSubject::Conversation(stored_id),
             _ => return Err(stored_value()),
         };
         let is_own = stored_type == "user" && stored_id == caller.user_id;

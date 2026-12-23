@@ -32,6 +32,7 @@ pub enum GrantSubjectType {
     User,
     Guest,
     Group,
+    Conversation,
 }
 
 impl GrantSubjectType {
@@ -42,12 +43,14 @@ impl GrantSubjectType {
             Self::User => "user",
             Self::Guest => "guest",
             Self::Group => "group",
+            Self::Conversation => "conversation",
         }
     }
 }
 
-/// The subject of one grant. `email` is set for a user or guest and is `None` for a group.
-/// `display_name` is `None` when the subject no longer resolves in the org.
+/// The subject of one grant. `email` is set for a user or guest and is `None` for a group or
+/// chat. `display_name` is `None` when the subject no longer resolves in the org, and for a
+/// chat also when the reader is not in it or it is a direct message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GrantSubjectView {
     pub subject_type: GrantSubjectType,
@@ -184,7 +187,7 @@ impl WorkspaceService {
         let access = AccessContext::load(&mut tx, &ctx).await?;
         let view = load_view_with_access(&mut tx, &ctx, &access, &row).await?;
         grant_ceiling(&access, &row, &view)?;
-        let page = read::page(&mut tx, caller.org_id, asset_id, limit, cursor).await?;
+        let page = read::page(&mut tx, caller, asset_id, limit, cursor).await?;
         tx.commit().await?;
         Ok(page)
     }
@@ -250,7 +253,7 @@ impl WorkspaceService {
             )
             .await?;
         }
-        let grant = read::describe_one(&mut tx, caller.org_id, stored).await?;
+        let grant = read::describe_one(&mut tx, caller, stored).await?;
         tx.commit().await?;
         self.wake_outbox();
         Ok(GrantWrite {
@@ -317,7 +320,7 @@ impl WorkspaceService {
         let updated = read::by_id(&mut tx, caller.org_id, asset_id, grant_id)
             .await?
             .ok_or_else(read::missing_row)?;
-        let grant = read::describe_one(&mut tx, caller.org_id, updated).await?;
+        let grant = read::describe_one(&mut tx, caller, updated).await?;
         tx.commit().await?;
         self.wake_outbox();
         Ok(grant)

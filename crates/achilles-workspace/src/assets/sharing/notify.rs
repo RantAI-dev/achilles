@@ -34,6 +34,8 @@ pub(super) async fn write_asset_shared(
     let target = match subject {
         GrantSubject::User(id) | GrantSubject::Guest(id) => Some((org_id, id)),
         GrantSubject::Group(_) | GrantSubject::Team(_) => None,
+        // A chat hears of its Doc through the card, and the notification source refuses the type.
+        GrantSubject::Conversation(_) => return Ok(()),
     };
     insert_outbox_event(
         conn,
