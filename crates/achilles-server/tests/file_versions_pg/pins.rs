@@ -218,6 +218,35 @@ async fn a_pin_clears_unpinned_at_and_an_unpin_sets_it_by_the_database_clock() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_day_after_an_unpin_starts_when_it_happened_not_when_the_request_began() {
+    let h = history(2, ROOMY).await;
+    let (world, first) = (&h.world, h.versions[0]);
+    pinned(world, &world.owner, h.asset, first, true).await;
+
+    let holder = world.holding_asset(h.asset).await;
+    let unpinning = world.spawn(pin(&world.owner, h.asset, first, false));
+    world.queued(1, &unpinning).await;
+    // The request's transaction has begun, and the unpin itself has not happened.
+    let waiting: String = sqlx::query_scalar("SELECT clock_timestamp()::text")
+        .fetch_one(&world.pool)
+        .await
+        .unwrap();
+    release(holder).await;
+
+    expect(&unpinning.await.unwrap(), StatusCode::OK, "");
+    let later: bool = sqlx::query_scalar(
+        "SELECT unpinned_at > $2::timestamptz FROM workspace_file_versions WHERE id = $1",
+    )
+    .bind(first)
+    .bind(waiting)
+    .fetch_one(&world.pool)
+    .await
+    .unwrap();
+    assert!(later);
+    h.world.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_pin_writes_the_version_row_and_no_other() {
     let h = history(2, ROOMY).await;
     let (world, asset, first) = (&h.world, h.asset, h.versions[0]);
