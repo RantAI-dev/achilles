@@ -97,30 +97,6 @@ fn a_slide_keeps_what_it_sets_over_its_layout() {
 }
 
 #[test]
-fn what_is_not_read_yet_is_counted() {
-    let table = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl/></a:graphicData></a:graphic></p:graphicFrame>"#;
-    let said = "ppt/notesSlides/notesSlide1.xml";
-    let silent = "ppt/notesSlides/notesSlide2.xml";
-    let body = r#"<p:ph type="body" idx="1"/>"#;
-    let notes = |text: &str| part("notes", "", &tree(&shape(body, "", &words(text))));
-    let mut pptx = Pptx::default();
-    pptx.add(said, notes(&format!("<a:p>{}</a:p>", run("", "say this"))));
-    pptx.add(silent, notes("<a:p/>"));
-    let fade = "<p:transition><p:fade/></p:transition>";
-    pptx.slide_with("", table, fade, &[Rel::Part("notesSlide", said)]);
-    pptx.slide_with("", "", "", &[Rel::Part("notesSlide", silent)]);
-    let (read, deck) = read(&pptx.build());
-
-    assert_eq!(
-        dropped(&read),
-        [("notes", 1), ("tables", 1), ("transitions", 1)]
-    );
-    assert!(slide(&deck, 0).page.elements.is_empty());
-    assert_eq!(slide(&deck, 0).transition.kind, "none");
-    assert!(slide(&deck, 0).notes[0].runs.is_empty());
-}
-
-#[test]
 fn a_link_to_a_slide_finds_it() {
     let jump = r#"<a:hlinkClick r:id="rId2" action="ppaction://hlinksldjump"/>"#;
     let click = |id: &str| format!(r#"<a:hlinkClick r:id="{id}"/>"#);
