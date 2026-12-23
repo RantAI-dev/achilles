@@ -12,7 +12,7 @@ mod support;
 
 use std::sync::Arc;
 
-use achilles_crdt::{CrdtAssetHandler, HandlerViolation};
+use achilles_crdt::{CrdtAssetHandler, HandlerViolation, WireUpdate};
 use achilles_slide_codec::limits::{MAX_BLOCKS, WRITE_MAX_TRANSACTION_BYTES};
 use achilles_slides::{SlidesHandler, lengthen_lists};
 use serde_json::json;
@@ -159,4 +159,27 @@ fn an_update_past_the_bound_leaves_the_room_as_it_was() {
         slide.insert(txn, "name", "After");
     });
     taken(&mut room, &probe, "the honest update after");
+}
+
+/// `HEAVY` of achilles-collab/src/lanes.rs, which is private: past it an apply waits for a slot.
+const HEAVY: u64 = 1 << 20;
+
+/// What the handler says `update` costs to apply.
+fn cost_of(room: &mut Room, update: &[u8]) -> u64 {
+    let wire = WireUpdate::decode(update).unwrap();
+    room.handler
+        .check_update(&room.doc, &wire, &mut *room.state)
+        .unwrap()
+}
+
+#[test]
+fn a_large_update_costs_more_than_an_ordinary_one() {
+    let bytes = full_body();
+    let ordinary = type_into(&Client::new(CLIENT, &bytes), 0, 1_000);
+    let large_one = type_into(&Client::new(OTHER, &bytes), 0, 1);
+    let mut room = large(&bytes);
+    let ordinary = cost_of(&mut room, &ordinary);
+    let large_one = cost_of(&mut room, &large_one);
+    assert!(ordinary < large_one, "{ordinary} {large_one}");
+    assert!(ordinary < HEAVY, "{ordinary}");
 }

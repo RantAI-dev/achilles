@@ -66,7 +66,7 @@ impl CrdtAssetHandler for Asked {
         doc: &Doc,
         update: &WireUpdate,
         state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
+    ) -> Result<u64, HandlerViolation> {
         self.rules.check_update(doc, update, state)
     }
 

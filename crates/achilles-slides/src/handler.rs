@@ -112,8 +112,8 @@ impl CrdtAssetHandler for SlidesHandler {
     }
 
     /// Drops any staged set a previous check left uncommitted, refuses a poisoned room, then
-    /// checks the seed rule, resolves the places, runs the grammar and counts the cost. Nothing is
-    /// applied on an error and the committed state still matches the document.
+    /// checks the seed rule, resolves the places, runs the grammar and counts the cost, which it
+    /// returns. Nothing is applied on an error and the committed state still matches the document.
     fn check_update(
         &self,
         doc: &Doc,
@@ -134,15 +134,15 @@ impl CrdtAssetHandler for SlidesHandler {
         check_first_content(crate::SEED, state.empty, &state.index, update)?;
         let mut resolution = resolve_update(doc, &state.index, update)?;
         let additions = grammar::check_wire(&state.index, &state.structure, update, &resolution)?;
-        let cost = update_cost::check(doc, state, update, &resolution, self.cost)?;
+        let blocks = update_cost::check(doc, state, update, &resolution, self.cost)?;
+        let cost = blocks.cost();
         state.staged = Some(Staged {
             places: resolution.take_staged(),
             additions,
-            index: cost,
+            index: blocks,
             blocks: BlockEstimate::of_update(update),
         });
-        // The cost is not counted yet, and an uncounted update must not pass as an ordinary one.
-        Ok(u64::MAX)
+        Ok(cost)
     }
 
     fn validate_changes(
