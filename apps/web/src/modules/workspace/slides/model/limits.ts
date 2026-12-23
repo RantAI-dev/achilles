@@ -30,9 +30,17 @@ export const things = (value: unknown): Y.Map<unknown>[] =>
   [...(sharedMap(value)?.values() ?? [])].filter((map): map is Y.Map<unknown> => map instanceof Y.Map);
 export const live = (maps: readonly Y.Map<unknown>[]) => maps.filter((map) => map.get('deleted') !== true).length;
 
+function countTable(table: Y.Map<unknown> | null): TableCount {
+  const [rows, cols] = [things(table?.get('rows')), things(table?.get('cols'))];
+  const cells = sharedMap(table?.get('cells'))?.size ?? 0;
+  return { rows: live(rows), cols: live(cols), storedRows: rows.length, storedCols: cols.length, cells };
+}
+
 function count(doc: Y.Doc) {
   const totals: Record<Total, number> = { slides: 0, pages: 0, elements: 0, cells: 0, images: doc.getMap('images').size, blocks: 0, bytes: 0 };
   const onPage = new Map<string, number>();
+  // Now and not at first use: an undo between would give the same room twice.
+  const tables = new Map<string, TableCount>();
   for (const [id, page] of doc.getMap('pages')) {
     if (!(page instanceof Y.Map)) continue;
     totals.pages += 1;
@@ -40,20 +48,14 @@ function count(doc: Y.Doc) {
     const elements = things(page.get('elements'));
     totals.elements += elements.length;
     for (const element of elements) totals.cells += sharedMap(element.get('cells'))?.size ?? 0;
+    for (const [key, element] of sharedMap(page.get('elements')) ?? []) {
+      if (element instanceof Y.Map && element.get('kind') === 'table') tables.set(`${id}/${key}`, countTable(element));
+    }
     onPage.set(id, live(elements));
   }
   totals.blocks = blocksOf(doc);
   totals.bytes = Y.encodeStateAsUpdate(doc).length;
-  return { totals, onPage, tables: new Map<string, TableCount>() };
-}
-
-function countTable(doc: Y.Doc, key: string): TableCount {
-  const [page, id] = key.split('/');
-  const elements = sharedMap(sharedMap(doc.getMap('pages').get(page))?.get('elements'));
-  const table = sharedMap(elements?.get(id));
-  const [rows, cols] = [things(table?.get('rows')), things(table?.get('cols'))];
-  const cells = sharedMap(table?.get('cells'))?.size ?? 0;
-  return { rows: live(rows), cols: live(cols), storedRows: rows.length, storedCols: cols.length, cells };
+  return { totals, onPage, tables };
 }
 
 /** What an action took of the counts that deleting, and so undo, gives back. */
@@ -76,7 +78,12 @@ export function createLimits(doc: () => Y.Doc) {
   };
   const inTable = (key: string): TableCount => {
     let found = base().tables.get(key);
-    if (!found) base().tables.set(key, (found = countTable(doc(), key)));
+    // One made since the count.
+    if (!found) {
+      const [page, id] = key.split('/');
+      const elements = sharedMap(sharedMap(doc().getMap('pages').get(page))?.get('elements'));
+      base().tables.set(key, (found = countTable(sharedMap(elements?.get(id)))));
+    }
     return found;
   };
   const useTable = (key: string, adds: TableAdds, sign: 1 | -1) => {
