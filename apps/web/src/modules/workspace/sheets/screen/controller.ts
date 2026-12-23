@@ -9,9 +9,10 @@ import type { ActionResult, ActionReturn, RawChange, Refusal, SheetTab, SheetVie
 import { Editing } from './editing';
 import { NO_LONGER_EDITABLE, partDone, REFUSAL_TEXT, STILL_WRITING, stoppedBy } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
+import { SCREEN_CLOSED } from './leaving';
 import type { PeerPlace } from './sheetPresence';
 import { Signal } from './signal';
-import type { SheetText } from './types';
+import type { LostText, SheetText } from './types';
 import type { Workbook } from './workbook';
 
 export interface Notice {
@@ -52,6 +53,8 @@ export class Controller {
   fit: (axis: GridAxisName, from: number, to: number) => void = () => {};
   /** What the screen should do once it has rendered. */
   after: { reveal?: boolean; focusGrid?: boolean } = {};
+  /** Set once the screen goes: text that would be offered on it is handed on. */
+  handOn: ((lost: LostText) => void) | null = null;
   private readonly selections = new Map<string, IdSelection>();
   private shown: GridSelection | null = null;
   private noticeCount = 0;
@@ -160,6 +163,7 @@ export class Controller {
   }
 
   notify(text: string, copy: string | null = null, undo: number | null = null): void {
+    if (this.handOn && copy !== null) return this.handOn({ message: text, text: copy });
     this.noticeCount += 1;
     this.notices = [...this.notices, { id: this.noticeCount, text, copy, undo }];
     this.emit();
@@ -199,6 +203,7 @@ export class Controller {
   }
 
   private whyGone(sheetId: string): string {
+    if (this.handOn) return SCREEN_CLOSED;
     const raw = this.workbook?.model.raw;
     if (raw && !raw.order.includes(sheetId)) return 'its sheet was deleted';
     if (raw && !this.tabs.some((tab) => tab.id === sheetId)) return 'its sheet was hidden';

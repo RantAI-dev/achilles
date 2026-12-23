@@ -5,6 +5,7 @@ import { startCalcWorker } from '../calc/startCalcWorker';
 import { Controller, type Today } from './controller';
 import { FormulaBar } from './FormulaBar';
 import { GridArea } from './GridArea';
+import { useLeaving } from './leaving';
 import { Notices } from './Notices';
 import { switchSheet, undoKeys } from './rootKeys';
 import { SheetTabs, tabId } from './SheetTabs';
@@ -22,7 +23,7 @@ export function SheetEditor(props: SheetEditorProps) {
   return <OpenSheet key={props.session.assetId} {...props} />;
 }
 
-function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, clipboard }: SheetEditorProps) {
+function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, clipboard, leave, onLost }: SheetEditorProps) {
   const [controller] = useState(() => new Controller(session, text, today));
   controller.text = text;
   controller.today = today;
@@ -31,6 +32,8 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   const phone = useIsPhone();
   controller.phone = phone;
   useSyncExternalStore(controller.signal.subscribe, controller.signal.version);
+  // Before the model, so that leaving writes while the workbook is still there.
+  useLeaving(controller, leave, onLost);
   useSheetModel(controller, snapshot.doc, startCalc);
   usePresence(controller, session);
 
