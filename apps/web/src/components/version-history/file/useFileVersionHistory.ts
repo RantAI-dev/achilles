@@ -102,11 +102,14 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   };
 
   const versionGone = (versionId: string, letGo = false) => {
-    if (chosenId.current !== versionId) return;
-    if (letGo) setToldGone(versionId);
-    else pick(null);
+    // Its row goes with it, and focus left on that row would fall to the page.
+    const onItsRow = document.activeElement?.getAttribute('data-focus') === `row:${versionId}`;
+    const chosenIt = chosenId.current === versionId;
+    if (!chosenIt && !onItsRow) return;
+    if (chosenIt && letGo) setToldGone(versionId);
+    else if (chosenIt) pick(null);
     setDone(null);
-    fail(VERSION_TEXT.gone, letGo);
+    fail(VERSION_TEXT.gone, letGo && !onItsRow);
     void list.refetch();
   };
 
@@ -204,7 +207,8 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
       setQuestion(null);
       focus('pin');
     } catch (error) {
-      if (stop(error) || chosenId.current !== version.id) return;
+      if (stop(error)) return;
+      if (chosenId.current !== version.id) return void (statusOf(error) === 404 && versionGone(version.id, true));
       if (!letGo()) setQuestion(null);
       if (statusOf(error) === 404) return versionGone(version.id, letGo());
       if (isApiError(error, 'conflict')) return fail(FILE_VERSION_TEXT.full(pinLimit), letGo());
@@ -265,7 +269,10 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
       focus('restored');
     } catch (error) {
       if (stop(error)) return;
-      if (chosenId.current !== versionId) return void list.refetch();
+      if (chosenId.current !== versionId) {
+        if (statusOf(error) === 404) versionGone(versionId, true);
+        return void list.refetch();
+      }
       if (!letGo()) setQuestion(null);
       if (statusOf(error) === 404) return versionGone(versionId, letGo());
       if (isApiError(error, 'conflict')) {
