@@ -23,7 +23,16 @@ export function useOfficeImportRun(open: boolean) {
       void invalidateAssetReads(queryClient, epoch);
       void invalidateStorageReads(queryClient, epoch);
     },
-    onStartLost: () => toast.error('The import did not start', { description: 'Choose the file again.' }),
+    onStartLost: (unsure) =>
+      unsure
+        ? toast.error('The import may not have started', {
+            description: 'Look for the new file in Drive before you import it again.',
+          })
+        : toast.error('The import did not start', { description: 'Choose the file again.' }),
+    onCancelFailed: () =>
+      toast.error('The import is still running', {
+        description: 'It could not be cancelled. The new file shows in Drive when it is done.',
+      }),
   };
   // Runs keep one object; each render hands it the current doors.
   const depsRef = useRef(deps);
