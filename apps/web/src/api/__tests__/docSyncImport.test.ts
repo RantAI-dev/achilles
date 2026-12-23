@@ -67,6 +67,11 @@ describe('what loads at start', () => {
   test('the session is something the walk would catch', () => {
     expect(walk('lib/docSync/session.ts').heavy).not.toEqual([]);
   });
+
+  // The demo's room brings yjs too: only the document socket imports it, and lazily.
+  test('the demo room is something the walk would catch', () => {
+    expect(walk('demo/docRoom.ts').heavy).not.toEqual([]);
+  });
 });
 
 // Plan 31: the shell may read unsent text, so its store stays free of yjs.
