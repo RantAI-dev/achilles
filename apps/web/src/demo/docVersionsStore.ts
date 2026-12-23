@@ -5,6 +5,7 @@
 // into a fresh Y.Doc (fragment `default`, fixed clientID, the shapes @tiptap/y-tiptap writes) and
 // stored as the base64 of `Y.encodeStateAsUpdate`. Its test reads every state back.
 import { randomUuid } from '../lib/randomUuid';
+import { DocSockets } from './docSockets';
 import seeds from './fixtures/docVersions.json';
 
 export interface DocVersionRecord {
@@ -37,9 +38,11 @@ type Stamp = () => { createdAt: string; seq: number };
 
 export class DocVersionsStore {
   documents = new Map<string, DocStateRecord>();
+  readonly sockets = new DocSockets();
 
   /** The seeded histories, dated back from `nowMs`. */
   reset(nowMs: number): void {
+    this.sockets.closeAll();
     this.documents.clear();
     for (const [assetId, history] of Object.entries(seeds)) {
       const doc = this.documentOf(assetId);
@@ -71,14 +74,23 @@ export class DocVersionsStore {
     return doc;
   }
 
-  /** Replaces the live state, as an edit on a document socket does on the server. */
+  /** Replaces the live state, as an edit or import behind the room does. */
   write(assetId: string, state: Uint8Array): void {
+    const doc = this.documentOf(assetId);
+    doc.state = new Uint8Array(state);
+    doc.written = true;
+    this.sockets.stateReplaced(assetId);
+  }
+
+  /** Saves the live state committed by an open room without invalidating that room. */
+  writeFromRoom(assetId: string, state: Uint8Array): void {
     const doc = this.documentOf(assetId);
     doc.state = new Uint8Array(state);
     doc.written = true;
   }
 
   dropAsset(assetId: string): void {
+    this.sockets.dropAsset(assetId);
     this.documents.delete(assetId);
   }
 
