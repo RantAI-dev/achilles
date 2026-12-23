@@ -107,8 +107,8 @@ class Pending {
 
 /** Deletes the items of a batch that `gone` names, from the end and a run at a time. */
 function deleteWhere(batch: Y.Array<unknown>, gone: (key: string) => boolean): void {
-  const items = batch.toArray() as [string, unknown][];
-  const marked = items.map(([key]) => gone(key));
+  const items = batch.toArray();
+  const marked = items.map((item) => Array.isArray(item) && gone(item[0] as string));
   let end = -1;
   for (let i = items.length - 1; i >= -1; i -= 1) {
     const goes = i >= 0 && marked[i];

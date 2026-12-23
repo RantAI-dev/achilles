@@ -137,8 +137,9 @@ export class EntryList<V> {
     const repeats = new Map<string, V[]>();
     const items = batch.type.toArray() as unknown[];
     for (const item of items) {
-      if (!Array.isArray(item)) continue;
-      const key = item[0] as string;
+      // Only a damaged document holds another item: it is not read.
+      if (!Array.isArray(item) || typeof item[0] !== 'string' || item[1] === null || item[1] === undefined) continue;
+      const key = item[0];
       const earlier = own.get(key);
       if (earlier !== undefined) {
         const list = repeats.get(key);

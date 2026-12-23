@@ -1,6 +1,7 @@
 // The merges that stand in a sheet (reading rule R6), and which one covers a cell.
 import type { AxisTree } from './axisTree';
 import { MAX_MERGED_CELLS } from './limits';
+import { splitKey } from './tokens';
 import type { Area } from './types';
 
 export const sizeOf = (area: Area): number => (area.bottom - area.top + 1) * (area.right - area.left + 1);
@@ -10,8 +11,11 @@ export const overlaps = (a: Area, b: Area): boolean =>
 
 /** The area of a stored merge on the live grid: its last corner shrinks as in rule R5. */
 export function mergeArea(first: string, last: string, rows: AxisTree, cols: AxisTree): Area | null {
-  const [firstRow, firstCol] = first.split(':');
-  const [lastRow, lastCol] = last.split(':');
+  const from = splitKey(first);
+  const to = splitKey(last);
+  if (!from || !to) return null;
+  const [firstRow, firstCol] = from;
+  const [lastRow, lastCol] = to;
   const top = rows.numberOf(firstRow);
   const left = cols.numberOf(firstCol);
   if (top === null || left === null) return null;

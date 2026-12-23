@@ -177,7 +177,9 @@ export class SheetMirror {
   private readMerges(): void {
     const merges = this.map.get('merges');
     this.merged.clear();
-    if (merges instanceof Y.Map) for (const [first, last] of merges.entries()) this.merged.set(first, last as string);
+    if (merges instanceof Y.Map) {
+      for (const [first, last] of merges.entries()) if (typeof last === 'string') this.merged.set(first, last);
+    }
     this.boxes = null;
     this.reshaped = true;
   }
