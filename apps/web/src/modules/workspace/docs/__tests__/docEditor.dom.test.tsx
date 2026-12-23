@@ -12,9 +12,11 @@ import type { DocPart } from '../editor/parts';
 import { openScreen, type Screen } from './screenHarness';
 
 const parts = DOC_PARTS as DocPart[];
+const registered = [...parts];
 
 afterEach(() => {
-  parts.length = 0;
+  // The list is shared by every file of the run, so it goes back to what it was.
+  parts.splice(0, parts.length, ...registered);
   resetDemo();
 });
 
