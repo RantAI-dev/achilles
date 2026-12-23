@@ -2,6 +2,10 @@
 -- the default (24 hours, 30 days, 90 days); no row means the default. Named versions are not covered:
 -- they stay until a person deletes the document.
 
+-- Fail fast instead of queueing every organization write behind a long transaction. SET LOCAL ends
+-- with the migration.
+SET LOCAL lock_timeout = '5s';
+
 -- Take the table lock the foreign key needs up front.
 LOCK TABLE organizations IN SHARE ROW EXCLUSIVE MODE;
 
@@ -21,5 +25,7 @@ CREATE TABLE crdt_version_retention (
     CONSTRAINT ck_crdt_version_retention_all
         CHECK (keep_all_hours >= 1 AND keep_all_hours <= keep_daily_days::bigint * 24),
     CONSTRAINT ck_crdt_version_retention_daily CHECK (keep_daily_days <= keep_weekly_days),
-    CONSTRAINT ck_crdt_version_retention_weekly CHECK (keep_weekly_days <= 36500)
+    -- Ten years. A pass reads the 5,000 oldest candidates of a document, so fewer days and weeks than
+    -- that may keep a version, or it would never get past them.
+    CONSTRAINT ck_crdt_version_retention_weekly CHECK (keep_weekly_days <= 3650)
 );

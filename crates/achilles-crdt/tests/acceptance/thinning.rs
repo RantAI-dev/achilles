@@ -19,8 +19,8 @@ use uuid::Uuid;
 use crate::compaction_support::{join, payload_rows, pin_rows, pins_of};
 use crate::support::{self, Snap, storage_key};
 use crate::thinning_support::{
-    DELETING, Hold, LOOKING, finished, insert_superseded, left, live, one_day, reclaim_jobs, thin,
-    thin_with,
+    DELETING, Hold, LOOKING, finished, insert_superseded, left, live, one_day, patient_limits,
+    reclaim_jobs, thin, thin_with,
 };
 use crate::version_support::Doc;
 
@@ -285,10 +285,25 @@ async fn versions_with_many_images_go_one_by_one() {
     .execute(pool)
     .await
     .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE job_statements (n int); \
+         CREATE FUNCTION count_here() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN INSERT INTO job_statements VALUES (1); RETURN NULL; END $$; \
+         CREATE TRIGGER trg_count_here AFTER INSERT ON scheduled_jobs \
+         FOR EACH STATEMENT EXECUTE FUNCTION count_here();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     let hold = Hold::default();
     assert_eq!(finished(thin_with(pool, &hold).await).deleted, 3);
     assert_eq!(hold.times(asset), 4, "a transaction for each of the three");
     assert_eq!(reclaim_jobs(pool, org).await.len(), 600);
+    let statements: i64 = sqlx::query_scalar("SELECT count(*) FROM job_statements")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    assert_eq!(statements, 1, "one trip for all 600, under the head lock");
     doc.db.finish().await;
 }
 
@@ -300,16 +315,47 @@ async fn a_deleting_transaction_has_short_timers() {
     live(pool, org, asset).await;
     one_day(pool, org, asset, 2).await;
     let hold = Hold::default();
-    finished(thin_with(pool, &hold).await);
+    let outcome = run_version_thinning_once(pool, &hold, &ThinningLimits::default(), None).await;
+    finished(outcome.unwrap());
     assert_eq!(hold.times(asset), DELETING);
     let timers = hold.timers.lock().unwrap().clone().unwrap();
     assert_eq!(timers, ("2s".to_owned(), "2s".to_owned(), "5s".to_owned()));
     doc.db.finish().await;
 }
 
+/// Each statement stays within its timer, but together they take too long.
+#[tokio::test]
+async fn a_deleting_transaction_that_takes_too_long_as_a_whole_deletes_nothing() {
+    let doc = Doc::new().await;
+    let (pool, org, asset) = (doc.pool(), doc.org, doc.asset);
+    live(pool, org, asset).await;
+    one_day(pool, org, asset, 3).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_here() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_sleep(0.7); RETURN NULL; END $$; \
+         CREATE TRIGGER trg_slow_pins AFTER DELETE ON crdt_snapshot_blob_pins \
+         FOR EACH STATEMENT EXECUTE FUNCTION slow_here(); \
+         CREATE TRIGGER trg_slow_versions AFTER DELETE ON crdt_snapshots \
+         FOR EACH STATEMENT EXECUTE FUNCTION slow_here();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let limits = ThinningLimits {
+        lock_limit: Duration::from_secs(1),
+        ..ThinningLimits::default()
+    };
+    let outcome = run_version_thinning_once(pool, &NoopLegalHoldGuard, &limits, None).await;
+    let report = finished(outcome.unwrap());
+    assert_eq!((report.failed, report.deleted), (1, 0));
+    assert_eq!(left(pool, asset).await.len(), 4);
+    assert_eq!(thin(pool).await.deleted, 2, "with more time it goes");
+    doc.db.finish().await;
+}
+
 /// One document reads at most its 5,000 oldest candidates in a pass, and the last of those stays.
 #[tokio::test]
-async fn a_very_long_history_takes_several_passes_and_nobody_who_types_waits_long() {
+async fn a_very_long_history_takes_several_passes_and_people_type_in_between() {
     let doc = Doc::new().await;
     let (pool, org, asset) = (doc.pool(), doc.org, doc.asset);
     live(pool, org, asset).await;
@@ -327,20 +373,14 @@ async fn a_very_long_history_takes_several_passes_and_nobody_who_types_waits_lon
         let pool = pool.clone();
         async move { thin(&pool).await }
     });
-    let mut longest = Duration::ZERO;
     let mut edits = 0;
     while !passing.is_finished() {
-        let begun = Instant::now();
         doc.write(&[support::key_update("typed", "x")]).await;
-        longest = longest.max(begun.elapsed());
         edits += 1;
     }
     assert_eq!(join(passing).await.deleted, 4_999);
-    assert!(edits > 10, "only {edits} edits fell into the pass");
-    assert!(
-        longest < Duration::from_secs(1),
-        "an edit waited {longest:?}"
-    );
+    // One long transaction would let at most two through. How long it may take has its own test.
+    assert!(edits > 5, "only {edits} edits fell into the pass");
 
     assert_eq!(thin(pool).await.deleted, 4_999);
     assert!(left(pool, asset).await.contains(&newest));
@@ -388,7 +428,7 @@ async fn documents_that_always_fail_do_not_keep_the_later_ones_waiting() {
     ]);
     let limits = ThinningLimits {
         transactions: 2,
-        ..ThinningLimits::default()
+        ..patient_limits()
     };
     let first = run_version_thinning_once(pool, &hold, &limits, None)
         .await
@@ -403,10 +443,9 @@ async fn documents_that_always_fail_do_not_keep_the_later_ones_waiting() {
     assert_eq!((report.failed, report.deleted), (2, 0));
     assert_eq!(resume_after, documents[1]);
 
-    let second =
-        run_version_thinning_once(pool, &hold, &ThinningLimits::default(), Some(resume_after))
-            .await
-            .unwrap();
+    let second = run_version_thinning_once(pool, &hold, &patient_limits(), Some(resume_after))
+        .await
+        .unwrap();
     assert_eq!(
         finished(second),
         ThinningReport {
@@ -426,6 +465,38 @@ async fn documents_that_always_fail_do_not_keep_the_later_ones_waiting() {
     doc.db.finish().await;
 }
 
+/// Its rest waits for the next round: a document that is never through must not hold up the others.
+#[tokio::test]
+async fn a_pass_cut_off_inside_a_document_goes_on_after_it() {
+    let doc = Doc::new().await;
+    let pool = doc.pool();
+    let documents = many(&doc, 1, 2).await;
+    burst(pool, documents[0].org_id, documents[0].asset_id, 60).await;
+    let limits = ThinningLimits {
+        transactions: 1,
+        ..patient_limits()
+    };
+    let first = run_version_thinning_once(pool, &NoopLegalHoldGuard, &limits, None).await;
+    let ThinningOutcome::LimitReached {
+        report,
+        resume_after,
+    } = first.unwrap()
+    else {
+        panic!("the pass did not stop at its limit")
+    };
+    assert_eq!((report.documents, report.deleted), (1, 25));
+    assert_eq!(resume_after, documents[0]);
+    let hold = NoopLegalHoldGuard;
+    let second = run_version_thinning_once(pool, &hold, &limits, Some(resume_after)).await;
+    assert_eq!(finished(second.unwrap()).deleted, 2);
+    assert_eq!(
+        thin(pool).await.deleted,
+        62 - 25,
+        "the rest, in the next round"
+    );
+    doc.db.finish().await;
+}
+
 #[tokio::test]
 async fn one_document_cannot_use_up_a_pass() {
     let doc = Doc::new().await;
@@ -435,7 +506,7 @@ async fn one_document_cannot_use_up_a_pass() {
     let documents = many(&doc, 1, 1).await;
     let limits = ThinningLimits {
         transactions_per_document: 1,
-        ..ThinningLimits::default()
+        ..patient_limits()
     };
     let outcome = run_version_thinning_once(pool, &NoopLegalHoldGuard, &limits, None)
         .await
@@ -453,7 +524,7 @@ async fn a_held_document_keeps_everything_and_costs_no_transaction() {
     let hold = Hold::on(&[documents[0].asset_id, documents[1].asset_id]);
     let limits = ThinningLimits {
         transactions: 2,
-        ..ThinningLimits::default()
+        ..patient_limits()
     };
     let outcome = run_version_thinning_once(pool, &hold, &limits, None)
         .await
@@ -571,7 +642,7 @@ async fn a_setting_that_keeps_too_little_or_contradicts_itself_is_refused() {
         (24 * 31, 30, 90),
         (24, 0, 90),
         (24, 91, 90),
-        (24, 30, 36_501),
+        (24, 30, 3_651),
         (i32::MAX, i32::MAX, i32::MAX),
     ] {
         let written = sqlx::query(
@@ -588,6 +659,6 @@ async fn a_setting_that_keeps_too_little_or_contradicts_itself_is_refused() {
         .await;
         support::expect_sqlstate(written, "23514");
     }
-    keep(doc.pool(), doc.org, 36_500 * 24, 36_500, 36_500).await;
+    keep(doc.pool(), doc.org, 3_650 * 24, 3_650, 3_650).await;
     doc.db.finish().await;
 }
