@@ -18,7 +18,8 @@
 //! or through a team/org userset on it. Deeper nesting is missed on purpose; the web's re-read
 //! on return, reconnect and `resync` is the backstop, and a missed frame only delays the
 //! close. Nobody outside those sets is framed, so a frame never tells a stranger that an asset
-//! or Space exists.
+//! or Space exists. A chat's member list expands without its guests: a guest never expands a
+//! userset (achilles-perm), so a chat grant gave them nothing and must not name the asset.
 //!
 //! Share-link openers ride along: the same deletion may have taken a link creator's right to
 //! share (deactivation deletes their org tuples; a Space, team or group removal deletes the
@@ -68,6 +69,9 @@ const USERSET_MEMBERS_SQL: &str = "SELECT subject_id, \
      FROM permission_tuples \
      WHERE org_id = $1 AND object_type = $2 AND object_id = $3 AND relation = $4 \
        AND subject_relation IS NULL AND subject_type IN ('user', 'guest') \
+       AND ($2 <> 'conversation' OR (subject_type = 'user' AND NOT EXISTS (\
+           SELECT 1 FROM org_members om WHERE om.org_id = $1 \
+             AND om.user_id = permission_tuples.subject_id AND om.role = 'guest'))) \
      UNION ALL \
      SELECT p2.subject_id, \
        p1.created_at < (SELECT created_at FROM outbox_events WHERE id = $5) \
@@ -396,7 +400,10 @@ async fn asset_people(
                AND p2.object_id = p1.subject_id AND p2.relation = p1.subject_relation \
                AND p2.subject_relation IS NULL AND p2.subject_type IN ('user', 'guest') \
              WHERE p1.org_id = $1 AND p1.object_type = 'asset' AND p1.object_id = $2 \
-               AND p1.subject_relation IS NOT NULL",
+               AND p1.subject_relation IS NOT NULL \
+               AND (p1.subject_type <> 'conversation' OR (p2.subject_type = 'user' \
+                 AND NOT EXISTS (SELECT 1 FROM org_members om WHERE om.org_id = $1 \
+                   AND om.user_id = p2.subject_id AND om.role = 'guest')))",
         )
         .bind(org)
         .bind(asset_id)
