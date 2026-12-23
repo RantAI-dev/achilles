@@ -41,7 +41,7 @@ const COPY_PENDING_SQL: &str = "INSERT INTO crdt_updates (id, org_id, asset_id, 
      SELECT gen_random_uuid(), org_id, $3, $4, seq - $5, payload FROM crdt_updates \
      WHERE org_id = $1 AND asset_id = $2 AND generation = $6 AND seq > $5 AND seq <= $7";
 
-/// The copy's head (B6). `$5` is the copy's last seq, `$6` its snapshot and `$7` and `$8` the
+/// The head of a new asset (B6). `$5` is its last seq, `$6` its snapshot and `$7` and `$8` the
 /// pending count and bytes. The pending timestamps are set exactly when the copy has pending
 /// updates; `last_checkpoint_at` stays NULL, because the copied snapshot is working, not a checkpoint.
 const INSERT_HEAD_SQL: &str = "INSERT INTO crdt_heads (id, org_id, asset_id, generation, last_seq, \
@@ -113,7 +113,16 @@ async fn copy_asset(
         None => None,
     };
     let (count, bytes) = count_pending(&mut *conn, dup, &source).await?;
-    insert_head(&mut *conn, dup, &source, (count, bytes), snapshot).await?;
+    let last_seq = source.last_seq - source.compacted_seq;
+    insert_head(
+        &mut *conn,
+        dup.org_id,
+        dup.new_asset_id,
+        last_seq,
+        (count, bytes),
+        snapshot,
+    )
+    .await?;
     copy_pending(&mut *conn, dup, &source).await?;
     if let Some(snapshot_id) = snapshot {
         insert_content_updated(
@@ -211,20 +220,22 @@ async fn count_pending(
     Ok(counted)
 }
 
-/// Inserts the copy's head (B6). It must exist before the copy's updates, which reference it.
-async fn insert_head(
+/// Inserts the head of a new asset (B6): the copy of a duplicate, or one that starts from a seed.
+/// It must exist before its updates, which reference it.
+pub(crate) async fn insert_head(
     conn: &mut PgConnection,
-    dup: &AssetDuplicate,
-    source: &SourceHead,
+    org_id: Uuid,
+    asset_id: Uuid,
+    last_seq: i64,
     (count, bytes): (i64, i64),
     snapshot: Option<Uuid>,
 ) -> Result<(), CrdtError> {
     sqlx::query(INSERT_HEAD_SQL)
         .bind(Uuid::now_v7())
-        .bind(dup.org_id)
-        .bind(dup.new_asset_id)
+        .bind(org_id)
+        .bind(asset_id)
         .bind(INITIAL_GENERATION)
-        .bind(source.last_seq - source.compacted_seq)
+        .bind(last_seq)
         .bind(snapshot)
         .bind(count)
         .bind(bytes)
