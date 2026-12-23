@@ -7,6 +7,7 @@ import { GridArea } from './GridArea';
 import { Notices } from './Notices';
 import { switchSheet, undoKeys } from './rootKeys';
 import { SheetTabs, tabId } from './SheetTabs';
+import { StatusLine } from './StatusLine';
 import type { SheetEditorProps } from './types';
 import { usePresence } from './usePresence';
 import { useSheetModel } from './useSheetModel';
@@ -83,6 +84,7 @@ function Editor({ controller, clipboard }: { controller: Controller; clipboard: 
       <FormulaBar controller={controller} />
       <GridArea controller={controller} clipboard={clipboard} id={`${prefix}-panel`} labelledBy={tabId(prefix, controller.sheetId)} />
       <SheetTabs controller={controller} prefix={prefix} />
+      <StatusLine controller={controller} />
     </>
   );
 }

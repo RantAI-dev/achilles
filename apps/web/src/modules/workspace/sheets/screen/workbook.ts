@@ -19,7 +19,7 @@ export class Workbook {
 
   constructor(
     readonly doc: Y.Doc,
-    private readonly calc: CalcClient,
+    readonly calc: CalcClient,
     options: SheetModelOptions,
   ) {
     this.unseeded = doc.store.clients.size === 0;
