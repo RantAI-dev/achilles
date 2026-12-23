@@ -61,6 +61,7 @@ pub use download::DownloadOptions;
 pub use exports::{EXPORT_DOWNLOAD_TTL, ExportObject, export_key};
 pub use multipart_expiry::{MultipartExpiryReport, run_multipart_expiry_once};
 pub use multipart_start::NewMultipartUpload;
+use multipart_start::record_new_blob;
 pub use multipart_upload::{MultipartState, MultipartUpload, PartUrl, PartUrls, UploadedPart};
 pub use raster::{RasterImage, is_raster_type};
 pub(crate) use server_object::egress_key_lock_name;
@@ -382,7 +383,7 @@ impl BlobService {
                 .await?;
         }
 
-        self.record_new_blob(
+        record_new_blob(
             &mut tx,
             caller,
             blob_id,
