@@ -8,6 +8,7 @@ export const OWN_TYPE = 'application/x-achilles-sheet+json';
 
 export type ClipRead = { kind: 'table'; table: ClipTable } | { kind: 'nothing' };
 
+/** A form too long to be read back is written empty, which a reader takes as not there. */
 export function writeClipboard(data: DataTransfer, table: ClipTable): void {
   data.setData('text/plain', toTsv(table));
   data.setData('text/html', toHtml(table));
