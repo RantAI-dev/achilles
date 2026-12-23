@@ -336,6 +336,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/blobs/multipart/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One upload, with the parts storage has while it is open. */
+        get: operations["get_multipart_upload"];
+        put?: never;
+        post?: never;
+        /** Ends an open upload; its reservation is released at once. */
+        delete: operations["abort_multipart_upload"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blobs/multipart/{id}/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accepts the parts of an open upload; the file is checked in the background. */
+        post: operations["complete_multipart_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/blobs/multipart/{id}/parts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** URLs to `PUT` parts of an open upload to. */
+        post: operations["multipart_part_urls"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/blobs/{id}": {
         parameters: {
             query?: never;
@@ -2923,6 +2975,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/uploads/multipart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts an upload in parts: judges the target first, then reserves the whole size. */
+        post: operations["start_multipart_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ws-ticket": {
         parameters: {
             query?: never;
@@ -3378,6 +3447,17 @@ export interface components {
             mentions: components["schemas"]["PersonRefResponse"][];
             threadId: string;
             updatedAt: string;
+        };
+        /** @description Request body for `POST /v1/blobs/multipart/{id}/complete`. */
+        CompleteMultipartRequest: {
+            /** @description Every part of the upload, in order. */
+            parts: components["schemas"]["CompletedPart"][];
+        };
+        /** @description One part named to finish an upload, with the ETag storage answered its `PUT` with. */
+        CompletedPart: {
+            etag: string;
+            /** Format: int32 */
+            partNumber: number;
         };
         /** @description The password-reset confirmation body. */
         ConfirmPasswordResetRequest: {
@@ -4041,13 +4121,16 @@ export interface components {
         };
         /**
          * @description The body of sign-in, invite acceptance and `/me`: the person, their organization and the
-         *     modules the server backs. `maxUploadBytes` is the blob size limit the server enforces
-         *     (`null` when object storage is not configured) and `isStorageConfigured` says whether
-         *     uploads can reach storage at all; no storage detail beyond that.
+         *     modules the server backs. `maxUploadBytes` is the blob size limit the server enforces and
+         *     `maxMultipartUploadBytes` the limit of an upload in parts (both `null` when object storage
+         *     is not configured), and `isStorageConfigured` says whether uploads can reach storage at all;
+         *     no storage detail beyond that.
          */
         MeResponse: {
             capabilities: string[];
             isStorageConfigured: boolean;
+            /** Format: int64 */
+            maxMultipartUploadBytes: number | null;
             /** Format: int64 */
             maxUploadBytes: number | null;
             organization: components["schemas"]["MeOrganization"];
@@ -4270,6 +4353,32 @@ export interface components {
         MoveAssetRequest: {
             spaceId: string | null;
         };
+        /** @description An upload in parts as the person who started it sees it. */
+        MultipartUpload: {
+            blobId: string;
+            contentType: string;
+            createdAt: string;
+            expiresAt: string;
+            filename: string;
+            /** Format: int32 */
+            partCount: number;
+            /** Format: int64 */
+            partSizeBytes: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            state: components["schemas"]["MultipartUploadState"];
+            /** @description What storage has, only while `open`; empty otherwise. */
+            uploadedParts: components["schemas"]["UploadedPart"][];
+        };
+        /** @description The answer that carries one upload. */
+        MultipartUploadResponse: {
+            upload: components["schemas"]["MultipartUpload"];
+        };
+        /**
+         * @description Where an upload in parts stands.
+         * @enum {string}
+         */
+        MultipartUploadState: "open" | "completing" | "verifying" | "ready" | "failed" | "aborted";
         NameVersionRequest: {
             /** @description 1 to 120 characters after trimming, without control characters. */
             name: string;
@@ -4337,6 +4446,25 @@ export interface components {
          * @enum {string}
          */
         OrgRole: "owner" | "admin" | "member" | "guest";
+        /** @description Where to `PUT` one part, and the exact number of bytes it takes. */
+        PartUrl: {
+            /** Format: int32 */
+            partNumber: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            url: string;
+        };
+        /** @description Request body for `POST /v1/blobs/multipart/{id}/parts`. */
+        PartUrlsRequest: {
+            /** @description 1 to 100 different part numbers of this upload. */
+            partNumbers: number[];
+        };
+        /** @description Response body for `POST /v1/blobs/multipart/{id}/parts`, in the asked order. */
+        PartUrlsResponse: {
+            /** @description When every URL stops working. */
+            expiresAt: string;
+            parts: components["schemas"]["PartUrl"][];
+        };
         /**
          * @description Role of a participant in a meeting.
          * @enum {string}
@@ -4873,6 +5001,14 @@ export interface components {
             /** @description Without it the file's name without its ending. */
             title?: string | null;
         };
+        /** @description Request body for `POST /v1/workspace/uploads/multipart`. */
+        StartMultipartUploadRequest: {
+            contentType: string;
+            filename: string;
+            /** Format: int64 */
+            sizeBytes: number;
+            spaceId?: string | null;
+        };
         /** @description Payload of a `system` message. */
         SystemInfo: {
             actorId: string;
@@ -4988,6 +5124,14 @@ export interface components {
             headers: components["schemas"]["UploadHeader"][];
             method: string;
             url: string;
+        };
+        /** @description One part storage holds. */
+        UploadedPart: {
+            etag: string;
+            /** Format: int32 */
+            partNumber: number;
+            /** Format: int64 */
+            sizeBytes: number;
         };
         UserAvailabilityResponse: {
             status: string;
@@ -6096,6 +6240,381 @@ export interface operations {
                 };
             };
             /** @description Blob size or request body exceeds the limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The upload */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description Path id is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    abort_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Aborted, now or before */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Path id is not a valid UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The upload is being checked or has ended */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    complete_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteMultipartRequest"];
+            };
+        };
+        responses: {
+            /** @description The file is already ready */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description The file is being joined or checked */
+            202: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description Invalid id, body, part numbers or ETag */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description A part is missing or differs in storage, or the upload has expired, failed or been aborted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request body exceeds 131072 bytes */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store error */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    multipart_part_urls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Blob ID (UUID) */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PartUrlsRequest"];
+            };
+        };
+        responses: {
+            /** @description One URL per asked part */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PartUrlsResponse"];
+                };
+            };
+            /** @description Invalid id, body or part numbers */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not the caller's upload */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The upload is not open or has expired */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request body exceeds 16384 bytes */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -19383,6 +19902,117 @@ export interface operations {
             };
             /** @description Declared size exceeds the blob limit */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    start_multipart_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartMultipartUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Upload started */
+            201: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultipartUploadResponse"];
+                };
+            };
+            /** @description Invalid body or field validation failed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not upload there */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Space not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Declared size exceeds the limit for uploads in parts */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller has 20 uploads open */
+            429: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Object store error; nothing is kept */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

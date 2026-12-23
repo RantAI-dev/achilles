@@ -42,6 +42,7 @@ describe('demo transport', () => {
       organization: { id: orgFixture.id, name: orgFixture.name, role: 'owner' },
       capabilities: [],
       maxUploadBytes: 26_214_400,
+      maxMultipartUploadBytes: 1_073_741_824,
       isStorageConfigured: true,
     });
   });
