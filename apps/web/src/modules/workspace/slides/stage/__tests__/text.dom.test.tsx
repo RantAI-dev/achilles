@@ -130,6 +130,16 @@ describe('links', () => {
     expect(seen).toEqual(['slide-9']);
   });
 
+  it('open a document of the app in a new tab', () => {
+    draw({ paragraphs: [withRuns([run('plan', { href: '/drive/plan' })])] }, { links: 'live' });
+    const plan = screen.getByRole('link', { name: 'plan' });
+    expect([plan.getAttribute('href'), plan.getAttribute('target'), plan.getAttribute('rel')]).toEqual([
+      '/drive/plan',
+      '_blank',
+      'noopener noreferrer',
+    ]);
+  });
+
   it('make a whole box a link under its words', () => {
     const boxed = shape('a', { link: { href: 'https://rantai.dev/' }, alt: 'Read more', text: textBox('Words') });
     const { container } = render(<Stage page={page([boxed])} scale={1} links="live" imageUrl={noPictures} />);
