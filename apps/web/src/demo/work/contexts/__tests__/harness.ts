@@ -1,3 +1,4 @@
+import { createBrowserSession } from '../../../browserSession';
 import type { RequestContext } from '../../../handlers/auth';
 import { rejectBody, resolveRequestId } from '../../../http';
 import { DemoStore, type OrgRole, type TeamRecord } from '../../../store';
@@ -172,7 +173,7 @@ export async function call(
   }
   return matched.handler({
     store,
-    browserSession: { enabled: true, current: { userId: caller.userId, orgId: caller.orgId } },
+    browserSession: createBrowserSession(true, { userId: caller.userId, orgId: caller.orgId }),
     capabilities: [],
     pathname,
     rawQuery,

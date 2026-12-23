@@ -82,6 +82,8 @@ Subcommands log to stderr.
 | `ACHILLES_BLOB_UPLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned upload URL. Default 900. Range 60 to 3600. |
 | `ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned download URL. Default 300. Range 30 to 3600. |
 | `ACHILLES_BLOB_MAX_SIZE_BYTES` | server | Maximum blob size in bytes. Default 26214400. Range 1 to 104857600. |
+| `ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` | server | Maximum size in bytes of a file uploaded in parts. Default 1073741824. Range 16777216 to 4294967296. |
+| `ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS` | server | Lifetime in seconds of a presigned link that plays a Drive or shared video or audio file. Range 30 to 900. Not set, it follows `ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS`. |
 | `ACHILLES_MEDIA_PLANE` | server | `livekit` (the default) or `noop` (allowed only when `ACHILLES_ENV` is `development` or `test`). |
 | `ACHILLES_LIVEKIT_URL` | server | LiveKit server origin (`http` or `https`) the server calls. Set with key and secret to enable meetings. |
 | `ACHILLES_LIVEKIT_API_KEY` | server | LiveKit API key for signing join and Twirp JWTs and verifying webhooks. |

@@ -32,6 +32,7 @@ uuid.workspace = true
 yrs.workspace = true
 
 [dev-dependencies]
+achilles-crdt = { workspace = true, features = ["test-support"] }
 achilles-doc-codec = { workspace = true, features = ["test-support"] }
 achilles-docs = { path = ".", features = ["test-support"] }
 serde_json.workspace = true

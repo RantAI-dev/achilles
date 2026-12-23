@@ -90,6 +90,9 @@ impl BlobService {
             Ok(Err(StoreError::Missing)) => return Err(BlobError::NotFound),
             Ok(Err(StoreError::Timeout)) | Err(_) => return Err(BlobError::Timeout),
             Ok(Err(StoreError::Upstream(cause))) => return Err(BlobError::Upstream(cause)),
+            Ok(Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts))) => {
+                return Err(BlobError::Upstream(err.to_string()));
+            }
         };
 
         if verified.length == 0 {
@@ -230,6 +233,9 @@ impl BlobService {
                     Ok(Ok(None)) | Ok(Err(StoreError::Missing)) => return Err(BlobError::NotFound),
                     Ok(Err(StoreError::Timeout)) | Err(_) => return Err(BlobError::Timeout),
                     Ok(Err(StoreError::Upstream(cause))) => return Err(BlobError::Upstream(cause)),
+                    Ok(Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts))) => {
+                        return Err(BlobError::Upstream(err.to_string()));
+                    }
                 }
             }
         }
@@ -350,6 +356,9 @@ impl BlobService {
             Ok(Ok(())) | Ok(Err(StoreError::Missing)) => Ok(()),
             Ok(Err(StoreError::Timeout)) | Err(_) => Err(BlobError::Timeout),
             Ok(Err(StoreError::Upstream(cause))) => Err(BlobError::Upstream(cause)),
+            Ok(Err(err @ (StoreError::NoSuchUpload | StoreError::InvalidParts))) => {
+                Err(BlobError::Upstream(err.to_string()))
+            }
         }
     }
 

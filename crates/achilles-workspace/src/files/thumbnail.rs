@@ -17,6 +17,8 @@ use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::storage::{apply_ref_delta, lock_org_storage, take_reservation, used_bytes};
 
+const STALE_VERSION: &str = "This file has changed; upload the thumbnail again.";
+
 /// What the caller may thumbnail, read before the thumbnail bytes are uploaded: the current
 /// version the commit must still find current.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,13 +27,24 @@ pub struct ThumbnailPrep {
 }
 
 impl WorkspaceService {
-    /// Judges a thumbnail upload and reads the version it will land on: editor on the asset
-    /// (404 when the caller cannot view it, 403 when viewer only), a live `file` asset whose
-    /// current blob announced an image type (else 409 `conflict`).
+    /// [`Self::prepare_thumbnail_at`] for a caller that names no version.
     pub async fn prepare_thumbnail(
         &self,
         caller: &WorkspaceCaller,
         asset_id: Uuid,
+    ) -> Result<ThumbnailPrep, WorkspaceError> {
+        self.prepare_thumbnail_at(caller, asset_id, None).await
+    }
+
+    /// Judges a thumbnail upload and reads the version it will land on: editor on the asset
+    /// (404 when the caller cannot view it, 403 when viewer only), a live `file` asset whose
+    /// current blob announced an image type, and `drawn_from`, the version the picture was
+    /// drawn from, still current (else 409 `conflict`).
+    pub async fn prepare_thumbnail_at(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        drawn_from: Option<Uuid>,
     ) -> Result<ThumbnailPrep, WorkspaceError> {
         if !self.check_asset(caller, asset_id, "viewer").await? {
             return Err(WorkspaceError::NotFound);
@@ -43,8 +56,8 @@ impl WorkspaceService {
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)
             .await?
             .ok_or(WorkspaceError::NotFound)?;
-        let prep = sqlx::query_as::<_, (Option<Uuid>, Option<String>)>(
-            "SELECT v.id, b.detected_type \
+        let prep = sqlx::query_as::<_, (Option<Uuid>, Option<i32>, Option<String>)>(
+            "SELECT v.id, v.version_number, b.detected_type \
              FROM workspace_assets a \
              LEFT JOIN workspace_file_versions v \
                ON v.org_id = a.org_id AND v.asset_id = a.id \
@@ -66,7 +79,7 @@ impl WorkspaceService {
                 "Only a live Drive file can have a thumbnail.",
             ));
         }
-        let Some((Some(version_id), detected_type)) = prep else {
+        let Some((Some(version_id), Some(version_number), detected_type)) = prep else {
             return Err(WorkspaceError::Conflict(
                 "This file has no uploaded content yet.",
             ));
@@ -78,6 +91,15 @@ impl WorkspaceService {
             return Err(WorkspaceError::Conflict(
                 "Thumbnails are only available for image files.",
             ));
+        }
+        // A browser tab of the previous release names no version. It may reach version 1
+        // only, so its picture never lands on a later version it was not drawn from.
+        let drawn_from_current = match drawn_from {
+            Some(drawn_from) => drawn_from == version_id,
+            None => version_number == 1,
+        };
+        if !drawn_from_current {
+            return Err(WorkspaceError::Conflict(STALE_VERSION));
         }
         Ok(ThumbnailPrep { version_id })
     }
@@ -172,9 +194,7 @@ impl WorkspaceService {
             return Err(WorkspaceError::AssetTrashed);
         }
         if row.kind != AssetKind::File || current_version != Some(expected_version_id) {
-            return Err(WorkspaceError::Conflict(
-                "This file has changed; upload the thumbnail again.",
-            ));
+            return Err(WorkspaceError::Conflict(STALE_VERSION));
         }
         let storage = lock_org_storage(&mut tx, caller.org_id).await?;
         let consumed = take_reservation(&mut tx, caller.org_id, thumbnail_blob_id).await?;
@@ -242,9 +262,7 @@ impl WorkspaceService {
         .execute(&mut *tx)
         .await?;
         if updated.rows_affected() != 1 {
-            return Err(WorkspaceError::Conflict(
-                "This file has changed; upload the thumbnail again.",
-            ));
+            return Err(WorkspaceError::Conflict(STALE_VERSION));
         }
 
         let row = fetch_asset_row(&mut *tx, caller.org_id, asset_id, AssetRowLock::None)

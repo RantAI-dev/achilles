@@ -2,13 +2,13 @@
 //! inserts, deletes, map keys, undo, redo and a reload in the middle.
 //!
 //! How far above the full count the index may be: no more than [`BlockIndex::drift`] in all, and
-//! in any one place. It is never below it. What it holds as deleted, and which keys show an entry,
-//! are exact.
+//! in any one place. It is never below it. What it holds as deleted, which keys show an entry, the
+//! origins of every clock and the blocks that share one are exact.
 
 use std::collections::HashMap;
 
 use yrs::undo::UndoManager;
-use yrs::{Any, Array, ArrayPrelim, ArrayRef, Map, MapRef, Out};
+use yrs::{Any, Array, ArrayPrelim, ArrayRef, Map, MapPrelim, MapRef, Out};
 
 use super::*;
 
@@ -70,8 +70,18 @@ impl Writer {
         self.doc.transact().get_map("m").unwrap()
     }
 
+    /// The map after the lists in `lists`, which is never deleted either.
+    fn nested_map(&self) -> MapRef {
+        let txn = self.doc.transact();
+        let lists = txn.get_array("lists").unwrap();
+        match lists.get(&txn, 3) {
+            Some(Out::YMap(map)) => map,
+            other => panic!("not a map: {other:?}"),
+        }
+    }
+
     fn step(&mut self, random: &mut Random) {
-        match random.below(10) {
+        match random.below(12) {
             0..=2 => {
                 let list = self.list(random);
                 let mut txn = self.doc.transact_mut_with("local");
@@ -108,8 +118,18 @@ impl Writer {
             7 => {
                 self.undo.undo_blocking();
             }
-            _ => {
+            8 | 9 => {
                 self.undo.redo_blocking();
+            }
+            _ => {
+                let map = self.nested_map();
+                let key = format!("k{}", random.below(4));
+                let mut txn = self.doc.transact_mut_with("local");
+                if random.below(3) == 0 {
+                    map.remove(&mut txn, &key);
+                } else {
+                    map.insert(&mut txn, key, Any::Null);
+                }
             }
         }
     }
@@ -125,13 +145,48 @@ fn places_of(doc: &Doc, blocks: &BlockIndex) -> (BlockIndex, HashMap<u64, u32>) 
             *places.entry(place).or_insert(0) += 1;
         }
     }
-    (BlockIndex::build(&wire, &resolution), places)
+    (blocks.built_again(&wire, &resolution), places)
+}
+
+/// The origins of every stored clock, and the blocks and types they are counted in.
+fn compare_origins(index: &BlockIndex, fresh: &BlockIndex, step: usize) {
+    for (&client, held) in &fresh.clients {
+        for clock in 0..held.end {
+            let id = Wid::new(client, clock);
+            assert_eq!(
+                index.origin_at(id),
+                fresh.origin_at(id),
+                "step {step}: {id:?}"
+            );
+            assert_eq!(
+                index.right_at(id),
+                fresh.right_at(id),
+                "step {step}: {id:?}"
+            );
+            let after = Left::After(id);
+            assert_eq!(
+                index.followers(after),
+                fresh.followers(after),
+                "step {step}: {id:?}"
+            );
+            if let Some(origin @ Left::Front(_)) = fresh.origin_at(id) {
+                assert_eq!(
+                    index.followers(origin),
+                    fresh.followers(origin),
+                    "step {step}: {id:?}"
+                );
+            }
+        }
+    }
+    assert!(fresh.children.is_subset(&index.children), "step {step}");
+    assert!(fresh.keys.is_subset(&index.keys), "step {step}");
 }
 
 /// The index holds everything a fresh count holds, and at most its drift more.
 fn compare(room: &Room, step: usize) -> usize {
     let (fresh, places) = places_of(&room.doc, &room.blocks);
     let drift = room.blocks.drift();
+    compare_origins(&room.blocks, &fresh, step);
     let (mut held, mut full) = (0, 0);
     for (client, fresh) in &fresh.clients {
         let index = &room.blocks.clients[client];
@@ -140,7 +195,8 @@ fn compare(room: &Room, step: usize) -> usize {
             assert!(index.starts.contains_key(clock), "step {step}: {clock}");
         }
         // A start the index takes for sure is one yrs has not joined away.
-        for (clock, &follows) in &index.starts {
+        for (clock, start) in &index.starts {
+            let follows = start.left.follows();
             assert!(follows || fresh.starts.contains_key(clock), "step {step}");
         }
         assert_eq!(index.deleted, fresh.deleted, "step {step}");
@@ -179,6 +235,7 @@ fn server() -> Doc {
     for _ in 0..3 {
         lists.push_back(&mut txn, ArrayPrelim::from([1, 2, 3]));
     }
+    lists.push_back(&mut txn, MapPrelim::default());
     root.insert_range(&mut txn, 0, [1, 2, 3, 4]);
     map.insert(&mut txn, "k0", Any::Null);
     drop(txn);
@@ -193,7 +250,20 @@ fn the_index_never_counts_short_and_a_new_build_is_exact() {
         let mut writers = WRITERS.map(|client| Writer::new(&server, client));
         let mut room = Room::load(server);
         let mut furthest = 0;
+        let mut version = state_of(&room.doc);
         for step in 0..600 {
+            if step == 150 {
+                version = state_of(&room.doc);
+            }
+            // A restore: the room starts over from an older state, and writers that saw a newer
+            // one start over with it.
+            if step == 450 {
+                let restored = document(SERVER);
+                apply(&restored, &version);
+                room = Room::load(restored);
+                writers = WRITERS.map(|client| Writer::new(&room.doc, client + 100));
+                assert_eq!(compare(&room, step), 0);
+            }
             if step == 300 {
                 room = Room::load(copy(&room.doc, SERVER + 1));
                 assert_eq!(room.blocks.drift(), 0);
@@ -216,6 +286,7 @@ fn the_index_never_counts_short_and_a_new_build_is_exact() {
         let recounted = Room::load(copy(&room.doc, SERVER + 2));
         assert_eq!(recounted.blocks.drift(), 0);
         assert_eq!(compare(&recounted, 600), 0);
+        assert!(!recounted.blocks.keys.is_empty());
         let (_, places) = places_of(&recounted.doc, &recounted.blocks);
         assert_eq!(recounted.blocks.places, places);
     }

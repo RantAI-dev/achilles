@@ -1,0 +1,20 @@
+[package]
+name = "achilles-sheet-calc"
+description = "Sheet formulas on IronCalc: A1 text to stored references and back, and evaluation of a workbook."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+achilles-sheet-codec.workspace = true
+ironcalc_base.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

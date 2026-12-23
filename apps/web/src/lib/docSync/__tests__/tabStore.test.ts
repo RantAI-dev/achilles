@@ -4,10 +4,11 @@ import * as Y from 'yjs';
 import type { Transport } from '../../../api/http';
 import { createBrowserDocDeps } from '../browserDeps';
 import { buildRecovery } from '../recovery';
-import { SERVER_ORIGIN } from '../types';
+import { type DocSocket, SERVER_ORIGIN } from '../types';
 import { addParagraph, ownUpdates } from './support/docs';
 import { MemoryStorage } from './support/storage';
 
+const socketStandIn: DocSocket = { onOpen: null, onMessage: null, onClose: null, send() {}, close() {} };
 const names = ['localStorage', 'sessionStorage'] as const;
 const originals = names.map((name) => Object.getOwnPropertyDescriptor(globalThis, name));
 
@@ -25,7 +26,7 @@ describe('the store of the browser', () => {
     const session = new MemoryStorage();
     Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: local });
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: session });
-    const deps = createBrowserDocDeps({ transport: {} as Transport, wsBaseUrl: 'ws://test' });
+    const deps = createBrowserDocDeps({ transport: {} as Transport, openSocket: () => socketStandIn });
     deps.unsentText.save({ userId: 'ada', assetId: 'a', title: 'Plan', blocks: [], savedAt: 1 });
     expect(session.keys().length).toBe(1);
     expect(local.keys()).toEqual([]);

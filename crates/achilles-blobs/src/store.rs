@@ -19,12 +19,16 @@ use sha2_011::{Digest, Sha256};
 
 use crate::error::BlobError;
 use crate::sigv4::{self, Credentials};
-use crate::sniff::MEDIA_PROBE_BYTES;
 
 #[path = "store/list.rs"]
 mod list;
+#[path = "store/multipart.rs"]
+mod multipart;
+#[path = "store/read.rs"]
+mod read;
 
 pub use list::{ListedObject, ListedPage};
+pub use multipart::{CompletedPart, StoredPart, UnfinishedUpload, UploadMarker, UploadsPage};
 
 /// Boxed future so [`ObjectStore`] stays object-safe without `async-trait`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -44,6 +48,12 @@ pub enum StoreError {
     /// Non-2xx response (including 3xx), transport error, or mid-stream read error.
     #[error("object store upstream error: {0}")]
     Upstream(String),
+    /// The multipart upload does not exist: never created, completed or aborted.
+    #[error("multipart upload missing")]
+    NoSuchUpload,
+    /// S3 refused the parts named to complete an upload.
+    #[error("multipart parts refused")]
+    InvalidParts,
 }
 
 /// Metadata and digest computed while streaming an object from the store.
@@ -142,6 +152,63 @@ pub trait ObjectStore: Send + Sync {
             ))
         })
     }
+
+    // Like the rest of the trait, no multipart method holds a deadline of its own: the caller
+    // bounds them. `complete_multipart` needs a bound of minutes, not the usual request timeout,
+    // because S3 may take that long to join a large object before it answers.
+
+    /// Starts a multipart upload of `key`, to be stored with `content_type` and
+    /// `content_disposition`, and returns its upload id.
+    fn create_multipart<'a>(
+        &'a self,
+        _key: &'a str,
+        _content_type: &'a str,
+        _content_disposition: &'a str,
+    ) -> BoxFuture<'a, Result<String, StoreError>> {
+        unsupported("create_multipart")
+    }
+
+    /// Turns `parts`, in part order, into the object at `key`.
+    fn complete_multipart<'a>(
+        &'a self,
+        _key: &'a str,
+        _upload_id: &'a str,
+        _parts: &'a [CompletedPart],
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        unsupported("complete_multipart")
+    }
+
+    /// Drops an upload and its parts. An upload that is already gone counts as success.
+    fn abort_multipart<'a>(
+        &'a self,
+        _key: &'a str,
+        _upload_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        unsupported("abort_multipart")
+    }
+
+    /// The parts S3 holds for an upload, one per part number, in part order.
+    fn list_parts<'a>(
+        &'a self,
+        _key: &'a str,
+        _upload_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<StoredPart>, StoreError>> {
+        unsupported("list_parts")
+    }
+
+    /// One page of the unfinished uploads whose keys begin with `prefix`, after `after`.
+    fn list_multipart_uploads<'a>(
+        &'a self,
+        _prefix: &'a str,
+        _after: Option<&'a UploadMarker>,
+    ) -> BoxFuture<'a, Result<UploadsPage, StoreError>> {
+        unsupported("list_multipart_uploads")
+    }
+}
+
+fn unsupported<'a, T: Send + 'a>(operation: &str) -> BoxFuture<'a, Result<T, StoreError>> {
+    let cause = format!("{operation} is not supported by this object store");
+    Box::pin(async move { Err(StoreError::Upstream(cause)) })
 }
 
 /// Real S3 client over `hyper`, `hyper-util`, and `hyper-rustls` (ring + webpki-roots).
@@ -207,104 +274,6 @@ impl S3ObjectStore {
 
     fn bucket_path(&self) -> String {
         format!("/{}", self.bucket.trim_start_matches('/'))
-    }
-
-    /// Shared streaming read behind [`ObjectStore::read_verified`] and
-    /// [`ObjectStore::read_verified_stream`]: `Some(idle)` caps each wait for the initial response
-    /// and each body frame, `None` waits unbounded like every other store method.
-    async fn read_verified_inner(
-        &self,
-        key: &str,
-        max_bytes: u64,
-        frame_idle_timeout: Option<Duration>,
-    ) -> Result<VerifiedObject, StoreError> {
-        let path = self.object_path(key);
-        let res = match frame_idle_timeout {
-            Some(idle) => {
-                match tokio::time::timeout(idle, self.send_signed(Method::GET, &path, &[])).await {
-                    Ok(res) => res?,
-                    Err(_elapsed) => return Err(StoreError::Timeout),
-                }
-            }
-            None => self.send_signed(Method::GET, &path, &[]).await?,
-        };
-        let status = res.status();
-        if status == StatusCode::NOT_FOUND {
-            return Err(StoreError::Missing);
-        }
-        if !status.is_success() {
-            return Err(StoreError::Upstream(format!("GET returned {status}")));
-        }
-        let content_type = header_string(res.headers(), "content-type");
-        let content_disposition = header_string(res.headers(), "content-disposition");
-
-        let mut body = res.into_body();
-        let mut hasher = Sha256::new();
-        let mut total: u64 = 0;
-        let stop_at = max_bytes.saturating_add(1);
-        let mut prefix = Vec::with_capacity(MEDIA_PROBE_BYTES);
-
-        loop {
-            let frame_opt = match frame_idle_timeout {
-                Some(idle) => match tokio::time::timeout(idle, body.frame()).await {
-                    Ok(opt) => opt,
-                    Err(_elapsed) => return Err(StoreError::Timeout),
-                },
-                None => body.frame().await,
-            };
-            let Some(frame_res) = frame_opt else {
-                break;
-            };
-            let frame = frame_res
-                .map_err(|err| StoreError::Upstream(format!("GET stream error: {err}")))?;
-            if let Some(chunk) = frame.data_ref() {
-                let remaining = stop_at.saturating_sub(total);
-                let take = usize::try_from(remaining)
-                    .unwrap_or(usize::MAX)
-                    .min(chunk.len());
-                if let Some(slice) = chunk.get(..take) {
-                    hasher.update(slice);
-                    total = total.saturating_add(u64::try_from(slice.len()).unwrap_or(u64::MAX));
-                    let want = MEDIA_PROBE_BYTES.saturating_sub(prefix.len());
-                    let take = want.min(slice.len());
-                    prefix.extend_from_slice(slice.get(..take).unwrap_or_default());
-                }
-                if total >= stop_at {
-                    break;
-                }
-            }
-        }
-
-        Ok(VerifiedObject {
-            length: total,
-            sha256: hasher.finalize().into(),
-            prefix,
-            content_type,
-            content_disposition,
-        })
-    }
-
-    async fn read_head_inner(&self, key: &str, max: usize) -> Result<Vec<u8>, StoreError> {
-        let Some(last) = max.checked_sub(1) else {
-            return Ok(Vec::new());
-        };
-        let range = format!("bytes=0-{last}");
-        let res = self
-            .send_signed(Method::GET, &self.object_path(key), &[("range", &range)])
-            .await?;
-        let status = res.status();
-        if status == StatusCode::NOT_FOUND {
-            return Err(StoreError::Missing);
-        }
-        // An empty object has no first byte to hand out.
-        if status == StatusCode::RANGE_NOT_SATISFIABLE {
-            return Ok(Vec::new());
-        }
-        if !status.is_success() {
-            return Err(StoreError::Upstream(format!("GET returned {status}")));
-        }
-        // A server that ignores the range answers 200 with everything, so the cap is applied here.
-        read_bounded_body(res.into_body(), max).await
     }
 
     async fn put_inner(
@@ -389,12 +358,12 @@ impl S3ObjectStore {
             .parse()
             .map_err(|err| StoreError::Upstream(format!("invalid request uri: {err}")))?;
 
-        // A bodiless PUT (CopyObject) needs an explicit length: AWS S3 answers 411 without one, and
-        // hyper sends no Content-Length for an empty body. A PUT with bytes names its length in
-        // `extra_headers`, so it is not sent twice.
-        let bodiless_put = method == Method::PUT && body.is_empty();
+        // A bodiless PUT (CopyObject) or POST (CreateMultipartUpload) needs an explicit length:
+        // AWS S3 answers 411 without one, and hyper sends no Content-Length for an empty body. A
+        // request with bytes names its length in `extra_headers`, so it is not sent twice.
+        let needs_zero_length = matches!(method, Method::PUT | Method::POST) && body.is_empty();
         let mut builder = Request::builder().method(method).uri(full_uri);
-        if bodiless_put {
+        if needs_zero_length {
             builder = builder.header(http::header::CONTENT_LENGTH, HeaderValue::from_static("0"));
         }
         for &(name, value) in extra_headers {
@@ -570,9 +539,51 @@ impl ObjectStore for S3ObjectStore {
                 let _body = read_bounded_body(res.into_body(), MAX_ERROR_BODY_BYTES).await?;
                 return Err(StoreError::Upstream(format!("LIST returned {status}")));
             }
-            let body = read_list_body(res.into_body(), MAX_LIST_BODY_BYTES).await?;
+            let body = read_xml_body(res.into_body(), MAX_LIST_BODY_BYTES).await?;
             list::parse_list_objects_v2(&body)
         })
+    }
+
+    fn create_multipart<'a>(
+        &'a self,
+        key: &'a str,
+        content_type: &'a str,
+        content_disposition: &'a str,
+    ) -> BoxFuture<'a, Result<String, StoreError>> {
+        Box::pin(self.create_multipart_inner(key, content_type, content_disposition))
+    }
+
+    fn complete_multipart<'a>(
+        &'a self,
+        key: &'a str,
+        upload_id: &'a str,
+        parts: &'a [CompletedPart],
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(self.complete_multipart_inner(key, upload_id, parts))
+    }
+
+    fn abort_multipart<'a>(
+        &'a self,
+        key: &'a str,
+        upload_id: &'a str,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(self.abort_multipart_inner(key, upload_id))
+    }
+
+    fn list_parts<'a>(
+        &'a self,
+        key: &'a str,
+        upload_id: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<StoredPart>, StoreError>> {
+        Box::pin(self.list_parts_inner(key, upload_id))
+    }
+
+    fn list_multipart_uploads<'a>(
+        &'a self,
+        prefix: &'a str,
+        after: Option<&'a UploadMarker>,
+    ) -> BoxFuture<'a, Result<UploadsPage, StoreError>> {
+        Box::pin(self.list_multipart_uploads_inner(prefix, after))
     }
 }
 
@@ -585,13 +596,6 @@ fn parse_content_length(headers: &HeaderMap) -> Result<u64, StoreError> {
     raw.trim()
         .parse::<u64>()
         .map_err(|_| StoreError::Upstream("HEAD invalid content-length".to_owned()))
-}
-
-fn header_string(headers: &HeaderMap, name: &str) -> Option<String> {
-    headers
-        .get(name)
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned)
 }
 
 async fn read_bounded_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StoreError> {
@@ -613,15 +617,15 @@ async fn read_bounded_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u
     Ok(out)
 }
 
-async fn read_list_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StoreError> {
+async fn read_xml_body(mut body: Incoming, max_bytes: usize) -> Result<Vec<u8>, StoreError> {
     let mut out = Vec::new();
     while let Some(frame_res) = body.frame().await {
         let frame =
-            frame_res.map_err(|err| StoreError::Upstream(format!("LIST stream error: {err}")))?;
+            frame_res.map_err(|err| StoreError::Upstream(format!("XML stream error: {err}")))?;
         if let Some(chunk) = frame.data_ref() {
             if out.len().saturating_add(chunk.len()) > max_bytes {
                 return Err(StoreError::Upstream(
-                    "LIST response exceeded size limit".to_owned(),
+                    "XML response exceeded size limit".to_owned(),
                 ));
             }
             out.extend_from_slice(chunk);
@@ -642,13 +646,20 @@ fn extract_s3_error_code(body: &[u8]) -> Option<&str> {
     let start = text.find("<Code>")? + "<Code>".len();
     let rest = text.get(start..)?;
     let end = rest.find("</Code>")?;
-    Some(rest.get(..end)?.trim())
+    let code = rest.get(..end)?.trim();
+    // It goes into logs. A stand-in, not `None`: a code that cannot be read is still an error.
+    let is_token = (1..=64).contains(&code.len())
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    Some(if is_token { code } else { "unreadable" })
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod tests {
     use super::*;
+    use crate::sniff::MEDIA_PROBE_BYTES;
 
     #[test]
     fn parses_s3_missing_error_codes() {
@@ -670,6 +681,15 @@ mod tests {
             b"<Error><Code>AccessDenied</Code></Error>"
         ));
         assert!(!is_missing_s3_code(b"not xml"));
+    }
+
+    #[test]
+    fn an_odd_error_code_stays_an_error_without_its_text() {
+        let long = "A".repeat(65);
+        for odd in ["", "two words", "a\nb", long.as_str()] {
+            let body = format!("<Error><Code>{odd}</Code></Error>");
+            assert_eq!(extract_s3_error_code(body.as_bytes()), Some("unreadable"));
+        }
     }
 
     #[test]

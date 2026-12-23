@@ -2,12 +2,16 @@
 import { advanceReminderClock } from './calendarReminders';
 import { advanceRingTimeouts, type JobRunReport } from './callsJobs';
 import { runCloserJobs } from './callsClosers';
+import { runBlobChecks } from './multipartVerify';
 import type { DemoStore } from './store';
 
 export function runScheduledJobs(
   store: DemoStore,
   body: { orgId: string; advanceSeconds?: number; kind?: string }
-): JobRunReport {
+): JobRunReport | Promise<JobRunReport> {
+  if (body.kind === 'blobs.verify') {
+    return runBlobChecks(store, body.orgId);
+  }
   if (body.kind === 'meetings.reap') {
     return store.meetings.advanceReap(body.orgId, body.advanceSeconds ?? 0);
   }

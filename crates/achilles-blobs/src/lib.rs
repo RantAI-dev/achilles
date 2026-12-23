@@ -8,6 +8,7 @@ mod export_gc;
 pub mod guards;
 pub mod image_dims;
 pub mod mime_policy;
+pub mod multipart;
 mod rate_limit;
 mod reclaim;
 mod service;
@@ -45,6 +46,7 @@ pub use service::{
     is_raster_type, staging_key,
 };
 pub use store::{
-    BoxFuture, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError, VerifiedObject,
+    BoxFuture, CompletedPart, ListedObject, ListedPage, ObjectStore, S3ObjectStore, StoreError,
+    StoredPart, UnfinishedUpload, UploadMarker, UploadsPage, VerifiedObject,
 };
 pub use validation::{ContentDisposition, content_disposition, content_disposition_for};

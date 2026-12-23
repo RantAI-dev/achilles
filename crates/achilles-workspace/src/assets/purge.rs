@@ -32,7 +32,9 @@ pub use crate::assets::purge_page::{EMPTY_TRASH_PAGE_SPACES_SQL, EMPTY_TRASH_PAG
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
 use crate::lists::cursor::{CURSOR_VERSION, PageCursor, decode, encode, is_rfc3339};
-use crate::storage::{apply_ref_delta, lock_org_storage, retry_retryable, retry_retryable_within};
+use crate::storage::{
+    RefDelta, apply_ref_deltas, lock_org_storage, retry_retryable, retry_retryable_within,
+};
 
 /// Why a trashed asset is being purged permanently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -253,11 +255,17 @@ pub async fn purge_trashed_asset(
     .bind(asset_id)
     .execute(&mut *conn)
     .await?;
-    for (blob_id, size, count) in asset_blob_refs(conn, org_id, asset_id).await? {
-        for _ in 0..count {
-            apply_ref_delta(conn, org_id, blob_id, size, 0, -1).await?;
-        }
-    }
+    let refs = asset_blob_refs(conn, org_id, asset_id).await?;
+    let deltas: Vec<RefDelta> = refs
+        .into_iter()
+        .map(|(blob_id, size_bytes, count)| RefDelta {
+            blob_id,
+            size_bytes,
+            live: 0,
+            trashed: -count,
+        })
+        .collect();
+    apply_ref_deltas(conn, org_id, &deltas).await?;
     let after: (i64, i64) = sqlx::query_as(
         "SELECT active_blob_bytes, trashed_blob_bytes FROM workspace_org_storage \
          WHERE org_id = $1",

@@ -1,17 +1,19 @@
-//! The blob check of a Docs update (W4-3): every referenced blob must be one of
-//! the organization's, in any status. W4-3a pins pending blobs, so a status filter would refuse them.
+//! The blob check of a live update: every referenced blob must be one of the organization's, in
+//! any status. Pending blobs are pinned too, so a status filter would refuse them.
 
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use achilles_crdt::BlobCheckError;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-/// How long the check may take before the room closes the sender and reloads (plan item 6).
+use crate::handler::BlobCheckError;
+
+/// How long the check may take before the room closes the sender and reloads.
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-pub(crate) async fn check(
+/// A missing id is `NotInOrg`. A database error, or a 2 s timeout, is `Unavailable`.
+pub async fn check_org_blobs(
     pool: &PgPool,
     org_id: Uuid,
     ids: &BTreeSet<Uuid>,

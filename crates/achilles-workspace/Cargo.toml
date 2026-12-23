@@ -154,6 +154,12 @@ name = "space_delete_pg"
 path = "tests/space_delete_pg.rs"
 required-features = ["pg-tests"]
 
+# The set-based storage ledger and the statement count of Trash, restore and purge.
+[[test]]
+name = "file_version_ledger_pg"
+path = "tests/file_version_ledger_pg.rs"
+required-features = ["pg-tests"]
+
 # Authorization rechecked under the asset row lock, and the demoted-guest My Drive offer.
 [[test]]
 name = "asset_lock_auth_pg"

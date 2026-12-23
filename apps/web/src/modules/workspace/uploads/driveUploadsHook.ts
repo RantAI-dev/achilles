@@ -7,9 +7,11 @@ import {
   invalidateStorageReads,
   useWorkspaceQueryClient,
 } from '../../../api/queries/workspaceKeys';
+import { fileVersionKeys } from '../../../api/queries/fileVersionKeys';
 import { useFeatureTransport, useRuntime, useSessionEpoch } from '../../../api/RuntimeProvider';
 import { RefreshScheduler } from './refreshScheduler';
 import { DriveUploadQueue } from './useDriveUploads';
+import type { VersionTarget } from './versionUpload';
 
 /**
  * The Drive's upload queue on the workspace door. Attaches and stored thumbnails ask a
@@ -24,7 +26,9 @@ import { DriveUploadQueue } from './useDriveUploads';
  */
 export function useDriveUploads() {
   const transport = useFeatureTransport('workspace');
-  const external = useRuntime().router.external('workspace');
+  const router = useRuntime().router;
+  const external = router.external('workspace');
+  const versionTransport = useFeatureTransport('drive.versions');
   const { uploadLimits } = useAccess();
   const uploadLimitsRef = useRef(uploadLimits);
   uploadLimitsRef.current = uploadLimits;
@@ -41,6 +45,7 @@ export function useDriveUploads() {
     const scheduler = new RefreshScheduler(() => {
       void invalidateAssetReads(queryClient, epoch);
       void invalidateStorageReads(queryClient, epoch);
+      void queryClient.invalidateQueries({ queryKey: fileVersionKeys.all(epoch) });
     });
     queueStateRef.current = {
       epoch,
@@ -48,6 +53,8 @@ export function useDriveUploads() {
       queue: new DriveUploadQueue({
         transport,
         external,
+        versionDoor: { transport: versionTransport, external: router.external('drive.versions') },
+        onStale: () => scheduler.request(),
         getUploadLimits: () => uploadLimitsRef.current,
         onAttached: () => scheduler.request(),
         onBlobCancelled: () => scheduler.request(),
@@ -93,6 +100,7 @@ export function useDriveUploads() {
       setDismissedQuotaRows((previous) => new Set([...previous, ...ids]));
     },
     enqueue: (files: Iterable<UploadSource>, spaceId: string | null) => queue.enqueue(files, spaceId),
+    enqueueVersion: (file: UploadSource, target: VersionTarget) => queue.enqueueVersion(file, target),
     cancel: (id: string) => queue.cancel(id),
     retry: (id: string) => queue.retry(id),
     dismiss: (id: string) => queue.dismiss(id),

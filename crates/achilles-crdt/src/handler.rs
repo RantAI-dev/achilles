@@ -56,6 +56,8 @@ pub enum HandlerViolation {
     TableTooLarge,
     /// Nesting is deeper than the limit.
     TooDeep,
+    /// Applying the update takes more work than one update may. The document is not at fault.
+    TooCostly,
 }
 
 /// Why a blob check fails.
@@ -98,11 +100,8 @@ pub struct Changes {
     /// top-level branch under a root, since `added_roots()` lists types added at a
     /// root only and such a branch is never in `changed`.
     pub changed: Vec<BranchID>,
-    /// The ranges the apply deleted. This can also hold deletes the update never carried:
-    /// `new_document()` leaves yrs's format cleanup on, so a remote apply makes the server
-    /// delete redundant format items itself. That is harmless because a handler
-    /// re-validates the changed content instead of trusting `deleted` to be exactly the
-    /// update's delete set.
+    /// The ranges the apply deleted. These can be more than the update's delete set, such as all
+    /// that a deleted type holds, so a handler re-validates the changed content.
     pub deleted: IdSet,
 }
 

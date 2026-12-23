@@ -1,0 +1,16 @@
+[package]
+name = "achilles-slide-codec"
+description = "Pure Rust slide rules: limits, ids, positions, value rules and the key table (WASM-ready)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# For the one URL rule and the one blob reference rule.
+achilles-doc-codec.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

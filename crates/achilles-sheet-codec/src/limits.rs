@@ -7,10 +7,6 @@ pub const MAX_UPDATE_BYTES: usize = 1_048_576;
 pub const MAX_DOCUMENT_BYTES: usize = 16_777_216;
 /// The most Yjs blocks a document may hold.
 pub const MAX_BLOCKS: usize = 500_000;
-/// Blocks the estimate adds per block of an update.
-pub const BLOCKS_PER_UPDATE_BLOCK: usize = 3;
-/// Blocks the estimate adds per delete range of an update.
-pub const BLOCKS_PER_DELETE_RANGE: usize = 2;
 /// Estimated blocks that must pass before the document is recounted again.
 pub const BLOCK_RECOUNT_INTERVAL: usize = 30_000;
 

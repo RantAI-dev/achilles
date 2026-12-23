@@ -1,3 +1,4 @@
+import { createBrowserSession } from '../../../browserSession';
 import type { components } from '../../../../api/schema.gen';
 import { randomUuid } from '../../../../lib/randomUuid';
 import { generateToken, errorResponse, rejectBody, resolveRequestId } from '../../../http';
@@ -128,7 +129,7 @@ export function createHarness(): Harness {
           allow: Object.keys(matched.spec.methods),
         });
       }
-      const browserSession = { enabled: false, current: null };
+      const browserSession = createBrowserSession(false, null);
       const env = { store, browserSession, capabilities: [] };
       if (matched.spec.caller) {
         const auth = resolveCaller(env, headers, requestId);

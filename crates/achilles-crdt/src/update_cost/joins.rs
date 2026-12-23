@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::{CHARS_PER_COPY, Count, New, UpdateTooCostly};
+use super::{Count, New, UpdateTooCostly};
 use crate::wire::{Wid, WireContent};
 
 /// Whether yrs may join two contents of these kinds.
@@ -42,12 +42,17 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
                 };
                 if joins {
                     run += 1;
-                    let copied = match content(new) {
-                        Some(WireContent::Any(_)) => u64::from(new.block.end_clock() - new.start),
-                        Some(WireContent::Text(_)) => u64::from(new.block.len) / CHARS_PER_COPY,
-                        _ => 0,
-                    };
-                    self.spend(copied.saturating_mul(run), 0)?;
+                    // Each block of the run is copied again for each one joined before it.
+                    match content(new) {
+                        Some(WireContent::Any(_)) => {
+                            let items = u64::from(new.block.end_clock() - new.start);
+                            self.spend(items.saturating_mul(run), 0)?;
+                        }
+                        Some(WireContent::Text(text)) => {
+                            self.spend_chars((text.len() as u64).saturating_mul(run))?;
+                        }
+                        _ => {}
+                    }
                     if new.deleted {
                         alone = true;
                         self.spend(0, after(at))?;

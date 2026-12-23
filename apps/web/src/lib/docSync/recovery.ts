@@ -1,7 +1,7 @@
 // The work of a person that did not reach the server, offered back as blocks.
 import * as Y from 'yjs';
 import type { PmNode } from '../docCodec';
-import type { RecoveryCopy } from './types';
+import type { RecoveryCopy, TouchedReader } from './types';
 
 const ROOT_FRAGMENT = 'default';
 const MARK_ORDER = ['link', 'bold', 'italic', 'strike', 'underline', 'code'];
@@ -183,10 +183,35 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
   return ordered;
 }
 
+/** `failed` says that something may be missing from `blocks`. */
+export type ReadUnsaved = (doc: Y.Doc, updates: readonly Uint8Array[]) => { blocks: PmNode[]; failed: boolean };
+
+const readText: ReadUnsaved = (doc, updates) => ({ blocks: blocksToPm(touchedBlocks(doc, updates)), failed: false });
+
+/**
+ * A session's reader of unsaved work: the document's own, or the one for text. A reader of its own
+ * that fails must lose nothing it gave before, so the blocks it last read well stand in.
+ */
+export function unsavedReader(own?: TouchedReader): { read: ReadUnsaved; forget(): void } {
+  if (!own) return { read: readText, forget: () => {} };
+  let kept: PmNode[] = [];
+  const read: ReadUnsaved = (doc, updates) => {
+    try {
+      const blocks: unknown = own(doc, updates);
+      if (Array.isArray(blocks)) return { blocks: (kept = blocks as PmNode[]), failed: false };
+    } catch {
+      // Answered below, as a result that is no list of blocks is.
+    }
+    return { blocks: kept, failed: true };
+  };
+  return { read, forget: () => void (kept = []) };
+}
+
 export function buildRecovery(
   oldDoc: Y.Doc,
   updates: readonly Uint8Array[],
   freshDoc: Y.Doc | null,
+  read: ReadUnsaved = readText,
 ): RecoveryCopy | null {
   if (updates.length === 0) return null;
   const missing: Uint8Array[] = [];
@@ -205,10 +230,15 @@ export function buildRecovery(
   }
 
   if (missing.length === 0 && !deletionsLost) return null;
-  return { blocks: blocksToPm(touchedBlocks(oldDoc, missing)), deletionsLost };
+  const { blocks, failed } = read(oldDoc, missing);
+  return { blocks, deletionsLost: deletionsLost || failed };
 }
 
-export function buildUnsentCopy(doc: Y.Doc, updates: readonly Uint8Array[]): RecoveryCopy | null {
+export function buildUnsentCopy(
+  doc: Y.Doc,
+  updates: readonly Uint8Array[],
+  read: ReadUnsaved = readText,
+): RecoveryCopy | null {
   if (updates.length === 0) return null;
   let deletionsLost = false;
   for (const update of updates) {
@@ -217,7 +247,8 @@ export function buildUnsentCopy(doc: Y.Doc, updates: readonly Uint8Array[]): Rec
       break;
     }
   }
-  return { blocks: blocksToPm(touchedBlocks(doc, updates)), deletionsLost };
+  const { blocks, failed } = read(doc, updates);
+  return { blocks, deletionsLost: deletionsLost || failed };
 }
 
 export function mergeRecovery(existing: RecoveryCopy | null, incoming: RecoveryCopy | null): RecoveryCopy | null {

@@ -31,7 +31,7 @@ fn refused_one_past(stored: &[u8], most: u32, update: impl Fn(u32) -> Vec<u8>) {
     let mut room = Room::load(stored);
     let before = state_of(&room.doc);
     let over = room.check(&update(most + 1));
-    assert_eq!(over, Err(HandlerViolation::TooManyNodes));
+    assert_eq!(over, Err(HandlerViolation::TooCostly));
     assert_eq!(state_of(&room.doc), before);
     assert_eq!(room.check(&update(most)), Ok(()));
 }
@@ -173,7 +173,7 @@ fn a_resent_delete_set_is_not_counted() {
     }
     let update = draft.bytes();
     let refused = Room::load(&built.bytes).check(&update);
-    assert_eq!(refused, Err(HandlerViolation::TooManyNodes));
+    assert_eq!(refused, Err(HandlerViolation::TooCostly));
 
     let doc = loaded(&built.bytes);
     let applied = Update::decode_v1(&update).unwrap();

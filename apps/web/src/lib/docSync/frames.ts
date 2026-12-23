@@ -18,7 +18,7 @@ const COMMENT_CHANGES: ReadonlySet<string> = new Set(['created', 'updated', 'del
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-function encodeVarUint(value: number): number[] {
+export function encodeVarUint(value: number): number[] {
   const out: number[] = [];
   let rest = value;
   while (rest >= 128) {
@@ -29,7 +29,7 @@ function encodeVarUint(value: number): number[] {
   return out;
 }
 
-function decodeVarUint(bytes: Uint8Array, offset: number): { value: number; next: number } | null {
+export function decodeVarUint(bytes: Uint8Array, offset: number): { value: number; next: number } | null {
   let value = 0;
   let scale = 1;
   const limit = Math.min(bytes.length, offset + MAX_VARUINT_BYTES);
@@ -44,7 +44,7 @@ function decodeVarUint(bytes: Uint8Array, offset: number): { value: number; next
   return null;
 }
 
-function concatFrame(tag: number, header: number[], payload: Uint8Array): Uint8Array {
+export function concatFrame(tag: number, header: number[], payload: Uint8Array): Uint8Array {
   const out = new Uint8Array(1 + header.length + payload.length);
   out[0] = tag;
   out.set(header, 1);

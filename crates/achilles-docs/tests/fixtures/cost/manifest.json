@@ -1,0 +1,31 @@
+[
+  {
+    "name": "delete-all-undo",
+    "steps": [
+      "delete-all-undo-0.bin",
+      "delete-all-undo-1.bin",
+      "delete-all-undo-2.bin",
+      "delete-all-undo-3.bin",
+      "delete-all-undo-4.bin"
+    ],
+    "blocks": 200
+  },
+  {
+    "name": "paste",
+    "steps": [
+      "paste-0.bin",
+      "paste-1.bin"
+    ],
+    "blocks": 300
+  },
+  {
+    "name": "format-change",
+    "steps": [
+      "format-change-0.bin",
+      "format-change-1.bin",
+      "format-change-2.bin",
+      "format-change-3.bin"
+    ],
+    "blocks": 100
+  }
+]

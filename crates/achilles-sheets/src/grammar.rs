@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use achilles_crdt::{
-    ExactPlace, HandlerViolation, PlaceIndex, Resolution, Wid, WireBlock, WireContent, WireTypeRef,
-    WireUpdate,
+    ExactPlace, HandlerViolation, PlaceIndex, Resolution, ValueReader, Wid, WireBlock, WireContent,
+    WireTypeRef, WireUpdate, multi_value_deleted,
 };
 use achilles_sheet_codec::limits::MAX_NESTED_BATCH_LEVELS;
 
@@ -15,7 +15,6 @@ use crate::schema::{
     ALL_NESTED, ListKind, MERGES_BIT, NAMES, Node, ORDER, SETTINGS, SHEETS, STYLES, SheetKey,
     sheet_key,
 };
-use crate::value_reader::ValueReader;
 use crate::values::{self, ValueRule};
 
 const REFUSED: HandlerViolation = HandlerViolation::Structural;
@@ -121,7 +120,7 @@ impl<'a> Walk<'a> {
             }
             (Place::Order, WireContent::Any(any)) => self.values(any, ValueRule::SheetId),
             (Place::Keyed(rule), WireContent::Any(any)) => {
-                if any.count > 1 && !self.multi_value_deleted(block) {
+                if any.count > 1 && !multi_value_deleted(self.index, self.wire, block) {
                     return Err(REFUSED);
                 }
                 self.values(any, rule)
@@ -143,13 +142,6 @@ impl<'a> Walk<'a> {
             values::check(rule, &mut reader)?;
         }
         Ok(())
-    }
-
-    /// A live value of a map entry with several values would outlive the entry's later removal.
-    fn multi_value_deleted(&self, block: &WireBlock) -> bool {
-        let start = block.id.clock.max(self.index.known_clock(block.id.client));
-        self.wire
-            .range_wholly_deleted(block.id.client, start, block.end_clock())
     }
 
     /// The structure at `id`, stored or made by this update.

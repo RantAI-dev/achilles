@@ -1,6 +1,7 @@
 import { WORK_ROUTES } from './work/routes';
 import type { DemoFetch, DemoFetchOptions } from '../api/demoRuntimeTypes';
 import type { components } from '../api/schema.gen';
+import { actAs, createBrowserSession } from './browserSession';
 import orgFixture from './fixtures/org.json';
 import usersFixture from './fixtures/users.json';
 import {
@@ -13,7 +14,6 @@ import {
   handleSetManager,
 } from './handlers/adminUsers';
 import {
-  type BrowserSessionState,
   handleAcceptInvite,
   handleConfirmPasswordReset,
   handleLogin,
@@ -110,6 +110,7 @@ import {
   handleUpdateDepartment,
 } from './handlers/departments';
 import { CALL_ROUTE_SPECS } from './handlers/callRoutes';
+import { MULTIPART_ROUTE_SPECS } from './handlers/multipart';
 import { MEETING_ROUTE_SPECS } from './handlers/meetingRoutes';
 import { WORKSPACE_ROUTE_SPECS } from './handlers/workspaceRoutes';
 import { createWorkspaceContractHook } from './workspaceContract';
@@ -146,8 +147,9 @@ import { handleWsTicket } from './handlers/wsTicket';
 import { errorResponse, parseUuid, rejectBody, resolveRequestId } from './http';
 import { createRecordingContractHook } from './recordingContractHook';
 import { checkDemoOrigin } from './originGuard';
-import { createContractSocketClass } from './socket';
-import { type ContractFixturesApi, DemoStore } from './store';
+import { createDemoSocketClass } from './docSocket';
+import type { ContractFixturesApi } from './contractFixturesApi';
+import { DemoStore } from './store';
 export type { DemoFetch, DemoFetchOptions };
 type MeResponse = components['schemas']['MeResponse'];
 type OrgRole = components['schemas']['OrgRole'];
@@ -255,6 +257,7 @@ const ROUTES: RouteEntry[] = [
   route('/v1/conversations/:id/pins', true, { GET: handleListPins }),
   route('/v1/conversations/:id/read', true, { PUT: handleMarkRead }),
   route('/v1/conversations/:id/attachments/:blobId/download', true, { GET: handleDownloadAttachment }),
+  ...MULTIPART_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/blobs', true, { POST: handleCreateBlob }),
   route('/v1/blobs/:id', true, { GET: handleGetBlob, DELETE: handleDeleteBlob }),
   route('/v1/blobs/:id/complete', true, { POST: handleCompleteBlob }),
@@ -382,10 +385,11 @@ export const DEFAULT_DEMO_USER: FixtureUser = usersFixture[0];
 export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOptions = {}): DemoFetch {
   const capabilities = [...(options.capabilities ?? [])];
   const browserSessionEnabled = options.browserSession ?? true;
-  const browserSession: BrowserSessionState = {
-    enabled: browserSessionEnabled,
-    current: browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
-  };
+  const browserSession = createBrowserSession(
+    browserSessionEnabled,
+    browserSessionEnabled ? { userId: DEFAULT_DEMO_USER.id, orgId: orgFixture.id } : null,
+  );
+  if (browserSessionEnabled) store.docVersions.sockets.browserSession = browserSession;
 
   const env = { store, browserSession, capabilities };
   // Browser sessions fire reminders on the wall clock; the contract store is moved by its fixtures instead.
@@ -442,7 +446,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         });
       }
 
-      return target.handler({
+      const res = await target.handler({
         store,
         browserSession,
         capabilities,
@@ -453,6 +457,8 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
         requestId,
         params: matched.params,
       });
+      if (method !== 'GET') store.docVersions.sockets.recheck(store);
+      return res;
     }
 
     const matched = matchRoute(pathname);
@@ -484,7 +490,7 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       if (rejected) return rejected;
     }
 
-    return target.handler({
+    const res = await target.handler({
       store,
       browserSession,
       capabilities,
@@ -495,6 +501,8 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
       requestId,
       params: matched.params,
     });
+    if (method !== 'GET') store.docVersions.sockets.recheck(store);
+    return res;
   };
 
   demoFetch.reset = () => {
@@ -507,7 +515,8 @@ export function createDemoFetchWithStore(store: DemoStore, options: DemoFetchOpt
   demoFetch.setActingUser = (userId: string) => {
     if (!browserSession.enabled) return;
     const membership = store.findActingMembership(userId);
-    browserSession.current = membership ? { userId: membership.userId, orgId: membership.orgId } : null;
+    actAs(browserSession, membership ? { userId: membership.userId, orgId: membership.orgId } : null);
+    store.docVersions.sockets.recheck(store);
   };
 
   return demoFetch;
@@ -557,7 +566,7 @@ export const contractFetch: DemoFetch = createDemoFetchWithStore(contractStore, 
   browserSession: false,
 });
 
-export const contractSocket = createContractSocketClass(contractStore);
+export const contractSocket = createDemoSocketClass(contractStore);
 
 /**
  * The contract harness's fixtures for the demo target (tests/contract/harness.ts `ContractFixtures`),

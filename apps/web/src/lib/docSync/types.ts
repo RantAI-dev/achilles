@@ -116,11 +116,25 @@ export type DocNotice =
   /** The same change was sent again and again without an answer. `retry` goes on. */
   | { kind: 'cannotSend' };
 
+/**
+ * The blocks that `updates` touched in `doc`, the document they were made on. A document that is not
+ * text names its own: the default one reads the `default` fragment, and asking for it adds that root.
+ */
+export type TouchedReader = (doc: Y.Doc, updates: readonly Uint8Array[]) => PmNode[];
+
+export interface DocOpenOptions {
+  /** A session is shared: it keeps the reader of whoever opened it first. */
+  touched?: TouchedReader;
+}
+
 /** Unsaved work of a person, offered back. */
 export interface RecoveryCopy {
   /** The blocks the unsaved changes touched, as the person saw them. */
   blocks: PmNode[];
-  /** Some deletions did not reach the server. They have no text to give back. */
+  /**
+   * Something did not reach the server and is not in `blocks`: deletions, which have no text to give
+   * back, or what a document's own reader failed on.
+   */
   deletionsLost: boolean;
 }
 

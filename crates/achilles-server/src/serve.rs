@@ -201,6 +201,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
             let blob_store: Arc<dyn ObjectStore> = store.clone();
             let blobs = Arc::new(
                 BlobService::new(db.pool().clone(), perm, store, s3_config)
+                    .with_large_files(config.large_files.unwrap_or_default())
                     .with_outbox_wake(Arc::clone(&notify))
                     .with_quota_guard(blob_quota_guard.clone()),
             );

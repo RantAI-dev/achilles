@@ -110,17 +110,17 @@ fn a_key_that_shows_an_entry_pays_its_joins_whatever_the_new_one_names() {
     let two = vec![entry_after((SERVER, old)), entry_after((CLIENT, 0))];
     let two = encoder::UpdateSpec::one_client(CLIENT, 0, two);
 
-    // Both name the older entry, after which the newer one may be cut off, twice. The joins of
-    // the entry the key shows come on top.
-    let moved = 4 * room.listed(SERVER);
+    // Both name the older entry, which is deleted and so a block apart from the newer one. The
+    // joins of the entry the key shows remain.
+    let moved = 2 * room.listed(SERVER);
     assert_eq!(
         room.cost(&one.encode()),
-        2 * COPIED + 3 * COPIES_PER_STEP + moved / MOVES_PER_COPY
+        3 * COPIES_PER_STEP + moved / MOVES_PER_COPY
     );
     // Once for the key: the second entry walks one, and is joined to the first.
     assert_eq!(
         room.cost(&two.encode()),
-        2 * COPIED + 5 * COPIES_PER_STEP + 1 + moved / MOVES_PER_COPY
+        5 * COPIES_PER_STEP + 1 + moved / MOVES_PER_COPY
     );
 }
 
@@ -134,7 +134,7 @@ fn a_key_that_shows_nothing_pays_no_joins() {
     let removed = room.blocks.clients[&SERVER].end - 1;
     let again = encoder::UpdateSpec::one_client(CLIENT, 0, vec![entry_after((SERVER, removed))]);
 
-    assert_eq!(room.cost(&again.encode()), 2 * COPIES_PER_STEP);
+    assert_eq!(room.cost(&again.encode()), COPIES_PER_STEP);
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_replaced_entry_is_joined_in_the_list_of_its_own_writer() {
     let moved = 2 * room.listed(CLIENT);
     assert_eq!(
         room.cost(&blind.encode()),
-        2 * COPIES_PER_STEP + moved / MOVES_PER_COPY
+        COPIES_PER_STEP + moved / MOVES_PER_COPY
     );
 }
 
@@ -163,11 +163,11 @@ fn an_insert_inside_a_block_pays_one_cut_and_a_walk() {
         txn.get_or_insert_array("a").insert(txn, 10, 1);
     });
 
-    // The stored block, the cut and the new block are walked; the new block joins past itself.
+    // The new block stands before the piece cut off, so one step; it joins past itself.
     let moved = room.listed(SERVER) + 1;
     assert_eq!(
         room.cost(&update),
-        COPIED + 3 * COPIES_PER_STEP + moved / MOVES_PER_COPY
+        COPIED + COPIES_PER_STEP + moved / MOVES_PER_COPY
     );
 }
 
@@ -220,13 +220,11 @@ fn paste(stored: u32, count: u32) -> (Room, Vec<u8>) {
 }
 
 #[test]
-fn a_long_paste_pays_the_place_for_its_first_item_only() {
+fn a_long_paste_walks_one_step_for_each_item() {
     let (room, update) = paste(40_000, 5_000);
 
-    let first = (40_000 + 5_000) * COPIES_PER_STEP;
-    let rest = 4_999 * COPIES_PER_STEP;
     // Lists do not join, so the end of the apply costs nothing.
-    assert_eq!(room.cost(&update), first + rest);
+    assert_eq!(room.cost(&update), 5_000 * COPIES_PER_STEP);
     assert!(room.cost(&update) < 1 << 22);
 }
 
@@ -262,7 +260,7 @@ fn yrs_walks_the_list_once_for_a_run_of_new_items() {
 }
 
 #[test]
-fn items_after_one_new_item_pay_the_new_items_of_the_place() {
+fn a_new_item_that_shares_its_origin_pays_the_new_items_of_the_place() {
     let (room, _) = paste(100, 0);
     let update = written(&room.doc, CLIENT, |_, txn| {
         let pasted = txn.get_or_insert_array("p");
@@ -272,7 +270,9 @@ fn items_after_one_new_item_pay_the_new_items_of_the_place() {
         pasted.insert(txn, 11, ArrayPrelim::default());
     });
 
-    let walked = (100 + 3) + 3 + 3;
+    // The second stands before a stored item, so the third may lie before it: it pays the
+    // three new items. The third names the second, written after the same item: one step.
+    let walked = 1 + 3 + 1;
     assert_eq!(
         room.cost(&update),
         walked * COPIES_PER_STEP + 9 / MOVES_PER_COPY
@@ -296,12 +296,11 @@ fn an_item_inside_a_new_block_pays_the_cut_and_the_pieces() {
     let blocks = [first, inside].map(encoder::RawBlock::item).to_vec();
     let update = encoder::UpdateSpec::one_client(CLIENT, 0, blocks).encode();
 
-    // The first walks the stored items and the three new pieces, the second those three: its
-    // left origin lies inside a new block. The cut copies that block.
-    let walked = (100 + 3) + 3;
+    // Each walks one: the second stands before the piece cut off the first. The cut copies
+    // that block.
     assert_eq!(
         room.cost(&update),
-        walked * COPIES_PER_STEP + 1_000 + 2 / MOVES_PER_COPY
+        2 * COPIES_PER_STEP + 1_000 + 2 / MOVES_PER_COPY
     );
 }
 
@@ -324,10 +323,7 @@ fn a_map_key_pays_its_history_and_a_replaced_entry_its_joins() {
     });
     // The delete of the entry it replaces pays both its ends.
     let moved = 2 * (room.listed(SERVER) + 2) + 1;
-    assert_eq!(
-        room.cost(&again),
-        2 * COPIES_PER_STEP + moved / MOVES_PER_COPY
-    );
+    assert_eq!(room.cost(&again), COPIES_PER_STEP + moved / MOVES_PER_COPY);
 
     // An entry written without that delete pays the joins of the one it replaces.
     let stored = room.blocks.clients[&SERVER].end - 2;
@@ -338,10 +334,7 @@ fn a_map_key_pays_its_history_and_a_replaced_entry_its_joins() {
     let alone =
         encoder::UpdateSpec::one_client(CLIENT, 0, vec![encoder::RawBlock::item(entry)]).encode();
     let moved = 2 * room.listed(SERVER) + 1;
-    assert_eq!(
-        room.cost(&alone),
-        2 * COPIES_PER_STEP + moved / MOVES_PER_COPY
-    );
+    assert_eq!(room.cost(&alone), COPIES_PER_STEP + moved / MOVES_PER_COPY);
 }
 
 #[test]
@@ -362,9 +355,9 @@ fn new_blocks_that_follow_one_another_are_copied_with_each_join() {
         .collect();
     let update = encoder::UpdateSpec::one_client(CLIENT, 0, blocks).encode();
 
-    // The first walks the stored item and the four new ones, the others one each. Three values
-    // are copied once, twice and three times, the first block's run starting after it.
-    let walked = (1 + 4) + 3;
+    // Each walks one. Three values are copied once, twice and three times, the first block's
+    // run starting after it.
+    let walked = 4;
     let copied = 3 * (1 + 2 + 3);
     // The run is the last of the client's blocks, so taking it out moves nothing.
     assert_eq!(room.cost(&update), walked * COPIES_PER_STEP + copied);
@@ -446,8 +439,7 @@ fn a_block_the_document_holds_the_start_of_pays_for_the_rest_only() {
     let (held, longer) = (values(100), values(103));
     room.take(&held);
 
-    // yrs skips the 100 it holds. The rest walks the 100 stored and itself, and is joined to
-    // the block before it, which copies its three values.
-    let walked = 2 * COPIES_PER_STEP;
-    assert_eq!(room.cost(&longer), walked + 3 + 1 / MOVES_PER_COPY);
+    // yrs skips the 100 it holds. The rest walks one, and is joined to the block before it,
+    // which copies its three values.
+    assert_eq!(room.cost(&longer), COPIES_PER_STEP + 3 + 1 / MOVES_PER_COPY);
 }

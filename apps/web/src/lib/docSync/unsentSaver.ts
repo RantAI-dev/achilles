@@ -1,7 +1,7 @@
 // Throttled persistence of unsent blocks and open recovery copies in the tab's store.
 import type * as Y from 'yjs';
 import type { PmNode } from '../docCodec';
-import { blocksToPm, touchedBlocks } from './recovery';
+import type { ReadUnsaved } from './recovery';
 import type { DocClock, RecoveryCopy, UnsentTextStore } from './types';
 
 const SAVE_INTERVAL_MS = 300;
@@ -20,6 +20,7 @@ export class UnsentSaver {
     private readonly title: string,
     private readonly store: UnsentTextStore,
     private readonly clock: DocClock,
+    private readonly read: ReadUnsaved,
     private readonly getState: () => {
       doc: Y.Doc | null;
       queued: readonly Uint8Array[];
@@ -77,18 +78,23 @@ export class UnsentSaver {
     if (queued.length === 0 && recovery === null) return this.forget();
     const blocks: PmNode[] = [];
     if (recovery) blocks.push(...recovery.blocks);
+    let failed = false;
     if (doc && queued.length > 0) {
-      blocks.push(...blocksToPm(touchedBlocks(doc, queued)));
+      const read = this.read(doc, queued);
+      failed = read.failed;
+      blocks.push(...read.blocks);
     }
     this.dirty = false;
     this.lastSavedAt = this.clock.now();
-    this.saved = this.store.save({
+    const written = this.store.save({
       userId: this.userId,
       assetId: this.assetId,
       title: this.title,
       blocks,
       savedAt: this.lastSavedAt,
     });
+    // What the store holds is behind the queue, so closing the page must still ask.
+    this.saved = written && !failed;
   }
 
   private clearTimer(): void {
