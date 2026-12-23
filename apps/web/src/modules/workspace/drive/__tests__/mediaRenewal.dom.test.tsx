@@ -230,6 +230,71 @@ describe('what the viewer does while a link is on its way', () => {
   });
 });
 
+describe('a browser that pauses the player when its link fails, as Chrome does', () => {
+  /** Chrome's order: the element is paused already in the error event, the pause event follows. */
+  async function playingThenFailed(server: ReturnType<typeof linkServer>) {
+    render(view(mediaAsset('clip', 'video'), server.mint));
+    const { element, state } = await player('clip.mp4');
+    fireEvent.loadedMetadata(element);
+    Object.assign(state, { currentTime: 42, paused: false });
+    fireEvent.play(element);
+    return {
+      element,
+      state,
+      fail: () => {
+        state.paused = true;
+        fireEvent.error(element);
+        fireEvent.pause(element);
+      },
+    };
+  }
+
+  it('plays on after the renewal', async () => {
+    const { element, state, fail } = await playingThenFailed(linkServer());
+    fail();
+    await srcIs(element, link(2));
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ currentTime: 42, paused: false, plays: 1 });
+  });
+
+  it('plays on after Try again', async () => {
+    const server = linkServer();
+    const { element, state, fail } = await playingThenFailed(server);
+    server.failWith = new Error('offline');
+    fail();
+    const again = await screen.findByRole('button', { name: 'Try again' });
+    server.failWith = null;
+    await userEvent.click(again);
+    await srcIs(element, link(3));
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ currentTime: 42, paused: false, plays: 1 });
+  });
+
+  it('stays paused when the viewer paused before the failure or after playing on', async () => {
+    const server = linkServer();
+    const { element, state, fail } = await playingThenFailed(server);
+    state.paused = true;
+    fireEvent.pause(element);
+    fail();
+    await srcIs(element, link(2));
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ paused: true, plays: 0 });
+
+    const release = holdNextMint(server);
+    state.paused = false;
+    fireEvent.play(element);
+    fail();
+    state.paused = false;
+    fireEvent.play(element);
+    state.paused = true;
+    fireEvent.pause(element);
+    await act(async () => release());
+    await srcIs(element, link(3));
+    fireEvent.loadedMetadata(element);
+    expect(state).toMatchObject({ paused: true, plays: 0 });
+  });
+});
+
 describe('renewals in a row', () => {
   it('start again at zero once a fresh link has played', async () => {
     const server = linkServer();

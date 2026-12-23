@@ -41,9 +41,13 @@ export function parseExpiryMs(expiresAt: string): number {
   return Number.isNaN(ms) ? Number.POSITIVE_INFINITY : ms;
 }
 
-function readPlace(element: HTMLMediaElement | null): Place | null {
+function readPlace(element: HTMLMediaElement | null, pausedByError: boolean): Place | null {
   return element
-    ? { currentTime: element.currentTime || 0, playbackRate: element.playbackRate || 1, paused: element.paused }
+    ? {
+        currentTime: element.currentTime || 0,
+        playbackRate: element.playbackRate || 1,
+        paused: element.paused && !pausedByError,
+      }
     : null;
 }
 
@@ -91,6 +95,9 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
   const expiresAtMsRef = useRef(Number.POSITIVE_INFINITY);
   const releaseRef = useRef<(() => void) | null>(null);
   const oldReleasesRef = useRef<(() => void)[]>([]);
+  const playingRef = useRef(false);
+  // Chrome pauses an element that fails, before its error event. That is not the viewer's pause.
+  const pausedByErrorRef = useRef(false);
 
   const adopt = useCallback((key: string, next: MediaSource) => {
     if (releaseRef.current) oldReleasesRef.current.push(releaseRef.current);
@@ -105,6 +112,8 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     placeRef.current = null;
     swappedRef.current = false;
     hasLoadedRef.current = false;
+    playingRef.current = false;
+    pausedByErrorRef.current = false;
     expiresAtMsRef.current = Number.POSITIVE_INFINITY;
     optionsRef.current.onRecovered();
     const controller = new AbortController();
@@ -155,7 +164,7 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     renewalCountRef.current += 1;
     const controller = new AbortController();
     renewingRef.current = controller;
-    if (!swappedRef.current) placeRef.current = readPlace(elementRef.current);
+    if (!swappedRef.current) placeRef.current = readPlace(elementRef.current, pausedByErrorRef.current);
     try {
       const next = await optionsRef.current.renew(controller.signal);
       if (controller.signal.aborted || keyRef.current !== key) {
@@ -165,7 +174,7 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
       // The viewer may have paused or changed the speed during the fetch, also on an element in
       // error. Its position is not trusted then: `onSeeking` keeps the one sought.
       const element = elementRef.current;
-      const now = readPlace(element);
+      const now = readPlace(element, pausedByErrorRef.current);
       if (!swappedRef.current && now) {
         const held = element?.error ? placeRef.current : null;
         placeRef.current = held ? { ...now, currentTime: held.currentTime } : now;
@@ -186,7 +195,17 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     elementRef.current = element;
   }, []);
 
+  const onPlay = () => {
+    playingRef.current = true;
+    pausedByErrorRef.current = false;
+  };
+
+  const onPause = () => {
+    playingRef.current = false;
+  };
+
   const onError = () => {
+    if (playingRef.current && elementRef.current?.paused) pausedByErrorRef.current = true;
     if (!renewingRef.current) void renewLink();
   };
 
@@ -206,6 +225,8 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     hasLoadedRef.current = true;
     if (!swappedRef.current) return;
     swappedRef.current = false;
+    playingRef.current = false;
+    pausedByErrorRef.current = false;
     const place = placeRef.current;
     placeRef.current = null;
     const element = elementRef.current;
@@ -227,5 +248,5 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
 
   const src = source && source.key === mediaKey ? source.src : undefined;
 
-  return { src, mediaProps: { ref, src, onError, onSeeking, onLoadedMetadata, onPlaying }, tryAgain };
+  return { src, mediaProps: { ref, src, onPlay, onPause, onError, onSeeking, onLoadedMetadata, onPlaying }, tryAgain };
 }
