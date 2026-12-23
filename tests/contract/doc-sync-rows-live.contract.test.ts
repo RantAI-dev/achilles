@@ -184,18 +184,20 @@ forEveryDoor(({ door: open, target, unless }) => {
   test("the role is checked first, then the generation, then the content", async () => {
     const door = open();
     const doc = await door.doc();
-    const garbage = Uint8Array.of(9, 9, 9);
-    for (const role of ["viewer", "commenter"] as const) {
-      const member = await joinAs(door, doc, role);
-      member.socket.update(member.generation + 1, garbage);
-      await refused(member.socket, 4403, "permission_denied");
+    // Bytes that do not decode, and no bytes at all, are judged in the same order.
+    for (const content of [Uint8Array.of(9, 9, 9), new Uint8Array(0)]) {
+      for (const role of ["viewer", "commenter"] as const) {
+        const member = await joinAs(door, doc, role);
+        member.socket.update(member.generation + 1, content);
+        await refused(member.socket, 4403, "permission_denied");
+      }
+      const late = await joinAs(door, doc, "editor");
+      late.socket.update(late.generation + 1, content);
+      await refused(late.socket, 4409, "conflict");
+      const careless = await joinAs(door, doc, "editor");
+      careless.socket.update(careless.generation, content);
+      await refused(careless.socket, 4400, "invalid_request");
     }
-    const late = await joinAs(door, doc, "editor");
-    late.socket.update(late.generation + 1, garbage);
-    await refused(late.socket, 4409, "conflict");
-    const careless = await joinAs(door, doc, "editor");
-    careless.socket.update(careless.generation, garbage);
-    await refused(careless.socket, 4400, "invalid_request");
   });
 
   test("a viewer who sends a change the room already holds is still refused as not permitted", async () => {

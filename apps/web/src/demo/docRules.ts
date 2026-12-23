@@ -10,6 +10,7 @@
 import type * as Y from 'yjs';
 import { DocCodecError, type DocCodec, type PmNode, type YNode } from '../lib/docCodec';
 import { yChildToNode } from '../lib/docStateToPm';
+import { isPlainObject } from './handlers/chatShared';
 
 const REFUSED_KINDS: ReadonlySet<string> = new Set([
   'unknown_node',
@@ -28,10 +29,6 @@ const REFUSED_KINDS: ReadonlySet<string> = new Set([
 
 const ALLOWED_BAD_ATTRS: ReadonlySet<string> = new Set(['width', 'height', 'colwidth', 'rowspan']);
 const BLOB_SRC_RE = /^\/v1\/blobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function toMarks(format: Record<string, unknown>): NonNullable<PmNode['marks']> {
   const marks: NonNullable<PmNode['marks']> = [];
