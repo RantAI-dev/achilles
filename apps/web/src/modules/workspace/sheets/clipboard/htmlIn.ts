@@ -1,5 +1,5 @@
 import { cutText } from './cellText';
-import { readDeclarations, readStyleSheet, type Declarations, type StyleSheet } from './css';
+import { emptyStyleSheet, readDeclarations, readStyleSheet, type Declarations, type StyleSheet } from './css';
 import { readCell, rowDeclarations, type CellContext } from './htmlCell';
 import { isHidden } from './htmlText';
 import { createGrid, placeTable, type TableSource } from './htmlGrid';
@@ -46,7 +46,8 @@ function widths(table: Element, cols: number): (number | undefined)[] | undefine
     const style = column.getAttribute('style');
     const css = WIDTH.exec(style ? readDeclarations(style).get('width') ?? '' : '');
     const pixels = css ? Number(css[1]) * (css[2] === 'pt' ? 4 / 3 : 1) : Number(column.getAttribute('width') || NaN);
-    const size = pixels > 0 && pixels <= MAX_SIZE_PX ? Math.round(pixels) : undefined;
+    const rounded = Math.round(pixels);
+    const size = rounded > 0 && rounded <= MAX_SIZE_PX ? rounded : undefined;
     const span = Math.min(Number.parseInt(column.getAttribute('span') ?? '', 10) || 1, cols - sizes.length);
     for (let i = 0; i < span; i += 1) sizes.push(size);
   }
@@ -89,7 +90,7 @@ export function readHtml(html: string): ClipTable | null {
   const document = new DOMParser().parseFromString(cutText(html, MAX_INPUT), 'text/html');
   const root = document.documentElement;
   if (!root) return null;
-  const sheet: StyleSheet = { cell: new Map(), classes: new Map() };
+  const sheet = emptyStyleSheet();
   for (const style of document.querySelectorAll('style')) readStyleSheet(style.textContent ?? '', sheet);
   const context: CellContext = {
     sheet: withoutGridLines(sheet),

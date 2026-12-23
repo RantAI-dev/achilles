@@ -40,7 +40,7 @@ export function splitOutside(text: string, separator: (char: string) => boolean)
   return pieces;
 }
 
-const words = (value: string) => splitOutside(value, (c) => c === ' ' || c === '\t' || c === '\n').filter(Boolean);
+const words = (value: string) => splitOutside(value, (c) => ' \t\n\r\f'.includes(c)).filter(Boolean);
 
 /** The value without its quotes and CSS escapes. */
 export function unquote(value: string): string {
@@ -49,7 +49,9 @@ export function unquote(value: string): string {
   return inner.replace(/\\(?:([0-9a-fA-F]{1,6})\s?|([\s\S]))/g, (_, hex: string | undefined, char: string) => {
     if (hex === undefined) return char;
     const code = parseInt(hex, 16);
-    return String.fromCodePoint(code > 0 && code <= 0x10ffff ? code : 0xfffd);
+    // Half a surrogate pair is no character.
+    const character = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+    return String.fromCodePoint(character ? code : 0xfffd);
   });
 }
 
@@ -108,42 +110,68 @@ export function readDeclarations(text: string, into: Declarations = new Map()): 
   return into;
 }
 
-export interface StyleSheet { cell: Declarations; classes: Map<string, Declarations> }
-
-function withoutComments(text: string): string {
-  let out = '';
-  let from = 0;
-  for (;;) {
-    const open = text.indexOf('/*', from);
-    if (open < 0) return (out + text.slice(from)).replaceAll('<!--', ' ').replaceAll('-->', ' ');
-    out += `${text.slice(from, open)} `;
-    const close = text.indexOf('*/', open + 2);
-    from = close < 0 ? text.length : close + 2;
-  }
+export interface StyleSheet {
+  cell: Declarations;
+  classes: Map<string, Declarations>;
+  /** By class and property, how late in the stylesheet the value was said. */
+  ranks: Map<string, Map<string, number>>;
+  rules: number;
 }
 
-const SELECTOR = /^(?:td|(?:td)?\.([A-Za-z_-][\w-]*))$/;
+export const emptyStyleSheet = (): StyleSheet => ({ cell: new Map(), classes: new Map(), ranks: new Map(), rules: 0 });
+
+/** Takes comments out, but not what only looks like one inside a quoted value. */
+function withoutComments(text: string): string {
+  const pieces: string[] = [];
+  let quote = '';
+  let from = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === '\\') i += 1;
+    // A line break ends a string that was never closed.
+    else if (quote) quote = char === quote || char === '\n' || char === '\r' || char === '\f' ? '' : quote;
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === '/' && text[i + 1] === '*') {
+      pieces.push(text.slice(from, i), ' ');
+      const close = text.indexOf('*/', i + 2);
+      from = close < 0 ? text.length : close + 2;
+      i = from - 1;
+    }
+  }
+  pieces.push(text.slice(from));
+  return pieces.join('').replaceAll('<!--', ' ').replaceAll('-->', ' ');
+}
+
+// Tag names take any case, class names keep theirs.
+const SELECTOR = /^(?:[Tt][Dd]|(?:[Tt][Dd])?\.([A-Za-z_-][\w-]*))$/;
 
 function addRule(sheet: StyleSheet, selectors: string, body: string): void {
   if (selectors.trimStart().startsWith('@')) return;
   const declarations = readDeclarations(body);
   const names = selectors.split(',').map((selector) => selector.trim());
   // A rule that also names `body` sets the font of a whole document, as LibreOffice's does.
-  const documentWide = names.includes('body');
+  const documentWide = names.some((name) => name.toLowerCase() === 'body');
+  const rank = (sheet.rules += 1);
   for (const name of names) {
     const match = SELECTOR.exec(name);
     if (!match || (match[1] === undefined && documentWide)) continue;
     let target = sheet.cell;
+    let ranks: Map<string, number> | undefined;
     if (match[1] !== undefined) {
       target = sheet.classes.get(match[1]) ?? new Map();
       sheet.classes.set(match[1], target);
+      ranks = sheet.ranks.get(match[1]) ?? new Map();
+      sheet.ranks.set(match[1], ranks);
     }
-    for (const [name, value] of declarations) target.set(name, value);
+    for (const [property, value] of declarations) {
+      target.set(property, value);
+      ranks?.set(property, rank);
+    }
   }
 }
 
 /** The rules for `td` and for classes, which is how applications style a copied table. */
-export function readStyleSheet(text: string, sheet: StyleSheet = { cell: new Map(), classes: new Map() }): StyleSheet {
+export function readStyleSheet(text: string, sheet: StyleSheet = emptyStyleSheet()): StyleSheet {
   const css = withoutComments(text);
   let quote = '';
   let depth = 0;

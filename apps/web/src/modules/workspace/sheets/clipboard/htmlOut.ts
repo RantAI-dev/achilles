@@ -27,9 +27,11 @@ function cellHtml(cell: ClipCell | undefined, span: string): string {
   const text = toLf(cell.text);
   const css = cell.style ? styleToCss(cell.style) : [];
   // Without this a reader shows runs of spaces as one.
-  if (!cell.style?.wrap && /^ | $| {2}|\t/.test(text)) css.push('white-space:pre');
+  if (!cell.style?.wrap && /^ | $| {2}|\t| \n|\n /.test(text)) css.push('white-space:pre');
   const style = css.length ? attribute('style', css.join(';')) : '';
-  return `<td${span}${style}${valueAttributes(cell)}>${text.split('\n').map(escapeHtml).join(BREAK)}</td>`;
+  // A reader shows no line after a last break, so a text that ends in one needs one more.
+  const shown = text.split('\n').map(escapeHtml).join(BREAK) + (text.endsWith('\n') ? BREAK : '');
+  return `<td${span}${style}${valueAttributes(cell)}>${shown}</td>`;
 }
 
 /** Positions that a merge hides, and the span of each merge's first cell. */
