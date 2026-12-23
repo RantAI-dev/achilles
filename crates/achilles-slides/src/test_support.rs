@@ -25,8 +25,8 @@ thread_local! {
     static STEPS: Cell<usize> = const { Cell::new(0) };
 }
 
-/// The stored values, entries and blocks this thread read in `validate_changes`, the block recount
-/// included. Building the room state does not count.
+/// The stored values, entries and blocks this thread read in `validate_changes`, the block recounts
+/// of the estimate and of the cost included. Building the room state does not count.
 #[cfg(any(test, feature = "test-support"))]
 pub fn steps() -> usize {
     STEPS.with(Cell::get)
