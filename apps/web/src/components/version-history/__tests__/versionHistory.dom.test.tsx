@@ -251,8 +251,8 @@ describe('restoring', () => {
     mountPanel(ONBOARDING_ID);
     await rows();
     await restoreOldest();
-    await waitFor(() => expect(status().textContent).toContain(RESTORED));
-    expect(status().textContent).toContain('Equipment steps added');
+    const named = 'Restored. The text it replaced is kept as "Equipment steps added".';
+    await waitFor(() => expect(status().textContent).toBe(named));
     expect(screen.queryByRole('button', { name: 'Name it' }) === null).toBe(true);
   });
 
