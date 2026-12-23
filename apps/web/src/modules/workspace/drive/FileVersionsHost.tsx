@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useAccess } from '../../../api/AccessProvider';
+import { useSessionEpoch } from '../../../api/RuntimeProvider';
 import { FileVersionHistoryPanel } from '../../../components/version-history/file/FileVersionHistoryPanel';
 import { useAchilles } from '../../../store/AchillesContext';
 import type { DriveUploadsHandle } from '../uploads/driveUploadsHook';
@@ -23,13 +24,15 @@ interface FileVersionsHostProps {
 
 /**
  * Holds the version history and the "Upload new version" picker above the Drive's screens, so they
- * stay while the list or the open file behind them changes. Both close with another file or person.
+ * stay while the list or the open file behind them changes. The history closes with another file or
+ * person; a chosen file is dropped only with another person.
  */
 export const FileVersionsHost: React.FC<FileVersionsHostProps> = ({ uploads, children }) => {
   const { canAccess, route, uploadLimits } = useAccess();
   // A hybrid door would else ask the demo door about the server's files.
   const backed = canAccess('drive.versions') && route('drive.versions') === route('workspace');
   const { currentUser, activeAssetId } = useAchilles();
+  const epoch = useSessionEpoch();
   const screenKey = `${currentUser.id}/${activeAssetId}`;
   const [target, setTarget] = useState<Target | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -42,7 +45,11 @@ export const FileVersionsHost: React.FC<FileVersionsHostProps> = ({ uploads, chi
     },
   }).current;
 
-  const picker = useVersionFilePick({ screenKey, upload: uploads.enqueueVersion, finalFocus });
+  const picker = useVersionFilePick({
+    personKey: `${currentUser.id}/${epoch}`,
+    upload: uploads.enqueueVersion,
+    finalFocus,
+  });
   const here = target?.screenKey === screenKey && backed;
   // While rendering, so the panel never asks about a file or a person it was not opened for.
   if (historyOpen && !here) setHistoryOpen(false);
