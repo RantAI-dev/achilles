@@ -118,14 +118,13 @@ export const DOC_SYNC = "docs.versions";
 /** Registers `suite` for the server, the demo and the fake room. */
 export function forEveryDoor(suite: (doors: Doors) => void): void {
   describeContract(DOC_SYNC, (target) => {
-    const places: DocSocket[] = [];
+    const opened: DocSocket[] = [];
     afterEach(async () => {
-      for (const socket of places.splice(0)) {
-        socket.close();
-        await socket.closedWithin();
-      }
+      const sockets = opened.splice(0);
+      for (const socket of sockets) socket.close();
+      await Promise.all(sockets.map((socket) => socket.closedWithin()));
     });
-    suite({ door: () => apiDoor(target(), places), target, unless: (_, register) => register() });
+    suite({ door: () => apiDoor(target(), opened), target, unless: (_, register) => register() });
   });
   describe(`${DOC_SYNC} (fake room)`, () => {
     const rooms = new Map<string, FakeRoom>();
@@ -155,8 +154,8 @@ async function openSocket(path: string, open: OpenSocket): Promise<DocSocket> {
   return socket;
 }
 
-/** `places` collects the sockets that `fillPlaces` leaves open, for the caller to close. */
-export function apiDoor(target: ContractTarget, places: DocSocket[]): SyncDoor {
+/** `opened` collects every socket of this door, for the caller to close. */
+export function apiDoor(target: ContractTarget, opened: DocSocket[]): SyncDoor {
   const door: SyncDoor = {
     kind: target.name,
     async doc() {
@@ -174,7 +173,11 @@ export function apiDoor(target: ContractTarget, places: DocSocket[]): SyncDoor {
       return who;
     },
     ticket: (who, doc) => docTicket(target, personOf(who), doc.id),
-    open: (doc) => openSocket(`${CRDT}/${doc.id}/ws`, target.openSocket),
+    async open(doc) {
+      const socket = await openSocket(`${CRDT}/${doc.id}/ws`, target.openSocket);
+      opened.push(socket);
+      return socket;
+    },
     state: (doc) => fetchState(target, personOf(doc.owner), doc.id),
     async setRole(who, doc, role) {
       const grantId = (who as ApiWho).grants.get(doc.id);
@@ -210,7 +213,6 @@ export function apiDoor(target: ContractTarget, places: DocSocket[]): SyncDoor {
       for (let place = 0; place < PLACES; place += 1) {
         const joined = await enter(door, who, doc);
         open.push(joined);
-        places.push(joined.socket);
       }
       return async () => {
         const first = open.shift();
