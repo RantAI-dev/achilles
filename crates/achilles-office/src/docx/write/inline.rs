@@ -1,14 +1,13 @@
 //! Inline content to runs and hyperlinks.
 
 use std::borrow::Cow;
-use std::fmt::Write as _;
-use std::net::Ipv6Addr;
 
-use achilles_doc_codec::{PmMark, PmNode, validate_url};
+use achilles_doc_codec::{PmMark, PmNode};
 use serde_json::Value;
 
 use crate::docx::write::{DOCUMENT_PART, State, attr_str, clean, val};
 use crate::error::OfficeError;
+use crate::ooxml::address::{Address, address};
 use crate::ooxml::relationship;
 use crate::ooxml::xml_out::XmlWriter;
 
@@ -77,79 +76,6 @@ fn piece(node: &PmNode) -> Option<Piece<'_>> {
         look: Look::of(&node.marks),
         link,
     })
-}
-
-/// Where a link leads once its address is cleaned the way a browser cleans it.
-enum Address {
-    External(String),
-    /// A path or fragment of this application, which means nothing outside it.
-    Internal,
-    Refused,
-}
-
-fn address(href: &str) -> Address {
-    let cleaned: String = href
-        .trim_matches(|ch: char| ch <= ' ')
-        .chars()
-        .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
-        .collect();
-    if validate_url(&cleaned).is_err() {
-        Address::Refused
-    } else if cleaned.starts_with(['/', '#']) {
-        Address::Internal
-    } else {
-        Address::External(uri_reference(&clean(&cleaned)))
-    }
-}
-
-/// The address as a relationship `Target` may hold it: every byte a URI reference (RFC 3986)
-/// may not hold where it stands is percent-encoded. An escape already there is kept.
-fn uri_reference(address: &str) -> String {
-    let address = forward_slashes(address);
-    let brackets = ip_literal(&address);
-    let fragment = address.find('#');
-    let bytes = address.as_bytes();
-    let mut written = String::with_capacity(bytes.len());
-    for (at, &byte) in bytes.iter().enumerate() {
-        let held = match byte {
-            b'%' => bytes
-                .get(at + 1..at + 3)
-                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit)),
-            // The first starts the fragment, which may not hold another.
-            b'#' => fragment == Some(at),
-            b'[' | b']' => brackets.is_some_and(|brackets| brackets.contains(&at)),
-            _ => byte.is_ascii_alphanumeric() || b"-._~:/?@!$&'()*+,;=".contains(&byte),
-        };
-        if held {
-            written.push(char::from(byte));
-        } else {
-            // Writing to a `String` cannot fail.
-            let _ = write!(written, "%{byte:02X}");
-        }
-    }
-    written
-}
-
-/// A browser reads `\` as `/` before the query of an http or https address. Encoded as it
-/// stands, it would be part of a name, and the link could lead to another host.
-fn forward_slashes(address: &str) -> String {
-    let web = address.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")
-    });
-    let end = address.find(['?', '#']).unwrap_or(address.len());
-    let (path, rest) = address.split_at(if web { end } else { 0 });
-    format!("{}{rest}", path.replace('\\', "/"))
-}
-
-/// Where the brackets round an IP literal host stand, if the address has such a host.
-fn ip_literal(address: &str) -> Option<[usize; 2]> {
-    let (scheme, rest) = address.split_once(':')?;
-    let authority = rest.strip_prefix("//")?.split(['/', '?', '#']).next()?;
-    let host = authority.rsplit('@').next()?;
-    let (inside, port) = host.strip_prefix('[')?.split_once(']')?;
-    inside.parse::<Ipv6Addr>().ok()?;
-    let open = scheme.len() + "://".len() + authority.len() - host.len();
-    (port.is_empty() || port.starts_with(':')).then_some([open, open + 1 + inside.len()])
 }
 
 impl State {

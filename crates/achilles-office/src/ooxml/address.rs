@@ -1,24 +1,49 @@
-//! The address of an outside link as a relationship `Target` may hold it. The Word writer of
-//! achilles-office has the same rule, private there.
+//! Where a link of a written file leads, and how its relationship `Target` spells it. One rule for
+//! the Word and the PowerPoint writer.
 
+use std::fmt::Write as _;
 use std::net::Ipv6Addr;
 
-/// A URL that passed the codec's rule, cleaned as that rule cleans it and written as a URI
-/// reference (RFC 3986), which an Office reader insists on. Nothing for a path or fragment of this
-/// application, which means nothing outside it.
-pub(super) fn address(href: &str) -> Option<String> {
+use achilles_doc_codec::validate_url;
+
+use crate::xml::is_xml_char;
+
+/// Where a link leads once its address is cleaned the way a browser cleans it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Address {
+    /// Outside, as a URI reference.
+    External(String),
+    /// A path or fragment of this application, which means nothing outside it.
+    Internal,
+    /// The URL rule of the documents does not allow it.
+    Refused,
+}
+
+/// The rule is applied here too, so that no writer can forget it.
+#[must_use]
+pub fn address(href: &str) -> Address {
     let cleaned: String = href
         .trim_matches(|ch: char| ch <= ' ')
         .chars()
         .filter(|ch| !matches!(ch, '\t' | '\n' | '\r'))
         .collect();
-    (!cleaned.starts_with(['/', '#'])).then(|| encoded(&forward_slashes(&cleaned)))
+    if validate_url(&cleaned).is_err() {
+        Address::Refused
+    } else if cleaned.starts_with(['/', '#']) {
+        Address::Internal
+    } else {
+        let held = |ch| if is_xml_char(ch) { ch } else { ' ' };
+        Address::External(uri_reference(
+            &cleaned.chars().map(held).collect::<String>(),
+        ))
+    }
 }
 
-/// Every byte that may not stand where it does is percent-encoded; an escape already there is
-/// kept.
-fn encoded(address: &str) -> String {
-    let brackets = ip_literal(address);
+/// The address as a relationship `Target` may hold it: every byte a URI reference (RFC 3986)
+/// may not hold where it stands is percent-encoded. An escape already there is kept.
+fn uri_reference(address: &str) -> String {
+    let address = forward_slashes(address);
+    let brackets = ip_literal(&address);
     let fragment = address.find('#');
     let bytes = address.as_bytes();
     let mut written = String::with_capacity(bytes.len());
@@ -35,14 +60,15 @@ fn encoded(address: &str) -> String {
         if held {
             written.push(char::from(byte));
         } else {
-            written.push_str(&format!("%{byte:02X}"));
+            // Writing to a `String` cannot fail.
+            let _ = write!(written, "%{byte:02X}");
         }
     }
     written
 }
 
 /// A browser reads `\` as `/` before the query of an http or https address. Encoded as it
-/// stands, the link could lead to another host.
+/// stands, it would be part of a name, and the link could lead to another host.
 fn forward_slashes(address: &str) -> String {
     let web = address.split_once(':').is_some_and(|(scheme, _)| {
         scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")

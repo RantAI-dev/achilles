@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 
 use achilles_office::OfficeError;
+use achilles_office::ooxml::address::{Address, address};
 use achilles_office::ooxml::package_write::PackageWriter;
 use achilles_office::ooxml::relationship::kind;
 use achilles_slide_codec::deck::Deck;
 use achilles_slide_codec::paint::Link;
 
-use super::address::address;
 use crate::{PictureFile, PictureKind};
 
 /// What all pages of one file share.
@@ -122,8 +122,9 @@ impl<'a, 'd> PageRefs<'a, 'd> {
     ) -> Result<Option<(String, Option<&'static str>)>, OfficeError> {
         let (name, target, action) = match link {
             Link::Href(href) => match address(href) {
-                Some(address) => ("hyperlink", address, None),
-                None => return Ok(None),
+                Address::External(address) => ("hyperlink", address, None),
+                // A path of this application means nothing outside it.
+                Address::Internal | Address::Refused => return Ok(None),
             },
             Link::Page(page) => match self.shared.slides.get(page.as_str()) {
                 Some(part) if self.jumps => {
