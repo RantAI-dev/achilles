@@ -118,3 +118,41 @@ fn new_blocks_deleted_in_the_same_update_are_joined_one_at_a_time() {
     assert_eq!(moved, MOVED);
     assert_eq!(cost, WALKED + 40_000 + moved / MOVES_PER_COPY);
 }
+
+/// The cost of `count` strings of `text`, each written right after the one before.
+fn typed(count: u32, text: &str) -> (Room, Vec<u8>) {
+    let blocks = (0..count).map(|at| {
+        let kind = encoder::ContentSpec::Text(text.to_owned());
+        let spec = match at.checked_sub(1) {
+            Some(before) => {
+                let units = u32::try_from(text.encode_utf16().count()).unwrap();
+                encoder::BlockSpec::inherited((CLIENT, before * units + units - 1), kind)
+            }
+            None => encoder::BlockSpec::root(kind, "body"),
+        };
+        encoder::RawBlock::item(spec)
+    });
+    let update = encoder::UpdateSpec::one_client(CLIENT, 0, blocks.collect()).encode();
+    (Room::load(document(SERVER)), update)
+}
+
+#[test]
+fn text_in_many_blocks_is_charged_every_copy_of_it() {
+    // Each of the strings joined is copied once for itself and once for each before it.
+    const COUNT: u32 = 129;
+    let copies = u64::from(COUNT) * u64::from(COUNT - 1) / 2;
+    let cost = |text: &str| {
+        let (room, update) = typed(COUNT, text);
+        (room.cost(&update), room, update)
+    };
+    let (one, _, _) = cost("x");
+    let (long, room, update) = cost(&"x".repeat(32));
+    // Two bytes a unit: what is copied is bytes.
+    let (wide, _, _) = cost(&"é".repeat(16));
+
+    let charged = |bytes: u64| copies * bytes / CHARS_PER_COPY;
+    assert_eq!(long - charged(32), one - charged(1));
+    assert_eq!(wide, long);
+    assert!(room.check(&update, long).is_ok());
+    assert!(room.check(&update, long - 1).is_err());
+}
