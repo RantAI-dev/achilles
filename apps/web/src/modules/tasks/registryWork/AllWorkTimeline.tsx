@@ -23,6 +23,8 @@ export interface AllWorkTimelineProps {
   projects: TaskProject[];
   customTypes: CustomWorkType[];
   onOpen: (id: string) => void;
+  /** Every item on screen, so bars in different groups share one time scale. */
+  scaleItems?: TaskItem[];
 }
 
 export const AllWorkTimeline: React.FC<AllWorkTimelineProps> = ({
@@ -31,13 +33,15 @@ export const AllWorkTimeline: React.FC<AllWorkTimelineProps> = ({
   projects,
   customTypes,
   onOpen,
+  scaleItems = items,
 }) => {
   const scheduled = items
     .filter((item) => item.dueDate)
     .slice()
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || (a.key ?? a.id).localeCompare(b.key ?? b.id));
   const unscheduled = items.filter((item) => !item.dueDate);
-  const dates = scheduled
+  const dates = scaleItems
+    .filter((item) => item.dueDate)
     .flatMap((item) => [item.startDate, item.dueDate])
     .filter((value): value is string => !!value && toMs(value) !== null)
     .sort();

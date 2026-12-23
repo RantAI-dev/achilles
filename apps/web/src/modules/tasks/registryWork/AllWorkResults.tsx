@@ -41,12 +41,14 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
   onToggleSelect,
   onOpen,
   onMove,
-}) => (
+}) => {
+  const itemsOf = (some: QueryRow[]) =>
+    some.map((row) => itemById.get(row.id)).filter((item): item is TaskItem => !!item);
+  const shown = itemsOf(rows);
+  return (
   <GroupedResults rows={rows} groups={groups} context={context}>
     {(groupRows, label) => {
-      const items = groupRows
-        .map((row) => itemById.get(row.id))
-        .filter((item): item is TaskItem => !!item);
+      const items = itemsOf(groupRows);
       return (
         <div className="space-y-2">
           {layout === 'List' && (
@@ -75,6 +77,7 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
               onToggleSelect={onToggleSelect}
               onOpen={onOpen}
               onMove={onMove}
+              compact={groups.length > 0}
             />
           )}
           {layout === 'Timeline' && (
@@ -84,10 +87,12 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
               projects={projects}
               customTypes={customTypes}
               onOpen={onOpen}
+              scaleItems={shown}
             />
           )}
         </div>
       );
     }}
   </GroupedResults>
-);
+  );
+};

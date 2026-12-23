@@ -89,7 +89,7 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
   const readOnlyReason = workLinksReadOnlyReason(detail, app.currentUser.orgRole);
   const itemRef = useRef(detail.id);
   const actorRef = useRef(actorKey);
-  const initialProduct = () => detail.productIds[0] ?? '';
+  const initialProduct = detail.productIds[0] ?? '';
   const [productId, setProductId] = useState(initialProduct);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
@@ -100,14 +100,13 @@ export const WorkRelationsFeatureLinks: React.FC<WorkRelationsFeatureLinksProps>
     if (detail.id === itemRef.current && actorKey === actorRef.current) return;
     itemRef.current = detail.id;
     actorRef.current = actorKey;
-    setProductId(initialProduct());
+    setProductId(initialProduct);
     setQuery('');
     setError('');
     setNotice('');
     setConflict(false);
-    // Reset only when the item or acting scope changes; version refreshes keep the draft.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail.id, actorKey]);
+    // The guard above limits this to a new item or acting scope; version refreshes keep the draft.
+  }, [detail.id, actorKey, initialProduct]);
 
   const search = useRelationFeatureSearch(productId, query, canManage && Boolean(productId));
   const results = useMemo(

@@ -60,7 +60,11 @@ export const GroupingDialog: React.FC<GroupingDialogProps> = ({
             ? current.bucket
             : 'day'
           : 'value';
-      const entry: Grouping = { field, direction: current?.direction ?? 'asc', bucket };
+      // Priority reads from most urgent down unless someone flips it.
+      const natural = (key: Field) => (key === 'priority' ? 'desc' : 'asc');
+      const flipped = current && current.direction !== natural(current.field);
+      const direction = flipped ? current.direction : natural(field);
+      const entry: Grouping = { field, direction, bucket };
       if (index === 0) return [entry, ...(previous[1] ? [previous[1]] : [])];
       if (!previous[0]) return [entry];
       return [previous[0], entry];

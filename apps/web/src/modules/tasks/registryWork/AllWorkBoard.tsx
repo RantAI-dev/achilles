@@ -22,6 +22,8 @@ export interface AllWorkBoardProps {
   onToggleSelect: (id: string, checked: boolean) => void;
   onOpen: (id: string) => void;
   onMove: (id: string, status: TaskStatus) => void;
+  /** Drawn once per group, so empty columns stay short. */
+  compact?: boolean;
 }
 
 function columnOf(task: TaskItem): number {
@@ -41,6 +43,7 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
   onToggleSelect,
   onOpen,
   onMove,
+  compact = false,
 }) => {
   const [dragId, setDragId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
@@ -78,7 +81,8 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
               setDragId(null);
             }}
             className={cn(
-              'flex min-h-[320px] flex-col gap-2 rounded-xl p-1.5 transition-colors duration-150',
+              compact ? 'min-h-24' : 'min-h-[320px]',
+              'flex flex-col gap-2 rounded-xl p-1.5 transition-colors duration-150',
               target && 'bg-hover',
             )}
           >

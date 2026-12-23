@@ -262,32 +262,47 @@ export function removeRuleAtPath(clause: Clause, path: number[]): Clause {
   return children.length ? { ...clause, children } : emptyExplorer().where;
 }
 
-const OP_CHARS: Partial<Record<Operator, string>> = {
-  '=': '=',
-  '!=': '!=',
+const OPERATOR_LABELS: Record<Operator, string> = {
+  '=': 'is',
+  '!=': 'is not',
+  IN: 'is any of',
+  'NOT IN': 'is none of',
   '~': 'contains',
   '!~': 'does not contain',
-  '<': 'before',
-  '>': 'after',
-  '<=': 'on or before',
-  '>=': 'on or after',
+  '<': 'is before',
+  '>': 'is after',
+  '<=': 'is on or before',
+  '>=': 'is on or after',
+  'IS EMPTY': 'is empty',
+  'IS NOT EMPTY': 'is not empty',
+};
+
+const ORDERED = new Set<Operator>(['<', '>', '<=', '>=']);
+
+/** Plain words for people who never type a query. Only dates come before or after something. */
+export function operatorLabel(op: Operator, field: Field, context: QueryContext): string {
+  return ORDERED.has(op) && fieldKind(field, context) !== 'date' ? op : OPERATOR_LABELS[op];
+}
+
+const FUNCTION_LABELS: Record<string, string> = {
+  'currentuser()': 'me',
+  'today()': 'today',
+  'startofweek()': 'start of week',
+  'endofweek()': 'end of week',
+  'startofmonth()': 'start of month',
+  'endofmonth()': 'end of month',
 };
 
 export function ruleSummary(rule: Rule, context: QueryContext): string {
   const field = fieldTitle(rule.field, context);
-  if (rule.op === 'IS EMPTY') return `${field} is empty`;
-  if (rule.op === 'IS NOT EMPTY') return `${field} is not empty`;
   const values = rule.values
     .map((value) =>
-      fieldKind(rule.field, context) === 'choice' ? choiceLabel(rule.field, value, context) : value,
+      FUNCTION_LABELS[value.trim().toLowerCase()] ??
+      (fieldKind(rule.field, context) === 'choice' ? choiceLabel(rule.field, value, context) : value),
     )
     .join(', ');
   if (rule.op === '=') return `${field}: ${values}`;
-  if (rule.op === '!=') return `${field} is not ${values}`;
-  if (rule.op === 'IN') return `${field} is any of ${values}`;
-  if (rule.op === 'NOT IN') return `${field} is none of ${values}`;
-  const op = fieldKind(rule.field, context) === 'number' ? rule.op : OP_CHARS[rule.op] ?? rule.op;
-  return `${field} ${op} ${values}`;
+  return `${field} ${operatorLabel(rule.op, rule.field, context)} ${values}`.trim();
 }
 
 export interface ChipEntry {
