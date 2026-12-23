@@ -11,6 +11,7 @@ export const FILE_VERSION_TEXT = {
   question: 'The current version stays in the history.',
   restored: (from: number, made: number) =>
     `Version ${from} is restored as version ${made}. The version it replaced stays in the history.`,
+  nowCurrent: (version: number) => `Version ${version} is now the current version.`,
   newer: 'This file has a newer version now. Check the list, then decide again.',
   changed: 'This file changed while restoring. Check the current list.',
   // The server may still be committing when the list is read, so this says no more than the list does.

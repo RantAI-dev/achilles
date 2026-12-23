@@ -3,6 +3,7 @@ import { onlineManager } from '@tanstack/react-query';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { restoreFileVersion, setFileVersionPin, listFileVersions } from '../../../../api/clients/fileVersions';
+import type { TransportRequest } from '../../../../api/http';
 import { newVersion, newFile, ENGINEERING_SPACE } from '../../../../demo/__tests__/fileVersionsHarness';
 import {
   click,
@@ -192,6 +193,78 @@ describe('restore', () => {
     await press('Restore this version');
     await press('Restore this version');
     await alert('The file has not changed so far. Open the history again and look before you retry.');
+  });
+});
+
+describe('Cancel while the change is on its way', () => {
+  /** Holds the write back until the test lets it go. */
+  function held(method: string, ending: RegExp) {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const script = async (req: TransportRequest, pass: () => Promise<unknown>) => {
+      if (is(req, method, ending)) await gate;
+      return pass();
+    };
+    return { script, release: () => act(async () => release()) };
+  }
+  const heading = () => screen.getByRole('heading', { level: 3 }).textContent;
+  const download = () => screen.getByRole('button', { name: 'Download' });
+
+  for (const [way, cancel] of [
+    ['Cancel', () => click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['Escape', () => userEvent.keyboard('{Escape}')],
+  ] as const) {
+    it(`only tells what a restore did after ${way}`, async () => {
+      const w = await threeVersions();
+      const write = held('POST', RESTORE);
+      await openPanel(w.alex, w.file.id, write.script);
+      await chooseRow(1);
+      await press('Restore this version');
+      await waitFor(() => expect(focused().textContent).toBe('Cancel'));
+      await click(screen.getByRole('button', { name: 'Restore this version' }));
+      screen.getByRole('button', { name: 'Cancel' }).focus();
+      await cancel();
+      download().focus();
+      await write.release();
+      await waitFor(() => expect(message().textContent).toBe('Version 4 is now the current version.'));
+      await waitFor(async () => expect((await rows()).length).toBe(4));
+      expect(heading()).toBe('Version 1');
+      expect(focused() === download()).toBe(true);
+    });
+  }
+
+  it('only tells that a version is no longer kept', async () => {
+    const w = await threeVersions(40);
+    const [, second] = await versions(w);
+    await setFileVersionPin(w.alex.transport, w.file.id, second.id, true);
+    w.store.nowMs = () => Date.now();
+    const write = held('PATCH', PIN);
+    await openPanel(w.alex, w.file.id, write.script);
+    await chooseRow(2);
+    await press('Stop keeping');
+    await press('Stop keeping');
+    await click(screen.getByRole('button', { name: 'Cancel' }));
+    download().focus();
+    await write.release();
+    await waitFor(() => expect(message().textContent).toBe('Version 2 is no longer kept forever.'));
+    expect(heading()).toBe('Version 2');
+    expect(focused() === download()).toBe(true);
+  });
+
+  it('says a refusal without taking the focus', async () => {
+    const w = await threeVersions();
+    const write = held('POST', RESTORE);
+    await openPanel(w.alex, w.file.id, write.script);
+    await chooseRow(1);
+    await press('Restore this version');
+    await click(screen.getByRole('button', { name: 'Restore this version' }));
+    await click(screen.getByRole('button', { name: 'Cancel' }));
+    download().focus();
+    await newVersion(w.jordan, w.file.id, { filename: 'plan-final.pdf', text: 'from Jordan' });
+    await write.release();
+    await alert(NEWER);
+    expect(heading()).toBe('Version 1');
+    expect(focused() === download()).toBe(true);
   });
 });
 
