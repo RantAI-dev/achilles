@@ -96,6 +96,7 @@ function applyRetention(ctx: RequestContext, asset: AssetRecord): void {
     if (blobId === null || demoBlobInUse(ctx, asset.orgId, blobId)) continue;
     freedBytes += ctx.store.chat.blobs.get(blobId)?.sizeBytes ?? 0;
     ctx.store.chat.blobs.delete(blobId);
+    files.multipart.uploads.delete(blobId);
     files.recordReclaim(asset.orgId, blobId);
   }
   const versionNumbers = removed.map((version) => version.versionNumber).sort((a, b) => a - b);
