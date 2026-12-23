@@ -104,7 +104,14 @@ for your own, after the commit; `0x05` AWARENESS `[JSON]` with the sender's `con
 `displayName` and `role` from its session (never from its payload) and its `state`, which is
 `null` when it leaves or clears; `0x06` ERROR `[JSON {"code"}]`, sent just before every `44xx`
 close; `0x07` COMMENTS `[JSON {"threadId","change"}]` when a comment thread changed, `change` being
-`created`, `updated` or `deleted`.
+`created`, `updated` or `deleted`; `0x08` ROLE `[role byte]` when your own role changed while the
+socket stays open. Ignore a tag you do not know.
+
+ROLE follows a recheck that finds a raised role, or a commenter lowered to viewer. Take the role over
+in place and keep the socket, the document and the queue. It is not sent when the role is the same,
+and an editor who is lowered gets a `4403` close instead. A ROLE still queued when that close comes
+is dropped, so the lowering wins. A client that ignores ROLE keeps the role of its SYNC until it joins
+again. The role is only for the screen: the server judges every UPDATE by the role the room holds.
 
 COMMENTS goes only to members whose role is commenter or editor, as the room holds it after its
 last recheck, so a commenter just lowered to viewer may still get one. It holds no comment text:

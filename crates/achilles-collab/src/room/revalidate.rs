@@ -17,7 +17,8 @@ use uuid::Uuid;
 
 use super::{Checked, Room};
 use crate::access::{AccessCheck, AccessError, DocRole};
-use crate::protocol::{CLOSE_FORBIDDEN, Close};
+use crate::outbox::PushError;
+use crate::protocol::{CLOSE_FORBIDDEN, CLOSE_TRY_AGAIN_LATER, Close, encode_role_frame};
 use crate::transport::BoxFuture;
 
 /// Checks of one room in flight at once.
@@ -198,11 +199,13 @@ impl Room {
     }
 
     /// Applies a round's answers. A member whose access is gone, moved to another org, or dropped
-    /// from editor is closed 4403; a member whose check was unavailable keeps its access.
+    /// from editor is closed 4403; any other change of role is applied in place and told to the
+    /// member. A member whose check was unavailable keeps its access.
     /// Returns whether every member still present got an answer: an unavailable check
     /// says no, a member who left meanwhile says nothing.
     pub(crate) fn apply_checks(&mut self, results: Vec<Checked>) -> bool {
         let mut forbidden = Vec::new();
+        let mut overflow = Vec::new();
         let mut finished = true;
         for (conn, answer) in results {
             let org_id = self.org_id;
@@ -218,13 +221,21 @@ impl Room {
                     {
                         forbidden.push(conn);
                     } else {
-                        member.role = access.role;
                         member.display_name = access.display_name;
+                        if member.role != access.role {
+                            member.role = access.role;
+                            let frame = encode_role_frame(access.role).into();
+                            if let Err(PushError::Full) = member.outbox.push(frame) {
+                                overflow.push(conn);
+                            }
+                        }
                     }
                 }
             }
         }
         self.close_conns(forbidden, Close::coded(CLOSE_FORBIDDEN));
+        // A member that missed its new role joins again and gets it with its SYNC.
+        self.close_conns(overflow, Close::plain(CLOSE_TRY_AGAIN_LATER));
         finished
     }
 }
@@ -343,6 +354,7 @@ mod tests {
     use crate::config::CollabConfig;
     use crate::manager::Shared;
     use crate::outbox::Outbox;
+    use crate::protocol::TAG_ROLE;
     use crate::room::Sizes;
     use crate::room::members::{Member, Members};
     use crate::rooms::{Caps, Rooms};
@@ -608,6 +620,75 @@ mod tests {
             !done_rx.try_recv().expect("the waiter fired"),
             "a panicked or vanished round did not finish"
         );
+    }
+
+    /// Applies one answer that gives the member `role`.
+    fn answer(room: &mut Room, conn: Uuid, role: DocRole) {
+        let access = DocumentAccess {
+            org_id: room.org_id,
+            kind: achilles_core::asset_kind::AssetKind::Doc,
+            role,
+            display_name: "Ada".to_owned(),
+        };
+        room.apply_checks(vec![(conn, Ok(Some(access)))]);
+    }
+
+    #[tokio::test]
+    async fn a_role_changed_in_place_is_told_to_that_member_once() {
+        for (held, given, byte) in [
+            (DocRole::Viewer, DocRole::Editor, 2),
+            (DocRole::Commenter, DocRole::Editor, 2),
+            (DocRole::Viewer, DocRole::Commenter, 1),
+            (DocRole::Commenter, DocRole::Viewer, 0),
+        ] {
+            let (mut room, conn, outbox, _done_rx, _check_tx) = room_with_member();
+            room.members.get_mut(&conn).unwrap().role = held;
+            answer(&mut room, conn, given);
+            answer(&mut room, conn, given);
+            assert_eq!(room.members.get(&conn).unwrap().role, given);
+            assert_eq!(
+                outbox.pop(),
+                Some(DocOutbound::Binary(vec![TAG_ROLE, byte].into())),
+                "{held:?} to {given:?}"
+            );
+            assert_eq!(outbox.pop(), None, "the same role again says nothing");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_editor_lowered_right_after_a_raise_gets_only_the_close() {
+        let (mut room, conn, outbox, _done_rx, _check_tx) = room_with_member();
+        room.members.get_mut(&conn).unwrap().role = DocRole::Viewer;
+        answer(&mut room, conn, DocRole::Editor);
+        answer(&mut room, conn, DocRole::Viewer);
+        assert!(room.members.get(&conn).is_none());
+        let error = crate::protocol::encode_server_frame(&crate::protocol::ServerFrame::Error {
+            code: "permission_denied".to_owned(),
+        });
+        assert_eq!(outbox.pop(), Some(DocOutbound::Binary(error.into())));
+        assert!(matches!(
+            outbox.pop(),
+            Some(DocOutbound::Close {
+                code: CLOSE_FORBIDDEN,
+                ..
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_member_whose_queue_cannot_take_its_new_role_joins_again() {
+        let (mut room, conn, outbox, _done_rx, _check_tx) = room_with_member();
+        room.members.get_mut(&conn).unwrap().role = DocRole::Viewer;
+        outbox.push(vec![0; 1024].into()).unwrap();
+        answer(&mut room, conn, DocRole::Editor);
+        assert!(room.members.get(&conn).is_none());
+        assert!(matches!(
+            outbox.pop(),
+            Some(DocOutbound::Close {
+                code: CLOSE_TRY_AGAIN_LATER,
+                ..
+            })
+        ));
     }
 
     /// Records concurrency and holds every check on a gate until the test opens it.
