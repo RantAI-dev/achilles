@@ -95,11 +95,7 @@ async fn waiting_updates_hold_back_a_leave_an_edit_and_a_shutdown_for_one_apply_
     settle().await;
     rig.handler.open(21);
 
-    within("the edit's ACK", async {
-        ben.expect_update().await;
-        ben.expect_ack().await
-    })
-    .await;
+    // The shutdown reaches the sockets itself, so the answer to the edit may never be read.
     closed(&mut ben, 1001).await;
     within("the shutdown", shutdown).await.unwrap();
     assert_eq!(rig.handler.applies(), [90, 21, 2]);
@@ -124,6 +120,7 @@ async fn a_new_heavy_update_goes_behind_the_waiting_ones() {
     rig.handler.open(21);
     rig.applying(22).await;
     assert_eq!(rig.handler.checks_of(23), 1, "checked, and parked behind");
+    assert_eq!(rig.handler.applies(), [90, 21, 22]);
     rig.handler.open(22);
     rig.applying(23).await;
 }
