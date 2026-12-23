@@ -211,29 +211,29 @@ describe('a reader that throws', () => {
   });
 });
 
+const ways = [
+  [
+    'throws',
+    (): PmNode[] => {
+      throw new Error('bad reader');
+    },
+  ],
+  ['returns nothing', () => undefined as unknown as PmNode[]],
+] as const;
+
+/** A live document whose reader can be broken and mended, then cut off so that changes stay unsent. */
+async function failing(fail: () => PmNode[]) {
+  const state = { broken: false };
+  const s = await live((doc, updates) => (state.broken ? fail() : readSheet(doc, updates)));
+  await s.cutOff();
+  const set = async (key: string, value: string) => {
+    cellsOf(docOf(s.session)).set(key, value);
+    await s.h.advance(300);
+  };
+  return { ...s, state, set };
+}
+
 describe('the tab keeps the text read well when the reader fails later', () => {
-  const ways = [
-    [
-      'throws',
-      (): PmNode[] => {
-        throw new Error('bad reader');
-      },
-    ],
-    ['returns nothing', () => undefined as unknown as PmNode[]],
-  ] as const;
-
-  /** A live document whose reader can be broken and mended, then cut off so that changes stay unsent. */
-  async function failing(fail: () => PmNode[]) {
-    const state = { broken: false };
-    const s = await live((doc, updates) => (state.broken ? fail() : readSheet(doc, updates)));
-    await s.cutOff();
-    const set = async (key: string, value: string) => {
-      cellsOf(docOf(s.session)).set(key, value);
-      await s.h.advance(300);
-    };
-    return { ...s, state, set };
-  }
-
   for (const [way, fail] of ways) {
     test(`when it ${way}: keeps them, says not stored, and writes all again on a good read`, async () => {
       const { sessions, stored, state, set } = await failing(fail);
@@ -302,18 +302,73 @@ describe('the tab keeps the text read well when the reader fails later', () => {
     await set('A1', 'Costs');
     state.broken = true;
     cellsOf(docOf(session)).set('B2', '1');
-    expect(session.unsentCopy()).toEqual({ blocks: [], deletionsLost: true });
+    expect(session.unsentCopy()).toEqual({ blocks: [line('A1=Costs')], deletionsLost: true });
     expect(() => sessions.destroyAll()).not.toThrow();
     expect(stored()).toEqual([['A1=Costs']]);
   });
 
-  test('offers an empty recovery when the reader returns nothing', async () => {
+  test('says something is missing from a recovery it never read well', async () => {
     const { h, tab, session, state } = await failing(ways[1][1]);
     state.broken = true;
-    cellsOf(docOf(session)).set('A1', 'Costs');
+    // A new cell: nothing is deleted, so only the failed read can say that something is missing.
+    cellsOf(docOf(session)).set('B2', '1');
     h.room.nextUpdate({ refuse: 4400 });
     tab.setOnline(true);
     await h.advance(5_000);
     expect(session.getSnapshot().recovery).toEqual({ blocks: [], deletionsLost: true });
+  });
+});
+
+describe('the recovery of a reader that fails after a good read', () => {
+  type Failing = Awaited<ReturnType<typeof failing>>;
+  const offered = { blocks: [line('A1=Costs')], deletionsLost: true };
+
+  /** `A1=Costs` is in the tab, then the reader breaks. */
+  async function savedThenBroken() {
+    const s = await failing(ways[0][1]);
+    await s.set('A1', 'Costs');
+    s.state.broken = true;
+    return s;
+  }
+
+  /** The person comes back online: what was read well is offered and kept in the tab. */
+  async function comesBack({ h, tab, session, sessions, stored }: Failing) {
+    tab.setOnline(true);
+    await h.advance(30_000);
+    expect(session.getSnapshot().recovery).toEqual(offered);
+    expect(stored()).toEqual([['A1=Costs']]);
+    expect(sessions.allStored()).toBe(true);
+  }
+
+  test('offers the kept blocks when the server refuses the change, and only that once', async () => {
+    const s = await savedThenBroken();
+    s.h.room.nextUpdate({ refuse: 4400 });
+    await comesBack(s);
+
+    s.session.dismissRecovery();
+    s.session.continueEditing();
+    await s.h.settle();
+    await s.cutOff();
+    await s.set('B3', '2');
+    expect(s.stored()).toEqual([[]]);
+  });
+
+  test('offers the kept blocks when a restore replaces the document', async () => {
+    const s = await savedThenBroken();
+    s.h.room.restore(s.h.room.snapshot());
+    await comesBack(s);
+  });
+
+  test('keeps them while the fresh state cannot be had', async () => {
+    const s = await savedThenBroken();
+    s.h.room.nextUpdate({ refuse: 4400 });
+    s.tab.failState(new TypeError('offline'), 3);
+    await comesBack(s);
+  });
+
+  test('gives the kept blocks to copy and says something may be missing', async () => {
+    const s = await savedThenBroken();
+    await s.set('B2', '1');
+    expect(s.session.unsentCopy()).toEqual(offered);
   });
 });

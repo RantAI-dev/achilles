@@ -183,32 +183,35 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
   return ordered;
 }
 
-const readTextBlocks: TouchedReader = (doc, updates) => blocksToPm(touchedBlocks(doc, updates));
+/** `failed` says that something may be missing from `blocks`. */
+export type ReadUnsaved = (doc: Y.Doc, updates: readonly Uint8Array[]) => { blocks: PmNode[]; failed: boolean };
 
-/** Null when the reader failed, which is not the same as finding nothing. */
-export type BlockRead = (doc: Y.Doc, updates: readonly Uint8Array[]) => PmNode[] | null;
+const readText: ReadUnsaved = (doc, updates) => ({ blocks: blocksToPm(touchedBlocks(doc, updates)), failed: false });
 
 /**
- * The reader of a document: its own, or the one for text. A reader of its own that fails must not
- * end the session, so it answers null and each caller says what is left of the person's work.
+ * A session's reader of unsaved work: the document's own, or the one for text. A reader of its own
+ * that fails must lose nothing it gave before, so the blocks it last read well stand in.
  */
-export function readerFor(own?: TouchedReader): BlockRead {
-  if (!own) return readTextBlocks;
-  return (doc, updates) => {
+export function unsavedReader(own?: TouchedReader): { read: ReadUnsaved; forget(): void } {
+  if (!own) return { read: readText, forget: () => {} };
+  let kept: PmNode[] = [];
+  const read: ReadUnsaved = (doc, updates) => {
     try {
       const blocks: unknown = own(doc, updates);
-      return Array.isArray(blocks) ? (blocks as PmNode[]) : null;
+      if (Array.isArray(blocks)) return { blocks: (kept = blocks as PmNode[]), failed: false };
     } catch {
-      return null;
+      // Answered below, as a result that is no list of blocks is.
     }
+    return { blocks: kept, failed: true };
   };
+  return { read, forget: () => void (kept = []) };
 }
 
 export function buildRecovery(
   oldDoc: Y.Doc,
   updates: readonly Uint8Array[],
   freshDoc: Y.Doc | null,
-  read: TouchedReader = readTextBlocks,
+  read: ReadUnsaved = readText,
 ): RecoveryCopy | null {
   if (updates.length === 0) return null;
   const missing: Uint8Array[] = [];
@@ -227,13 +230,14 @@ export function buildRecovery(
   }
 
   if (missing.length === 0 && !deletionsLost) return null;
-  return { blocks: read(oldDoc, missing), deletionsLost };
+  const { blocks, failed } = read(oldDoc, missing);
+  return { blocks, deletionsLost: deletionsLost || failed };
 }
 
 export function buildUnsentCopy(
   doc: Y.Doc,
   updates: readonly Uint8Array[],
-  read: TouchedReader = readTextBlocks,
+  read: ReadUnsaved = readText,
 ): RecoveryCopy | null {
   if (updates.length === 0) return null;
   let deletionsLost = false;
@@ -243,7 +247,8 @@ export function buildUnsentCopy(
       break;
     }
   }
-  return { blocks: read(doc, updates), deletionsLost };
+  const { blocks, failed } = read(doc, updates);
+  return { blocks, deletionsLost: deletionsLost || failed };
 }
 
 export function mergeRecovery(existing: RecoveryCopy | null, incoming: RecoveryCopy | null): RecoveryCopy | null {

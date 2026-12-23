@@ -1,7 +1,7 @@
 // What a session knows about its document, and the rules that hold on every way through it.
 import * as Y from 'yjs';
 import type { PendingStep } from './nextStep';
-import { buildRecovery, mergeRecovery } from './recovery';
+import { buildRecovery, mergeRecovery, type unsavedReader } from './recovery';
 import { CONNECTION_NOTICES } from './snapshot';
 import {
   SERVER_ORIGIN,
@@ -11,7 +11,6 @@ import {
   type DocSnapshot,
   type DocState,
   type RecoveryCopy,
-  type TouchedReader,
 } from './types';
 import { UpdateQueue, type QueuedUpdate } from './updateQueue';
 
@@ -53,7 +52,7 @@ export class SessionState {
 
   constructor(
     private readonly onOwnChange: () => void,
-    private readonly touched: TouchedReader,
+    private readonly reader: ReturnType<typeof unsavedReader>,
   ) {}
 
   goTo(phase: DocPhase): void {
@@ -107,6 +106,11 @@ export class SessionState {
   unsent(): readonly QueuedUpdate[] {
     const taken = this.stale && !this.stale.shown ? this.stale.taken : [];
     return taken.length > 0 ? [...taken, ...this.queue.all()] : this.queue.all();
+  }
+
+  /** A stale copy may build its recovery again, so what it holds is still unsaved. */
+  forgetSavedReads(): void {
+    if (this.queue.size === 0 && !this.stale?.taken.length) this.reader.forget();
   }
 
   snapshot(online: boolean, restoring: boolean): DocSnapshot {
@@ -166,7 +170,7 @@ export class SessionState {
 
   private missing(taken: readonly QueuedUpdate[], fresh: Y.Doc | null): RecoveryCopy | null {
     if (!this.doc) return null;
-    return buildRecovery(this.doc, taken.map((entry) => entry.bytes), fresh, this.touched);
+    return buildRecovery(this.doc, taken.map((entry) => entry.bytes), fresh, this.reader.read);
   }
 
   private readonly onUpdate = (update: Uint8Array, origin: unknown): void => {
