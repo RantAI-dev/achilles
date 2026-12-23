@@ -4,7 +4,7 @@
  */
 import type { DocSession } from '../../../../lib/docSync/types';
 import { selectCell } from '../grid/selection';
-import type { GridSelection, SheetGridHandle } from '../grid/types';
+import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
 import type { ActionResult, ActionReturn, RawChange, SheetTab, SheetView } from '../model/types';
 import { Editing } from './editing';
 import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
@@ -44,6 +44,8 @@ export class Controller {
   /** A large action that is still being written. */
   progress: { done: number; total: number } | null = null;
   phone = false;
+  /** Sizes columns or rows to their content; set by the grid, which measures. */
+  fit: (axis: GridAxisName, from: number, to: number) => void = () => {};
   /** What the screen should do once it has rendered. */
   after: { reveal?: boolean; focusGrid?: boolean } = {};
   private readonly selections = new Map<string, IdSelection>();
@@ -148,8 +150,12 @@ export class Controller {
     this.emit();
   }
 
-  /** Runs an action of the model and says what stopped it, near where the person acted. */
+  /** Runs an action of the model, one step to undo, and says what stopped it near where the person acted. */
   run(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void): void {
+    this.perform(() => this.history!.record(action), place, done);
+  }
+
+  private perform(action: () => ActionReturn, place: Place, done?: (sheet?: string) => void): void {
     if (this.progress) return this.say(STILL_WRITING, place);
     const end = (result: ActionResult) => {
       this.progress = null;
@@ -174,7 +180,7 @@ export class Controller {
     const { history } = this;
     if (!history || this.readOnly || this.editing.edit) return;
     const changed = new Set<string>();
-    this.run(
+    this.perform(
       () =>
         history[which]((changes) => {
           for (const change of changes) if (change.kind !== 'book') changed.add(change.sheet);

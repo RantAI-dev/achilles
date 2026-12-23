@@ -1,0 +1,123 @@
+/** The grid of the open sheet with what belongs on top of it: reasons, the menu and the resize dialog. */
+import { useRef, useState } from 'react';
+import { SheetGrid } from '../grid/SheetGrid';
+import type { GridAxisName, GridMenu } from '../grid/types';
+import { Callout } from './Callout';
+import { clearContents, toggleStyle } from './cellCommands';
+import { CellMenu } from './CellMenu';
+import type { Controller } from './controller';
+import { fitSize } from './fitSize';
+import { ResizeDialog } from './ResizeDialog';
+import type { SheetEditorProps } from './types';
+
+interface GridAreaProps {
+  controller: Controller;
+  clipboard: SheetEditorProps['clipboard'];
+  id: string;
+  labelledBy: string;
+}
+
+const nothing = () => {};
+
+export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProps) {
+  const { editing, readOnly, callout } = controller;
+  const within = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<GridMenu | null>(null);
+  const [resizing, setResizing] = useState<GridAxisName | null>(null);
+  const moved = useRef(false);
+  const workbook = controller.workbook!;
+  const source = workbook.source(controller.sheetId);
+  const name = controller.tabs.find((tab) => tab.id === controller.sheetId)?.name ?? '';
+  const selection = controller.selection();
+  const edit = editing.edit;
+  const problem = edit?.problem ?? (callout?.place === 'cell' ? callout.text : null);
+
+  const resize = (axis: GridAxisName, from: number, to: number, size: number | null) => {
+    const { actions } = workbook.model;
+    const sheet = controller.sheetId;
+    controller.run(() => (axis === 'row' ? actions.resizeRows : actions.resizeCols)(sheet, from, to, size), 'cell');
+  };
+  controller.fit = (axis, from, to) => {
+    const grid = controller.grid;
+    if (!grid || !within.current) return;
+    // Measured before the first write, which changes what is in view.
+    const sizes = Array.from({ length: to - from + 1 }, (_, i) => fitSize(source, grid, within.current!, axis, from + i));
+    sizes.forEach((size, i) => size !== undefined && resize(axis, from + i, from + i, size));
+  };
+  const toGrid = () => {
+    controller.after.focusGrid = true;
+    controller.emit();
+  };
+
+  return (
+    <div ref={within} role="tabpanel" id={id} aria-labelledby={labelledBy} className="relative min-h-0 flex-1">
+      <SheetGrid
+        ref={(handle) => {
+          controller.grid = handle;
+        }}
+        source={source}
+        label={`Sheet ${name}`}
+        readOnly={readOnly}
+        selection={selection}
+        onSelect={controller.select}
+        edit={editing.gridEdit()}
+        onEditStart={editing.start}
+        onEditText={(value) => editing.setText(value, caretOf(value))}
+        onEditCommit={editing.commitFromGrid}
+        onEditCancel={editing.cancel}
+        pointing={false}
+        onPoint={nothing}
+        peers={[]}
+        onClear={(area) => !readOnly && clearContents(controller, area)}
+        onResize={(axis, from, to, size) => !readOnly && resize(axis, from, to, size)}
+        onAutoSize={(axis, from, to) => controller.fit(axis, from, to)}
+        onMenu={(next) => {
+          if (readOnly) return;
+          moved.current = false;
+          setMenu(next);
+        }}
+        onCopy={(event) => clipboard?.copy(event)}
+        onCut={(event) => clipboard?.cut(event)}
+        onPaste={(event) => clipboard?.paste(event)}
+        onUndo={controller.undo}
+        onRedo={controller.redo}
+        onShortcut={(name) => !readOnly && toggleStyle(controller, name)}
+      />
+      {problem !== null && <Callout text={problem} at={editing.position() ?? selection.active} grid={controller.grid} />}
+      {menu && !readOnly && (
+        <CellMenu
+          controller={controller}
+          menu={menu}
+          onClose={() => setMenu(null)}
+          onResize={(axis) => {
+            moved.current = true;
+            setResizing(axis);
+          }}
+          returnFocus={() => (moved.current ? false : (within.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea') ?? false))}
+        />
+      )}
+      {resizing && !readOnly && (
+        <ResizeDialog
+          axis={resizing}
+          size={resizing === 'row' ? source.rowSize(selection.area.top) : source.colSize(selection.area.left)}
+          onClose={() => {
+            setResizing(null);
+            toGrid();
+          }}
+          onResize={(size) => {
+            const { area } = selection;
+            setResizing(null);
+            if (resizing === 'row') resize('row', area.top, area.bottom, size);
+            else resize('col', area.left, area.right, size);
+            toGrid();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+const caretOf = (value: string): number => {
+  const field = document.activeElement;
+  return field instanceof HTMLTextAreaElement ? field.selectionStart : value.length;
+};
