@@ -212,10 +212,7 @@ fn parse(imports: &OfficeImports, request: StartImportRequest) -> Result<Wanted,
 
 /// The answer to a request whose source has a job already: that job when the same person asks
 /// for the same thing, so an answer lost on the way can be asked for again.
-fn repeated(job: &OfficeImportJob, person: Uuid, wanted: &Wanted) -> Result<Response, ApiError> {
-    if job.created_by != person {
-        return Err(ApiError::new(ErrorCode::NotFound));
-    }
+fn repeated(job: &OfficeImportJob, wanted: &Wanted) -> Result<Response, ApiError> {
     let same = job.format == wanted.format.as_str()
         && job.target_space_id == wanted.space_id
         && wanted
@@ -292,10 +289,10 @@ async fn start(
     // Before the file is looked at: the source of a finished job may be gone.
     if let Some(job) = imports
         .service
-        .find_job_by_source(person.org_id, wanted.blob_id)
+        .find_own_job_by_source(person.org_id, person.user_id, wanted.blob_id)
         .await?
     {
-        return repeated(&job, person.user_id, &wanted);
+        return repeated(&job, &wanted);
     }
     let target = wanted
         .space_id
@@ -345,10 +342,10 @@ async fn start(
         Err(OfficeError::Conflict) => {
             match imports
                 .service
-                .find_job_by_source(person.org_id, wanted.blob_id)
+                .find_own_job_by_source(person.org_id, person.user_id, wanted.blob_id)
                 .await?
             {
-                Some(job) => repeated(&job, person.user_id, &wanted),
+                Some(job) => repeated(&job, &wanted),
                 None => Err(OfficeError::Conflict.into()),
             }
         }

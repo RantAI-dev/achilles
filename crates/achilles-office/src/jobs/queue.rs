@@ -192,13 +192,25 @@ impl OfficeImportService {
         self.find_by("id", org_id, job_id).await
     }
 
-    /// The one job of a source blob, whatever its status.
-    pub async fn find_job_by_source(
+    /// The one job of a source blob, whatever its status, only when `person_id` started it, so
+    /// another person's upload is answered as one without a job.
+    pub async fn find_own_job_by_source(
         &self,
         org_id: Uuid,
+        person_id: Uuid,
         source_blob_id: Uuid,
     ) -> Result<Option<OfficeImportJob>, OfficeError> {
-        self.find_by("source_blob_id", org_id, source_blob_id).await
+        // The column list is a fixed constant; values stay bound parameters.
+        let row = sqlx::query(AssertSqlSafe(format!(
+            "SELECT {JOB_COLUMNS} FROM office_import_jobs \
+             WHERE org_id = $1 AND source_blob_id = $2 AND created_by = $3"
+        )))
+        .bind(org_id)
+        .bind(source_blob_id)
+        .bind(person_id)
+        .fetch_optional(self.pool())
+        .await?;
+        row.map(job_from_row).transpose()
     }
 
     async fn find_by(
