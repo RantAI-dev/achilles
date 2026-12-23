@@ -58,16 +58,19 @@ export class SheetHistory {
     const style = () => this.model.raw.sheets.get(sheet)?.cellStyles.get(key) ?? null;
     const before = cells();
     const styled = style();
-    const first = this.note(format, {});
-    if (first instanceof Promise || !('done' in first)) return first;
-    const steps = this.done.length;
-    const second = this.note(value, {});
-    if (second instanceof Promise || !('done' in second)) return second;
-    // Only when both wrote is there a second step to take along.
-    if (this.done.length > steps && style() !== styled) {
-      this.done.splice(this.done.length - 2, 2, { pair: { sheet, key, before, style: style() } });
-    }
-    return second;
+    const then = (result: ActionReturn, next: (result: ActionResult) => ActionReturn): ActionReturn =>
+      result instanceof Promise ? result.then(next) : next(result);
+    return then(this.note(format, {}), (first) => {
+      if (!('done' in first)) return first;
+      const steps = this.done.length;
+      return then(this.note(value, {}), (second) => {
+        // Only when both wrote is there a second step to take along.
+        if ('done' in second && this.done.length > steps && style() !== styled) {
+          this.done.splice(this.done.length - 2, 2, { pair: { sheet, key, before, style: style() } });
+        }
+        return second;
+      });
+    });
   }
 
   /** `seen` gets what each transaction of the step changed. */
