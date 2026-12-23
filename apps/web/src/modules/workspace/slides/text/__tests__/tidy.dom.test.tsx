@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { seeded } from '../../model/__tests__/random';
 import { followTextSteps } from '../textSteps';
-import { benchOf, bodyIn, ctrl, deckOf, fromOther, open, openDom, select, stored, type, type Bench } from './bench';
+import { benchOf, bodyIn, ctrl, deckOf, followPlaces, fromOther, open, openDom, select, stored, type, type Bench } from './bench';
 
 beforeAll(openDom);
 
@@ -118,6 +118,50 @@ describe('marks that say nothing', () => {
     const typed = wrote.pop()!;
     expect([typed.gone <= HANDFUL, wrote.length > 1, wrote.every(({ made, gone }) => made === 0 && gone <= 1_000)]).toEqual([true, true, true]);
     expect(looks()[0].runs.slice(0, 699)).toEqual(before.slice(0, 699));
+  });
+
+  test('that came before a change are not written again by its undo', () => {
+    const { editor, commands, looks, bench: { doc } } = opened(700, doubled(700));
+    const places = followPlaces(doc);
+    const before = looks();
+    select(editor, 0, 3);
+    type(editor, 'x');
+    const typed = looks();
+    ctrl(editor, 'z');
+    // Pieces with the same marks may stand apart in one and not in the other.
+    const letters = (all: ReturnType<typeof looks>) => (all[0].runs as Runs).flatMap(([word, marks]) => [...word].map((letter) => [letter, marks]));
+    expect(letters(looks())).toEqual(letters(before));
+    ctrl(editor, 'y');
+    expect(letters(looks())).toEqual(letters(typed));
+    select(editor, 0, 0, 800);
+    commands.toggle('strike');
+    for (const key of ['z', 'z', 'y', 'y']) ctrl(editor, key);
+    expect([places.length > 7, Math.max(...places) > 300, Math.max(...places) <= 500]).toEqual([true, true, true]);
+  });
+
+  // Not any seed: where two people formatted the same letters, the marks that are left can differ.
+  test.each([2, 3, 4, 5])('and marks of another person change no undo (%i)', (seed) => {
+    const both = [true, false].map((tidies) => {
+      const random = seeded(seed);
+      const below = (count: number) => Number(random() % BigInt(count));
+      const { editor, commands, bench: { undo, doc } } = opened(20, doubled(20));
+      if (!tidies) editor.unregisterPlugin(['tidyBefore', 'tidyAfter']);
+      const places = followPlaces(doc);
+      const shown: string[] = [];
+      for (let round = 0; round < 30; round += 1) {
+        const [from, long, what, how] = [below(39), 1 + below(20), below(10), below(3)];
+        select(editor, 0, from, Math.min(40, from + long));
+        undo.stopCapturing();
+        if (what < 2) fromOther(doc, what === 0 ? doubled(20) : (other) => textIn(other).format(from, 1, { bold: how ? {} : null }));
+        else if (what < 5) ctrl(editor, 'z');
+        else if (what < 6) ctrl(editor, 'y');
+        else [() => commands.toggle('bold'), () => commands.setSize(1000 + 100 * how), () => commands.clearFormatting(), () => commands.toggle('italic')][what - 6]();
+        shown.push(JSON.stringify(open(benchOf(doc)).editor.getJSON()));
+      }
+      expect(Math.max(...places)).toBeLessThanOrEqual(500);
+      return shown;
+    });
+    expect(both[0]).toEqual(both[1]);
   });
 
   test('stay where this person may not write', () => {

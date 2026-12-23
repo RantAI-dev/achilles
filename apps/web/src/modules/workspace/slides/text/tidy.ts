@@ -1,7 +1,7 @@
 // Clears away the format marks of the open text that say nothing. Formatting piece by piece leaves
 // them, and Yjs deletes them with the next change of that text, whatever that one is.
 import { Extension } from '@tiptap/core';
-import { Plugin, type EditorState } from '@tiptap/pm/state';
+import { Plugin, PluginKey, type EditorState } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
 import { ySyncPluginKey } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
@@ -9,6 +9,9 @@ import { TEXT_ORIGIN } from './textSteps';
 
 /** Marks that one update deletes at most. */
 const MOST = 1_000;
+
+/** Undo does not follow it, and it is not that of what arrives, so the clearing is still sent. */
+const CLEARED: unknown = { name: 'idle marks' };
 
 /** In the order in which they can go one by one without a change of the look. */
 export function idleMarks(text: Y.XmlText): Y.Item[] {
@@ -38,10 +41,10 @@ const textsIn = (body: Y.XmlFragment): Y.XmlText[] =>
   body.toArray().flatMap((paragraph) => (paragraph instanceof Y.XmlElement ? paragraph.toArray().filter((child) => child instanceof Y.XmlText) : []));
 
 /**
- * Before each change of this person, as what arrived may have left some, and after it. Not after an
- * undo: what is there then goes before the next change. The clearing is written with the origin of
- * the text and so belongs to the step of the change beside it: undo has to bring back a mark of an
- * older step that it took.
+ * After each change of this person, with the origin of the text: undo of that change has to bring
+ * back a mark of an older step that the clearing took. Before the next one, what has come since, by
+ * another person or an undo, with an origin that undo does not follow: those marks said nothing
+ * before the change, so taking it back has none of them to write.
  */
 export function tidyMarks(body: Y.XmlFragment): Extension[] {
   // `null`: any of them.
@@ -53,21 +56,21 @@ export function tidyMarks(body: Y.XmlFragment): Extension[] {
     }
   };
 
-  const tidy = (view: EditorView) => {
+  const tidy = (view: EditorView, origin: unknown) => {
     if (view.composing || !view.editable) return;
     const idle = [...(touched ?? textsIn(body))].filter((text) => !text._item?.deleted).flatMap(idleMarks);
     const binding = ySyncPluginKey.getState(view.state)!.binding;
     const clear = () => {
       for (let from = 0; from < idle.length; from += MOST) {
-        body.doc!.transact((transaction) => idle.slice(from, from + MOST).forEach((item) => item.delete(transaction)), TEXT_ORIGIN);
+        body.doc!.transact((transaction) => idle.slice(from, from + MOST).forEach((item) => item.delete(transaction)), origin);
       }
     };
     // The editor shows the same after it, so it is not told.
     binding.mux(clear, clear);
     touched = new Set();
   };
-  const update = (view: EditorView, before: EditorState) => {
-    if (view.state.doc !== before.doc && !ySyncPluginKey.getState(view.state)!.isChangeOrigin) tidy(view);
+  const update = (origin: unknown) => (view: EditorView, before: EditorState) => {
+    if (view.state.doc !== before.doc && !ySyncPluginKey.getState(view.state)!.isChangeOrigin) tidy(view, origin);
   };
 
   return [
@@ -77,10 +80,11 @@ export function tidyMarks(body: Y.XmlFragment): Extension[] {
       priority: 1001,
       addProseMirrorPlugins: () => [
         new Plugin({
-          props: { handleDOMEvents: { compositionstart: (view) => void tidy(view) } },
+          key: new PluginKey('tidyBefore'),
+          props: { handleDOMEvents: { compositionstart: (view) => void tidy(view, CLEARED) } },
           view() {
             body.observeDeep(watch);
-            return { update, destroy: () => body.unobserveDeep(watch) };
+            return { update: update(CLEARED), destroy: () => body.unobserveDeep(watch) };
           },
         }),
       ],
@@ -88,7 +92,7 @@ export function tidyMarks(body: Y.XmlFragment): Extension[] {
     Extension.create({
       name: 'tidyAfter',
       priority: 1,
-      addProseMirrorPlugins: () => [new Plugin({ view: () => ({ update }) })],
+      addProseMirrorPlugins: () => [new Plugin({ key: new PluginKey('tidyAfter'), view: () => ({ update: update(TEXT_ORIGIN) }) })],
     }),
   ];
 }

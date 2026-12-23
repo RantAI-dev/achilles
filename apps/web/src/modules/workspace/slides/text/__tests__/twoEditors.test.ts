@@ -8,7 +8,7 @@ import type { ParagraphData } from '../../model/__tests__/docOf';
 import { MAX_UNITS, storedUnits } from '../bodyLimits';
 import type { OpenText } from '../openText';
 import { TEXT_ORIGIN } from '../textSteps';
-import { allowed, benchOf, bodyIn, ctrl, deckOf, open, openDom, press, select, snapshot, stored, type, unchanged, type Bench } from './bench';
+import { allowed, benchOf, bodyIn, ctrl, deckOf, followPlaces, open, openDom, press, select, snapshot, stored, type, unchanged, type Bench } from './bench';
 
 beforeAll(openDom);
 afterAll(detachDom);
@@ -97,6 +97,7 @@ describe('two people in one body', () => {
     const below = (count: number) => Number(random() % BigInt(count));
     const [a, b] = people([{ content: Array.from({ length: 30 }, (_, i) => ['ab', i % 2 ? { bold: {} } : {}]) }]);
     let cleared = 0;
+    const places = [a, b].map(({ bench }) => followPlaces(bench.doc));
     for (const { bench } of [a, b]) {
       bench.doc.on('update', (update: Uint8Array, origin: unknown) => {
         if (origin === TEXT_ORIGIN && Y.decodeUpdate(update).structs.length === 0) cleared += 1;
@@ -123,6 +124,7 @@ describe('two people in one body', () => {
       send(a, b);
       send(b, a);
     }
+    expect(Math.max(...places.flat())).toBeLessThanOrEqual(500);
     expect([cleared > 0, a.waiting.length, b.waiting.length]).toEqual([true, 0, 0]);
     expect(stored(bodyIn(a.bench.doc))).toEqual(stored(bodyIn(b.bench.doc)));
     expect(a.text.editor.getJSON()).toEqual(b.text.editor.getJSON());
