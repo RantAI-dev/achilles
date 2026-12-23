@@ -6,12 +6,20 @@ mod list;
 mod name;
 pub(crate) mod repin;
 mod restore;
+mod retention;
 mod state;
+mod thin;
 
 use std::error::Error;
 
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+pub use retention::{Retention, SupersededVersion, expired_versions};
+pub use thin::{
+    ThinningCursor, ThinningLimits, ThinningOutcome, ThinningReport, VERSION_THINNING_FIRST_DELAY,
+    VERSION_THINNING_INTERVAL, run_version_thinning_loop, run_version_thinning_once,
+};
 
 use crate::error::CrdtError;
 use crate::handler::BoxFuture;

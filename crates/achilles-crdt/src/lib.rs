@@ -45,8 +45,11 @@ pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend}
 pub use state::{DocState, StoredUpdate, UpdateAck};
 pub use store::{CommitSeam, CrdtStore};
 pub use versions::{
-    RestoreOutcome, Restored, UnsettledRestore, Version, VersionAuthor, VersionChange,
-    VersionCursor, VersionDenied, VersionError, VersionGuard, VersionPage, VersionScope,
+    RestoreOutcome, Restored, Retention, SupersededVersion, ThinningCursor, ThinningLimits,
+    ThinningOutcome, ThinningReport, UnsettledRestore, VERSION_THINNING_FIRST_DELAY,
+    VERSION_THINNING_INTERVAL, Version, VersionAuthor, VersionChange, VersionCursor, VersionDenied,
+    VersionError, VersionGuard, VersionPage, VersionScope, expired_versions,
+    run_version_thinning_loop, run_version_thinning_once,
 };
 pub use wire::{
     AnyValues, Wid, WireBlock, WireBlockKind, WireClient, WireContent, WireDeleteClient, WireError,
