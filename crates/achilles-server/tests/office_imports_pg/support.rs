@@ -521,7 +521,7 @@ pub fn import_service(
     store: MemStore,
     jobs: usize,
 ) -> Arc<OfficeImports> {
-    let importer: Arc<dyn OfficeImporter> = Arc::new(StubImporter);
+    let importer: Arc<dyn OfficeImporter> = Arc::new(StubImporter(child.clone()));
     let importers = OfficeImporters::new()
         .with(OfficeFormat::Xlsx, importer.clone())
         .with(OfficeFormat::Csv, importer);

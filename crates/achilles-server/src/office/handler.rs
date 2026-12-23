@@ -98,7 +98,7 @@ impl ImportRun {
             *self.imports.document_limits.get(&kind).ok_or_else(|| {
                 OfficeError::Internal("no document limit for the kind".to_owned())
             })?;
-        let source = self.read_source(job, format).await?;
+        let source = Arc::new(self.read_source(job, format).await?);
         let answer = self
             .imports
             .child
@@ -106,7 +106,7 @@ impl ImportRun {
                 Arc::clone(&self.hold),
                 importer.task(),
                 format,
-                source.clone(),
+                Arc::clone(&source),
                 importer.limits(),
             )
             .await?;

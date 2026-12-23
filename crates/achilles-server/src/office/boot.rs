@@ -63,7 +63,7 @@ async fn self_tested(registered: &OfficeImporters, child: &dyn ImportChild) -> O
                 Arc::new(permit),
                 importer.task(),
                 format,
-                Vec::new(),
+                Arc::default(),
                 importer.limits(),
             )
             .await;
@@ -172,7 +172,7 @@ mod tests {
             _hold: Arc<OfficePermit>,
             task: &'static str,
             _format: OfficeFormat,
-            _input: Vec<u8>,
+            _input: Arc<Vec<u8>>,
             _limits: ChildLimits,
         ) -> BoxFuture<'a, Result<Vec<u8>, OfficeError>> {
             Box::pin(async move {

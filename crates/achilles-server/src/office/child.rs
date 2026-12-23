@@ -8,13 +8,14 @@ use achilles_office::{ChildLimits, OfficeError, OfficeFormat, OfficePermit, Offi
 /// Runs the child step of one import.
 pub trait ImportChild: Send + Sync {
     /// Runs `task` for `format` on the file and returns what the child answered. Dropping the
-    /// future ends the child; `hold` goes back once it is gone.
+    /// future ends the child; `hold` goes back once it is gone. `input` is shared, because the
+    /// importer reads the file again after the child and a copy would double its memory.
     fn run<'a>(
         &'a self,
         hold: Arc<OfficePermit>,
         task: &'static str,
         format: OfficeFormat,
-        input: Vec<u8>,
+        input: Arc<Vec<u8>>,
         limits: ChildLimits,
     ) -> BoxFuture<'a, Result<Vec<u8>, OfficeError>>;
 }
@@ -25,7 +26,7 @@ impl ImportChild for OfficeWorker {
         hold: Arc<OfficePermit>,
         task: &'static str,
         format: OfficeFormat,
-        input: Vec<u8>,
+        input: Arc<Vec<u8>>,
         limits: ChildLimits,
     ) -> BoxFuture<'a, Result<Vec<u8>, OfficeError>> {
         Box::pin(async move {

@@ -47,6 +47,10 @@ async fn a_finished_import_makes_the_sheet_and_gives_up_its_source() {
     );
     assert!(!world.reserved(source).await);
     assert!(world.reclaim_scheduled(source).await);
+    // The file is in memory once: the importer reads the bytes the child was given.
+    let given = world.child.input_at.load(Ordering::SeqCst);
+    assert_ne!(given, 0);
+    assert_eq!(world.child.source_at.load(Ordering::SeqCst), given);
     assert!(world.imports.clone().run_next().await.is_none());
     world.finish().await;
 }
