@@ -111,9 +111,9 @@ export function createUnsentTextStore(storage: Storage | null, pageId: string = 
     },
 
     discard(entry: UnsentText): void {
-      for (const stored of readEntries(storage)) {
-        if (sameEntry(stored.entry, entry)) removeKey(stored.key);
-      }
+      // One only: an equal entry is what another page left, and still to be read.
+      const found = readEntries(storage).find((stored) => sameEntry(stored.entry, entry));
+      if (found) removeKey(found.key);
     },
 
     list(userId: string): UnsentText[] {
