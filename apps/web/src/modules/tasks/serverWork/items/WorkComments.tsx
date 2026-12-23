@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { ArrowUp } from 'lucide-react';
-import { UserAvatar } from '../../../../components/ui/UserAvatar';
+import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
 import { formatMutationError } from '../../../../api/errors';
 import type { WorkItemDetail } from '../../../../api/clients/work/items';
@@ -9,7 +9,7 @@ import { isEnterToSend } from '../../../../lib/enterToSend';
 import { Section } from '../../taskDetailParts';
 import { useWorkApi, useIdempotencyKey, isWorkConflict, isWorkRefused } from './api';
 import { useWorkComments } from './queries';
-import { avatarProfile, personById, type PersonOption } from './people';
+import { personById, type PersonOption } from './people';
 import { formatDateTime } from './labels';
 
 export interface WorkCommentsProps {
@@ -111,7 +111,7 @@ export const WorkComments: React.FC<WorkCommentsProps> = ({ detail, people }) =>
             return (
               <li key={entry.id} className="flex gap-2.5">
                 {author ? (
-                  <UserAvatar user={avatarProfile(author)} size="xs" className="mt-0.5" />
+                  <PersonAvatar userId={author.id} name={author.name} size="xs" className="mt-0.5" />
                 ) : (
                   <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] text-fg-3">
                     ?

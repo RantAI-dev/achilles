@@ -1,12 +1,12 @@
 import React, { useMemo } from 'react';
-import { UserAvatar } from '../../../../components/ui/UserAvatar';
+import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { Button } from '../../../../components/ui/button';
 import { formatMutationError } from '../../../../api/errors';
 import type { WorkItemDetail } from '../../../../api/clients/work/items';
 import { Section } from '../../taskDetailParts';
 import { isWorkRefused } from './api';
 import { useWorkHistory } from './queries';
-import { avatarProfile, personById, type PersonOption } from './people';
+import { personById, type PersonOption } from './people';
 import { formatDateTime, historyEventLabel } from './labels';
 
 export interface WorkHistoryProps {
@@ -58,7 +58,7 @@ export const WorkHistory: React.FC<WorkHistoryProps> = ({ detail, people }) => {
             return (
               <li key={entry.id} className="flex items-start gap-2 text-[13px] text-fg-2">
                 {actor ? (
-                  <UserAvatar user={avatarProfile(actor)} size="xs" className="mt-0.5" />
+                  <PersonAvatar userId={actor.id} name={actor.name} size="xs" className="mt-0.5" />
                 ) : (
                   <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] text-fg-3">
                     ?

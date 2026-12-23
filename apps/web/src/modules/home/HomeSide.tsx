@@ -23,6 +23,7 @@ interface DueSoonProps {
   focusActive: boolean;
   focusName: string | null;
   onClearFocus: () => void;
+  todayIso: string;
 }
 
 export const HomeDueSoon: React.FC<DueSoonProps> = ({
@@ -39,6 +40,7 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({
   focusActive,
   focusName,
   onClearFocus,
+  todayIso,
 }) => (
   <HomeCard title="Due soon" icon={CircleCheck} label="My tasks" action={<HomeLink onClick={onAll}>My tasks</HomeLink>}>
     {status === 'loading' ? (
@@ -88,8 +90,8 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({
     ) : (
       <>
         {tasks.map((t) => {
-          const overdue = isTaskOverdue(t.dueDate, t.completed, t.status);
-          const today = isTaskDueToday(t.dueDate, t.completed, t.status);
+          const overdue = isTaskOverdue(t.dueDate, t.completed, t.status, todayIso);
+          const today = isTaskDueToday(t.dueDate, t.completed, t.status, todayIso);
           return (
             <div key={t.id} className={cn(ROW_BASE, 'h-11 pr-3')}>
               {canCompleteInline ? (
@@ -114,7 +116,7 @@ export const HomeDueSoon: React.FC<DueSoonProps> = ({
                     overdue ? 'text-destructive' : today ? 'text-foreground' : 'text-fg-2'
                   )}
                 >
-                  {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true })}
+                  {formatTaskDueDate(t.dueDate, { completed: t.completed, status: t.status, includeOverduePrefix: true, todayIso })}
                 </span>
               )}
             </div>

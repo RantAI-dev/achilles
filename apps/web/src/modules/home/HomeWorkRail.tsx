@@ -80,12 +80,13 @@ export const HomeWorkRail: React.FC<{
         </div>
       ) : (
         work.tasks.slice(0, 6).map((t) => {
-          const overdue = isTaskOverdue(t.dueDate, t.completed, t.status);
-          const dueToday = isTaskDueToday(t.dueDate, t.completed, t.status);
+          const overdue = isTaskOverdue(t.dueDate, t.completed, t.status, work.todayIso);
+          const dueToday = isTaskDueToday(t.dueDate, t.completed, t.status, work.todayIso);
           const dueLabel = formatTaskDueDate(t.dueDate, {
             completed: t.completed,
             status: t.status,
             includeOverduePrefix: true,
+            todayIso: work.todayIso,
           });
           return (
             <div

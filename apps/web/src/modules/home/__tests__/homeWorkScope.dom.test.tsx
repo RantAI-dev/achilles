@@ -17,6 +17,7 @@ import { resetAllStores } from '../../../store/resetRegistry';
 import { expectAbsent } from '../../../test/expectAbsent';
 import type { TaskItem, TaskProject } from '../../../types/achilles';
 import type { WorkspaceDataSource, WorkspaceSnapshot } from '../../../data/dataSource';
+import { todayIsoLocal } from '../../tasks/serverWork/items/labels';
 import { useServerNavigation } from '../../tasks/serverWork/navigation';
 import { useWorkTeams } from '../../tasks/workTeams/useWorkTeams';
 import { HomeModule } from '../HomeModule';
@@ -442,6 +443,31 @@ describe('Home API work', () => {
     mode = 'ok';
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Recovered API task')).toBeTruthy();
+  });
+
+  it('compares API due dates with the real day, not the demo day', async () => {
+    const day = (offset: number) => {
+      const now = new Date();
+      return todayIsoLocal(new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset));
+    };
+    const { runtime } = apiRuntime((url) =>
+      url.pathname === '/v1/work-items'
+        ? Response.json({
+            data: [
+              summaryResponse({ id: 'late', title: 'Late API task', dueOn: day(-1) }),
+              summaryResponse({ id: 'now', title: 'Due now API task', dueOn: day(0) }),
+            ],
+            nextCursor: null,
+          })
+        : envelope(404, 'not_found'),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    apiProviders(runtime, ['tasks', 'home'], seedWorkspaceDataSource, <HomeModule />, queryClient);
+
+    expect(await screen.findByText('1 task due today')).toBeTruthy();
+    const due = screen.getByRole('region', { name: 'My tasks' });
+    expect(within(due).getByText('Overdue · Yesterday')).toBeTruthy();
+    expect(within(due).getByText('Today')).toBeTruthy();
   });
 
   it('shows a denied state for refused API work and hides cached rows', async () => {

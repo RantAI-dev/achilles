@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { GripVertical } from 'lucide-react';
 import { cn } from '../../../../lib/cn';
 import { Checkbox } from '../../../../components/ui/checkbox';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
@@ -6,7 +7,7 @@ import type { TeamResponse } from '../../../../api/clients/teams';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { PersonOption } from './people';
 import { personById } from './people';
-import { BlockedLabel, DueDate, PersonChip, PriorityBadge, WorkStatusBadge, WorkType } from './ItemBits';
+import { BlockedLabel, DueDate, PersonChip, PriorityBadge, WorkType } from './ItemBits';
 import { canMoveStage, flowLabels, isTerminal, stageIndex, statusLabel } from './labels';
 
 const DRAG_TYPE = 'application/x-achilles-work';
@@ -146,7 +147,7 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                           aria-label={`Drag ${item.key}`}
                           className="mt-0.5 inline-flex h-6 w-5 shrink-0 cursor-grab items-center justify-center rounded text-fg-3 hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                         >
-                          <span aria-hidden="true">⋮⋮</span>
+                          <GripVertical className="h-4 w-4" aria-hidden="true" />
                         </button>
                       ) : null}
                       <button
@@ -171,18 +172,12 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                         </span>
                       </button>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <WorkStatusBadge typeKey={item.typeKey} category={item.category} />
-                      <BlockedLabel
-                        blocked={item.isBlocked}
-                        restricted={item.hasRestrictedBlockers}
-                      />
-                    </div>
+                    <BlockedLabel blocked={item.isBlocked} restricted={item.hasRestrictedBlockers} />
                     <div className="flex min-h-6 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                       {item.dueOn && <DueDate value={item.dueOn} category={item.category} className="text-xs" />}
                       {item.priority === 'urgent' && <PriorityBadge priority="urgent" className="text-xs" />}
                       <span className="ml-auto inline-flex max-w-[60%]">
-                        <PersonChip person={assignee} className="text-xs" />
+                        <PersonChip person={assignee} unassigned={!item.assigneeId} className="text-xs" />
                       </span>
                     </div>
                     <label
@@ -202,7 +197,7 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                       >
                         {(STAGE_CATEGORIES as readonly string[]).map((category, optionIndex) => (
                           <option key={category} value={category} disabled={!canMoveStage(item.typeKey, columnValue, category)}>
-                            {commonType ? labels[optionIndex] : statusLabel('task', category)}
+                            {flowLabels(item.typeKey)[optionIndex]}
                           </option>
                         ))}
                         {!isStageCategory && (
@@ -210,7 +205,9 @@ export const ItemsBoard: React.FC<ItemsBoardProps> = ({
                         )}
                       </select>
                     </label>
-                    {lockedReason && <p className="text-xs text-fg-3">{lockedReason}</p>}
+                    {lockedReason && (
+                      <p className={cn('text-xs text-fg-3', isTerminal(item.category) && 'sr-only')}>{lockedReason}</p>
+                    )}
                     {pending && <p className="text-xs text-fg-3">Moving…</p>}
                   </article>
                 );
