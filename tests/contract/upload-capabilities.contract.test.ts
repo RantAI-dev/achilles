@@ -68,11 +68,13 @@ function expectUploadFacts(body: MeResponse, maxUploadBytes: number | null, isSt
   expect(Object.keys(body).sort()).toEqual([
     "capabilities",
     "isStorageConfigured",
+    "maxMultipartUploadBytes",
     "maxUploadBytes",
     "organization",
     "user",
   ]);
   expect(body.maxUploadBytes ?? null).toBe(maxUploadBytes);
+  expect(body.maxMultipartUploadBytes ?? null).toBe(isStorageConfigured ? 1_073_741_824 : null);
   expect(body.isStorageConfigured).toBe(isStorageConfigured);
   const text = JSON.stringify(body);
   expect(text).not.toContain("bucket");
