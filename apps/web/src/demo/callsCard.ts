@@ -1,11 +1,10 @@
 // The "Call in progress" card a group too big to ring posts, and its "Call ended" rewrite
 // (crates/achilles-meetings/src/calls/card.rs, closers in achilles-message call_messages.rs).
-import { type CardView, type ConversationRecord, type MessageRecord } from './chatStore';
-import { onDemoMessageCreated } from './chatNotificationSource';
-import { publishMessageCreated, publishMessageUpdated } from './handlers/chatEvents';
+import { type CardView, type ConversationRecord } from './chatStore';
+import { publishMessageUpdated } from './handlers/chatEvents';
 import type { CallRecord } from './callsStore';
+import { postServerCard } from './serverCard';
 import type { DemoStore } from './store';
-import { randomUuid } from '../lib/randomUuid';
 
 export const CALL_CARD_TYPE = 'calls.call';
 
@@ -25,40 +24,12 @@ export function postCallCard(store: DemoStore, conv: ConversationRecord, call: C
     ],
   };
 
-  const now = store.nowIso();
-  conv.lastSeq += 1;
-  const seq = conv.lastSeq;
-  const record: MessageRecord = {
-    id: randomUuid(),
-    conversationId: conv.id,
-    seq,
-    threadSeq: seq,
+  return postServerCard(store, conv, {
+    orgId: call.orgId,
     senderId: call.initiatorId,
-    kind: 'card',
-    body: view.title,
-    attachments: [],
-    createdAt: now,
-    card: view,
-    system: null,
-  };
-  const list = store.chat.messagesByConversation.get(conv.id);
-  if (list) {
-    list.push(record);
-  } else {
-    store.chat.messagesByConversation.set(conv.id, [record]);
-  }
-  store.chat.extras.initMessage(record.id, null);
-  store.chat.cards.setState(record.id, { cardType: CALL_CARD_TYPE, state: { callId: call.id, mediaKind: call.mediaKind, status: 'live' } });
-
-  const sender = store.chat.findMember(conv, call.orgId, call.initiatorId);
-  if (sender) sender.lastReadSeq = Math.max(sender.lastReadSeq, seq);
-  conv.lastMessageAt = now;
-  conv.lastMessageOrder = store.chat.nextOrder();
-  conv.updatedAt = now;
-
-  publishMessageCreated(store, conv, store.chat.extras.toMessageResponse(record));
-  onDemoMessageCreated(store, conv, record);
-  return record.id;
+    view,
+    state: { callId: call.id, mediaKind: call.mediaKind, status: 'live' },
+  });
 }
 
 /** Rewrites the card to its ended view: "Call ended", no actions. A card already ended stays as it is. */

@@ -1,6 +1,7 @@
 import type { CardView } from './chatStore';
 import { charLength } from './http';
 import type { FieldError } from './http';
+import { createDocCardHandler } from './cards/docCard';
 import { createPollCardHandler } from './cards/pollCard';
 
 export interface CardActionInput {
@@ -84,6 +85,7 @@ export class ChatCardStore {
 
   constructor() {
     this.register(createPollCardHandler());
+    this.register(createDocCardHandler());
   }
 
   reset(): void {

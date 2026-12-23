@@ -56,7 +56,7 @@ function trashed(requestId: string): Response {
 }
 
 /** The server's asset-create guard: a new or duplicated non-file asset in a full org is refused. */
-function storageFull(ctx: RequestContext, orgId: string): boolean {
+export function storageFull(ctx: RequestContext, orgId: string): boolean {
   return !ctx.store.workspaceFiles.admitsAssetAfterPrune(ctx.store, orgId);
 }
 
