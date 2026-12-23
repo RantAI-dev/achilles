@@ -52,13 +52,13 @@ const dedupeChoices = (choices: Choice[]): Choice[] => {
 };
 
 const STATUS_CODES: readonly [string, string][] = [
+  ['triage', 'Triage'],
+  ['backlog', 'Backlog'],
   ['todo', 'To do'],
   ['in_progress', 'In progress'],
   ['in_review', 'In review'],
   ['done', 'Done'],
   ['declined', 'Declined'],
-  ['triage', 'Triage'],
-  ['backlog', 'Backlog'],
 ];
 
 const PRIORITY_CODES: readonly [string, string][] = [

@@ -127,7 +127,12 @@ describe('Work query grouping', () => {
     const assignees = groupRows(rows, [by('assignee')], context);
     expect(assignees.map((group) => group.label)).toEqual(['Jo', 'Kim', 'Unassigned']);
     const statuses = groupRows(rows, [by('status')], context);
-    expect(statuses.map((group) => group.label)).toEqual(['Done', 'In progress', 'To do']);
+    expect(statuses.map((group) => group.label)).toEqual(['To do', 'In progress', 'Done']);
+    expect(groupRows(rows, [by('status', 'value', 'desc')], context).map((group) => group.label)).toEqual([
+      'Done',
+      'In progress',
+      'To do',
+    ]);
   });
 
   it('groups each multi-value entry separately and de-duplicates identities', () => {
@@ -246,38 +251,38 @@ describe('Work query grouping', () => {
     ];
     const days = groupRows(dateRows, [by('due', 'day')], context);
     expect(days.map((group) => group.label)).toEqual([
-      '2026-12-27',
-      '2026-12-28',
-      '2027-01-03',
-      '2027-01-04',
+      'Dec 27',
+      'Dec 28',
+      'Jan 3, 2027',
+      'Jan 4, 2027',
       'Unscheduled',
     ]);
     const daysDesc = groupRows(dateRows, [by('due', 'day', 'desc')], context);
     expect(daysDesc.map((group) => group.label)).toEqual([
-      '2027-01-04',
-      '2027-01-03',
-      '2026-12-28',
-      '2026-12-27',
+      'Jan 4, 2027',
+      'Jan 3, 2027',
+      'Dec 28',
+      'Dec 27',
       'Unscheduled',
     ]);
     const weeks = groupRows(dateRows, [by('due', 'week')], context);
     expect(weeks.map((group) => group.label)).toEqual([
-      '2026-12-21',
-      '2026-12-28',
-      '2027-01-04',
+      'Week of Dec 21',
+      'Week of Dec 28',
+      'Week of Jan 4, 2027',
       'Unscheduled',
     ]);
-    expect(ids(weeks.find((group) => group.label === '2026-12-21')!)).toEqual(['sun']);
-    expect(ids(weeks.find((group) => group.label === '2026-12-28')!)).toEqual(['mon', 'nextSun']);
+    expect(ids(weeks.find((group) => group.label === 'Week of Dec 21')!)).toEqual(['sun']);
+    expect(ids(weeks.find((group) => group.label === 'Week of Dec 28')!)).toEqual(['mon', 'nextSun']);
     const weeksDesc = groupRows(dateRows, [by('due', 'week', 'desc')], context);
     expect(weeksDesc.map((group) => group.label)).toEqual([
-      '2027-01-04',
-      '2026-12-28',
-      '2026-12-21',
+      'Week of Jan 4, 2027',
+      'Week of Dec 28',
+      'Week of Dec 21',
       'Unscheduled',
     ]);
     const months = groupRows(dateRows, [by('due', 'month')], context);
-    expect(months.map((group) => group.label)).toEqual(['2026-12', '2027-01', 'Unscheduled']);
+    expect(months.map((group) => group.label)).toEqual(['December 2026', 'January 2027', 'Unscheduled']);
     expect(ids(months[0]!)).toEqual(['sun', 'mon']);
     expect(ids(months[1]!)).toEqual(['nextSun', 'nextMon']);
   });
