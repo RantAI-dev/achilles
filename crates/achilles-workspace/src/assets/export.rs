@@ -1,4 +1,4 @@
-//! The last step of a Doc export, after the file is rendered and before it leaves.
+//! The last step of an export, after the file is rendered and before it leaves.
 
 use achilles_core::asset_kind::AssetKind;
 use serde_json::json;
@@ -24,6 +24,34 @@ impl WorkspaceService {
         }
         caller
             .audit(&mut tx, "docs.exported", "asset", asset_id, json!({}))
+            .await?;
+        tx.commit().await?;
+        Ok(row.title)
+    }
+
+    /// [`record_doc_export`](Self::record_doc_export) for an Office file of an asset of `kind`:
+    /// the same second judgement, the audit row `workspace.export_created` naming `format`, and
+    /// the locked title.
+    pub async fn record_export(
+        &self,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+        kind: AssetKind,
+        format: &str,
+    ) -> Result<String, WorkspaceError> {
+        let mut tx = achilles_db::begin_request(&self.pool).await?;
+        let (caller, row) = self.lock_viewed_asset(&mut tx, caller, asset_id).await?;
+        if row.kind != kind || row.trashed_at.is_some() {
+            return Err(WorkspaceError::NotFound);
+        }
+        caller
+            .audit(
+                &mut tx,
+                "workspace.export_created",
+                "asset",
+                asset_id,
+                json!({ "format": format }),
+            )
             .await?;
         tx.commit().await?;
         Ok(row.title)
