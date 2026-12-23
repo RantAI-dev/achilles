@@ -10,6 +10,7 @@ import { EditorLoadFailed } from '../../docs/LiveDocScreen';
 import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps } from '../screen/types';
 import type { SheetScreenProps } from './LiveSheetScreen';
+import { SheetRecovery } from './SheetRecovery';
 import { SheetScreenMenu } from './SheetScreenMenu';
 import { linesText, sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
@@ -45,6 +46,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
         onContinue={thenToGrid(() => session.continueEditing())}
         onRetry={thenToGrid(() => session.retry())}
       />
+      <SheetRecovery session={session} snapshot={snapshot} />
       <div ref={grid} className="min-h-0 flex-1">
         <SheetEditor session={session} me={me} text={text} />
       </div>
