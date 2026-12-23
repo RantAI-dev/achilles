@@ -1,12 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import {
-  ChevronDown,
-  ChevronRight,
-  GitBranch,
-  Layers,
-  Plus,
-  Search,
-} from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { UserAvatar } from '../../../../components/ui/UserAvatar';
@@ -21,10 +14,11 @@ import {
   DialogFooter,
   ErrorText,
   SelectField,
-  StageBadge,
+  STAGE_TONE,
   TextField,
 } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { FeatureTable, type FeatureArea, type FeatureItem } from '../../workOutline';
 
 const DEFAULT_FILTER: CatalogFilter = {
   query: '',
@@ -109,6 +103,34 @@ export const CatalogTab: React.FC<
       .sort((a, b) => (b.releasedAt ?? b.plannedDate).localeCompare(a.releasedAt ?? a.plannedDate))[0];
   };
 
+  const tableAreas = visibleAreas.flatMap((area): FeatureArea[] => {
+    const shown = rows.filter(
+      (row) => row.feature.areaId === area.id && (active || !row.parent || !folded.has(row.parent.id)),
+    );
+    if (!shown.length && active) return [];
+    return [{
+      id: area.id,
+      name: area.name,
+      count: active ? areaMatches[area.id] ?? 0 : productFeatures.filter((feature) => feature.areaId === area.id).length,
+      features: shown.map(({ feature, parent, children }, index): FeatureItem => {
+        const owner = getUser(feature.ownerId);
+        return {
+          id: feature.id,
+          name: feature.name,
+          isChild: !!feature.parentId,
+          isLast: shown[index + 1]?.feature.parentId !== feature.parentId,
+          childCount: children.length,
+          expanded: !feature.parentId && children.length > 0 && !active ? !folded.has(feature.id) : undefined,
+          parentLabel: active ? parent?.name : undefined,
+          stage: { label: feature.stage, tone: `cal-tone-${STAGE_TONE[feature.stage]}` },
+          owner: { name: owner.name, avatar: <UserAvatar user={owner} size="xs" /> },
+          openWork: openWorkCount(feature.id),
+          release: latestRelease(feature.id)?.name.split(' · ')[0] ?? '',
+        };
+      }),
+    }];
+  });
+
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
@@ -120,7 +142,8 @@ export const CatalogTab: React.FC<
           <Button
             type="button"
             size="sm"
-            variant="outline"
+            variant="ghost"
+            className="text-link"
             disabled={!canManage || archived}
             title={!canManage ? 'View only — ask a product manager to add areas.' : undefined}
             onClick={() => setAreaDialog(true)}
@@ -141,11 +164,8 @@ export const CatalogTab: React.FC<
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-end gap-x-3 gap-y-2">
-        <div className="min-w-[180px] flex-1 space-y-1">
-          <label htmlFor="catalog-search" className="block text-xs font-medium text-fg-2">
-            Find features
-          </label>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-[180px] flex-1 md:max-w-xs">
           <div className="relative">
             <Search
               className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
@@ -167,6 +187,7 @@ export const CatalogTab: React.FC<
         <div className="w-[150px] min-w-0">
           <SelectField
             label="Area"
+            hideLabel
             value={filter.areaId}
             onChange={(value) => onFilterChange({ ...filter, areaId: value })}
             options={[
@@ -178,6 +199,7 @@ export const CatalogTab: React.FC<
         <div className="w-[140px] min-w-0">
           <SelectField
             label="Status"
+            hideLabel
             value={filter.stage}
             onChange={(value) =>
               onFilterChange({
@@ -247,174 +269,19 @@ export const CatalogTab: React.FC<
           </div>
         </div>
       ) : (
-        <div className="min-w-0 space-y-4">
-          {visibleAreas.map((area) => {
-            const areaRows = rows.filter((row) => row.feature.areaId === area.id);
-            const totalInArea = productFeatures.filter((feature) => feature.areaId === area.id).length;
-            if (!areaRows.length && active) return null;
-            if (!areaRows.length && totalInArea === 0 && !active && visibleAreas.length > 1) {
-              return (
-                <section key={area.id} className="min-w-0">
-                  <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                      <Layers className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                      {area.name}
-                      <span className="font-normal tabular-nums text-muted-foreground">0</span>
-                    </h3>
-                    {canManage && !archived && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => setFeatureDialog({ mode: 'new', areaId: area.id })}
-                      >
-                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                        Add feature
-                      </Button>
-                    )}
-                  </div>
-                  <div className="rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
-                    No features in this area yet.{' '}
-                    {canManage && !archived && (
-                      <button
-                        type="button"
-                        className="text-link hover:underline"
-                        onClick={() => setFeatureDialog({ mode: 'new', areaId: area.id })}
-                      >
-                        Create the first feature
-                      </button>
-                    )}
-                  </div>
-                </section>
-              );
-            }
-            if (!areaRows.length) return null;
-            return (
-              <section key={area.id} className="min-w-0">
-                <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-foreground">
-                    <Layers className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                    {area.name}
-                    <span className="font-normal tabular-nums text-muted-foreground">
-                      {active ? areaMatches[area.id] ?? 0 : areaRows.length}
-                    </span>
-                  </h3>
-                  {canManage && !archived && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs"
-                      onClick={() => setFeatureDialog({ mode: 'new', areaId: area.id })}
-                    >
-                      <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      Add feature
-                    </Button>
-                  )}
-                </div>
-                <ul className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
-                  {areaRows.map(({ feature, parent, children }) => {
-                    const isChild = !!feature.parentId;
-                    const fold = folded.has(feature.id);
-                    const owner = getUser(feature.ownerId);
-                    const count = openWorkCount(feature.id);
-                    const release = latestRelease(feature.id);
-                    if (!active && isChild && parent && folded.has(parent.id)) return null;
-                    return (
-                      <li key={feature.id} className="min-w-0">
-                        <div className="flex min-w-0 flex-wrap items-center gap-2 px-3 py-2.5 sm:flex-nowrap">
-                          <div className="flex min-w-0 flex-1 items-center gap-1.5">
-                            {!isChild && children.length > 0 && !active ? (
-                              <button
-                                type="button"
-                                aria-label={`${fold ? 'Expand' : 'Collapse'} ${feature.name}`}
-                                aria-expanded={!fold}
-                                onClick={() =>
-                                  setFolded((current) => {
-                                    const next = new Set(current);
-                                    if (next.has(feature.id)) next.delete(feature.id);
-                                    else next.add(feature.id);
-                                    return next;
-                                  })
-                                }
-                                className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground outline-none hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40"
-                              >
-                                {fold ? (
-                                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                                ) : (
-                                  <ChevronDown className="h-4 w-4" aria-hidden="true" />
-                                )}
-                              </button>
-                            ) : (
-                              <span className="w-7 shrink-0" aria-hidden="true" />
-                            )}
-                            <span className="shrink-0 text-muted-foreground" aria-hidden="true">
-                              {isChild ? (
-                                <GitBranch className="h-4 w-4" />
-                              ) : (
-                                <Layers className="h-4 w-4" />
-                              )}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => onOpenFeature(feature.id)}
-                              className="min-w-0 flex-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                            >
-                              {active && isChild && parent && (
-                                <span className="block truncate text-[11px] text-muted-foreground">
-                                  {parent.name}
-                                </span>
-                              )}
-                              <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium text-foreground">
-                                <span className="truncate">{feature.name}</span>
-                                {children.length > 0 && (
-                                  <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground">
-                                    {children.length}
-                                  </span>
-                                )}
-                              </span>
-                            </button>
-                          </div>
-                          <div className="flex shrink-0 flex-wrap items-center gap-2">
-                            <StageBadge stage={feature.stage} />
-                            <span className="hidden items-center gap-1.5 text-[12px] text-muted-foreground sm:inline-flex">
-                              <UserAvatar user={owner} size="xs" />
-                              <span className="max-w-24 truncate">{owner.name}</span>
-                            </span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 px-2 text-xs tabular-nums"
-                              onClick={() => onOpenFeature(feature.id, 'work')}
-                              title={`Open work for ${feature.name}`}
-                            >
-                              {count} open
-                            </Button>
-                            <span className="hidden max-w-28 truncate text-[11px] text-muted-foreground md:inline">
-                              {release ? release.name.split(' · ')[0] : '—'}
-                            </span>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 w-7 p-0"
-                              aria-label={`Open ${feature.name}`}
-                              onClick={() => onOpenFeature(feature.id)}
-                            >
-                              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                            </Button>
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          })}
-        </div>
+        <FeatureTable
+          areas={tableAreas}
+          onOpen={(id) => onOpenFeature(id)}
+          onOpenWork={(id) => onOpenFeature(id, 'work')}
+          onToggle={(id) =>
+            setFolded((current) => {
+              const next = new Set(current);
+              if (!next.delete(id)) next.add(id);
+              return next;
+            })
+          }
+          onAdd={canManage && !archived ? (areaId) => setFeatureDialog({ mode: 'new', areaId }) : undefined}
+        />
       )}
 
       <div className="flex flex-wrap gap-4 text-[11px] text-muted-foreground">

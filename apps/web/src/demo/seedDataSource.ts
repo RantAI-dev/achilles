@@ -24,6 +24,7 @@ import {
   SEED_TASKS,
   SEED_USERS,
 } from '../data/seedData';
+import { withWorkStructure } from './seedWorkStructure';
 
 export const seedWorkspaceDataSource: WorkspaceDataSource = {
   id: 'seed-demo',
@@ -68,7 +69,7 @@ export const seedWorkspaceDataSource: WorkspaceDataSource = {
       keyDecisions: [...m.keyDecisions],
       actionItems: m.actionItems.map((ai) => ({ ...ai })),
     })),
-    tasks: SEED_TASKS.map((t) => ({
+    tasks: withWorkStructure(SEED_TASKS).map((t) => ({
       ...t,
       labels: t.labels ? [...t.labels] : undefined,
       subtasks: t.subtasks ? t.subtasks.map((s) => ({ ...s })) : undefined,

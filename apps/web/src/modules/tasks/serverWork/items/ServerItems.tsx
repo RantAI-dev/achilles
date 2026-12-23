@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useDirectory } from '../../../../api/queries/useContacts';
 import { useTeams } from '../../../../api/queries/useTeams';
 import { formatMutationError } from '../../../../api/errors';
-import type { WorkItemDetail, WorkItemSummary, SavedWorkView } from '../../../../api/clients/work/items';
+import type { WorkItemDetail, SavedWorkView } from '../../../../api/clients/work/items';
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
@@ -17,11 +17,8 @@ import {
 import { filterRows } from '../../workQuery/engine';
 import { ExplorerControls } from '../../workQuery/ui';
 import {
-  useWorkApi,
   useWorkScope,
-  useIdempotencyKey,
   isGuestUser,
-  isWorkConflict,
   isWorkRefused,
 } from './api';
 import {
@@ -41,7 +38,6 @@ import {
 import { inPersonalBucket } from '../personal';
 import type { TasksFilter } from '../../../../store/types';
 import { useAllPages } from './useAllPages';
-import { statusLabel } from './labels';
 import {
   DEFAULT_COLUMNS,
   DEFAULT_FILTERS,
@@ -50,7 +46,6 @@ import {
   type ColumnPrefs,
   type CreateDefaults,
   type WorkFilterState,
-  type WorkItemChanges,
   type WorkGroup,
   type WorkLayout,
   type WorkSort,
@@ -60,6 +55,9 @@ import { ItemsGroupedResults } from './ItemsResults';
 import { ItemsEmptyPanel, ItemsErrorPanel, WorkUnavailable } from './ItemsStatePanels';
 import { ListSkeleton } from './ItemBits';
 import { CreateWorkDialog } from './CreateWorkDialog';
+import { buildOutline, foldableItems, useOutlineFold } from '../../workOutline';
+import { outlineSource } from './itemOutline';
+import { useItemMutations } from './useItemMutations';
 import { WorkDetailPanel } from './WorkDetailPanel';
 import { BulkEditDialog } from './BulkEditDialog';
 import { SavedViewsControls } from './SavedViewsControls';
@@ -78,9 +76,7 @@ export interface ServerItemsProps {
 
 function ServerItemsApi(props: ServerItemsProps) {
   const { projectId, productId, teamId, itemId, mine = false, onOpen, renderResources } = props;
-  const api = useWorkApi();
   const app = useAchilles();
-  const keys = useIdempotencyKey();
   const directory = useDirectory();
   const teamsQuery = useTeams();
   const projectsQuery = useWorkProjects();
@@ -102,8 +98,6 @@ function ServerItemsApi(props: ServerItemsProps) {
   const [createOpen, setCreateOpen] = useState(false);
   const [createDefaults, setCreateDefaults] = useState<CreateDefaults | undefined>(undefined);
   const [liveMessage, setLiveMessage] = useState('');
-  const [boardError, setBoardError] = useState('');
-  const [boardPendingId, setBoardPendingId] = useState<string | null>(null);
 
   const today = localDay();
   const listFilters = useMemo(() =>
@@ -165,8 +159,12 @@ function ServerItemsApi(props: ServerItemsProps) {
     [filteredRows, itemById],
   );
 
+  const contextKey = `${projectId ?? ''}|${productId ?? ''}|${teamId ?? ''}|${personalBucket ?? mine}|${openOnly}`;
+  // A project reads as a tree, and a tree needs every row: a child may sit on a later page.
+  const outline = !!projectId && layout === 'List' && explorer.groups.length === 0;
+  const outlineFold = useOutlineFold(`${contextKey}|${app.currentUser.id}`);
   const needsAllPages =
-    hasCriteria(explorer) || layout !== 'List' || !!personalBucket || !!openOnly || loadAllRequested;
+    outline || hasCriteria(explorer) || layout !== 'List' || !!personalBucket || !!openOnly || loadAllRequested;
   const resetKey = useMemo(
     () =>
       JSON.stringify({
@@ -198,7 +196,6 @@ function ServerItemsApi(props: ServerItemsProps) {
   const advancedActive = hasCriteria(explorer);
   const displayGroup = groupFromExplorer(explorer.groups);
 
-  const contextKey = `${projectId ?? ''}|${productId ?? ''}|${teamId ?? ''}|${personalBucket ?? mine}|${openOnly}`;
   const contextKeyRef = useRef(contextKey);
   useEffect(() => {
     if (contextKeyRef.current === contextKey) return;
@@ -292,73 +289,13 @@ function ServerItemsApi(props: ServerItemsProps) {
     });
   }, []);
 
-  const runBoardTransition = async (item: WorkItemSummary, category: string) => {
-    if (boardPendingId) return;
-    setBoardError('');
-    setBoardPendingId(item.id);
-    try {
-      const detail = await api.items.getWorkItem(item.id);
-      const reason =
-        detail.typeKey === 'epic'
-          ? 'Epic status follows its children.'
-          : detail.typeKey === 'approval'
-            ? 'Approval status changes through its decision.'
-            : detail.isArchived
-              ? 'Archived work is read-only.'
-              : detail.isBlocked
-                ? 'Resolve blockers before moving this work.'
-                : !detail.capabilities.canTransition
-                  ? 'You cannot change the status of this work.'
-                  : null;
-      if (reason) {
-        setBoardError(`${item.key}: ${reason}`);
-        setLiveMessage(`Move refused. ${reason}`);
-        return;
-      }
-      if (detail.category === category) return;
-      const body = { expectedVersion: detail.version, category };
-      const updated = await api.items.transitionWorkItem(item.id, body, {
-        idempotencyKey: keys.keyFor(body),
-      });
-      keys.reset();
-      api.putDetail(updated);
-      await api.invalidate();
-      setLiveMessage(`Moved ${item.key} to ${statusLabel(item.typeKey, category)}.`);
-    } catch (caught) {
-      if (isWorkConflict(caught)) await api.invalidate();
-      setBoardError(`${item.key}: ${formatMutationError(caught)}`);
-      setLiveMessage('Move refused.');
-    } finally {
-      setBoardPendingId(null);
-    }
-  };
-
-  const applyBulkEdit = async (changes: WorkItemChanges): Promise<string | null> => {
-    if (isGuest) return 'Bulk edit is not available for guests.';
-    const selectedItems = filteredItems.filter((item) => selectedIds.has(item.id));
-    if (selectedItems.length === 0) return 'Select at least one work item in this view.';
-    if (selectedItems.length > 100) {
-      return 'Bulk edit accepts up to 100 items at a time. Deselect items to continue.';
-    }
-    const body = {
-      targets: selectedItems.map((item) => ({ id: item.id, expectedVersion: item.version })),
-      changes,
-    };
-    try {
-      await api.items.bulkEditWorkItems(body, { idempotencyKey: keys.keyFor(body) });
-      keys.reset();
-      setSelectedIds(new Set());
-      setLiveMessage(`Updated ${selectedItems.length} ${selectedItems.length === 1 ? 'item' : 'items'}.`);
-      await api.invalidate();
-      return null;
-    } catch (caught) {
-      if (isWorkConflict(caught)) {
-        await api.invalidate();
-        return `${formatMutationError(caught)} Latest versions were loaded; your selection and changes were kept. Review and apply again.`;
-      }
-      return formatMutationError(caught);
-    }
-  };
+  const { boardError, boardPendingId, runBoardTransition, applyBulkEdit } = useItemMutations({
+    isGuest,
+    items: filteredItems,
+    selectedIds,
+    clearSelection: () => setSelectedIds(new Set()),
+    announce: setLiveMessage,
+  });
 
   const refusedList = Boolean(itemsQuery.error && isWorkRefused(itemsQuery.error));
   const initialError =
@@ -383,11 +320,11 @@ function ServerItemsApi(props: ServerItemsProps) {
   const displayItems = displayReady && !refusedList ? filteredItems : [];
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 text-foreground">
+    <div className="relative flex h-full min-h-0 w-full min-w-0 text-foreground">
       <section
         className={cn(
           'flex min-h-0 min-w-0 flex-1 flex-col gap-3 px-4 pt-3 md:px-6 md:pt-4',
-          itemId && 'max-lg:hidden',
+          itemId && 'max-xl:hidden',
         )}
       >
         <ItemsToolbar
@@ -411,6 +348,7 @@ function ServerItemsApi(props: ServerItemsProps) {
           teams={teams}
           people={people}
           observedTypeKeys={observedTypeKeys}
+          onToggleAll={outline && !emptyFiltered ? () => outlineFold.toggleAll(foldableItems(buildOutline(items.map(outlineSource)))) : undefined}
           savedViews={
             <SavedViewsControls
               definition={{ filters, explorer, sort, layout, columns }}
@@ -494,6 +432,12 @@ function ServerItemsApi(props: ServerItemsProps) {
               teams={teams}
               people={people}
               columns={columns}
+              outline={outline ? {
+                fold: outlineFold,
+                filtered: emptyFiltered,
+                pool: items,
+                onAdd: canCreate ? openCreate : undefined,
+              } : undefined}
               getRef={listGetRef}
               hideProject={!!projectId}
               hideTeam={!!teamId}

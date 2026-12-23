@@ -1,14 +1,14 @@
 import React from 'react';
 import {
   BadgeCheck,
-  Bookmark,
+  BookOpen,
   BriefcaseBusiness,
   Bug,
   CheckSquare,
   Inbox,
-  Layers,
   Megaphone,
   Shapes,
+  Zap,
 } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import type { TaskItem, UserProfile } from '../../../types/achilles';
@@ -17,20 +17,19 @@ import {
   PRIORITY_TEXT,
   PriorityIcon,
   STATUS_TONE_CLASS,
-  StatusIcon,
 } from '../taskVisuals';
 import { stageLabel } from './workflow';
 import type { CustomWorkType } from './types';
 
 const ICONS: Record<string, { Icon: React.FC<{ className?: string }>; tone: string }> = {
-  Epic: { Icon: Layers, tone: 'cal-tone-purple' },
-  Story: { Icon: Bookmark, tone: 'cal-tone-green' },
+  Epic: { Icon: Zap, tone: 'cal-tone-purple' },
+  Story: { Icon: BookOpen, tone: 'cal-tone-teal' },
   Task: { Icon: CheckSquare, tone: 'cal-tone-blue' },
   Bug: { Icon: Bug, tone: 'cal-tone-red' },
-  Content: { Icon: Megaphone, tone: 'cal-tone-orange' },
-  Proposal: { Icon: BriefcaseBusiness, tone: 'cal-tone-yellow' },
+  Content: { Icon: Megaphone, tone: 'cal-tone-pink' },
+  Proposal: { Icon: BriefcaseBusiness, tone: 'cal-tone-orange' },
   Approval: { Icon: BadgeCheck, tone: 'cal-tone-orange' },
-  Request: { Icon: Inbox, tone: 'cal-tone-green' },
+  Request: { Icon: Inbox, tone: 'cal-tone-teal' },
 };
 
 export const WorkTypeIcon: React.FC<{ kind: string; className?: string }> = ({ kind, className = 'h-3.5 w-3.5' }) => {
@@ -61,7 +60,7 @@ export const WorkStatusBadge: React.FC<{
       className,
     )}
   >
-    <StatusIcon status={item.status} className="h-3 w-3" />
+    <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
     <span className="truncate">{stageLabel(item, customTypes)}</span>
   </span>
 );

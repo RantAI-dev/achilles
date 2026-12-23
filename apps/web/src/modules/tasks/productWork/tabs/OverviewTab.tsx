@@ -42,7 +42,7 @@ export const OverviewTab: React.FC<TabBase & { onOpenTab: (tab: string) => void 
   const activeFeatures = workspace.features.filter((feature) => feature.stage !== 'Retired');
 
   return (
-    <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+    <div className="grid min-w-0 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-4">
         <Card
           title="Product strategy"
@@ -140,7 +140,7 @@ export const OverviewTab: React.FC<TabBase & { onOpenTab: (tab: string) => void 
         </Card>
       </div>
 
-      <div className="min-w-0 space-y-4">
+      <div className="min-w-0 space-y-4 lg:border-l lg:border-border lg:pl-8">
         <Card title="Ownership">
           <dl>
             <KeyValue label="Product owner">

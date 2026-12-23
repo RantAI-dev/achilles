@@ -40,7 +40,7 @@ describe('API-mode Work registry', () => {
   it('names the embedded list Work and leaves out the column its context already fixes', async () => {
     renderServerItems(createMockServer(), { props: { projectId: PROJECT_1 } });
     expect(await screen.findByRole('heading', { name: 'Work', level: 2 })).toBeTruthy();
-    const table = await screen.findByRole('table');
+    const table = await screen.findByRole('treegrid');
     expect(within(table).getByRole('columnheader', { name: 'Team' })).toBeTruthy();
     expectAbsent(within(table).queryByRole('columnheader', { name: 'Project' }));
   });
@@ -53,11 +53,23 @@ describe('API-mode Work registry', () => {
     expectAbsent(screen.queryByText('No work here yet.'));
   });
 
+  it('loads every page of a project so its tree is whole', async () => {
+    const server = createMockServer({ pageSize: 2 });
+    renderServerItems(server, { props: { projectId: PROJECT_1 } });
+    expect(await screen.findByText('Launch campaign')).toBeTruthy();
+    expect(calls(server, 'GET', '/v1/work-items').at(-1)!.search.get('cursor')).toBe('2');
+    expectAbsent(screen.queryByRole('button', { name: 'Load more work' }));
+    const epic = screen.getByText('Launch campaign').closest('[role="row"]')!;
+    const child = screen.getByText('Ship brief').closest('[role="row"]')!;
+    expect(epic.getAttribute('aria-level')).toBe('1');
+    expect(child.getAttribute('aria-level')).toBe('2');
+  });
+
   it('lists with context params, pages by cursor, searches, filters and sorts on the server', async () => {
     const server = createMockServer({ pageSize: 2 });
     const user = userEvent.setup();
     renderServerItems(server, {
-      props: { projectId: PROJECT_1, productId: PRODUCT_1, teamId: TEAM_1 },
+      props: { productId: PRODUCT_1, teamId: TEAM_1 },
     });
 
     expect(await screen.findByText('Review onboarding copy')).toBeTruthy();
@@ -65,7 +77,6 @@ describe('API-mode Work registry', () => {
     expect(screen.getByText('2 items')).toBeTruthy();
 
     const first = calls(server, 'GET', '/v1/work-items')[0]!;
-    expect(first.search.get('projectId')).toBe(PROJECT_1);
     expect(first.search.get('productId')).toBe(PRODUCT_1);
     expect(first.search.get('teamId')).toBe(TEAM_1);
     expect(first.search.get('assigneeId')).toBeNull();

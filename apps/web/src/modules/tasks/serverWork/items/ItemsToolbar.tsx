@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   CalendarRange,
+  ChevronsUpDown,
   Columns3,
   Filter,
   Layers,
@@ -56,6 +57,8 @@ export interface ItemsToolbarProps {
   people: readonly PersonOption[];
   observedTypeKeys: readonly string[];
   savedViews?: React.ReactNode;
+  /** Opens or closes every branch; only where the list is a tree. */
+  onToggleAll?: () => void;
   onBulkEdit?: () => void;
   selectedCount?: number;
   advancedActive?: boolean;
@@ -123,6 +126,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
   people,
   observedTypeKeys,
   savedViews,
+  onToggleAll,
   onBulkEdit,
   selectedCount = 0,
   advancedActive = false,
@@ -147,15 +151,22 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
   const heading = bucket && bucket !== 'all' ? bucket[0].toUpperCase() + bucket.slice(1)
     : context.mine ? 'My Work' : embedded ? 'Work' : 'All Work';
 
+  const countText = (
+    <span className="tabular-nums" data-work-count>
+      {countPending ? 'Counting…' : `${count} ${count === 1 ? 'item' : 'items'}`}
+    </span>
+  );
+
   return (
     <>
       <header className="flex flex-wrap items-center gap-2">
         {!embedded && <span className="cal-tone-blue inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-[var(--ce-bg)] text-[var(--ce-text)]">
           <Layers className="h-4 w-4" aria-hidden="true" />
         </span>}
-        <Heading className={cn('min-w-0 flex-1 truncate font-semibold tracking-[-0.01em] text-foreground', embedded ? 'text-sm' : 'text-[17px]')}>
+        <Heading className={cn('min-w-0 truncate font-semibold tracking-[-0.01em] text-foreground', embedded ? 'text-sm' : 'flex-1 text-[17px]')}>
           {heading}
         </Heading>
+        {embedded && <span className="ml-0.5 flex-1 text-xs text-fg-3">{countText}</span>}
         {canCreate && (
           <Button type="button" size="sm" onClick={onNewWork} className="max-md:h-11">
             <Plus className="h-3.5 w-3.5" />
@@ -227,6 +238,17 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
         )}
         {savedViews}
         <span className="hidden md:flex-1 md:block" />
+        {onToggleAll && (
+          <button
+            type="button"
+            onClick={onToggleAll}
+            aria-label="Expand or collapse all"
+            title="Expand or collapse all"
+            className="grid h-8 w-8 place-items-center rounded-md text-fg-2 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer max-md:h-11 max-md:w-11"
+          >
+            <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
+          </button>
+        )}
         <div className="contents max-md:order-first max-md:block">
         <SegmentedControl
           ariaLabel="View"
@@ -243,10 +265,8 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0">
-        <span className="tabular-nums" data-work-count>
-          {countPending ? 'Counting…' : `${count} ${count === 1 ? 'item' : 'items'}`}
-        </span>
+      {(!embedded || captions.length > 0) && <div className="flex flex-wrap items-center gap-1.5 text-xs text-fg-3 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0">
+        {!embedded && countText}
         {captions.map(({ key, caption }) => (
           <span
             key={key}
@@ -270,13 +290,13 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
               onFiltersChange({ ...DEFAULT_FILTERS });
               if (advancedActive) onResetAdvanced?.();
             }}
-            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+            className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
             Reset
           </button>
         )}
-      </div>
+      </div>}
 
       <WorkFilterDialog
         open={filterOpen}

@@ -9,6 +9,7 @@ import { CreateWorkTeamDialog } from './CreateWorkTeamDialog';
 import { useInvalidateDirectory, useWorkApi, useWorkTeamsQuery } from './data';
 import { findUser, useDirectoryIdentity } from './identity';
 import { EmptyState, ErrorState, InlineAlert, LoadingState } from './shared';
+import { TeamTile } from '../../workTeams/TeamIcon';
 
 export const DirectoryView: React.FC<{
   open: (destination: ServerDestination) => void;
@@ -133,9 +134,7 @@ export const DirectoryView: React.FC<{
                           onClick={() => open({ kind: 'team', id: team.id, tab: 'work' })}
                           className="inline-flex min-h-10 max-w-full items-start gap-2.5 rounded-md text-left transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11"
                         >
-                          <span className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand-text" aria-hidden="true">
-                            <UsersRound className="h-3.5 w-3.5" />
-                          </span>
+                          <TeamTile name={team.name} className="mt-0.5" />
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-semibold text-foreground">{team.name}</span>
                             <span className="mt-0.5 block truncate text-xs text-fg-3">

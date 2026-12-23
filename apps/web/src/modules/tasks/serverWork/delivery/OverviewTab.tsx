@@ -79,7 +79,7 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
   const leadName = directory.nameOf(project.leadId);
 
   return (
-    <div className="grid min-w-0 gap-x-8 px-4 pb-6 md:px-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+    <div className="grid min-w-0 gap-x-6 px-4 pb-6 md:px-6 lg:grid-cols-[minmax(0,1fr)_320px]">
       <div className="min-w-0">
         <Section
           title="Delivery health"
@@ -189,7 +189,7 @@ export function OverviewTab({ project, open }: Pick<ServerDeliveryProps, 'projec
         )}
       </div>
 
-      <aside className="min-w-0 space-y-3 py-4 lg:pl-0">
+      <aside className="min-w-0 space-y-3 py-4 lg:border-l lg:border-border lg:pl-6">
         <h2 className="flex min-h-8 items-center text-sm font-semibold text-foreground">Project details</h2>
         <dl className="space-y-2 text-[13px]">
           <div className="flex flex-wrap items-center justify-between gap-2">

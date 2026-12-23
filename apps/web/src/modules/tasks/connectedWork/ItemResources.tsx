@@ -260,7 +260,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
           <button
             type="button"
             onClick={openAttach}
-            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-primary hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
+            className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-link hover:bg-accent cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:h-11"
           >
             <Link2 className="h-3.5 w-3.5" />
             Attach

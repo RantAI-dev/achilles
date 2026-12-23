@@ -12,6 +12,7 @@ import { SprintBar, TaskBacklog } from '../TaskSprints';
 import { TaskBoard } from '../TaskBoard';
 import { TaskTimeline } from '../TaskTimeline';
 import { TaskListTable } from '../TaskListTable';
+import { useWorkPrefs } from '../registryWork/useWorkPrefs';
 
 type ProjectView = 'board' | 'backlog' | 'list' | 'timeline';
 
@@ -22,6 +23,7 @@ export interface ClassicProjectWorkProps extends WorkSurface {
 
 /** The original real Board, sprint and backlog views behind Project → Work → Board, sprints & backlog. */
 export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectId, onBack, ...surface }) => {
+  const { customTypes } = useWorkPrefs().state;
   const {
     sprints,
     tasks,
@@ -270,6 +272,7 @@ export const ClassicProjectWork: React.FC<ClassicProjectWorkProps> = ({ projectI
         )}
         {view === 'list' && (
           <TaskListTable
+            customTypes={customTypes}
             tasks={filteredTasks}
             projects={surface.projects}
             getUser={getUserById}

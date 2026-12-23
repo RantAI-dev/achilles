@@ -1,6 +1,6 @@
 import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, expect, it } from 'bun:test';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { RuntimeProvider } from '../../../../api/RuntimeProvider';
 import { API_ONLY, scriptedRuntime } from '../../../../auth/__tests__/fakeServer';
@@ -51,4 +51,35 @@ it('uses live options only and scopes the team list to the selected product or p
   expect(calls.map(call => call.key)).toContain('GET /v1/work-teams?mine=true&projectId=b');
   act(() => resetAllStores());
   await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('all'));
+}, 20000);
+
+it('creates a product or project from the picker on the server', async () => {
+  window.history.replaceState(null, '', '/tasks?view=all');
+  const empty = () => Response.json({ data: [], nextCursor: null });
+  const { runtime, calls } = scriptedRuntime({
+    'GET /v1/products': empty,
+    'GET /v1/projects': empty,
+    'POST /v1/products': () => Response.json({ id: 'p1', name: 'Atlas' }, { status: 201 }),
+  }, { migrated: ['tasks', 'approvals'] });
+  runtime.setCapabilities(['tasks', 'approvals']);
+  render(<RuntimeProvider runtime={runtime}>
+    <AccessProvider config={API_ONLY} capabilities={['tasks', 'approvals']} migrated={['tasks', 'approvals']}>
+      <AchillesProvider dataSource={seedWorkspaceDataSource}>
+        <TooltipProvider><ProjectScopeMenu /></TooltipProvider>
+      </AchillesProvider>
+    </AccessProvider>
+  </RuntimeProvider>);
+  fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'New project' }));
+  await screen.findByRole('dialog', { name: 'New project' });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'New project' })));
+
+  fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'New product' }));
+  const dialog = await screen.findByRole('dialog', { name: 'New product' });
+  fireEvent.change(within(dialog).getByLabelText('Product name'), { target: { value: 'Atlas' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Create product' }));
+  await waitFor(() => expect(window.location.search).toContain('product=p1'));
+  expect(calls.map(call => call.key)).toContain('POST /v1/products');
 }, 20000);

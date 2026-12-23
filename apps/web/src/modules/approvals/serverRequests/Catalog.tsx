@@ -420,9 +420,9 @@ export const CatalogView: React.FC<{
   const [openService, setOpenService] = useState<RequestService | null>(null);
   return (
     <section className="h-full overflow-y-auto px-4 py-5 sm:px-6">
-      <div className="mx-auto max-w-3xl">
+      <div>
         <div className="mb-3">
-          <h2 className="text-[13px] font-semibold text-foreground">Request catalog</h2>
+          <h2 className="text-[15px] font-semibold text-foreground">Request catalog</h2>
           <p className="mt-1 text-[13px] text-fg-3">
             Choose a service to review its destination, approvers and consequences before you submit.
           </p>

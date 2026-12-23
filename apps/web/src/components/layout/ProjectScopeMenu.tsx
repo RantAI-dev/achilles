@@ -17,6 +17,7 @@ import { canViewProject } from '../../lib/permissions';
 import type { ModuleId } from '../../types/achilles';
 import type { WorkDestination } from '../../modules/tasks/workSurface';
 import { NewProjectDialog } from '../../modules/tasks/deliveryWork/ui/NewProjectDialog';
+import { ServerCreateContext } from '../../modules/tasks/serverWork/ServerCreateContext';
 import { useServerPicker } from '../../modules/tasks/serverWork/useServerPicker';
 import { useWorkNavigation } from '../../modules/tasks/workShell/workNavStore';
 import { useWorkSurface } from '../../modules/tasks/workShell/useWorkSurface';
@@ -326,7 +327,7 @@ export const ProjectScopeMenu: React.FC = () => {
               <PickerGroup
                 label="Products"
                 count={filteredProducts.length}
-                canCreate={workDemo && accessTeams.enabled && currentUser.orgRole !== 'guest'}
+                canCreate={(server.enabled || (workDemo && accessTeams.enabled)) && currentUser.orgRole !== 'guest'}
                 onCreate={() => {
                   setOpen(false);
                   setProductError('');
@@ -344,7 +345,7 @@ export const ProjectScopeMenu: React.FC = () => {
               <PickerGroup
                 label="Projects"
                 count={filteredProjects.length}
-                canCreate={workDemo && currentUser.orgRole !== 'guest'}
+                canCreate={(server.enabled || workDemo) && currentUser.orgRole !== 'guest'}
                 onCreate={() => {
                   setOpen(false);
                   setProjectOpen(true);
@@ -368,7 +369,7 @@ export const ProjectScopeMenu: React.FC = () => {
         </Popover.Positioner>
       </Popover.Portal>
 
-      <Dialog open={productOpen} onOpenChange={closeProductDialog}>
+      <Dialog open={productOpen && !server.enabled} onOpenChange={closeProductDialog}>
         <DialogContent
           title="New product"
           description="A product can start with no projects and link them later."
@@ -433,7 +434,17 @@ export const ProjectScopeMenu: React.FC = () => {
         </DialogContent>
       </Dialog>
 
-      <NewProjectDialog open={projectOpen} onOpenChange={setProjectOpen} surface={dialogSurface} />
+      <NewProjectDialog open={projectOpen && !server.enabled} onOpenChange={setProjectOpen} surface={dialogSurface} />
+      {server.enabled && (productOpen || projectOpen) && (
+        <ServerCreateContext
+          kind={productOpen ? 'product' : 'project'}
+          products={server.productRecords}
+          onClose={() => {
+            setProductOpen(false);
+            setProjectOpen(false);
+          }}
+        />
+      )}
     </Popover.Root>
   );
 };

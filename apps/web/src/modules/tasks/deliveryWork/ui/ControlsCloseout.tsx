@@ -263,7 +263,7 @@ export const ControlsCloseout: React.FC<ProjectTabProps> = (tab) => {
                   </Field>
                   <ButtonRow>
                     <SecondaryButton type="submit">Return handover</SecondaryButton>
-                    <GhostButton type="button" onClick={() => setReturnOpen(false)}>
+                    <GhostButton type="button" className="text-fg-2 hover:text-foreground" onClick={() => setReturnOpen(false)}>
                       Cancel
                     </GhostButton>
                   </ButtonRow>

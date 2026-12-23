@@ -113,7 +113,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
             {planned.length === 0 ? (
               <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-fg-3">No planned versions.</p>
             ) : (
-              <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+              <div className="min-w-0 divide-y divide-border border-y border-border">
                 {planned.map(row)}
               </div>
             )}
@@ -125,7 +125,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
             {released.length === 0 ? (
               <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-fg-3">No released versions.</p>
             ) : (
-              <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+              <div className="min-w-0 divide-y divide-border border-y border-border">
                 {released.map(row)}
               </div>
             )}

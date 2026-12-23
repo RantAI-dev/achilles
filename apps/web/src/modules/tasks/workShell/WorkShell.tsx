@@ -485,8 +485,8 @@ export const WorkShell: React.FC<WorkShellProps> = ({ renderTeamPage }) => {
 
   return (
     <div {...pageRoot} className="h-full flex flex-col bg-background overflow-hidden outline-none">
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${inspectorOpen ? ' max-lg:hidden' : ''}`}>{renderMain()}</div>
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div className={`flex min-w-0 flex-1 flex-col overflow-hidden${inspectorOpen ? ' max-xl:hidden' : ''}`}>{renderMain()}</div>
         {inspectorOpen && !isPhone && !phoneLegacyMy && (
           <WorkItemInspector
             {...surface}

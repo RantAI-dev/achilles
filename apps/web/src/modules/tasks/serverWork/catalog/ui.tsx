@@ -140,12 +140,12 @@ export const EmptyState: React.FC<{
 export type Tone = 'gray' | 'blue' | 'green' | 'orange' | 'red' | 'purple';
 
 const TONE_CLASS: Record<Tone, string> = {
-  gray: 'bg-muted text-fg-2',
-  blue: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-  green: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  orange: 'bg-amber-500/15 text-amber-800 dark:text-amber-300',
-  red: 'bg-red-500/15 text-red-700 dark:text-red-300',
-  purple: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
+  gray: 'cal-tone-gray',
+  blue: 'cal-tone-blue',
+  green: 'cal-tone-green',
+  orange: 'cal-tone-orange',
+  red: 'cal-tone-red',
+  purple: 'cal-tone-purple',
 };
 
 export const Badge: React.FC<{ tone?: Tone; children: React.ReactNode }> = ({
@@ -154,7 +154,7 @@ export const Badge: React.FC<{ tone?: Tone; children: React.ReactNode }> = ({
 }) => (
   <span
     className={cn(
-      'inline-flex max-w-full items-center rounded-full px-2 py-0.5 text-[11px] font-medium leading-4',
+      'inline-flex h-[22px] max-w-full items-center whitespace-nowrap rounded-full bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)]',
       TONE_CLASS[tone],
     )}
   >

@@ -355,7 +355,7 @@ export const FeatureDetail: React.FC<
               }
             />
           ) : (
-            <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+            <div className="min-w-0 divide-y divide-border border-y border-border">
               {workTabRows.map((row) => (
                 <div key={row.task.id} className="flex min-w-0 items-start gap-2 px-3 py-2.5">
                   <div className="min-w-0 flex-1">
@@ -394,7 +394,7 @@ export const FeatureDetail: React.FC<
         <Card
           title={`Feedback · ${feedback.length}`}
           aside={
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onNavigateTab('discovery')}>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onNavigateTab('discovery')}>
               Open discovery
             </Button>
           }
@@ -428,7 +428,7 @@ export const FeatureDetail: React.FC<
         <Card
           title={`Releases · ${relatedReleases.length}`}
           aside={
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onNavigateTab('releases')}>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onNavigateTab('releases')}>
               Plan in Releases
             </Button>
           }
@@ -459,7 +459,7 @@ export const FeatureDetail: React.FC<
         <Card
           title={`Metrics · ${metrics.length}`}
           aside={
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onNavigateTab('insights')}>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onNavigateTab('insights')}>
               Open insights
             </Button>
           }

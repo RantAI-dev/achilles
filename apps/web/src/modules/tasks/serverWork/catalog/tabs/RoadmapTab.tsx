@@ -146,7 +146,7 @@ export function RoadmapTab({ product, open }: { product: WorkProduct; open: Serv
               <h3 className="text-[13px] font-semibold text-foreground">
                 Released <span className="font-normal tabular-nums text-fg-3">{released.length}</span>
               </h3>
-              <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+              <div className="min-w-0 divide-y divide-border border-y border-border">
                 {released.map((opportunity) => (
                   <button
                     key={opportunity.id}

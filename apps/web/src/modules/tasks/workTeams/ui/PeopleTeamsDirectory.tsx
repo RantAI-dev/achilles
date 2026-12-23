@@ -6,7 +6,7 @@ import { Button } from '../../../../components/ui/button';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import type { Team } from '../../../../types/achilles';
 import { CreateWorkTeamDialog } from './CreateWorkTeamDialog';
-import { TeamTile } from './WorkTeamBits';
+import { TeamTile } from '../TeamIcon';
 import { useWorkTeams } from '../useWorkTeams';
 
 export function teamMatchesQuery(team: Team, query: string): boolean {
@@ -62,7 +62,7 @@ export const PeopleTeamsDirectory: React.FC<{ search: string }> = ({ search }) =
                   onClick={() => workTeams.navigate({ kind: 'team', teamId: team.id, tab: 'work' })}
                   className="inline-flex min-h-10 min-w-0 items-start gap-2.5 rounded-md text-left transition-colors duration-150 hover:text-primary cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
-                  <TeamTile team={team} />
+                  <TeamTile name={team.name} />
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-foreground">{team.name}</span>
                     <span className="mt-0.5 block truncate text-xs text-fg-3">@{team.handle}</span>

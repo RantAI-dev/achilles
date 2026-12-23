@@ -348,7 +348,7 @@ export const SavedViewsControls: React.FC<SavedViewsControlsProps> = ({
           <button
             type="button"
             onClick={() => void listQuery.refetch()}
-            className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+            className="font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
           >
             Retry saved views
           </button>
