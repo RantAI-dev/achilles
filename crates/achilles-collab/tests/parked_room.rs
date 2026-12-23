@@ -11,7 +11,9 @@
 mod lanes_support;
 mod support;
 
-use lanes_support::{Rig, acked, closed, send, settle, silent, within};
+use std::time::Duration;
+
+use lanes_support::{Rig, acked, closed, pass, send, settle, silent, within};
 use support::Client;
 use uuid::Uuid;
 
@@ -162,4 +164,66 @@ async fn an_update_that_waited_is_checked_again_on_the_document_as_it_is_then() 
         .collect();
     assert_eq!(checks.len(), 2);
     assert_ne!(checks[0], checks[1], "the second saw the other's edit");
+}
+
+/// A room that hangs in its store does not keep the slot: after a short grace the next room has it.
+#[tokio::test(start_paused = true)]
+async fn a_room_that_hangs_does_not_keep_the_slot_from_the_next_room() {
+    let (rig, mut holder) = taken().await;
+    let (hanging, next) = (Uuid::now_v7(), Uuid::now_v7());
+    rig.handler.hold(31);
+    let _ada = heavy(&rig, hanging, 21).await;
+    let ben = rig.join(&rig.person(), hanging).await;
+    let _carol = heavy(&rig, next, 31).await;
+    rig.join(&rig.person(), next).await;
+
+    let store = rig.stores.of(hanging);
+    store.set_append_delay(Duration::from_secs(5));
+    send(&ben, 3).await;
+    within("the append", async {
+        while store.append_attempts() == 0 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    store.set_append_delay(Duration::ZERO);
+
+    rig.handler.open(90);
+    acked(&mut holder).await;
+    pass(Duration::from_millis(300)).await;
+    rig.applying(31).await;
+    assert_eq!(rig.committed(hanging), 0, "the first room still hangs");
+    assert!(!rig.handler.applies().contains(&21));
+
+    rig.handler.open(31);
+    pass(Duration::from_secs(5)).await;
+    rig.applying(21).await;
+}
+
+/// The first room is busy with `ben`'s held edit, writer 3, when the one slot comes free. Both
+/// rooms have a heavy update waiting, writer 21 in the first and 31 in the second.
+async fn busy_when_the_slot_comes(rig: &Rig, holder: &mut Client, before: Duration) {
+    let (busy, next) = (Uuid::now_v7(), Uuid::now_v7());
+    rig.handler.hold(21);
+    rig.handler.hold(31);
+    let _ada = heavy(rig, busy, 21).await;
+    let ben = rig.join(&rig.person(), busy).await;
+    let _carol = heavy(rig, next, 31).await;
+    rig.join(&rig.person(), next).await;
+    pass(before).await;
+    rig.handler.hold(3);
+    send(&ben, 3).await;
+    rig.applying(3).await;
+    rig.handler.open(90);
+    acked(holder).await;
+    pass(Duration::from_millis(200)).await;
+    rig.handler.open(3);
+    rig.applying(21).await;
+    assert!(!rig.handler.applies().contains(&31));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slot_that_comes_during_a_short_message_is_not_lost() {
+    let (rig, mut holder) = taken().await;
+    busy_when_the_slot_comes(&rig, &mut holder, Duration::ZERO).await;
 }
