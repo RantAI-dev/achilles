@@ -2,13 +2,11 @@
 
 use uuid::Uuid;
 
+use super::restore::{KEPT_SQL, begin_read};
 use super::{VersionError, VersionGuard, VersionScope};
-use crate::compact::prepare::{self, READ_ONLY_SQL};
+use crate::compact::prepare;
 use crate::error::CrdtError;
 use crate::store::CrdtStore;
-
-const KEPT_SQL: &str = "SELECT EXISTS (SELECT 1 FROM crdt_snapshots \
-     WHERE org_id = $1 AND asset_id = $2 AND id = $3 AND kind <> 'working')";
 
 pub(super) async fn content(
     store: &CrdtStore,
@@ -16,22 +14,16 @@ pub(super) async fn content(
     version_id: Uuid,
     guard: &dyn VersionGuard,
 ) -> Result<Vec<u8>, VersionError> {
-    let mut tx = achilles_db::begin_request(&store.pool)
-        .await
-        .map_err(CrdtError::from)?;
-    sqlx::query(READ_ONLY_SQL)
-        .execute(&mut *tx)
-        .await
-        .map_err(CrdtError::from)?;
+    let mut tx = begin_read(store).await?;
     guard.check(&mut tx).await?;
-    let kept: bool = sqlx::query_scalar(KEPT_SQL)
+    let kept: Option<i32> = sqlx::query_scalar(KEPT_SQL)
         .bind(scope.org_id)
         .bind(scope.asset_id)
         .bind(version_id)
-        .fetch_one(&mut *tx)
+        .fetch_optional(&mut *tx)
         .await
         .map_err(CrdtError::from)?;
-    if !kept {
+    if kept.is_none() {
         return Err(VersionError::NotFound);
     }
     let bytes = prepare::load_snapshot(&mut tx, store, scope.org_id, version_id).await?;
