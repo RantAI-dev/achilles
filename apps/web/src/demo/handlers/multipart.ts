@@ -314,9 +314,13 @@ export async function handleDemoPartUpload(ctx: RequestContext): Promise<Respons
 
 type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
 
+/** `/v1/blobs/multipart` names no upload, and must not be read as a blob id. */
+const noSuchUpload: RouteHandler = (ctx) => errorResponse('not_found', ctx.requestId);
+
 /** `[pattern, caller, methods]` rows for `transport.ts`, ahead of `/v1/blobs/:id`. */
 export const MULTIPART_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler>][] = [
   ['/v1/workspace/uploads/multipart', true, { POST: handleStartMultipartUpload }],
+  ['/v1/blobs/multipart', false, { GET: noSuchUpload, DELETE: noSuchUpload }],
   ['/v1/blobs/multipart/:id', true, { GET: handleGetMultipartUpload, DELETE: handleAbortMultipartUpload }],
   ['/v1/blobs/multipart/:id/parts', true, { POST: handleGetPartUrls }],
   ['/v1/blobs/multipart/:id/complete', true, { POST: handleCompleteMultipartUpload }],
