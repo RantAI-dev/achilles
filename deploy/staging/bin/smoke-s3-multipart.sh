@@ -241,14 +241,28 @@ abort_or_keep() {
 
 # Aborts every upload and deletes every object of this run. A lost create answer leaves an upload
 # whose id is unknown, so the prefix is listed too.
+#   cleanup <exit status>
 cleanup() {
-  local status=$? name block id key left=() base="$tmpdir/cleanup"
+  # A further signal must not cut the clean-up, and one hangup does arrive more than once: a
+  # command substitution that gets it sends it on to the whole group. One that lands before this
+  # line runs the whole clean-up from its own trap.
+  trap '' INT TERM HUP QUIT PIPE
+  trap - EXIT
+  local status="$1" name block id key left=() base="$tmpdir/cleanup" children tick
   # Every step is tried, whatever the one before it did.
   set +e
-  trap '' INT TERM HUP QUIT PIPE
-  # shellcheck disable=SC2046 # pids hold no spaces
-  kill $(jobs -p) 2>/dev/null
-  wait 2>/dev/null
+  children="$(jobs -p)"
+  # shellcheck disable=SC2086 # pids hold no spaces
+  kill $children 2>/dev/null
+  # No wait here: bash 5.3, in a trap that interrupted a wait, can loop in a second one for good
+  # with no child left. Its job table is stale then too, so the pids themselves are asked.
+  for ((tick = 0; tick < 50; tick++)); do
+    # shellcheck disable=SC2086
+    kill -0 $children 2>/dev/null || break
+    sleep 0.1
+  done
+  # shellcheck disable=SC2086
+  [ "$tick" -lt 50 ] || kill -KILL $children 2>/dev/null
   # The answers name the bucket and the account, so they go before the slow calls, not after.
   rm -f "$tmpdir"/*.body "$tmpdir"/*.headers
   if [ "$started" -eq 1 ]; then
@@ -287,12 +301,14 @@ cleanup() {
   [ "$status" -ne 0 ] || say "multipart probe ok ($mode)"
   exit "$status"
 }
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
-trap 'exit 131' QUIT
-trap 'exit 141' PIPE
+# The signal traps call it themselves: an exit from a trap inside the EXIT trap would end the shell
+# with nothing cleaned.
+trap 'cleanup $?' EXIT
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
+trap 'cleanup 129' HUP
+trap 'cleanup 131' QUIT
+trap 'cleanup 141' PIPE
 
 if [ "$mode" = local ]; then
   step="read the Caddy root certificate"

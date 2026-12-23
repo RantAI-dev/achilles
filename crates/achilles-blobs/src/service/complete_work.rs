@@ -81,7 +81,8 @@ impl BlobService {
              SET status = 'ready', storage_key = $3, detected_type = $4, \
                uploaded_at = now(), updated_at = now() \
              WHERE id = $1 AND org_id = $2 AND status = 'pending' \
-             RETURNING id, filename, content_type, size, sha256, status, storage_key, detected_type, \
+             RETURNING id, filename, content_type, size, sha256, status, upload_kind, \
+             storage_key, detected_type, \
                trunc(extract(epoch FROM created_at) * 1000)::bigint AS created_at_ms, \
                trunc(extract(epoch FROM uploaded_at) * 1000)::bigint AS uploaded_at_ms, \
                trunc(extract(epoch FROM expires_at) * 1000)::bigint AS expires_at_ms, \

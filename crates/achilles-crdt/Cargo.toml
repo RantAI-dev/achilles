@@ -41,5 +41,11 @@ required-features = ["pg-tests"]
 name = "policy"
 path = "tests/policy.rs"
 
+# Its own target because the acceptance target above is protected.
+[[test]]
+name = "unready_blobs_pg"
+path = "tests/unready_blobs_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
