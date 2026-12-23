@@ -23,12 +23,7 @@ export const VersionMessages: React.FC<{ history: VersionHistory }> = ({ history
             restored && '-mx-2 min-w-0 flex-1 px-2 py-1',
           )}
         >
-          {restored && (
-            <>
-              <span className="block">{VERSION_TEXT.restored}</span>
-              {restored.name && <span className="block font-medium">{restored.name}</span>}
-            </>
-          )}
+          {restored && (restored.name ? VERSION_TEXT.restoredNamed(restored.name) : VERSION_TEXT.restored)}
         </div>
         {restored?.nameIt && !formHere && (
           <Button

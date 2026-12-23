@@ -7,6 +7,7 @@ export const VERSION_TEXT = {
   nameLength: 'Name must be between 1 and 120 characters.',
   question: 'The text people see now is kept as a version.',
   restored: 'Restored. The text it replaced is kept as a version.',
+  restoredNamed: (name: string) => `Restored. The text it replaced is kept as "${name}".`,
   gone: 'That version is no longer there. This is the current list.',
   documentGone: 'This document is not available any more.',
   refused: 'Only editors can see the version history.',
