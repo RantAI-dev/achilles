@@ -23,7 +23,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tracing::Instrument;
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
-use yrs::{ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::auth::Session;
 use crate::crdt::CrdtState;
@@ -44,7 +44,7 @@ const AXUM_HEADROOM_BYTES: usize = 1024 * 1024;
 
 /// Parses one asset path id the way the workspace routes do: a field error, never a bare
 /// framework rejection.
-pub(super) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| {
         ApiError::invalid(vec![FieldError {
             field: "/assetId".to_owned(),
@@ -56,7 +56,7 @@ pub(super) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
 
 /// The one access check of the ticket and state routes: the caller's document access, or
 /// the shared 404 when there is none or the kind has no handler.
-pub(super) async fn require_document_access(
+pub(crate) async fn require_document_access(
     state: &CrdtState,
     session: &SessionContext,
     asset_id: Uuid,
@@ -123,10 +123,10 @@ pub(crate) async fn issue_document_ticket(
     )
 }
 
-/// Merges one stored state into a single Yjs v1 update: the snapshot first, then every
-/// update after it in seq order. Runs on a blocking thread; three stored-byte failures
-/// are the one unusable shape.
-fn merge_doc_state(loaded: &DocState) -> Result<Vec<u8>, ()> {
+/// Merges one stored state into one document: the snapshot first, then every update after it
+/// in seq order. Runs on a blocking thread; three stored-byte failures are the one unusable
+/// shape.
+fn merge_doc_state(loaded: &DocState) -> Result<Doc, ()> {
     let doc = achilles_crdt::new_document();
     {
         let mut txn = doc.transact_mut();
@@ -137,9 +137,7 @@ fn merge_doc_state(loaded: &DocState) -> Result<Vec<u8>, ()> {
             apply(&mut txn, &stored.payload)?;
         }
     }
-    Ok(doc
-        .transact()
-        .encode_state_as_update_v1(&StateVector::default()))
+    Ok(doc)
 }
 
 fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<(), ()> {
@@ -148,15 +146,47 @@ fn apply(txn: &mut yrs::TransactionMut<'_>, bytes: &[u8]) -> Result<(), ()> {
 }
 
 /// Runs one merge under its permit on the calling (blocking) thread.
-fn merge_under_permit(
+fn merge_under_permit<T>(
     loaded: DocState,
     permit: OwnedSemaphorePermit,
-    merge: impl FnOnce(&DocState) -> Result<Vec<u8>, ()>,
-) -> Result<Vec<u8>, ()> {
+    merge: impl FnOnce(&DocState) -> Result<T, ()>,
+) -> Result<T, ()> {
     // The permit lives for the whole merge, so a dropped request keeps its slot
     // until the merge actually ends, not until the future is dropped.
     let _permit = permit;
     merge(&loaded)
+}
+
+/// Loads the committed state of one document and merges it on a blocking thread, under one of
+/// the merge slots. `then` reads the merged document there, still under the slot. No database
+/// connection is held by then. Returns the generation the state was read at with its result.
+pub(crate) async fn with_merged_state<T: Send + 'static>(
+    state: &CrdtState,
+    org_id: Uuid,
+    asset_id: Uuid,
+    then: impl FnOnce(&Doc) -> T + Send + 'static,
+) -> Result<(i64, T), ApiError> {
+    let permit = try_merge_permit(&state.merge_permits)?;
+    let loaded = match state.store.load_state(org_id, asset_id).await {
+        Ok(loaded) => loaded,
+        Err(CrdtError::AssetNotFound) => return Err(ApiError::new(ErrorCode::NotFound)),
+        Err(err) => return Err(ApiError::new(ErrorCode::Internal).with_cause(err)),
+    };
+    let generation = loaded.generation;
+    let merged = tokio::task::spawn_blocking(move || {
+        merge_under_permit(loaded, permit, |loaded| {
+            merge_doc_state(loaded).map(|doc| then(&doc))
+        })
+    })
+    .await;
+    match merged {
+        Ok(Ok(made)) => Ok((generation, made)),
+        Ok(Err(())) => {
+            Err(ApiError::new(ErrorCode::Internal)
+                .with_cause("stored document state does not merge"))
+        }
+        Err(err) => Err(ApiError::new(ErrorCode::Internal).with_cause(err)),
+    }
 }
 
 /// Takes one merge slot without queueing: with none free the caller answers the
@@ -211,27 +241,13 @@ pub(crate) async fn document_state(
     if let Err(err) = require_document_access(&state, &session.ctx, asset_id).await {
         return err.into_response();
     }
-    let permit = match try_merge_permit(&state.merge_permits) {
-        Ok(permit) => permit,
-        Err(err) => return err.into_response(),
-    };
-    let loaded = match state.store.load_state(session.ctx.org_id, asset_id).await {
-        Ok(loaded) => loaded,
-        Err(CrdtError::AssetNotFound) => {
-            return ApiError::new(ErrorCode::NotFound).into_response();
-        }
-        Err(err) => {
-            return ApiError::new(ErrorCode::Internal)
-                .with_cause(err)
-                .into_response();
-        }
-    };
-    let generation = loaded.generation;
-    let merged =
-        tokio::task::spawn_blocking(move || merge_under_permit(loaded, permit, merge_doc_state))
-            .await;
+    let merged = with_merged_state(&state, session.ctx.org_id, asset_id, |doc| {
+        doc.transact()
+            .encode_state_as_update_v1(&StateVector::default())
+    })
+    .await;
     match merged {
-        Ok(Ok(bytes)) => {
+        Ok((generation, bytes)) => {
             let generation_header = HeaderValue::try_from(generation.to_string())
                 .unwrap_or_else(|_| HeaderValue::from_static("0"));
             (
@@ -248,12 +264,7 @@ pub(crate) async fn document_state(
             )
                 .into_response()
         }
-        Ok(Err(())) => ApiError::new(ErrorCode::Internal)
-            .with_cause("stored document state does not merge")
-            .into_response(),
-        Err(err) => ApiError::new(ErrorCode::Internal)
-            .with_cause(err)
-            .into_response(),
+        Err(err) => err.into_response(),
     }
 }
 
