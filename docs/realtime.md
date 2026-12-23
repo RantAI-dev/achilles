@@ -71,7 +71,8 @@ socket above. It speaks binary frames: `[u8 tag][payload]`, every integer a Yjs 
 only the auth frame. The largest frame is `ACHILLES_CRDT_MAX_FRAME_BYTES` (default 1048576, range
 65536 to 16777216); a longer message closes the socket with `1009`.
 
-A Sheet uses this socket too; its document rules are in [sheets.md](sheets.md).
+A Sheet and a Slides deck use this socket too; their document rules are in [sheets.md](sheets.md)
+and [slides.md](slides.md).
 
 Opening one:
 
