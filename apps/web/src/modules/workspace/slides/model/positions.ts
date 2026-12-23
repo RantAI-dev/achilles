@@ -18,9 +18,10 @@ const CAP = 2 ** 40;
  * neighbour is no position, and when `count` is more than any list holds. `random` gives 64 bits.
  */
 export function between(before: string | null, after: string | null, count: number, random: () => bigint): string[] | null {
+  // No new thing is an empty list, whatever the neighbours are.
+  if (count === 0) return [];
   const valid = (end: string | null) => end === null || isPosition(end) !== null;
   if (count > MAX_COUNT || !valid(before) || !valid(after) || (before !== null && after !== null && before >= after)) return null;
-  if (count === 0) return [];
   // One new thing takes a slot. Several share the part of the gap after one slot, at as many more
   // digits as it takes to tell them apart.
   let extra = 0;
