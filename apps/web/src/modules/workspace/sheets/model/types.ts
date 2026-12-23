@@ -162,7 +162,10 @@ export type ActionResult =
    */
   | { dropped: true; reason?: Refusal };
 
-/** Small actions are done when the call returns. Very large ones, and those behind them, promise. */
+/**
+ * Small actions are done when the call returns. Very large ones, and those behind them, promise. A
+ * call that may not write is answered at once, also behind another action.
+ */
 export type ActionReturn = ActionResult | Promise<ActionResult>;
 
 /** A part of a style to set; `null` or `false` removes it. */
