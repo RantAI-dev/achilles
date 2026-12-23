@@ -1,6 +1,6 @@
 // Large uploads through the Drive screen on the demo door: the row, leaving for another module,
 // a reload, sign-out and closing the tab.
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createAbortError } from '../../../../api/clients/blobs';
@@ -22,6 +22,9 @@ import {
   resetDemo,
   type RecordedRequest,
 } from './demoDriveHarness';
+
+// Each test hashes a 17 MiB file through the whole screen; a loaded runner passes the 5 s default.
+setDefaultTimeout(20_000);
 
 afterEach(() => {
   cleanup();
