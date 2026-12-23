@@ -16,6 +16,7 @@ import {
   marked,
   openCommented,
   panel,
+  positionOf,
   selectWords,
   textbox,
   thread,
@@ -134,6 +135,25 @@ describe('a new comment', () => {
     fireEvent.keyDown(field('Comment'), { key: 'Enter', ctrlKey: true });
     await doc.settle();
     expect(posts(doc, '/comment-threads')).toBe(0);
+  }, 20000);
+
+  it('has an underline that chooses no thread while it is written', async () => {
+    const doc = await openCommented();
+    await listedThread(doc, 'Venue', 'Which hall?');
+    const click = (words: string) => {
+      const pos = positionOf(words) + 1;
+      const { view } = editor();
+      act(() => void view.someProp('handleClick', (handle) => handle(view, pos, new MouseEvent('click'))));
+    };
+    selectWords('November');
+    press();
+    await waitFor(() => expect(marked()).toContain('November'));
+    click('November');
+    await doc.settle();
+    expect(doc.requests.filter((request) => request.includes('/comment-threads/new'))).toEqual([]);
+    expect(panel()!.querySelector('article[aria-current="true"]') === null).toBe(true);
+    click('Venue');
+    await waitFor(() => expect(card().getByText('Which hall?')).toBeTruthy());
   }, 20000);
 
   it('keeps its text over a restore and asks for the selection again', async () => {
