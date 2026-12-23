@@ -1,5 +1,7 @@
 // Text a person typed that went with a block somebody else changed at the same moment.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { yUndoPluginKey } from '@tiptap/y-tiptap';
+import * as Y from 'yjs';
 import type { PmNode } from '../../../../../lib/docCodec';
 import { onReceivedBytes } from '../../../../../lib/docSync/receivedBytes';
 import { applyServerBytes } from '../../../../../lib/docSync/serverBytes';
@@ -204,7 +206,73 @@ test('text moved into a block that was deleted at the same moment is reported', 
 /** Somebody else deletes the first block. */
 const drop = ({ editor }: Person) => editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.child(0).nodeSize));
 
+describe('only text this person typed', () => {
+  test('is remembered: not what their undo brings back of others', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    select(a, 1, after(a, 'hello'));
+    a.editor.commands.deleteSelection();
+    a.editor.commands.undo();
+    drop(b);
+    sync(a, b);
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('hello');
+    expect(a.lost).toEqual([]);
+  });
+
+  test.each<[string, (who: Person) => void]>([
+    ['an undo', (a) => (select(a, after(a, 'hello'), after(a, 'hello world')), a.editor.commands.deleteSelection(), void a.editor.commands.undo())],
+    ['a redo', (a) => (a.editor.commands.undo(), void a.editor.commands.redo())],
+  ])('is remembered after %s brought it back', async (_name, again) => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', ' world');
+    // Each a step of its own.
+    yUndoPluginKey.getState(a.editor.state)!.undoManager.stopCapturing();
+    again(a);
+    expect(a.editor.getText()).toContain('hello world');
+    drop(b);
+    sync(a, b);
+    pass(a, 1000);
+    expect(a.lost).toEqual([[' world']]);
+  });
+
+  test('inside the same letters is told as lost', async () => {
+    const [a, b] = await two(p('ab'), p('end'));
+    caret(a.editor, 2);
+    type(a.editor, 'ab');
+    wrap(b, 'ab');
+    sync(a, b);
+    pass(a, 1000);
+    expect(a.lost).toEqual([['ab']]);
+  });
+});
+
 describe('updates as they may arrive', () => {
+  test('two that hold the same change hide no loss', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', 'hello');
+    const seen = Y.encodeStateVector(b.doc);
+    wrap(b, 'hello');
+    const again = Y.encodeStateAsUpdate(b.doc, seen);
+    expect(applyServerBytes(a.doc, [...b.out.splice(0), again])).toBe(true);
+    pass(a, 1000);
+    expect(a.lost).toEqual([['hello']]);
+  });
+
+  test('a deletion that waits for the change before it is still one that was meant', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    typeAfter(a, 'hello', ' world');
+    sync(a, b);
+    wrap(b, 'hello');
+    const first = b.out.splice(0);
+    select(b, after(b, 'hello'), after(b, 'hello world'));
+    b.editor.commands.deleteSelection();
+    applyServerBytes(a.doc, b.out.splice(0));
+    applyServerBytes(a.doc, first);
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+  });
+
   test('one that cannot be read leaves the editor working', async () => {
     const [a] = await two(p('hello'), p('end'));
     expect(applyServerBytes(a.doc, [new Uint8Array([255, 255, 255, 255, 255])])).toBe(false);

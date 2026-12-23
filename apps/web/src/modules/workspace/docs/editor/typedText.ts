@@ -45,6 +45,11 @@ export class TypedChars {
     else list.splice(at, 0, { clock, length: 1, order });
   }
 
+  /** Each stretch held, with the client that wrote it. */
+  *[Symbol.iterator](): Generator<Range & { client: number }> {
+    for (const [client, list] of this.ranges) for (const range of list) yield { client, ...range };
+  }
+
   /** Forgets one character and says when it was typed; undefined for one not held. */
   take(client: number, clock: number): number | undefined {
     const list = this.ranges.get(client);
@@ -197,4 +202,28 @@ export function movedChars(
     }
   }
   return moved;
+}
+
+/**
+ * The characters of `mine` that an undo or redo of `transaction` brought back, under their new ids,
+ * each with the order it was typed in. Yjs links what it deleted to what it wrote in its place.
+ */
+export function broughtBack(
+  mine: TypedChars,
+  store: Y.Doc['store'],
+  transaction: Y.Transaction,
+): Map<string, number> {
+  const back = new Map<string, number>();
+  for (const { client, clock, length, order } of mine) {
+    for (let at = 0; at < length; at += 1) {
+      let id = Y.createID(client, clock + at);
+      let item = Y.getItem(store, id);
+      while (item instanceof Y.Item && item.redone) {
+        id = Y.createID(item.redone.client, item.redone.clock + id.clock - item.id.clock);
+        item = Y.getItem(store, id);
+      }
+      if (id.clock >= (transaction.beforeState.get(id.client) ?? 0)) back.set(`${id.client}:${id.clock}`, order + at);
+    }
+  }
+  return back;
 }
