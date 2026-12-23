@@ -9,8 +9,14 @@ export interface LineEntry {
   run(): void;
 }
 
-/** Groups are drawn apart. */
+/** Groups are drawn apart. No entry acts once another sheet is the one shown. */
 export function lineEntries(c: Controller, target: GridMenu['target'], resize: (axis: GridAxisName) => void): LineEntry[][] {
+  const sheet = c.sheetId;
+  const here = ({ label, run }: LineEntry): LineEntry => ({ label, run: () => void (c.sheetId === sheet && run()) });
+  return entriesFor(c, target, resize).map((group) => group.map(here));
+}
+
+function entriesFor(c: Controller, target: GridMenu['target'], resize: (axis: GridAxisName) => void): LineEntry[][] {
   const view = c.view();
   const { area } = c.selection();
   if (target === 'corner') return [[...showAll(c, view), ...unfreeze(c, 'Unfreeze', true, true)]];
