@@ -3,13 +3,15 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use achilles_sheet_codec::limits::MAX_FORMULA_UTF16;
+use achilles_sheet_codec::limits::{MAX_FORMULA_UTF16, MAX_SHEET_NAME_UTF16};
 use ironcalc_base::expressions::lexer::util::get_tokens;
 use ironcalc_base::expressions::token::TokenType;
 
-/// The most characters the lexer is given. A1 text is longer than the stored form it comes from, by
-/// sheet names of up to 31 characters.
-const MAX_CHARS: usize = 8 * MAX_FORMULA_UTF16;
+/// The most characters the lexer is given: no A1 text of a stored formula is longer. A stored
+/// reference grows the most as the shortest one to another sheet, `` `s!r,c` ``, written with a
+/// name quoted and full of quotes and with the longest cell.
+const MAX_CHARS: usize = MAX_FORMULA_UTF16.div_ceil("`s!r,c`".len())
+    * (2 * MAX_SHEET_NAME_UTF16 + "!$XFD$1048576".len());
 /// The lexer looks past a number or a quoted name by calling itself, once for each that follows.
 const MAX_CHAIN: usize = 8;
 /// The lexer counts a column name in an `i32`, which seven letters overflow.
