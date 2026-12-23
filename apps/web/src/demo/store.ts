@@ -191,6 +191,9 @@ export class DemoStore {
 
   private seq = 0;
 
+  /** Example data only the app shows, added again after a reset; tests keep the bare fixtures. */
+  seedExamples: ((store: DemoStore) => void) | null = null;
+
   constructor() {
     this.seedFixtures();
     this.chat.reset(this);
@@ -233,6 +236,7 @@ export class DemoStore {
     this.directory.reset(this);
     this.calendar.reset(this);
     this.meetings.reset(this);
+    this.seedExamples?.(this);
   }
 
   private seedFixtures(): void {
