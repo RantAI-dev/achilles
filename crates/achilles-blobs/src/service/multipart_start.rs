@@ -24,58 +24,57 @@ pub struct NewMultipartUpload {
     pub size_bytes: i64,
 }
 
+/// Writes the `owner` and `viewer` tuples and the `blob.created` audit row of a new blob,
+/// in the transaction that inserted it.
+pub(super) async fn record_new_blob(
+    tx: &mut PgConnection,
+    caller: &Caller,
+    blob_id: Uuid,
+    filename: &str,
+    content_type: &str,
+    size_bytes: i64,
+) -> Result<(), BlobError> {
+    let org = caller.org()?;
+    let subject = caller.subject()?;
+    let blob_ref = blob_object_ref(blob_id)?;
+    let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
+    let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
+    let tuples = [
+        Tuple {
+            object: blob_ref.clone(),
+            relation: owner_rel,
+            subject: TupleSubject::Subject(subject),
+        },
+        Tuple {
+            object: blob_ref,
+            relation: viewer_rel,
+            subject: TupleSubject::Subject(subject),
+        },
+    ];
+    PgTupleWriter::write(tx, org, &caller.audit_context()?, &tuples).await?;
+
+    achilles_audit::record(
+        tx,
+        &AuditEvent {
+            org_id: Some(caller.org_id),
+            actor: caller.actor()?,
+            request_id: caller.request_id.clone(),
+            action: "blob.created".to_owned(),
+            object_type: Some("blob".to_owned()),
+            object_id: Some(blob_id),
+            outcome: Outcome::Succeeded,
+            metadata: json!({
+                "filename": filename,
+                "contentType": content_type,
+                "sizeBytes": size_bytes,
+            }),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
 impl BlobService {
-    /// Writes the `owner` and `viewer` tuples and the `blob.created` audit row of a new blob,
-    /// in the transaction that inserted it.
-    pub(super) async fn record_new_blob(
-        &self,
-        tx: &mut PgConnection,
-        caller: &Caller,
-        blob_id: Uuid,
-        filename: &str,
-        content_type: &str,
-        size_bytes: i64,
-    ) -> Result<(), BlobError> {
-        let org = caller.org()?;
-        let subject = caller.subject()?;
-        let blob_ref = blob_object_ref(blob_id)?;
-        let owner_rel = Relation::new("owner").map_err(BlobError::from)?;
-        let viewer_rel = Relation::new("viewer").map_err(BlobError::from)?;
-        let tuples = [
-            Tuple {
-                object: blob_ref.clone(),
-                relation: owner_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-            Tuple {
-                object: blob_ref,
-                relation: viewer_rel,
-                subject: TupleSubject::Subject(subject),
-            },
-        ];
-        PgTupleWriter::write(tx, org, &caller.audit_context()?, &tuples).await?;
-
-        achilles_audit::record(
-            tx,
-            &AuditEvent {
-                org_id: Some(caller.org_id),
-                actor: caller.actor()?,
-                request_id: caller.request_id.clone(),
-                action: "blob.created".to_owned(),
-                object_type: Some("blob".to_owned()),
-                object_id: Some(blob_id),
-                outcome: Outcome::Succeeded,
-                metadata: json!({
-                    "filename": filename,
-                    "contentType": content_type,
-                    "sizeBytes": size_bytes,
-                }),
-            },
-        )
-        .await?;
-        Ok(())
-    }
-
     /// Starts an upload in parts of 1 byte up to the configured multipart limit. The whole size
     /// counts against the quota at once, and a person may have 20 uploads open. Calling it again
     /// after an error is safe: a failed start keeps nothing.
@@ -87,6 +86,8 @@ impl BlobService {
         let input = validate(input, self.large_files.multipart_max_size_bytes)?;
         let blob_id = Uuid::now_v7();
         let key = final_key(caller.org_id, blob_id, Uuid::now_v7());
+        let size = u64::try_from(input.size_bytes)
+            .map_err(|_| BlobError::Internal("negative upload size".to_owned()))?;
         self.insert_pending_multipart(caller, blob_id, &input)
             .await?;
 
@@ -112,8 +113,6 @@ impl BlobService {
             }
         };
 
-        let size = u64::try_from(input.size_bytes)
-            .map_err(|_| BlobError::Internal("negative upload size".to_owned()))?;
         match self
             .insert_upload_row(caller, blob_id, &key, &upload_id, size)
             .await
@@ -176,7 +175,7 @@ impl BlobService {
         if open >= MAX_OPEN_UPLOADS {
             return Err(BlobError::TooManyUploads);
         }
-        self.record_new_blob(
+        record_new_blob(
             &mut tx,
             caller,
             blob_id,
