@@ -11,7 +11,7 @@ HELPER_PY="${SCRIPT_DIR}/lib/measure_recording.py"
 IMG_POSTGRES="pgvector/pgvector:pg16"
 IMG_SEAWEEDFS="chrislusf/seaweedfs:3.97"
 IMG_VALKEY="valkey/valkey:9.2.2-alpine@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a"
-IMG_LIVEKIT="livekit/livekit-server:v1.13.11"
+IMG_LIVEKIT="livekit/livekit-server:v1.14.1"
 IMG_EGRESS="livekit/egress:v1.15.0@sha256:ac244a40268ce1dd1510fbff6eb529609ec68aceff1602343f79be8ca08c355b"
 IMG_LK_CLI="livekit/livekit-cli:v2.20.1"
 
