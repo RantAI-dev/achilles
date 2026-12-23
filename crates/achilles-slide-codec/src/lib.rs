@@ -9,11 +9,13 @@ pub mod ids;
 pub mod keys;
 pub mod levels;
 pub mod limits;
+pub mod numbering;
 pub mod paint;
 pub mod positions;
 pub mod props;
 pub mod shapes;
 pub mod text;
+pub mod theme;
 mod value;
 
 pub use value::{Plain, RuleError, Shape, Value, flag};

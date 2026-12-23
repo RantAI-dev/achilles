@@ -167,6 +167,11 @@
 ^crates/achilles-slide-codec/tests/(documented|values|positions|keys|hostile|adapters)\.rs$
 ^crates/achilles-slide-codec/tests/support/
 
+# W4-7 the shared slide cases, which the web reader runs too, and the tests that pin the reading.
+^apps/web/src/lib/__tests__/fixtures/slide-(doc|color|number|position)-cases\.json$
+^crates/achilles-slide-codec/tests/(colors|numbering|position_table)\.rs$
+^crates/achilles-slide-codec/tests/shared/
+
 # W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
 ^crates/achilles-sheets/tests/(grammar|structure)\.rs$
 ^crates/achilles-sheets/tests/limits\.rs$
