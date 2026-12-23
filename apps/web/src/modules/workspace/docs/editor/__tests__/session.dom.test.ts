@@ -5,7 +5,7 @@ import * as Y from 'yjs';
 import { ManualClock } from '../../../../../lib/docSync/__tests__/support/clock';
 import { fragmentOf, linesOf, paragraph, textAt } from '../../../../../lib/docSync/__tests__/support/docs';
 import { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
-import { TAG } from '../../../../../lib/docSync/__tests__/support/wire';
+import { TAG, updateFrame } from '../../../../../lib/docSync/__tests__/support/wire';
 import { SERVER_ORIGIN } from '../../../../../lib/docSync/types';
 import { detachDom } from '../../../../../test/dom';
 import { followSession } from '../docEditor';
@@ -343,6 +343,53 @@ test('text that went with a block somebody else wrote anew is reported through t
   caret(follow.getEditor()!, 2);
   type(follow.getEditor()!, 'mine');
   await h.settle();
+  h.clock.time += 1000;
+  while (h.clock.runDue());
+  expect(lost).toEqual([[{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }]]);
+});
+
+test.each([
+  ['alone', false],
+  ['and a complete state behind it', true],
+])('a split that waited for the reconnect, %s, reports the words it took', async (_name, completeState) => {
+  const h = new Harness();
+  const { tab, session } = await live(h);
+  const follow = followSession(session, { clock: h.clock });
+  following.push(follow);
+  const lost: unknown[] = [];
+  follow.onEvent((event) => event.kind === 'textLost' && lost.push(event.text));
+  const splitter = new Y.Doc();
+  Y.applyUpdate(splitter, h.room.snapshot());
+
+  tab.setOnline(false);
+  h.room.drop();
+  await h.settle();
+  caret(follow.getEditor()!, 2);
+  type(follow.getEditor()!, 'mine');
+  h.room.holdAcks();
+  tab.setOnline(true);
+  for (let i = 0; i < 40 && session.getSnapshot().phase !== 'draining'; i += 1) await h.advance(500);
+  expect(session.getSnapshot().phase).toBe('draining');
+
+  // Somebody who has not seen the typing splits the block it went into.
+  const known = Y.encodeStateVector(splitter);
+  const old = textAt(splitter, 0).toString();
+  splitter.transact(() => {
+    fragmentOf(splitter).delete(0, 1);
+    fragmentOf(splitter).insert(0, [paragraph(old.slice(0, 3)), paragraph(old.slice(3))]);
+  });
+  const deliver = (update: Uint8Array) => {
+    Y.applyUpdate(h.room.doc, update);
+    h.room.last().send(updateFrame(h.room.generation, update));
+  };
+  deliver(Y.encodeStateAsUpdate(splitter, known));
+  if (completeState) deliver(h.room.snapshot());
+  await h.settle();
+  expect(session.getSnapshot().phase).toBe('draining');
+
+  h.room.releaseAcks();
+  await h.settle();
+  expect(session.getSnapshot().phase).toBe('live');
   h.clock.time += 1000;
   while (h.clock.runDue());
   expect(lost).toEqual([[{ type: 'paragraph', content: [{ type: 'text', text: 'mine' }] }]]);
