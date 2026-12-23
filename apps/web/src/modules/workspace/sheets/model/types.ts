@@ -164,7 +164,8 @@ export type ActionResult =
 
 /**
  * Small actions are done when the call returns. Very large ones, and those behind them, promise. A
- * call that may not write is answered at once, also behind another action.
+ * call that may not edit, or whose arguments are refused, is answered at once, also behind another
+ * action. A refusal found only when its turn comes is what the promise gives.
  */
 export type ActionReturn = ActionResult | Promise<ActionResult>;
 

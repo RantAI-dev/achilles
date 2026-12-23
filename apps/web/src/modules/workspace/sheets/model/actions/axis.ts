@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import type { AxisTree } from '../axisTree';
 import { BATCH_IDS, INSERT_IN_PLACE, LIST_ITEMS, MAX_BATCH_ITEMS, MAX_BATCH_LEVELS, TRANSACTION_ITEMS } from '../limits';
 import { itemsHeld, type Step } from '../plan';
+import type { Refusal } from '../types';
 
 /** A gap between two items of a batch: where ids read in that place can be written. */
 interface Gap {
@@ -59,45 +60,45 @@ const chunks = <T>(items: readonly T[], size: number): T[][] =>
   Array.from({ length: Math.ceil(items.length / size) }, (_, i) => items.slice(i * size, (i + 1) * size));
 
 /**
- * New batches at a gap, in their own untracked transactions (W2), each then filled by one insert.
- * A batch holds no more than a transaction and its undo may write.
+ * New batches at a gap, each made outside undo (W2) and filled by one insert. A batch holds no more
+ * than a transaction and its undo may write. Others may fill the batch they nest in meanwhile.
  */
-function newBatches(list: Y.Array<unknown>, gap: Gap | 'end', ids: readonly string[]): Step[] {
-  const parts = chunks(ids, TRANSACTION_ITEMS).map((part) => ({ part, batch: new Y.Array<unknown>() }));
-  const made: Step[] = chunks(parts, TRANSACTION_ITEMS / 4).map((group) => {
-    const added = group.map(({ batch }) => batch);
-    const first = parts.indexOf(group[0]);
+function newBatches(list: Y.Array<unknown>, gap: Gap | 'end', ids: readonly string[], over: Refusal): Step[] {
+  const target = gap === 'end' ? list : gap.batch;
+  let last: Y.Array<unknown> | null = null;
+  return chunks(ids, TRANSACTION_ITEMS).map((part) => {
+    const batch = new Y.Array<unknown>();
+    const before = last;
+    last = batch;
     return {
       kind: 'work',
-      tracked: false,
-      items: added.length,
-      bytes: 0,
-      run() {
-        const target = gap === 'end' ? list : gap.batch;
-        // After the batches made before these, wherever other writers moved them.
-        const index =
-          first > 0 ? target.toArray().indexOf(parts[first - 1].batch) + 1 : gap === 'end' ? list.length : gap.index;
-        target.insert(index, added);
+      tracked: true,
+      items: part.length,
+      bytes: part.length * ID_BYTES,
+      room: () => (target !== list && target.length + 1 > MAX_BATCH_ITEMS ? over : null),
+      structure() {
+        // After the batch made before this one, wherever other writers moved it.
+        const index = before ? target.toArray().indexOf(before) + 1 : gap === 'end' ? list.length : gap.index;
+        target.insert(index, [batch]);
       },
+      run: () => batch.insert(0, part),
     };
   });
-  const filled: Step[] = parts.map(({ part, batch }) => ({
-    kind: 'work',
-    tracked: true,
-    items: part.length,
-    bytes: part.length * ID_BYTES,
-    run: () => batch.insert(0, part),
-  }));
-  return [...made, ...filled];
 }
 
 /**
  * The steps that put `ids` before the id `before`, or at the end of the axis; null when no batch
- * that reads at that place has room for them.
+ * that reads at that place has room for them. `over` is the refusal when others fill it meanwhile.
  */
-export function insertIds(axis: AxisTree, list: Y.Array<unknown>, before: string | null, ids: readonly string[]): Step[] | null {
+export function insertIds(
+  axis: AxisTree,
+  list: Y.Array<unknown>,
+  before: string | null,
+  ids: readonly string[],
+  over: Refusal,
+): Step[] | null {
   const gap = gapBefore(axis, list, before);
-  if (!gap) return newBatches(list, 'end', ids);
+  if (!gap) return newBatches(list, 'end', ids, over);
   const gaps = gapsAt(list, gap);
   if (ids.length <= INSERT_IN_PLACE) {
     // Room is left for the batches that later inserts may have to nest in the middle of this one.
@@ -108,7 +109,7 @@ export function insertIds(axis: AxisTree, list: Y.Array<unknown>, before: string
   // Beside the batches of the list itself, a new batch grows no batch at all.
   if (outermost.batch.parent === list && (outermost.index === 0 || outermost.index === outermost.batch.length)) {
     const at = list.toArray().indexOf(outermost.batch);
-    return newBatches(list, { batch: list, index: outermost.index === 0 ? at : at + 1 }, ids);
+    return newBatches(list, { batch: list, index: outermost.index === 0 ? at : at + 1 }, ids, over);
   }
   const added = Math.ceil(ids.length / TRANSACTION_ITEMS);
   const nestable = gaps.filter(({ batch }) => levelOf(batch, list) < MAX_BATCH_LEVELS);
@@ -116,10 +117,11 @@ export function insertIds(axis: AxisTree, list: Y.Array<unknown>, before: string
   const outer =
     [...nestable].reverse().find(({ batch }) => itemsHeld(batch) + added <= BATCH_IDS) ??
     [...nestable].reverse().find(({ batch }) => batch.length + added <= MAX_BATCH_ITEMS);
-  if (outer) return newBatches(list, outer, ids);
+  if (outer) return newBatches(list, outer, ids, over);
   // No batch can be made here: one that stands takes the ids, if it can hold them.
   const room = gaps.find(({ batch }) => itemsHeld(batch) + ids.length <= LIST_ITEMS);
   if (!room) return null;
+  // So few ids are written without a pause, in which others could fill the batch.
   return chunks(ids, TRANSACTION_ITEMS).map((part, i) => inPlace({ batch: room.batch, index: room.index + i * TRANSACTION_ITEMS }, part));
 }
 
