@@ -36,7 +36,8 @@ impl OfficeImportService {
     /// Claims the oldest queued job, over all organizations, that has one of `formats` and
     /// whose person has no running job. `None` when there is none or every slot is taken.
     ///
-    /// Another format waits for a server that imports it, as during a deploy.
+    /// Another format waits for a server that imports it, as during a deploy. A job that was
+    /// queued again waits a few seconds, so what failed has time to pass.
     ///
     /// One running job per person is about fairness, not a guarantee: two servers that claim
     /// at the same moment may start two. What protects the machine is the semaphore, which
@@ -50,12 +51,15 @@ impl OfficeImportService {
             let next = sqlx::query(
                 "SELECT org_id, id FROM office_import_jobs AS job \
                  WHERE job.status = 'queued' AND job.format = ANY($1) \
+                   AND (job.attempts = 0 \
+                        OR job.updated_at <= clock_timestamp() - make_interval(secs => $2)) \
                    AND NOT EXISTS ( \
                      SELECT 1 FROM office_import_jobs AS busy \
                      WHERE busy.created_by = job.created_by AND busy.status = 'running') \
                  ORDER BY job.created_at, job.id LIMIT 1",
             )
             .bind(&formats)
+            .bind(self.retry_delay().as_secs_f64())
             .fetch_optional(self.pool())
             .await?;
             let Some(next) = next else {

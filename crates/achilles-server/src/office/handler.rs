@@ -23,6 +23,9 @@ use super::OfficeImports;
 /// The longest the source may take to arrive from object storage.
 const SOURCE_READ_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// What a caller is told to wait when object storage did not give the source.
+const SOURCE_RETRY_SECS: u64 = 5;
+
 /// One run of one job.
 pub(super) struct ImportRun {
     imports: Arc<OfficeImports>,
@@ -71,8 +74,8 @@ impl ImportRun {
             self.imports.store.read_head(&key, size),
         )
         .await
-        .map_err(|_| OfficeError::Internal("reading the import source timed out".to_owned()))?
-        .map_err(|error| OfficeError::Internal(error.to_string()))?;
+        .map_err(|_| source_unread(job, "timed out"))?
+        .map_err(|error| source_unread(job, &error.to_string()))?;
         if bytes.len() != size {
             return Err(OfficeError::Internal(
                 "the import source is shorter than its blob".to_owned(),
@@ -125,6 +128,14 @@ impl ImportRun {
             Ready { kind, seed },
             document.dropped,
         ))
+    }
+}
+
+/// Storage that does not answer says nothing about the file, so the job is tried again.
+fn source_unread(job: &OfficeImportJob, cause: &str) -> OfficeError {
+    tracing::warn!(job_id = %job.id, cause, "reading the import source failed");
+    OfficeError::Overloaded {
+        retry_after_secs: SOURCE_RETRY_SECS,
     }
 }
 

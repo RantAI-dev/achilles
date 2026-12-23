@@ -125,6 +125,8 @@ impl NotificationSource for NoopSource {
 #[derive(Clone, Default)]
 pub struct MemStore {
     objects: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    /// How many of the next reads fail.
+    pub failing_reads: Arc<AtomicUsize>,
 }
 
 impl ObjectStore for MemStore {
@@ -150,6 +152,15 @@ impl ObjectStore for MemStore {
         max: usize,
     ) -> BoxFuture<'a, Result<Vec<u8>, StoreError>> {
         Box::pin(async move {
+            let failing = |left: usize| left.checked_sub(1);
+            let order = Ordering::SeqCst;
+            if self
+                .failing_reads
+                .fetch_update(order, order, failing)
+                .is_ok()
+            {
+                return Err(StoreError::Missing);
+            }
             let objects = self.objects.lock().unwrap();
             let bytes = objects.get(key).ok_or(StoreError::Missing)?;
             Ok(bytes.iter().copied().take(max).collect())
@@ -483,6 +494,17 @@ impl World {
         .await
         .unwrap();
         blob
+    }
+
+    /// Lets the wait of a job that was queued again pass.
+    pub async fn pass_retry_delay(&self) {
+        sqlx::query(
+            "UPDATE office_import_jobs SET updated_at = updated_at - interval '1 minute' \
+             WHERE status = 'queued'",
+        )
+        .execute(&self.pool)
+        .await
+        .unwrap();
     }
 
     pub async fn count(&self, sql: &'static str, id: Uuid) -> i64 {

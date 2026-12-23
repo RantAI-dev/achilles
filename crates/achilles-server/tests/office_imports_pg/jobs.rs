@@ -187,6 +187,8 @@ async fn a_job_whose_server_stopped_runs_again_once() {
     restarted.recover().await;
     assert_eq!(world.job(&world.owner, job).await["status"], "queued");
     assert!(world.reserved(source).await);
+    assert!(restarted.clone().run_next().await.is_none());
+    world.pass_retry_delay().await;
     let run = restarted.run_next().await.unwrap().unwrap();
     assert_eq!(run.status.as_str(), "succeeded", "{run:?}");
     assert_eq!(world.assets().await, 1);
@@ -206,6 +208,7 @@ async fn a_job_lost_twice_fails() {
         assert!(running.await.unwrap_err().is_cancelled());
         world.expire_lease(job).await;
         world.imports.recover().await;
+        world.pass_retry_delay().await;
     }
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["status"], "failed", "{view}");
@@ -225,9 +228,45 @@ async fn a_child_that_somebody_killed_is_tried_twice_more() {
         let view = world.imports.clone().run_next().await.unwrap().unwrap();
         assert_eq!(view.status.as_str(), expected, "run {run}");
         assert_eq!(world.reserved(source).await, expected == "queued");
+        world.pass_retry_delay().await;
     }
     let view = world.job(&world.owner, job).await;
     assert_eq!(view["error"]["code"], "unavailable");
+    assert_nothing_left(&world, source).await;
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn a_source_storage_did_not_give_is_read_again_after_a_wait() {
+    let world = World::new().await;
+    let (_, source) = world.queued(&world.owner, None).await;
+    world.store.failing_reads.store(1, Ordering::SeqCst);
+    let first = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!(first.status.as_str(), "queued", "{first:?}");
+    assert!(world.reserved(source).await);
+    assert!(world.imports.clone().run_next().await.is_none());
+
+    world.pass_retry_delay().await;
+    let second = world.imports.clone().run_next().await.unwrap().unwrap();
+    assert_eq!(second.status.as_str(), "succeeded", "{second:?}");
+    assert_eq!(world.assets().await, 1);
+    assert!(!world.reserved(source).await);
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn storage_that_stays_away_fails_the_job_as_unavailable() {
+    let world = World::new().await;
+    let (job, source) = world.queued(&world.owner, None).await;
+    world.store.failing_reads.store(3, Ordering::SeqCst);
+    for (run, expected) in ["queued", "queued", "failed"].into_iter().enumerate() {
+        let view = world.imports.clone().run_next().await.unwrap().unwrap();
+        assert_eq!(view.status.as_str(), expected, "run {run}");
+        world.pass_retry_delay().await;
+    }
+    let view = world.job(&world.owner, job).await;
+    assert_eq!(view["error"]["code"], "unavailable", "{view}");
+    assert_eq!(world.child.runs.load(Ordering::SeqCst), 0);
     assert_nothing_left(&world, source).await;
     world.finish().await;
 }

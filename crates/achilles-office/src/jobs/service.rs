@@ -55,8 +55,10 @@ pub struct OfficeImportService {
     lease_ttl: Duration,
     /// Claims a job gets before an expired lease fails it.
     lease_attempts: i16,
-    /// Claims a job gets before a killed child fails it.
-    kill_attempts: i16,
+    /// Claims a job gets before a failure that is not the file's fails it.
+    transient_attempts: i16,
+    /// How long a job that was queued again waits for its next claim.
+    retry_delay: Duration,
 }
 
 impl OfficeImportService {
@@ -75,16 +77,19 @@ impl OfficeImportService {
             quota_guard,
             lease_ttl,
             lease_attempts: 1,
-            kill_attempts: 1,
+            transient_attempts: 1,
+            retry_delay: Duration::ZERO,
         }
     }
 
     /// Queues a job again when nothing was wrong with its file: once after an expired lease,
-    /// which is a server that stopped, and twice after a child that somebody else killed.
+    /// which is a server that stopped, and twice after a failure that is not the file's: a
+    /// child that somebody else killed, or object storage that did not answer.
     #[must_use]
     pub fn retrying(mut self) -> Self {
         self.lease_attempts = 2;
-        self.kill_attempts = 3;
+        self.transient_attempts = 3;
+        self.retry_delay = Duration::from_secs(5);
         self
     }
 
@@ -102,6 +107,10 @@ impl OfficeImportService {
 
     pub(super) fn lease_ttl(&self) -> Duration {
         self.lease_ttl
+    }
+
+    pub(super) fn retry_delay(&self) -> Duration {
+        self.retry_delay
     }
 
     pub(super) fn lease_attempts(&self) -> i16 {
@@ -273,8 +282,9 @@ impl OfficeImportService {
             return Err(err);
         }
         match prepared {
-            // The child was killed from outside: nothing says the file caused it.
-            Err(OfficeError::Overloaded { .. }) if job.attempts < self.kill_attempts => {
+            // The child was killed from outside, or object storage did not give the source:
+            // nothing says the file caused it.
+            Err(OfficeError::Overloaded { .. }) if job.attempts < self.transient_attempts => {
                 requeue(&mut tx, &job).await?;
             }
             Err(err) => {
