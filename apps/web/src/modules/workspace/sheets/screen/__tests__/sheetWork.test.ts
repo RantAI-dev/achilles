@@ -4,7 +4,7 @@ import { SHEET_SEED } from '../../model/seed';
 import { createSheetModel } from '../../model/sheetModel';
 import { writeToken } from '../../model/tokens';
 import type { SheetModel } from '../../model/types';
-import { readSheetWork } from '../sheetWork';
+import { readSheetWork, sheetWorkReader } from '../sheetWork';
 
 /** The updates that `write` makes on a seeded document. */
 function work(write: (model: SheetModel, sheet: string) => void, before?: (model: SheetModel, sheet: string) => void) {
@@ -52,6 +52,21 @@ describe('readSheetWork', () => {
       (model) => void model.actions.addSheet('My data'),
     );
     expect(lines(doc, updates)).toEqual(['Sheet1!A5: =$B2+\'My data\'!A3&"`x`"']);
+  });
+
+  test('names a sheet as the screen shows it, for the cell and for what it refers to', () => {
+    const { doc, updates } = work(
+      (model, sheet) => {
+        const other = model.raw.order[1];
+        model.actions.setCells(other, [[5, 1, `=${cellToken(model, sheet, 2, 1, sheet)}`]]);
+      },
+      (model) => void model.actions.addSheet('Other'),
+    );
+    const [first, second] = [...doc.getMap('sheets').keys()];
+    const shown = new Map([[first, 'Sheet1 (3)'], [second, 'Other (2)']]);
+    const read = sheetWorkReader(() => shown);
+    expect(read(doc, updates).map((block) => (block.content?.[0] as { text?: string }).text)).toEqual(["Other (2)!A5: ='Sheet1 (3)'!A2"]);
+    expect(lines(doc, updates)).toEqual(['Other!A5: =Sheet1!A2']);
   });
 
   test('says where a reference is gone', () => {

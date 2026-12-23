@@ -32,6 +32,8 @@ export interface SheetText {
   subscribe(run: () => void): () => void;
   retry(): void;
   setStructure(structure: SheetStructure): void;
+  /** By sheet id, the names to show: equal ones are made unique (R8 of docs/sheets.md). */
+  shownNames?(): ReadonlyMap<string, string>;
   /** `=A1+1` typed in a sheet to the stored form with ids. An error is a formula that cannot be read. */
   toStable(text: string, sheet: string): { ok: string } | { error: 'syntax' | 'tooLong' };
   toA1(stored: string, sheet: string): string;

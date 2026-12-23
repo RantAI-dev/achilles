@@ -1,5 +1,5 @@
 // Work that does not reach the server comes back as lines of cells, whoever opened the session.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import * as Y from 'yjs';
@@ -13,6 +13,8 @@ import { useOwnRestore } from '../../../docs/docSessions';
 import { driveRuntime, resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { SHEET_SEED } from '../../model/seed';
 import { createSheetModel } from '../../model/sheetModel';
+import { ShownText } from '../../screen/__tests__/support/shownText';
+import * as textFunctions from '../sheetText';
 import { ALEX_ID, BUDGET_ID, BUDGET_TITLE, cell, click, input, key, nameBox, opened, settle, status, stored, type, write, useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
@@ -30,6 +32,28 @@ describe('the session of a sheet', () => {
     const held = doc.sessions.open(ALEX_ID, BUDGET_ID, 'held');
     expect(linesOf(held.session.unsentCopy())).toEqual(['Sheet1!A1: Rent']);
     held.release();
+  }, 20000);
+
+  it('names a sheet in those lines as the screen shows it', async () => {
+    const functions = spyOn(textFunctions, 'createSheetText').mockImplementation(() => new ShownText());
+    try {
+      const doc = await opened({
+        fill: (model) => void model.actions.addSheet('Other'),
+        before: (h) => {
+          const sheets = [...h.room.doc.getMap<Y.Map<unknown>>('sheets').values()];
+          sheets.find((sheet) => sheet.get('name') === 'Other')!.set('name', 'Sheet1');
+        },
+      });
+      fireEvent.click(screen.getByRole('tab', { name: 'Sheet1 (2)' }));
+      doc.h.room.holdAcks();
+      write(1, 1, 'Rent');
+      await settle(doc);
+      const held = doc.sessions.open(ALEX_ID, BUDGET_ID, 'held');
+      expect(linesOf(held.session.unsentCopy())).toEqual(['Sheet1 (2)!A1: Rent']);
+      held.release();
+    } finally {
+      functions.mockRestore();
+    }
   }, 20000);
 
   it('reads it so also when a restore from the history opened the session first', async () => {

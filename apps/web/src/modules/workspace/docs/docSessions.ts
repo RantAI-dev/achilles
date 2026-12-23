@@ -83,7 +83,7 @@ export function useOwnRestore(
     const sheet = file.kind === 'sheet' ? await import('../sheets/live/sheetSessions') : null;
     const sessions = await load();
     if (!at || at !== scope.current) return null;
-    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions());
+    return sessions.open(currentUser.id, file.id, file.title, sheet?.sheetOpenOptions(file.id));
   };
   return {
     onRestoreStarted() {
