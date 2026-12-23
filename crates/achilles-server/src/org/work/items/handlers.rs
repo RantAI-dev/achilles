@@ -25,7 +25,7 @@ use axum::{
     get,
     path = "/v1/work-items",
     params(
-        ("q" = Option<String>, Query, description = "Search query across key and title"),
+        ("q" = Option<String>, Query, description = "Search query across key, title, description and labels"),
         ("focusKind" = Option<String>, Query, description = "Global focus kind: product or project"),
         ("focusId" = Option<String>, Query, description = "Global focus entity id"),
         ("projectId" = Option<String>, Query, description = "Filter by project id (repeatable OR)"),
@@ -62,7 +62,12 @@ pub(super) async fn list_work_items(
     uri: Uri,
 ) -> Result<Json<Page<WorkItemSummary>>> {
     let filter = parse_items_query(uri.query())?;
-    Ok(Json(query::list_items(s.pool(), &c, filter).await?))
+    let resolver = &super::super::resources::source_access::SourceResolver::new(&s, &c);
+    let page = query::list_items(s.pool(), &c, filter, |source| async move {
+        resolver.resolve(&source).await.is_some()
+    })
+    .await?;
+    Ok(Json(page))
 }
 
 /// Creates a new work item with an immutable key and idempotency replay protection.

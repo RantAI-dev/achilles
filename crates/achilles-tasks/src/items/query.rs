@@ -1,6 +1,7 @@
 //! Read and query operations for work items: filtered keyset-paginated listing.
-use super::ACTIVE_BLOCKER;
+use super::{ACTIVE_BLOCKER, facets::WorkFacets};
 pub use crate::items::detail::{get_item, load_detail};
+use crate::resources::ResourceRef;
 use crate::{
     Caller, Page, Result, access, begin, db, invalid,
     items::{
@@ -12,6 +13,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sqlx::types::Json;
 use sqlx::{Arguments, AssertSqlSafe, PgConnection, PgPool, postgres::PgArguments};
 use uuid::Uuid;
 
@@ -144,6 +146,10 @@ fn encode_cursor(fingerprint: &str, row: &SummaryRow, sort: WorkItemSort) -> Opt
 
 #[derive(sqlx::FromRow)]
 struct SummaryRow {
+    #[sqlx(default)]
+    facets: Option<Json<WorkFacets>>,
+    #[sqlx(default)]
+    origin: Option<Json<ResourceRef>>,
     id: String,
     key: String,
     title: String,
@@ -176,6 +182,7 @@ struct SummaryRow {
 impl From<SummaryRow> for WorkItemSummary {
     fn from(r: SummaryRow) -> Self {
         Self {
+            facets: r.facets.map(|v| v.0),
             id: r.id,
             key: r.key,
             title: r.title,
@@ -254,11 +261,76 @@ fn escape_like(raw: &str) -> String {
 }
 
 /// Lists authorized work items with deduplicated product attribution and opaque keyset pagination.
-pub async fn list_items(
+pub async fn list_items<F: Future<Output = bool> + Send>(
+    pool: &PgPool,
+    caller: &Caller,
+    mut filter: WorkItemsFilter,
+    may_open: impl Fn(ResourceRef) -> F + Send + Sync,
+) -> Result<Page<WorkItemSummary>> {
+    let fingerprint = query_fingerprint(caller, &filter)?;
+    let limit = if filter.limit == 0 {
+        50
+    } else {
+        filter.limit.clamp(1, 100) as usize
+    };
+    let mut data = Vec::with_capacity(limit);
+    let mut last_visible = None;
+    // A source filter can match a link that the caller can no longer see. Count only
+    // readable matches, including the lookahead used to decide whether to issue a cursor.
+    loop {
+        let candidates = list_candidates(pool, caller, filter.clone(), &fingerprint, limit).await?;
+        let exhausted = candidates.len() <= limit;
+        for mut row in candidates {
+            if filter.sources.is_empty() && data.len() == limit {
+                return Ok(Page {
+                    data,
+                    next_cursor: last_visible,
+                });
+            }
+            let cursor = encode_cursor(&fingerprint, &row, filter.sort);
+            filter.cursor.clone_from(&cursor);
+            let sources = match row.origin.take() {
+                None => vec!["personal".to_owned()],
+                Some(Json(source)) if may_open(source.clone()).await => {
+                    let base =
+                        source.resource_type == "base" && source.source_module == "workspace";
+                    let mut names = vec![source.source_module];
+                    if base {
+                        names.push("base".to_owned());
+                    }
+                    names
+                }
+                Some(_) if filter.sources.is_empty() => vec![],
+                Some(_) => continue,
+            };
+            if data.len() == limit {
+                return Ok(Page {
+                    data,
+                    next_cursor: last_visible,
+                });
+            }
+            if let Some(facets) = &mut row.facets {
+                facets.sources = sources;
+            }
+            last_visible = cursor;
+            data.push(WorkItemSummary::from(row));
+        }
+        if exhausted {
+            return Ok(Page {
+                data,
+                next_cursor: None,
+            });
+        }
+    }
+}
+
+async fn list_candidates(
     pool: &PgPool,
     caller: &Caller,
     filter: WorkItemsFilter,
-) -> Result<Page<WorkItemSummary>> {
+    fingerprint: &str,
+    limit: usize,
+) -> Result<Vec<SummaryRow>> {
     if filter.is_unassigned_to_project == Some(true) && !filter.project_ids.is_empty() {
         return Err(invalid("isUnassignedToProject"));
     }
@@ -270,17 +342,10 @@ pub async fn list_items(
     {
         return Err(invalid("dueToOn"));
     }
-    let limit = if filter.limit == 0 {
-        50
-    } else {
-        filter.limit.clamp(1, 100)
-    };
-
-    let fingerprint = query_fingerprint(caller, &filter)?;
     let cursor = filter
         .cursor
         .as_deref()
-        .map(|raw| decode_cursor(raw, &fingerprint))
+        .map(|raw| decode_cursor(raw, fingerprint))
         .transpose()?;
 
     let mut tx = begin(pool, caller, false).await?;
@@ -297,14 +362,12 @@ pub async fn list_items(
     let has_features = has_features_tables(&mut tx).await?;
 
     if !filter.feature_ids.is_empty() && !has_features {
-        return Ok(Page {
-            data: Vec::new(),
-            next_cursor: None,
-        });
+        return Ok(Vec::new());
     }
     let item_read = access::item_read();
     let mut qb = DynamicSql::new_with_acl(caller)?;
     let prio_expr = priority_case("w");
+    let facets = super::facets::projection();
 
     qb.push(&format!(
         "SELECT w.id::text, w.key, w.title, w.type_key, w.category, w.priority,
@@ -314,7 +377,7 @@ pub async fn list_items(
             to_char(w.due_on, 'YYYY-MM-DD') AS due_on,
             to_char(w.publish_on, 'YYYY-MM-DD') AS publish_on,
             to_char(w.published_at AT TIME ZONE 'UTC', '{TS_FMT}') AS published_at,
-            w.labels, w.is_archived,
+            w.labels, w.is_archived, {facets},
             {ACTIVE_BLOCKER} AS is_blocked,
             EXISTS (
                 SELECT 1 FROM work_relations r
@@ -376,27 +439,34 @@ pub async fn list_items(
             );
         }
         if parts.is_empty() {
-            return Ok(Page {
-                data: Vec::new(),
-                next_cursor: None,
-            });
+            return Ok(Vec::new());
         }
         qb.push(" AND (");
         qb.push(&parts.join(" OR "));
         qb.push(")");
     }
 
-    match filter.archive {
-        ArchiveFilter::Exclude => qb.push(" AND NOT w.is_archived"),
-        ArchiveFilter::Include => {}
-        ArchiveFilter::Only => qb.push(" AND w.is_archived"),
+    // The project can be restored without mutating the archive flag of any individual item.
+    if !matches!(filter.archive, ArchiveFilter::Include) {
+        qb.push(if matches!(filter.archive, ArchiveFilter::Exclude) {
+            " AND NOT "
+        } else {
+            " AND "
+        });
+        qb.push(
+            "(w.is_archived OR EXISTS (SELECT 1 FROM task_projects ap
+            WHERE ap.org_id = w.org_id AND ap.id = w.project_id AND ap.state = 'archived'))",
+        );
     }
 
     if let Some(ref q) = filter.q {
         let pattern = format!("%{}%", escape_like(q));
         let p = qb.bind(pattern)?;
         qb.push(&format!(
-            " AND (w.title ILIKE {p} ESCAPE '\\' OR w.key ILIKE {p} ESCAPE '\\')"
+            " AND (w.title ILIKE {p} ESCAPE '\\' OR w.key ILIKE {p} ESCAPE '\\'
+              OR w.description ILIKE {p} ESCAPE '\\' OR EXISTS (
+                  SELECT 1 FROM unnest(w.labels) AS label WHERE label ILIKE {p} ESCAPE '\\'
+              ))"
         ));
     }
 
@@ -505,26 +575,13 @@ pub async fn list_items(
 
     append_order_by(&mut qb, filter.sort);
 
-    let lim = qb.bind(limit + 1)?;
+    let lim = qb.bind(limit as i64 + 1)?;
     qb.push(&format!(" LIMIT {lim}"));
 
-    let mut rows: Vec<SummaryRow> = sqlx::query_as_with(AssertSqlSafe(qb.sql.as_str()), qb.args)
+    sqlx::query_as_with(AssertSqlSafe(qb.sql.as_str()), qb.args)
         .fetch_all(&mut *tx)
         .await
-        .map_err(db)?;
-
-    let mut next_cursor = None;
-    if rows.len() > usize::try_from(limit).unwrap_or_default() {
-        rows.pop();
-        if let Some(last) = rows.last() {
-            next_cursor = encode_cursor(&fingerprint, last, filter.sort);
-        }
-    }
-
-    Ok(Page {
-        data: rows.into_iter().map(WorkItemSummary::from).collect(),
-        next_cursor,
-    })
+        .map_err(db)
 }
 
 fn append_cursor_predicate(
