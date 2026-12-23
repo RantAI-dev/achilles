@@ -45,7 +45,9 @@ impl OfficeImporter for SheetFile {
 #[must_use]
 pub fn registered() -> OfficeImporters {
     // A format is added here, one `with` line each.
-    OfficeImporters::new().with(OfficeFormat::Csv, Arc::new(SheetFile))
+    OfficeImporters::new()
+        .with(OfficeFormat::Csv, Arc::new(SheetFile))
+        .with(OfficeFormat::Xlsx, Arc::new(SheetFile))
 }
 
 /// The child and the formats it can import, possibly none: the routes still answer then, and

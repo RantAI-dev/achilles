@@ -1,6 +1,7 @@
 //! Shared by the import tests: run the task and read its answer back.
 #![allow(dead_code, reason = "shared: each test binary uses a subset")]
 
+pub mod hostile;
 pub mod package;
 
 use std::io::Cursor;
