@@ -1,5 +1,5 @@
 /** The grid of the open sheet with what belongs on top of it: reasons, the menu and the resize dialog. */
-import { useRef, useState } from 'react';
+import { useRef } from 'react';
 import { SheetGrid } from '../grid/SheetGrid';
 import type { GridAxisName, GridMenu } from '../grid/types';
 import { Callout } from './Callout';
@@ -10,6 +10,7 @@ import { fitSize } from './fitSize';
 import { ResizeDialog } from './ResizeDialog';
 import { gridPeers } from './sheetPresence';
 import type { SheetEditorProps } from './types';
+import { useForSheet } from './useForSheet';
 
 interface GridAreaProps {
   controller: Controller;
@@ -21,8 +22,8 @@ interface GridAreaProps {
 export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProps) {
   const { editing, readOnly, callout } = controller;
   const within = useRef<HTMLDivElement>(null);
-  const [menu, setMenu] = useState<GridMenu | null>(null);
-  const [resizing, setResizing] = useState<GridAxisName | null>(null);
+  const [menu, setMenu] = useForSheet<GridMenu>(controller);
+  const [resizing, setResizing] = useForSheet<GridAxisName>(controller);
   const moved = useRef(false);
   const workbook = controller.workbook!;
   const source = workbook.source(controller.sheetId);
@@ -83,7 +84,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onShortcut={(name) => !readOnly && toggleStyle(controller, name)}
       />
       {problem !== null && <Callout text={problem} at={editing.position() ?? selection.active} grid={controller.grid} />}
-      {menu && !readOnly && (
+      {menu && (
         <CellMenu
           controller={controller}
           menu={menu}
@@ -95,7 +96,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
           returnFocus={() => (moved.current ? false : (within.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea') ?? false))}
         />
       )}
-      {resizing && !readOnly && (
+      {resizing && (
         <ResizeDialog
           axis={resizing}
           size={resizing === 'row' ? source.rowSize(selection.area.top) : source.colSize(selection.area.left)}
