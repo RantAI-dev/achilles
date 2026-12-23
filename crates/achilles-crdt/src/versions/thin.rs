@@ -1,15 +1,26 @@
 //! The upkeep pass that deletes the automatic versions an organization's retention rule no longer
 //! keeps (plan items T8 to T14). Named versions and the live state are never touched.
 
+mod delete;
+mod find;
+
 use std::sync::Arc;
 use std::time::Duration;
 
 use achilles_core::workspace_hooks::LegalHoldGuard;
-use sqlx::{PgConnection, PgPool};
+use sqlx::{Connection, PgConnection, PgPool};
 use tokio::sync::watch;
 use uuid::Uuid;
 
 use crate::error::CrdtError;
+use crate::versions::retention::SupersededVersion;
+use find::Work;
+
+/// The session advisory lock one whole pass takes, over all servers.
+const PASS_LOCK_NAME: &str = "achilles_version_thinning";
+
+/// The release of that lock takes at most this long; then dropping its connection frees it.
+const UNLOCK_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long the loop waits after boot before its first pass.
 pub const VERSION_THINNING_FIRST_DELAY: Duration = Duration::from_secs(600);
@@ -83,8 +94,154 @@ pub async fn run_version_thinning_once(
     limits: &ThinningLimits,
     after: Option<ThinningCursor>,
 ) -> Result<ThinningOutcome, CrdtError> {
-    let _ = (pool, legal_hold, limits, after);
-    Ok(ThinningOutcome::Finished(ThinningReport::default()))
+    // Detached, so dropping this future closes the connection, and with it frees the lock, instead
+    // of returning a locked session to the pool.
+    let mut lock_conn: PgConnection = pool.acquire().await?.detach();
+    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock(hashtextextended($1, 0))")
+        .bind(PASS_LOCK_NAME)
+        .fetch_one(&mut lock_conn)
+        .await?;
+    if !acquired {
+        tracing::debug!("version thinning skipped: another pass holds the advisory lock");
+        let _ = lock_conn.close().await;
+        return Ok(ThinningOutcome::Skipped);
+    }
+    let mut pass = Pass {
+        pool,
+        legal_hold,
+        limits,
+        transactions_left: limits.transactions,
+        looked_at: 0,
+        report: ThinningReport::default(),
+    };
+    let result = pass.run(after).await;
+    unlock(lock_conn).await;
+    let resume_after = result?;
+    let report = pass.report;
+    tracing::info!(
+        looked_at = pass.looked_at,
+        documents = report.documents,
+        deleted = report.deleted,
+        held = report.held,
+        failed = report.failed,
+        limit_reached = resume_after.is_some(),
+        "version thinning pass finished"
+    );
+    Ok(match resume_after {
+        Some(resume_after) => ThinningOutcome::LimitReached {
+            report,
+            resume_after,
+        },
+        None => ThinningOutcome::Finished(report),
+    })
+}
+
+/// Releases the pass lock and closes its connection, both within [`UNLOCK_TIMEOUT`].
+async fn unlock(mut lock_conn: PgConnection) {
+    let release = async {
+        sqlx::query("SELECT pg_advisory_unlock(hashtextextended($1, 0))")
+            .bind(PASS_LOCK_NAME)
+            .execute(&mut lock_conn)
+            .await?;
+        lock_conn.close().await
+    };
+    match tokio::time::timeout(UNLOCK_TIMEOUT, release).await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => tracing::warn!(error = %err, "failed to release the version thinning lock"),
+        Err(_elapsed) => tracing::warn!("releasing the version thinning lock timed out"),
+    }
+}
+
+/// One pass under the advisory lock.
+struct Pass<'a> {
+    pool: &'a PgPool,
+    legal_hold: &'a dyn LegalHoldGuard<PgConnection>,
+    limits: &'a ThinningLimits,
+    transactions_left: u32,
+    looked_at: u64,
+    report: ThinningReport,
+}
+
+impl Pass<'_> {
+    /// Goes through the documents after `after`. Returns where the next pass goes on when the
+    /// transactions ran out, or `None` when this one reached the end.
+    async fn run(
+        &mut self,
+        after: Option<ThinningCursor>,
+    ) -> Result<Option<ThinningCursor>, CrdtError> {
+        let start = ThinningCursor {
+            org_id: Uuid::nil(),
+            asset_id: Uuid::nil(),
+        };
+        let mut last = after.unwrap_or(start);
+        loop {
+            let mut documents = find::page(self.pool, last).await?;
+            if documents.is_empty() {
+                return Ok(None);
+            }
+            find::leave_out_held(self.pool, self.legal_hold, &mut documents).await;
+            for document in &documents {
+                match &document.work {
+                    Work::Nothing => {}
+                    Work::Held => self.report.held += 1,
+                    Work::Unchecked => self.report.failed += 1,
+                    Work::Delete(_) if self.transactions_left == 0 => return Ok(Some(last)),
+                    Work::Delete(versions) => {
+                        if self.thin(document, versions).await {
+                            return Ok(Some(document.cursor));
+                        }
+                    }
+                }
+                self.looked_at += 1;
+                last = document.cursor;
+            }
+        }
+    }
+
+    /// Deletes `versions` of one document in small transactions. `true` when the pass ran out of
+    /// transactions before the document was through.
+    async fn thin(&mut self, document: &find::Document, versions: &[SupersededVersion]) -> bool {
+        let ThinningCursor { org_id, asset_id } = document.cursor;
+        let mut rest = versions;
+        let mut transactions = 0;
+        let mut deleted = 0;
+        let cut = loop {
+            if rest.is_empty() || transactions == self.limits.transactions_per_document {
+                break false;
+            }
+            if self.transactions_left == 0 {
+                break true;
+            }
+            self.transactions_left -= 1;
+            transactions += 1;
+            let batch = rest.get(..delete::VERSIONS_PER_TRANSACTION).unwrap_or(rest);
+            match delete::batch(self.pool, self.legal_hold, document, batch).await {
+                Ok(delete::Step::Done {
+                    deleted: gone,
+                    taken,
+                }) => {
+                    deleted += gone;
+                    rest = rest.get(taken..).unwrap_or_default();
+                }
+                Ok(delete::Step::Held) => {
+                    self.report.held += 1;
+                    break false;
+                }
+                Ok(delete::Step::Leave) => break false,
+                Err(err) => {
+                    self.report.failed += 1;
+                    tracing::warn!(%org_id, %asset_id, error = %err, "version thinning failed");
+                    break false;
+                }
+            }
+        };
+        if deleted > 0 {
+            self.report.documents += 1;
+            self.report.deleted += deleted;
+            tracing::info!(%org_id, %asset_id, count = deleted, "thinned document versions");
+        }
+        cut
+    }
 }
 
 /// Runs [`run_version_thinning_once`] on a timer until `shutdown` signals. The first pass waits
