@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import { rootsOf } from '../bookMirror';
+import { History } from '../undo';
 import { done, measure, open, seededDoc } from './helpers';
 import { workbookOf } from './workbookOf';
 
@@ -63,6 +65,31 @@ describe('undo and redo', () => {
     sync();
     expect([cell(a), cell(b)]).toEqual(['theirs', 'theirs']);
     expect(workbookOf(a.model)).toEqual(workbookOf(b.model));
+  });
+
+  test('leaves a sheet its name when two people renamed it at once', () => {
+    const { a, b, sync } = pair();
+    const names = () => [a, b].map(({ model }) => model.raw.sheets.get('s1')?.name);
+    const [before] = names();
+    a.model.actions.renameSheet('s1', 'Budget');
+    b.model.actions.renameSheet('s1', 'Costs');
+    sync();
+    const [shown] = names();
+    (shown === 'Costs' ? b : a).model.undo();
+    sync();
+    expect(names()).toEqual([shown, shown]);
+    a.model.actions.renameSheet('s1', 'Plan');
+    a.model.undo();
+    expect(names()[0]).toBe(shown);
+    expect(before).not.toBe(shown);
+  });
+
+  test('takes back a defined name that is called name', () => {
+    const doc = seededDoc();
+    const history = new History(rootsOf(doc), 'mine');
+    doc.transact(() => doc.getMap('names').set('name', '=1'), 'mine');
+    expect([...history.replay('undo')]).toEqual([]);
+    expect(doc.getMap('names').has('name')).toBe(false);
   });
 
   test('never takes back what another person did', () => {
