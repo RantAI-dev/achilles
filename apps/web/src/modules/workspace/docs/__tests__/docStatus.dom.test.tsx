@@ -2,9 +2,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { Editor } from '@tiptap/core';
 import * as Y from 'yjs';
 import { liveStatusText } from '../../../../components/live-status/LiveStatusLine';
 import { addParagraph } from '../../../../lib/docSync/__tests__/support/docs';
+import { TAG } from '../../../../lib/docSync/__tests__/support/wire';
 import type { DocPhase, DocSnapshot } from '../../../../lib/docSync/types';
 import { ALEX_ID, resetDemo } from '../../drive/__tests__/demoDriveHarness';
 import { LAUNCH_ID, openScreen, type Screen } from './screenHarness';
@@ -136,6 +138,37 @@ describe('a notice', () => {
     await doc.settle();
     expect(status()).toBe('Saved');
     expect(notice()).toBe(null);
+  }, 20000);
+
+  it('after a change that was too complex says why, gives the words back and sends nothing by itself', async () => {
+    takeClipboard();
+    const doc = await opened();
+    const text = () => root().querySelector<HTMLElement>('.ProseMirror')!;
+    const updates = () => doc.h.room.connections.flatMap((conn) => conn.framesOf(TAG.update)).length;
+    const { editor } = text() as unknown as { editor: Editor };
+    doc.h.room.nextUpdate({ refuse: 4413 });
+    act(() => void editor.commands.insertContentAt(0, { type: 'paragraph', content: [{ type: 'text', text: 'Venue is booked' }] }));
+    await doc.settle();
+    expect(updates()).toBe(1);
+
+    expect(notice()).toBe('Your last change was too complex to save. This is the last saved version.');
+    expect(status()).toBe('Read-only');
+    expect(text().textContent).toContain('Shared plan');
+    expect(text().textContent).not.toContain('Venue is booked');
+    expect(text().getAttribute('contenteditable')).toBe('false');
+    const dialog = screen.getByRole('dialog', { name: 'Unsaved text' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Copy text' }));
+    expect(clipboard).toEqual(['Venue is booked']);
+
+    const sockets = doc.tab.sockets.length;
+    await doc.advance(10 * 60_000);
+    expect(doc.tab.sockets.length).toBe(sockets);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Continue editing' }));
+    await doc.settle();
+    expect(status()).toBe('Saved');
+    expect(updates()).toBe(1);
+    expect(text().textContent).not.toContain('Venue is booked');
   }, 20000);
 
   it('says when the person can no longer edit, and offers no way back in', async () => {
