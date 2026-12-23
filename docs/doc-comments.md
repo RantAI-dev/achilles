@@ -138,6 +138,15 @@ restore. So a client:
 
 A detached thread stays in the list with its `quotedText`.
 
+- **Text written anew.** Enter, a join, or a quote or list around a paragraph delete the items an
+  anchor names while the words still stand. When an end's item is deleted, or nothing is between the
+  ends, the client looks for `quotedText` once more in the top-level blocks from one end to the other
+  and one block on either side, newlines left out on both sides. Exactly one match is the thread's
+  text; none or several leave the result above. A quote of 500 code points is not looked for again,
+  the stored anchor never changes, and in another generation the match must still equal the quote.
+  When Yjs has already collected the item, the client uses the block it last saw that end in, so
+  after a reload such a thread is detached.
+
 ## Live update
 
 After a write commits, the document's open room sends every member with commenter or better the

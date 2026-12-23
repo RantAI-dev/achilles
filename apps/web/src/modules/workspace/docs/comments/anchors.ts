@@ -4,8 +4,8 @@ import type { Node } from '@tiptap/pm/model';
 import type { EditorState } from '@tiptap/pm/state';
 import { relativePositionToAbsolutePosition, ySyncPluginKey } from '@tiptap/y-tiptap';
 import * as Y from 'yjs';
-
-const MAX_QUOTE_CODE_POINTS = 500;
+import { followText } from './movedText';
+import { quoteBetween } from './quote';
 
 export interface Anchor {
   start: string;
@@ -21,15 +21,6 @@ export interface AnchorDraft {
 export interface TextRange {
   from: number;
   to: number;
-}
-
-const isControl = (char: string) =>
-  char !== '\n' && char !== '\t' && (char < ' ' || (char >= '\u007f' && char <= '\u009f'));
-
-/** The one quote function: a new thread stores it and another generation compares with it. */
-function quoteBetween(doc: Node, { from, to }: TextRange): string {
-  const points = [...doc.textBetween(from, to, '\n', '\ufffc')].filter((char) => !isControl(char));
-  return points.slice(0, MAX_QUOTE_CODE_POINTS).join('');
 }
 
 const isHigh = (code: number) => code >= 0xd800 && code <= 0xdbff;
@@ -131,7 +122,7 @@ export function resolveAnchor(state: EditorState, anchor: Anchor): TextRange | n
 
 /** Where a thread's text is now. Null means the thread is detached. */
 export function findText(state: EditorState, thread: AnchorDraft, generationNow: number): TextRange | null {
-  const range = resolveAnchor(state, thread.anchor);
+  const range = followText(state, thread, resolveAnchor(state, thread.anchor));
   if (!range) return null;
   if (thread.generation !== generationNow && quoteBetween(state.doc, range) !== thread.quotedText) return null;
   return range;
