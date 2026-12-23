@@ -101,6 +101,19 @@ impl OfficeImportService {
         if status != "ready" || is_stored_file(&mut tx, new.org_id, new.source_blob_id).await? {
             return Err(OfficeError::Conflict);
         }
+        // The same request twice at once: the second finds the first's job here and is not
+        // counted against the queue.
+        let queued_already: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM office_import_jobs \
+             WHERE org_id = $1 AND source_blob_id = $2)",
+        )
+        .bind(new.org_id)
+        .bind(new.source_blob_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if queued_already {
+            return Err(OfficeError::Conflict);
+        }
         let queued: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM office_import_jobs WHERE created_by = $1 AND status = 'queued'",
         )
