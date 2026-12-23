@@ -4,6 +4,7 @@
 mod a1;
 mod engine_text;
 mod evaluate;
+mod general;
 #[cfg(test)]
 mod here_tests;
 mod lex;
@@ -21,6 +22,7 @@ mod values;
 
 pub use a1::to_a1;
 pub use evaluate::{CalcError, HERE_MAX_NESTING, evaluate, evaluate_here};
+pub use general::full_numbers;
 pub use lex::readable_formula;
 pub use retarget::retarget;
 pub use stable::{Stabilizer, StableError, to_stable};
