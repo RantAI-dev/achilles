@@ -441,3 +441,18 @@ describe('Enter with no row to go to', () => {
     expect(moved('Shift+Enter', { at: [1, 7], tabStart: 3 })).toEqual(cell(1, 7));
   });
 });
+
+describe('Tab and Enter in a range that is hidden', () => {
+  const range = { range: [3, 2, 6, 4] as [number, number, number, number] };
+
+  for (const [name, hidden] of [
+    ['columns', { hiddenCols: [2, 3, 4] }],
+    ['rows', { hiddenRows: [3, 4, 5, 6] }],
+  ] as const) {
+    it(`keeps the active cell when all its ${name} are hidden`, () => {
+      for (const chord of ['Tab', 'Shift+Tab', 'Enter', 'Shift+Enter']) {
+        expect(moved(chord, { ...range, ...hidden })).toEqual({ active: [3, 2], area: [3, 2, 6, 4] });
+      }
+    });
+  }
+});

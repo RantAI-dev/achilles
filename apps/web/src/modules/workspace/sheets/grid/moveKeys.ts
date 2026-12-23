@@ -108,6 +108,12 @@ export function walkRange(sheet: SheetModel, selection: GridSelection, sign: num
     return next === index || next < low || next > high ? undefined : next;
   };
   const begin = sign > 0 ? firstShown : lastShown;
+  const hasShown = (axis: Axis, low: number, high: number) => {
+    const first = firstShown(axis, low);
+    return axis.sizeOf(first) > 0 && first <= high;
+  };
+  // A range with every row or column hidden has nowhere to walk, and the walk would leave it.
+  if (!hasShown(sheet.rows, area.top, area.bottom) || !hasShown(sheet.cols, area.left, area.right)) return selection.active;
   let pos = selection.active;
   let line = rowsFirst ? pos.row : pos.col;
   let index = rowsFirst ? pos.col : pos.row;
