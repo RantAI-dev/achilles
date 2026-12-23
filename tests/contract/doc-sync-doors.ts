@@ -94,7 +94,9 @@ export const FAKE_LEAVES_OUT = {
     "the fake binds no client id to its first writer; the server does (doc-sync-rows-live, 'a client id belongs to " +
     "the person who first wrote with it')",
   presenceThrottle: "the fake passes every presence on at once; the server sends at most one change per 100 ms",
-  revalidation: "the fake never looks at a role again by itself; the server does so for every open socket once a minute",
+  revalidation:
+    "the fake never looks at a role again by itself, and takes the role at the moment of joining; the server takes it " +
+    "at sign-in and looks again after a change of access and once a minute",
   timeouts: "the fake waits for the sign-in and for HELLO without an end; the server closes 4408",
   operationalLimits: "the fake has no rate budget, idle time, room or memory cap, or document size limit",
 } as const;
