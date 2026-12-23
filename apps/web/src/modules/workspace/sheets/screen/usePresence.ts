@@ -13,8 +13,10 @@ export function usePresence(controller: Controller, session: DocSession): void {
     const { peers } = controller;
     const offPeers = session.onAwareness((peer) => {
       const place = readPresence(peer);
-      if (place) peers.set(peer.connId, place);
-      else if (!peers.delete(peer.connId)) return;
+      if (!place) {
+        if (!peers.delete(peer.connId)) return;
+      } else if (JSON.stringify(peers.get(peer.connId)) === JSON.stringify(place)) return;
+      else peers.set(peer.connId, place);
       controller.emit();
     });
     // While the connection is down nobody says that they left; all are told again on joining.
