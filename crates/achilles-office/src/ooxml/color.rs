@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use crate::error::OfficeError;
 use crate::ooxml::color_math::{byte, hsl_to_rgb, linear_to_srgb, rgb_to_hsl, srgb_to_linear};
 use crate::ooxml::color_presets::preset;
-use crate::ooxml::units::{Angle, Percent};
+use crate::ooxml::units::{Angle, FixedAngle, FixedPercent, Percent};
 use crate::ooxml::xml_in::{Element, Node, XmlReader, namespace};
 use crate::ooxml::xml_out::XmlWriter;
 
@@ -59,6 +59,43 @@ named!(
     }
 );
 
+named!(
+    /// The value of a `sysClr` (`ST_SystemColorVal`).
+    SystemColor {
+        ScrollBar = "scrollBar", Background = "background",
+        ActiveCaption = "activeCaption", InactiveCaption = "inactiveCaption", Menu = "menu",
+        Window = "window", WindowFrame = "windowFrame", MenuText = "menuText",
+        WindowText = "windowText", CaptionText = "captionText", ActiveBorder = "activeBorder",
+        InactiveBorder = "inactiveBorder", AppWorkspace = "appWorkspace",
+        Highlight = "highlight", HighlightText = "highlightText", BtnFace = "btnFace",
+        BtnShadow = "btnShadow", GrayText = "grayText", BtnText = "btnText",
+        InactiveCaptionText = "inactiveCaptionText", BtnHighlight = "btnHighlight",
+        DkShadow3d = "3dDkShadow", Light3d = "3dLight", InfoText = "infoText",
+        InfoBk = "infoBk", HotLight = "hotLight",
+        GradientActiveCaption = "gradientActiveCaption",
+        GradientInactiveCaption = "gradientInactiveCaption",
+        MenuHighlight = "menuHighlight", MenuBar = "menuBar",
+    }
+);
+
+/// A name `prstClr` takes, as the file spells it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PresetName(String);
+
+impl PresetName {
+    /// `None` for a name that is no preset colour.
+    #[must_use]
+    pub fn new(name: &str) -> Option<Self> {
+        preset(name)?;
+        Some(Self(name.to_owned()))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// A theme's colours as sRGB.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Theme(pub BTreeMap<ThemeSlot, [u8; 3]>);
@@ -100,12 +137,12 @@ pub enum ColorBase {
     Scheme(SchemeColor),
     /// `last` is what the writing machine showed for the system colour.
     System {
-        name: String,
+        name: SystemColor,
         last: Option<[u8; 3]>,
     },
-    Preset(String),
+    Preset(PresetName),
     Hsl {
-        hue: Angle,
+        hue: FixedAngle,
         saturation: Percent,
         luminance: Percent,
     },
@@ -120,11 +157,11 @@ pub enum ColorBase {
 /// A change of a colour. Other changes a file may hold are skipped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-    Tint(Percent),
-    Shade(Percent),
+    Tint(FixedPercent),
+    Shade(FixedPercent),
     LumMod(Percent),
     LumOff(Percent),
-    Alpha(Percent),
+    Alpha(FixedPercent),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,16 +198,14 @@ impl Color {
                 ColorBase::Scheme(SchemeColor::parse(value("val")?).ok_or(OfficeError::Invalid)?)
             }
             "sysClr" => ColorBase::System {
-                name: value("val")?.to_owned(),
+                name: SystemColor::parse(value("val")?).ok_or(OfficeError::Invalid)?,
                 last: element.attr("lastClr").map(hex).transpose()?,
             },
             "prstClr" => {
-                let name = value("val")?;
-                preset(name).ok_or(OfficeError::Invalid)?;
-                ColorBase::Preset(name.to_owned())
+                ColorBase::Preset(PresetName::new(value("val")?).ok_or(OfficeError::Invalid)?)
             }
             "hslClr" => ColorBase::Hsl {
-                hue: Angle::parse(value("hue")?)?,
+                hue: FixedAngle::new(Angle::parse(value("hue")?)?),
                 saturation: percent("sat")?,
                 luminance: percent("lum")?,
             },
@@ -203,11 +238,11 @@ impl Color {
             ColorBase::Srgb(rgb) => ("a:srgbClr", vec![("val", hex(*rgb))]),
             ColorBase::Scheme(scheme) => ("a:schemeClr", vec![("val", scheme.as_str().into())]),
             ColorBase::System { name, last } => {
-                let mut attributes = vec![("val", name.clone())];
+                let mut attributes = vec![("val", name.as_str().into())];
                 attributes.extend(last.map(|rgb| ("lastClr", hex(rgb))));
                 ("a:sysClr", attributes)
             }
-            ColorBase::Preset(preset) => ("a:prstClr", vec![("val", preset.clone())]),
+            ColorBase::Preset(name) => ("a:prstClr", vec![("val", name.as_str().into())]),
             ColorBase::Hsl {
                 hue,
                 saturation,
@@ -215,7 +250,7 @@ impl Color {
             } => (
                 "a:hslClr",
                 vec![
-                    ("hue", hue.get().to_string()),
+                    ("hue", hue.get().get().to_string()),
                     ("sat", number(*saturation)),
                     ("lum", number(*luminance)),
                 ],
@@ -236,11 +271,11 @@ impl Color {
         writer.element(name, &attributes, |writer| {
             for change in &self.changes {
                 let (name, value) = match *change {
-                    Change::Tint(value) => ("a:tint", value),
-                    Change::Shade(value) => ("a:shade", value),
+                    Change::Tint(value) => ("a:tint", value.get()),
+                    Change::Shade(value) => ("a:shade", value.get()),
                     Change::LumMod(value) => ("a:lumMod", value),
                     Change::LumOff(value) => ("a:lumOff", value),
-                    Change::Alpha(value) => ("a:alpha", value),
+                    Change::Alpha(value) => ("a:alpha", value.get()),
                 };
                 writer.empty(name, &[("val", &number(value))]);
             }
@@ -261,12 +296,12 @@ impl Color {
         for change in &self.changes {
             match *change {
                 Change::Tint(value) => {
-                    let tint = value.to_fraction().clamp(0.0, 1.0);
+                    let tint = value.get().to_fraction();
                     rgb =
                         rgb.map(|part| linear_to_srgb(srgb_to_linear(part) * tint + (1.0 - tint)));
                 }
                 Change::Shade(value) => {
-                    let shade = value.to_fraction().clamp(0.0, 1.0);
+                    let shade = value.get().to_fraction();
                     rgb = rgb.map(|part| linear_to_srgb(srgb_to_linear(part) * shade));
                 }
                 Change::LumMod(value) => {
@@ -279,7 +314,7 @@ impl Color {
                     let lightness = (lightness + value.to_fraction()).clamp(0.0, 1.0);
                     rgb = hsl_to_rgb([hue, saturation, lightness]);
                 }
-                Change::Alpha(value) => alpha = value.to_fraction().clamp(0.0, 1.0),
+                Change::Alpha(value) => alpha = value.get().to_fraction(),
             }
         }
         let [red, green, blue] = rgb.map(byte);
@@ -298,18 +333,18 @@ impl Color {
         Some(match &self.base {
             ColorBase::Srgb(rgb) => parts(*rgb),
             ColorBase::Scheme(scheme) => parts(*theme.0.get(&map.slot(*scheme)?)?),
-            ColorBase::System { name, last } => parts(last.or(match name.as_str() {
-                "window" => Some([255; 3]),
-                "windowText" => Some([0; 3]),
+            ColorBase::System { name, last } => parts(last.or(match name {
+                SystemColor::Window => Some([255; 3]),
+                SystemColor::WindowText => Some([0; 3]),
                 _ => None,
             })?),
-            ColorBase::Preset(name) => parts(preset(name)?),
+            ColorBase::Preset(name) => parts(preset(name.as_str())?),
             ColorBase::Hsl {
                 hue,
                 saturation,
                 luminance,
             } => hsl_to_rgb([
-                hue.normalized().to_degrees() / 360.0,
+                hue.get().to_degrees() / 360.0,
                 unit(*saturation),
                 unit(*luminance),
             ]),
@@ -324,12 +359,12 @@ fn change(element: &Element) -> Result<Option<Change>, OfficeError> {
     if element.namespace() != namespace::DRAWING {
         return Ok(None);
     }
-    let kind = match element.local_name() {
-        "tint" => Change::Tint,
-        "shade" => Change::Shade,
+    let kind: fn(Percent) -> Change = match element.local_name() {
+        "tint" => |value| Change::Tint(FixedPercent::new(value)),
+        "shade" => |value| Change::Shade(FixedPercent::new(value)),
         "lumMod" => Change::LumMod,
         "lumOff" => Change::LumOff,
-        "alpha" => Change::Alpha,
+        "alpha" => |value| Change::Alpha(FixedPercent::new(value)),
         _ => return Ok(None),
     };
     let value = element.attr("val").ok_or(OfficeError::Invalid)?;

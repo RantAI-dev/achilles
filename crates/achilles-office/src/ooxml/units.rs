@@ -173,6 +173,40 @@ impl Percent {
     }
 }
 
+/// An angle within one turn (`ST_PositiveFixedAngle`), what a hue takes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FixedAngle(Angle);
+
+impl FixedAngle {
+    /// An angle outside the turn becomes the same direction inside it.
+    #[must_use]
+    pub const fn new(angle: Angle) -> Self {
+        Self(angle.normalized())
+    }
+
+    #[must_use]
+    pub const fn get(self) -> Angle {
+        self.0
+    }
+}
+
+/// From 0% to 100% (`ST_PositiveFixedPercentage`), what `tint`, `shade` and `alpha` take.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FixedPercent(Percent);
+
+impl FixedPercent {
+    /// A value outside the range is brought to the nearer end.
+    #[must_use]
+    pub fn new(percent: Percent) -> Self {
+        Self(Percent(percent.0.clamp(0, PERCENT_WHOLE)))
+    }
+
+    #[must_use]
+    pub const fn get(self) -> Percent {
+        self.0
+    }
+}
+
 /// XML Schema collapses the blanks around a number.
 fn trim(text: &str) -> &str {
     text.trim_matches([' ', '\t', '\r', '\n'])
