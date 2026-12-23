@@ -179,17 +179,19 @@ fn a_link_address_is_cleaned_before_it_is_written() {
     );
 }
 
+/// The relationship target a link to `href` is written with.
+fn target(href: &str) -> String {
+    let written = write(&doc(json!([node("paragraph", json!([linked("a", href)]))])));
+    let relationships = part(&written, "word/_rels/document.xml.rels");
+    let (_, rest) = relationships.split_once("/hyperlink\" Target=\"").unwrap();
+    rest.split('"').next().unwrap().to_owned()
+}
+
 #[test]
 fn a_link_address_is_written_as_a_uri_reference() {
-    let target = |href: &str| {
-        let written = write(&doc(json!([node("paragraph", json!([linked("a", href)]))])));
-        let relationships = part(&written, "word/_rels/document.xml.rels");
-        let (_, rest) = relationships.split_once("Target=\"https:").unwrap();
-        format!("https:{}", rest.split('"').next().unwrap())
-    };
     assert_eq!(
         target("https://example.com/a b|c\\d^e{f}g<h>i\"j`k"),
-        "https://example.com/a%20b%7Cc%5Cd%5Ee%7Bf%7Dg%3Ch%3Ei%22j%60k"
+        "https://example.com/a%20b%7Cc/d%5Ee%7Bf%7Dg%3Ch%3Ei%22j%60k"
     );
     // An escape already there stays; a percent sign that starts none is escaped.
     assert_eq!(
@@ -203,6 +205,31 @@ fn a_link_address_is_written_as_a_uri_reference() {
     assert_eq!(target("https://\u{fffe}"), "https://%20");
     let held = "https://u@[::1]:8/-._~!$'()*+,;=:@?q#f";
     assert_eq!(target(held), held);
+}
+
+#[test]
+fn encoding_a_link_address_does_not_change_where_it_leads() {
+    // A browser goes to good.example: there `\` ends the host as `/` does.
+    assert_eq!(
+        target("https://good.example\\@evil.example/"),
+        "https://good.example/@evil.example/"
+    );
+    assert_eq!(target("HTTP://a\\b?c\\d"), "HTTP://a/b?c%5Cd");
+    assert_eq!(target("https://a#b\\c"), "https://a#b%5Cc");
+    assert_eq!(
+        target("mailto:a\\b@example.com"),
+        "mailto:a%5Cb@example.com"
+    );
+}
+
+#[test]
+fn brackets_and_hashes_stay_only_where_a_uri_may_hold_them() {
+    assert_eq!(
+        target("https://[u]@[::1]:8/[p]?q[0]=1#a#[b]"),
+        "https://%5Bu%5D@[::1]:8/%5Bp%5D?q%5B0%5D=1#a%23%5Bb%5D"
+    );
+    assert_eq!(target("https://[name]/"), "https://%5Bname%5D/");
+    assert_eq!(target("https://[::1]x/"), "https://%5B::1%5Dx/");
 }
 
 #[test]
