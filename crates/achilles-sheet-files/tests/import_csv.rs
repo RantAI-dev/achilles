@@ -79,13 +79,26 @@ fn a_comma_in_a_file_of_semicolons_is_no_decimal_point() {
 }
 
 #[test]
-fn a_tie_goes_to_the_first_of_comma_semicolon_and_tab() {
-    let comma = csv(b"a,b;c\n");
-    assert_eq!(cell(comma.first(), "A1"), Some(&text("a")));
-    assert_eq!(cell(comma.first(), "B1"), Some(&text("b;c")));
-    let semicolon = csv(b"a;b\tc\n");
-    assert_eq!(cell(semicolon.first(), "A1"), Some(&text("a")));
-    assert_eq!(cell(semicolon.first(), "B1"), Some(&text("b\tc")));
+fn a_tie_goes_to_tab_then_semicolon_then_comma() {
+    // Every line alike and no header: both characters split every record evenly.
+    for (line, first, second) in [
+        ("Rina;1250,5;Jakarta", "Rina", text("1250,5")),
+        ("Rina;1250,5", "Rina", text("1250,5")),
+        ("1,5;2,5;3,5", "1,5", text("2,5")),
+        ("Doe, John;42;Berlin", "Doe, John", number(42.0)),
+        ("a;b\tc", "a;b", text("c")),
+    ] {
+        let out = csv(format!("{line}\n{line}\n{line}\n").as_bytes());
+        for row in ["1", "3"] {
+            let at = |col: &str| cell(out.first(), &format!("{col}{row}"));
+            assert_eq!(at("A"), Some(&text(first)), "{line:?}");
+            assert_eq!(at("B"), Some(&second), "{line:?}");
+        }
+    }
+    // The comma splits more records, so there is no tie.
+    let out = csv(b"a,b;c\nd,e\n");
+    assert_eq!(cell(out.first(), "B1"), Some(&text("b;c")));
+    assert_eq!(cell(out.first(), "B2"), Some(&text("e")));
 }
 
 #[test]

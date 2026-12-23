@@ -76,11 +76,12 @@ fn blank_lines(text: &[u8], start: u64) -> u32 {
     }
 }
 
-/// Of comma, semicolon and tab, the one that splits the most of the first records into the same
-/// number of fields. A comma when none splits any.
+/// Of tab, semicolon and comma, the one that splits the most of the first records into the same
+/// number of fields, and of two that split as many the first in that order: a comma stands in
+/// numbers and in prose, a semicolon seldom, a tab almost never. A comma when none splits any.
 fn separator(text: &str) -> u8 {
     let mut best = (0, b',');
-    for separator in *b",;\t" {
+    for separator in *b"\t;," {
         let mut widths = records(text, separator)
             .take(SNIFFED_RECORDS)
             .map_while(Result::ok)
