@@ -406,6 +406,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-slides"
+version = "0.1.0"
+dependencies = [
+ "achilles-core",
+ "achilles-crdt",
+ "achilles-doc-codec",
+ "achilles-slide-codec",
+ "achilles-slides",
+ "serde_json",
+ "uuid",
+ "yrs",
+]
+
+[[package]]
 name = "achilles-workspace"
 version = "0.1.0"
 dependencies = [

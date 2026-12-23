@@ -1,0 +1,30 @@
+[package]
+name = "achilles-slides"
+description = "Slides handler for the document sync socket: the yrs side of the slide schema."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# A dump of what a room holds, for the tests.
+test-support = []
+
+[dependencies]
+achilles-core.workspace = true
+achilles-crdt.workspace = true
+# For the one blob reference rule.
+achilles-doc-codec.workspace = true
+achilles-slide-codec.workspace = true
+# Format values are JSON.
+serde_json.workspace = true
+uuid.workspace = true
+yrs.workspace = true
+
+[dev-dependencies]
+achilles-crdt = { workspace = true, features = ["test-support"] }
+achilles-slides = { path = ".", features = ["test-support"] }
+
+[lints]
+workspace = true
