@@ -31,31 +31,51 @@ pub(crate) fn engine_text_within(a1: String, max_nesting: usize) -> String {
     if taken { a1 } else { REFUSED.to_owned() }
 }
 
-/// The most levels the engine's tree of a formula can have: in one argument, one for each token
-/// that is no value and those of the deepest bracket in it; one more for the bracket around it.
-/// Arguments stand beside one another. The first token is the `=`.
-fn nesting(lexed: &[Lexed]) -> usize {
+/// The most levels the engine's tree of a formula can have. The parser has five levels of binary
+/// operators, from the comparisons down to `^`, each a chain over operands of the next: a chain is
+/// as deep as its operators and its deepest operand together. Any other token that is no value adds
+/// a level to its operand, and a bracket one more than the deepest of its arguments. The first
+/// token is the `=`.
+pub(crate) fn nesting(lexed: &[Lexed]) -> usize {
+    /// One argument: per level the operators so far and the deepest operand they have closed.
     #[derive(Default)]
-    struct Open {
-        operators: usize,
-        inner: usize,
-        earlier: usize,
+    struct Argument {
+        levels: [(usize, usize); 5],
+        operand: usize,
     }
-    impl Open {
-        fn deepest(&self) -> usize {
-            self.earlier.max(self.operators + self.inner)
+    impl Argument {
+        /// The depth of what is open from `level` down.
+        fn depth(&self, level: usize) -> usize {
+            let open = self.levels.iter().skip(level).rev();
+            open.fold(self.operand, |below, &(operators, deepest)| {
+                operators + deepest.max(below)
+            })
+        }
+        fn operator(&mut self, level: usize) {
+            let below = self.depth(level + 1);
+            let mut open = self.levels.iter_mut().skip(level);
+            if let Some((operators, deepest)) = open.next() {
+                *operators += 1;
+                *deepest = (*deepest).max(below);
+            }
+            open.for_each(|closed| *closed = (0, 0));
+            self.operand = 0;
         }
     }
-    let mut outer: Vec<Open> = Vec::new();
-    let mut now = Open::default();
-    let close = |outer: &mut Vec<Open>, now: &mut Open| {
-        let levels = now.deepest() + 1;
-        if let Some(mut around) = outer.pop() {
-            around.inner = around.inner.max(levels);
-            *now = around;
+    // The arguments around the one being read, each with the deepest of those before it.
+    let mut outer: Vec<(Argument, usize)> = Vec::new();
+    let (mut now, mut earlier) = (Argument::default(), 0);
+    let close = |outer: &mut Vec<(Argument, usize)>, now: &mut Argument, earlier: &mut usize| {
+        let levels = now.depth(0).max(*earlier) + 1;
+        if let Some((around, before)) = outer.pop() {
+            (*now, *earlier) = (around, before);
+            now.operand += levels;
         }
     };
+    // Whether a value comes next, so that a `+` or `-` belongs to it.
+    let mut value_next = true;
     for one in lexed.iter().skip(1) {
+        let sign = std::mem::replace(&mut value_next, true);
         match one.token {
             TokenType::Number(_)
             | TokenType::String(_)
@@ -63,24 +83,34 @@ fn nesting(lexed: &[Lexed]) -> usize {
             | TokenType::Error(_)
             | TokenType::Ident(_)
             | TokenType::Reference { .. }
-            | TokenType::Range { .. } => {}
+            | TokenType::Range { .. } => value_next = false,
             TokenType::LeftParenthesis | TokenType::LeftBrace => {
-                outer.push(std::mem::take(&mut now));
+                outer.push((std::mem::take(&mut now), std::mem::take(&mut earlier)));
             }
-            TokenType::RightParenthesis | TokenType::RightBrace => close(&mut outer, &mut now),
+            TokenType::RightParenthesis | TokenType::RightBrace => {
+                close(&mut outer, &mut now, &mut earlier);
+                value_next = false;
+            }
             TokenType::Comma | TokenType::Semicolon => {
-                now.earlier = now.deepest();
-                now.operators = 0;
-                now.inner = 0;
+                earlier = earlier.max(std::mem::take(&mut now).depth(0));
             }
-            _ => now.operators += 1,
+            TokenType::Compare(_) => now.operator(0),
+            TokenType::And => now.operator(1),
+            TokenType::Addition(_) if !sign => now.operator(2),
+            TokenType::Product(_) => now.operator(3),
+            TokenType::Power => now.operator(4),
+            TokenType::Percent | TokenType::Spill => {
+                now.operand += 1;
+                value_next = false;
+            }
+            _ => now.operand += 1,
         }
     }
     // The engine closes a bracket that was left open.
     while !outer.is_empty() {
-        close(&mut outer, &mut now);
+        close(&mut outer, &mut now, &mut earlier);
     }
-    now.deepest()
+    now.depth(0).max(earlier)
 }
 
 fn takes(lexed: &[Lexed]) -> bool {

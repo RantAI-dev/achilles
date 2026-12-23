@@ -8,6 +8,8 @@ mod evaluate;
 mod here_tests;
 mod lex;
 mod model;
+#[cfg(test)]
+mod nesting_tests;
 mod read;
 mod retarget;
 #[cfg(test)]

@@ -158,3 +158,19 @@ fn evaluate_keeps_the_longest_formulas() {
         Value::Number(4_096.0)
     );
 }
+
+#[test]
+fn a_weighted_sum_is_as_deep_as_the_sum() {
+    let terms = vec!["`r1,c1`*`r1,c2`"; HERE_MAX_NESTING].join("+");
+    let workbook = book(
+        2,
+        2,
+        &[
+            (1, 1, "=2".to_owned()),
+            (1, 2, "=3".to_owned()),
+            (2, 1, format!("={terms}")),
+        ],
+    );
+    let sum = f64::from(u32::try_from(HERE_MAX_NESTING).unwrap()) * 6.0;
+    assert_eq!(value(&here(&workbook, false), 2, 1), Value::Number(sum));
+}
