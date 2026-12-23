@@ -71,6 +71,13 @@ describe('with a day and month without a year', () => {
   });
 });
 
+describe('text that looks like a formula with a sign', () => {
+  test("gets its '", () => {
+    for (const text of ['+A1', '-SUM(1)', "+'S'!A1"]) expect(editText(text, undefined, 'en-US')).toBe(`'${text}`);
+    expect(editText('+62 812', undefined, 'en-US')).toBe('+62 812');
+  });
+});
+
 describe('reading the editor text again gives the stored value', () => {
   const read = (stored: number | boolean | string, numFmt: string | undefined, locale: string) => {
     const shown = editText(stored, numFmt, locale);
@@ -123,7 +130,7 @@ describe('reading the editor text again gives the stored value', () => {
     const random = seeded(13);
     check(true, undefined, locale);
     check(false, undefined, locale);
-    const pieces = ['0', '1', '2', '9', '.', ',', '-', '+', '/', ':', '%', '$', '€', 'Rp', '(', ')', ' ', "'", '=', 'e', 'E', 'a', 'M', 'PM', 'Mar', 'TRUE'];
+    const pieces = ['0', '1', '2', '9', '.', ',', '-', '+', '/', ':', '%', '$', '€', 'Rp', '(', ')', ' ', "'", '=', 'e', 'E', 'a', 'M', 'PM', 'Mar', 'TRUE', 'A', '!', 'SUM(', '*'];
     for (let run = 0; run < 5000; run += 1) {
       const text = Array.from({ length: random.below(9) }, () => random.pick(pieces)).join('');
       const stored = toStoredText(text);

@@ -17,6 +17,12 @@ export interface InputContext {
   today?: Today;
 }
 
+/**
+ * A formula that Excel takes without `=`: a sign before a bracket, a quoted sheet name, a function
+ * call or a cell reference that ends there or goes on with an operator.
+ */
+const SIGNED_FORMULA = /^[+-](?:\(|'(?:[^']|'')+'!|[A-Za-z_][A-Za-z0-9_.]*\(|\$?[A-Za-z]{1,3}\$?\d{1,7}(?=\s*(?:$|[-+*/^&=<>:%])))/;
+
 const literal = (value: string): ParsedInput => ({ kind: 'value', value });
 
 /** What the text a person typed into a cell means, as Google Sheets and Excel read it. */
@@ -30,7 +36,8 @@ export function parseInput(text: string, { locale, numFmt, today }: InputContext
   if (/^(true|false)$/i.test(trimmed)) return { kind: 'value', value: trimmed.toLowerCase() === 'true' };
   const read = readLocale(locale);
   const parsed = parseNumber(trimmed, read) ?? parseDate(trimmed, read, today);
-  if (!parsed) return literal(text);
+  // Only what is no number or date: `+Rp5000` is money, not the cell RP5000.
+  if (!parsed) return SIGNED_FORMULA.test(text) ? { kind: 'formula', text: `=${text}` } : literal(text);
   return parsed.numFmt && isGeneral(numFmt)
     ? { kind: 'value', value: parsed.value, numFmt: parsed.numFmt }
     : { kind: 'value', value: parsed.value };
