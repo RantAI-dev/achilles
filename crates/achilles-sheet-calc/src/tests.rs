@@ -1,0 +1,280 @@
+//! The bounds that keep a formula from another person's file from stopping the process.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+
+use achilles_sheet_codec::raw::{RawCell, RawSheet, RawWorkbook};
+use achilles_sheet_codec::{CellContent, Pos, Props, Workbook};
+
+use crate::lex::lex;
+use crate::{CalcError, Value, Values, evaluate, to_a1, to_stable};
+
+/// A stored sheet of `rows` by `cols`, ids `r1..` and `c1..`, with these cells. A number is stored
+/// as one.
+fn sheet(name: &str, rows: u32, cols: u32, cells: &[(u32, u32, &str)]) -> RawSheet {
+    let ids = |prefix: &str, count| (1..=count).map(|n| format!("{prefix}{n}")).collect();
+    RawSheet {
+        name: Some(name.to_owned()),
+        rows: ids("r", rows),
+        cols: ids("c", cols),
+        cells: cells
+            .iter()
+            .map(|(row, col, stored)| {
+                let cell = match stored.parse() {
+                    Ok(number) => RawCell::Number(number),
+                    Err(_) => RawCell::Text((*stored).to_owned()),
+                };
+                (format!("r{row}:c{col}"), cell)
+            })
+            .collect(),
+        ..RawSheet::default()
+    }
+}
+
+/// The sheets `s1..` in tab order.
+fn raw(sheets: Vec<RawSheet>) -> RawWorkbook {
+    let order: Vec<String> = (1..=sheets.len()).map(|n| format!("s{n}")).collect();
+    RawWorkbook {
+        sheets: order.iter().cloned().zip(sheets).collect(),
+        order,
+        ..RawWorkbook::default()
+    }
+}
+
+fn book(sheets: Vec<RawSheet>) -> Workbook {
+    raw(sheets).assemble()
+}
+
+fn value(values: &Values, sheet: usize, row: u32, col: u32) -> &Value {
+    &values.sheets[sheet]
+        .cells
+        .get(&Pos::new(row, col))
+        .unwrap_or_else(|| panic!("{row}:{col} holds no value"))
+        .value
+}
+
+/// The value of one formula in `A1`, on a sheet where `B1` is 7.
+fn alone(formula: &str) -> Value {
+    let cells = [(1, 1, formula), (1, 2, "7")];
+    let values = evaluate(&book(vec![sheet("Sheet1", 3, 3, &cells)])).unwrap();
+    value(&values, 0, 1, 1).clone()
+}
+
+#[test]
+fn the_longest_formulas_a_document_takes_are_calculated() {
+    let plus = format!("={}1", "1+".repeat(4_095));
+    let minus = format!("={}1", "-".repeat(8_190));
+    // One stack of the engine's printing on one of its evaluating, the most a cell can ask for.
+    let printed = format!("={}FORMULATEXT(`r2,c1`)", "-".repeat(8_150));
+    let brackets = format!("={}1{}", "(".repeat(64), ")".repeat(64));
+    let cells = [
+        (1, 1, plus.as_str()),
+        (2, 1, minus.as_str()),
+        (3, 1, printed.as_str()),
+        (4, 1, brackets.as_str()),
+    ];
+    for (_, _, formula) in cells {
+        assert_eq!(achilles_sheet_codec::formula::check(formula), Ok(()));
+    }
+    let values = evaluate(&book(vec![sheet("Sheet1", 4, 1, &cells)])).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), Value::Number(4_096.0));
+    assert_eq!(*value(&values, 0, 2, 1), Value::Number(1.0));
+    // A minus sign takes a number, and the text of a formula is none.
+    assert!(matches!(value(&values, 0, 3, 1), Value::Error { .. }));
+    assert_eq!(*value(&values, 0, 4, 1), Value::Number(1.0));
+}
+
+#[test]
+fn a_long_run_of_cells_that_depend_on_one_another_is_calculated() {
+    let formulas: Vec<String> = (2..=5_000).map(|next| format!("=`r{next},c1`+1")).collect();
+    let mut cells: Vec<(u32, u32, &str)> = (1..)
+        .zip(&formulas)
+        .map(|(row, formula)| (row, 1, formula.as_str()))
+        .collect();
+    cells.push((5_000, 1, "=1"));
+    let values = evaluate(&book(vec![sheet("Sheet1", 5_000, 1, &cells)])).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), Value::Number(5_000.0));
+}
+
+#[test]
+fn a_formula_the_engine_must_not_have_shows_an_error_and_the_others_calculate() {
+    let deep = format!("={}1{}", "(".repeat(65), ")".repeat(65));
+    let endless = format!("={}1", "-".repeat(20_000));
+    let numbers = format!("={}", "1 ".repeat(30_000));
+    let quoted = format!("={}", "'a' ".repeat(15_000));
+    let hashes = format!("={}", "#".repeat(60_000));
+    let cases: &[&str] = &[
+        &deep,
+        &endless,
+        &numbers,
+        &quoted,
+        &hashes,
+        // A column of seven or more letters overflows the lexer's count.
+        "=$AAAAAAAAAA1",
+        "=Sheet1!AAAAAAAA1",
+        "=`r1,c2`:SUBTOTAL(9,`r1,c2`)",
+        "=SUM(A:ZZZZZZZZZZ)",
+        // Each calls itself with no end.
+        "=LET(f,LAMBDA(g,g(g)),f(f))",
+        "=_xlfn.LAMBDA(x,x)(1)",
+        // The engine reads a third argument.
+        "=XNPV(1,1)",
+        // A list as long as the count.
+        "=WRAPCOLS({1,2},1E+18)",
+        "=_xlfn.WRAPROWS({1,2},9E+18)",
+        "=WRAPROWS({1,2},`r1,c2`)",
+        // The parser would give 2 and drop the rest.
+        "=1+1 \"abc",
+    ];
+    for formula in cases {
+        let got = alone(formula);
+        assert!(matches!(got, Value::Error { .. }), "{formula:.60}: {got:?}");
+    }
+    assert_eq!(alone("=SUM(WRAPCOLS({1,2,3},2,0))"), Value::Number(6.0));
+    assert_eq!(alone("=`r1,c2`+1"), Value::Number(8.0));
+}
+
+#[test]
+fn a_panic_of_the_engine_is_an_error_of_the_calculation() {
+    let cells = [(1, 1, "=EDATE(1,1E+20)")];
+    let workbook = book(vec![sheet("Sheet1", 1, 1, &cells)]);
+    assert_eq!(
+        evaluate(&workbook),
+        Err(CalcError::Engine("the engine stopped".to_owned()))
+    );
+}
+
+#[test]
+fn an_array_where_one_value_goes_is_an_error_in_the_cell() {
+    let got = alone("=FINDB({1,2;3,4},\"1\")");
+    assert_eq!(
+        got,
+        Value::Error {
+            error: "#VALUE!".to_owned()
+        }
+    );
+}
+
+#[test]
+fn a_name_over_several_cells_is_known_before_the_cell_that_uses_it() {
+    let cells = [(1, 1, "=SUM(Area)"), (1, 2, "2"), (2, 2, "3")];
+    let mut raw = raw(vec![sheet("Sheet1", 2, 2, &cells)]);
+    raw.names
+        .insert("Area".to_owned(), "=`s1!r1,c2:r2,c2`".to_owned());
+    let values = evaluate(&raw.assemble()).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), Value::Number(5.0));
+}
+
+#[test]
+fn sheets_whose_names_the_engine_takes_for_one_stay_two() {
+    // The long s is an S in upper case.
+    let long_s = "\u{17f}heet";
+    let workbook = book(vec![
+        sheet("Sheet", 1, 2, &[(1, 1, "1"), (1, 2, "=`s2!r1,c1`")]),
+        sheet(long_s, 1, 2, &[(1, 1, "2"), (1, 2, "=`s1!r1,c1`")]),
+    ]);
+    let values = evaluate(&workbook).unwrap();
+    assert_eq!(*value(&values, 0, 1, 2), Value::Number(2.0));
+    assert_eq!(*value(&values, 1, 1, 2), Value::Number(1.0));
+    let shown = to_a1("=`s2!r1,c1`", &workbook.resolver(), 0);
+    assert_eq!(shown, format!("={long_s}!A1"));
+}
+
+#[test]
+fn a_formula_with_an_illegal_token_shows_as_typed_with_its_tokens_resolved() {
+    let workbook = book(vec![sheet("Sheet1", 2, 2, &[])]);
+    let resolver = workbook.resolver();
+    assert_eq!(to_a1("=`r1,c1`+'abc", &resolver, 0), "=A1+'abc");
+    assert_eq!(to_a1("=B2+'abc", &resolver, 0), "=#REF!+'abc");
+    // A text the lexer must not see stays whole.
+    let long = "=$AAAAAAAAAA1";
+    assert_eq!(to_a1(long, &resolver, 0), long);
+    assert_eq!(to_stable(long, &workbook, 0).as_deref(), Ok(long));
+}
+
+#[test]
+fn the_last_row_and_column_are_references_and_none_lies_past_them() {
+    let workbook = book(vec![sheet("Sheet1", 1, 1, &[])]);
+    let stored = to_stable("=XFD1048576+$XFD$1048576", &workbook, 0).unwrap();
+    assert_eq!(stored, "=`#1048576,#16384`+`$#1048576,$#16384`");
+    let shown = to_a1(&stored, &workbook.resolver(), 0);
+    assert_eq!(shown, "=XFD1048576+$XFD$1048576");
+    assert_eq!(
+        to_stable("=$A0+Sheet1!A0", &workbook, 0).as_deref(),
+        Ok("=#REF!+#REF!")
+    );
+    assert_eq!(alone("=SUM(`#1048576,#16384`)"), Value::Number(0.0));
+}
+
+#[test]
+fn subtotal_leaves_hidden_rows_out_where_a_spreadsheet_does() {
+    let cells = [
+        (1, 1, "1"),
+        (2, 1, "2"),
+        (3, 1, "4"),
+        (1, 2, "=SUBTOTAL(9,`r1,c1:r3,c1`)"),
+        (3, 2, "=SUBTOTAL(109,`r1,c1:r3,c1`)"),
+    ];
+    let mut raw = raw(vec![sheet("Sheet1", 3, 2, &cells)]);
+    let hidden = Props {
+        hidden: true,
+        ..Props::default()
+    };
+    let first = raw.sheets.get_mut("s1").unwrap();
+    first.row_props.push(("r2".to_owned(), hidden));
+    let values = evaluate(&raw.assemble()).unwrap();
+    assert_eq!(*value(&values, 0, 1, 2), Value::Number(7.0));
+    assert_eq!(*value(&values, 0, 3, 2), Value::Number(5.0));
+}
+
+#[test]
+fn the_lexer_gets_no_text_it_cannot_read_safely() {
+    let repeated = |part: &str| format!("={}", part.repeat(20));
+    for formula in [
+        // It calls itself for each number or quoted name that follows.
+        repeated("1 "),
+        repeated("1.5 "),
+        repeated("1e+1 "),
+        repeated("'a' "),
+        repeated("'a''b'\n"),
+        // A table reference reads a quote as plain text, and what follows would look quoted.
+        format!("=a[\"]+{}", "1 ".repeat(20)),
+        format!("={}", "#".repeat(2_000)),
+        format!("={}", "+".repeat(70_000)),
+        "=$AAAAAAA1".to_owned(),
+        "=AAAAAAA$1".to_owned(),
+        "=x!AAAAAAA".to_owned(),
+        "=A1:ABCDEFGH".to_owned(),
+    ] {
+        assert!(lex(&formula).is_none(), "{formula:.40}");
+    }
+    for formula in [
+        "=1+2+3+4+5+6+7+8+9+10+11",
+        "=SUM(1,2,3,4,5,6,7,8,9,10)",
+        "=\"1 1 1 1 1 1 1 1 1 1\"",
+        "='Summaries 2026'!A1+Summaries!B2",
+        "=Revenue_Total+SUBTOTAL(9,A1:A3)",
+    ] {
+        assert!(lex(formula).is_some(), "{formula}");
+    }
+}
+
+#[test]
+fn an_array_larger_than_a_document_holds_is_not_filled() {
+    let mut workbook = book(vec![sheet("Sheet1", 2, 2, &[(1, 1, "1")])]);
+    workbook.sheets[0].cells.insert(
+        Pos::new(2, 2),
+        CellContent::Array {
+            formula: "=1".to_owned(),
+            to: Pos::new(1_000, 1_000),
+        },
+    );
+    let values = evaluate(&workbook).unwrap();
+    assert_eq!(values.sheets[0].cells.len(), 2);
+    assert!(matches!(value(&values, 0, 2, 2), Value::Error { .. }));
+}
