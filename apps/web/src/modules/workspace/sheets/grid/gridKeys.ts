@@ -37,7 +37,8 @@ export interface KeyState {
   selection: GridSelection;
   memory: KeyMemory;
   /** 'typed': begun by typing, arrows commit. 'present': arrows move the caret. */
-  edit: { mode: 'typed' | 'present'; at: Pos } | null;
+  /** `caret`: F2 was pressed while pointing, so the arrows move the caret until F2 is pressed again. */
+  edit: { mode: 'typed' | 'present'; at: Pos; caret?: boolean } | null;
   readOnly: boolean;
   pointing: boolean;
   point: PointState | null;
@@ -222,6 +223,7 @@ function editingKey(state: KeyState, edit: NonNullable<KeyState['edit']>, press:
   if (key === 'F2') return { type: 'caretMode' };
   const direction = ARROWS[key];
   if (direction && !altKey) {
+    if (edit.caret) return { type: 'ignore' };
     if (state.pointing) return pointed(state, edit.at, direction, press, mod);
     if (edit.mode === 'typed' && !shiftKey && !mod) {
       return commit(direction, goTo(state.sheet, move.step(state.sheet, cursor(state), direction)));
