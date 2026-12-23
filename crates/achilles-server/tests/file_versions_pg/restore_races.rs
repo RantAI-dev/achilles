@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use crate::history::{History, expect, history, in_order, restore};
 use crate::rows::release;
-use crate::world::{Call, ROOMY, World, call, filled, post_version, purge, trash};
+use crate::world::{
+    Call, ROOMY, World, call, filled, id_of, jpeg, post_version, purge, put_thumbnail, trash,
+};
 
 async fn numbers(world: &World, asset: Uuid) -> Vec<i32> {
     let rows = world.versions(asset).await;
@@ -259,6 +261,39 @@ async fn a_deactivation_waits_for_a_restore_that_already_judged_the_editor() {
     assert_eq!(deactivated.await.unwrap(), 1);
     assert_eq!(numbers(&h.world, h.asset).await, [1, 2, 3]);
     h.world.finish().await;
+}
+
+/// `blob.reclaim` locks a blob and then its refs, so a restore must lock the old blob and
+/// thumbnail before it touches the refs: the new row's foreign keys would lock them after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_locks_the_old_blobs_before_their_refs() {
+    let world = World::new(ROOMY).await;
+    let (asset, blob) = world.file(&jpeg(1)).await;
+    let first = world.versions(asset).await[0].id;
+    let drawn = put_thumbnail(&world.owner, asset, Some(first));
+    world.ok(drawn, StatusCode::OK).await;
+    let thumbnail = world.versions(asset).await[0].thumbnail_blob_id.unwrap();
+    let (_, answer) = world.new_version(&world.owner, asset, &jpeg(2)).await;
+    let mut current = id_of(&answer["version"]["id"]);
+
+    for held in [blob, thumbnail] {
+        let sql = "SELECT id FROM blobs WHERE id = $1 FOR UPDATE";
+        let mut holder = world.holding(sql, held).await;
+        let restored = world.spawn(restore(&world.owner, asset, first, current));
+        world.queued(1, &restored).await;
+
+        for refs in [blob, thumbnail] {
+            let sql = "SELECT blob_id FROM workspace_blob_refs WHERE blob_id = $1 \
+                       FOR KEY SHARE NOWAIT";
+            release(world.holding(sql, refs).await).await;
+        }
+        sqlx::query("ROLLBACK").execute(&mut holder).await.unwrap();
+
+        let (status, body) = restored.await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        current = id_of(&body["version"]["id"]);
+    }
+    world.finish().await;
 }
 
 /// What the age rule does to one version, on a connection that holds the file's row: the row
