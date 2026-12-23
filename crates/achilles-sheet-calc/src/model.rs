@@ -29,7 +29,7 @@ pub(crate) fn build(workbook: &Workbook) -> Result<Model<'static>, String> {
             ..blank.clone()
         })
         .collect();
-    // Before any cell: the engine stops at a name of several cells defined after its first use.
+    // Before any cell: a cell written while its name is unknown is taken to give one value.
     frame.defined_names = defined_names(workbook, &resolver, &names);
     let mut model = Model::from_workbook(frame, "en")?;
     let name_of = |index: usize| names.get(index).map(String::as_str);
@@ -86,21 +86,16 @@ pub(crate) fn build(workbook: &Workbook) -> Result<Model<'static>, String> {
 /// earlier sheet's, as it compares them in upper case.
 fn sheet_names(sheets: &[Sheet]) -> Vec<String> {
     let mut upper = HashSet::with_capacity(sheets.len());
-    let mut lower = HashSet::with_capacity(sheets.len());
     let mut made = 0_usize;
     sheets
         .iter()
         .map(|sheet| {
             let mut name = sheet.name.clone();
-            while name.is_empty()
-                || upper.contains(&name.to_uppercase())
-                || lower.contains(&name.to_lowercase())
-            {
+            while name.is_empty() || upper.contains(&name.to_uppercase()) {
                 made += 1;
                 name = format!("_sheet{made}");
             }
             upper.insert(name.to_uppercase());
-            lower.insert(name.to_lowercase());
             name
         })
         .collect()
