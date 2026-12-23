@@ -27,6 +27,7 @@ achilles-notify = { path = "crates/achilles-notify" }
 achilles-office = { path = "crates/achilles-office" }
 achilles-perm = { path = "crates/achilles-perm" }
 achilles-realtime = { path = "crates/achilles-realtime" }
+achilles-sheet-calc = { path = "crates/achilles-sheet-calc" }
 achilles-sheet-codec = { path = "crates/achilles-sheet-codec" }
 achilles-sheets = { path = "crates/achilles-sheets" }
 achilles-workspace = { path = "crates/achilles-workspace" }
@@ -39,6 +40,8 @@ hex = "0.4.3"
 hmac = "0.13.0"
 http = "1.6.0"
 http-body-util = "0.1.5"
+# Sheet calculation (achilles-sheet-calc): formula lexer and evaluator. It has no default features.
+ironcalc_base = { version = "=0.9.1", default-features = false }
 # Time zones only, from the bundled tzdb: the runtime image ships no /usr/share/zoneinfo.
 jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-always"] }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
