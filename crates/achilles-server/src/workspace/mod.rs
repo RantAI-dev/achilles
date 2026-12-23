@@ -14,6 +14,7 @@ mod share_links;
 mod sharing;
 mod spaces;
 mod storage;
+mod version_history;
 
 use achilles_contacts::Caller;
 use achilles_core::error::ApiError;
@@ -44,6 +45,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(share_links::router())
         .merge(files::router())
         .merge(file_versions::router())
+        .merge(version_history::router())
         .merge(downloads::router())
         .merge(images::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
@@ -60,6 +62,7 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(share_links::ShareLinksDoc::openapi());
     doc.merge(files::FilesDoc::openapi());
     doc.merge(file_versions::FileVersionsDoc::openapi());
+    doc.merge(version_history::VersionHistoryDoc::openapi());
     doc.merge(downloads::DownloadsDoc::openapi());
     doc.merge(images::ImagesDoc::openapi());
     doc
