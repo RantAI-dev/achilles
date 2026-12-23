@@ -18,13 +18,17 @@ function part(written: string | undefined, own: number): Part {
   return { at: Number(written), absolute: true };
 }
 
+const WORD = /^[\p{L}\p{N}_.\\]/u;
+
 function end(token: string | undefined, row: number, col: number): End | null {
-  const match = token ? END.exec(token) : null;
-  if (!match) return null;
+  // Formulas written by hand may say `rc`.
+  const upper = token?.toUpperCase();
+  const match = upper ? END.exec(upper) : null;
+  if (!upper || !match) return null;
   return {
-    row: token?.startsWith('R') ? part(match[1], row) : undefined,
-    col: token?.includes('C') ? part(match[2], col) : undefined,
-    bracket: token?.includes('[') ?? false,
+    row: upper.startsWith('R') ? part(match[1], row) : undefined,
+    col: upper.includes('C') ? part(match[2], col) : undefined,
+    bracket: upper.includes('['),
   };
 }
 
@@ -44,18 +48,25 @@ function a1({ row, col }: End): string | null {
 const isWhole = (e: End) => !e.row || !e.col;
 const sameShape = (a: End, b: End) => !a.row === !b.row && !a.col === !b.col;
 
-/** The formula of `cell` as A1 text where the cell stands at `row` and `col`. */
+/**
+ * The formula of `cell` as A1 text where the cell stands at `row` and `col`. `undefined`, for which the
+ * value is pasted, without a relative formula and where `#REF!` would cut a name apart: `Sales-East!`
+ * without quotes may be one sheet name or a subtraction.
+ */
 export function formulaAt({ r1c1 }: Pick<ClipCell, 'r1c1'>, row: number, col: number): string | undefined {
   if (r1c1 === undefined) return undefined;
   const pieces = r1c1.match(PIECE) ?? [];
   let out = '';
   /** Where the sheet name of the next reference starts, so that `#REF!` replaces it too. */
   let sheet = -1;
+  let hyphen = false;
   for (let i = 0; i < pieces.length; i += 1) {
     const piece = pieces[i];
     const next = pieces[i + 1];
     if (next?.startsWith('!')) {
       sheet = out.length;
+      const before = pieces[i - 2];
+      hyphen = pieces[i - 1] === '-' && before !== undefined && WORD.test(before) && !end(before, row, col);
       out += piece;
       continue;
     }
@@ -64,7 +75,7 @@ export function formulaAt({ r1c1 }: Pick<ClipCell, 'r1c1'>, row: number, col: nu
       continue;
     }
     const first = next?.startsWith('(') ? null : end(piece, row, col);
-    const second = first && next === ':' ? end(pieces[i + 2], row, col) : null;
+    const second = first && next?.trim() === ':' ? end(pieces[i + 2], row, col) : null;
     const range = first && second && sameShape(first, second) ? second : null;
     // A lone `R` or `C3` is a whole row or column only in a range; `R[1]` needs no range.
     if (!first || (!range && isWhole(first) && !first.bracket)) {
@@ -74,8 +85,10 @@ export function formulaAt({ r1c1 }: Pick<ClipCell, 'r1c1'>, row: number, col: nu
     }
     const from = a1(first);
     const to = range ? a1(range) : from;
-    if (from === null || to === null) out = `${sheet < 0 ? out : out.slice(0, sheet)}#REF!`;
-    else if (range) out += `${from}:${to}`;
+    if (from === null || to === null) {
+      if (sheet >= 0 && hyphen) return undefined;
+      out = `${sheet < 0 ? out : out.slice(0, sheet)}#REF!`;
+    } else if (range) out += `${from}:${to}`;
     else out += isWhole(first) ? `${from}:${from}` : from;
     if (range) i += 2;
     sheet = -1;
