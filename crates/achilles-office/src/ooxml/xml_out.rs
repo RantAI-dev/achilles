@@ -5,6 +5,7 @@
 //! data. Text and attribute values are escaped, and characters XML 1.0 forbids are dropped.
 
 use crate::error::OfficeError;
+use crate::xml::is_xml_char;
 
 const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\r\n";
 const SPACE_ATTRIBUTE: &str = "xml:space";
@@ -139,12 +140,4 @@ impl XmlWriter {
             }
         }
     }
-}
-
-/// The `Char` production of XML 1.0.
-fn is_xml_char(ch: char) -> bool {
-    matches!(
-        ch,
-        '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..
-    )
 }

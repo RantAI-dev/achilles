@@ -238,9 +238,14 @@ fn is_valid_numeric_char_ref(reference: &[u8]) -> bool {
     let Ok(code_point) = u32::from_str_radix(text, radix) else {
         return false;
     };
+    char::from_u32(code_point).is_some_and(is_xml_char)
+}
+
+/// The `Char` production of XML 1.0: what a document may hold, written or referenced.
+pub(crate) fn is_xml_char(ch: char) -> bool {
     matches!(
-        code_point,
-        0x09 | 0x0A | 0x0D | 0x20..=0xD7FF | 0xE000..=0xFFFD | 0x10000..=0x10FFFF
+        ch,
+        '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..
     )
 }
 
