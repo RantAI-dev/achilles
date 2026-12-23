@@ -30,6 +30,8 @@ export interface PresenterProps {
   /** The slide that is open. */
   start: string;
   title: string;
+  /** The slide the audience sees: at the start and at each change. Not the end page. */
+  onShow?: (id: string) => void;
   /** `'empty'`: no slide is left to show. */
   onEnd: (reason?: 'empty') => void;
 }
@@ -42,6 +44,12 @@ export function Presenter(props: PresenterProps) {
   const onEnd = screen.end;
   const show = useShow(slides, start, onEnd);
   const [blank, setBlank] = useState<keyof typeof BLANK | null>(null);
+  const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (blank || show.at === null || show.at === told.current) return;
+    told.current = show.at;
+    props.onShow?.(show.at);
+  }, [show.at, blank]);
   const [width, height] = useWindowSize(window);
   const digits = useRef('');
   const shown = show.at === null ? null : page(show.at);
