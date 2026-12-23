@@ -1,3 +1,4 @@
+import { MultipartStore } from './multipartStore';
 import type { DemoStore } from './store';
 
 /** The per-org Workspace storage quota a demo org starts with, in bytes. */
@@ -52,8 +53,10 @@ export class WorkspaceFilesStore {
   ledgerAdjustments = new Map<string, { activeBytes: number; trashedBytes: number; reservedBytes: number }>();
   /** Per-org blob.reclaim scheduling counts, keyed `${orgId}:${blobId}`, as the server's job rows count. */
   reclaimCounts = new Map<string, number>();
+  readonly multipart = new MultipartStore();
 
   reset(): void {
+    this.multipart.reset();
     this.versionsByAsset.clear();
     this.reservations.clear();
     this.imagesByAsset.clear();

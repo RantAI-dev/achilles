@@ -1,3 +1,4 @@
+import { createBlobFieldErrors, createBlobShapeErrors, newBlobFields } from '../blobFields';
 import type { BlobRecord } from '../chatStore';
 import {
   collectUnknownFields,
@@ -9,17 +10,15 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
-import { detectMediaType, isGifBytes } from '../../lib/mediaSniff';
+import { detectMediaType } from '../../lib/mediaSniff';
 import { randomUuid } from '../../lib/randomUuid';
+import { sniffFileType } from '../sniffFileType';
 import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
   contentDisposition,
-  createBlobFieldErrors,
-  createBlobShapeErrors,
   MAX_SIZE_BYTES,
-  newBlobFields,
   storePendingBlob,
   toBlobResource,
 } from './blobs';
@@ -47,54 +46,14 @@ export function storageLimit(requestId: string): Response {
   return errorResponse('workspace_storage_limit_reached', requestId);
 }
 
-function asciiAt(bytes: Uint8Array, at: number, length: number): string {
-  return bytes.length >= at + length ? String.fromCharCode(...bytes.subarray(at, at + length)) : '';
-}
-
-/** crates/achilles-blobs/src/sniff.rs is_mpeg_audio: an ID3 tag or a valid MPEG frame sync. */
-function isMpegAudio(bytes: Uint8Array): boolean {
-  if (asciiAt(bytes, 0, 3) === 'ID3') return true;
-  if (bytes.length < 3) return false;
-  const layer = (bytes[1] >> 1) & 0x03;
-  return (
-    bytes[0] === 0xff &&
-    bytes[1] !== 0xd8 &&
-    (bytes[1] & 0xe0) === 0xe0 &&
-    ((bytes[1] >> 3) & 0x03) !== 0b01 &&
-    (layer === 0b01 || layer === 0b10) &&
-    (bytes[2] >> 4) !== 0x0f &&
-    ((bytes[2] >> 2) & 0x03) !== 0b11
-  );
-}
-
-/**
- * The type sniffed from a blob's bytes: `detectMediaType` plus the `detect_file` extras it
- * misses (GIF, PDF, and the audio types), in the server's order.
- */
+/** A blob's type as sniffed: what complete or the check stored, else read off the held bytes. */
 export function detectedTypeOf(blob: BlobRecord): string | null {
   if (blob.detectedType) return blob.detectedType;
   const bytes = blob.finalBytes ?? blob.stagedBytes;
-  if (!bytes) return null;
-  const sniffed = detectMediaType(bytes);
-  if (sniffed) return sniffed;
-  // sniff.rs detect_file: an ftyp box the five-type sniff rejects never falls through,
-  // except the audio brand `M4A `.
-  if (asciiAt(bytes, 4, 4) === 'ftyp') {
-    return asciiAt(bytes, 8, 4) === 'M4A ' ? 'audio/mp4' : null;
-  }
-  // crates/achilles-blobs/src/sniff.rs:73-75 detect_file names a PDF the five-type sniff misses.
-  const pdf =
-    bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
-  if (pdf) return 'application/pdf';
-  if (isGifBytes(bytes)) return 'image/gif';
-  // sniff.rs detect_file audio: OggS, RIFF/WAVE, then MPEG audio.
-  if (asciiAt(bytes, 0, 4) === 'OggS') return 'audio/ogg';
-  if (asciiAt(bytes, 0, 4) === 'RIFF' && asciiAt(bytes, 8, 4) === 'WAVE') return 'audio/wav';
-  if (isMpegAudio(bytes)) return 'audio/mpeg';
-  return null;
+  return bytes ? sniffFileType(bytes) : null;
 }
 
-function parseTargetId(
+export function parseTargetId(
   raw: unknown,
   field: string,
   requestId: string
@@ -107,6 +66,16 @@ function parseTargetId(
     };
   }
   return { ok: true, id: raw };
+}
+
+/** Whether the caller may upload into `spaceId`, or into their own Drive when it is null. */
+export function uploadSpaceRefusal(ctx: RequestContext, caller: CallerContext, spaceId: string | null): Response | null {
+  if (spaceId === null) {
+    return caller.role === 'guest' ? errorResponse('permission_denied', ctx.requestId) : null;
+  }
+  const seen = viewedSpace(ctx, caller, spaceId);
+  if (!seen) return errorResponse('not_found', ctx.requestId);
+  return seen.rel.editor ? null : errorResponse('permission_denied', ctx.requestId);
 }
 
 // crates/achilles-server/src/workspace/files.rs create_workspace_upload, and
@@ -141,12 +110,9 @@ export async function handleCreateWorkspaceUpload(ctx: RequestContext): Promise<
     if (role !== 'owner' && role !== 'editor') return errorResponse('permission_denied', ctx.requestId);
     if (asset.kind !== 'doc' && asset.kind !== 'slide') return errorResponse('conflict', ctx.requestId);
     if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
-  } else if (spaceParsed.id !== null) {
-    const seen = viewedSpace(ctx, caller, spaceParsed.id);
-    if (!seen) return errorResponse('not_found', ctx.requestId);
-    if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
-  } else if (caller.role === 'guest') {
-    return errorResponse('permission_denied', ctx.requestId);
+  } else {
+    const refusal = uploadSpaceRefusal(ctx, caller, spaceParsed.id);
+    if (refusal) return refusal;
   }
 
   const fieldErrors = createBlobFieldErrors(obj);

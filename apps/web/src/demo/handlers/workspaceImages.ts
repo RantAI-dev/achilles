@@ -48,7 +48,7 @@ function pastedImage(
 
 /** The pixel size from the object's head, or null when it is not a raster image within the cap. */
 function probeSize(blob: BlobRecord): { width: number; height: number } | null {
-  const size = imageDimensions((blob.finalBytes ?? new Uint8Array(0)).subarray(0, HEAD_MAX_BYTES));
+  const size = imageDimensions((blob.finalBytes ?? blob.headBytes ?? new Uint8Array(0)).subarray(0, HEAD_MAX_BYTES));
   if (!size) return null;
   const { width, height } = size;
   return width >= 1 && width <= MAX_SIDE_PX && height >= 1 && height <= MAX_SIDE_PX ? size : null;
