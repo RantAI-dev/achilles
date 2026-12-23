@@ -125,17 +125,20 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
   };
 
   /** Notes what one transaction took, and how often each stretch would stand there without it. */
-  const hold = (lost: Lost[], deleted: Deleted[], written: Char[][]) => {
+  const hold = (lost: Lost[], deleted: Deleted[], written: Char[][], moved: Map<Char, Char>) => {
     if (lost.length === 0) return;
     const blocks = textblocks(doc.getXmlFragment('default'));
+    const alive = ({ client, clock }: Char) => !Y.getItem(doc.store, Y.createID(client, clock)).deleted;
     const taken = new Set(lost.map(({ from, at }) => from.chars[at]));
-    const remaining = deleted.map(({ chars }) => textOf(chars.filter((char) => !taken.has(char))));
-    const brought = written
-      .map((stretch) => stretch.filter((char) => !Y.getItem(doc.store, Y.createID(char.client, char.clock)).deleted))
-      .map((stretch) => textOf(stretch));
+    // Of the rest only what was written anew would still stand there. What a change took and wrote
+    // nowhere is gone for good, and the same words typed later show the lost ones again.
+    const kept = deleted.map(({ chars }) =>
+      textOf(chars.filter((char) => !taken.has(char) && moved.has(char) && alive(moved.get(char)!))),
+    );
+    const brought = written.map((stretch) => textOf(stretch.filter(alive)));
     for (const run of runsOf(lost)) {
       const text = textOf(run);
-      const without = count(blocks, text) - count(brought, text) + count(remaining, text);
+      const without = count(blocks, text) - count(brought, text) + count(kept, text);
       pending.push({ order: run[0].order, text, without });
     }
     pending.sort((a, b) => a.order - b.order);
@@ -217,7 +220,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
       }
       return;
     }
-    hold(lost, deleted, written);
+    hold(lost, deleted, written, moved);
     if (pending.length > 0) {
       if (timer !== null) clock.clearTimeout(timer);
       timer = clock.setTimeout(settle, SETTLE_MS);
