@@ -115,7 +115,7 @@ describe('formulas of a shared sheet', () => {
   }, 60000);
 
   it('are finished on Enter when a text or a bracket is open', async () => {
-    const view = server()(ALEX_ID);
+    const view = server().openTab(ALEX_ID);
     await saved(view);
     await addSheet(view);
     write(view, 1, '2');
