@@ -6,7 +6,7 @@ import { Callout } from './Callout';
 import { clearContents, toggleStyle } from './cellCommands';
 import { CellMenu } from './CellMenu';
 import type { Controller } from './controller';
-import { fitSize } from './fitSize';
+import { fitLines } from './fitLines';
 import { ResizeDialog } from './ResizeDialog';
 import { gridPeers } from './sheetPresence';
 import type { SheetEditorProps } from './types';
@@ -38,13 +38,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
     const sheet = controller.sheetId;
     controller.run(() => (axis === 'row' ? actions.resizeRows : actions.resizeCols)(sheet, from, to, size), 'cell');
   };
-  controller.fit = (axis, from, to) => {
-    const grid = controller.grid;
-    if (!grid || !within.current) return;
-    // Measured before the first write, which changes what is in view.
-    const sizes = Array.from({ length: to - from + 1 }, (_, i) => fitSize(source, grid, within.current!, axis, from + i));
-    sizes.forEach((size, i) => size !== undefined && resize(axis, from + i, from + i, size));
-  };
+  controller.fit = (axis, from, to) => within.current && fitLines(controller, within.current, axis, from, to);
   const toGrid = () => {
     controller.after.focusGrid = true;
     controller.emit();
