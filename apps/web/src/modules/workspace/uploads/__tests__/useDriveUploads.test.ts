@@ -169,14 +169,7 @@ describe('DriveUploadQueue', () => {
   });
 
   test('the first thumbnail PUT and its retry both carry the version id of the attach answer', async () => {
-    class VersionedTransport extends FakeTransport {
-      override async request<T>(req: TransportRequest): Promise<T> {
-        const answer = await super.request<T>(req);
-        if (req.path !== '/v1/workspace/files') return answer;
-        return { ...answer, currentVersion: { id: 'version-7', versionNumber: 1 } };
-      }
-    }
-    const transport = new VersionedTransport();
+    const transport = new FakeTransport();
     transport.thumbnailFailures = [new ApiError({ status: 500, code: 'internal', message: 'later' })];
     let stored = 0;
     const queue = new DriveUploadQueue({
@@ -192,7 +185,7 @@ describe('DriveUploadQueue', () => {
 
     await waitFor(queue, id, 'done');
     for (let i = 0; i < 200 && stored === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
-    const path = '/v1/workspace/assets/asset-1/thumbnail?versionId=version-7';
+    const path = '/v1/workspace/assets/asset-1/thumbnail?versionId=version-1';
     expect(transport.calls.filter((c) => c.method === 'PUT').map((c) => c.path)).toEqual([path, path]);
   });
 

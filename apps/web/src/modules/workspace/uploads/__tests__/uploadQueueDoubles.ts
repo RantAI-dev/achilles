@@ -109,7 +109,8 @@ export class FakeTransport implements Transport {
         throw new ApiError({ status: 502, code: 'upstream_failed', message: 'later' });
       }
       this.assetsCreated += 1;
-      return { id: `asset-${this.assetsCreated}`, kind: 'file', currentVersion: { versionNumber: 1 } } as T;
+      const n = this.assetsCreated;
+      return { id: `asset-${n}`, kind: 'file', currentVersion: { id: `version-${n}`, versionNumber: 1 } } as T;
     }
     if (req.method === 'DELETE' && req.path.startsWith('/v1/blobs/')) {
       this.deletes.push(req.path.split('/')[3]);
