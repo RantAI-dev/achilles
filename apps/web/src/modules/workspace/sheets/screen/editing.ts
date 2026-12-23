@@ -124,15 +124,27 @@ export class Editing {
     return true;
   }
 
+  /** The value first and the format it brought after it, as one step to undo: a refused value leaves the old format. */
   private write(view: SheetView, at: Pos, edit: Edit, write: Extract<Write, { kind: 'write' }>): ActionReturn {
     const { c } = this;
-    const { actions } = c.workbook!.model;
-    const history = c.history!;
-    const value = () => actions.setCells(edit.sheet, [[at.row, at.col, write.value]]);
+    const step = c.workbook!.model.oneStep();
     const { numFmt } = write;
-    if (numFmt === undefined || numFmt === view.styleAt(at.row, at.col)?.numFmt) return history.record(value);
-    const area = { top: at.row, left: at.col, bottom: at.row, right: at.col };
-    return history.recordFormatted(edit.sheet, `${edit.row}:${edit.col}`, () => actions.setStyle(edit.sheet, area, { numFmt }), value);
+    const brought = numFmt !== undefined && numFmt !== view.styleAt(at.row, at.col)?.numFmt;
+    const value = step.setCells(edit.sheet, [[at.row, at.col, write.value]]);
+    if (!brought) return value;
+    const format = (written: ActionResult): ActionReturn => {
+      // Asked again: the cell may have moved while the value waited its turn.
+      const row = view.rowOf(edit.row);
+      const col = view.colOf(edit.col);
+      if (!('done' in written) || row === null || col === null) return written;
+      const told = (result: ActionResult) => {
+        if (!('done' in result)) c.notify(`The number format was not applied: ${whyNot(result)}.`);
+        return written;
+      };
+      const styled = step.setStyle(edit.sheet, { top: row, left: col, bottom: row, right: col }, { numFmt });
+      return styled instanceof Promise ? styled.then(told) : told(styled);
+    };
+    return value instanceof Promise ? value.then(format) : format(value);
   }
 
   private keep(problem: string): false {
