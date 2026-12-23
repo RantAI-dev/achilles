@@ -47,6 +47,8 @@ export interface SheetText {
   getSnapshot(): 'loading' | 'ready' | 'failed';
   subscribe(run: () => void): () => void;
   retry(): void;
+  /** False when another try cannot bring them. Left out, it can. */
+  canRetry?(): boolean;
   setStructure(structure: SheetStructure): void;
   /** By sheet id, the names to show: equal ones are made unique (R8 of docs/sheets.md). */
   shownNames?(): ReadonlyMap<string, string>;

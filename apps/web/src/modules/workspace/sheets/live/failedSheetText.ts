@@ -7,6 +7,7 @@ export function createSheetText(): SheetText {
     getSnapshot: () => 'failed',
     subscribe: () => () => {},
     retry: () => {},
+    canRetry: () => false,
     setStructure: () => {},
     toStable: () => ({ error: 'syntax' }),
     toA1: (stored) => stored,
