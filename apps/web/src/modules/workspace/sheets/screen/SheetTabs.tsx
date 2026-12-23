@@ -14,10 +14,7 @@ export function SheetTabs({ controller }: { controller: Controller }) {
             'whitespace-nowrap rounded-md px-3 py-1 text-sm text-muted-foreground hover:bg-accent',
             tab.id === controller.sheetId && 'bg-secondary text-foreground',
           )}
-          onClick={() => {
-            controller.editing.commitAndMove('stay');
-            controller.open(tab.id);
-          }}
+          onClick={() => controller.choose(tab.id)}
         >
           {tab.name}
         </button>
