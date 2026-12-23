@@ -223,7 +223,7 @@ export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
     if (!held) return;
     const gone = held.grip !== null && (!editable || held.items.some((item) => !own.some((element) => element.id === item.id)));
     if (gone || held.page !== page.id) cancel();
-  }, [page.id, own, editable]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [page.id, own, editable]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -249,7 +249,7 @@ export function useDrag(input: Input, root: RefObject<HTMLDivElement | null>) {
       cancel();
     };
     // Both read refs only, so those of the first render do.
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   return { preview, handlers: { onPointerDown, onPointerMove, onPointerUp, onPointerCancel, onLostPointerCapture } };
 }
