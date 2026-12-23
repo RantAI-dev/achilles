@@ -1,7 +1,7 @@
 // Version history of Drive files. The thumbnail rule runs on both targets: a picture is sent with
 // `versionId`, the version the browser drew it from, and lands only while that version is the
-// current one. The upload of a new version runs under `drive.versions`, on the server only until the
-// demo door has the module. Written before the build; do not edit to make them pass.
+// current one. The upload of a new version runs under `drive.versions`.
+// Written before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
 import { describeContract, expectErrorEnvelope, type ContractTarget, type ErrorEnvelope } from "./harness.ts";
