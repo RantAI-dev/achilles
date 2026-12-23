@@ -1,8 +1,8 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use achilles_office::ooxml::relationship::Target;
 use achilles_office::{OfficeError, OfficeFormat, extract_safe_entries};
-use achilles_slide_codec::deck::{Deck, Layout, Master};
+use achilles_slide_codec::deck::{Content, Deck, Layout, Master};
 use achilles_slide_files::write_pptx;
 
 use crate::shared;
@@ -252,32 +252,57 @@ fn a_deck_without_a_master_or_a_layout_still_has_both() {
     assert_eq!(links[0].1, "slideLayout");
 }
 
-/// 500 slides, 200 layouts and 20 masters. Notes are left out: with notes a slide takes four
-/// entries of the 2,000 the guard allows.
+/// What the rules of a deck allow at most: 500 slides with notes, 200 layouts on one of 20
+/// masters and 2,000 pictures.
 #[test]
 fn the_largest_deck_the_limits_allow_passes_the_guard() {
+    let full = every_feature();
+    let elements = &full.slides[1].page.elements;
+    let wide = elements.iter().find(|element| {
+        matches!(&element.content, Content::Image(picture) if picture.image.as_deref() == Some("wide"))
+    });
+    let mut picture = wide.unwrap().clone();
+    picture.group = None;
+    picture.link = None;
+    let entry = full.images["wide"].clone();
+    let file = pictures()["wide"].clone();
+
     let mut large = seed();
     let slide = large.slides[0].clone();
+    let mut files = BTreeMap::new();
     large.slides = (0..500)
         .map(|number| {
             let mut slide = slide.clone();
             slide.page.id = format!("s{number}");
+            slide.notes = full.slides[0].notes.clone();
+            for at in 0..4 {
+                let id = format!("p{number}-{at}");
+                large.images.insert(id.clone(), entry.clone());
+                files.insert(id.clone(), file.clone());
+                let mut picture = picture.clone();
+                picture.id = id.clone();
+                if let Content::Image(shown) = &mut picture.content {
+                    shown.image = Some(id);
+                }
+                slide.page.elements.push(picture);
+            }
             slide
         })
         .collect();
     let master = large.masters[0].clone();
     large.masters = vec![master; 20];
-    let layout = large.layouts[0].clone();
-    large.layouts = (0..200)
-        .map(|number| {
-            let mut layout = layout.clone();
-            layout.master = Some(number / 10);
-            layout
-        })
-        .collect();
-    let package = Package::of(&large);
+    let mut layout = large.layouts[0].clone();
+    layout.master = Some(0);
+    large.layouts = vec![layout; 200];
+
+    let written = write_pptx(&large, "Quarterly review", files, CAP).unwrap();
+    assert!(written.dropped.is_empty());
+    let package = Package::open(&written.bytes);
     assert!(package.has("/ppt/slides/slide500.xml"));
-    assert!(package.has("/ppt/slideLayouts/slideLayout200.xml"));
+    assert!(package.has("/ppt/notesSlides/notesSlide500.xml"));
+    assert!(package.has("/ppt/media/image2000.png"));
+    let entries = extract_safe_entries(&written.bytes, OfficeFormat::Pptx).unwrap();
+    assert_eq!(entries.len(), 4_510);
 }
 
 #[test]
