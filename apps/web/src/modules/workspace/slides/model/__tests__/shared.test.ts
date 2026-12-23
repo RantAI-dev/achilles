@@ -16,25 +16,6 @@ import type { ColorValue, Numbering } from '../styleValues';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Data = any;
 
-/**
- * Where a case and docs/slides.md differ. Neither is bent: the case's own value is named, so that
- * this fails once the case changes, and the reader is held to the document.
- */
-const DIFFERS: Record<string, (deck: Data) => void> = {
-  // R4: without a `frame` of its own, `rot` comes with the frame it takes.
-  'R4 an element with its own frame or geom takes none of the keys that go with it': (deck) => {
-    const element = deck.slides[0].elements[2];
-    expect(element.rot).toEqual([120_000, 'own']);
-    element.rot = [60_000, 'layout'];
-  },
-  // `i)` is none of the numberings of a paragraph, so a level style that has it sets none.
-  'R10 a numbered paragraph goes on from the one before it on its level': (deck) => {
-    const body = deck.slides[0].elements[1].body;
-    expect(body.map((paragraph: Data) => paragraph.sign)).toEqual(['i)', 'ii)']);
-    body.forEach((paragraph: Data, at: number) => (paragraph.sign = `${at + 1}.`));
-  },
-};
-
 describe('shared colour cases', () => {
   for (const one of colorCases as Data[]) {
     test(one.name, () => {
@@ -67,7 +48,7 @@ const value = (pair: Data) => pair?.[0];
 const colorOf = (color: Data) => ({ hex: color.rgb.toLowerCase(), alpha: color.alpha });
 
 /** The deck of one case, turned into what `page()` and `notes()` give. */
-function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' | 'master') {
+function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' | 'master', shows: string) {
   const master = type === 'master' ? page : deck.masters.find((found: Data) => found.id === page.master);
   const family = (name: string) => (name === '+minor' ? master.fonts.minor : name === '+major' ? master.fonts.major : name);
   // The cases give a colour of the notes as stored; here it has its slide's colours like all others.
@@ -91,11 +72,17 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
   const paragraph = (from: Data) => {
     const runs: Data[] = [];
     for (const run of from.runs) {
-      const made = { type: 'text', text: run.text, style: style(run), link: run.link ?? null };
+      const look = { style: style(run), link: run.link ?? null };
+      if ('slideNumber' in run) {
+        // What it shows (R13) is the page's number, or `#` where the page has none.
+        expect(run.slideNumber).toBe(shows);
+        runs.push({ type: 'slideNumber', ...look });
+        continue;
+      }
       const last = runs[runs.length - 1];
       // Runs that look alike are one here.
-      if (last && Bun.deepEquals([last.style, last.link], [made.style, made.link])) last.text += made.text;
-      else runs.push(made);
+      if (last?.type === 'text' && Bun.deepEquals([last.style, last.link], [look.style, look.link])) last.text += run.text;
+      else runs.push({ type: 'text', text: run.text, ...look });
     }
     return {
       style: {
@@ -186,9 +173,7 @@ describe('shared document cases', () => {
       const doc = new Y.Doc();
       for (const update of one.updates) Y.applyUpdate(doc, Uint8Array.from(Buffer.from(update, 'base64')));
       const reader = createDeckReader(doc, { textOrigin: {} });
-      const { parts } = one;
-      const deck = structuredClone(one.deck);
-      DIFFERS[one.name]?.(deck);
+      const { deck, parts } = one;
       const kept = (pages: Data[]) => pages.filter((page) => !page.deleted);
       expect([...reader.size]).toEqual(deck.size);
       expect(reader.slides().map(({ id, layout }) => ({ id, layout }))).toEqual(deck.slides.map(({ id, layout }: Data) => ({ id, layout })));
@@ -196,11 +181,12 @@ describe('shared document cases', () => {
       const pages = [['master', deck.masters], ['layout', deck.layouts], ['slide', deck.slides]] as const;
       for (const [type, list] of pages) {
         for (const [at, page] of kept(list as Data[]).entries()) {
-          const want = expected(deck, parts, page, type);
+          const number = type === 'slide' ? at + 1 : null;
+          const want = expected(deck, parts, page, type, String(number ?? '#'));
           const made = reader.page(page.id);
           // The cases name what a layout or master has itself, not what it shows of its master.
           const elements = made?.elements.filter((element) => type === 'slide' || element.from === type).map(flat);
-          expect({ ...made, elements }).toEqual({ ...want.page, number: type === 'slide' ? at + 1 : null } as Data);
+          expect({ ...made, elements }).toEqual({ ...want.page, number } as Data);
           if (type === 'slide') expect(reader.notes(page.id)).toEqual(want.notes);
         }
       }
