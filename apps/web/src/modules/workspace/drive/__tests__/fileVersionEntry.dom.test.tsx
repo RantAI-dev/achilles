@@ -69,6 +69,20 @@ async function openMenuOf(title: string): Promise<HTMLElement> {
 
 const item = (name: string) => screen.queryByRole('menuitem', { name });
 
+function asPhone(): void {
+  window.matchMedia = ((query: string) =>
+    ({
+      matches: query === PHONE_QUERY || query === '(width < 64rem)',
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList) as typeof window.matchMedia;
+}
+
 const picker = () => screen.getByLabelText('New version file') as HTMLInputElement;
 const textFile = (name: string, words: string) => new File([words], name, { type: 'text/plain' });
 const versionPosts = (recorded: RecordedRequest[]) =>
@@ -119,6 +133,23 @@ describe('Upload new version', () => {
     await screen.findByText('New version saved');
     expect(versionPosts(recorded).length).toBe(1);
     await waitFor(() => expect(document.activeElement === trigger).toBe(true));
+  });
+
+  it('closes the question on Back on a phone, and stays on the file', async () => {
+    asPhone();
+    const file = await twoVersions();
+    const { recorded } = mount();
+    openFile(file.id);
+    await download();
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Upload new version' }));
+    await userEvent.upload(picker(), new File(['pixels'], 'plan.png', { type: 'image/png' }));
+    await screen.findByRole('dialog', { name: 'Replace a TXT with a PNG?' });
+    await waitFor(() => expect((window.history.state as { phonePage?: string } | null)?.phonePage).toBeTruthy());
+    await act(async () => window.history.back());
+    await waitFor(() => expect(screen.queryByRole('dialog') === null).toBe(true));
+    expect(screen.getByRole('heading', { level: 1, name: 'notes.txt' })).toBeTruthy();
+    expect(versionPosts(recorded).length).toBe(0);
   });
 
   it('shows the new version of the open file without a reload', async () => {
@@ -233,17 +264,7 @@ describe('the open file', () => {
   });
 
   it('keeps its actions in one menu on a phone', async () => {
-    window.matchMedia = ((query: string) =>
-      ({
-        matches: query === PHONE_QUERY || query === '(width < 64rem)',
-        media: query,
-        onchange: null,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        addListener: () => {},
-        removeListener: () => {},
-        dispatchEvent: () => false,
-      }) as MediaQueryList) as typeof window.matchMedia;
+    asPhone();
     const file = await twoVersions();
     mount();
     openFile(file.id);

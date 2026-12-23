@@ -4,6 +4,8 @@ import { getAsset, type AssetResponse } from '../../../api/clients/workspace';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { Button } from '../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../components/ui/dialog';
+import { useIsPhone } from '../../../lib/phone';
+import { usePhoneBack } from '../../../lib/usePhoneBack';
 import type { VersionTarget } from '../uploads/versionUpload';
 import { typeChangeQuestion } from './fileTypeChange';
 
@@ -36,6 +38,9 @@ export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
   const [open, setOpen] = useState(false);
   // The input exists from the first pick on a screen: a screen that offers no upload holds no file input.
   const [askedOn, setAskedOn] = useState<string | null>(null);
+  const asking = open && question?.screenKey === screenKey;
+  const isPhone = useIsPhone();
+  usePhoneBack(isPhone && asking, () => setOpen(false));
 
   const pick = (asset: AssetResponse) => {
     // Read as the person chooses: a list row names neither the version number nor the filename.
@@ -83,7 +88,7 @@ export function useVersionFilePick({ screenKey, upload, finalFocus }: Options) {
           }}
         />
       )}
-      <Dialog open={open && question?.screenKey === screenKey} onOpenChange={setOpen}>
+      <Dialog open={asking} onOpenChange={setOpen}>
         {question && (
           <DialogContent
             className="max-w-sm overflow-hidden"
