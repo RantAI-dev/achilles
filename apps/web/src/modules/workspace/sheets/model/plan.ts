@@ -1,0 +1,207 @@
+// The one planner of writes. An action is a list of steps; this turns them into transactions that
+// stay within the numbers of rule W4, undo included, and keeps the structure out of undo (W2).
+import * as Y from 'yjs';
+import type { BookMirror } from './bookMirror';
+import { BATCH_ENTRIES, BATCH_ITEMS_WITH_DELETED, TRANSACTION_BYTES, TRANSACTION_ITEMS } from './limits';
+import type { EntryKind } from './sheetMirror';
+
+export type Write = [key: string, value: unknown];
+
+export type Step =
+  /** Writing rule W1; a `null` value clears its key. A step holds each key once. */
+  | { kind: 'entries'; sheet: string; list: EntryKind; writes: Write[] }
+  /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
+  | { kind: 'work'; tracked: boolean; items: number; bytes: number; run(): void };
+
+export interface Origins {
+  tracked: unknown;
+  structure: unknown;
+}
+
+/** The items a list holds, deleted ones included. */
+export function itemsHeld(list: { _start: Y.Item | null }): number {
+  let held = 0;
+  for (let item = list._start; item; item = item.right) held += item.length;
+  return held;
+}
+
+const encoder = new TextEncoder();
+const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
+
+interface Target {
+  batch: Y.Array<unknown>;
+  room: number;
+}
+
+interface ListWrites {
+  root: Y.Array<unknown>;
+  holding: (key: string) => Y.Array<unknown>[];
+  writes: Map<string, unknown>;
+}
+
+/** What goes into the next transaction. */
+class Pending {
+  readonly lists = new Map<string, ListWrites>();
+  readonly work: (() => void)[] = [];
+  tracked = true;
+  items = 0;
+  bytes = 0;
+  oldBytes = 0;
+
+  get empty(): boolean {
+    return this.work.length === 0 && this.lists.size === 0;
+  }
+
+  fits(tracked: boolean, items: number, bytes: number, oldBytes: number): boolean {
+    if (this.empty) return true;
+    return (
+      tracked === this.tracked &&
+      this.items + items <= TRANSACTION_ITEMS &&
+      this.bytes + bytes <= TRANSACTION_BYTES &&
+      this.oldBytes + oldBytes <= TRANSACTION_BYTES
+    );
+  }
+
+  add(tracked: boolean, items: number, bytes: number, oldBytes: number): void {
+    this.tracked = tracked;
+    this.items += items;
+    this.bytes += bytes;
+    this.oldBytes += oldBytes;
+  }
+}
+
+/** Deletes every entry of the written keys that the list holds now (W1). */
+function deleteKeys({ holding, writes }: ListWrites): void {
+  const batches = new Map<Y.Array<unknown>, Set<string>>();
+  for (const key of writes.keys()) {
+    for (const batch of holding(key)) {
+      const keys = batches.get(batch);
+      if (keys) keys.add(key);
+      else batches.set(batch, new Set([key]));
+    }
+  }
+  for (const [batch, keys] of batches) {
+    const items = batch.toArray() as [string, unknown][];
+    let end = -1;
+    // From the end, a run at a time.
+    for (let i = items.length - 1; i >= -1; i -= 1) {
+      const gone = i >= 0 && keys.has(items[i][0]);
+      if (gone && end < 0) end = i;
+      else if (!gone && end >= 0) {
+        batch.delete(i + 1, end - i);
+        end = -1;
+      }
+    }
+  }
+}
+
+/** The batches that take the new entries, new ones included; those are still to be inserted. */
+function targetsFor({ root, writes }: ListWrites): { targets: Target[]; fresh: Y.Array<unknown>[] } {
+  let count = 0;
+  for (const value of writes.values()) if (value !== null) count += 1;
+  const targets: Target[] = [];
+  const fresh: Y.Array<unknown>[] = [];
+  if (count === 0) return { targets, fresh };
+  const last = root.length > 0 ? (root.get(root.length - 1) as Y.Array<unknown>) : null;
+  if (last) {
+    const room = Math.min(BATCH_ENTRIES - last.length, BATCH_ITEMS_WITH_DELETED - itemsHeld(last));
+    if (room > 0) {
+      targets.push({ batch: last, room });
+      count -= room;
+    }
+  }
+  for (; count > 0; count -= BATCH_ENTRIES) {
+    const batch = new Y.Array<unknown>();
+    fresh.push(batch);
+    targets.push({ batch, room: BATCH_ENTRIES });
+  }
+  return { targets, fresh };
+}
+
+function append(list: ListWrites, targets: Target[]): void {
+  const entries = [...list.writes].filter(([, value]) => value !== null);
+  let done = 0;
+  for (const { batch, room } of targets) {
+    const part = entries.slice(done, done + room);
+    if (part.length > 0) batch.push(part);
+    done += part.length;
+  }
+}
+
+/** Writes what is pending: first the new batches, outside undo, then the entries and the work. */
+function commit(doc: Y.Doc, pending: Pending, origins: Origins, around: () => void): void {
+  if (!pending.tracked) {
+    doc.transact(() => pending.work.forEach((run) => run()), origins.structure);
+    return;
+  }
+  const lists = [...pending.lists.values()].map((list) => ({ list, ...targetsFor(list) }));
+  if (lists.some(({ fresh }) => fresh.length > 0)) {
+    doc.transact(() => {
+      for (const { list, fresh } of lists) if (fresh.length > 0) list.root.push(fresh);
+    }, origins.structure);
+  }
+  around();
+  doc.transact(() => {
+    for (const { list } of lists) deleteKeys(list);
+    for (const { list, targets } of lists) append(list, targets);
+    for (const run of pending.work) run();
+  }, origins.tracked);
+  around();
+}
+
+/** About how many items the steps insert and delete, to tell a large action from a small one. */
+export function sizeOf(steps: readonly Step[]): number {
+  return steps.reduce((sum, step) => sum + (step.kind === 'entries' ? step.writes.length : step.items), 0);
+}
+
+/**
+ * Runs the steps, one transaction for each `next`, and gives the items done so far. `around` is
+ * called before and after each tracked transaction.
+ */
+export function* transactions(
+  doc: Y.Doc,
+  book: BookMirror,
+  steps: readonly Step[],
+  origins: Origins,
+  around: () => void,
+): Generator<number, void> {
+  let pending = new Pending();
+  let done = 0;
+  let taken = 0;
+  const flush = function* () {
+    if (pending.empty) return;
+    commit(doc, pending, origins, around);
+    pending = new Pending();
+    done = taken;
+    yield done;
+  };
+  for (const step of steps) {
+    if (step.kind === 'work') {
+      if (!pending.fits(step.tracked, step.items, step.bytes, 0)) yield* flush();
+      pending.add(step.tracked, step.items, step.bytes, 0);
+      pending.work.push(() => step.run());
+      taken += step.items;
+      continue;
+    }
+    const id = `${step.sheet}/${step.list}`;
+    for (const [key, value] of step.writes) {
+      const list = book.all.get(step.sheet)?.[step.list];
+      if (!list) break;
+      const old = list.values.get(key);
+      const items = list.holding(key).length + (value === null ? 0 : 1);
+      const bytes = value === null ? 0 : key.length + bytesOf(value);
+      const oldBytes = old === undefined ? 0 : key.length + bytesOf(old);
+      if (!pending.fits(true, items, bytes, oldBytes)) yield* flush();
+      pending.add(true, items, bytes, oldBytes);
+      let target = pending.lists.get(id);
+      if (!target) {
+        const root = book.all.get(step.sheet)?.map.get(step.list) as Y.Array<unknown>;
+        target = { root, holding: (held) => list.holding(held), writes: new Map() };
+        pending.lists.set(id, target);
+      }
+      target.writes.set(key, value);
+      taken += 1;
+    }
+  }
+  yield* flush();
+}
