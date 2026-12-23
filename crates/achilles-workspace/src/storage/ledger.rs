@@ -161,6 +161,31 @@ fn trashed_part(size: i64, live: i32, trashed: i32) -> i64 {
     if live == 0 && trashed > 0 { size } else { 0 }
 }
 
+/// One blob's change of references in a set-based ledger write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RefDelta {
+    pub blob_id: Uuid,
+    /// The size a new refs row gets; a row that exists keeps its own.
+    pub size_bytes: i64,
+    pub live: i32,
+    pub trashed: i32,
+}
+
+/// [`apply_ref_delta`] for many blobs in a fixed number of statements. The deltas of one blob are
+/// summed first. The caller holds the org row `FOR UPDATE`.
+#[allow(
+    clippy::todo,
+    unused_variables,
+    reason = "signature only: the acceptance tests come before the body"
+)]
+pub async fn apply_ref_deltas(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    deltas: &[RefDelta],
+) -> Result<(), WorkspaceError> {
+    todo!()
+}
+
 /// Moves one blob's references by `live_delta` and `trashed_delta` and keeps the partition: a blob
 /// with live references counts in `active_blob_bytes`; a blob with only trashed references counts in
 /// `trashed_blob_bytes`; a blob with none is deleted from the ledger and gets `blob.reclaim`. The
