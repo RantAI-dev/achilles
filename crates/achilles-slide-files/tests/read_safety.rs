@@ -52,6 +52,19 @@ fn paragraphs(count: usize) -> Vec<u8> {
     one_slide(&shape("", &xfrm([0, 0, 1, 1]), &body))
 }
 
+#[test]
+fn a_deck_over_a_limit_is_refused() {
+    assert_eq!(read(&slides(500)).1.slides.len(), 500);
+    assert!(too_large(&slides(501)));
+
+    let object = shape("", &xfrm([0, 0, 1, 1]), "");
+    assert!(read_pptx(&one_slide(&object.repeat(500))).is_ok());
+    assert!(too_large(&one_slide(&object.repeat(501))));
+
+    assert!(read_pptx(&paragraphs(1_000)).is_ok());
+    assert!(too_large(&paragraphs(1_001)));
+}
+
 /// Slides whose one body is `runs` letters, bold and not bold in turn: every run costs blocks.
 fn alternating(slides: usize, runs: usize) -> Vec<u8> {
     let text: String = (0..runs)
@@ -70,6 +83,15 @@ fn alternating(slides: usize, runs: usize) -> Vec<u8> {
 }
 
 #[test]
+fn a_document_with_too_many_blocks_is_refused() {
+    assert!(read_pptx(&alternating(1, 20_000)).is_ok());
+    // Under the count of what was read, over the count of the built document.
+    assert!(too_large(&alternating(4, 30_000)));
+    // Over before anything is built.
+    assert!(too_large(&alternating(6, 30_000)));
+}
+
+#[test]
 fn text_is_never_cut() {
     // Two UTF-16 units each.
     let text = "\u{1F600}".repeat(16_383) + "a";
@@ -79,6 +101,32 @@ fn text_is_never_cut() {
     };
     assert_eq!(body[0].runs[0].content, RunContent::Text(text.clone()));
     assert!(too_large(&one_slide(&text_box(&[&(text + "b")]))));
+}
+
+#[test]
+fn an_entity_or_doctype_is_refused() {
+    for head in ["<!DOCTYPE p:sld>", r#"<!DOCTYPE p:sld [<!ENTITY x "y">]>"#] {
+        let mut pptx = Pptx::default();
+        let name = "ppt/comments/comment1.xml";
+        pptx.add(name, format!("{head}<p/>").into_bytes());
+        pptx.slide_with("", "", "", &[Rel::Part("comments", name)]);
+        let result = read_pptx(&pptx.build());
+        assert!(matches!(result, Err(OfficeError::UnsafeXml)), "{result:?}");
+    }
+    let body = text_box(&["&unknown;"]);
+    assert!(matches!(
+        read_pptx(&one_slide(&body)),
+        Err(OfficeError::Invalid | OfficeError::UnsafeXml)
+    ));
+}
+
+#[test]
+fn a_broken_file_is_refused() {
+    let mut cut = one_slide("");
+    cut.truncate(cut.len() / 2);
+    assert!(matches!(read_pptx(&cut), Err(OfficeError::Invalid)));
+    let result = read_pptx(&one_slide("<p:sp>"));
+    assert!(matches!(result, Err(OfficeError::Invalid)), "{result:?}");
 }
 
 #[test]
@@ -159,6 +207,16 @@ fn sample() -> Vec<u8> {
     pptx.build()
 }
 
+#[test]
+fn the_same_file_gives_the_same_deck() {
+    let source = sample();
+    let (first, first_deck) = read(&source);
+    let (second, second_deck) = read(&source);
+    assert_eq!(first_deck, second_deck);
+    assert_eq!(first.pictures, second.pictures);
+    assert_eq!(first.dropped, second.dropped);
+}
+
 /// A small generator of its own, so a failing round can be run again.
 struct Seeded(u64);
 
@@ -169,5 +227,72 @@ impl Seeded {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1);
         (self.0 >> 33) as usize % limit.max(1)
+    }
+}
+
+#[test]
+fn reading_never_panics_on_changed_files() {
+    let whole = sample();
+    let mut random = Seeded(7);
+    for _ in 0..300 {
+        let mut bytes = whole.clone();
+        for _ in 0..1 + random.below(4) {
+            let at = random.below(bytes.len());
+            bytes[at] ^= 1 << random.below(8);
+        }
+        // Every outcome but a panic is right.
+        let _ = read_pptx(&bytes);
+    }
+
+    let values = [
+        "",
+        "0",
+        "-1",
+        "1",
+        "99999999999999999999",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "2147483648",
+        "rId1",
+        "rId99",
+        "title",
+        "accent9",
+        "zz",
+        "1e9",
+    ];
+    let slide = shape(
+        r#"<p:ph type="body" idx="1"/>"#,
+        r#"<a:xfrm rot="60000" flipH="1"><a:off x="1" y="2"/><a:ext cx="3" cy="4"/></a:xfrm><a:prstGeom prst="rect"/><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"><a:alpha val="1"/></a:srgbClr></a:gs><a:gs pos="100000"><a:schemeClr val="tx1"/></a:gs></a:gsLst><a:lin ang="90"/></a:gradFill><a:ln w="1"/>"#,
+        &words(
+            r#"<a:p><a:pPr lvl="1" marL="5" indent="-5"><a:spcBef><a:spcPts val="1"/></a:spcBef></a:pPr><a:r><a:rPr sz="1800" b="1"><a:hlinkClick r:id="rId1"/></a:rPr><a:t>x</a:t></a:r></a:p>"#,
+        ),
+    );
+    for _ in 0..400 {
+        let mut changed = slide.clone();
+        for _ in 0..1 + random.below(3) {
+            let quotes: Vec<usize> = changed.match_indices('"').map(|(at, _)| at).collect();
+            let pick = random.below(quotes.len() / 2) * 2;
+            let (Some(&from), Some(&to)) = (quotes.get(pick), quotes.get(pick + 1)) else {
+                continue;
+            };
+            changed.replace_range(from + 1..to, values[random.below(values.len())]);
+        }
+        if random.below(4) == 0 {
+            // One element less, or one twice.
+            let tags: Vec<usize> = changed.match_indices("<a:").map(|(at, _)| at).collect();
+            let at = tags[random.below(tags.len())];
+            let end = changed[at..].find("/>").map(|end| at + end + 2);
+            if let Some(end) = end {
+                let node = changed[at..end].to_owned();
+                if !node[1..].contains('<') {
+                    let twice = random.below(2) == 0;
+                    changed.replace_range(at..end, &node.repeat(if twice { 2 } else { 0 }));
+                }
+            }
+        }
+        if let Ok(read) = read_pptx(&one_slide(&changed)) {
+            // Whatever is stored breaks no rule.
+            deck(&read.update);
+        }
     }
 }
