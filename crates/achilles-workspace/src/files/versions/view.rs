@@ -107,6 +107,27 @@ macro_rules! select_versions {
     };
 }
 
+/// Up to `limit` versions of one file with a number below `below`, newest first. The author
+/// comes in the same statement, however many there are.
+pub(super) async fn load_versions_below(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    asset_id: Uuid,
+    below: Option<i32>,
+    limit: i64,
+) -> Result<Vec<FileVersion>, WorkspaceError> {
+    let rows: Vec<VersionRow> = sqlx::query_as(select_versions!(
+        "AND ($3::int IS NULL OR v.version_number < $3) ORDER BY v.version_number DESC LIMIT $4"
+    ))
+    .bind(org_id)
+    .bind(asset_id)
+    .bind(below)
+    .bind(limit)
+    .fetch_all(conn)
+    .await?;
+    Ok(rows.into_iter().map(FileVersion::from).collect())
+}
+
 /// One version of one file.
 pub(super) async fn load_version(
     conn: &mut PgConnection,
