@@ -397,6 +397,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "achilles-slide-codec"
+version = "0.1.0"
+dependencies = [
+ "achilles-doc-codec",
+ "thiserror",
+]
+
+[[package]]
 name = "achilles-workspace"
 version = "0.1.0"
 dependencies = [
