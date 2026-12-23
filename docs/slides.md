@@ -170,7 +170,8 @@ no content. The marks are:
 | `size` | `{"value": whole, 100 to 400,000}` |
 | `font` | `{"value": font}` |
 
-Each mark is a format of its own. Writing `null` ends a mark.
+Each mark is a format of its own. Writing `null` ends a mark. When the JSON of a mark's value holds
+a key twice, the last one counts.
 
 ## Shape names
 
@@ -266,6 +267,11 @@ The file with the bytes of the seed comes with the server's live handler.
 - **W3.** A new `body` or `notes` starts with one empty `paragraph`, made in the same transaction, so
   an editor that opens it writes nothing.
 - **W4.** Use one undo manager for the whole deck: the roots, and the origin of the text binding.
+  An undo or redo never leaves a required key absent. Where someone else's value lies between yours
+  and the one before it, `Y.UndoManager` deletes yours and writes nothing back, so give it a
+  `deleteFilter` that refuses the values of required keys, `frame` and `image` of an element without
+  `ph` among them. Your value then stays. The server refuses such an update and fills nothing in: a
+  value of its own would move the thing for everybody.
 - **W5.** A new position lies between its neighbours'. Choose it at random among the shortest that
   leave at least 1,000 choices; at an open end stay within 1,000 steps of the last one. Several new
   things take evenly spread positions in one random part of the gap. Never write a new position for
