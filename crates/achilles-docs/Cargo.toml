@@ -49,5 +49,11 @@ name = "blobs_pg"
 path = "tests/blobs_pg.rs"
 required-features = ["pg-tests"]
 
+# Its own target because blobs_pg.rs is protected.
+[[test]]
+name = "unready_blobs_pg"
+path = "tests/unready_blobs_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
