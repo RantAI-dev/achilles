@@ -173,3 +173,40 @@ describe('the reader of a shared session', () => {
     expect(pmLines(third.session.unsentCopy()!.blocks)).toEqual(['third']);
   });
 });
+
+describe('a reader that throws', () => {
+  test('gives an empty copy, keeps what was already offered, and the session goes on', async () => {
+    let broken = false;
+    const { h, tab, session, stored, cutOff } = await live((doc, updates) => {
+      if (broken) throw new Error('bad reader');
+      return readSheet(doc, updates);
+    });
+    await cutOff();
+    cellsOf(docOf(session)).set('B2', '12');
+    h.room.nextUpdate({ refuse: 4400 });
+    tab.setOnline(true);
+    await h.advance(5_000);
+    session.continueEditing();
+    await h.settle();
+
+    broken = true;
+    await cutOff();
+    cellsOf(docOf(session)).set('A1', 'Costs');
+    expect(session.unsentCopy()).toEqual({ blocks: [], deletionsLost: true });
+    await h.advance(300);
+    expect(stored()).toEqual([['B2=12']]);
+    h.room.nextUpdate({ refuse: 4400 });
+    tab.setOnline(true);
+    await h.advance(5_000);
+    const { recovery } = session.getSnapshot();
+    expect(pmLines(recovery!.blocks)).toEqual(['B2=12']);
+    expect(recovery!.deletionsLost).toBe(true);
+
+    session.continueEditing();
+    await h.settle();
+    rowsOf(docOf(session)).push(['after']);
+    await h.advance(1_000);
+    expect(session.getSnapshot().phase).toBe('live');
+    expect(rowsOf(h.room.doc).toArray()).toEqual(['first', 'after']);
+  });
+});

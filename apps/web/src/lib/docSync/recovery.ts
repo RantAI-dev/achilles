@@ -183,8 +183,22 @@ export function touchedBlocks(doc: Y.Doc, updates: readonly Uint8Array[]): Y.Xml
   return ordered;
 }
 
-/** The reader of a text document. */
-export const readTextBlocks: TouchedReader = (doc, updates) => blocksToPm(touchedBlocks(doc, updates));
+const readTextBlocks: TouchedReader = (doc, updates) => blocksToPm(touchedBlocks(doc, updates));
+
+/**
+ * The reader of a document: its own, or the one for text. A reader of its own that throws gives an
+ * empty copy, so the rest of the person's work and the session go on.
+ */
+export function readerFor(own?: TouchedReader): TouchedReader {
+  if (!own) return readTextBlocks;
+  return (doc, updates) => {
+    try {
+      return own(doc, updates);
+    } catch {
+      return [];
+    }
+  };
+}
 
 export function buildRecovery(
   oldDoc: Y.Doc,

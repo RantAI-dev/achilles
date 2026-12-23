@@ -7,7 +7,7 @@ import { LimitState } from './limit';
 import { NextStep } from './nextStep';
 import { PresenceController } from './presence';
 import { ReconnectBackoff } from './reconnect';
-import { buildUnsentCopy, readTextBlocks } from './recovery';
+import { buildUnsentCopy, readerFor } from './recovery';
 import { createRefusalHandlers, type SessionCore } from './refusals';
 import { RestoreTracker } from './restore';
 import { applyServerBytes, canRead, fitsSocket, openState, type ReadState } from './serverBytes';
@@ -43,7 +43,8 @@ export function createDocSession(options: {
   deps: DocSyncDeps;
   touched?: DocOpenOptions['touched'];
 }): TrackedDocSession {
-  const { assetId, title, userId, deps, touched = readTextBlocks } = options;
+  const { assetId, title, userId, deps } = options;
+  const touched = readerFor(options.touched);
 
   const state = new SessionState(() => {
     emit();
