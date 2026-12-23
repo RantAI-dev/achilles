@@ -81,9 +81,10 @@ fn store_refusal(err: BlobError) -> ApiError {
     }
 }
 
-/// Stores a rendered export and answers where to fetch it. The caller is judged again first and
-/// the audit row committed, so a person who lost access while the file was rendered gets `404`
-/// and no URL leaves unrecorded. `name` makes the filename from the asset's title.
+/// Stores a rendered export and answers where to fetch it. The caller is judged twice: before the
+/// store, where the audit row is committed, and after it, so a person who lost access while the
+/// file was rendered or stored gets no URL, and none leaves unrecorded. `name` makes the filename
+/// from the asset's title.
 #[allow(clippy::too_many_arguments, reason = "fixed contract")]
 pub async fn store_export(
     blobs: &BlobService,
@@ -111,6 +112,8 @@ pub async fn store_export(
         .put_export_up_to(&blob_caller, &filename, bytes, max_export_bytes(format))
         .await
         .map_err(store_refusal)?;
+    // A refusal here leaves the stored object to the export sweep.
+    workspace.judge_export(caller, asset_id, kind).await?;
     let target = blobs
         .download_export(&blob_caller, stored.export_id, &filename)
         .await

@@ -52,6 +52,8 @@ struct Written {
 struct RecordingStore {
     pool: PgPool,
     written: Mutex<Vec<Written>>,
+    /// Runs once, inside the next write: what happens while a file is being stored.
+    during_put: Mutex<Option<BoxFuture<'static, ()>>>,
 }
 
 impl RecordingStore {
@@ -89,6 +91,10 @@ impl ObjectStore for RecordingStore {
         _content_disposition: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), StoreError>> {
         Box::pin(async move {
+            let meanwhile = self.during_put.lock().unwrap().take();
+            if let Some(meanwhile) = meanwhile {
+                meanwhile.await;
+            }
             let committed_audit_rows = sqlx::query_scalar(
                 "SELECT count(*) FROM audit_logs WHERE action = 'workspace.export_created'",
             )
@@ -139,15 +145,14 @@ struct World {
 impl World {
     async fn new() -> Self {
         let db = pg::TestDb::new().await;
-        let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(db.pool.clone()));
-        let hooks = WorkspaceHooks::builder().build().unwrap();
-        let workspace = WorkspaceService::new(db.pool.clone(), perm, hooks);
+        let workspace = workspace_service(&db.pool);
         let org = org(&db.pool).await;
         let owner = person(&db.pool, org, OrgRole::Owner, "owner@export.test").await;
         let member = person(&db.pool, org, OrgRole::Member, MEMBER_EMAIL).await;
         let store = Arc::new(RecordingStore {
             pool: db.pool.clone(),
             written: Mutex::default(),
+            during_put: Mutex::default(),
         });
         let config = s3_config("https://blobs.example.test", Duration::from_secs(30));
         let blobs = blob_service(&db.pool, store.clone(), config);
@@ -172,6 +177,21 @@ impl World {
             .create_asset(&self.owner, input)
             .await
             .unwrap()
+            .id
+    }
+
+    /// Gives the member a viewer grant on `asset` and returns the grant's id.
+    async fn share_with_member(&self, asset: Uuid) -> Uuid {
+        let input = CreateGrant {
+            target: GrantTarget::Email(format!("{}.{MEMBER_EMAIL}", self.org.simple())),
+            role: AssetRole::Viewer,
+            notify: false,
+        };
+        self.workspace
+            .create_grant(&self.owner, asset, input)
+            .await
+            .unwrap()
+            .grant
             .id
     }
 
@@ -227,6 +247,12 @@ impl World {
         )
         .await
     }
+}
+
+fn workspace_service(pool: &PgPool) -> WorkspaceService {
+    let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    let hooks = WorkspaceHooks::builder().build().unwrap();
+    WorkspaceService::new(pool.clone(), perm, hooks)
 }
 
 async fn org(pool: &PgPool) -> Uuid {
@@ -434,31 +460,86 @@ async fn each_format_is_stored_up_to_its_cap_whatever_the_blob_maximum_and_413_p
 async fn a_person_who_lost_access_in_between_gets_404_and_no_object() {
     let w = World::new().await;
     let sheet = w.asset(AssetKind::Sheet, "Shared").await;
-    let grant = w
-        .workspace
-        .create_grant(
-            &w.owner,
-            sheet,
-            CreateGrant {
-                target: GrantTarget::Email(format!("{}.{MEMBER_EMAIL}", w.org.simple())),
-                role: AssetRole::Viewer,
-                notify: false,
-            },
-        )
-        .await
-        .unwrap()
-        .grant;
+    let grant = w.share_with_member(sheet).await;
     // A viewer may export.
     w.sheet_export(&w.member, sheet).await.unwrap();
 
     w.workspace
-        .delete_grant(&w.owner, sheet, grant.id)
+        .delete_grant(&w.owner, sheet, grant)
         .await
         .unwrap();
 
     let err = refused(w.sheet_export(&w.member, sheet).await);
     assert_eq!(err.code(), ErrorCode::NotFound);
     assert_eq!(err.status(), 404);
+    assert_eq!(w.store.written().len(), 1, "nothing more was stored");
+    assert_eq!(w.audit_rows().await.len(), 1, "no row for a refusal");
+
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn access_removed_while_the_file_is_stored_is_404_and_no_url() {
+    let w = World::new().await;
+    let sheet = w.asset(AssetKind::Sheet, "Shared").await;
+    let grant = w.share_with_member(sheet).await;
+    let (pool, owner) = (w.db.pool.clone(), w.owner.clone());
+    *w.store.during_put.lock().unwrap() = Some(Box::pin(async move {
+        workspace_service(&pool)
+            .delete_grant(&owner, sheet, grant)
+            .await
+            .unwrap();
+    }));
+
+    let err = refused(w.sheet_export(&w.member, sheet).await);
+    assert_eq!(err.code(), ErrorCode::NotFound);
+    assert_eq!(err.status(), 404);
+    // The object waits for the sweep; the one row is the judgement before the store.
+    assert_eq!(w.store.written().len(), 1);
+    assert_eq!(w.audit_rows().await.len(), 1);
+
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_file_trashed_while_it_is_stored_is_404_and_no_url() {
+    let w = World::new().await;
+    let sheet = w.asset(AssetKind::Sheet, "Going").await;
+    let (pool, owner) = (w.db.pool.clone(), w.owner.clone());
+    *w.store.during_put.lock().unwrap() = Some(Box::pin(async move {
+        workspace_service(&pool)
+            .trash_asset(&owner, sheet)
+            .await
+            .unwrap();
+    }));
+
+    let err = refused(w.sheet_export(&w.owner, sheet).await);
+    assert_eq!(err.code(), ErrorCode::NotFound);
+    assert_eq!(err.status(), 404);
+    assert_eq!(w.store.written().len(), 1);
+    assert_eq!(w.audit_rows().await.len(), 1);
+
+    w.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_membership_deactivated_after_the_session_was_read_stores_nothing() {
+    let w = World::new().await;
+    let sheet = w.asset(AssetKind::Sheet, "Shared").await;
+    w.share_with_member(sheet).await;
+    w.sheet_export(&w.member, sheet).await.unwrap();
+
+    // The grant, its tuples and the caller built before stay: only the membership row says no.
+    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
+        .bind(w.org)
+        .bind(w.member.user_id)
+        .execute(&w.db.pool)
+        .await
+        .unwrap();
+
+    let err = refused(w.sheet_export(&w.member, sheet).await);
+    assert_eq!(err.code(), ErrorCode::PermissionDenied);
+    assert_eq!(err.status(), 403);
     assert_eq!(w.store.written().len(), 1, "nothing more was stored");
     assert_eq!(w.audit_rows().await.len(), 1, "no row for a refusal");
 
