@@ -109,6 +109,27 @@ fn bodies(txn: &impl ReadTxn, roots: &Roots) -> Vec<XmlFragmentRef> {
     bodies
 }
 
+/// The row and column a cell key stands for.
+fn crossing(cell: &str) -> &str {
+    cell.rsplit_once(':').map_or(cell, |(at, _)| at)
+}
+
+/// The cells of a stored deck that share their crossing with an earlier one.
+fn shared_cells(stored: &[u8]) -> u32 {
+    let reader = Client::new(200, stored);
+    let txn = reader.doc.transact();
+    let mut shared = 0;
+    for table in tables(&txn, &reader.roots) {
+        let cells = keys(&txn, &map_at(&txn, &table, "cells"));
+        let mut at: Vec<&str> = cells.iter().map(|cell| crossing(cell)).collect();
+        at.sort_unstable();
+        let all = at.len();
+        at.dedup();
+        shared += u32::try_from(all - at.len()).unwrap();
+    }
+    shared
+}
+
 // ---- What a person does
 
 struct Person {
@@ -267,21 +288,13 @@ impl Person {
         });
     }
 
-    /// An optional key of an element, a page or a cell is set, or removed again.
+    /// An optional key of an element or a slide is set, or removed again.
     fn style(&mut self, rng: &mut Rng) {
-        let what = rng.below(3);
+        let slide = rng.below(2) == 0;
         let remove = rng.below(3) == 0;
         self.edit(|txn, roots| {
-            let (targets, values): (Vec<MapRef>, Vec<(&str, Value)>) = match what {
-                0 => (
-                    elements(txn, roots),
-                    vec![
-                        ("name", json!("Box")),
-                        ("alt", json!("A box")),
-                        ("group", json!("g1")),
-                    ],
-                ),
-                1 => (
+            let (targets, values): (Vec<MapRef>, Vec<(&str, Value)>) = if slide {
+                (
                     slides(txn, roots),
                     vec![
                         ("name", json!("Plan")),
@@ -289,18 +302,16 @@ impl Person {
                         ("bg", json!({"type": "none"})),
                         ("transition", json!({"type": "fade", "ms": 500})),
                     ],
-                ),
-                _ => (
-                    tables(txn, roots)
-                        .iter()
-                        .flat_map(|table| things(txn, &map_at(txn, table, "cells")))
-                        .collect(),
+                )
+            } else {
+                (
+                    elements(txn, roots),
                     vec![
-                        ("fill", json!({"type": "none"})),
-                        ("spanTo", json!(["r1", "c1"])),
-                        ("vAlign", json!("middle")),
+                        ("name", json!("Box")),
+                        ("alt", json!("A box\nwith two lines")),
+                        ("group", json!("g1")),
                     ],
-                ),
+                )
             };
             let (Some(target), Some((key, value))) = (rng.of(&targets), rng.of(&values)) else {
                 return;
@@ -311,6 +322,60 @@ impl Person {
                 target.insert(txn, *key, any(value));
             }
         });
+    }
+
+    /// W6: a format or a merge of a crossing is set on its cell of the lowest key, and clearing
+    /// it deletes the key from every cell there.
+    fn style_cell(&mut self, rng: &mut Rng) {
+        let remove = rng.below(3) == 0;
+        let (key, value) = match rng.below(3) {
+            0 => ("fill", json!({"type": "none"})),
+            1 => ("spanTo", json!(["r1", "c1"])),
+            _ => ("vAlign", json!("middle")),
+        };
+        self.edit(|txn, roots| {
+            let Some(table) = rng.of(&tables(txn, roots)).cloned() else {
+                return;
+            };
+            let cells = map_at(txn, &table, "cells");
+            let all = keys(txn, &cells);
+            let Some(one) = rng.of(&all) else {
+                return;
+            };
+            let there: Vec<MapRef> = all
+                .iter()
+                .filter(|cell| crossing(cell) == crossing(one))
+                .map(|cell| map_at(txn, &cells, cell))
+                .collect();
+            if remove {
+                for cell in &there {
+                    cell.remove(txn, key);
+                }
+            } else if let Some(lowest) = there.first() {
+                lowest.insert(txn, key, any(&value));
+            }
+        });
+    }
+
+    /// W6 and W1: a missing cell is made, whole and without `deleted`, before a person types.
+    fn missing_cell(&mut self) {
+        let nonce = self.id();
+        let update = self.client.transact(MAKE, |txn, roots| {
+            for table in tables(txn, roots) {
+                let cells = map_at(txn, &table, "cells");
+                let taken = keys(txn, &cells);
+                for row in keys(txn, &map_at(txn, &table, "rows")) {
+                    for col in keys(txn, &map_at(txn, &table, "cols")) {
+                        let at = format!("{row}:{col}");
+                        if !taken.iter().any(|cell| crossing(cell) == at) {
+                            make(txn, &cells, &format!("{at}:{nonce}"), cell_entries());
+                            return;
+                        }
+                    }
+                }
+            }
+        });
+        self.queue(update);
     }
 
     /// W2: a thing is deleted by setting `deleted`, and comes back without it.
@@ -467,6 +532,7 @@ fn mark(txn: &mut TransactionMut<'_>, line: &XmlElementRef, rng: &mut Rng) {
 struct Tally {
     taken: u32,
     undone: u32,
+    shared_cells: u32,
 }
 
 fn session(seed: u64, stored: &[u8], tally: &mut Tally) {
@@ -493,8 +559,10 @@ fn session(seed: u64, stored: &[u8], tally: &mut Tally) {
             0..=4 => person.new_slide(&mut rng),
             5..=11 => person.new_element(&mut rng),
             12..=14 => person.new_track(&mut rng),
-            15..=18 => person.move_element(&mut rng),
-            19..=23 => person.style(&mut rng),
+            15..=16 => person.missing_cell(),
+            17..=18 => person.move_element(&mut rng),
+            19..=21 => person.style(&mut rng),
+            22..=23 => person.style_cell(&mut rng),
             24..=28 => person.hide_or_show(&mut rng),
             29..=30 => person.reorder(&mut rng),
             31..=50 => person.write(&mut rng),
@@ -519,6 +587,7 @@ fn session(seed: u64, stored: &[u8], tally: &mut Tally) {
     }
     tally.taken += u32::try_from(log.len()).unwrap();
 
+    tally.shared_cells += shared_cells(&room.snapshot());
     let again = Room::load(&room.snapshot());
     assert!(
         !again.poisoned(),
@@ -545,6 +614,7 @@ fn honest_people_are_never_refused() {
         tally.undone > 10 * u32::try_from(SEEDS).unwrap(),
         "{tally:?}"
     );
+    assert!(tally.shared_cells > 0, "{tally:?}");
 }
 
 /// The first move of a placeholder writes its frame, and undo takes the frame away again.
