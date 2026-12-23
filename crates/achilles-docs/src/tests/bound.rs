@@ -60,7 +60,9 @@ fn answer(longer: u32) -> Result<(), HandlerViolation> {
     let mut state = handler.room_state(&doc);
     let docs = state.downcast_mut::<DocsRoomState>().unwrap();
     docs.block_index.lengthen_lists(longer);
-    handler.check_update(&doc, &replace_all(&doc), &mut *state)
+    handler
+        .check_update(&doc, &replace_all(&doc), &mut *state)
+        .map(drop)
 }
 
 #[tokio::test]
