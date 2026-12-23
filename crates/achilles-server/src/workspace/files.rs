@@ -16,14 +16,15 @@ use axum::Json;
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use tracing::Instrument;
 use uuid::Uuid;
 
 use super::{
-    AssetResponse, CurrentVersionResponse, field_error, parse_uuid, read_json, workspace_caller,
+    AssetResponse, CurrentVersionResponse, field_error, parse_uuid, query_value, read_json,
+    workspace_caller,
 };
 use crate::blobs::handlers::CreateBlobResponse;
 use crate::body_limit::THUMBNAIL_MAX_BYTES;
@@ -283,24 +284,27 @@ fn validate_thumbnail(bytes: &[u8], declared: &str) -> Result<(), WorkspaceError
 #[allow(dead_code, reason = "declared for the OpenAPI document only")]
 pub(crate) struct ThumbnailBody(Vec<u8>);
 
-/// Sets a browser thumbnail on a Drive file: permission is judged before the body is read,
+/// Sets a browser thumbnail on a Drive file: permission and version are judged before the body is read,
 /// the body is capped while it is read, and the checked bytes are stored as a ready blob
 /// reserved against the org quota before the commit transaction lands them on the version.
 #[utoipa::path(
     put,
     path = "/v1/workspace/assets/{assetId}/thumbnail",
-    params(("assetId" = String, Path, description = "Asset id")),
+    params(
+        ("assetId" = String, Path, description = "Asset id"),
+        ("versionId" = Option<String>, Query, description = "The version the thumbnail was drawn from. It must be the current one; without it the file must be at version 1."),
+    ),
     request_body(content(
         (ThumbnailBody = "image/webp"),
         (ThumbnailBody = "image/jpeg"),
     )),
     responses(
         (status = 200, description = "Thumbnail set", body = AssetResponse),
-        (status = 400, description = "Invalid asset id, content type or thumbnail bytes", body = ErrorEnvelope),
+        (status = 400, description = "Invalid asset id, versionId, content type or thumbnail bytes", body = ErrorEnvelope),
         (status = 401, description = "No live session", body = ErrorEnvelope),
         (status = 403, description = "The caller may not edit this asset", body = ErrorEnvelope),
         (status = 404, description = "Asset not found or not viewable", body = ErrorEnvelope),
-        (status = 409, description = "Asset is not a live image file, it changed, or the org quota is full", body = ErrorEnvelope),
+        (status = 409, description = "Asset is not a live image file, the thumbnail is not of its current version, or the org quota is full", body = ErrorEnvelope),
         (status = 413, description = "Thumbnail body exceeds 262144 bytes", body = ErrorEnvelope),
         (status = 503, description = "Blob storage is not configured, or too many thumbnail uploads are running", body = ErrorEnvelope,
             headers(("Retry-After" = String, description = "Seconds to wait before retrying"))),
@@ -310,6 +314,7 @@ pub(crate) async fn set_asset_thumbnail(
     State(state): State<OrgState>,
     OrgCaller(caller): OrgCaller,
     Path(raw_asset_id): Path<String>,
+    uri: Uri,
     headers: HeaderMap,
     body: Body,
 ) -> Response {
@@ -320,11 +325,21 @@ pub(crate) async fn set_asset_thumbnail(
         Ok(id) => id,
         Err(err) => return err.into_response(),
     };
+    let drawn_from = query_value(&uri, "versionId")
+        .map(|raw| parse_uuid("/versionId", &raw))
+        .transpose();
+    let drawn_from = match drawn_from {
+        Ok(id) => id,
+        Err(err) => return err.into_response(),
+    };
     let ws_caller = workspace_caller(&caller);
     let org_caller = OrgCaller(caller);
     let service = state.workspace_service();
-    // Permission (and the live image-file checks) come before the body is read.
-    let prep = match service.prepare_thumbnail(&ws_caller, asset_id).await {
+    // Permission, the live image-file checks and the version come before the body is read.
+    let prep = match service
+        .prepare_thumbnail_at(&ws_caller, asset_id, drawn_from)
+        .await
+    {
         Ok(prep) => prep,
         Err(err) => return ApiError::from(err).into_response(),
     };
