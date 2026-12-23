@@ -30,6 +30,11 @@ export class BookMirror {
     this.load(doc);
   }
 
+  /** Writes into the style table; call it inside a transaction. */
+  setStyle(id: string, style: SheetStyle): void {
+    this.roots.styles.set(id, style);
+  }
+
   /** Reads `doc` from the start, keeping the identity of `raw`. */
   load(doc: Y.Doc): void {
     this.roots = rootsOf(doc);
