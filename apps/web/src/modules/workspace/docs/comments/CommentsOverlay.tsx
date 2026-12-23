@@ -7,7 +7,7 @@ import { useMediaQuery } from '../../../../lib/useMediaQuery';
 import type { DocPartProps } from '../editor/parts';
 import { anchorSelection, findText } from './anchors';
 import { onComposeKey, showMarks } from './commentMarks';
-import { commentsStore } from './commentsStore';
+import { commentsStore, NEW_DRAFT } from './commentsStore';
 import { Composer } from './Composer';
 import { takeCommentRequest, useCommentRequest } from './openPlace';
 import { SelectionBubble } from './SelectionBubble';
@@ -59,8 +59,8 @@ const Comments: React.FC<DocPartProps> = (props) => {
       const range = places.get(thread.id);
       return range && !thread.isResolved ? [{ id: thread.id, ...range }] : [];
     });
-    if (writing) marks.push({ id: 'new', ...writing });
-    showMarks(editor.view, { marks, selected: writing ? 'new' : (selected?.id ?? null) });
+    if (writing) marks.push({ id: NEW_DRAFT, ...writing });
+    showMarks(editor.view, { marks, selected: writing ? NEW_DRAFT : (selected?.id ?? null) });
   }, [editor, threads, places, selected, writing]);
 
   return (
