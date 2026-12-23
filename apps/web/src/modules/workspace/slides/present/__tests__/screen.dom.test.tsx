@@ -130,6 +130,16 @@ describe('the screen and the focus', () => {
     expect(screen.locks).toHaveLength(2);
   });
 
+  it('gives back a wake lock that is granted only after the show is gone', async () => {
+    const lock = { released: false, release: async () => void (lock.released = true) };
+    let grant = () => {};
+    const request = () => new Promise((done) => (grant = () => done(lock)));
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    mount().unmount();
+    await act(async () => grant());
+    expect(lock.released).toBe(true);
+  });
+
   it('holds the focus and gives it back where it was', async () => {
     const opener = document.body.appendChild(document.createElement('button'));
     opener.focus();
