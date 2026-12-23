@@ -280,6 +280,7 @@ export function createDocSession(options: {
     flows.synced();
     limit.onSync();
     state.role = frame.role;
+    if (frame.role === 'editor' && state.notice?.kind === 'accessLost') state.notice = null;
     joined = true;
 
     if (refused) return flows.refuse({ kind: 'accessLost', canRead: true }, 'join');

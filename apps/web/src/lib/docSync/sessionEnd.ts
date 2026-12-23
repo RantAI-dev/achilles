@@ -4,9 +4,14 @@ import { classifyEnd } from './endOfSocket';
 import { LIMITED_LIVE_MIN_DELAY_MS, type LimitState } from './limit';
 import type { RefusalHandlers, SessionCore } from './refusals';
 
+/** After this many losses of access within the time, no socket follows the next one. */
+const REJOINS = 3;
+const REJOINS_WITHIN_MS = 60_000;
+
 export function createSocketEndHandlers(core: SessionCore, limit: LimitState, flows: RefusalHandlers, halvePace: () => void) {
   const { deps, state, next, backoff, restore } = core;
   const { queue } = state;
+  let accessLostAt: number[] = [];
 
   function stopCannotSend(): void {
     state.goTo('stopped');
@@ -55,6 +60,14 @@ export function createSocketEndHandlers(core: SessionCore, limit: LimitState, fl
     next.after(outcome.delayMs, core.startAttempt, floor);
   }
 
+  /** Who may still read joins again with a fresh copy, as anybody who opens it to read. */
+  function handleAccessLost(wasJoined: boolean): void {
+    const now = deps.clock.now();
+    accessLostAt = [...accessLostAt.filter((at) => now - at < REJOINS_WITHIN_MS), now];
+    const rejoins = wasJoined && accessLostAt.length <= REJOINS;
+    flows.refuse({ kind: 'accessLost', canRead: true }, rejoins ? 'join' : 'readOnly');
+  }
+
   function routeClose(code: number, errorCode: string | null, wasJoined: boolean): void {
     if (code === 4409) {
       const action = documentCloseAction(
@@ -70,7 +83,7 @@ export function createSocketEndHandlers(core: SessionCore, limit: LimitState, fl
     else if (kind === 'limited') handleLimitedEnd(wasJoined);
     else if (kind === 'refetch') flows.refetch();
     else if (kind === 'conflict') flows.conflict();
-    else if (kind === 'forbidden') flows.refuse({ kind: 'accessLost', canRead: true }, 'readOnly');
+    else if (kind === 'forbidden') handleAccessLost(wasJoined);
     else if (kind === 'unauthenticated') void flows.unauthenticated();
     else flows.refuse({ kind: 'changeRefused', why: kind }, 'readOnly');
   }
