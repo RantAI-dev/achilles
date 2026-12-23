@@ -75,7 +75,14 @@ export class Editing {
   /** A formula goes on while another sheet is looked at, so that it can name a cell there. */
   keepsAcrossSheets(): boolean {
     const { edit } = this;
+    // The grid places an open edit on the shown sheet, so under an input method that sheet stays.
+    if (this.composing) return false;
     return this.pointing() || (edit !== null && edit.sheet !== this.c.sheetId && edit.text.startsWith('='));
+  }
+
+  /** The shown sheet goes away under an input method: the edit ends before another takes its place. */
+  endComposition(): void {
+    if (this.composing && this.edit && !this.commit()) this.drop('the sheet shown was removed');
   }
 
   point = (area: Area): void => {

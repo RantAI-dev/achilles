@@ -222,6 +222,7 @@ export class Controller {
     if (!next) return;
     const gone = before[index];
     const hidden = this.workbook?.model.raw.order.includes(this.sheetId);
+    this.editing.endComposition();
     this.sheetId = next.id;
     this.callout = null;
     if (origin !== 'other' || !gone) return;
