@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { bounds, corners, pagePoint, toFrame, turned, union, type Point } from '../geometry';
 
-const near = (points: readonly Point[]) => points.map(([x, y]) => [Math.round(x), Math.round(y)]);
+const near = (points: readonly Point[]) => points.map(([x, y]) => [Math.round(x) || 0, Math.round(y) || 0]);
 
 describe('geometry', () => {
   it('finds the page point under a pointer for where the stage stands and its scale', () => {
