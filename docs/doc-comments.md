@@ -219,7 +219,8 @@ and nothing is kept, on a repeat too.
 The file is rendered from the committed state, as `GET /v1/crdt/{assetId}/state` reads it, so an
 edit that is not stored yet is not in it. Images are their alt text, so no URL of ours leaves.
 Comments are not exported. The title is only the file name. Links outside http, https, mailto, tel,
-root-relative and fragments keep their text and lose their target.
+root-relative and fragments keep their text and lose their target. Control characters, which a
+terminal would obey, leave as spaces.
 
 Whoever may view the document may export it, a guest with a grant included. Answers, in order:
 `400` for a bad id; `401`; `404` for another kind, a trashed, missing or foreign document, or
