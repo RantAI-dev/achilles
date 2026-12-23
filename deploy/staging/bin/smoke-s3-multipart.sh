@@ -300,12 +300,21 @@ find_listed() {
   return 1
 }
 
+# Is the key of <name> in the last listing, with any id or none?
+key_listed() {
+  local key
+  for key in "${listed_keys[@]}"; do
+    [ "$key" != "$prefix$1" ] || return 0
+  done
+  return 1
+}
+
 # Reads the listing until the key of <name> is there, or gone, with a wait before each further ask.
 # Sets waited, the seconds of those waits. Returns 1 with what to say in listing_fault: a listing
 # that fails at once, one that only stays behind after the last wait.
 #   await_listing <base> <name> listed|gone
 await_listing() {
-  local pause now
+  local pause
   waited=0
   # shellcheck disable=SC2086 # a list of numbers
   for pause in 0 $list_waits; do
@@ -314,9 +323,12 @@ await_listing() {
     wait "$!"
     waited=$((waited + pause))
     read_listing "$1" || { listing_fault="the listing itself failed: $listing_fault"; return 1; }
-    now=gone
-    ! find_listed "$2" || now=listed
-    [ "$now" != "$3" ] || return 0
+    # "listed" needs an id to use; "gone" needs the key gone.
+    if [ "$3" = listed ]; then
+      ! find_listed "$2" || return 0
+    else
+      key_listed "$2" || return 0
+    fi
   done
   local state="not listed"
   [ "$3" = listed ] || state="still listed"
@@ -366,7 +378,8 @@ cleanup() {
   # line runs the whole clean-up from its own trap.
   trap '' INT TERM HUP QUIT PIPE
   trap - EXIT
-  local status="$1" name i left=() base="$tmpdir/cleanup" children tick
+  local status="$1" name i left=() base="$tmpdir/cleanup" children tick pause listing_ok missing
+  local -A shown=()
   # Every step is tried, whatever the one before it did.
   set +e
   children="$(jobs -p)"
@@ -387,14 +400,33 @@ cleanup() {
     for name in "${!open_uploads[@]}"; do
       abort_or_keep "$name" "${open_uploads[$name]}"
     done
-    read_listing "$base" || left+=("${!unanswered[@]}")
-    # By key, whatever id the listing writes. SeaweedFS may abort by upload id alone, so another
-    # person's id must never go out, not even when the listing ignores the prefix or is cut off.
-    for i in "${!listed_keys[@]}"; do
-      for name in "${!objects[@]}"; do
-        [ -n "${listed_ids[i]}" ] && [ "${listed_keys[i]}" = "$prefix$name" ] &&
+    # A lost create answer's upload may reach the listing late: such a name is asked for with the
+    # waits of the steps above. One that never shows up was not made, which is no error.
+    # shellcheck disable=SC2086 # a list of numbers
+    for pause in 0 $list_waits; do
+      sleep "$pause"
+      listing_ok=1
+      read_listing "$base" || listing_ok=0
+      # By key, whatever id the listing writes. SeaweedFS may abort by upload id alone, so another
+      # person's id must never go out, not even when the listing ignores the prefix or is cut off.
+      for i in "${!listed_keys[@]}"; do
+        for name in "${!objects[@]}"; do
+          [ -n "${listed_ids[i]}" ] && [ "${listed_keys[i]}" = "$prefix$name" ] || continue
           abort_or_keep "$name" "${listed_ids[i]}"
+          shown["$name"]=1
+        done
       done
+      [ "$listing_ok" -eq 1 ] || break
+      missing=0
+      for name in "${!unanswered[@]}"; do
+        [ -n "${shown[$name]:-}" ] || missing=1
+      done
+      [ "$missing" -eq 1 ] || break
+    done
+    # Left over: unknown after a failed listing, or listed with no id to abort it by.
+    for name in "${!unanswered[@]}"; do
+      [ -z "${shown[$name]:-}" ] || continue
+      [ "$listing_ok" -eq 1 ] && ! key_listed "$name" || left+=("$name")
     done
     for name in "${!objects[@]}"; do
       call "$base" signed "$(url_of "$name")" -X DELETE
