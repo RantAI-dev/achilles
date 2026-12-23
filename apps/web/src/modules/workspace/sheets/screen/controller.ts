@@ -4,7 +4,7 @@
  */
 import type { DocSession } from '../../../../lib/docSync/types';
 import { selectCell } from '../grid/selection';
-import type { GridSelection, SheetGridHandle } from '../grid/types';
+import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
 import type { ActionResult, ActionReturn, RawChange, SheetTab, SheetView } from '../model/types';
 import { Editing } from './editing';
 import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
@@ -42,6 +42,8 @@ export class Controller {
   /** A large action that is still being written. */
   progress: { done: number; total: number } | null = null;
   phone = false;
+  /** Sizes columns or rows to their content; set by the grid, which measures. */
+  fit: (axis: GridAxisName, from: number, to: number) => void = () => {};
   /** What the screen should do once it has rendered. */
   after: { reveal?: boolean; focusGrid?: boolean } = {};
   private readonly selections = new Map<string, IdSelection>();
