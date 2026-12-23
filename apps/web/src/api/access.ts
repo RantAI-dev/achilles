@@ -20,6 +20,8 @@ export type FeatureKey =
   | 'contacts.groups'
   // Comment threads and mentions on a document.
   | 'docs.comments'
+  // The version history of a document.
+  | 'docs.versions'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
   | 'calendar.settings'
   // Host controls for Meetings (W3-6w).

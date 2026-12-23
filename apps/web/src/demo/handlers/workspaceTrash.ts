@@ -56,6 +56,7 @@ function purgeOne(
   ws.shareLinks = ws.shareLinks.filter((l) => !linkIds.has(l.id));
   ws.shareLinkUses = ws.shareLinkUses.filter((u) => !linkIds.has(u.linkId));
   ctx.store.docComments.dropAsset(asset.id);
+  ctx.store.docVersions.dropAsset(asset.id);
   ws.assets.delete(asset.id);
   const after = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
   ctx.store.audit(caller.orgId, 'workspace.asset_purged', 'asset', asset.id, {

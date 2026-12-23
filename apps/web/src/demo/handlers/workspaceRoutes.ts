@@ -1,5 +1,6 @@
 import type { RequestContext } from './auth';
 import { DOC_COMMENT_ROUTE_SPECS } from './docCommentsRoutes';
+import { DOC_VERSION_ROUTE_SPECS } from './docVersionsRoutes';
 import {
   handleCreateAsset,
   handleDuplicateAsset,
@@ -110,4 +111,5 @@ export const WORKSPACE_ROUTE_SPECS: [string, boolean, Record<string, RouteHandle
   ['/v1/workspace/assets/:assetId/images/:blobId/download', true, { GET: handleDownloadAssetImage }],
   // A document is a workspace asset: its comment and mention routes live beside the asset ones.
   ...DOC_COMMENT_ROUTE_SPECS,
+  ...DOC_VERSION_ROUTE_SPECS,
 ];
