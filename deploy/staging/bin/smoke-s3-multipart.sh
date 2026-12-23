@@ -309,7 +309,9 @@ await_listing() {
   waited=0
   # shellcheck disable=SC2086 # a list of numbers
   for pause in 0 $list_waits; do
-    sleep "$pause"
+    # In the background: a signal's trap runs at once in a wait, after a foreground command only.
+    sleep "$pause" &
+    wait "$!"
     waited=$((waited + pause))
     read_listing "$1" || { listing_fault="the listing itself failed: $listing_fault"; return 1; }
     now=gone
