@@ -266,8 +266,18 @@ describe('the rows of a large upload', () => {
     act(() => screen.getByRole('button', { name: 'Choose file to resume town-hall.mp4' }).focus());
     view.rerender(panel({ status: 'hashing' }));
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Cancel upload of town-hall.mp4');
+    // No button while cancelling: the row holds the focus, and hands it to Dismiss.
+    const row = document.querySelector('[data-upload-id]');
     view.rerender(panel({ status: 'checking', cancelPending: true }));
+    expect(document.activeElement === row).toBe(true);
     view.rerender(panel({ status: 'cancelled' }));
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Dismiss upload of town-hall.mp4');
+
+    // A row that was left while cancelling is not pulled back to.
+    view.rerender(panel({ status: 'hashing' }));
+    view.rerender(panel({ status: 'checking', cancelPending: true }));
+    act(() => (document.activeElement as HTMLElement).blur());
+    view.rerender(panel({ status: 'cancelled' }));
+    expect(document.activeElement === document.body).toBe(true);
   });
 });
