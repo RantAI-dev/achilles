@@ -2,8 +2,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
-import type { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
+import { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
+import { followSession } from '../../editor/docEditor';
 import { openDom } from '../../editor/__tests__/helpers';
+import { caretsPart } from '../part';
 import { PeopleHere } from '../PeopleHere';
 import { leave, person, stateAt, stranger, two, type Person } from './twoPeople';
 
@@ -153,5 +155,25 @@ describe('who is here', () => {
     });
     expect(button() === null).toBe(false);
     expect(ada.sent()).toEqual([]);
+  });
+});
+
+describe('the part, as the screen takes it', () => {
+  test('fills the header and draws with the frames of the browser', async () => {
+    const h = new Harness();
+    const session = h.tab('ada').open();
+    const context = { assetId: 'asset-1', me: { id: 'ada', name: 'Name of ada' }, session };
+    const element = document.body.appendChild(document.createElement('div'));
+    const follow = followSession(session, { element, extensions: (doc) => caretsPart.extensions!(context, doc) });
+    try {
+      await h.settle();
+      h.room.awareness(stranger('c-1', stateAt(follow.getEditor()!, 3)));
+      await h.settle();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      expect(element.querySelectorAll('[data-doc-caret]').length).toBe(1);
+      expect(caretsPart.Header).toBe(PeopleHere);
+    } finally {
+      follow.destroy();
+    }
   });
 });

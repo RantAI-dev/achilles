@@ -16,7 +16,7 @@ export const personTone = (userId: string): string => toneClass(toneForSeed(user
 function caretElement(view: EditorView, peer: Peer): HTMLElement {
   const document = view.dom.ownerDocument;
   const caret = document.createElement('span');
-  caret.className = `${personTone(peer.userId)} group relative select-none`;
+  caret.className = `${personTone(peer.userId)} group/caret relative select-none`;
   caret.dataset.docCaret = peer.connId;
   caret.setAttribute('aria-hidden', 'true');
   const line = document.createElement('span');
@@ -27,8 +27,9 @@ function caretElement(view: EditorView, peer: Peer): HTMLElement {
   flag.className = [
     'pointer-events-none absolute bottom-full -left-px z-10 hidden max-w-48 truncate rounded-sm border px-1',
     'border-[var(--ce-mark)] bg-[var(--ce-bg)] font-sans text-[11px] font-medium not-italic leading-4 text-[var(--ce-text)]',
-    'group-hover:block group-data-[shown]:block group-data-[below]:top-full group-data-[below]:bottom-auto',
-    'group-data-[flip]:left-auto group-data-[flip]:-right-px',
+    // Named, so that hovering some `group` around the editor does not show every name.
+    'group-hover/caret:block group-data-[shown]/caret:block group-data-[below]/caret:top-full',
+    'group-data-[below]/caret:bottom-auto group-data-[flip]/caret:left-auto group-data-[flip]/caret:-right-px',
   ].join(' ');
   caret.append(line, flag);
   caret.addEventListener('pointerenter', () => placeFlag(caret, view.dom));
@@ -74,8 +75,8 @@ export function sameDrawing(a: DecorationSet, b: DecorationSet): boolean {
 
 /** Brings the caret of a person into view, also one that is not among those drawn. */
 export function scrollToCaret(view: EditorView, peer: Peer): void {
-  let target: Element | null =
-    [...view.dom.querySelectorAll<HTMLElement>('[data-doc-caret]')].find((one) => one.dataset.docCaret === peer.connId) ?? null;
+  const drawn = [...view.dom.querySelectorAll<HTMLElement>('[data-doc-caret]')];
+  let target: Element | null = drawn.find((one) => one.dataset.docCaret === peer.connId) ?? null;
   const place = !target && peer.cursor ? placeOf(view.state, peer.cursor) : null;
   if (place) {
     const { node } = view.domAtPos(place.head);
