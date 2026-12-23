@@ -1,6 +1,7 @@
 import type { DocSession } from '../../../../lib/docSync/types';
 import type { CalcPort } from '../calc/protocol';
 import type { CalcBook, CalcSheet } from '../calc/types';
+import type { Controller } from './controller';
 
 export interface SheetEditorProps {
   session: DocSession;
@@ -18,6 +19,8 @@ export interface SheetClipboard {
   copy(event: ClipboardEvent): void;
   cut(event: ClipboardEvent): void;
   paste(event: ClipboardEvent): void;
+  /** Told the editor it reads and writes, before any other call, until the returned call. */
+  open?(controller: Controller): () => void;
 }
 
 /** What the text functions need to know: order, names and axes, never cells. */

@@ -33,6 +33,7 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   useSyncExternalStore(controller.signal.subscribe, controller.signal.version);
   useSheetModel(controller, snapshot.doc, startCalc);
   usePresence(controller, session);
+  useLayoutEffect(() => clipboard?.open?.(controller), [clipboard, controller]);
 
   useLayoutEffect(() => {
     if (status === 'ready') controller.editing.textReady();

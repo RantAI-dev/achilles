@@ -7,6 +7,7 @@ import type { DocSession } from '../../../../lib/docSync/types';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useDocSession } from '../../docs/docSessions';
 import { EditorLoadFailed } from '../../docs/LiveDocScreen';
+import { createSheetClipboard } from '../paste/sheetClipboard';
 import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps } from '../screen/types';
 import type { SheetScreenProps } from './LiveSheetScreen';
@@ -29,6 +30,7 @@ const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({
 const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> = ({ session, me }) => {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [text] = useState(createSheetText);
+  const [clipboard] = useState(createSheetClipboard);
   useEffect(() => nameSheetsAs(session.assetId, () => text.shownNames?.()), [session, text]);
   const grid = useRef<HTMLDivElement>(null);
   // The button that was pressed goes away with its notice.
@@ -57,7 +59,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
       />
       <SheetRecovery session={session} snapshot={snapshot} />
       <div ref={grid} className="min-h-0 flex-1">
-        <SheetEditor session={session} me={me} text={text} />
+        <SheetEditor session={session} me={me} text={text} clipboard={clipboard} />
       </div>
     </Frame>
   );

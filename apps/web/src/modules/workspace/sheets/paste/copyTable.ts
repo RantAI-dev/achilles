@@ -1,0 +1,96 @@
+/** The selection as a clipboard table. */
+import { randomUuid } from '../../../../lib/randomUuid';
+import { cutText } from '../clipboard/cellText';
+import { MAX_CELLS, MAX_INPUT, MAX_TEXT } from '../clipboard/limits';
+import type { ClipCell, ClipTable } from '../clipboard/types';
+import type { Area, SheetView, StoredCell } from '../model/types';
+import type { GridSelection } from '../grid/types';
+import type { Controller } from '../screen/controller';
+
+/** `<td></td>`: an area of more places than this cannot be written as HTML, so it is not walked. */
+const MAX_PLACES = MAX_INPUT / 9;
+
+/** The rows and columns by id, so that they are found again after others moved them. */
+export interface AreaIds {
+  rows: string[];
+  cols: string[];
+}
+
+export interface Copied {
+  table: ClipTable;
+  ids: AreaIds;
+}
+
+/** Whole rows and columns end where the sheet stops being used. */
+function copiedArea(view: SheetView, { area, whole }: GridSelection): Area {
+  if (!whole) return area;
+  const used = view.usedArea();
+  return {
+    top: area.top,
+    left: area.left,
+    bottom: whole === 'rows' ? area.bottom : Math.max(area.top, used?.bottom ?? 1),
+    right: whole === 'cols' ? area.right : Math.max(area.left, used?.right ?? 1),
+  };
+}
+
+export const idsOf = (view: SheetView, { top, left, bottom, right }: Area): AreaIds => ({
+  rows: Array.from({ length: bottom - top + 1 }, (_, i) => view.rowAt(top + i) as string),
+  cols: Array.from({ length: right - left + 1 }, (_, i) => view.colAt(left + i) as string),
+});
+
+function cellAt(c: Controller, view: SheetView, row: number, col: number): ClipCell | null {
+  const stored = view.cellAt(row, col);
+  const style = view.styleAt(row, col);
+  const text = cutText(c.workbook!.source(view.id).cell(row, col)?.text ?? '', MAX_TEXT);
+  if (stored === undefined && style === undefined && text === '') return null;
+  const cell: ClipCell = { text };
+  if (stored !== undefined) cell.stored = stored;
+  if (style) cell.style = style;
+  if (stored !== undefined && isFormula(stored) && c.text.getSnapshot() === 'ready') {
+    cell.formula = c.text.toA1(typeof stored === 'object' ? stored.f : (stored as string), view.id);
+  }
+  const value = valueAt(c, view, row, col, stored);
+  if (value !== undefined) cell.value = value;
+  return cell;
+}
+
+export const isFormula = (stored: StoredCell): boolean => typeof stored === 'object' || (typeof stored === 'string' && stored.startsWith('='));
+
+/** What the shown text stands for; a result that is an error is its own text. */
+function valueAt(c: Controller, view: SheetView, row: number, col: number, stored: StoredCell | undefined): ClipCell['value'] {
+  if (stored !== undefined && !isFormula(stored)) {
+    return typeof stored === 'string' ? stored.replace(/^'/, '') : (stored as number | boolean);
+  }
+  const found = c.workbook!.calc.valueOf(view.id, `${view.rowAt(row)}:${view.colAt(col)}`);
+  if (!found) return undefined;
+  return typeof found.value === 'object' ? found.text : found.value;
+}
+
+/** Null when the selection holds more than a clipboard can. */
+export function copyTable(c: Controller, cut: boolean): Copied | null {
+  const view = c.view();
+  const area = copiedArea(view, c.selection());
+  const rows = area.bottom - area.top + 1;
+  const cols = area.right - area.left + 1;
+  if (rows * cols > MAX_PLACES) return null;
+  const cells = new Map<string, ClipCell>();
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const cell = cellAt(c, view, area.top + row, area.left + col);
+      if (cell) cells.set(`${row + 1}:${col + 1}`, cell);
+    }
+    if (cells.size > MAX_CELLS) return null;
+  }
+  const merges = view.merges
+    .filter((m) => m.top >= area.top && m.bottom <= area.bottom && m.left >= area.left && m.right <= area.right)
+    .map((m) => ({ top: m.top - area.top + 1, left: m.left - area.left + 1, bottom: m.bottom - area.top + 1, right: m.right - area.left + 1 }));
+  const table: ClipTable = {
+    rows,
+    cols,
+    cells,
+    merges,
+    colSizes: Array.from({ length: cols }, (_, i) => view.colSize(area.left + i)),
+    source: { document: c.session.assetId, sheet: view.id, area, cut, copyId: randomUuid() },
+  };
+  return { table, ids: idsOf(view, area) };
+}
