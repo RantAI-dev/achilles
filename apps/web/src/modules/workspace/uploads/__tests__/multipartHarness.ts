@@ -174,6 +174,8 @@ export function demoUploads() {
   return {
     store,
     parts,
+    transport,
+    external,
     clock,
     requests,
     asked,
