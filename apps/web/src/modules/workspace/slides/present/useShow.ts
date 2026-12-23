@@ -26,7 +26,8 @@ function nearest(before: readonly ShowSlide[], gone: string, now: readonly ShowS
   if (at < 0) return shownIn(now)[0]?.id ?? null;
   const live = new Set(shownIn(now).map((slide) => slide.id));
   const next = before.slice(at + 1).find((slide) => live.has(slide.id)) ?? [...before.slice(0, at)].reverse().find((slide) => live.has(slide.id));
-  return next?.id ?? null;
+  // None of the old list is left: it starts over in the new one.
+  return next?.id ?? shownIn(now)[0]?.id ?? null;
 }
 
 export function useShow(slides: readonly ShowSlide[], start: string, onEnd: (reason?: 'empty') => void) {

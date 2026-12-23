@@ -128,6 +128,18 @@ describe('a deck that changes while it is shown', () => {
     expect(onScreen()).toEqual(['Slide 2, Agenda']);
   });
 
+  it('starts at the first shown slide when none of the old list is left', () => {
+    const view = mount({ start: 's2', slides: slides.slice(0, 2) });
+    view.change({
+      slides: [
+        { id: 's8', name: 'Spare', hidden: true },
+        { id: 's9', name: 'Fresh', hidden: false },
+      ],
+      page: (id) => page([], { id, name: 'Fresh', number: 2 }),
+    });
+    expect([onScreen(), view.ends.calls]).toStrictEqual([['Slide 2, Fresh'], []]);
+  });
+
   it('ends with a word why when no slide is left to show', () => {
     const view = mount();
     view.change({ slides: without('s1', 's2', 's4') });
