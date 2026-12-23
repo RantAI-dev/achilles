@@ -1,7 +1,9 @@
 //! The daily sweep of unfinished uploads whose key no row holds: what it leaves, what it queues
 //! for the drain to abort, and when a pass ends early.
 
+use std::cell::RefCell;
 use std::fmt;
+use std::sync::Once;
 use std::time::SystemTime;
 
 use achilles_blobs::{
@@ -416,19 +418,17 @@ async fn a_listing_that_never_ends_stops() {
         endless: true,
         ..UploadStore::default()
     });
-    let events = Events::default();
-    let guard = tracing::subscriber::set_default(events.clone());
+    record_events();
 
     let report = sweep(&f, &store).await;
 
-    drop(guard);
     assert_eq!((report.scanned, report.strange), (1_000, 1_000));
     assert_eq!(store.asked.lock().unwrap().len(), 1_000);
     assert_eq!(
-        *events.0.lock().unwrap(),
+        EVENTS.take(),
         [
-            "message=blob unknown uploads sweep stopped at its page limit;pages=1000;",
-            "message=blob unknown uploads sweep pass finished;scanned=1000;queued=0;young=0;\
+            "WARN message=blob unknown uploads sweep stopped at its page limit;pages=1000;",
+            "INFO message=blob unknown uploads sweep pass finished;scanned=1000;queued=0;young=0;\
              known=0;strange=1000;undated=0;",
         ]
     );
@@ -497,9 +497,20 @@ async fn the_unknown_uploads_are_queued_in_batches_of_500() {
     f.finish().await;
 }
 
-/// The events of the sweep's module, each as its fields.
-#[derive(Clone, Default)]
-struct Events(Arc<Mutex<Vec<String>>>);
+thread_local! {
+    /// The events of the sweep's module on this test's thread, each as its level and fields.
+    static EVENTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+struct Events;
+
+/// Starts an empty record. The subscriber is global: with one per thread, a log line first met
+/// on a thread without one was at times switched off for every thread.
+fn record_events() {
+    static SET: Once = Once::new();
+    SET.call_once(|| tracing::subscriber::set_global_default(Events).unwrap());
+    EVENTS.take();
+}
 
 struct Fields(String);
 
@@ -510,14 +521,6 @@ impl Visit for Fields {
 }
 
 impl tracing::Subscriber for Events {
-    fn register_callsite(
-        &self,
-        _: &'static tracing::Metadata<'static>,
-    ) -> tracing::subscriber::Interest {
-        // Asked again for every event, so a test on another thread cannot switch a line off.
-        tracing::subscriber::Interest::sometimes()
-    }
-
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
         metadata.target() == "achilles_blobs::unknown_uploads"
     }
@@ -531,9 +534,9 @@ impl tracing::Subscriber for Events {
     fn record_follows_from(&self, _: &span::Id, _: &span::Id) {}
 
     fn event(&self, event: &tracing::Event<'_>) {
-        let mut fields = Fields(String::new());
+        let mut fields = Fields(format!("{} ", event.metadata().level()));
         event.record(&mut fields);
-        self.0.lock().unwrap().push(fields.0);
+        EVENTS.with_borrow_mut(|events| events.push(fields.0));
     }
 
     fn enter(&self, _: &span::Id) {}
@@ -556,16 +559,14 @@ async fn a_pass_logs_one_line_with_its_counts() {
         upload(&key_with(undated), "d", None),
         upload("blobs/strange", "e", old),
     ]);
-    let events = Events::default();
-    let guard = tracing::subscriber::set_default(events.clone());
+    record_events();
 
     sweep(&f, &store).await;
 
-    drop(guard);
     assert_eq!(
-        *events.0.lock().unwrap(),
+        EVENTS.take(),
         [
-            "message=blob unknown uploads sweep pass finished;scanned=6;queued=2;young=1;known=1;\
+            "INFO message=blob unknown uploads sweep pass finished;scanned=6;queued=2;young=1;known=1;\
           strange=1;undated=1;"
         ]
     );
