@@ -38,6 +38,7 @@ afterEach(() => {
 const GONE = 'That version is no longer there. This is the current list.';
 const heading = () => screen.getByRole('heading', { level: 3 }).textContent;
 const download = () => screen.getByRole('button', { name: 'Download' });
+const button = (name: string) => screen.getByRole('button', { name });
 
 /** Holds the write, then answers that the version is gone, as every list read after it does. */
 function goneLate(method: string, ending: RegExp, versionId: string) {
@@ -56,6 +57,19 @@ function goneLate(method: string, ending: RegExp, versionId: string) {
     return { ...page, data: page.data.filter((version) => version.id !== versionId) };
   };
   return { script, release: () => act(async () => release()) };
+}
+
+/** A restore of version 1 that was started and then cancelled; the answer is still to come. */
+async function cancelledRestore() {
+  const w = await threeVersions();
+  const [, , first] = (await listFileVersions(w.alex.transport, w.file.id)).data;
+  const write = goneLate('POST', RESTORE, first.id);
+  const seen = await openPanel(w.alex, w.file.id, write.script);
+  await click(await row(1));
+  await press('Restore this version');
+  await click(button('Restore this version'));
+  await click(button('Cancel'));
+  return { seen, release: write.release };
 }
 
 /** The answer is in and the list is read again: what was on the screen is still there. */
@@ -110,5 +124,23 @@ describe('a version gone while its change was on the way', () => {
     await write.release();
     // The age rule already took the oldest one, so only the current version is left.
     await onlyTold(2, 1);
+  });
+});
+
+describe('the preview of a version that was told gone', () => {
+  it('offers no change to it and keeps saying it is gone', async () => {
+    const { seen, release } = await cancelledRestore();
+    download().focus();
+    await release();
+    await onlyTold(1, 2);
+    const sent = seen.requests.length;
+
+    for (const name of ['Restore this version', 'Keep forever']) {
+      expect(button(name).getAttribute('aria-disabled')).toBe('true');
+      await click(button(name));
+    }
+    expect(screen.queryByRole('button', { name: 'Cancel' }) === null).toBe(true);
+    expect(seen.requests.length).toBe(sent);
+    expect(screen.getByText(GONE).getAttribute('role')).toBe('alert');
   });
 });
