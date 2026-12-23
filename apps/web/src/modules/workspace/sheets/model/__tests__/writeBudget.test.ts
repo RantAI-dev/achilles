@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import * as Y from 'yjs';
 import { done, type Measure, measure, open, seededDoc } from './helpers';
 
 /** The numbers of W4, with the byte limit halved. */
@@ -50,5 +51,67 @@ describe('every update stays within rule W4', () => {
     for (let i = 0; i < 5_000; i += 1) model.actions.setCells('s1', [[1, 1, i]]);
     expect(model.view('s1').cellAt(1, 1)).toBe(4_999);
     withinW4(found);
+  }, 60_000);
+});
+
+/** Many entries of one key in one batch, as writers who were offline leave them. */
+function repeated(values: readonly (number | string)[]): Y.Doc {
+  const doc = seededDoc();
+  const batch = new Y.Array<[string, number | string]>();
+  (doc.getMap<Y.Map<unknown>>('sheets').get('s1')?.get('cells') as Y.Array<unknown>).push([batch]);
+  batch.push(values.map((value): [string, number | string] => ['r1:c1', value]));
+  return doc;
+}
+
+/** What another client reads in the first cell after each update. */
+function seenByOthers(doc: Y.Doc): unknown[] {
+  const replica = new Y.Doc();
+  Y.applyUpdate(replica, Y.encodeStateAsUpdate(doc));
+  const { model } = open({}, replica);
+  const seen: unknown[] = [];
+  doc.on('update', (update: Uint8Array) => {
+    Y.applyUpdate(replica, update, 'remote');
+    seen.push(model.view('s1').cellAt(1, 1));
+  });
+  return seen;
+}
+
+describe('a key with more entries than a transaction may delete', () => {
+  const many = Array.from({ length: 900 }, (_, i) => i);
+
+  test('is written over several updates, and reads right after each', async () => {
+    for (const written of ['new', null]) {
+      const doc = repeated(many);
+      const { model } = open({}, doc);
+      const found = measure(doc);
+      const seen = seenByOthers(doc);
+      const view = model.view('s1');
+      await done(model.actions.setCells('s1', [[1, 1, written], [1, 2, 'beside'], [2, 1, 'below']]));
+      expect(view.cellAt(1, 1)).toBe(written ?? undefined);
+      expect(seen.filter((value) => value !== 899 && value !== (written ?? undefined))).toEqual([]);
+      await done(model.undo());
+      expect([view.cellAt(1, 1), view.cellAt(1, 2), view.cellAt(2, 1)]).toEqual([899, undefined, undefined]);
+      expect(seen.filter((value) => value !== 899 && value !== (written ?? undefined))).toEqual([]);
+      withinW4(found);
+    }
+  });
+
+  test('is split by the bytes of all its entries', async () => {
+    const doc = repeated(Array.from({ length: 6 }, (_, i) => `${i}${'é'.repeat(30_000)}`));
+    const { model } = open({}, doc);
+    const found = measure(doc);
+    await done(model.actions.setCells('s1', [[1, 1, 'new']]));
+    await done(model.undo());
+    withinW4(found);
+  });
+
+  test('counts every entry it takes away towards the limit of cells', async () => {
+    const doc = repeated([1, 2, 3]);
+    const batch = new Y.Array<[string, number]>();
+    (doc.getMap<Y.Map<unknown>>('sheets').get('s1')?.get('cells') as Y.Array<unknown>).push([batch]);
+    batch.push(Array.from({ length: 249_999 }, (_, i): [string, number] => [`x${i}:c1`, 1]));
+    const { model } = open({}, doc);
+    // Two entries fewer for the first cell, one more for the second.
+    expect(model.actions.setCells('s1', [[1, 1, 2], [1, 2, 1]])).toEqual({ done: true });
   }, 60_000);
 });

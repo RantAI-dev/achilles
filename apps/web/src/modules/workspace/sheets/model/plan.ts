@@ -2,6 +2,7 @@
 // stay within the numbers of rule W4, undo included, and keeps the structure out of undo (W2).
 import * as Y from 'yjs';
 import type { BookMirror } from './bookMirror';
+import type { EntryList } from './entryList';
 import { BATCH_ENTRIES, BATCH_IDS, BATCH_ITEMS_WITH_DELETED, TRANSACTION_BYTES, TRANSACTION_ITEMS } from './limits';
 import type { EntryKind } from './sheetMirror';
 
@@ -31,6 +32,24 @@ export function itemsHeld(list: { _start: Y.Item | null }): number {
 
 const encoder = new TextEncoder();
 const bytesOf = (value: unknown): number => encoder.encode(JSON.stringify(value)).length;
+
+/** The bytes of the entries of a key: what an undo of deleting them puts back. */
+const entryBytes = (key: string, values: readonly unknown[]): number =>
+  values.reduce((sum: number, value) => sum + key.length + bytesOf(value), 0);
+
+/** How many of the oldest entries of a key one transaction can delete, when it cannot delete all. */
+function excess(list: EntryList<unknown>, key: string): number {
+  const values = list.entries(key);
+  if (values.length < TRANSACTION_ITEMS && (values.length < 2 || entryBytes(key, values) <= TRANSACTION_BYTES)) return 0;
+  let count = 1;
+  let bytes = entryBytes(key, [values[0]]);
+  while (count < Math.min(values.length - 1, TRANSACTION_ITEMS)) {
+    bytes += entryBytes(key, [values[count]]);
+    if (bytes > TRANSACTION_BYTES) break;
+    count += 1;
+  }
+  return count;
+}
 
 interface Target {
   batch: Y.Array<unknown>;
@@ -80,6 +99,34 @@ class Pending {
   }
 }
 
+/** Deletes the items of a batch that `gone` names, from the end and a run at a time. */
+function deleteWhere(batch: Y.Array<unknown>, gone: (key: string) => boolean): void {
+  const items = batch.toArray() as [string, unknown][];
+  const marked = items.map(([key]) => gone(key));
+  let end = -1;
+  for (let i = items.length - 1; i >= -1; i -= 1) {
+    const goes = i >= 0 && marked[i];
+    if (goes && end < 0) end = i;
+    else if (!goes && end >= 0) {
+      batch.delete(i + 1, end - i);
+      end = -1;
+    }
+  }
+}
+
+/** Deletes the first `count` entries of a key: never the one that reads, which comes last. */
+function deleteOldest(batches: readonly Y.Array<unknown>[], key: string, count: number): void {
+  let left = count;
+  for (const batch of batches) {
+    deleteWhere(batch, (held) => {
+      if (held !== key || left === 0) return false;
+      left -= 1;
+      return true;
+    });
+    if (left === 0) return;
+  }
+}
+
 /** Deletes every entry of the written keys that the list holds now (W1). */
 function deleteKeys({ holding, writes }: ListWrites): void {
   if (!holding) return;
@@ -91,19 +138,7 @@ function deleteKeys({ holding, writes }: ListWrites): void {
       else batches.set(batch, new Set([key]));
     }
   }
-  for (const [batch, keys] of batches) {
-    const items = batch.toArray() as [string, unknown][];
-    let end = -1;
-    // From the end, a run at a time.
-    for (let i = items.length - 1; i >= -1; i -= 1) {
-      const gone = i >= 0 && keys.has(items[i][0]);
-      if (gone && end < 0) end = i;
-      else if (!gone && end >= 0) {
-        batch.delete(i + 1, end - i);
-        end = -1;
-      }
-    }
-  }
+  for (const [batch, keys] of batches) deleteWhere(batch, (key) => keys.has(key));
 }
 
 /** What a list gets appended: entries, or ids. */
@@ -244,10 +279,17 @@ export function* transactions(
     for (const [key, value] of step.writes) {
       const list = book.all.get(step.sheet)?.[step.list];
       if (!list) break;
-      const old = list.values.get(key);
-      const items = list.holding(key).length + (value === null ? 0 : 1);
+      // A key with more entries than one transaction may delete loses the older ones first.
+      for (let count = excess(list, key); count > 0; count = excess(list, key)) {
+        yield* flush();
+        const batches = list.holding(key);
+        pending.add(true, count, 0, entryBytes(key, list.entries(key).slice(0, count)));
+        pending.work.push(() => deleteOldest(batches, key, count));
+        yield* flush();
+      }
+      const items = list.count(key) + (value === null ? 0 : 1);
       const bytes = value === null ? 0 : key.length + bytesOf(value);
-      const oldBytes = old === undefined ? 0 : key.length + bytesOf(old);
+      const oldBytes = entryBytes(key, list.entries(key));
       if (!pending.fits(true, items, bytes, oldBytes)) yield* flush();
       pending.add(true, items, bytes, oldBytes);
       listFor()?.writes.set(key, value);
