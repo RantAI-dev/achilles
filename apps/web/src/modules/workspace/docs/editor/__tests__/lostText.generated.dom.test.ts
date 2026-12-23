@@ -12,7 +12,8 @@ describe('text lost to overlapping changes', () => {
   afterAll(() => console.log(JSON.stringify(totals)));
   const seeds = Array.from({ length: 60 }, (_, index) => 1 + index);
   // Seeds that once failed. 5019: a deletion arrived before the move whose old place it took.
-  const found = [5019];
+  // 5049: the editor wrote back while an update was applied, and what it deleted was forgotten.
+  const found = [5019, 5049];
   test.each([...seeds, ...found])('is all reported and only it (seed %d)', async (seed) => {
     expect(await run(seed)).toEqual({ visible: [], unasked: [], unreported: [], apart: [] });
   });
