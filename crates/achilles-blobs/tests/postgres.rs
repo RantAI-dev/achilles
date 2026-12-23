@@ -21,8 +21,12 @@ mod exports;
 mod guards;
 #[path = "postgres/mime_guard.rs"]
 mod mime_guard;
+#[path = "postgres/multipart.rs"]
+mod multipart;
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
+#[path = "support/r2_mock.rs"]
+mod r2_mock;
 #[path = "postgres/reclaim_post_commit.rs"]
 mod reclaim_post_commit;
 #[path = "postgres/server_object.rs"]
