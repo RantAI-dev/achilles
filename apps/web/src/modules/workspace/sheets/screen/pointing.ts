@@ -19,7 +19,7 @@ const PLAIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** A name that reads as a cell or a line has to be quoted. */
 const LIKE_A_CELL = /^([A-Za-z]{1,3}\d+|[Rr]\d*[Cc]\d*)$/;
 
-const quoted = (sheet: string) => (PLAIN_NAME.test(sheet) && !LIKE_A_CELL.test(sheet) ? sheet : `'${sheet.replaceAll("'", "''")}'`);
+export const quoted = (sheet: string) => (PLAIN_NAME.test(sheet) && !LIKE_A_CELL.test(sheet) ? sheet : `'${sheet.replaceAll("'", "''")}'`);
 
 export function referenceTo(area: Area, size: { rowCount: number; colCount: number }, merges: readonly Area[], sheet?: string): string {
   const { top, left, bottom, right } = area;
