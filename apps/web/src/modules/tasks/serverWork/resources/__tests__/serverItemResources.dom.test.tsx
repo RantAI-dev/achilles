@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -183,9 +184,9 @@ describe('Server Work item resources', () => {
     expect(screen.getByText('Restricted source')).toBeTruthy();
     expect(container.innerHTML).not.toContain(RESTRICTED_ID);
     expect(container.innerHTML).not.toContain('Secret restricted title');
-    expect(screen.queryByRole('button', { name: /Open original Secret/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Unlink Product Team' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Unlink Restricted source' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open original Secret/ }));
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink Product Team' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink Restricted source' }));
     expect(screen.getAllByRole('button', { name: /^Unlink / })).toHaveLength(1);
 
     await user.click(screen.getByRole('button', { name: 'Open original Product Team' }));
@@ -204,7 +205,7 @@ describe('Server Work item resources', () => {
     });
 
     await user.click(screen.getByRole('button', { name: 'Unlink Launch sync' }));
-    await waitFor(() => expect(screen.queryByText('Launch sync')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Launch sync')));
     expect(screen.getByText('Product Team')).toBeTruthy();
     expect(screen.getByText('Restricted source')).toBeTruthy();
     expect(screen.getByText(/Reference removed/)).toBeTruthy();
@@ -312,9 +313,9 @@ describe('Server Work item resources', () => {
     await user.click(container);
     expect(latestApp!.activeAssetId).toBe(DOC_ID);
 
-    expect(screen.queryByRole('button', { name: /Open original Launch mail/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open original Launch mail/ }));
     expect(screen.getByRole('button', { name: 'Open Mail Launch mail' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Open .*Hidden meeting/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open .*Hidden meeting/ }));
   }, 20000);
 
   it('denies navigation to a source whose module is hidden for the viewer', async () => {
@@ -340,7 +341,7 @@ describe('Server Work item resources', () => {
       </QueryClientProvider>
     );
     expect(await screen.findByText('Product Team')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Open original Product Team/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open original Product Team/ }));
   }, 20000);
 
   it('reloads on a version conflict and shows a clear error without removing the reference', async () => {

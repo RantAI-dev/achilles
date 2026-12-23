@@ -168,13 +168,6 @@ interface RouteEntry {
   methods: Record<string, ResolvedMethod>;
 }
 
-const MEETING_ROUTES: RouteEntry[] = MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-const CALL_ROUTES: RouteEntry[] = CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-const CALENDAR_ROOM_ROUTES: RouteEntry[] = CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) =>
-  route(pattern, caller, methods)
-);
-const WORKSPACE_ROUTES: RouteEntry[] = WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods));
-
 const ROUTES: RouteEntry[] = [
   ...WORK_ROUTES.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/auth/me', false, { GET: handleMe }),
@@ -286,7 +279,7 @@ const ROUTES: RouteEntry[] = [
     PATCH: handlePatchHoliday,
     DELETE: handleDeleteHoliday,
   }),
-  ...CALENDAR_ROOM_ROUTES,
+  ...CALENDAR_ROOM_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/v1/calendar/events', true, {
     GET: handleListEvents,
     POST: handleCreateEvent,
@@ -308,9 +301,9 @@ const ROUTES: RouteEntry[] = [
   }),
   route('/v1/calendar/free-busy', true, { POST: handleFreeBusy }),
   route('/v1/calendar/availability/:userId', true, { GET: handleUserAvailability }),
-  ...MEETING_ROUTES,
-  ...CALL_ROUTES,
-  ...WORKSPACE_ROUTES,
+  ...MEETING_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
+  ...CALL_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
+  ...WORKSPACE_ROUTE_SPECS.map(([pattern, caller, methods]) => route(pattern, caller, methods)),
   route('/demo-uploads/:blobId', false, { PUT: handleDemoBlobUpload }),
   route('/demo-downloads/:blobId', false, { GET: handleDemoBlobDownload }),
 ];

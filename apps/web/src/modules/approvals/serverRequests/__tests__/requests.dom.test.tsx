@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { scriptedRuntime, envelope, tick } from '../../../../auth/__tests__/fakeServer';
@@ -65,7 +66,7 @@ describe('ServerRequests list states and isolation', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Submitted' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Inbox' }));
     expect(await screen.findByText('Access to these requests was removed.')).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Visible first' })).toBeNull();
+    expectAbsent(screen.queryByRole('heading', { name: 'Visible first' }));
 
     routes['GET /v1/requests?queue=inbox'] = () => page([requestFixture({ id: '0193b2c4-7a1e-7c3f-9d2a-5e8f1b6c4604', title: 'Back again' })]);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -111,8 +112,8 @@ describe('ServerRequests list states and isolation', () => {
     const rendered = render(view);
 
     expect(await screen.findByText('Engineering intake item')).toBeTruthy();
-    expect(screen.queryByText('Marketing intake item')).toBeNull();
-    expect(screen.queryByRole('tab', { name: 'Inbox' })).toBeNull();
+    expectAbsent(screen.queryByText('Marketing intake item'));
+    expectAbsent(screen.queryByRole('tab', { name: 'Inbox' }));
     expect(screen.getByRole('heading', { name: 'Team inbox' })).toBeTruthy();
     expect(screen.getByText('Engineering', { selector: 'p' })).toBeTruthy();
     expect(calls.map((call) => call.key)).toContain(`GET /v1/requests?queue=team&teamId=${TEAM_ENG}`);
@@ -128,7 +129,7 @@ describe('ServerRequests list states and isolation', () => {
       await tick(10);
     });
     expect(await screen.findByText('Marketing intake item')).toBeTruthy();
-    expect(screen.queryByText('Engineering intake item')).toBeNull();
+    expectAbsent(screen.queryByText('Engineering intake item'));
     expect(screen.getByText('Marketing', { selector: 'p' })).toBeTruthy();
     await waitFor(() => expect(calls.map((call) => call.key)).toContain(`GET /v1/requests?queue=team&teamId=${TEAM_MKT}`));
   });

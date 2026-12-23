@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
@@ -183,7 +184,7 @@ describe('CreateWorkTeamDialog', () => {
       hold.release?.();
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
-    expect(screen.queryByRole('dialog', { name: 'New team' })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: 'New team' }));
     const state = screen.getByTestId('create-state');
     expect(state.dataset.link).toContain(`${Q4L}|${NEW_TEAM}|Delivery|${ALEX}|{"${ALEX}":"Team lead"}`);
     expect(state.dataset.page).toBe(`team:${NEW_TEAM}`);
@@ -202,7 +203,7 @@ describe('CreateWorkTeamDialog', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
-    expect(screen.queryByRole('dialog', { name: 'New team' })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: 'New team' }));
     expect(calls.find((c) => c.key === 'POST /v1/teams')?.body).toMatchObject({
       name: 'Independent Guild',
       autoSpace: false,
@@ -239,7 +240,7 @@ describe('CreateWorkTeamDialog', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 250));
     });
-    expect(screen.queryByRole('dialog', { name: 'New team' })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: 'New team' }));
     expect(screen.getByTestId('create-state').dataset.assigned).toBe(NEW_TEAM);
     expect(screen.getByTestId('create-state').dataset.page).toBe('');
   }, 25000);

@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { emptyExplorer } from '../../contract';
@@ -100,9 +101,9 @@ describe('ExplorerControls quick filters', () => {
 
   it('avoids the legacy Filter, Display options and Reset button names', () => {
     renderExplorer();
-    expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Display options' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Reset' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Filter' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Display options' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Reset' }));
     expect(screen.getByRole('button', { name: 'Add filter' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Advanced search' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Group' })).toBeTruthy();
@@ -129,7 +130,7 @@ describe('ExplorerControls advanced dialog', () => {
     fireEvent.change(within(condition).getByLabelText('Operator'), { target: { value: 'IN' } });
     const search = within(condition).getByLabelText('Search values');
     fireEvent.change(search, { target: { value: 'growth' } });
-    expect(within(condition).queryByLabelText('Q4 Launch')).toBeNull();
+    expectAbsent(within(condition).queryByLabelText('Q4 Launch'));
     fireEvent.click(within(condition).getByRole('checkbox', { name: 'Growth team' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }));
 
@@ -140,7 +141,7 @@ describe('ExplorerControls advanced dialog', () => {
       op: 'IN',
       values: ['tm1'],
     });
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(screen.getByRole('button', { name: 'Edit filter Team is any of Growth team' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Remove filter Team is any of Growth team' }));
     expect(lastValue(changes).where.children).toEqual([]);
@@ -154,7 +155,7 @@ describe('ExplorerControls advanced dialog', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add condition' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(changes).toHaveLength(0);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
     expect(document.activeElement).toBe(trigger);
 
     fireEvent.click(trigger);
@@ -163,7 +164,7 @@ describe('ExplorerControls advanced dialog', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add condition' }));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(changes).toHaveLength(0);
-    expect(screen.queryByRole('dialog')).toBeNull();
+    expectAbsent(screen.queryByRole('dialog'));
   });
 
   it('supports IS EMPTY without special options, date presets, custom fields and currentUser', () => {
@@ -174,8 +175,8 @@ describe('ExplorerControls advanced dialog', () => {
     let conditions = within(dialog).getAllByRole('group', { name: 'Condition' });
     fireEvent.change(within(conditions[0]!).getByLabelText('Field'), { target: { value: 'team' } });
     fireEvent.change(within(conditions[0]!).getByLabelText('Operator'), { target: { value: 'IS EMPTY' } });
-    expect(within(conditions[0]!).queryByLabelText('Value')).toBeNull();
-    expect(within(conditions[0]!).queryByText('No team')).toBeNull();
+    expectAbsent(within(conditions[0]!).queryByLabelText('Value'));
+    expectAbsent(within(conditions[0]!).queryByText('No team'));
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add condition' }));
     conditions = within(dialog).getAllByRole('group', { name: 'Condition' });
@@ -336,7 +337,7 @@ describe('ExplorerControls grouped criteria and query text', () => {
         field: 'assignee',
         values: ['currentUser()'],
       });
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     } finally {
       if (original) Object.defineProperty(navigator, 'clipboard', original);
       else delete (navigator as unknown as Record<string, unknown>).clipboard;

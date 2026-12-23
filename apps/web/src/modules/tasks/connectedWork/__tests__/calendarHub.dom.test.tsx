@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -104,9 +105,9 @@ describe('WorkHub calendar', () => {
     );
 
     expect(await screen.findByText('December 2026')).toBeTruthy();
-    expect(screen.queryByText('Launch epic')).toBeNull();
-    expect(screen.queryByText('Archived work')).toBeNull();
-    expect(screen.queryByText('Outside work')).toBeNull();
+    expectAbsent(screen.queryByText('Launch epic'));
+    expectAbsent(screen.queryByText('Archived work'));
+    expectAbsent(screen.queryByText('Outside work'));
 
     await user.click(screen.getByRole('button', { name: /Tue, Dec 15 · 2 entries/ }));
     const dialog = await screen.findByRole('dialog');
@@ -144,6 +145,6 @@ describe('WorkHub calendar', () => {
 
     expect(await screen.findByText('Linked meetings')).toBeTruthy();
     expect(await screen.findByText(/weekly product sync/i)).toBeTruthy();
-    expect(screen.queryByText('Roadmap writing')).toBeNull();
+    expectAbsent(screen.queryByText('Roadmap writing'));
   });
 });

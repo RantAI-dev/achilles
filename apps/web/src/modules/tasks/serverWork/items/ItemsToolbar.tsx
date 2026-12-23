@@ -139,7 +139,9 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
     else if (key === 'blocker') onFiltersChange({ ...filters, blocker: '' });
     else onFiltersChange({ ...filters, [key]: '' });
   };
-  const heading = context.mine ? 'My Work' : 'All Work';
+  const bucket = context.personalBucket;
+  const heading = bucket && bucket !== 'all' ? bucket[0].toUpperCase() + bucket.slice(1)
+    : context.mine ? 'My Work' : 'All Work';
 
   return (
     <>

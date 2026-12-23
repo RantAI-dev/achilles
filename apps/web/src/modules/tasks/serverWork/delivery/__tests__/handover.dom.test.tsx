@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { scriptedRuntime } from '../../../../../auth/__tests__/fakeServer';
@@ -58,7 +59,7 @@ describe('ServerDelivery handover', () => {
 
     expect(await screen.findByText('✓ All deliverables are complete.')).toBeTruthy();
     expect(screen.getByText('✓ Required milestones are complete.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Archive project' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Archive project' }));
     const form = screen.getByRole('form', { name: 'Submit handover' });
     await waitFor(() => expect((within(form).getByLabelText('Recipient') as HTMLSelectElement).value).toBe(RECIPIENT));
     fireEvent.change(within(form).getByLabelText('Package summary'), { target: { value: 'Launch delivered' } });
@@ -73,8 +74,8 @@ describe('ServerDelivery handover', () => {
       riskAcceptanceNote: null,
       reviewOn: null,
     });
-    expect(screen.queryByRole('button', { name: 'Accept handover' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Return handover' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept handover' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Return handover' }));
     expect(screen.getByText(/Waiting for Sam Lee to accept or return the handover/)).toBeTruthy();
   });
 
@@ -169,12 +170,12 @@ describe('ServerDelivery handover', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Archive project' }));
     expect((await screen.findAllByText('Archived')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Restoring returns the project to Accepted/).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('form', { name: 'Submit handover' })).toBeNull();
+    expectAbsent(screen.queryByRole('form', { name: 'Submit handover' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Restore project' }));
     expect(await screen.findByText('Project accepted')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Archive project' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Reopen project' })).toBeTruthy();
-    expect(screen.queryByRole('form', { name: 'Submit handover' })).toBeNull();
+    expectAbsent(screen.queryByRole('form', { name: 'Submit handover' }));
     expect(calls.find(call => call.key === 'POST /v1/projects/p/archive')?.body).toEqual({ expectedVersion: 5 });
     expect(calls.find(call => call.key === 'POST /v1/projects/p/restore')?.body).toEqual({ expectedVersion: 6 });
     expect(calls.some(call => call.key === 'GET /v1/projects/p/controls')).toBe(true);

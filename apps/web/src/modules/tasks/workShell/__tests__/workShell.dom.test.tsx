@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import React, { act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -110,7 +111,7 @@ describe('Work shell navigation, focus and views', () => {
     await waitFor(() => expect(app.teams.length).toBeGreaterThan(0));
     expect(await screen.findByRole('heading', { name: 'Achilles' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: /Feature catalog/ })).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
     // Scoped product tabs open the real context hubs, never a global calendar.
     fireEvent.click(screen.getAllByRole('button', { name: 'Calendar' })[0]!);
@@ -188,7 +189,7 @@ describe('Work item inspector, routes and phone', () => {
     expect(within(aside).getByLabelText('Title')).toBeTruthy();
 
     fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: `${task.key} details` })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('complementary', { name: `${task.key} details` })));
     await waitFor(() => expect(window.location.search).toContain('view=all'));
 
     // Open from All Work, then simulate browser back and forward.
@@ -201,7 +202,7 @@ describe('Work item inspector, routes and phone', () => {
       window.history.replaceState(null, '', '/tasks?view=all');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await waitFor(() => expect(screen.queryByRole('complementary', { name: `${task.key} details` })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('complementary', { name: `${task.key} details` })));
     act(() => {
       window.history.replaceState(null, '', itemUrl);
       window.dispatchEvent(new PopStateEvent('popstate'));
@@ -215,7 +216,7 @@ describe('Work item inspector, routes and phone', () => {
     expect(await screen.findByRole('heading', { name: 'Work item unavailable' })).toBeTruthy();
     expect(screen.getByText(/No details are shown/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back to Work' }));
-    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Work item unavailable' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('heading', { name: 'Work item unavailable' })));
     expect(window.location.search).toContain('view=all');
   }, 20000);
 
@@ -251,7 +252,7 @@ describe('Work item inspector, routes and phone', () => {
     const task = SEED_TASKS.find((row) => row.id === visibleTaskId)!;
     const row = await screen.findByRole('button', { name: task.title });
     expect(row.closest('ul[aria-label="Work items"]')).toBeTruthy();
-    expect(document.querySelector('table[aria-label="Work items"]')).toBeNull();
+    expectAbsent(document.querySelector('table[aria-label="Work items"]'));
     fireEvent.click(row);
     const page = await waitFor(() => {
       const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label$="details"]');
@@ -262,7 +263,7 @@ describe('Work item inspector, routes and phone', () => {
     expect(within(page).getAllByText('Product context').length).toBeGreaterThan(0);
     fireEvent.click(within(page).getByRole('button', { name: 'Back to Work' }));
     await act(() => new Promise((resolve) => setTimeout(resolve, 400)));
-    expect(document.querySelector('[role="dialog"][aria-label$="details"]')).toBeNull();
+    expectAbsent(document.querySelector('[role="dialog"][aria-label$="details"]'));
   }, 25000);
 });
 
@@ -319,7 +320,7 @@ describe('Work slots and disabled boundary', () => {
     );
     expect(screen.getByRole('heading', { name: 'Work' })).toBeTruthy();
     expect(screen.getByText(/Nothing was loaded from the server/)).toBeTruthy();
-    expect(screen.queryByText(/\d+ items?/)).toBeNull();
+    expectAbsent(screen.queryByText(/\d+ items?/));
   });
 });
 

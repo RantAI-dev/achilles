@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -124,7 +125,7 @@ describe('API Work Copilot writes', () => {
     expect(firstProject.value).toBe(PROJECT_Q4);
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText('Canceled')).toBeTruthy();
-    expect(screen.queryByLabelText('Draft project')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Draft project'));
     expect(posts).toHaveLength(0);
 
     await ask(user, 'Buat task Cek materi promo tanpa project');
@@ -172,7 +173,7 @@ describe('API Work Copilot writes', () => {
     expect(detailReads).toBe(2);
     expect(writeCalls(mounted.calls)).toEqual([]);
     expect(screen.getByText('Draft stale')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Confirm assign' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Confirm assign' }));
     expect(mounted.queryClient.getQueryState(['work', 'probe'])?.isInvalidated).toBe(true);
   });
 
@@ -186,7 +187,7 @@ describe('API Work Copilot writes', () => {
     await openCopilot(user);
     await ask(user, 'Selesaikan Review onboarding copy');
     expect(await screen.findByText(/work item is unavailable/i)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Confirm complete' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Confirm complete' }));
     expect(writeCalls(hidden.calls)).toEqual([]);
     hidden.view.unmount();
 
@@ -259,7 +260,7 @@ describe('API Work Copilot writes', () => {
     expect(await screen.findByText(/Guests cannot move work/i)).toBeTruthy();
     await ask(user, 'Assign WRK-2 to Ada Owner');
     expect(await screen.findByText(/Guests cannot reassign work/i)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Confirm/ }));
     expect(writeCalls(guest.calls)).toEqual([]);
     guest.view.unmount();
 
@@ -277,7 +278,7 @@ describe('API Work Copilot writes', () => {
     await openCopilot(user);
     await ask(user, 'Assign WRK-2 to Ada Owner');
     expect(await screen.findByText(/cannot change this work item/i)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Confirm assign' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Confirm assign' }));
     expect(writeCalls(readOnly.calls)).toEqual([]);
   });
 
@@ -306,7 +307,7 @@ describe('API Work Copilot writes', () => {
     await screen.findByRole('button', { name: 'Confirm & create' });
     await user.click(screen.getByRole('button', { name: 'Confirm & create' }));
     expect(await screen.findByText(/Couldn't confirm the change/i)).toBeTruthy();
-    expect(screen.queryByText(/Created WRK-9/)).toBeNull();
+    expectAbsent(screen.queryByText(/Created WRK-9/));
     expect(screen.getByRole('button', { name: 'Confirm & create' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Confirm & create' }));
@@ -455,7 +456,7 @@ describe('API Work Copilot writes', () => {
     expect(await screen.findByText(/Which project did you mean/i)).toBeTruthy();
     await ask(user, 'Assign WRK-2 to Jordan');
     expect(await screen.findByText(/Which assignee did you mean/i)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Confirm/ }));
 
     await ask(user, 'Setiap Jumat buat task laporan');
     expect(await screen.findByText(/Recurring or scheduled instructions aren't supported/i)).toBeTruthy();
@@ -467,7 +468,7 @@ describe('API Work Copilot writes', () => {
     expect(await screen.findByText(/can't approve requests or confirm releases/i)).toBeTruthy();
     await ask(user, 'Hapus task WRK-2');
     expect(await screen.findByText(/Deleting or archiving work isn't available/i)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Confirm/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Confirm/ }));
     expect(writeCalls(mounted.calls)).toEqual([]);
   });
 

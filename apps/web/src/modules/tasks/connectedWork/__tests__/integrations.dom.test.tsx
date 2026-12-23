@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -55,7 +56,7 @@ describe('Workspace and Calendar integration entrypoints', () => {
     );
 
     expect(await screen.findByRole('button', { name: 'Open Q4L-201 in Work' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Unlink Q4L-201' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink Q4L-201' }));
 
     act(() => {
       const error = controller!.actions.addItemLink(Q4L_209, {
@@ -69,7 +70,7 @@ describe('Workspace and Calendar integration entrypoints', () => {
 
     await user.click(screen.getByRole('button', { name: 'Unlink Q4L-209' }));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Open Q4L-209 in Work' })).toBeNull()
+      expectAbsent(screen.queryByRole('button', { name: 'Open Q4L-209 in Work' }))
     );
     expect(screen.getByRole('button', { name: 'Open Q4L-201 in Work' })).toBeTruthy();
     expect(latestApp!.tasks.some((task) => task.id === Q4L_209)).toBe(true);
@@ -83,7 +84,7 @@ describe('Workspace and Calendar integration entrypoints', () => {
         <LayerProbe />
       </Providers>
     );
-    expect(screen.queryByLabelText('Work calendar layers')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Work calendar layers'));
 
     act(() => {
       const error = controller!.actions.setCalendarSubscription('project', PROJECT_ID, true);
@@ -99,7 +100,7 @@ describe('Workspace and Calendar integration entrypoints', () => {
     const user = userEvent.setup();
     const remove = screen.getByRole('button', { name: /Remove .* Work layer/ });
     await user.click(remove);
-    await waitFor(() => expect(screen.queryByLabelText('Work calendar layers')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Work calendar layers')));
     expect(latestApp).toBeTruthy();
   });
 });

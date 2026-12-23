@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
@@ -66,7 +67,7 @@ describe('Copilot Work commands', () => {
     const created = latestApp!.tasks.find((task) => task.title === 'Cek harga')!;
     const link = await screen.findByRole('link', { name: 'Open work' });
     expect(link.getAttribute('href')).toBe(`/tasks?item=${encodeURIComponent(created.id)}`);
-    expect(screen.queryByRole('button', { name: 'Confirm & create' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Confirm & create' }));
     expect(latestApp!.tasks.filter((task) => task.title === 'Cek harga')).toHaveLength(1);
   });
 
@@ -99,12 +100,12 @@ describe('Copilot Work commands', () => {
     const before = latestApp!.tasks.length;
     await user.type(input, 'Setiap Jumat buat task laporan{enter}');
     expect(await screen.findByText(/Recurring or scheduled instructions aren't supported/i)).toBeTruthy();
-    expect(screen.queryByLabelText('Draft title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Draft title'));
     expect(latestApp!.tasks).toHaveLength(before);
 
     await user.type(screen.getByLabelText('Ask Copilot'), 'Kirim email status{enter}');
     expect(await screen.findByText(/Sending email or messages from Work commands isn't available/i)).toBeTruthy();
-    expect(screen.queryByLabelText('Draft title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Draft title'));
     expect(latestApp!.tasks).toHaveLength(before);
   });
 
@@ -119,13 +120,13 @@ describe('Copilot Work commands', () => {
     const before = latestApp!.tasks.length;
     await user.type(input, 'Tampilkan blocker{enter}');
     expect(await screen.findByText(/1 blocked|No blocked work/i)).toBeTruthy();
-    expect(screen.queryByLabelText('Draft title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Draft title'));
     expect(latestApp!.tasks).toHaveLength(before);
 
     await user.type(screen.getByLabelText('Ask Copilot'), 'Buat task Batal{enter}');
     await screen.findByLabelText('Draft title');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.queryByLabelText('Draft title')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByLabelText('Draft title')));
     expect(screen.getByText('Canceled')).toBeTruthy();
     expect(latestApp!.tasks.some((task) => task.title === 'Batal')).toBe(false);
   });

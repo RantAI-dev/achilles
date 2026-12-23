@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -300,7 +301,7 @@ describe('Chat message Work API bridge', () => {
     );
 
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
     const captures = requests.filter(
       (request) => request.method === 'POST' && request.path === '/v1/work-captures'
@@ -447,10 +448,10 @@ describe('Chat message Work API bridge', () => {
 
     expect(await screen.findByRole('button', { name: 'Open WRK-1 in Work' })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Open WRK-2 in Work' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Unlink WRK-1' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Unlink WRK-1' }));
     await user.click(screen.getByRole('button', { name: 'Unlink WRK-2' }));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Open WRK-2 in Work' })).toBeNull()
+      expectAbsent(screen.queryByRole('button', { name: 'Open WRK-2 in Work' }))
     );
     expect(screen.getByRole('button', { name: 'Open WRK-1 in Work' })).toBeTruthy();
     const remove = requests.find((request) => request.method === 'DELETE');
@@ -463,7 +464,7 @@ describe('Chat message Work API bridge', () => {
     const radio = await within(dialog).findByRole('radio', { name: /WRK-5/ });
     await user.click(radio);
     await user.click(within(dialog).getByRole('button', { name: 'Link work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(await screen.findByRole('button', { name: 'Open WRK-5 in Work' })).toBeTruthy();
 
     const attach = requests.find(
@@ -629,7 +630,7 @@ describe('Meetings action item Work API bridge', () => {
     expect((titleInput as HTMLInputElement).value).toBe('Follow up with pilot');
     expect(assigneeSelect.value).toBe(TEAMMATE_ID);
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(await screen.findByRole('button', { name: 'Open WRK-7 in Work' })).toBeTruthy();
 
     const capture = requests.find(

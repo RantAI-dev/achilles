@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -106,7 +107,7 @@ describe('ItemResources', () => {
 
     await user.click(screen.getByRole('button', { name: 'Unlink Team Onboarding Guide' }));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /^Team Onboarding Guide/ })).toBeNull()
+      expectAbsent(screen.queryByRole('button', { name: /^Team Onboarding Guide/ }))
     );
     const docResponse = await demoRuntime!.fetch(
       '/v1/workspace/assets/59cd5757-90e0-5c1d-b6c4-0d478fabfd8c',
@@ -132,7 +133,7 @@ describe('ItemResources', () => {
     expect(body.durationMinutes).toBe(45);
     expect(body.startLocal).toBe('2026-12-13T13:00:00');
     expect(String(body.title)).toContain('Review Q4 Product Launch Plan timeline section');
-    expect(screen.queryByRole('button', { name: 'Schedule time' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Schedule time' }));
     expect(latestApp!.tasks.find((row) => row.id === Q4L_201)?.dueDate).toBe('2026-12-01');
     expect(latestApp!.tasks.find((row) => row.id === Q4L_201)?.publishDate).toBeUndefined();
 
@@ -152,8 +153,8 @@ describe('ItemResources', () => {
       </Providers>
     );
     expect(await screen.findByText('Restricted source')).toBeTruthy();
-    expect(screen.queryByText('Secret private doc')).toBeNull();
-    expect(screen.queryByText(/00000000-0000-4000-8000-000000000999/)).toBeNull();
+    expectAbsent(screen.queryByText('Secret private doc'));
+    expectAbsent(screen.queryByText(/00000000-0000-4000-8000-000000000999/));
   });
 
   it('shows a restricted source when Workspace permission is hidden', async () => {
@@ -164,6 +165,6 @@ describe('ItemResources', () => {
       </Providers>
     );
     expect(await screen.findByText('Restricted source')).toBeTruthy();
-    expect(screen.queryByText('Q4 Product Launch Plan')).toBeNull();
+    expectAbsent(screen.queryByText('Q4 Product Launch Plan'));
   });
 });

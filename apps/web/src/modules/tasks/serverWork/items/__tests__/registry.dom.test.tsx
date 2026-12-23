@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -62,7 +63,7 @@ describe('API-mode Work registry', () => {
 
     const search = screen.getByLabelText('Search work list');
     fireEvent.change(search, { target: { value: 'onboarding' } });
-    await waitFor(() => expect(screen.queryByText('Launch campaign')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Launch campaign')));
     expect(screen.getByText('Review onboarding copy')).toBeTruthy();
     expect(screen.getByText('1 item')).toBeTruthy();
 
@@ -94,7 +95,7 @@ describe('API-mode Work registry', () => {
     renderServerItems(server, { props: { mine: true } });
     expect(await screen.findByText('Ship brief')).toBeTruthy();
     expect(calls(server, 'GET', '/v1/work-items')[0]!.search.get('assigneeId')).toBe(OWNER_ID);
-    expect(screen.queryByText('Review onboarding copy')).toBeNull();
+    expectAbsent(screen.queryByText('Review onboarding copy'));
   });
 
   it('shows loading, refused, retryable and empty list states safely', async () => {
@@ -107,7 +108,7 @@ describe('API-mode Work registry', () => {
     const first = renderServerItems(refused);
     expect(await screen.findByText('Work list unavailable')).toBeTruthy();
     expect(screen.getByText('Permission denied.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Retry' }));
     expect(refused.requests.filter((req) => req.pathname === '/v1/work-items')).toHaveLength(1);
     first.unmount();
     resetAllStores();
@@ -218,7 +219,7 @@ describe('API-mode Work registry', () => {
     expect(await screen.findByRole('complementary', { name: /WRK-5 details/ })).toBeTruthy();
     expect(await screen.findByDisplayValue('Launch checklist')).toBeTruthy();
 
-    expect(screen.queryByRole('dialog', { name: 'New work' })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: 'New work' }));
   });
 
   it('defaults creation to the project context and sends explicit no-team values', async () => {

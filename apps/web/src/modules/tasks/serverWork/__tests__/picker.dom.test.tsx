@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, expect, it } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AccessProvider } from '../../../../api/AccessProvider';
@@ -39,7 +40,7 @@ it('uses live options only and scopes the team list to the selected product or p
   expect(screen.queryAllByRole('button', { name: 'Requests' }).length).toBe(0);
   fireEvent.click(screen.getByRole('button', { name: 'All products & projects' }));
   const product = await screen.findByRole('button', { name: 'Focus on Live Product' });
-  expect(screen.queryByRole('button', { name: 'Focus on Q4 Launch' })).toBeNull();
+  expectAbsent(screen.queryByRole('button', { name: 'Focus on Q4 Launch' }));
   fireEvent.click(product);
   await waitFor(() => expect(screen.getByTestId('focus').textContent).toBe('product:a'));
   expect(window.location.search).toBe('?view=all');

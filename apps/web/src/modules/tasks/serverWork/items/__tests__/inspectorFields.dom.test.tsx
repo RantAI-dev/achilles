@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -95,7 +96,7 @@ describe('API-mode Work inspector fields and lifecycle', () => {
       reason: 'Another review pass',
     });
     expect(await within(aside).findByText('Status changed to In review.')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Reopen work' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Reopen work' })));
     expect(view.calls).toEqual([]);
   });
 
@@ -133,7 +134,7 @@ describe('API-mode Work inspector fields and lifecycle', () => {
       props: { itemId: '0193b2c4-9999-7999-8999-999999999999' },
     });
     expect(await screen.findByText('This work item is not available.')).toBeTruthy();
-    expect(screen.queryByLabelText('Title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Title'));
     fireEvent.click(screen.getByRole('button', { name: 'Back to work' }));
     expect(missing.calls).toContain(null);
     missing.unmount();
@@ -152,7 +153,7 @@ describe('API-mode Work inspector fields and lifecycle', () => {
       await view.queryClient.invalidateQueries({ queryKey: ['work'] });
     });
     expect(await screen.findByText('This work item is not available.')).toBeTruthy();
-    expect(screen.queryByDisplayValue('Review onboarding copy')).toBeNull();
+    expectAbsent(screen.queryByDisplayValue('Review onboarding copy'));
   });
 
   it('limits a guest-owned item to allowed updates and comments', async () => {
@@ -161,16 +162,16 @@ describe('API-mode Work inspector fields and lifecycle', () => {
     renderServerItems(server, { props: { itemId: TASK_ID } });
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
     const title = (await within(aside).findByLabelText('Title')) as HTMLTextAreaElement;
-    expect(screen.queryByRole('button', { name: 'New work' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'New work' }));
     expect((within(aside).getByLabelText('Assignee') as HTMLSelectElement).disabled).toBe(true);
     expect((within(aside).getByLabelText('Team') as HTMLSelectElement).disabled).toBe(true);
     expect((within(aside).getByRole('button', { name: 'Save product links' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
-    expect(within(aside).queryByRole('button', { name: 'Save watchers' })).toBeNull();
-    expect(within(aside).queryByLabelText('Add blocker')).toBeNull();
-    expect(within(aside).queryByRole('button', { name: 'Move work' })).toBeNull();
-    expect(within(aside).queryByRole('button', { name: 'Add child' })).toBeNull();
+    expectAbsent(within(aside).queryByRole('button', { name: 'Save watchers' }));
+    expectAbsent(within(aside).queryByLabelText('Add blocker'));
+    expectAbsent(within(aside).queryByRole('button', { name: 'Move work' }));
+    expectAbsent(within(aside).queryByRole('button', { name: 'Add child' }));
 
     fireEvent.change(title, { target: { value: 'Guest follow-up' } });
     fireEvent.click(within(aside).getByRole('button', { name: 'Save changes' }));
@@ -224,7 +225,7 @@ describe('API-mode Work inspector fields and lifecycle', () => {
 
     act(() => bump!());
     expect(await screen.findByRole('status', { name: 'Loading work details' })).toBeTruthy();
-    expect(screen.queryByDisplayValue('Review onboarding copy')).toBeNull();
+    expectAbsent(screen.queryByDisplayValue('Review onboarding copy'));
     await act(async () => {
       release();
     });

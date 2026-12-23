@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -95,7 +96,7 @@ describe('ServerRequests work request triage', () => {
     expect(await screen.findByRole('button', { name: 'Accept & create work' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Accept & create work' }));
     expect(await screen.findByText('You don’t have permission to perform this action.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Open work item/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open work item/ }));
     expect(screen.getAllByText('Waiting for triage').length).toBeGreaterThan(0);
   });
 
@@ -115,7 +116,7 @@ describe('ServerRequests work request triage', () => {
     mountRequests(runtime, { me: member });
     fireEvent.click(await screen.findByRole('button', { name: /Marketing queue request/ }));
     expect(await screen.findByText('Only an authorized reviewer for this queue can triage this request.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Accept & create work' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Accept & create work' }));
   });
 
   it('retries duplicate triage with the same POST key and renders a redacted result safely', async () => {
@@ -155,7 +156,7 @@ describe('ServerRequests work request triage', () => {
 
     expect(await screen.findByText(/Marked duplicate of existing work you can’t access/)).toBeTruthy();
     expect(screen.getAllByText('Duplicate').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Open work item/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open work item/ }));
     const posts = calls.filter((call) => call.key === `POST /v1/work-requests/${pending.id}/decide`);
     expect(posts).toHaveLength(2);
     expect(posts[0].headers['idempotency-key']).toBeTruthy();

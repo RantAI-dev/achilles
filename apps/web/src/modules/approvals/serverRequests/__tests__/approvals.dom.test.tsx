@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { envelope, scriptedRuntime, tick } from '../../../../auth/__tests__/fakeServer';
@@ -116,7 +117,7 @@ describe('ServerRequests formal approvals and fulfillment', () => {
 
     expect(await screen.findByText('Fulfillment confirmed. This request is resolved.')).toBeTruthy();
     expect(screen.getAllByText('Resolved').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: 'Resolve request' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Resolve request' }));
     fireEvent.click(screen.getByRole('button', { name: /Open fulfillment task/ }));
     expect(opened).toEqual([{ kind: 'item', id: fulfilled.resultItemId }]);
 
@@ -301,7 +302,7 @@ describe('ServerRequests formal approvals and fulfillment', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: /Self approval blocked/ }));
     expect(await screen.findByText('Self-approval is disabled for this request.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve request' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Approve request' }));
 
     fireEvent.click(screen.getByRole('button', { name: /Denied decision/ }));
     expect(await screen.findByRole('button', { name: 'Approve request' })).toBeTruthy();
@@ -337,7 +338,7 @@ describe('ServerRequests formal approvals and fulfillment', () => {
     mountRequests(runtime);
     fireEvent.click(await screen.findByRole('button', { name: /Private fulfillment/ }));
     expect(await screen.findByText('The fulfillment task is in a workspace you don’t have access to.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /Open fulfillment task/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open fulfillment task/ }));
     expect(screen.getByRole('button', { name: 'Resolve request' })).toBeTruthy();
   });
 

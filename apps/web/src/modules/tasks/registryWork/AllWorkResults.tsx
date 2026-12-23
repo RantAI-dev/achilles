@@ -48,13 +48,7 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
         .map((row) => itemById.get(row.id))
         .filter((item): item is TaskItem => !!item);
       return (
-        <section key={groupRows[0]?.id ?? label ?? 'all'} aria-label={label || 'All work'} className="space-y-2">
-          {label && (
-            <h2 className="flex items-baseline gap-2 text-[13px] font-semibold text-foreground">
-              {label}
-              <span className="text-[11px] font-normal tabular-nums text-fg-3">{items.length}</span>
-            </h2>
-          )}
+        <div className="space-y-2">
           {layout === 'List' && (
             <AllWorkList
               items={items}
@@ -92,7 +86,7 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
               onOpen={onOpen}
             />
           )}
-        </section>
+        </div>
       );
     }}
   </GroupedResults>

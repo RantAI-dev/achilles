@@ -1,5 +1,7 @@
 import type { PatchWorkItem, WorkItemListQuery } from '../../../../api/clients/work/items';
 
+import type { TasksFilter } from '../../../../store/types';
+
 export type WorkItemChanges = PatchWorkItem['changes'];
 
 export interface WorkScope {
@@ -65,6 +67,7 @@ export interface WorkListContext {
   productId?: string;
   teamId?: string;
   mine?: boolean;
+  personalBucket?: TasksFilter;
 }
 
 export const WORK_PAGE_SIZE = 50;

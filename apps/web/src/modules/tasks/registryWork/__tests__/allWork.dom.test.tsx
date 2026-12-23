@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import React, { useState } from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -198,7 +199,7 @@ describe('All Work registry', () => {
     fireEvent.change(within(dialog).getByLabelText('Project'), { target: { value: '__none__' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply filters' }));
     fireEvent.change(screen.getByLabelText('Search work list'), { target: { value: 'No project alpha' } });
-    await waitFor(() => expect(screen.getByText('1 item')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Matching work' }).textContent).toBe('1 item'));
     fireEvent.click(screen.getByRole('button', { name: 'Display options' }));
     dialog = screen.getByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Group by'), { target: { value: 'Team' } });
@@ -214,11 +215,11 @@ describe('All Work registry', () => {
     expect(screen.getByRole('table', { name: 'Timeline table' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'List' }));
     fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-    expect(screen.queryByText('1 item')).toBeNull();
+    expectAbsent(screen.queryByText('1 item'));
     const savedSelect = screen.getByLabelText('Saved views') as HTMLSelectElement;
     const savedId = [...savedSelect.options].find((option) => option.text === 'No project board')!.value;
     fireEvent.change(savedSelect, { target: { value: savedId } });
-    await waitFor(() => expect(screen.getByText('1 item')).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Matching work' }).textContent).toBe('1 item'));
     expect(screen.getByRole('region', { name: 'No team' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Remove saved view' }));
     expect([...(screen.getByLabelText('Saved views') as HTMLSelectElement).options].every((option) => option.text !== 'No project board')).toBe(true);

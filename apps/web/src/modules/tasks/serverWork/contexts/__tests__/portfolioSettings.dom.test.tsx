@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ServerDestination } from '../../contract';
@@ -186,8 +187,8 @@ it('loads paginated portfolio, filters search/archive, retries product creation 
   await screen.findByText('Alpha Product');
   await screen.findByText('Beta Product');
   await screen.findByText('Apollo Launch');
-  expect(screen.queryByText('Archived Product')).toBeNull();
-  expect(screen.queryByText('Old Project')).toBeNull();
+  expectAbsent(screen.queryByText('Archived Product'));
+  expectAbsent(screen.queryByText('Old Project'));
 
   fireEvent.click(screen.getByRole('button', { name: /Include archived/ }));
   await screen.findByText('Archived Product');
@@ -196,7 +197,7 @@ it('loads paginated portfolio, filters search/archive, retries product creation 
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search portfolio' }), {
     target: { value: 'Beta' },
   });
-  await waitFor(() => expect(screen.queryByText('Alpha Product')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByText('Alpha Product')));
   expect(screen.getByText('Beta Product')).toBeTruthy();
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search portfolio' }), {
     target: { value: '' },
@@ -424,11 +425,11 @@ it('patches project settings and replaces product links with all/selected items 
 
   fireEvent.click(screen.getByRole('button', { name: 'Save link' }));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Save link' })).toBeNull(),
+    expectAbsent(screen.queryByRole('button', { name: 'Save link' })),
   );
   await screen.findByText('Beta Product');
 
   fireEvent.click(screen.getByRole('button', { name: 'Remove link to Linked product' }));
   await waitFor(() => expect(putCount).toBe(3));
-  await waitFor(() => expect(screen.queryByText('Linked product')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByText('Linked product')));
 });

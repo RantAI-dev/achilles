@@ -1,3 +1,4 @@
+import { isExplorer } from '../../workQuery/validation';
 import type {
   NewWorkView,
   PatchWorkView,
@@ -5,13 +6,9 @@ import type {
 } from '../../../../api/clients/work/items';
 import {
   emptyExplorer,
-  type Clause,
   type Explorer,
   type Field,
   type Grouping,
-  type Operator,
-  type Ordering,
-  type Rule,
 } from '../../workQuery/contract';
 import {
   DEFAULT_COLUMNS,
@@ -33,10 +30,6 @@ export interface WorkViewDefinition {
   columns: ColumnPrefs;
 }
 
-const OPERATORS: readonly Operator[] = [
-  '=', '!=', 'IN', 'NOT IN', '~', '!~', '<', '>', '<=', '>=', 'IS EMPTY', 'IS NOT EMPTY',
-];
-const BUCKETS: readonly Grouping['bucket'][] = ['value', 'day', 'week', 'month', 'relative'];
 const LAYOUTS: readonly WorkLayout[] = ['List', 'Board', 'Timeline'];
 
 export const WORK_GROUP_FIELDS: Record<Exclude<WorkGroup, ''>, Field> = {
@@ -82,73 +75,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function sanitizeRule(raw: unknown): Rule | null {
-  if (!isRecord(raw) || raw.kind !== 'rule') return null;
-  if (typeof raw.field !== 'string' || raw.field.trim() === '') return null;
-  if (typeof raw.op !== 'string' || !OPERATORS.includes(raw.op as Operator)) return null;
-  if (!Array.isArray(raw.values) || !raw.values.every((value) => typeof value === 'string')) return null;
-  return {
-    kind: 'rule',
-    field: raw.field as Field,
-    op: raw.op as Operator,
-    values: [...raw.values],
-  };
-}
-
-function sanitizeClause(raw: unknown, depth = 0): Clause | null {
-  if (depth > 32 || !isRecord(raw)) return null;
-  if (raw.kind !== 'all' && raw.kind !== 'any') return null;
-  if (!Array.isArray(raw.children) || raw.children.length > 200) return null;
-  const children: (Rule | Clause)[] = [];
-  for (const child of raw.children) {
-    if (isRecord(child) && (child.kind === 'rule' || child.kind === 'all' || child.kind === 'any')) {
-      const parsed = child.kind === 'rule' ? sanitizeRule(child) : sanitizeClause(child, depth + 1);
-      if (!parsed) return null;
-      children.push(parsed);
-    } else {
-      return null;
-    }
-  }
-  const clause: Clause = { kind: raw.kind, children };
-  if (raw.not === true) clause.not = true;
-  else if (raw.not !== undefined && raw.not !== false) return null;
-  return clause;
-}
-
-function sanitizeOrdering(raw: unknown): Ordering | null {
-  if (!isRecord(raw)) return null;
-  if (typeof raw.field !== 'string' || raw.field.trim() === '') return null;
-  if (raw.direction !== 'asc' && raw.direction !== 'desc') return null;
-  return { field: raw.field as Field, direction: raw.direction };
-}
-
-function sanitizeGrouping(raw: unknown): Grouping | null {
-  const ordering = sanitizeOrdering(raw);
-  if (!ordering || !isRecord(raw)) return null;
-  if (typeof raw.bucket !== 'string' || !BUCKETS.includes(raw.bucket as Grouping['bucket'])) return null;
-  return { ...ordering, bucket: raw.bucket as Grouping['bucket'] };
-}
-
-/** Defensive read of the structured explorer saved in a view; malformed input is ignored. */
 export function parseSavedExplorer(raw: unknown): Explorer | null {
-  if (!isRecord(raw)) return null;
-  const where = sanitizeClause(raw.where);
-  if (!where) return null;
-  if (!Array.isArray(raw.order) || !Array.isArray(raw.groups)) return null;
-  if (raw.order.length > 20 || raw.groups.length > 5) return null;
-  const order: Ordering[] = [];
-  for (const entry of raw.order) {
-    const parsed = sanitizeOrdering(entry);
-    if (!parsed) return null;
-    order.push(parsed);
-  }
-  const groups: Grouping[] = [];
-  for (const entry of raw.groups) {
-    const parsed = sanitizeGrouping(entry);
-    if (!parsed) return null;
-    groups.push(parsed);
-  }
-  return { where, order, groups };
+  return isExplorer(raw) ? structuredClone(raw) : null;
 }
 
 /** Stores definitions only: never evaluated dates, resolved actor IDs or global focus. */

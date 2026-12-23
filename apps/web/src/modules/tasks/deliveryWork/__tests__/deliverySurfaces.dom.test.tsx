@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeAll, describe, expect, it, mock } from 'bun:test';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React, { useMemo, useState } from 'react';
@@ -152,7 +153,7 @@ describe('delivery surfaces', () => {
     fireEvent.click(screen.getByLabelText('Achilles'));
     fireEvent.click(screen.getByLabelText('TokenHub'));
     expect(Boolean(screen.queryByLabelText('Approved budget'))).toBe(false);
-    expect(screen.queryByLabelText('Currency')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Currency'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Create project' }));
 
@@ -265,7 +266,7 @@ describe('delivery surfaces', () => {
       const row = await taskRow(title);
       fireEvent.click(within(row).getByRole('button', { name: 'Approve' }));
       await waitFor(() => {
-        expect(within(row).queryByRole('button', { name: 'Approve' })).toBeNull();
+        expectAbsent(within(row).queryByRole('button', { name: 'Approve' }));
       });
     }
 
@@ -283,7 +284,7 @@ describe('delivery surfaces', () => {
       await clickRowAction(title, 'Complete');
       await waitFor(() => {
         const row = screen.getByText(title).closest('[role="listitem"]') as HTMLElement;
-        expect(within(row).queryByRole('button', { name: 'Complete' })).toBeNull();
+        expectAbsent(within(row).queryByRole('button', { name: 'Complete' }));
       });
     }
 

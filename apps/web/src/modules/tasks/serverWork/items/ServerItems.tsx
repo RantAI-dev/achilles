@@ -38,6 +38,8 @@ import {
   groupFromExplorer,
   groupingForWorkGroup,
 } from './savedViewModel';
+import { inPersonalBucket } from '../personal';
+import type { TasksFilter } from '../../../../store/types';
 import { useAllPages } from './useAllPages';
 import { statusLabel } from './labels';
 import {
@@ -70,6 +72,7 @@ export interface ServerItemsProps {
   itemId?: string;
   onOpen: (itemId: string | null) => void;
   mine?: boolean;
+  personalBucket?: TasksFilter;
   renderResources?: (item: WorkItemDetail) => React.ReactNode;
 }
 
@@ -83,14 +86,12 @@ function ServerItemsApi(props: ServerItemsProps) {
   const projectsQuery = useWorkProjects();
   const productsQuery = useWorkProducts();
 
+  const { personalBucket, openOnly } = props;
   const context = useMemo(
-    () => ({ projectId, productId, teamId, mine }),
-    [projectId, productId, teamId, mine],
+    () => ({ projectId, productId, teamId, mine, personalBucket }),
+    [projectId, productId, teamId, mine, personalBucket],
   );
-  const [filters, setFilters] = useState<WorkFilterState>(() => ({
-    ...DEFAULT_FILTERS,
-    category: props.openOnly ? 'open' : '',
-  }));
+  const [filters, setFilters] = useState<WorkFilterState>(DEFAULT_FILTERS);
   const [layout, setLayout] = useState<WorkLayout>('List');
   const [sort, setSort] = useState<WorkSort>('Due date');
   const [columns, setColumns] = useState<ColumnPrefs>({ ...DEFAULT_COLUMNS });
@@ -104,13 +105,19 @@ function ServerItemsApi(props: ServerItemsProps) {
   const [boardError, setBoardError] = useState('');
   const [boardPendingId, setBoardPendingId] = useState<string | null>(null);
 
-  const itemsQuery = useWorkItemsList(context, filters, sort);
+  const today = localDay();
+  const listFilters = useMemo(() =>
+    openOnly && !filters.category ? { ...filters, category: 'open' } : filters,
+  [openOnly, filters]);
+  const itemsQuery = useWorkItemsList(context, listFilters, sort);
   const items = useMemo<SummaryWithFacets[]>(
     () =>
       flattenPages<SummaryWithFacets>(itemsQuery.data?.pages ?? []).filter(
-        (item) => filters.category !== 'open' || item.typeKey !== 'epic',
+        (item) => (!personalBucket || inPersonalBucket(item, personalBucket, today))
+          && (!(openOnly || filters.category === 'open') ||
+              (item.typeKey !== 'epic' && ['backlog', 'todo', 'in_progress', 'in_review'].includes(item.category))),
       ),
-    [itemsQuery.data, filters.category],
+    [itemsQuery.data, filters.category, openOnly, personalBucket, today],
   );
   const projects = useMemo<WorkProject[]>(
     () => flattenPages<WorkProject>(projectsQuery.data?.pages ?? []),
@@ -132,7 +139,6 @@ function ServerItemsApi(props: ServerItemsProps) {
   const canCreate = !isGuest;
   const canBulkEdit = !isGuest;
 
-  const today = localDay();
   const queryData = useMemo(
     () =>
       buildQueryData(
@@ -160,7 +166,7 @@ function ServerItemsApi(props: ServerItemsProps) {
   );
 
   const needsAllPages =
-    hasCriteria(explorer) || layout === 'Timeline' || loadAllRequested;
+    hasCriteria(explorer) || layout !== 'List' || !!personalBucket || !!openOnly || loadAllRequested;
   const resetKey = useMemo(
     () =>
       JSON.stringify({
@@ -168,10 +174,10 @@ function ServerItemsApi(props: ServerItemsProps) {
         productId,
         teamId,
         mine,
-        filters,
+        filters: listFilters,
         sort,
       }),
-    [projectId, productId, teamId, mine, filters, sort],
+    [projectId, productId, teamId, mine, listFilters, sort],
   );
   const allPages = useAllPages(itemsQuery, needsAllPages, resetKey);
   const allPagesComplete =
@@ -192,7 +198,7 @@ function ServerItemsApi(props: ServerItemsProps) {
   const advancedActive = hasCriteria(explorer);
   const displayGroup = groupFromExplorer(explorer.groups);
 
-  const contextKey = `${projectId ?? ''}|${productId ?? ''}|${teamId ?? ''}|${mine ? '1' : '0'}`;
+  const contextKey = `${projectId ?? ''}|${productId ?? ''}|${teamId ?? ''}|${personalBucket ?? mine}|${openOnly}`;
   const contextKeyRef = useRef(contextKey);
   useEffect(() => {
     if (contextKeyRef.current === contextKey) return;

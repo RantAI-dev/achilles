@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -90,7 +91,7 @@ describe('Meetings action item Work bridge', () => {
     expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe('');
     expect(within(dialog).getByText(/Personal work/)).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
 
     await waitFor(() =>
       expect(latestApp!.tasks.filter((task) => task.title === 'Send launch recap')).toHaveLength(1)
@@ -117,11 +118,11 @@ describe('Meetings action item Work bridge', () => {
     const linkDialog = await screen.findByRole('dialog');
     await user.click(within(linkDialog).getByRole('radio', { name: /Q4L-201/ }));
     await user.click(within(linkDialog).getByRole('button', { name: 'Link work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     expect(await screen.findByRole('button', { name: 'Open Q4L-201 in Work' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Unlink Q4L-201' }));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Open Q4L-201 in Work' })).toBeNull()
+      expectAbsent(screen.queryByRole('button', { name: 'Open Q4L-201 in Work' }))
     );
     expect(latestApp!.tasks.some((task) => task.id === Q4L_201)).toBe(true);
   }, 20000);
@@ -144,7 +145,7 @@ describe('Meetings action item Work bridge', () => {
     expect((within(dialog).getByLabelText('Project') as HTMLSelectElement).value).toBe('');
     expect((within(dialog).getByLabelText('Assignee') as HTMLSelectElement).value).toBe(JORDAN.id);
     await user.click(within(dialog).getByRole('button', { name: 'Create work' }));
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     const created = latestApp!.tasks.find((task) => task.title === 'Follow up with pilot')!;
     expect(created.projectId).toBeUndefined();
     expect(created.assigneeId).toBe(JORDAN.id);
@@ -163,8 +164,8 @@ describe('Meetings action item Work bridge', () => {
       </Providers>
     );
     expect(await screen.findByText('Guest-visible action')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Create work' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Link existing work' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Push to Tasks' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Create work' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Link existing work' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Push to Tasks' }));
   });
 });

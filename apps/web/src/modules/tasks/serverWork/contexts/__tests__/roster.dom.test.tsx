@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, expect, it } from 'bun:test';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ServerDestination } from '../../contract';
@@ -229,7 +230,7 @@ it('manages linked teams, direct contributors, validation, confirmed removal and
   await within(dialog).findByText('Try again.');
   await click(within(dialog).getByRole('button', { name: 'Link team' }));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Link team' })).toBeNull(),
+    expectAbsent(screen.queryByRole('button', { name: 'Link team' })),
   );
   const teamPosts = calls.filter((call) => call.key === 'POST /v1/projects/prj-1/teams');
   expect(teamPosts).toHaveLength(2);
@@ -261,7 +262,7 @@ it('manages linked teams, direct contributors, validation, confirmed removal and
   });
   await click(within(dialog).getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(),
+    expectAbsent(screen.queryByRole('button', { name: 'Save changes' })),
   );
   expect(
     calls.some((call) => call.key === 'PATCH /v1/projects/prj-1/teams/t-alpha'),
@@ -279,7 +280,7 @@ it('manages linked teams, direct contributors, validation, confirmed removal and
   expect(within(dialog).getByText(/Remove Alpha Squad from Apollo Launch\?/)).toBeTruthy();
   await click(within(dialog).getByRole('button', { name: 'Remove team' }));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Remove team' })).toBeNull(),
+    expectAbsent(screen.queryByRole('button', { name: 'Remove team' })),
   );
   expect(
     calls.some(
@@ -298,7 +299,7 @@ it('manages linked teams, direct contributors, validation, confirmed removal and
   await click(within(dialog).getByRole('button', { name: 'Add person' }));
   await within(dialog).findByText('Try again.');
   await click(within(dialog).getByRole('button', { name: 'Add person' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
   const contributorPosts = calls.filter(
     (call) => call.key === 'POST /v1/projects/prj-1/contributors',
   );
@@ -314,7 +315,7 @@ it('manages linked teams, direct contributors, validation, confirmed removal and
   });
   await click(within(dialog).getByRole('button', { name: 'Save changes' }));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull(),
+    expectAbsent(screen.queryByRole('button', { name: 'Save changes' })),
   );
   await screen.findByText('Finance reviewer');
 
@@ -434,8 +435,8 @@ it('hides mutating roster controls when server capabilities deny participation',
   );
   await screen.findByText('Alpha Squad');
   expect(screen.getByText(/Read only/)).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Add team' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Add person' })).toBeNull();
+  expectAbsent(screen.queryByRole('button', { name: 'Add team' }));
+  expectAbsent(screen.queryByRole('button', { name: 'Add person' }));
   expect(
     screen.queryByRole('button', { name: 'Edit Alpha Squad participation' }),
   ).toBeNull();
@@ -464,8 +465,8 @@ it('shows an archived project roster as read only', async () => {
     },
   );
   await screen.findByText(/Archived project · The roster is read only/);
-  expect(screen.queryByRole('button', { name: 'Add team' })).toBeNull();
-  expect(screen.queryByRole('button', { name: 'Add person' })).toBeNull();
+  expectAbsent(screen.queryByRole('button', { name: 'Add team' }));
+  expectAbsent(screen.queryByRole('button', { name: 'Add person' }));
 });
 
 const PRODUCT_ROSTER = {
@@ -534,7 +535,7 @@ it('uses product roster, link and contributor endpoints for a product context', 
     target: { value: 'Product launch' },
   });
   await click(within(dialog).getByRole('button', { name: 'Link team' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
   await screen.findByText('Product launch');
 
   await click(screen.getByRole('button', { name: 'Add person' }));
@@ -546,7 +547,7 @@ it('uses product roster, link and contributor endpoints for a product context', 
     target: { value: 'QA reviewer' },
   });
   await click(within(dialog).getByRole('button', { name: 'Add person' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
   await screen.findByText('QA reviewer');
   expect(callsLog).toHaveLength(2);
   expect(calls.some((call) => call.key === 'POST /v1/products/prod-1/teams')).toBe(true);

@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Grouping, QueryRow } from '../../contract';
@@ -48,7 +49,7 @@ describe('GroupedResults', () => {
     const { calls } = renderGrouped([]);
     expect(calls).toEqual([{ ids: ['a', 'b', 'c'], label: undefined }]);
     expect(screen.getByTestId('leaf-all').textContent).toBe('a,b,c');
-    expect(screen.queryByRole('button', { name: 'Collapse all' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Collapse all' }));
   });
 
   it('renders deduplicated counts, progress and points and toggles each group', () => {
@@ -63,21 +64,21 @@ describe('GroupedResults', () => {
     expect(progress.getAttribute('aria-valuemax')).toBe('2');
     expect(within(none).getByText('1 item')).toBeTruthy();
     expect(within(none).getByText('0 of 1 done')).toBeTruthy();
-    expect(within(none).queryByText(/points/)).toBeNull();
+    expectAbsent(within(none).queryByText(/points/));
 
     expect(screen.getByTestId('leaf-Growth team').textContent).toBe('a,b');
     const collapse = within(growth).getByRole('button', { name: 'Collapse Growth team' });
     expect(collapse.getAttribute('aria-expanded')).toBe('true');
     fireEvent.click(collapse);
     expect(within(growth).getByRole('button', { name: 'Expand Growth team' }).getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByTestId('leaf-Growth team')).toBeNull();
+    expectAbsent(screen.queryByTestId('leaf-Growth team'));
     expect(screen.getByTestId('leaf-No team').textContent).toBe('c');
     fireEvent.click(within(growth).getByRole('button', { name: 'Expand Growth team' }));
     expect(screen.getByTestId('leaf-Growth team').textContent).toBe('a,b');
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
-    expect(screen.queryByTestId('leaf-Growth team')).toBeNull();
-    expect(screen.queryByTestId('leaf-No team')).toBeNull();
+    expectAbsent(screen.queryByTestId('leaf-Growth team'));
+    expectAbsent(screen.queryByTestId('leaf-No team'));
     fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(screen.getByTestId('leaf-Growth team')).toBeTruthy();
     expect(screen.getByTestId('leaf-No team')).toBeTruthy();
@@ -86,7 +87,7 @@ describe('GroupedResults', () => {
   it('remembers collapse state within a grouping and resets it when grouping changes', () => {
     const { rerender, calls } = renderGrouped(teamGroups);
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Growth team' }));
-    expect(screen.queryByTestId('leaf-Growth team')).toBeNull();
+    expectAbsent(screen.queryByTestId('leaf-Growth team'));
 
     rerender(
       <GroupedResults rows={[...rows]} groups={teamGroups} context={testContext}>
@@ -96,7 +97,7 @@ describe('GroupedResults', () => {
         }}
       </GroupedResults>,
     );
-    expect(screen.queryByTestId('leaf-Growth team')).toBeNull();
+    expectAbsent(screen.queryByTestId('leaf-Growth team'));
     expect(screen.getByTestId('leaf-No team')).toBeTruthy();
 
     rerender(
@@ -118,14 +119,14 @@ describe('GroupedResults', () => {
     expect(screen.getByTestId('leaf-web').textContent).toBe('a,b');
     expect(screen.getByTestId('leaf-ui').textContent).toBe('a');
     expect(screen.getByTestId('leaf-No label').textContent).toBe('c');
-    expect(screen.queryByTestId('leaf-Growth team')).toBeNull();
+    expectAbsent(screen.queryByTestId('leaf-Growth team'));
     expect(calls.some((call) => call.label === 'Growth team')).toBe(false);
     expect(within(growth).getByRole('region', { name: 'web' })).toBeTruthy();
 
     fireEvent.click(within(growth).getByRole('button', { name: 'Collapse Growth team' }));
-    expect(screen.queryByTestId('leaf-web')).toBeNull();
-    expect(screen.queryByTestId('leaf-ui')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'web' })).toBeNull();
+    expectAbsent(screen.queryByTestId('leaf-web'));
+    expectAbsent(screen.queryByTestId('leaf-ui'));
+    expectAbsent(screen.queryByRole('region', { name: 'web' }));
     expect(screen.getByTestId('leaf-No label')).toBeTruthy();
   });
 });

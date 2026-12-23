@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
@@ -96,7 +97,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     expect(await screen.findByRole('region', { name: 'Engineering team inbox' })).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: /^Today/ }));
-    await waitFor(() => expect(screen.queryByRole('tablist', { name: 'Team views' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('tablist', { name: 'Team views' })));
     expect(state().dataset.page).toBe('');
     expect(screen.getByTestId('task-view')).toBeTruthy();
 
@@ -137,7 +138,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     expect((await within(addTeam).findByRole('alert')).textContent).toContain('Enter a role for the point of contact.');
     await user.type(within(addTeam).getByRole('textbox', { name: 'Role for Alex Morgan' }), 'Team lead');
     await user.click(within(addTeam).getByRole('button', { name: 'Link team' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add team' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Add team' })));
     expect(await screen.findByText('Campaign delivery')).toBeTruthy();
     expect(screen.getByText('Your role · Team lead')).toBeTruthy();
 
@@ -147,7 +148,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     await user.click(await screen.findByRole('option', { name: /Maya Patel/ }));
     await user.type(within(addPerson).getByLabelText(/Role in Q4 Launch/), 'Legal reviewer');
     await user.click(within(addPerson).getByRole('button', { name: 'Add person' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add person' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Add person' })));
     expect(await screen.findByText('Legal reviewer')).toBeTruthy();
     expect(state().dataset.contributors).toContain(
       'project:cd2950df-214e-5dc4-9888-99cb2f27d926|784de967-6af3-5f40-9bb5-287dd2f528e8|Legal reviewer'
@@ -159,7 +160,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     const confirmPerson = await screen.findByRole('dialog', { name: /Remove Maya Patel from Q4 Launch\?/ });
     expect(confirmPerson.textContent).toContain('Directory membership, access and ACL, assigned work and history stay unchanged.');
     await user.click(within(confirmPerson).getByRole('button', { name: 'Remove contributor' }));
-    await waitFor(() => expect(screen.queryByText('Legal reviewer')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Legal reviewer')));
 
     await user.click(screen.getByRole('button', { name: 'Edit Product & Design participation' }));
     const editLink = await screen.findByRole('dialog', { name: 'Edit participation' });
@@ -167,7 +168,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     const confirmLink = await screen.findByRole('dialog', { name: /Remove Product & Design from Q4 Launch\?/ });
     expect(confirmLink.textContent).toContain('access and ACL');
     await user.click(within(confirmLink).getByRole('button', { name: 'Remove team' }));
-    await waitFor(() => expect(screen.queryByText('Campaign delivery')).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByText('Campaign delivery')));
     expect(screen.getByText('Release readiness')).toBeTruthy();
   }, 30000);
 
@@ -184,7 +185,7 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     await user.type(within(dialog).getByLabelText('Product name'), 'TokenHub');
     await user.click(within(dialog).getByRole('checkbox', { name: /Q4 Launch/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Create product' }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New product' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'New product' })));
     await waitFor(() => expect(state().dataset.focus).toStartWith('product:'));
     expect(state().dataset.productProjects).toBe('cd2950df-214e-5dc4-9888-99cb2f27d926');
     expect(screen.getAllByText('TokenHub').length).toBeGreaterThan(0);
@@ -210,13 +211,13 @@ describe('WorkTeams sidebar and focus surfaces', () => {
       </DemoProvider>
     );
     await user.click(screen.getByRole('button', { name: 'Switch to Jordan' }));
-    expect(screen.queryByRole('button', { name: 'New team' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'New team' }));
     await user.click(screen.getByRole('button', { name: 'All products & projects' }));
     await user.click(await screen.findByRole('button', { name: 'Open Teams for Q4 Launch' }));
     expect(await screen.findByRole('button', { name: 'Add team' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Add team' }));
     const addTeam = await screen.findByRole('dialog', { name: 'Add team' });
-    expect(within(addTeam).queryByRole('button', { name: 'Create new team' })).toBeNull();
+    expectAbsent(within(addTeam).queryByRole('button', { name: 'Create new team' }));
     expect(within(addTeam).getByRole('button', { name: 'Link team' })).toBeTruthy();
   }, 20000);
 
@@ -232,9 +233,9 @@ describe('WorkTeams sidebar and focus surfaces', () => {
     await user.click(screen.getByRole('button', { name: 'All products & projects' }));
     await user.click(await screen.findByRole('button', { name: 'Open Teams for Q4 Launch' }));
     expect(await screen.findByText(/Read only/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add team' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add person' })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Edit .* participation/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Add team' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Add person' }));
+    expectAbsent(screen.queryByRole('button', { name: /Edit .* participation/ }));
     expect(screen.getByText('Jordan Lee')).toBeTruthy();
   }, 20000);
 });

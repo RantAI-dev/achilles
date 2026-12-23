@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -248,7 +249,7 @@ describe('Server Work Schedule time', () => {
     expect(posts[0]?.headers?.['Idempotency-Key']).toBeTruthy();
     expect(posts[1]?.headers?.['Idempotency-Key']).toBe(posts[0]?.headers?.['Idempotency-Key']);
     expect(posts[1]?.body).toEqual(posts[0]?.body);
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Schedule time' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('dialog', { name: 'Schedule time' })));
     expect(await screen.findByText('Focus: Checkout visual regression')).toBeTruthy();
   }, 20000);
 
