@@ -17,15 +17,20 @@ export interface PeerPlace {
 
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 
+const LONGEST_NAME = 80;
+
 const ids = (value: unknown, length: number): value is string[] =>
   Array.isArray(value) && value.length === length && value.every((id) => typeof id === 'string' && ID.test(id));
 
 /** Null for a state that says nothing usable. */
 export function readPresence({ connId, userId, displayName, state }: PeerAwareness): PeerPlace | null {
+  if (typeof connId !== 'string' || typeof userId !== 'string' || typeof displayName !== 'string') return null;
   if (typeof state !== 'object' || state === null) return null;
   const { v, sheet, active, area } = state;
   if (v !== 1 || typeof sheet !== 'string' || !ID.test(sheet) || !ids(active, 2) || !ids(area, 4)) return null;
-  return { connId, userId, name: displayName, sheet, active: active as PeerPlace['active'], area: area as PeerPlace['area'] };
+  // By code points, so that no character is cut in half.
+  const name = [...displayName.slice(0, LONGEST_NAME * 2)].slice(0, LONGEST_NAME).join('');
+  return { connId, userId, name, sheet, active: active as PeerPlace['active'], area: area as PeerPlace['area'] };
 }
 
 /** This person's own state, or null while a part of it has no id. */
