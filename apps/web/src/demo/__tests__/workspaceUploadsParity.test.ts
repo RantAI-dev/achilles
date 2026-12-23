@@ -382,6 +382,35 @@ describe('PUT thumbnail (copies workspace-files 18)', () => {
     expect(res.status).toBe(409);
     expect(await codeOf(res)).toBe('conflict');
   });
+
+  test('a version replaced while the body is read is 409 conflict and stores nothing (commit_thumbnail)', async () => {
+    const { fetch, store } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await photoFile(fetch, alex);
+    const version = store.workspaceFiles.versionsByAsset.get(asset.id)!;
+    const blobs = store.chat.blobs.size;
+    // No highWaterMark, so the pull runs only when the handler reads, after its first checks.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          store.workspaceFiles.versionsByAsset.set(asset.id, { ...version, id: crypto.randomUUID() });
+          controller.enqueue(jpegBytes(100, 100));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await fetch(`/v1/workspace/assets/${asset.id}/thumbnail`, {
+      method: 'PUT',
+      headers: { cookie: alex, 'content-type': 'image/jpeg' },
+      body,
+    });
+    expect(res.status).toBe(409);
+    expect(await codeOf(res)).toBe('conflict');
+    expect(store.chat.blobs.size).toBe(blobs);
+    expect(store.workspaceFiles.versionsByAsset.get(asset.id)!.thumbnailBlobId).toBeNull();
+    expect(store.workspaceFiles.reclaimCounts.size).toBe(0);
+  });
 });
 
 describe('GET download (copies workspace-downloads)', () => {
