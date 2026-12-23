@@ -62,15 +62,17 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     renderServerItems(server);
 
     await screen.findByText('Review onboarding copy');
-    expect(screen.getByText('2 items')).toBeTruthy();
-    expect(calls(server, 'GET', '/v1/work-items')).toHaveLength(1);
+    expect(screen.getByText('4 items')).toBeTruthy();
+    expectAbsent(screen.queryByText('2 items'));
 
     const select = (await screen.findByLabelText('Saved views')) as HTMLSelectElement;
     await waitFor(() => expect([...select.options].some((option) => option.value === 'view-1')).toBe(true));
     await user.selectOptions(select, 'view-1');
 
     await waitFor(() => expect(screen.getByText('3 items')).toBeTruthy());
-    expectAbsent(screen.queryByText('Launch campaign'));
+    // The epic did not match; it stays only to show where its child sits, so it cannot be picked.
+    expect(screen.getByRole('checkbox', { name: 'Select WRK-2' })).toBeTruthy();
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Select WRK-1' }));
     expect(screen.getByText('Review onboarding copy')).toBeTruthy();
     expect(screen.getByText('Ship brief')).toBeTruthy();
     expect(screen.getByText('Personal follow-up')).toBeTruthy();
@@ -137,10 +139,10 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
       return server.json({ data: page, nextCursor: 'stuck' });
     });
     renderServerItems(server);
-    await screen.findByText('Review onboarding copy');
-    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     expect(await screen.findByText('Could not load all matching work')).toBeTruthy();
     expect(screen.getByText(/A work page repeated/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
+    expect(screen.getByText('Could not load all matching work')).toBeTruthy();
     expect(calls(server, 'GET', '/v1/work-items')).toHaveLength(2);
     expectAbsent(screen.queryByText('1 item'));
   });
@@ -191,7 +193,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
       sort: '-priority',
       layout: 'list',
       groupBy: 'team',
-      columns: [],
+      columns: ['priority'],
     });
     const filters = (created.body as { filters: Record<string, unknown> }).filters;
     expect(filters.q).toBe('onboarding');

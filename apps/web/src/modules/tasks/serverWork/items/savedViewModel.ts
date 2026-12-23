@@ -11,7 +11,6 @@ import {
   type Grouping,
 } from '../../workQuery/contract';
 import {
-  DEFAULT_COLUMNS,
   DEFAULT_FILTERS,
   sortFromParam,
   sortToParam,
@@ -199,7 +198,8 @@ export function encodeSavedColumns(columns: ColumnPrefs): string[] {
 }
 
 export function decodeSavedColumns(raw: readonly string[]): ColumnPrefs {
-  const columns: ColumnPrefs = { ...DEFAULT_COLUMNS };
+  // The view lists every column it shows, so one it leaves out stays off whatever the default is.
+  const columns: ColumnPrefs = { start: false, priority: false, labels: false };
   for (const entry of raw) {
     if (entry === 'start') columns.start = true;
     else if (entry === 'priority') columns.priority = true;

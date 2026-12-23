@@ -55,12 +55,15 @@ import { ItemsGroupedResults } from './ItemsResults';
 import { ItemsEmptyPanel, ItemsErrorPanel, WorkUnavailable } from './ItemsStatePanels';
 import { ListSkeleton } from './ItemBits';
 import { CreateWorkDialog } from './CreateWorkDialog';
-import { buildOutline, foldableItems, useOutlineFold } from '../../workOutline';
+import { buildOutline, foldableItems, OutlineToggleAll, useOutlineFold } from '../../workOutline';
 import { outlineSource } from './itemOutline';
 import { useItemMutations } from './useItemMutations';
 import { WorkDetailPanel } from './WorkDetailPanel';
 import { BulkEditDialog } from './BulkEditDialog';
 import { SavedViewsControls } from './SavedViewsControls';
+
+/** Rows a list across projects loads on its own before it asks. */
+const TREE_FILL = 500;
 
 export interface ServerItemsProps {
   projectId?: string;
@@ -160,11 +163,14 @@ function ServerItemsApi(props: ServerItemsProps) {
   );
 
   const contextKey = `${projectId ?? ''}|${productId ?? ''}|${teamId ?? ''}|${personalBucket ?? mine}|${openOnly}`;
-  // A project reads as a tree, and a tree needs every row: a child may sit on a later page.
-  const outline = !!projectId && layout === 'List' && explorer.groups.length === 0;
+  // Work reads as a tree, except in lists of what is due or still open, where the date leads.
+  const outline = layout === 'List' && !mine && !personalBucket && !openOnly;
   const outlineFold = useOutlineFold(`${contextKey}|${app.currentUser.id}`);
   const needsAllPages =
-    outline || hasCriteria(explorer) || layout !== 'List' || !!personalBucket || !!openOnly || loadAllRequested;
+    (outline && !!projectId) || hasCriteria(explorer) || layout !== 'List' || !!personalBucket || !!openOnly || loadAllRequested;
+  // A project loads whole, since a child may sit on a later page. Work across projects has no such
+  // bound, so it fills up to a limit and leaves the rest to "Load more work".
+  const fills = outline && !needsAllPages && items.length < TREE_FILL;
   const resetKey = useMemo(
     () =>
       JSON.stringify({
@@ -177,20 +183,21 @@ function ServerItemsApi(props: ServerItemsProps) {
       }),
     [projectId, productId, teamId, mine, listFilters, sort],
   );
-  const allPages = useAllPages(itemsQuery, needsAllPages, resetKey);
+  const allPages = useAllPages(itemsQuery, needsAllPages || fills, resetKey);
   const allPagesComplete =
     Boolean(itemsQuery.data) &&
     !itemsQuery.hasNextPage &&
     !itemsQuery.isFetchingNextPage;
-  const allPagesError = needsAllPages
-    ? allPages.repeatedCursor
-      ? 'A work page repeated while loading. Results stay hidden until loading can continue safely.'
-      : itemsQuery.isFetchNextPageError ||
+  const allPagesError = allPages.repeatedCursor
+    ? 'A work page repeated while loading. Results stay hidden until loading can continue safely.'
+    : needsAllPages
+      ? itemsQuery.isFetchNextPageError ||
           (itemsQuery.isError && itemsQuery.hasNextPage && items.length > 0)
         ? formatMutationError(itemsQuery.error)
         : null
     : null;
-  const displayReady = !needsAllPages || (allPagesComplete && !allPagesError);
+  const filling = fills && itemsQuery.hasNextPage && !itemsQuery.isFetchNextPageError;
+  const displayReady = !allPagesError && (needsAllPages ? allPagesComplete : !filling);
 
   const selectedCount = selectedIds.size;
   const advancedActive = hasCriteria(explorer);
@@ -311,7 +318,7 @@ function ServerItemsApi(props: ServerItemsProps) {
   const filtersActive = hasActiveFilters(filters) || activeFilterCount(filters, context) > 0;
   const emptyFiltered = filtersActive || advancedActive;
   const loadingAll =
-    needsAllPages &&
+    (needsAllPages || filling) &&
     !displayReady &&
     !initialError &&
     !allPagesError &&
@@ -340,7 +347,7 @@ function ServerItemsApi(props: ServerItemsProps) {
           columns={columns}
           onColumnsChange={setColumns}
           count={displayReady ? filteredItems.length : 0}
-          countPending={needsAllPages && !displayReady}
+          countPending={!displayReady}
           canCreate={canCreate}
           onNewWork={() => openCreate(undefined)}
           projects={projects}
@@ -348,7 +355,14 @@ function ServerItemsApi(props: ServerItemsProps) {
           teams={teams}
           people={people}
           observedTypeKeys={observedTypeKeys}
-          onToggleAll={outline && !emptyFiltered ? () => outlineFold.toggleAll(foldableItems(buildOutline(items.map(outlineSource)))) : undefined}
+          toggleAll={outline && !emptyFiltered && explorer.groups.length === 0 && (
+            <OutlineToggleAll
+              fold={outlineFold}
+              items={foldableItems(buildOutline(items.map(outlineSource)))}
+              compact={!!projectId || !!productId || !!teamId}
+              className="ml-auto max-md:h-11"
+            />
+          )}
           savedViews={
             <SavedViewsControls
               definition={{ filters, explorer, sort, layout, columns }}
@@ -436,6 +450,7 @@ function ServerItemsApi(props: ServerItemsProps) {
                 fold: outlineFold,
                 filtered: emptyFiltered,
                 pool: items,
+                partial: itemsQuery.hasNextPage,
                 onAdd: canCreate ? openCreate : undefined,
               } : undefined}
               getRef={listGetRef}

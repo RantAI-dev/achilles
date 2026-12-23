@@ -30,26 +30,26 @@ export const MAX_LEVEL = 2;
 
 /**
  * Nests `matches` under their parents. `pool` holds everything loaded, so a match whose parent was
- * filtered out still appears below that parent. A row whose parent is unknown stays at the top.
+ * filtered out still appears below that parent. Rows keep the order of `matches`; a parent shown only
+ * for context sits where its first match is. A row whose parent is unknown stays at the top.
  */
 export function buildOutline<T extends OutlineSource>(matches: readonly T[], pool: readonly T[] = matches): OutlineNode<T>[] {
   const known = new Map(pool.map((item) => [item.id, item]));
   for (const item of matches) known.set(item.id, item);
   const matched = new Set(matches.map((item) => item.id));
-  const shown = new Set<string>();
-  for (const match of matches) {
-    let current: T | undefined = match;
-    while (current && !shown.has(current.id)) {
-      shown.add(current.id);
-      current = current.parentId ? known.get(current.parentId) : undefined;
-    }
-  }
   const ordered: T[] = [];
   const added = new Set<string>();
-  for (const item of [...pool, ...matches]) {
-    if (!shown.has(item.id) || added.has(item.id)) continue;
-    added.add(item.id);
-    ordered.push(known.get(item.id)!);
+  for (const match of matches) {
+    if (added.has(match.id)) continue;
+    added.add(match.id);
+    const chain = [match];
+    let parent = match.parentId ? known.get(match.parentId) : undefined;
+    while (parent && !matched.has(parent.id) && !added.has(parent.id)) {
+      added.add(parent.id);
+      chain.unshift(parent);
+      parent = parent.parentId ? known.get(parent.parentId) : undefined;
+    }
+    ordered.push(...chain);
   }
   const nodes = new Map(ordered.map((item) => [item.id, { item, children: [], context: !matched.has(item.id) } as OutlineNode<T>]));
   const roots: OutlineNode<T>[] = [];
