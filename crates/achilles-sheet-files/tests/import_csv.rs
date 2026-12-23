@@ -11,6 +11,7 @@ mod support;
 
 use achilles_office::OfficeError;
 use achilles_sheet_codec::CellContent;
+use achilles_sheet_files::export_csv;
 use support::*;
 
 fn csv(bytes: &[u8]) -> Imported {
@@ -55,6 +56,94 @@ fn empty_lines_stay_rows() {
         let out = csv(file.as_bytes());
         assert_eq!(cell(out.first(), "A2"), Some(&text("a")), "{end:?}");
         assert_eq!(cell(out.first(), "A5"), Some(&text("b")), "{end:?}");
+    }
+}
+
+#[test]
+fn line_ends_of_all_kinds_keep_their_rows() {
+    let mixed = csv(b"x\r\n\r\ny\n\nz");
+    for (at, value) in [("A1", "x"), ("A3", "y"), ("A5", "z")] {
+        assert_eq!(cell(mixed.first(), at), Some(&text(value)), "{at}");
+    }
+    // The line end inside the quotes is part of the field, not a row.
+    let quoted = csv(b"\"x\r\n\"\r\n\r\ny");
+    assert_eq!(cell(quoted.first(), "A1"), Some(&text("x\r\n")));
+    assert_eq!(cell(quoted.first(), "A3"), Some(&text("y")));
+}
+
+#[test]
+fn a_comma_in_a_file_of_semicolons_is_no_decimal_point() {
+    let out = csv(b"a;b\n1,5;2\n");
+    assert_eq!(cell(out.first(), "A2"), Some(&text("1,5")));
+    assert_eq!(cell(out.first(), "B2"), Some(&number(2.0)));
+}
+
+#[test]
+fn a_tie_goes_to_the_first_of_comma_semicolon_and_tab() {
+    let comma = csv(b"a,b;c\n");
+    assert_eq!(cell(comma.first(), "A1"), Some(&text("a")));
+    assert_eq!(cell(comma.first(), "B1"), Some(&text("b;c")));
+    let semicolon = csv(b"a;b\tc\n");
+    assert_eq!(cell(semicolon.first(), "A1"), Some(&text("a")));
+    assert_eq!(cell(semicolon.first(), "B1"), Some(&text("b\tc")));
+}
+
+#[test]
+fn a_number_no_double_holds_stays_text() {
+    let out = csv(b"1e-400,1.5e-320,0,0.00,0e5");
+    let sheet = out.first();
+    assert_eq!(cell(sheet, "A1"), Some(&text("1e-400")));
+    assert_eq!(cell(sheet, "B1"), Some(&text("1.5e-320")));
+    for at in ["C1", "D1", "E1"] {
+        assert_eq!(cell(sheet, at), Some(&number(0.0)), "{at}");
+    }
+}
+
+#[test]
+fn a_text_that_looks_like_a_formula_survives_export_and_a_second_import() {
+    let first = csv(b"=1+1,'x,''y,=");
+    let state = first.update.clone();
+    let sheet = first.first().id.clone();
+    let exported = export_csv(&[sheet], &mut std::io::Cursor::new(state)).unwrap();
+    let second = csv(&exported);
+    for (at, value) in [("A1", "=1+1"), ("B1", "'x"), ("C1", "''y"), ("D1", "=")] {
+        assert_eq!(cell(first.first(), at), Some(&text(value)), "{at}");
+        assert_eq!(cell(second.first(), at), Some(&text(value)), "{at} again");
+    }
+}
+
+#[test]
+fn a_nul_character_is_refused_in_every_encoding() {
+    let utf16 = |encode: fn(u16) -> [u8; 2]| {
+        let units = "\u{feff}a,\0".encode_utf16();
+        units.flat_map(encode).collect::<Vec<u8>>()
+    };
+    let utf32_le = [0xFF, 0xFE, 0, 0, b'a', 0, 0, 0].to_vec();
+    let utf32_be = [0, 0, 0xFE, 0xFF, 0, 0, 0, b'a'].to_vec();
+    for file in [
+        utf16(u16::to_le_bytes),
+        utf16(u16::to_be_bytes),
+        utf32_le,
+        utf32_be,
+    ] {
+        assert_eq!(
+            import("csv", &file).err(),
+            Some(OfficeError::UnsupportedMediaType),
+            "{file:?}"
+        );
+    }
+}
+
+#[test]
+fn utf16_that_does_not_decode_is_invalid() {
+    let odd: &[u8] = &[0xFF, 0xFE, b'a', 0, b'b'];
+    let lone_surrogate: &[u8] = &[0xFF, 0xFE, 0x00, 0xD8];
+    for file in [odd, lone_surrogate] {
+        assert_eq!(
+            import("csv", file).err(),
+            Some(OfficeError::Invalid),
+            "{file:?}"
+        );
     }
 }
 
@@ -119,10 +208,23 @@ fn refusals() {
         import("csv", cells.as_bytes()).err(),
         Some(OfficeError::PayloadTooLarge)
     );
+}
+
+#[test]
+fn a_file_above_the_size_limit_is_refused() {
     // Empty lines alone: nothing but the size is above a limit.
     let file = vec![b'\n'; (10 << 20) + 1];
     assert_eq!(
         import("csv", &file).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+}
+
+#[test]
+fn empty_lines_count_as_rows_of_the_sheet() {
+    let file = "\n".repeat(200_000) + "x\n";
+    assert_eq!(
+        import("csv", file.as_bytes()).err(),
         Some(OfficeError::PayloadTooLarge)
     );
 }

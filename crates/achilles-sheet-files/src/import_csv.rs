@@ -100,7 +100,7 @@ fn separator(text: &str) -> u8 {
     best.1
 }
 
-/// UTF-16 by its byte order mark, else UTF-8, else Windows-1252.
+/// UTF-16 by its byte order mark, else UTF-8, else Windows-1252. NUL is in none of them.
 fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, OfficeError> {
     let wide = |rest: &[u8], unit: fn([u8; 2]) -> u16| {
         let pairs = rest.chunks_exact(2);
@@ -108,15 +108,19 @@ fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, OfficeError> {
             return Err(OfficeError::Invalid);
         }
         let units = pairs.map(|pair| unit(pair.try_into().unwrap_or_default()));
-        char::decode_utf16(units)
+        let text = char::decode_utf16(units)
             .collect::<Result<String, _>>()
-            .map(Cow::Owned)
-            .map_err(|_| OfficeError::Invalid)
+            .map_err(|_| OfficeError::Invalid)?;
+        // As in the other encodings, no text holds it. This also refuses UTF-32.
+        if text.contains('\0') {
+            return Err(OfficeError::UnsupportedMediaType);
+        }
+        Ok(Cow::Owned(text))
     };
     match bytes {
         [0xFF, 0xFE, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => wide(rest, u16::from_be_bytes),
-        // A NUL byte is in no text of the other two encodings.
+        // A NUL byte is a NUL character in both of the other encodings.
         _ if bytes.contains(&0) => Err(OfficeError::UnsupportedMediaType),
         _ => {
             let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
@@ -164,5 +168,7 @@ fn number(field: &str) -> Option<f64> {
         return None;
     }
     let number: serde_json::Number = serde_json::from_str(field).ok()?;
-    number.as_f64().filter(|number| number.is_finite())
+    // Below the smallest normal double a number loses its digits or turns into 0.
+    let zero = mantissa.bytes().all(|b| !b.is_ascii_digit() || b == b'0');
+    number.as_f64().filter(|number| number.is_normal() || zero)
 }
