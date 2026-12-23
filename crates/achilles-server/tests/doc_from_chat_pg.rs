@@ -530,3 +530,33 @@ async fn a_repeat_that_waits_while_its_creator_is_removed_from_the_chat_is_not_f
     assert_eq!((status, body["error"]["code"].as_str()), refused, "{body}");
     world.finish().await;
 }
+
+#[tokio::test]
+async fn two_identical_creates_at_once_make_one_doc_one_grant_and_one_card() {
+    let world = World::new().await;
+    let creator = world.member("dimas").await;
+    let chat = world.channel(&world.owner, "Rollout", &[&creator]).await;
+    let request = || create_doc(&creator, chat, "Rollout checklist").keyed("rollout-1");
+    // The first stops at the chat counter with the key claimed; the second stops at the key.
+    let (mut holder, pid) = world.holder().await;
+    let lock = "SELECT 1 FROM chat_channel_counters WHERE conversation_id = $1 FOR UPDATE";
+    exec(&mut holder, lock, &[chat]).await;
+    let (first_pid, first) = world.behind(pid, request()).await;
+    let (_, second) = world.behind(first_pid, request()).await;
+    commit(holder).await;
+
+    let (first, second) = (first.await.unwrap(), second.await.unwrap());
+    let created = (StatusCode::CREATED, StatusCode::CREATED);
+    assert_eq!((first.0, second.0), created, "{} {}", first.1, second.1);
+    assert_eq!(first.1["asset"]["id"], second.1["asset"]["id"]);
+    let one_each = [
+        "SELECT count(*) FROM workspace_assets WHERE title = 'Rollout checklist' AND org_id = $1",
+        "SELECT count(*) FROM workspace_asset_grants WHERE org_id = $1",
+    ];
+    for sql in one_each {
+        assert_eq!(world.count(sql, world.org_id).await, 1, "{sql}");
+    }
+    let cards = "SELECT count(*) FROM messages WHERE conversation_id = $1 AND kind = 'card'";
+    assert_eq!(world.count(cards, chat).await, 1);
+    world.finish().await;
+}
