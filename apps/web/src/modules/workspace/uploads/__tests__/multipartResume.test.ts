@@ -1,6 +1,8 @@
 // Large uploads that are cancelled, left behind by a reload, or running beside small ones.
 import { QueryClient } from '@tanstack/react-query';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import type { TransportRequest } from '../../../../api/http';
+import { advanceCheck } from '../../../../demo/multipartVerify';
 import { resetAllStores } from '../../../../store/resetRegistry';
 import { driveUploadSession } from '../driveUploadStore';
 import { MULTIPART_MESSAGES, UPLOAD_LIFETIME_MS } from '../multipartRules';
@@ -33,6 +35,7 @@ const COMPLETE = /\/complete$/;
 const PARTS = /\/parts$/;
 const START = /\/v1\/workspace\/uploads\/multipart$/;
 const ATTACH = /\/v1\/workspace\/files$/;
+const UPLOAD = /\/v1\/blobs\/multipart\/[^/]+$/;
 
 /** A queue whose third part hangs, so the server holds parts 1 and 2. */
 async function halfSent(demo: Demo, file = bigFile('interview.wav')) {
@@ -60,6 +63,24 @@ async function reload(demo: Demo, before: ReturnType<Demo['queue']>) {
   const queue = demo.queue();
   await queue.restore(demo.records.list());
   return { queue, id: () => queue.getSnapshot()[0].id };
+}
+
+/** A reload while `complete` is on its way: the row asks for the file, then the server takes it. */
+async function completedAfterReload(demo: Demo) {
+  let sent: TransportRequest | undefined;
+  demo.hooks.before = (req) => {
+    if (!COMPLETE.test(req.path)) return;
+    sent = req;
+    return new Promise<void>(() => {});
+  };
+  const first = demo.queue();
+  first.enqueue([bigFile('interview.wav')], null);
+  await until(() => sent !== undefined, 'the complete');
+  const { queue, id } = await reload(demo, first);
+  await reaches(queue, id(), 'interrupted');
+  demo.hooks.before = undefined;
+  await demo.transport.request({ ...sent!, signal: undefined });
+  return { queue, id: id(), blobId: [...demo.parts.uploads.keys()][0], puts: demo.puts.length };
 }
 
 describe('cancel', () => {
@@ -178,6 +199,44 @@ describe('after a reload', () => {
     queue.wake(before.blobId);
     await reaches(queue, id(), 'done');
     expect(demo.asked('POST', ATTACH)).toHaveLength(1);
+    expect(demo.records.list()).toHaveLength(0);
+  });
+
+  test('a file chosen while the server verifies is attached without another PUT', async () => {
+    const demo = demoUploads();
+    const { queue, id, blobId, puts } = await completedAfterReload(demo);
+    await advanceCheck(demo.store, blobId, false);
+    expect(demo.parts.uploads.get(blobId)!.state).toBe('verifying');
+
+    queue.resume(id, bigFile('interview.wav'));
+    await reaches(queue, id, 'checking');
+    await advanceCheck(demo.store, blobId, false);
+    queue.wake(blobId);
+    await reaches(queue, id, 'done');
+    expect(demo.puts.length).toBe(puts);
+    expect(demo.asked('POST', ATTACH)).toHaveLength(1);
+    expect(demo.records.list()).toHaveLength(0);
+  });
+
+  test('a file chosen when the upload is already ready is attached, also on a retry', async () => {
+    const demo = demoUploads();
+    const { queue, id, blobId, puts } = await completedAfterReload(demo);
+    await demo.check(blobId);
+    let refuse = true;
+    demo.hooks.before = (req) => {
+      if (!refuse || !ATTACH.test(req.path)) return;
+      refuse = false;
+      throw new Error('the attach was lost');
+    };
+
+    queue.resume(id, bigFile('interview.wav'));
+    await reaches(queue, id, 'failed');
+    const asked = demo.asked('GET', UPLOAD).length;
+    queue.retry(id);
+    await reaches(queue, id, 'done');
+    // The file is no longer to be compared, so the retry only attaches.
+    expect(demo.asked('GET', UPLOAD)).toHaveLength(asked);
+    expect(demo.puts.length).toBe(puts);
     expect(demo.records.list()).toHaveLength(0);
   });
 

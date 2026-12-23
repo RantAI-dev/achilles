@@ -272,16 +272,6 @@ async function steps(host: MultipartHost, item: InternalItem): Promise<'done' | 
     state.first = null;
     if (next === null) return 'interrupted';
     step = next;
-  } else if (state.first === 'match') {
-    if (!(await match(host, item))) {
-      item.source = null;
-      item.view.message = MULTIPART_MESSAGES.notSameFile;
-      return 'interrupted';
-    }
-    // Sending takes the one large place, so it waits its turn like any other.
-    state.first = 'refresh';
-    item.resumeStep = 'uploading';
-    return 'queued';
   }
   for (;;) {
     if (item.controller.signal.aborted) throw createAbortError();
@@ -298,7 +288,17 @@ async function steps(host: MultipartHost, item: InternalItem): Promise<'done' | 
     }
     host.emit();
     try {
-      if (step === 'starting') {
+      if (state.first === 'match') {
+        if (!(await match(host, item))) {
+          item.source = null;
+          item.view.message = MULTIPART_MESSAGES.notSameFile;
+          return 'interrupted';
+        }
+        // Sending takes the one large place, so it waits its turn like any other.
+        state.first = 'refresh';
+        item.resumeStep = 'uploading';
+        return 'queued';
+      } else if (step === 'starting') {
         await start(host, item);
         step = 'uploading';
       } else if (step === 'uploading') {
@@ -323,6 +323,11 @@ async function steps(host: MultipartHost, item: InternalItem): Promise<'done' | 
       }
     } catch (err) {
       if (!(err instanceof UploadMoved)) throw err;
+      if (state.first === 'match') {
+        // The server has the whole file; the chosen one was not compared, so nothing reads it.
+        state.first = null;
+        item.source = null;
+      }
       const next = stepFor(err.state);
       if (next === 'failed') throw new UploadRefusedError(MULTIPART_MESSAGES.checkFailed, true);
       if (next === 'expired') throw err;
