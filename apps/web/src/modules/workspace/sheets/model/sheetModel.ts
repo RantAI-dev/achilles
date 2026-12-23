@@ -76,14 +76,15 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     telling = false;
   };
 
-  /** The seed's exact bytes go in before the first edit of an empty document. */
-  const beforeWriting = () => {
+  /** The seed's exact bytes go in before the first edit of an empty document. True when they did. */
+  const beforeWriting = (): boolean => {
     avoidSeedClient(doc);
-    if (seeded) return;
+    if (seeded) return false;
     // The stand-in shows the same already, so there is nothing to tell.
     seeded = true;
     Y.applyUpdate(doc, SHEET_SEED, origins.structure);
     book.load(doc);
+    return true;
   };
 
   const submit = (prepare: () => Prepared): ActionReturn => {
@@ -92,12 +93,14 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     const prepared = prepare();
     if ('refused' in prepared) return prepared;
     return runner.submit((): Run | ActionResult => {
-      const planned = prepared.plan();
+      let planned = prepared.plan();
+      // Nothing is written, not even the seed, for an action that is refused or changes nothing.
+      // A plan made on the stand-in holds its types, so after the seed the plan is made again.
+      if (!('refused' in planned) && sizeOf(planned.steps) > 0 && beforeWriting()) planned = prepared.plan();
       if ('refused' in planned) return planned;
       const result: ActionResult = planned.sheet === undefined ? { done: true } : { done: true, sheet: planned.sheet };
       const total = sizeOf(planned.steps);
       if (total === 0) return result;
-      beforeWriting();
       history.begin();
       const steps = transactions(doc, book, planned.steps, origins, () => history.stopCapturing());
       return { total, large: total > LARGE_ITEMS, steps, result, end: () => history.end() };
