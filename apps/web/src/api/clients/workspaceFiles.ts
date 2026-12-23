@@ -28,16 +28,20 @@ export function attachWorkspaceFile(
   return t.request<AssetResponse>({ method: 'POST', path: '/v1/workspace/files', body, signal });
 }
 
-/** Sets a browser thumbnail on a Drive file: the image bytes travel raw, not JSON. */
+/**
+ * Sets a browser thumbnail on a Drive file: the image bytes travel raw, not JSON. `versionId` is the
+ * version the picture was drawn from; the server refuses it once that version is not the current one.
+ */
 export function setAssetThumbnail(
   t: Transport,
   assetId: string,
+  versionId: string,
   thumbnail: Blob,
   signal?: AbortSignal
 ): Promise<AssetResponse> {
   return t.request<AssetResponse>({
     method: 'PUT',
-    path: `/v1/workspace/assets/${encodeURIComponent(assetId)}/thumbnail`,
+    path: `/v1/workspace/assets/${encodeURIComponent(assetId)}/thumbnail?versionId=${encodeURIComponent(versionId)}`,
     rawBody: { body: thumbnail, contentType: thumbnail.type || 'image/webp' },
     signal,
   });

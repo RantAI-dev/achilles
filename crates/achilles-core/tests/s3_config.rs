@@ -293,3 +293,60 @@ fn debug_output_hides_the_keys() {
     assert!(!shown.contains("local-access-key"), "{shown}");
     assert!(shown.contains("achilles-local"), "{shown}");
 }
+
+#[test]
+fn large_file_settings_come_with_s3_and_default() {
+    assert!(load(&[]).unwrap().large_files.is_none());
+    let large = load(&REQUIRED).unwrap().large_files.expect("s3 configured");
+    assert_eq!(large.multipart_max_size_bytes, 1_073_741_824);
+    assert_eq!(large.media_download_ttl, None);
+    let large = load(&with_required(&[
+        ("ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES", "33554432"),
+        ("ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS", "600"),
+    ]))
+    .unwrap()
+    .large_files
+    .unwrap();
+    assert_eq!(large.multipart_max_size_bytes, 33_554_432);
+    assert_eq!(large.media_download_ttl, Some(Duration::from_secs(600)));
+}
+
+#[test]
+fn large_file_settings_without_the_required_four_are_rejected() {
+    for (name, value) in [
+        ("ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES", "33554432"),
+        ("ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS", "600"),
+    ] {
+        assert_rejects(&[(name, value)], name);
+    }
+}
+
+#[test]
+fn large_file_ranges_include_both_ends_and_reject_outside() {
+    let cases: [(&str, &str, &str, &str, &str); 2] = [
+        (
+            "ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES",
+            "16777216",
+            "4294967296",
+            "16777215",
+            "4294967297",
+        ),
+        (
+            "ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS",
+            "30",
+            "900",
+            "29",
+            "901",
+        ),
+    ];
+    for (name, low, high, below, above) in cases {
+        assert!(load(&with_required(&[(name, low)])).is_ok(), "{name}={low}");
+        assert!(
+            load(&with_required(&[(name, high)])).is_ok(),
+            "{name}={high}"
+        );
+        assert_rejects(&with_required(&[(name, below)]), name);
+        assert_rejects(&with_required(&[(name, above)]), name);
+        assert_rejects(&with_required(&[(name, "ten")]), name);
+    }
+}

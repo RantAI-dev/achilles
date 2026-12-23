@@ -10,7 +10,7 @@ export interface PutBytesOptions {
 }
 
 /** Whether `url` resolves on this origin, where an XHR would send the session cookies. */
-function isSameOriginUrl(url: string): boolean {
+export function isSameOriginUrl(url: string): boolean {
   const loc = (globalThis as { location?: { origin?: string; href?: string } }).location;
   if (!loc?.origin || loc.origin === 'null' || !loc.href) return false;
   try {
@@ -18,6 +18,71 @@ function isSameOriginUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Calls `onProgress` only when the fraction moves, so a repeated event does not repaint. */
+export function progressReporter(onProgress?: (fraction: number) => void): (fraction: number) => void {
+  let last = -1;
+  return (fraction) => {
+    if (fraction !== last) {
+      last = fraction;
+      onProgress?.(fraction);
+    }
+  };
+}
+
+/** An answer to an XHR PUT, or `null` when there was none to read (network lost, or no CORS headers). */
+export type XhrAnswer = { status: number; header(name: string): string | null } | null;
+
+/**
+ * One PUT by XMLHttpRequest, which unlike fetch reports upload progress. The one XHR path of
+ * every upload: callers refuse same-origin targets first and judge the status themselves.
+ */
+export function xhrPut(
+  url: string,
+  options: {
+    method: string;
+    headers: Record<string, string>;
+    body: ArrayBuffer | Blob;
+    signal?: AbortSignal;
+    onFraction: (fraction: number) => void;
+  }
+): Promise<XhrAnswer> {
+  const { method, headers, body, signal, onFraction } = options;
+  return new Promise<XhrAnswer>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onFraction(Math.min(1, event.loaded / event.total));
+      }
+    };
+    const cleanup = () => signal?.removeEventListener('abort', onAbort);
+    const onAbort = () => {
+      xhr.abort();
+      reject(createAbortError());
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    xhr.onload = () => {
+      cleanup();
+      resolve({ status: xhr.status, header: (name) => xhr.getResponseHeader(name) });
+    };
+    xhr.onerror = () => {
+      cleanup();
+      resolve(null);
+    };
+    xhr.onabort = () => {
+      cleanup();
+      reject(createAbortError());
+    };
+    xhr.send(body);
+  });
+}
+
+/** The refusal of a same-origin upload target, the same text as a storage refusal. */
+export function storageRefused(status = 502): ApiError {
+  return new ApiError({ status, code: 'upstream_failed', message: 'Storage refused the upload.' });
 }
 
 /**
@@ -46,50 +111,13 @@ export async function putBytesWithProgress(
     return;
   }
 
-  if (isSameOriginUrl(upload.url)) {
-    throw new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the upload.' });
+  if (isSameOriginUrl(upload.url)) throw storageRefused();
+
+  const report = progressReporter(onProgress);
+  const answer = await xhrPut(upload.url, { method, headers, body: bytes, signal, onFraction: report });
+  if (answer === null) {
+    throw new ApiError({ status: 502, code: 'upstream_failed', message: 'The upload did not reach storage.' });
   }
-
-  let lastFraction = -1;
-  const report = (fraction: number) => {
-    if (fraction !== lastFraction) {
-      lastFraction = fraction;
-      onProgress?.(fraction);
-    }
-  };
-
-  await new Promise<void>((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open(method, upload.url);
-    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) {
-        report(Math.min(1, event.loaded / event.total));
-      }
-    };
-    const cleanup = () => signal?.removeEventListener('abort', onAbort);
-    const onAbort = () => {
-      xhr.abort();
-      reject(createAbortError());
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    xhr.onload = () => {
-      cleanup();
-      if (xhr.status >= 200 && xhr.status < 300) {
-        report(1);
-        resolve();
-      } else {
-        reject(new ApiError({ status: 502, code: 'upstream_failed', message: 'Storage refused the upload.' }));
-      }
-    };
-    xhr.onerror = () => {
-      cleanup();
-      reject(new ApiError({ status: 502, code: 'upstream_failed', message: 'The upload did not reach storage.' }));
-    };
-    xhr.onabort = () => {
-      cleanup();
-      reject(createAbortError());
-    };
-    xhr.send(bytes);
-  });
+  if (answer.status < 200 || answer.status >= 300) throw storageRefused();
+  report(1);
 }

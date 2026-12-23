@@ -2,48 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { ApiError } from '../../../api/errors';
 import type { Transport, TransportRequest } from '../../../api/http';
 import { createBrowserDocDeps } from '../browserDeps';
-
-class FakeWebSocket {
-  static instances: FakeWebSocket[] = [];
-  static throwOnConstruct = false;
-
-  readonly sent: (string | Uint8Array)[] = [];
-  binaryType = '';
-  onopen: (() => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  closed = false;
-
-  constructor(readonly url: string) {
-    if (FakeWebSocket.throwOnConstruct) throw new Error('blocked');
-    FakeWebSocket.instances.push(this);
-  }
-
-  send(data: string | Blob | ArrayBuffer | ArrayBufferView): void {
-    if (typeof data === 'string') this.sent.push(data);
-    else if (data instanceof ArrayBuffer) this.sent.push(new Uint8Array(data));
-    else if (ArrayBuffer.isView(data)) this.sent.push(new Uint8Array(data.buffer, data.byteOffset, data.byteLength).slice());
-  }
-
-  close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.onclose?.({ code: 1000 } as CloseEvent);
-  }
-
-  emitOpen(): void {
-    this.onopen?.();
-  }
-
-  emitMessage(data: ArrayBuffer | Blob): void {
-    this.onmessage?.({ data } as MessageEvent);
-  }
-
-  emitClose(code: number): void {
-    this.closed = true;
-    this.onclose?.({ code } as CloseEvent);
-  }
-}
+import type { DocSocket } from '../types';
 
 class FakeBroadcastChannel {
   static channels = new Map<string, Set<FakeBroadcastChannel>>();
@@ -72,7 +31,8 @@ class FakeBroadcastChannel {
   }
 }
 
-const origWebSocket = globalThis.WebSocket;
+const socketStandIn: DocSocket = { onOpen: null, onMessage: null, onClose: null, send() {}, close() {} };
+
 const origBroadcastChannel = globalThis.BroadcastChannel;
 const origNavigator = globalThis.navigator;
 const origDocument = globalThis.document;
@@ -87,8 +47,6 @@ describe('createBrowserDocDeps', () => {
   let visibilityState: 'visible' | 'hidden' = 'visible';
 
   beforeEach(() => {
-    FakeWebSocket.instances = [];
-    FakeWebSocket.throwOnConstruct = false;
     FakeBroadcastChannel.channels.clear();
     lockCalls = [];
     lockTail = Promise.resolve();
@@ -97,7 +55,6 @@ describe('createBrowserDocDeps', () => {
     online = true;
     visibilityState = 'visible';
 
-    globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
     globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel;
 
     const fakeLocks = {
@@ -149,7 +106,6 @@ describe('createBrowserDocDeps', () => {
   });
 
   afterEach(() => {
-    globalThis.WebSocket = origWebSocket;
     globalThis.BroadcastChannel = origBroadcastChannel;
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNavigator });
     Object.defineProperty(globalThis, 'document', { configurable: true, value: origDocument });
@@ -160,53 +116,22 @@ describe('createBrowserDocDeps', () => {
     request: handler as Transport['request'],
   });
 
-  test('opens a WebSocket with arraybuffer binaryType and delivers open/message/close once', async () => {
+  test('opens the socket it is given for a document', () => {
+    const asked: string[] = [];
     const deps = createBrowserDocDeps({
       transport: makeTransport(async () => ({})),
-      wsBaseUrl: 'wss://app.example.com/',
+      openSocket: (assetId) => {
+        asked.push(assetId);
+        return socketStandIn;
+      },
     });
-    const socket = deps.openSocket('doc/1');
-    const ws = FakeWebSocket.instances[0];
-    expect(ws.url).toBe('wss://app.example.com/v1/crdt/doc%2F1/ws');
-    expect(ws.binaryType).toBe('arraybuffer');
-
-    const events: string[] = [];
-    const received: Uint8Array[] = [];
-    const closes: number[] = [];
-    socket.onOpen = () => events.push('open');
-    socket.onMessage = (data) => received.push(new Uint8Array(data));
-    socket.onClose = (code) => closes.push(code);
-
-    ws.emitOpen();
-    expect(events).toEqual(['open']);
-    socket.send('{"type":"auth"}');
-    socket.send(Uint8Array.of(1, 2, 3));
-    expect(ws.sent).toEqual(['{"type":"auth"}', Uint8Array.of(1, 2, 3)]);
-
-    ws.emitMessage(Uint8Array.of(9, 8).buffer as ArrayBuffer);
-    expect(received).toEqual([Uint8Array.of(9, 8)]);
-
-    ws.emitClose(4409);
-    ws.emitClose(1006);
-    expect(closes).toEqual([4409]);
-  });
-
-  test('reports abnormal close once when WebSocket constructor throws', async () => {
-    FakeWebSocket.throwOnConstruct = true;
-    const deps = createBrowserDocDeps({
-      transport: makeTransport(async () => ({})),
-      wsBaseUrl: 'wss://app.example.com',
-    });
-    const closes: number[] = [];
-    const socket = deps.openSocket('doc-1');
-    socket.onClose = (code) => closes.push(code);
-    await new Promise((resolve) => queueMicrotask(resolve));
-    expect(closes).toEqual([1006]);
+    expect(deps.openSocket('doc/1')).toBe(socketStandIn);
+    expect(asked).toEqual(['doc/1']);
   });
 
   test('coordinates peer socketClosed notifications over BroadcastChannel and isolates listener errors', () => {
-    const tabA = createBrowserDocDeps({ transport: makeTransport(async () => ({})), wsBaseUrl: 'wss://x' });
-    const tabB = createBrowserDocDeps({ transport: makeTransport(async () => ({})), wsBaseUrl: 'wss://x' });
+    const tabA = createBrowserDocDeps({ transport: makeTransport(async () => ({})), openSocket: () => socketStandIn });
+    const tabB = createBrowserDocDeps({ transport: makeTransport(async () => ({})), openSocket: () => socketStandIn });
     let seen = 0;
     tabB.peers.onSocketClosed(() => {
       throw new Error('listener boom');
@@ -222,7 +147,7 @@ describe('createBrowserDocDeps', () => {
   });
 
   test('serializes stateTurn through navigator.locks', async () => {
-    const deps = createBrowserDocDeps({ transport: makeTransport(async () => ({})), wsBaseUrl: 'wss://x' });
+    const deps = createBrowserDocDeps({ transport: makeTransport(async () => ({})), openSocket: () => socketStandIn });
     const order: string[] = [];
     let release = () => {};
     const first = deps.stateTurn(async () => {
@@ -255,7 +180,7 @@ describe('createBrowserDocDeps', () => {
         if (mode === '503') throw new ApiError({ status: 503, code: 'unavailable', message: 'down' });
         return { user: { id: 'u-1' } };
       }),
-      wsBaseUrl: 'wss://x',
+      openSocket: () => socketStandIn,
     });
 
     expect(await deps.sessionAlive()).toBe(true);
@@ -269,7 +194,7 @@ describe('createBrowserDocDeps', () => {
   });
 
   test('tracks online/offline and visibility changes', () => {
-    const deps = createBrowserDocDeps({ transport: makeTransport(async () => ({})), wsBaseUrl: 'wss://x' });
+    const deps = createBrowserDocDeps({ transport: makeTransport(async () => ({})), openSocket: () => socketStandIn });
     expect(deps.page.online()).toBe(true);
     expect(deps.page.visible()).toBe(true);
     let changes = 0;

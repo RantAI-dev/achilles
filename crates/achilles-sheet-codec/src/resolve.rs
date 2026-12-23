@@ -41,13 +41,42 @@ impl Workbook {
 }
 
 impl<'a> Resolver<'a> {
-    /// As [`Workbook::resolve`].
+    /// The workbook the tokens are resolved in.
     #[must_use]
-    pub fn resolve(&self, sheet: usize, token: &Token) -> Resolved {
-        self.lookup(sheet, token).unwrap_or(Resolved::Ref)
+    pub fn workbook(&self) -> &'a Workbook {
+        self.workbook
     }
 
-    fn lookup(&self, own: usize, token: &Token) -> Option<Resolved> {
+    /// Whether the first end of a range now lies after its last one, on the rows and on the
+    /// columns: the `$` of each end then goes with the other side of the area
+    /// [`Resolver::resolve`] gives.
+    #[must_use]
+    pub fn ends_swapped(&self, sheet: usize, token: &Token) -> (bool, bool) {
+        self.swapped(sheet, token).unwrap_or_default()
+    }
+
+    fn swapped(&self, own: usize, token: &Token) -> Option<(bool, bool)> {
+        let (_, rows, cols) = self.axes_of(own, token)?;
+        let after = |axis: &AxisIndex<'_>, first: &Coord, last: &Coord| {
+            Some(place(axis, first)? > place(axis, last)?)
+        };
+        Some(match &token.reference {
+            Reference::Cell(_) => (false, false),
+            Reference::Range(first, last) => (
+                after(rows, &first.row, &last.row)?,
+                after(cols, &first.col, &last.col)?,
+            ),
+            Reference::Columns(first, last) => (false, after(cols, first, last)?),
+            Reference::Rows(first, last) => (after(rows, first, last)?, false),
+        })
+    }
+
+    /// The sheet a token points into and the indexes of its axes.
+    fn axes_of(
+        &self,
+        own: usize,
+        token: &Token,
+    ) -> Option<(usize, &AxisIndex<'a>, &AxisIndex<'a>)> {
         let sheet = match &token.sheet {
             Some(id) => *self.sheets.get(id.as_str())?,
             None => own,
@@ -57,6 +86,17 @@ impl<'a> Resolver<'a> {
             .axes
             .get(sheet)?
             .get_or_init(|| (AxisIndex::new(&found.rows), AxisIndex::new(&found.cols)));
+        Some((sheet, rows, cols))
+    }
+
+    /// As [`Workbook::resolve`].
+    #[must_use]
+    pub fn resolve(&self, sheet: usize, token: &Token) -> Resolved {
+        self.lookup(sheet, token).unwrap_or(Resolved::Ref)
+    }
+
+    fn lookup(&self, own: usize, token: &Token) -> Option<Resolved> {
+        let (sheet, rows, cols) = self.axes_of(own, token)?;
         let area = |(top, bottom): (u32, u32), (left, right): (u32, u32)| Resolved::Area {
             sheet,
             area: Area {
@@ -89,14 +129,18 @@ fn number(axis: &AxisIndex<'_>, coord: &Coord) -> Option<u32> {
     }
 }
 
+/// Where one end of a range sits in the list of its axis.
+fn place(axis: &AxisIndex<'_>, coord: &Coord) -> Option<u32> {
+    match &coord.at {
+        At::Id(id) => axis.place(id),
+        At::Index(n) => Some(axis.place_of_number(*n)),
+    }
+}
+
 /// The numbers of a range on one axis: the ends move inwards past deleted ids, and the range is
 /// gone when they cross.
 fn span(axis: &AxisIndex<'_>, first: &Coord, last: &Coord) -> Option<(u32, u32)> {
-    let place = |coord: &Coord| match &coord.at {
-        At::Id(id) => axis.place(id),
-        At::Index(n) => Some(axis.place_of_number(*n)),
-    };
-    let (first, last) = (place(first)?, place(last)?);
+    let (first, last) = (place(axis, first)?, place(axis, last)?);
     let low = axis.live_before(first.min(last)).saturating_add(1);
     let high = axis.live_through(first.max(last));
     (low <= high).then_some((low, high))

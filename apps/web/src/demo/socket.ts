@@ -36,7 +36,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function hasForbiddenQueryParam(rawUrl: string): boolean {
+export function hasForbiddenQueryParam(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl, 'http://demo.invalid');
     return parsed.searchParams.has('ticket') || parsed.searchParams.has('token');
@@ -45,7 +45,7 @@ function hasForbiddenQueryParam(rawUrl: string): boolean {
   }
 }
 
-function resolveSocketOrigin(
+export function resolveSocketOrigin(
   opts?: ContractSocketOptions
 ): { ok: true; origin: string | null } | { ok: false } {
   if (!opts || opts.headers === undefined) {
@@ -262,7 +262,7 @@ export function createContractSocketClass(
       }
 
       const ticket = store.chat.redeemWsTicket(frame.ticket);
-      if (!ticket) {
+      if (!ticket || ticket.assetId !== null) {
         this.closeWithError('unauthenticated', CLOSE_UNAUTHENTICATED);
         return;
       }

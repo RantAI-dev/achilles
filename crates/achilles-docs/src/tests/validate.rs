@@ -109,6 +109,7 @@ async fn an_inherited_key_under_a_keyed_root_is_refused() {
         achilles_crdt::resolve_build(&dst, &WireUpdate::decode(&state_bytes).unwrap()).unwrap();
     let mut state = DocsRoomState {
         index,
+        block_index: Default::default(),
         staged: None,
         added_roots: Vec::new(),
         blocks: std::collections::BTreeMap::new(),

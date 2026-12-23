@@ -176,7 +176,7 @@ fn branch(txn: &impl ReadTxn, id: Wid) -> Option<yrs::branch::BranchPtr> {
 }
 
 // The length of a map, here and for merges, walks every key the map ever had, deleted ones too.
-// The block limit bounds those keys, and at 500,000 the walk stays under 25 ms.
+// The block limit bounds those keys.
 fn map_len(txn: &impl ReadTxn, root: &str) -> u64 {
     let len = txn.get_map(root).map_or(0, |found| found.len(txn));
     count_steps(len as usize);

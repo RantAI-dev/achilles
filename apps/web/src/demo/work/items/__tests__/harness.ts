@@ -1,6 +1,7 @@
+import { createBrowserSession } from '../../../browserSession';
 import type { components } from '../../../../api/schema.gen';
 import type { DemoFetch } from '../../../../api/demoRuntimeTypes';
-import { type BrowserSessionState, type RequestContext, resolveCaller } from '../../../handlers/auth';
+import { type RequestContext, resolveCaller } from '../../../handlers/auth';
 import { rejectBody, resolveRequestId } from '../../../http';
 import { DemoStore } from '../../../store';
 import { type Schema, WorkState } from '../../state';
@@ -58,7 +59,7 @@ function paramsOf(entry: RouteEntry, pathname: string): Record<string, string> {
 }
 
 export function createItemsFetch(store: DemoStore): DemoFetch {
-  const browserSession: BrowserSessionState = { enabled: false, current: null };
+  const browserSession = createBrowserSession(false, null);
   const env = { store, browserSession, capabilities: [] };
   const demoFetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const requestId = resolveRequestId(init.headers);

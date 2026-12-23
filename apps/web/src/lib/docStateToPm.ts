@@ -94,6 +94,10 @@ function childNode(child: unknown, depth: number): YNode {
   return unsupported();
 }
 
+export function yChildToNode(child: unknown, depth = 1): YNode {
+  return childNode(child, depth);
+}
+
 /** The root fragment's children in the codec's neutral tree. Throws on bytes that do not decode. */
 function toYNodes(state: Uint8Array): YNode[] {
   const doc = new Y.Doc();

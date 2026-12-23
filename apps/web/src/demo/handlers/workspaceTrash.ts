@@ -33,9 +33,9 @@ function invalidAssetId(requestId: string): Response {
 }
 
 /**
- * Permanently deletes one trashed asset and everything that hangs on it: its file version, grants,
+ * Permanently deletes one trashed asset and everything that hangs on it: its file versions, grants,
  * stars, share links and their uses. The blobs themselves stay in the chat blob store, as the
- * server's blob rows stay until the reclaim job runs; with the version gone they no longer count.
+ * server's blob rows stay until the reclaim job runs; with the versions gone they no longer count.
  */
 function purgeOne(
   ctx: RequestContext,
@@ -46,7 +46,7 @@ function purgeOne(
 ): void {
   const ws = ctx.store.workspace;
   const before = ctx.store.workspaceFiles.storageFigures(ctx.store, asset.orgId);
-  ctx.store.workspaceFiles.versionsByAsset.delete(asset.id);
+  ctx.store.workspaceFiles.history.drop(asset.id);
   ctx.store.workspaceFiles.imagesByAsset.delete(asset.id);
   ws.grants = ws.grants.filter((g) => !(g.orgId === asset.orgId && g.assetId === asset.id));
   for (const key of [...ws.stars]) {

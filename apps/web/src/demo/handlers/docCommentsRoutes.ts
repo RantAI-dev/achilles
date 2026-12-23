@@ -145,6 +145,7 @@ async function handleCreateThread(ctx: RequestContext): Promise<Response> {
   store.comments.set(root.id, root);
   claim.record(thread.id);
   notifyComment(ctx.store, 'docs_comment_mention', root, caller.userId, mentions);
+  ctx.store.docVersions.sockets.commentChanged(assetId, thread.id, 'created');
   return answer(thread);
 }
 
@@ -176,6 +177,7 @@ async function handleResolveThread(ctx: RequestContext): Promise<Response> {
     thread.resolvedAt = read.value.isResolved ? now : null;
     thread.resolvedBy = read.value.isResolved ? userId : null;
     thread.updatedAt = now;
+    ctx.store.docVersions.sockets.commentChanged(assetId, thread.id, 'updated');
   }
   return jsonResponse(toThreadResponse(ctx.store, thread, userId, gate.role), 200, ctx.requestId);
 }
@@ -246,6 +248,7 @@ async function handleCreateComment(ctx: RequestContext): Promise<Response> {
   // A mention wins over the reply notice.
   notifyComment(ctx.store, 'docs_comment_mention', comment, caller.userId, mentions);
   notifyComment(ctx.store, 'docs_comment_reply', comment, caller.userId, [...before].filter((id) => !mentions.includes(id)));
+  ctx.store.docVersions.sockets.commentChanged(assetId, threadId, 'updated');
   return answer(comment);
 }
 
@@ -286,6 +289,7 @@ async function handleEditComment(ctx: RequestContext): Promise<Response> {
   const now = ctx.store.nowIso();
   Object.assign(comment, { body, mentionIds: mentions, editedAt: now, updatedAt: now });
   notifyComment(ctx.store, 'docs_comment_mention', comment, caller.userId, added);
+  ctx.store.docVersions.sockets.commentChanged(assetId, comment.threadId, 'updated');
   return jsonResponse(toCommentResponse(ctx.store, comment, caller.userId, gate.role), 200, ctx.requestId);
 }
 
@@ -315,6 +319,7 @@ function handleDeleteComment(ctx: RequestContext): Response {
     }, userId);
   }
   recountDeletedComments(ctx.store, orgId, deleted);
+  ctx.store.docVersions.sockets.commentChanged(assetId, threadId, rootCommentId === commentId ? 'deleted' : 'updated');
   return noContentResponse(ctx.requestId);
 }
 

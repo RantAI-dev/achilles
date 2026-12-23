@@ -4068,7 +4068,7 @@ export interface paths {
         };
         get?: never;
         /**
-         * Sets a browser thumbnail on a Drive file: permission is judged before the body is read,
+         * Sets a browser thumbnail on a Drive file: permission and version are judged before the body is read,
          *     the body is capped while it is read, and the checked bytes are stored as a ready blob
          *     reserved against the org quota before the commit transaction lands them on the version.
          */
@@ -26244,7 +26244,10 @@ export interface operations {
     };
     set_asset_thumbnail: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The version the thumbnail was drawn from. It must be the current one; without it the file must be at version 1. */
+                versionId?: string;
+            };
             header?: never;
             path: {
                 /** @description Asset id */
@@ -26268,7 +26271,7 @@ export interface operations {
                     "application/json": components["schemas"]["AssetResponse"];
                 };
             };
-            /** @description Invalid asset id, content type or thumbnail bytes */
+            /** @description Invalid asset id, versionId, content type or thumbnail bytes */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -26304,7 +26307,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
-            /** @description Asset is not a live image file, it changed, or the org quota is full */
+            /** @description Asset is not a live image file, the thumbnail is not of its current version, or the org quota is full */
             409: {
                 headers: {
                     [name: string]: unknown;

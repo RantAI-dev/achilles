@@ -7,7 +7,6 @@ import type { DocSocket, DocSyncDeps } from './types';
 import { createUnsentTextStore } from './unsentText';
 
 const TAB_CHANNEL_NAME = 'achilles.docSync.tabs';
-const ABNORMAL_CLOSE = 1006;
 
 function safeSessionStorage(): Storage | null {
   try {
@@ -83,64 +82,11 @@ function createBrowserPage(): DocSyncDeps['page'] {
   };
 }
 
-function openBrowserSocket(wsBaseUrl: string, assetId: string): DocSocket {
-  const url = `${wsBaseUrl.replace(/\/+$/, '')}/v1/crdt/${encodeURIComponent(assetId)}/ws`;
-  const docSocket: DocSocket = {
-    onOpen: null,
-    onMessage: null,
-    onClose: null,
-    send() {},
-    close() {},
-  };
-
-  let closed = false;
-  const finish = (code: number) => {
-    if (closed) return;
-    closed = true;
-    docSocket.onClose?.(code);
-  };
-
-  let ws: WebSocket;
-  try {
-    ws = new WebSocket(url);
-  } catch {
-    queueMicrotask(() => finish(ABNORMAL_CLOSE));
-    return docSocket;
-  }
-
-  ws.binaryType = 'arraybuffer';
-  ws.onopen = () => {
-    if (!closed) docSocket.onOpen?.();
-  };
-  ws.onmessage = (event: MessageEvent) => {
-    if (closed) return;
-    if (event.data instanceof ArrayBuffer) {
-      docSocket.onMessage?.(event.data);
-    } else if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
-      void event.data.arrayBuffer().then((buffer) => {
-        if (!closed) docSocket.onMessage?.(buffer);
-      });
-    }
-  };
-  ws.onclose = (event: CloseEvent) => {
-    finish(event.code);
-  };
-  docSocket.send = (data) => {
-    if (!closed) ws.send(typeof data === 'string' ? data : data.slice());
-  };
-  docSocket.close = () => {
-    if (closed) return;
-    try {
-      ws.close();
-    } catch {
-      finish(ABNORMAL_CLOSE);
-    }
-  };
-  return docSocket;
-}
-
-export function createBrowserDocDeps(options: { transport: Transport; wsBaseUrl: string }): DocSyncDeps {
-  const { transport, wsBaseUrl } = options;
+export function createBrowserDocDeps(options: {
+  transport: Transport;
+  openSocket(assetId: string): DocSocket;
+}): DocSyncDeps {
+  const { transport } = options;
   const locks = typeof navigator !== 'undefined' && 'locks' in navigator ? (navigator.locks ?? null) : null;
 
   return {
@@ -159,7 +105,7 @@ export function createBrowserDocDeps(options: { transport: Transport; wsBaseUrl:
         throw err;
       }
     },
-    openSocket: (assetId) => openBrowserSocket(wsBaseUrl, assetId),
+    openSocket: (assetId) => options.openSocket(assetId),
     stateTurn: createStateTurn(locks),
     clock: {
       now: () => Date.now(),

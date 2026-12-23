@@ -18,7 +18,7 @@ use crate::assets::row::{
 use crate::assets::view::{AssetView, load_view};
 use crate::caller::{WorkspaceCaller, WorkspaceContext};
 use crate::error::WorkspaceError;
-use crate::storage::{lock_org_storage, shift_blob_to_live, shift_blob_to_trashed};
+use crate::storage::{RefDelta, apply_ref_deltas, lock_org_storage};
 
 /// Every blob the asset's versions reference, as `(blob_id, size_bytes, count)` in blob id
 /// order: `blob_id` of every version plus each non-null `thumbnail_blob_id`, counted when a
@@ -131,9 +131,17 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
         lock_org_storage(&mut tx, caller.org_id).await?;
-        for (blob_id, size, count) in asset_blob_refs(&mut tx, caller.org_id, asset_id).await? {
-            shift_blob_to_trashed(&mut tx, caller.org_id, blob_id, size, count).await?;
-        }
+        let refs = asset_blob_refs(&mut tx, caller.org_id, asset_id).await?;
+        let deltas: Vec<RefDelta> = refs
+            .into_iter()
+            .map(|(blob_id, size_bytes, count)| RefDelta {
+                blob_id,
+                size_bytes,
+                live: -count,
+                trashed: count,
+            })
+            .collect();
+        apply_ref_deltas(&mut tx, caller.org_id, &deltas).await?;
         sqlx::query(
             "UPDATE workspace_assets \
              SET trashed_at = now(), purge_at = now() + interval '30 days', updated_at = now() \
@@ -251,9 +259,17 @@ impl WorkspaceService {
             return Err(WorkspaceError::PermissionDenied);
         }
         lock_org_storage(&mut tx, caller.org_id).await?;
-        for (blob_id, size, count) in asset_blob_refs(&mut tx, caller.org_id, asset_id).await? {
-            shift_blob_to_live(&mut tx, caller.org_id, blob_id, size, count).await?;
-        }
+        let refs = asset_blob_refs(&mut tx, caller.org_id, asset_id).await?;
+        let deltas: Vec<RefDelta> = refs
+            .into_iter()
+            .map(|(blob_id, size_bytes, count)| RefDelta {
+                blob_id,
+                size_bytes,
+                live: count,
+                trashed: -count,
+            })
+            .collect();
+        apply_ref_deltas(&mut tx, caller.org_id, &deltas).await?;
         sqlx::query(
             "UPDATE workspace_assets \
              SET trashed_at = NULL, purge_at = NULL, updated_at = now() \

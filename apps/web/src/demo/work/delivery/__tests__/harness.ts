@@ -1,3 +1,4 @@
+import { createBrowserSession } from '../../../browserSession';
 import orgFixture from '../../../fixtures/org.json';
 import usersFixture from '../../../fixtures/users.json';
 import type { ErrorCode } from '../../../../api/error-codes.gen';
@@ -71,7 +72,7 @@ export interface Harness {
 
 export function createHarness(): Harness {
   const store = new DemoStore();
-  const browserSession = { enabled: false, current: null };
+  const browserSession = createBrowserSession(false, null);
   const capabilities: string[] = [];
   let seq = 0;
   const state = (): WorkState => {
