@@ -57,7 +57,7 @@ fn the_live_handler_takes_the_document() {
     let importer = client(2, &read.update);
     let images = importer.get_or_insert_map("images");
     for picture in &read.pictures {
-        let src = format!("/v1/blobs/{}", uuid::Uuid::from_u128(1));
+        let src = "/v1/blobs/00000000-0000-0000-0000-000000000001";
         let entry = vec![
             Any::from(src),
             Any::from(f64::from(picture.width)),

@@ -433,7 +433,6 @@ dependencies = [
  "achilles-slide-codec",
  "achilles-slides",
  "serde_json",
- "uuid",
  "yrs",
 ]
 
