@@ -62,7 +62,7 @@ pub async fn schedule_blob_reclaim(
     schedule_reclaim_after(conn, org_id, blob_id, BLOB_RECLAIM_GRACE_SECS).await
 }
 
-/// [`schedule_blob_reclaim`] for every blob of `blob_ids`, in that order, with one statement.
+/// [`schedule_blob_reclaim`] for every blob of `blob_ids`, in that order. One insert for all of them.
 pub async fn schedule_blob_reclaims(
     conn: &mut PgConnection,
     org_id: Uuid,
