@@ -10,6 +10,8 @@ export interface TransportRequest {
   rawBody?: { body: Blob; contentType: string };
   /** Extra request headers, such as `Idempotency-Key`; `Accept` and `Content-Type` stay the transport's. */
   headers?: Record<string, string>;
+  /** `bytes` answers with the body as a `Uint8Array` instead of parsed JSON; errors stay the envelope. */
+  responseType?: 'bytes';
   signal?: AbortSignal;
 }
 
@@ -70,7 +72,8 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
   return {
     async request<T>(req: TransportRequest): Promise<T> {
       const headers = new Headers(req.headers);
-      headers.set('Accept', 'application/json');
+      const bytes = req.responseType === 'bytes';
+      headers.set('Accept', bytes ? 'application/octet-stream, application/json' : 'application/json');
       const init: RequestInit = {
         method: req.method,
         credentials: 'include',
@@ -103,6 +106,7 @@ export function createFetchTransport(options: FetchTransportOptions): Transport 
         if (res.status === 204) {
           return undefined as T;
         }
+        if (bytes) return new Uint8Array(await res.arrayBuffer()) as T;
         return (await res.json()) as T;
       }
 
