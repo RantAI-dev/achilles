@@ -8,7 +8,9 @@ import { LiveNotice } from './LiveNotice';
 export function liveNoticeText(notice: DocNotice, noun: string): string {
   switch (notice.kind) {
     case 'changeRefused':
-      return notice.why === 'tooLarge' ? 'This change is too large to save.' : 'Your last change could not be saved.';
+      if (notice.why === 'tooLarge') return 'This change is too large to save.';
+      if (notice.why === 'tooCostly') return 'Your last change was too complex to save. This is the last saved version.';
+      return 'Your last change could not be saved.';
     case 'accessLost':
       return notice.canRead ? `You can no longer edit this ${noun}.` : `This ${noun} is no longer available.`;
     case 'signedOut':
