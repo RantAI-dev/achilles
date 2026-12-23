@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Globe, LayoutList, Users } from 'lucide-react';
+import { AtSign, Bot, Building2, Globe, LayoutList, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
 import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
@@ -15,11 +15,10 @@ import { teamMemberIds } from './teamMembers';
 import { useDepartmentPeopleCounts } from './useDepartmentPeopleCounts';
 import { useGuestCollaboratorIds } from '../chat/useGuestCollaboratorIds';
 
-const itemClass = (active: boolean, indent = 0) =>
+const itemClass = (active: boolean) =>
   cn(
-    'flex h-8 w-full items-center gap-2 rounded-lg pr-2 text-[13.5px] font-medium cursor-pointer',
+    'flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13.5px] font-medium cursor-pointer',
     'transition-[background-color,color,transform] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] active:scale-[0.98]',
-    indent >= 2 ? 'pl-9' : indent === 1 ? 'pl-6' : 'pl-2',
     active ? 'bg-brand-soft text-brand-text' : 'text-fg-2 hover:bg-sidebar-accent hover:text-foreground'
   );
 
@@ -79,24 +78,35 @@ export const ContactsSidebarSection: React.FC = () => {
     setContactsTab(next);
   };
 
-  const renderDepartments = (nodes: DepartmentNode[], depth: number): React.ReactNode =>
-    nodes.map(({ department: dept, children }) => {
-      const active = tab === 'org' && store.selectedDepartmentId === dept.id;
-      return (
-        <React.Fragment key={dept.id}>
-          <button
-            type="button"
-            aria-current={active ? 'page' : undefined}
-            onClick={go('org', { selectedDepartmentId: dept.id })}
-            className={itemClass(active, depth)}
-          >
-            <span className="truncate">{dept.name}</span>
-            <Count n={peopleCountById.get(dept.id) ?? 0} />
-          </button>
-          {renderDepartments(children, depth + 1)}
-        </React.Fragment>
-      );
-    });
+  const renderDepartment = ({ department: dept, children }: DepartmentNode, nested: boolean): React.ReactNode => {
+    const active = tab === 'org' && store.selectedDepartmentId === dept.id;
+    return (
+      <React.Fragment key={dept.id}>
+        <button
+          type="button"
+          aria-current={active ? 'page' : undefined}
+          onClick={go('org', { selectedDepartmentId: dept.id })}
+          className={itemClass(active)}
+        >
+          {!nested && <Building2 className="h-4 w-4 shrink-0 opacity-80" />}
+          <span className="truncate">{dept.name}</span>
+          <Count n={peopleCountById.get(dept.id) ?? 0} />
+        </button>
+        {children.length > 0 && (
+          // The branch starts under the middle of the parent's icon and turns into each sub-department.
+          <div className={cn('mt-0.5 space-y-0.5', nested ? 'ml-3' : 'ml-4')}>
+            {children.map((child, i) => (
+              <div key={child.department.id} className="relative pl-4">
+                <span aria-hidden="true" className="absolute left-0 -top-0.5 h-[18px] w-3 rounded-bl-md border-b border-l border-fg-3/50" />
+                {i < children.length - 1 && <span aria-hidden="true" className="absolute left-0 -top-0.5 bottom-0 border-l border-fg-3/50" />}
+                {renderDepartment(child, true)}
+              </div>
+            ))}
+          </div>
+        )}
+      </React.Fragment>
+    );
+  };
 
   const everyoneActive = tab === 'org' && !store.selectedDepartmentId;
 
@@ -150,7 +160,7 @@ export const ContactsSidebarSection: React.FC = () => {
           <div className="mb-5">
             <Heading>Departments</Heading>
             {/* A single root is the organization itself, which Everyone already lists. */}
-            <div className="space-y-0.5">{renderDepartments(forest.length === 1 ? forest[0].children : forest, 0)}</div>
+            <div className="space-y-0.5">{(forest.length === 1 ? forest[0].children : forest).map((node) => renderDepartment(node, false))}</div>
           </div>
         )}
 
@@ -200,6 +210,7 @@ export const ContactsSidebarSection: React.FC = () => {
                     onClick={go('groups', { selectedGroupId: group.id })}
                     className={itemClass(active)}
                   >
+                    <AtSign className="h-4 w-4 shrink-0 opacity-80" />
                     <span className="truncate">{group.name}</span>
                     <Count n={group.memberCount} />
                   </button>
