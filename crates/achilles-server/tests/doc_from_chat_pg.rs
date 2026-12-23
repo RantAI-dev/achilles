@@ -321,7 +321,7 @@ async fn a_guest_of_the_chat_is_never_told_that_the_doc_was_trashed_or_unshared(
 }
 
 #[tokio::test]
-async fn the_shallow_asset_list_is_the_full_list_for_a_member_a_guest_and_an_outsider() {
+async fn the_shallow_lists_of_assets_and_chats_are_the_full_ones_for_everybody() {
     let world = World::new().await;
     let member = world.member("sari").await;
     let outsider = world.member("yoga").await;
@@ -335,17 +335,25 @@ async fn the_shallow_asset_list_is_the_full_list_for_a_member_a_guest_and_an_out
     let org = OrgId::new(world.org_id).unwrap();
     let viewer = Relation::new("viewer").unwrap();
     let asset = ObjectType::new("asset").unwrap();
-    let cases: [(&Person, SubjectType, bool); 3] = [
-        (&member, SubjectType::User, true),
-        (&guest, SubjectType::Guest, false),
-        (&outsider, SubjectType::User, false),
+    let in_chat = Relation::new("member").unwrap();
+    let chats = ObjectType::new("conversation").unwrap();
+    // Whether they see the Doc, and whether they are in the chat.
+    let cases: [(&Person, SubjectType, bool, bool); 3] = [
+        (&member, SubjectType::User, true, true),
+        (&guest, SubjectType::Guest, false, true),
+        (&outsider, SubjectType::User, false, false),
     ];
-    for (who, kind, sees) in cases {
+    for (who, kind, sees, is_in) in cases {
         let subject = Subject::new(kind, who.id).unwrap();
         let full = perm.list_objects(org, &subject, &viewer, &asset);
         let shallow = perm.list_objects_shallow(org, &subject, &viewer, &asset);
         let (full, shallow) = (full.await.unwrap(), shallow.await.unwrap());
         assert_eq!(full.contains(&doc), sees, "{kind:?}");
+        assert_eq!(shallow, full, "{kind:?}");
+        let full = perm.list_objects(org, &subject, &in_chat, &chats);
+        let shallow = perm.list_objects_shallow(org, &subject, &in_chat, &chats);
+        let (full, shallow) = (full.await.unwrap(), shallow.await.unwrap());
+        assert_eq!(full.contains(&chat), is_in, "{kind:?}");
         assert_eq!(shallow, full, "{kind:?}");
     }
     world.finish().await;

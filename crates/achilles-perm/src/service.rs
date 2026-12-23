@@ -68,7 +68,8 @@ pub trait PermissionService: Send + Sync {
 
     /// Like `list_objects`, except a `parent` step never leaves a node of `object_type`. Equal to
     /// `list_objects` when objects of that type never have a `parent` child of the same type, which
-    /// holds for Spaces (flat).
+    /// holds for Spaces (flat). The PostgreSQL service also reads a chat relation that is not
+    /// inherited from direct tuples only: nothing writes a userset on a `conversation`.
     fn list_objects_shallow<'a>(
         &'a self,
         org: OrgId,
