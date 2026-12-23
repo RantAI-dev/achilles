@@ -183,6 +183,39 @@ describe('a mention in the text', () => {
     expect(doc.told.length).toBe(1);
   }, 20000);
 
+  it('tells once of a person whose mention was written anew by a split before it', async () => {
+    const doc = await opened();
+    await mention('Chris');
+    await doc.settle();
+    await waitFor(() => expect(doc.told.length).toBe(1));
+    const lastMention = () => {
+      let found = 0;
+      editor().state.doc.descendants((node, pos) => {
+        if (node.type.name === 'mention') found = pos;
+      });
+      return found;
+    };
+    doc.h.room.holdAcks();
+    await mention('Jordan');
+    // The earlier mention keeps the old paragraph, so this one is written into a new one.
+    act(() => void editor().chain().setTextSelection(lastMention()).splitBlock().run());
+    act(() => doc.h.room.releaseAcks());
+    await doc.settle();
+    await settleFor(100);
+    expect(doc.told.map((sent) => sent.userIds)).toEqual([[CHRIS_ID], [JORDAN_ID]]);
+  }, 20000);
+
+  it('tells once of a person whose paragraph was put in a quote before the server had it', async () => {
+    const doc = await opened();
+    doc.h.room.holdAcks();
+    await mention('Jordan');
+    act(() => void editor().chain().setBlockquote().run());
+    act(() => doc.h.room.releaseAcks());
+    await doc.settle();
+    await settleFor(100);
+    expect(doc.told.map((sent) => sent.userIds)).toEqual([[JORDAN_ID]]);
+  }, 20000);
+
   it('never tells of a pasted mention or of one somebody else put in', async () => {
     const doc = await opened();
     await mention('Jordan');
