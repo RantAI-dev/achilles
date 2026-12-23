@@ -66,3 +66,15 @@ export const sheetOf = <T>(view: Mounted, read: (model: SheetModel, sheet: strin
 
 /** A model over a copy of the room's document, to see what a fill left. */
 export const modelOf = (given: Room) => createSheetModel(given.h.room.doc, { editable: () => false });
+
+/** The clipboard as it would be had it been copied in another document. */
+export function elsewhere(clip: DataTransfer): DataTransfer {
+  const own = ownOf(clip);
+  own.source.document = 'another-document';
+  clip.setData(OWN_TYPE, JSON.stringify(own));
+  return clip;
+}
+
+/** The first cell of a rectangle of the shown grid, row by row. */
+export const shownArea = (view: Mounted, top: number, left: number, bottom: number, right: number): string[][] =>
+  Array.from({ length: bottom - top + 1 }, (_, r) => Array.from({ length: right - left + 1 }, (_, c) => view.cell(top + r, left + c)));
