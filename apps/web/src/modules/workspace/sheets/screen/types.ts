@@ -1,6 +1,7 @@
 import type { DocSession } from '../../../../lib/docSync/types';
 import type { CalcPort } from '../calc/protocol';
 import type { CalcBook, CalcSheet } from '../calc/types';
+import type { Area } from '../model/types';
 import type { Controller } from './controller';
 
 export interface SheetEditorProps {
@@ -21,6 +22,10 @@ export interface SheetClipboard {
   paste(event: ClipboardEvent): void;
   /** Told the editor it reads and writes, before any other call, until the returned call. */
   open?(controller: Controller): () => void;
+  /** The area to outline on the shown sheet. */
+  marked?(): Area | null;
+  /** A key pressed in the grid while no cell is edited. */
+  keyDown?(event: KeyboardEvent): void;
 }
 
 /** What the text functions need to know: order, names and axes, never cells. */

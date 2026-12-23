@@ -2,6 +2,7 @@
 import { useRef } from 'react';
 import { SheetGrid } from '../grid/SheetGrid';
 import type { GridAxisName, GridMenu } from '../grid/types';
+import { CutOutline } from '../paste/CutOutline';
 import { Callout } from './Callout';
 import { clearContents, toggleStyle } from './cellCommands';
 import { CellMenu } from './CellMenu';
@@ -32,6 +33,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
   const selection = controller.selection();
   const edit = editing.edit;
   const problem = edit?.problem ?? (callout?.place === 'cell' ? callout.text : null);
+  const marked = clipboard?.marked?.();
 
   const resize = (axis: GridAxisName, from: number, to: number, size: number | null) => {
     const { actions } = workbook.model;
@@ -45,7 +47,16 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
   };
 
   return (
-    <div ref={within} role="tabpanel" id={id} aria-labelledby={labelledBy} className="relative min-h-0 flex-1">
+    <div
+      ref={within}
+      role="tabpanel"
+      id={id}
+      aria-labelledby={labelledBy}
+      className="relative min-h-0 flex-1"
+      onKeyDownCapture={(event) => {
+        if (!edit && fromGrid(event.target)) clipboard?.keyDown?.(event.nativeEvent);
+      }}
+    >
       <SheetGrid
         ref={(handle) => {
           controller.grid = handle;
@@ -78,6 +89,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onRedo={controller.redo}
         onShortcut={(name) => !readOnly && toggleStyle(controller, name)}
       />
+      {marked && <CutOutline controller={controller} area={marked} within={within} />}
       {problem !== null && <Callout text={problem} at={editing.position() ?? selection.active} grid={controller.grid} />}
       {menu && (
         <CellMenu
@@ -112,6 +124,8 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
     </div>
   );
 }
+
+const fromGrid = (target: EventTarget): boolean => target instanceof Element && !!target.closest('[data-grid-scroller]');
 
 const caretOf = (value: string): number => {
   const field = document.activeElement;
