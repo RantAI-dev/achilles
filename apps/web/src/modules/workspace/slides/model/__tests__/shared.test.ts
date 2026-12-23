@@ -44,15 +44,16 @@ describe('shared position cases', () => {
   }
 });
 
+/** R6 gives a theme name no colour and no font without a usable theme. A screen has to draw some. */
+const DRAWN = expect.anything();
 const value = (pair: Data) => pair?.[0];
 const colorOf = (color: Data) => ({ hex: color.rgb.toLowerCase(), alpha: color.alpha });
 
 /** The deck of one case, turned into what `page()` and `notes()` give. */
 function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' | 'master', shows: string) {
   const master = type === 'master' ? page : deck.masters.find((found: Data) => found.id === page.master);
-  const family = (name: string) => (name === '+minor' ? master.fonts.minor : name === '+major' ? master.fonts.major : name);
-  // The cases give a colour of the notes as stored: it takes the standard map and its master's colours.
-  const color = (found: Data) => (found.rgb ? colorOf(found) : resolveColor(found, { colors: parts.pages[page.master].colors, map: colorMapper([]) }));
+  const family = (name: string | null) => (name === '+minor' ? master.fonts?.minor : name === '+major' ? master.fonts?.major : name) ?? DRAWN;
+  const color = (found: Data) => (found ? colorOf(found) : DRAWN);
   const picture = (id: string | null) => (id === null ? null : { id, ...deck.images[id] });
   const fill = (found: Data) => {
     if (found.type === 'solid') return { ...found, color: color(found.color) };
@@ -73,6 +74,10 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
         // What it shows (R13) is the page's number, or `#` where the page has none.
         expect(run.slideNumber).toBe(shows);
         runs.push({ type: 'slideNumber', ...look });
+        continue;
+      }
+      if (run.break) {
+        runs.push({ type: 'break' });
         continue;
       }
       const last = runs[runs.length - 1];
