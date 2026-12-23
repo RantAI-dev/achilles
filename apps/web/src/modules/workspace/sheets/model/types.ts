@@ -147,7 +147,9 @@ export type Refusal =
   | 'area'
   | 'sheet'
   | 'lastVisibleSheet'
-  | 'arrayFormula';
+  | 'arrayFormula'
+  /** The action would take, or write over, only a part of a merge. */
+  | 'mergeCut';
 
 export type ActionResult =
   | { done: true; sheet?: string }
