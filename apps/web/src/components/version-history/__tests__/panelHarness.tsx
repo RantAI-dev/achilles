@@ -2,7 +2,7 @@
 // test needs it, held back, failed before it lands or failed after it did.
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, render, screen, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { demoRuntime } from '../../../api/demoRuntime';
 import { ApiError } from '../../../api/errors';
@@ -144,5 +144,12 @@ export async function row(text: string | RegExp): Promise<HTMLElement> {
   return found[0];
 }
 export const click = (element: Element) => userEvent.click(element);
-export const press = async (name: string | RegExp) => click(await screen.findByRole('button', { name }));
+export async function press(name: string | RegExp): Promise<void> {
+  await screen.findByRole('button', { name });
+  // Asked again each time: a redraw can replace the button while it is disabled.
+  await waitFor(() => {
+    if ((screen.getByRole('button', { name }) as HTMLButtonElement).disabled) throw new Error(`${String(name)} is disabled`);
+  });
+  await click(screen.getByRole('button', { name }));
+}
 export const focused = () => document.activeElement as HTMLElement;

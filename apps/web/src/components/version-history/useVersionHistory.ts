@@ -75,6 +75,9 @@ export function useVersionHistory({ assetId, wide, focus, onRestored, onAccessRe
   const [refused, setRefused] = useState(false);
   const gone = statusOf(list.error) === 404;
 
+  // Set in the same tick as the click: a second one can come before the buttons are drawn disabled.
+  const saving = useRef(false);
+  const sending = useRef(false);
   const nameLive = useNameLiveVersion(assetId);
   const rename = useRenameVersion(assetId);
   const restore = useRestoreVersion(assetId, onRestored);
@@ -166,7 +169,8 @@ export function useVersionHistory({ assetId, wide, focus, onRestored, onAccessRe
 
   const submitName = async (name: string) => {
     const session = namingRef.current;
-    if (!session) return;
+    if (!session || saving.current) return;
+    saving.current = true;
     const { versionId, from } = session;
     setProblem(null);
     setFormError(null);
@@ -199,6 +203,8 @@ export function useVersionHistory({ assetId, wide, focus, onRestored, onAccessRe
       } else {
         setFormError(formatMutationError(error));
       }
+    } finally {
+      saving.current = false;
     }
   };
 
@@ -217,7 +223,8 @@ export function useVersionHistory({ assetId, wide, focus, onRestored, onAccessRe
   const confirmRestore = async () => {
     const versionId = chosenId.current;
     const generation = list.data?.pages[0]?.generation;
-    if (versionId === null || generation === undefined || restoring) return;
+    if (versionId === null || generation === undefined || sending.current) return;
+    sending.current = true;
     setRestoring(true);
     quiet();
     try {
@@ -246,6 +253,7 @@ export function useVersionHistory({ assetId, wide, focus, onRestored, onAccessRe
         fail(formatMutationError(error));
       }
     } finally {
+      sending.current = false;
       setRestoring(false);
     }
   };

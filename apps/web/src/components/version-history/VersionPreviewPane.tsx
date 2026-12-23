@@ -108,7 +108,7 @@ export const VersionPreviewPane: React.FC<VersionPreviewPaneProps> = ({ history,
             />
           ) : (
             <div className="flex justify-end">
-              <Button size="sm" data-focus="restore" disabled={history.restoring} onClick={history.ask}>
+              <Button size="sm" data-focus="restore" disabled={history.restoring || !preview.data} onClick={history.ask}>
                 Restore this version
               </Button>
             </div>
