@@ -49,6 +49,19 @@ describe('copy', () => {
     expect(got?.stored).toBe(view.stored(1, 2) as string);
   });
 
+  test('leaves out the text of a formula that the text functions hand back with its ids', async () => {
+    const view = await open(filled((model, sheet) => model.actions.setCells(sheet, [[1, 1, 2]])));
+    select(view, 1, 2);
+    view.type('=A1*3');
+    view.key('Enter');
+    await view.settle(180);
+    view.text.toA1 = (stored) => stored;
+    select(view, 1, 2);
+    const got = read(copy(view)).cells.get('1:1');
+    expect(got).toMatchObject({ value: 6, text: '6' });
+    expect(got?.formula).toBeUndefined();
+  });
+
   test('of whole columns takes the used rows only', async () => {
     const view = await open(filled(table));
     header(view, 'col', 1);

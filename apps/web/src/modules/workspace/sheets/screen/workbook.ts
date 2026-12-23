@@ -3,6 +3,7 @@ import type * as Y from 'yjs';
 import type { CalcChange, CalcClient, CalcState } from '../calc/types';
 import { SheetMirror } from '../model/sheetMirror';
 import { createSheetModel } from '../model/sheetModel';
+import { scanFormula } from '../model/tokens';
 import type { RawChange, SheetModel, SheetModelOptions } from '../model/types';
 import { a1Formula } from './a1Formula';
 import { bookOf, sheetOf, structureOf } from './calcState';
@@ -15,7 +16,7 @@ export class Workbook {
   /** The sheets of the workbook now, and all the calculation was ever given. */
   private present = new Set<string>();
   private readonly held = new Set<string>();
-  /** For formulas read from the document alone; dropped at every change. */
+  /** For formulas read from the document alone, of which only the lines and the name are read. */
   private readonly mirrors = new Map<string, SheetMirror>();
   /** Nothing was written to the document yet, so the model reads the seed in its place. */
   private unseeded: boolean;
@@ -72,6 +73,8 @@ export class Workbook {
 
   /** A formula with addresses while the text functions cannot write it, never with its ids. */
   private readFormula(stored: string, sheetId: string): string {
+    // Without its references marked the text cannot be told from its ids.
+    if (!('tokens' in scanFormula(stored))) return '#REF!';
     try {
       return a1Formula(stored, sheetId, (id) => {
         const map = this.doc.getMap<Y.Map<unknown>>('sheets').get(id);
@@ -91,7 +94,7 @@ export class Workbook {
   }
 
   private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
-    this.mirrors.clear();
+    if (changes.some(({ kind }) => kind === 'book' || kind === 'sheet')) this.mirrors.clear();
     const first = this.unseeded && origin === 'other';
     this.unseeded = false;
     // A sheet that comes back may differ from what the calculation kept of it.
