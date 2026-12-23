@@ -374,18 +374,25 @@ describeContract("slides.comments", (target) => {
       for (const joined of [editor, commenter, viewer]) joined.socket.close();
     });
 
-    test("A14: a commenter lowered to viewer while joined gets no 0x07 frame any more", async () => {
+    test("A14: a commenter lowered to viewer while joined gets no 0x07 frame once the room has checked again", async () => {
       const t = target();
       const d = await deck(t);
       const who = await person(t, "member", d.owner.orgId);
       const grantId = await grantWithId(t, d.owner, d.assetId, who, "commenter");
+      const second = await person(t, "member", d.owner.orgId);
+      const secondGrantId = await grantWithId(t, d.owner, d.assetId, second, "editor");
       const editor = await join(t, d.editor, d.assetId);
       const lowered = await join(t, who, d.assetId);
+      const sentinel = await join(t, second, d.assetId);
       await createSlideThread(t, d.commenter, d.assetId);
-      await lowered.socket.next(COMMENTS);
-      await editor.socket.next(COMMENTS);
+      for (const socket of [lowered.socket, editor.socket]) await socket.next(COMMENTS);
 
+      // No frame tells a member who stays joined that the room has checked again. An editor lowered
+      // after them is closed by a later check, so the close says the first change is applied too.
       await setGrantRole(t, d.owner, d.assetId, grantId, "viewer");
+      await setGrantRole(t, d.owner, d.assetId, secondGrantId, "viewer");
+      await sentinel.socket.expectClose(4403, 5000);
+
       await createSlideThread(t, d.commenter, d.assetId);
       await editor.socket.next(COMMENTS);
       editor.socket.update(editor.generation, new Uint8Array(await Bun.file(SEED_FILE).arrayBuffer()));
