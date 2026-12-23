@@ -24,40 +24,49 @@ pub struct ClaimedImport {
 }
 
 /// Which jobs a claim may take.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Claim {
+#[derive(Clone, Copy)]
+pub(super) enum Claim<'a> {
     /// This job, queued or with an expired lease.
     Named,
-    /// This job, queued, and only while its person has no running job.
-    Next,
+    /// This job, queued, in one of these formats, and only while its person has no running job.
+    Next(&'a [String]),
 }
 
 impl OfficeImportService {
-    /// Claims the oldest queued job, over all organizations, whose person has no running
-    /// job. `None` when there is none or every slot is taken.
+    /// Claims the oldest queued job, over all organizations, that has one of `formats` and
+    /// whose person has no running job. `None` when there is none or every slot is taken.
+    ///
+    /// Another format waits for a server that imports it, as during a deploy.
     ///
     /// One running job per person is about fairness, not a guarantee: two servers that claim
     /// at the same moment may start two. What protects the machine is the semaphore, which
     /// bounds the children of the whole server.
-    pub async fn claim_next(&self) -> Result<Option<ClaimedImport>, OfficeError> {
+    pub async fn claim_next(&self, formats: &[&str]) -> Result<Option<ClaimedImport>, OfficeError> {
+        let formats: Vec<String> = formats.iter().map(|&format| format.to_owned()).collect();
         let Some(permit) = self.semaphore().try_acquire() else {
             return Ok(None);
         };
         for _ in 0..CLAIM_TRIES {
             let next = sqlx::query(
                 "SELECT org_id, id FROM office_import_jobs AS job \
-                 WHERE job.status = 'queued' AND NOT EXISTS ( \
+                 WHERE job.status = 'queued' AND job.format = ANY($1) \
+                   AND NOT EXISTS ( \
                      SELECT 1 FROM office_import_jobs AS busy \
                      WHERE busy.created_by = job.created_by AND busy.status = 'running') \
                  ORDER BY job.created_at, job.id LIMIT 1",
             )
+            .bind(&formats)
             .fetch_optional(self.pool())
             .await?;
             let Some(next) = next else {
                 return Ok(None);
             };
             let claimed = self
-                .claim(next.try_get("org_id")?, next.try_get("id")?, Claim::Next)
+                .claim(
+                    next.try_get("org_id")?,
+                    next.try_get("id")?,
+                    Claim::Next(&formats),
+                )
                 .await?;
             if let Some(job) = claimed {
                 return Ok(Some(ClaimedImport {
@@ -75,8 +84,12 @@ impl OfficeImportService {
         &self,
         org_id: Uuid,
         job_id: Uuid,
-        claim: Claim,
+        claim: Claim<'_>,
     ) -> Result<Option<OfficeImportJob>, OfficeError> {
+        let formats = match claim {
+            Claim::Named => None,
+            Claim::Next(formats) => Some(formats),
+        };
         let mut tx = begin_request(self.pool()).await?;
         if !lock_org_key_share(&mut tx, org_id).await? {
             return Ok(None);
@@ -94,13 +107,15 @@ impl OfficeImportService {
                         AND job.lease_expires_at <= clock_timestamp())) \
                AND NOT ($5 AND EXISTS ( \
                      SELECT 1 FROM office_import_jobs AS busy \
-                     WHERE busy.created_by = job.created_by AND busy.status = 'running'))",
+                     WHERE busy.created_by = job.created_by AND busy.status = 'running')) \
+               AND (NOT $5 OR job.format = ANY($6))",
         )
         .bind(org_id)
         .bind(job_id)
         .bind(claim_id)
         .bind(self.lease_ttl().as_secs_f64())
-        .bind(claim == Claim::Next)
+        .bind(formats.is_some())
+        .bind(formats)
         .execute(&mut *tx)
         .await?;
         if updated.rows_affected() == 0 {

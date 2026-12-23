@@ -102,6 +102,12 @@ impl OfficeImporters {
         self.by_format.get(format.as_str())
     }
 
+    /// The names of the formats with an importer, which are the jobs this server may claim.
+    #[must_use]
+    pub fn formats(&self) -> Vec<&'static str> {
+        self.by_format.keys().copied().collect()
+    }
+
     /// Whether no format can be imported, so the capability is not announced.
     #[must_use]
     pub fn is_empty(&self) -> bool {
