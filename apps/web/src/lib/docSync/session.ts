@@ -256,7 +256,9 @@ export function createDocSession(options: {
         const updates = waitingUpdates;
         waitingSync = null;
         waitingUpdates = [];
-        if (pending && !applyServer(pending.fetchedState, pending.diff, ...updates)) {
+        // Each change by itself, as while live: read in one step, a deletion in one hides what another took.
+        const read = pending && applyServer(pending.fetchedState, pending.diff) && updates.every((one) => applyServer(one));
+        if (pending && !read) {
           loseSocket(ws, id);
           return emit();
         }
