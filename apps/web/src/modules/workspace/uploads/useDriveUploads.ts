@@ -1,6 +1,7 @@
 import type { UploadSource } from '../../../api/clients/blobs';
 import { uploadRefusal, UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from '../../../api/uploadLimits';
 import { randomUuid } from '../../../lib/randomUuid';
+import { stopLargeUploads } from './signOutCancel';
 import { runSingleUpload, type RunHost } from './singleUpload';
 import { isAbortError, isFinalError, UploadRefusedError } from './uploadErrors';
 import { ThumbnailRetryGate } from './thumbnailRetry';
@@ -287,6 +288,11 @@ export class DriveUploadQueue {
     }
     this.emit();
     this.pump();
+  }
+
+  /** Before a sign-out, while the server still takes the caller's DELETE. */
+  stopForSignOut(): Promise<unknown> | null {
+    return stopLargeUploads(this.multipartHost);
   }
 
   /** Cancels every queued and running item (a session switch ends the queue). */
