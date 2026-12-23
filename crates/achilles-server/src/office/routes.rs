@@ -186,13 +186,10 @@ struct Wanted {
     space_id: Option<Uuid>,
 }
 
-fn parse(imports: &OfficeImports, request: StartImportRequest) -> Result<Wanted, ApiError> {
+fn parse(request: StartImportRequest) -> Result<Wanted, ApiError> {
     let blob_id = parse_uuid("/blobId", &request.blob_id)?;
     let format = OfficeFormat::parse(&request.format)
         .ok_or_else(|| field("/format", "Use xlsx, csv, pptx or docx."))?;
-    if imports.importers.get(format).is_none() {
-        return Err(field("/format", "This server cannot import that format."));
-    }
     let title = request
         .title
         .map(|raw| valid_title(&raw))
@@ -285,14 +282,18 @@ async fn start(
         .as_ref()
         .map_or_else(|| Uuid::now_v7().to_string(), ToString::to_string);
     let person = workspace_caller(&caller);
-    let wanted = parse(imports, request)?;
-    // Before the file is looked at: the source of a finished job may be gone.
+    let wanted = parse(request)?;
+    // Before the file is looked at: the source of a finished job may be gone. Before the formats
+    // too: a job this server cannot run is still the answer to its request.
     if let Some(job) = imports
         .service
         .find_own_job_by_source(person.org_id, person.user_id, wanted.blob_id)
         .await?
     {
         return repeated(&job, &wanted);
+    }
+    if imports.importers.get(wanted.format).is_none() {
+        return Err(field("/format", "This server cannot import that format."));
     }
     let target = wanted
         .space_id
