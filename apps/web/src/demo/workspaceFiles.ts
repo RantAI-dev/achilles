@@ -109,10 +109,10 @@ export class WorkspaceFilesStore {
     return this.orgQuotaBytes.get(orgId) ?? WORKSPACE_ORG_QUOTA_BYTES;
   }
 
-  /** The version that uses this blob: as its content, or as the upload whose same bytes it shares. */
+  /** The version whose content this blob is. An upload whose bytes were shared is free again, as on the server. */
   versionForBlob(orgId: string, blobId: string): FileVersionRecord | undefined {
     for (const version of this.history.all()) {
-      if (version.orgId === orgId && (version.blobId === blobId || version.uploadedBlobId === blobId)) return version;
+      if (version.orgId === orgId && version.blobId === blobId) return version;
     }
     return undefined;
   }
