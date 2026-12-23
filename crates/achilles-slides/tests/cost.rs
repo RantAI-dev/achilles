@@ -13,7 +13,9 @@ mod support;
 use std::sync::Arc;
 
 use achilles_crdt::{CrdtAssetHandler, HandlerViolation, WireUpdate};
-use achilles_slide_codec::limits::{MAX_BLOCKS, WRITE_MAX_TRANSACTION_BYTES};
+use achilles_slide_codec::limits::{
+    MAX_BLOCKS, MAX_LIVE_COLS, MAX_LIVE_ROWS, WRITE_MAX_TRANSACTION_BYTES,
+};
 use achilles_slides::{SlidesHandler, lengthen_lists};
 use serde_json::json;
 use support::*;
@@ -135,6 +137,76 @@ fn three_people_who_were_offline_all_pass() {
     for (at, update) in updates.iter().enumerate() {
         taken(&mut room, update, &format!("person {at}"));
     }
+}
+
+/// The deck with `t1` of 75 rows and 75 columns, and a cell at every crossing.
+fn full_table() -> Vec<u8> {
+    let server = Client::new(SERVER, &deck());
+    server.edit(|txn, roots| {
+        let cells = roots.table(txn, "cells");
+        for row in 3..=MAX_LIVE_ROWS {
+            let id = format!("r{row}");
+            make(txn, &roots.table(txn, "rows"), &id, track_entries());
+        }
+        for col in 2..=MAX_LIVE_COLS {
+            let id = format!("c{col}");
+            make(txn, &roots.table(txn, "cols"), &id, track_entries());
+        }
+        for row in 1..=MAX_LIVE_ROWS {
+            for col in 1..=MAX_LIVE_COLS {
+                if col > 1 || row > 2 {
+                    make(txn, &cells, &format!("r{row}:c{col}:n"), cell_entries());
+                }
+            }
+        }
+    });
+    state_of(&server.doc)
+}
+
+/// A fill set on `count` cells of the full table, and its undo, each taken by a room whose
+/// block lists are `longer`. Each room is built from storage, so no count of it is taken again.
+fn fill_and_undo(count: usize, longer: usize) {
+    let bytes = full_table();
+    let client = Client::new(CLIENT, &bytes);
+    let mut undo = UndoManager::<()>::with_options(UndoOptions {
+        capture_timeout_millis: 0,
+        ..UndoOptions::default()
+    });
+    undo.expand_scope(&client.doc, &client.roots.pages);
+    undo.include_origin(EDIT);
+    let room = |bytes: &[u8]| {
+        let mut room = Room::load(bytes);
+        lengthen_lists(&mut *room.state, u32::try_from(longer).unwrap());
+        room
+    };
+
+    let fill = client.edit(|txn, roots| {
+        let cells = roots.table(txn, "cells");
+        let keys: Vec<String> = cells.keys(txn).map(str::to_owned).collect();
+        assert_eq!(keys.len(), MAX_LIVE_ROWS * MAX_LIVE_COLS);
+        for key in &keys[..count] {
+            let cell = map_at(txn, &cells, key);
+            cell.insert(txn, "fill", any(&json!({"type": "none"})));
+        }
+    });
+    let mut first = room(&bytes);
+    taken(&mut first, &fill, "fill");
+    let filled = first.snapshot();
+    undo.undo_blocking();
+    let sent = client.drain();
+    assert_eq!(sent.len(), 1, "undo");
+    taken(&mut room(&filled), &sent[0], "undo");
+}
+
+#[test]
+fn a_fill_of_every_cell_of_a_full_table_and_its_undo_pass() {
+    fill_and_undo(MAX_LIVE_ROWS * MAX_LIVE_COLS, 100_000);
+}
+
+/// The places of one transaction by W11.
+#[test]
+fn a_fill_of_500_cells_and_its_undo_pass_in_the_largest_document() {
+    fill_and_undo(500, MAX_BLOCKS);
 }
 
 #[test]

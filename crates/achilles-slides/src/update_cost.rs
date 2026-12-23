@@ -8,10 +8,11 @@ use yrs::Doc;
 
 use crate::room_state::SlidesRoomState;
 use crate::schema::Node;
+use crate::test_support::count_steps;
 
-/// The most one update may cost, in copied items. What docs/slides.md lets a client send stays
-/// below it in the largest document.
-pub(crate) const MAX_UPDATE_COST: u64 = 1 << 26;
+/// The most one update may cost, in copied items, as for Docs. tests/cost.rs holds what stays
+/// below it.
+pub(crate) const MAX_UPDATE_COST: u64 = 1 << 27;
 
 pub(crate) fn check(
     doc: &Doc,
@@ -23,9 +24,10 @@ pub(crate) fn check(
     if let Some(staged) = count(state, update, resolution, limit) {
         return Ok(staged);
     }
-    if state.block_index.recount(doc)?.is_none() {
+    let Some(read) = state.block_index.recount(doc)? else {
         return Err(HandlerViolation::TooCostly);
-    }
+    };
+    count_steps(read);
     count(state, update, resolution, limit).ok_or(HandlerViolation::TooCostly)
 }
 
