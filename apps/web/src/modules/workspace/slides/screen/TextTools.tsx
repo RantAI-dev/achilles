@@ -104,7 +104,7 @@ function Colors({ current, theme, onPick }: ColorsProps) {
         <PopoverTrigger render={<ToolbarButton label="Text colour" icon={Baseline} style={{ boxShadow: current ? `inset 0 -3px 0 ${current}` : undefined }} />} />
       </ToolbarTip>
       <PopoverContent side="bottom" align="start" aria-label="Text colour">
-        <div data-keeps-text="" className="flex w-40 flex-col gap-2">
+        <div className="flex w-40 flex-col gap-2">
           <div className="grid grid-cols-6 gap-1">
             {theme.map(({ c, name, css }) => (
               <button
@@ -151,7 +151,6 @@ function LinkTool({ current, linked, handle }: { current: string | null; linked:
       </ToolbarTip>
       <PopoverContent side="bottom" align="start" aria-label="Link">
         <form
-          data-keeps-text=""
           noValidate
           className="flex w-64 flex-col gap-2"
           onSubmit={(event) => {
