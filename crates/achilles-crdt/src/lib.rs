@@ -30,7 +30,7 @@ mod versions;
 mod wire;
 mod worker;
 
-pub use blob_check::check_org_blobs;
+pub use blob_check::{check_asset_images, check_org_blobs};
 pub use block_estimate::{BlockEstimate, BlockLimits, encoded_document};
 pub use compact::{CompactKind, CompactOutcome, MergePlan, Prepared, PromotePlan, RepinPlan};
 pub use config::{CompactionPolicy, CrdtConfig};
