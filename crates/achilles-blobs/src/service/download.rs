@@ -48,7 +48,23 @@ impl BlobService {
             .clone()
             .ok_or_else(|| BlobError::Internal("ready blob missing storage_key".to_owned()))?;
 
-        let download_ttl_secs = i64::try_from(self.config.download_ttl.as_secs())
+        let clamped =
+            mime_policy::clamp_disposition(options.disposition, row.detected_type.as_deref());
+        let response_type = mime_policy::response_content_type(
+            &row.content_type,
+            row.detected_type.as_deref(),
+            options.use_detected_type,
+        );
+        // A player keeps asking for ranges of the same link, so Drive and shared media get their own.
+        let plays_media = clamped == ContentDisposition::Inline
+            && (response_type.starts_with("video/") || response_type.starts_with("audio/"))
+            && (options.asset_id.is_some() || options.share_link_id.is_some());
+        let ttl = if plays_media {
+            self.large_files.media_download_ttl
+        } else {
+            self.config.download_ttl
+        };
+        let ttl_secs = i64::try_from(ttl.as_secs())
             .map_err(|_| BlobError::Internal("download ttl overflow".to_owned()))?;
 
         let mut tx = achilles_db::begin_request(&self.pool).await?;
@@ -57,7 +73,7 @@ impl BlobService {
                trunc(extract(epoch FROM now()) * 1000)::bigint AS now_ms, \
                trunc(extract(epoch FROM (now() + ($1 * interval '1 second'))) * 1000)::bigint AS expires_ms",
         )
-        .bind(download_ttl_secs)
+        .bind(ttl_secs)
         .fetch_one(&mut *tx)
         .await?;
 
@@ -88,14 +104,7 @@ impl BlobService {
         .await?;
         tx.commit().await?;
 
-        let clamped =
-            mime_policy::clamp_disposition(options.disposition, row.detected_type.as_deref());
         let disposition = content_disposition_for(clamped, &row.filename);
-        let response_type = mime_policy::response_content_type(
-            &row.content_type,
-            row.detected_type.as_deref(),
-            options.use_detected_type,
-        );
         let path = self.s3_path(&storage_key);
         let url = sigv4::presign_url(
             &self.creds,
@@ -110,7 +119,7 @@ impl BlobService {
                 ],
                 headers: &[],
             },
-            self.config.download_ttl,
+            ttl,
             system_time_from_epoch_ms(now_ms),
         );
 

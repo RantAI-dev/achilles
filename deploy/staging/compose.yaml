@@ -113,6 +113,8 @@ services:
       # Empty means the server default (25 MiB; the server treats an empty value as unset).
       # staging.env can raise it (50 MiB) until multipart uploads ship (W4-12m).
       ACHILLES_BLOB_MAX_SIZE_BYTES: ${ACHILLES_BLOB_MAX_SIZE_BYTES:-}
+      ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES: ${ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES:-}
+      ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS: ${ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS:-}
     networks: [achilles]
     restart: unless-stopped
     logging: *logging

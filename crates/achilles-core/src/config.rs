@@ -18,6 +18,8 @@ pub struct Config {
     pub ws: WsConfig,
     /// `None` when no `ACHILLES_S3_*` variable is set: blob storage is off.
     pub s3: Option<S3Config>,
+    /// Present exactly when `s3` is.
+    pub large_files: Option<LargeFileConfig>,
     /// `None` when media is unconfigured or partially configured; see `media_incomplete`.
     pub media: Option<MediaConfig>,
     /// Missing required `ACHILLES_LIVEKIT_*` variables when partially configured.
@@ -111,7 +113,7 @@ pub use crate::ip_cidr::IpCidr;
 pub use crate::media_config::{LiveKitKeys, MediaConfig, MediaPlaneMode};
 pub use crate::office_config::OfficeConfig;
 pub use crate::recording_config::RecordingConfig;
-pub use crate::s3_config::S3Config;
+pub use crate::s3_config::{LargeFileConfig, S3Config};
 pub use crate::workspace_config::WorkspaceConfig;
 
 /// Session lifetime bounds in seconds: 5 minutes to 90 days.
@@ -310,6 +312,10 @@ impl Config {
             trusted_proxies,
         };
         let s3 = crate::s3_config::parse(&non_empty, &web)?;
+        let large_files = match s3 {
+            Some(_) => Some(crate::s3_config::parse_large_files(&non_empty)?),
+            None => None,
+        };
         let env = AppEnv::parse(non_empty("ACHILLES_ENV").as_deref())?;
         let parsed_media = crate::media_config::parse(&non_empty, &web, env)?;
         let recording =
@@ -342,6 +348,7 @@ impl Config {
                 allowed_origins: ws_allowed_origins,
             },
             s3,
+            large_files,
             media: parsed_media.media,
             media_incomplete: parsed_media.media_incomplete,
             env,
