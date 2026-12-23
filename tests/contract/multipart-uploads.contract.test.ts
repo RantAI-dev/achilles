@@ -272,6 +272,17 @@ describeContract("workspace-files", (target) => {
     expectUpload((await json<{ upload: Upload }>(ready, 200)).upload, bytes.length, "ready");
   });
 
+  test("a settled upload answers complete before the list of parts is judged", async () => {
+    const me = await newPerson();
+    const done = await readyUpload(me, patterned(5));
+    const asked = await complete(me, done.blobId, []);
+    expect((await json<{ upload: Upload }>(asked, 200)).upload.state).toBe("ready");
+
+    const gone = await start(me, 5);
+    expect((await del(me, uploadPath(gone.blobId))).status).toBe(204);
+    await expectErrorEnvelope(await complete(me, gone.blobId, []), "conflict");
+  });
+
   test("complete of an aborted upload is a conflict", async () => {
     const me = await newPerson();
     const { blobId } = await start(me, 5);
@@ -355,6 +366,54 @@ describeContract("workspace-files", (target) => {
     expect((await read(org.member, blobId)).state).toBe("open");
   });
 
+  test("a body of the wrong shape is 400 for everyone; a rule of the upload is 404 to someone else", async () => {
+    const org = await orgWithRoles(target());
+    const { blobId } = await start(org.member, 5);
+    const parts = `${uploadPath(blobId)}/parts`;
+    const done = `${uploadPath(blobId)}/complete`;
+    const named = { partNumber: 1, etag: "ab" };
+    const misshapen: [string, unknown][] = [
+      [parts, {}],
+      [parts, { partNumbers: [1], extra: true }],
+      [parts, { partNumbers: "1" }],
+      [parts, { partNumbers: [1.5] }],
+      [parts, { partNumbers: [-1] }],
+      [parts, { partNumbers: [2 ** 32] }],
+      [done, {}],
+      [done, { parts: [named], extra: true }],
+      [done, { parts: "1" }],
+      [done, { parts: [1] }],
+      [done, { parts: [{ ...named, extra: true }] }],
+      [done, { parts: [{ partNumber: "1", etag: "ab" }] }],
+      [done, { parts: [{ partNumber: -1, etag: "ab" }] }],
+      [done, { parts: [{ partNumber: 1, etag: 5 }] }],
+      [done, { parts: [{ partNumber: 1 }] }],
+    ];
+    for (const [path, body] of misshapen) {
+      for (const who of [org.member, org.owner]) {
+        const res = await post(who, path, body);
+        expect(res.status, `${path} ${JSON.stringify(body)}`).toBe(400);
+        await expectErrorEnvelope(res, "invalid_request");
+      }
+    }
+    const againstTheUpload: [string, unknown][] = [
+      [parts, { partNumbers: [] }],
+      [parts, { partNumbers: [0] }],
+      [parts, { partNumbers: [2] }],
+      [parts, { partNumbers: [1, 1] }],
+      [done, { parts: [] }],
+      [done, { parts: [{ ...named, partNumber: 2 }] }],
+      [done, { parts: [{ ...named, etag: "not hex" }] }],
+    ];
+    for (const [path, body] of againstTheUpload) {
+      const own = await post(org.member, path, body);
+      expect(own.status, `own ${path} ${JSON.stringify(body)}`).toBe(400);
+      const res = await post(org.owner, path, body);
+      expect(res.status, `other ${path} ${JSON.stringify(body)}`).toBe(404);
+      await expectErrorEnvelope(res, "not_found");
+    }
+  });
+
   test("a start is allowed exactly where a single upload to Drive is", async () => {
     const org = await orgWithRoles(target());
     await syncOrgTuples(target(), org.orgId);
@@ -406,7 +465,9 @@ describeContract("workspace-files", (target) => {
     const me = await newPerson();
     const first = await start(me, 1);
     for (let i = 1; i < 20; i += 1) await start(me, 1);
-    await expectErrorEnvelope(await post(me, START_PATH, fileBody(1)), "rate_limited");
+    const refused = await post(me, START_PATH, fileBody(1));
+    expect(refused.headers.get("retry-after")).toBe("60");
+    await expectErrorEnvelope(refused, "rate_limited");
     expect((await del(me, uploadPath(first.blobId))).status).toBe(204);
     await start(me, 1);
   });

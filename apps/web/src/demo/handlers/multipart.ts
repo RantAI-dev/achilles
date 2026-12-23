@@ -36,6 +36,9 @@ const PARTS_KEYS = new Set(['partNumbers']);
 const COMPLETE_KEYS = new Set(['parts']);
 const COMPLETE_PART_KEYS = new Set(['partNumber', 'etag']);
 const MAX_URLS_PER_CALL = 100;
+const MAX_U32 = 0xffff_ffff;
+/** The `Retry-After` of the server's `BlobError::TooManyUploads`. */
+const TOO_MANY_UPLOADS_RETRY_SECONDS = 60;
 /** 512 numbered ETags do not fit the 16 KiB every other blob route allows. */
 const COMPLETE_BODY_MAX_BYTES = 128 * 1024;
 const ETAG_RE = /^("?)[0-9a-fA-F]{1,120}(-\d{1,5})?\1$/;
@@ -97,7 +100,7 @@ export async function handleStartMultipartUpload(ctx: RequestContext): Promise<R
     return errorResponse('workspace_storage_limit_reached', ctx.requestId);
   }
   if (files.multipart.openCount(caller.orgId, caller.userId) >= MAX_OPEN_UPLOADS) {
-    return errorResponse('rate_limited', ctx.requestId);
+    return errorResponse('rate_limited', ctx.requestId, { retryAfter: TOO_MANY_UPLOADS_RETRY_SECONDS });
   }
 
   const blobId = randomUuid();
@@ -179,14 +182,26 @@ export function handleAbortMultipartUpload(ctx: RequestContext): Response {
   return noContentResponse(ctx.requestId);
 }
 
+const isU32 = (value: unknown): boolean =>
+  Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_U32;
+
+// The server refuses a body of the wrong shape before it looks the upload up, so these answer
+// everyone alike; a rule that needs the upload comes after the lookup.
+function partsShapeErrors(obj: Record<string, unknown>): FieldError[] {
+  const errors = collectUnknownFields(obj, PARTS_KEYS);
+  if (!Array.isArray(obj.partNumbers) || !obj.partNumbers.every(isU32)) {
+    errors.push(fieldError('/partNumbers', 'invalid', 'Give a list of part numbers.'));
+  }
+  return errors;
+}
+
 /** 1 to 100 different part numbers of this upload. */
-function partNumbersError(value: unknown, partCount: number): FieldError | null {
+function partNumbersError(numbers: number[], partCount: number): FieldError | null {
   const ok =
-    Array.isArray(value) &&
-    value.length >= 1 &&
-    value.length <= MAX_URLS_PER_CALL &&
-    value.every((n) => Number.isInteger(n) && n >= 1 && n <= partCount) &&
-    new Set(value).size === value.length;
+    numbers.length >= 1 &&
+    numbers.length <= MAX_URLS_PER_CALL &&
+    numbers.every((n) => n >= 1 && n <= partCount) &&
+    new Set(numbers).size === numbers.length;
   return ok
     ? null
     : fieldError('/partNumbers', 'invalid', `Give 1 to 100 different part numbers from 1 to ${partCount}.`);
@@ -197,19 +212,20 @@ export async function handleGetPartUrls(ctx: RequestContext): Promise<Response> 
   if (!path.ok) return path.response;
   const read = await readWorkspaceBody(ctx);
   if (!read.ok) return read.response;
+  const shapeErrors = partsShapeErrors(read.obj);
+  if (shapeErrors.length > 0) return invalid(ctx.requestId, shapeErrors);
   const found = ownUpload(ctx, path.caller, path.id);
   if (!found.ok) return found.response;
   const { upload } = found;
   const { multipart } = ctx.store.workspaceFiles;
 
-  const errors = collectUnknownFields(read.obj, PARTS_KEYS);
-  const numbersError = partNumbersError(read.obj.partNumbers, multipart.partCount(upload));
-  if (numbersError) errors.push(numbersError);
-  if (errors.length > 0) return invalid(ctx.requestId, errors);
+  const partNumbers = read.obj.partNumbers as number[];
+  const numbersError = partNumbersError(partNumbers, multipart.partCount(upload));
+  if (numbersError) return invalid(ctx.requestId, [numbersError]);
   if (upload.state !== 'open' || upload.expiresAtMs <= Date.now()) return errorResponse('conflict', ctx.requestId);
 
   const expiresAtMs = Date.now() + PART_URL_TTL_MS;
-  const parts = (read.obj.partNumbers as number[]).map((partNumber) => {
+  const parts = partNumbers.map((partNumber) => {
     const token = generateToken();
     multipart.partTokens.set(token, { blobId: upload.blobId, partNumber, expiresAtMs });
     return {
@@ -221,23 +237,26 @@ export async function handleGetPartUrls(ctx: RequestContext): Promise<Response> 
   return jsonResponse({ parts, expiresAt: new Date(expiresAtMs).toISOString() }, 200, ctx.requestId, NO_STORE);
 }
 
-/** Exactly parts 1 to `partCount` in order, each with an ETag in S3's syntax. */
-function completeErrors(obj: Record<string, unknown>, partCount: number): FieldError[] {
+type ClaimedPart = { partNumber: number; etag: string };
+
+function completeShapeErrors(obj: Record<string, unknown>): FieldError[] {
   const errors = collectUnknownFields(obj, COMPLETE_KEYS);
-  const parts = obj.parts;
   const ok =
-    Array.isArray(parts) &&
-    parts.length === partCount &&
-    parts.every(
-      (part, i) =>
+    Array.isArray(obj.parts) &&
+    obj.parts.every(
+      (part) =>
         isPlainObject(part) &&
         collectUnknownFields(part, COMPLETE_PART_KEYS).length === 0 &&
-        part.partNumber === i + 1 &&
-        typeof part.etag === 'string' &&
-        ETAG_RE.test(part.etag)
+        isU32(part.partNumber) &&
+        typeof part.etag === 'string'
     );
-  if (!ok) errors.push(fieldError('/parts', 'invalid', `Give parts 1 to ${partCount} in order, each with its ETag.`));
+  if (!ok) errors.push(fieldError('/parts', 'invalid', 'Give a list of parts, each with its number and ETag.'));
   return errors;
+}
+
+/** Exactly parts 1 to `partCount` in order, each with an ETag in S3's syntax. */
+function namesEveryPart(parts: ClaimedPart[], partCount: number): boolean {
+  return parts.length === partCount && parts.every((part, i) => part.partNumber === i + 1 && ETAG_RE.test(part.etag));
 }
 
 const unquoted = (etag: string): string => etag.replaceAll('"', '');
@@ -247,19 +266,26 @@ export async function handleCompleteMultipartUpload(ctx: RequestContext): Promis
   if (!path.ok) return path.response;
   const read = await readWorkspaceBody(ctx, COMPLETE_BODY_MAX_BYTES);
   if (!read.ok) return read.response;
+  const shapeErrors = completeShapeErrors(read.obj);
+  if (shapeErrors.length > 0) return invalid(ctx.requestId, shapeErrors);
   const found = ownUpload(ctx, path.caller, path.id);
   if (!found.ok) return found.response;
   const { upload } = found;
   const { multipart } = ctx.store.workspaceFiles;
 
-  const errors = completeErrors(read.obj, multipart.partCount(upload));
-  if (errors.length > 0) return invalid(ctx.requestId, errors);
+  // A settled upload answers before its list is judged, as on the server.
   if (upload.state === 'ready') return uploadAnswer(ctx, upload, 200);
   if (upload.state === 'completing' || upload.state === 'verifying') return uploadAnswer(ctx, upload, 202);
   if (upload.state !== 'open' || upload.expiresAtMs <= Date.now()) return errorResponse('conflict', ctx.requestId);
 
+  const claimed = read.obj.parts as ClaimedPart[];
+  const partCount = multipart.partCount(upload);
+  if (!namesEveryPart(claimed, partCount)) {
+    const message = `Give parts 1 to ${partCount} in order, each with its ETag.`;
+    return invalid(ctx.requestId, [fieldError('/parts', 'invalid', message)]);
+  }
+
   // A missing part or another ETag: the client reads `GET` to see what storage has.
-  const claimed = read.obj.parts as { partNumber: number; etag: string }[];
   const matches = claimed.every(({ partNumber, etag }) => {
     const stored = upload.parts.get(partNumber);
     return stored !== undefined && unquoted(stored.etag) === unquoted(etag);
