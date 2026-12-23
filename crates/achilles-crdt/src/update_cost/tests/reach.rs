@@ -216,3 +216,21 @@ fn no_split_is_charged_between_a_block_and_the_collected_one_after_it() {
     // One step of the walk, and no move of the list.
     assert_eq!(room.cost(&update), COPIES_PER_STEP);
 }
+
+#[test]
+fn a_delete_that_also_names_deleted_items_costs_what_the_live_one_costs() {
+    let doc = filled(|txn, top| {
+        for at in 0..1_001 {
+            top.push_back(txn, at);
+        }
+    });
+    doc.get_or_insert_array("p")
+        .remove_range(&mut doc.transact_mut(), 0, 1_000);
+    let room = Room::load(doc);
+    let first = FILLER as u32;
+
+    assert_eq!(
+        room.cost(&delete(first, 1_001)),
+        room.cost(&delete(first + 1_000, 1))
+    );
+}
