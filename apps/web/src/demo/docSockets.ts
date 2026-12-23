@@ -180,8 +180,6 @@ export class DocSockets {
   }
 
   recheck(store: DemoStore): void {
-    if (this.members.size === 0) return;
-
     // Close restored rooms together first so members do not see leave announcements for one another.
     for (const room of [...this.rooms.values()]) {
       const doc = store.docVersions.documents.get(room.assetId);

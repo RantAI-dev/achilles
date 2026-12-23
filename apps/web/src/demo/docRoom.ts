@@ -213,13 +213,15 @@ export class DemoRoom implements DemoDocRoomHandle {
 
   leave(peer: RoomPeer): void {
     const member = this.members.get(peer);
-    if (!member) return;
-    this.members.delete(peer);
-    if (member.hadPresence) {
-      member.hadPresence = false;
-      member.presence = null;
-      this.fanOut(this.presenceFrame(member), peer);
+    if (member) {
+      this.members.delete(peer);
+      if (member.hadPresence) {
+        member.hadPresence = false;
+        member.presence = null;
+        this.fanOut(this.presenceFrame(member), peer);
+      }
     }
+    // Also after a refused HELLO: a room opened for it alone would outlive a restore.
     if (this.members.size === 0) {
       this.drop();
     }
