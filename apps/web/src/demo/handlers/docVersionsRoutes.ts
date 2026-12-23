@@ -10,6 +10,7 @@ import {
   getSessionCookie,
   hasControlChars,
   jsonResponse,
+  parseUuid,
   trimWhitespace,
 } from '../http';
 import { assetAccess, viewedAsset } from '../workspaceAccess';
@@ -38,9 +39,15 @@ type Opened =
  * Editor means `canRename`, not the role: an owner in a view-only Space may not edit.
  */
 function openDocument(ctx: RequestContext, editor: boolean, params: ('assetId' | 'versionId')[]): Opened {
-  const open = openRequest(ctx, ...params);
+  const open = openRequest(ctx);
   if (!open.ok) return open;
-  const [assetId, versionId = ''] = open.ids;
+  // Unlike the comment routes, these name every bad id.
+  const ids = params.map((name) => parseUuid(ctx.params[name] ?? ''));
+  const bad = params.filter((_, index) => ids[index] === null);
+  if (bad.length > 0) {
+    return { ok: false, response: invalid(ctx, bad.map((name) => fieldError(`/${name}`, 'invalid', 'Use a valid UUID.'))) };
+  }
+  const [assetId, versionId = ''] = ids as string[];
   const asset = viewedAsset(ctx.store, open.caller, assetId);
   if (!asset || asset.kind !== 'doc' || asset.trashedAt !== null) return { ok: false, response: notFound(ctx) };
   if (editor && !assetAccess(ctx.store, asset, open.caller).canRename) {
