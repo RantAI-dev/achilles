@@ -11,6 +11,13 @@ import { inputClass, textareaClass } from '../../registryWork/formStyles';
 import { useWorkApi, isWorkConflict, isGuestUser } from './api';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
+import {
+  parseCustomFields,
+  sameCustomFieldsDraft,
+  validateCustomFields,
+  type CustomFieldsDraft,
+} from './customFields';
+import { WorkCustomFields } from './WorkCustomFields';
 
 interface Draft {
   title: string;
@@ -23,6 +30,7 @@ interface Draft {
   dueOn: string;
   publishOn: string;
   labels: string;
+  custom: CustomFieldsDraft;
 }
 
 function draftFrom(detail: WorkItemDetail): Draft {
@@ -37,6 +45,7 @@ function draftFrom(detail: WorkItemDetail): Draft {
     dueOn: detail.dueOn ?? '',
     publishOn: detail.publishOn ?? '',
     labels: detail.labels.join(', '),
+    custom: parseCustomFields(detail.fieldValues, detail.typeKey),
   };
 }
 
@@ -51,7 +60,8 @@ function sameDraft(a: Draft, b: Draft): boolean {
     a.startOn === b.startOn &&
     a.dueOn === b.dueOn &&
     a.publishOn === b.publishOn &&
-    a.labels === b.labels
+    a.labels === b.labels &&
+    sameCustomFieldsDraft(a.custom, b.custom)
   );
 }
 
@@ -62,7 +72,11 @@ function parseLabels(raw: string): string[] {
     .filter(Boolean);
 }
 
-function buildChanges(detail: WorkItemDetail, draft: Draft): PatchWorkItem['changes'] {
+function buildChanges(
+  detail: WorkItemDetail,
+  draft: Draft,
+  customResult = validateCustomFields(detail.fieldValues, draft.custom, detail.typeKey),
+): PatchWorkItem['changes'] {
   const changes: PatchWorkItem['changes'] = {};
   const title = draft.title.trim();
   if (title !== detail.title) changes.title = title;
@@ -76,6 +90,7 @@ function buildChanges(detail: WorkItemDetail, draft: Draft): PatchWorkItem['chan
   if (draft.publishOn !== (detail.publishOn ?? '')) changes.publishOn = draft.publishOn || null;
   const labels = parseLabels(draft.labels);
   if (labels.join('\u0000') !== detail.labels.join('\u0000')) changes.labels = labels;
+  if (customResult.ok && customResult.changed) changes.fieldValues = customResult.fieldValues;
   return changes;
 }
 
@@ -120,8 +135,9 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
 
   const canEdit = detail.capabilities.canEdit;
   const readOnly = !canEdit;
-  const changes = buildChanges(detail, draft);
-  const dirty = Object.keys(changes).length > 0;
+  const customResult = validateCustomFields(detail.fieldValues, draft.custom, detail.typeKey);
+  const changes = buildChanges(detail, draft, customResult);
+  const dirty = Object.keys(changes).length > 0 || !customResult.ok;
   const assigneeMissing = !people.some((person) => person.id === draft.assigneeId);
   const teamMissing = draft.teamId !== '' && !teams.some((team) => team.id === draft.teamId);
 
@@ -155,7 +171,11 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
       setError('Keep acceptance criteria under 10,000 characters.');
       return;
     }
-    const nextChanges = buildChanges(detail, draft);
+    if (!customResult.ok) {
+      setError(customResult.error ?? 'Check the custom fields.');
+      return;
+    }
+    const nextChanges = buildChanges(detail, draft, customResult);
     if (Object.keys(nextChanges).length === 0) {
       setError('No changes to save.');
       return;
@@ -346,6 +366,16 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
             {patchMutation.isPending ? 'Saving…' : 'Save changes'}
           </Button>
         </div>
+      </Section>
+
+      <Section title="Custom fields">
+        <WorkCustomFields
+          typeKey={detail.typeKey}
+          draft={draft.custom}
+          baseFieldValues={detail.fieldValues}
+          disabled={readOnly}
+          onChange={(custom) => update('custom', custom)}
+        />
       </Section>
     </form>
   );
