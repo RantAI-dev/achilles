@@ -165,7 +165,8 @@ describe('Upload new version', () => {
     await userEvent.upload(picker(), textFile('notes-v3.txt', 'third words'));
     await screen.findByText('New version saved');
     await screen.findByText('third words');
-    expect(screen.getByRole('heading', { level: 1, name: 'notes-v3.txt' })).toBeTruthy();
+    // The name stays the file's, as in the Drive list, whatever the new version was called.
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('notes.txt');
     expect(screen.getByText('11 B · text/plain')).toBeTruthy();
   });
 

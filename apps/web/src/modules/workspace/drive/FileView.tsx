@@ -101,7 +101,7 @@ export const FileView: React.FC<FileViewProps> = ({
         </Button>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 min-w-0">
-            <h1 className="min-w-0 truncate text-base font-semibold text-foreground">{filename}</h1>
+            <h1 className="min-w-0 truncate text-base font-semibold text-foreground">{asset.title}</h1>
             {asset.aiExcluded && <AiExcludedBadge />}
           </div>
           {meta && <p className="truncate text-xs text-muted-foreground">{meta}</p>}
