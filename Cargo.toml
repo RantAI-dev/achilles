@@ -50,6 +50,8 @@ http = "1.6.0"
 http-body-util = "0.1.5"
 # Sheet calculation (achilles-sheet-calc): formula lexer and evaluator. It has no default features.
 ironcalc_base = { version = "=0.9.1", default-features = false }
+# Server only (achilles-sheet-files): the XLSX reader, fed only the entries the ZIP guard checked.
+ironcalc = { version = "=0.9.1", default-features = false }
 # Time zones only, from the bundled tzdb: the runtime image ships no /usr/share/zoneinfo.
 jiff = { version = "0.2.46", default-features = false, features = ["tzdb-bundle-always"] }
 hyper = { version = "1.13.0", default-features = false, features = ["client", "http1"] }
