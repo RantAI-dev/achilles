@@ -142,13 +142,18 @@ describeContract("workspace-files", (target) => {
     const me = await newPerson();
     const bytes = patterned(PART_SIZE + 1000);
 
+    const sentAt = performance.now();
     const started = await post(me, START_PATH, fileBody(bytes.length, { filename: "  film.bin  " }));
+    const tookMs = performance.now() - sentAt;
     expect(started.headers.get("cache-control") ?? "").toContain("no-store");
     const { upload } = await json<{ upload: Upload }>(started, 201);
     expectUpload(upload, bytes.length, "open");
     expect(upload.filename).toBe("film.bin");
     expect(upload.uploadedParts).toEqual([]);
-    expect(Date.parse(upload.expiresAt) - Date.parse(upload.createdAt)).toBe(24 * 3600 * 1000);
+    // The 24 hours count from the start; createdAt is stamped later in that same request.
+    const shortMs = 24 * 3600 * 1000 - (Date.parse(upload.expiresAt) - Date.parse(upload.createdAt));
+    expect(shortMs).toBeGreaterThanOrEqual(0);
+    expect(shortMs).toBeLessThanOrEqual(Math.ceil(tookMs) + 1);
 
     const asked = await post(me, `${uploadPath(upload.blobId)}/parts`, { partNumbers: [1, 2] });
     expect(asked.headers.get("cache-control") ?? "").toContain("no-store");
