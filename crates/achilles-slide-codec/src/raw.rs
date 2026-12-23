@@ -1,6 +1,9 @@
 //! A deck as it is stored, as a caller hands it over: plain lists, without a CRDT type. A stored
 //! value comes as a [`Plain`](crate::Plain) view into the caller's own store, so the rules read it
 //! in place, and only what the deck keeps is copied, once.
+//!
+//! The ids of each map are unique, as those of a Yjs map are. The order of equal ids is otherwise
+//! not defined.
 
 /// The entries of a stored Map, or the attributes of a node: each key once, in any order.
 pub type Entries<'a, V> = Vec<(&'a str, V)>;

@@ -6,6 +6,9 @@
 mod shared;
 
 use achilles_slide_codec::Value;
+use achilles_slide_codec::limits::MAX_SEARCH_TEXT_BYTES;
+use achilles_slide_codec::paint::Fill;
+use serde_json::json;
 use shared::parts::{raw, turned};
 use shared::{cases, value};
 
@@ -43,9 +46,47 @@ fn every_case_reads_as_its_deck() {
         if deck.skipped as u64 != skipped {
             failed.push(format!("{name}: skipped {}, not {skipped}", deck.skipped));
         }
+        if let Some(search) = case.get("search") {
+            let found = deck.search_text();
+            if search.as_str() != Some(&found) {
+                failed.push(format!("{name}: search text {found:?}"));
+            }
+        }
         if turned(raw(&parts)).assemble() != deck {
             failed.push(format!("{name}: another input order gives another deck"));
         }
     }
     assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+#[test]
+fn the_search_text_is_cut_at_a_character() {
+    // The two bytes of the last letter stand on both sides of the cut.
+    let kept = "a".repeat(MAX_SEARCH_TEXT_BYTES - 1);
+    let body = json!([{"name": "paragraph", "attrs": {}, "content": [{"text": format!("{kept}\u{e9}z"), "marks": {}}]}]);
+    let parts = value(&json!({"pages": {
+        "s": {"type": "slide", "pos": "V", "elements": {
+            "t": {"kind": "text", "pos": "V", "frame": [0, 0, 1, 1], "body": body},
+        }},
+    }}));
+    let found = raw(&parts).assemble().search_text();
+    assert_eq!(found.len(), kept.len());
+    assert!(found == kept);
+}
+
+#[test]
+fn a_picture_fill_holds_what_its_mode_and_alpha_read_as() {
+    let parts = value(&json!({"pages": {
+        "m": {"type": "master", "pos": "V", "bg": {"type": "image", "image": "i1"}},
+    }}));
+    let deck = raw(&parts).assemble();
+    let read = Fill::Image {
+        image: "i1".to_owned(),
+        mode: Some("stretch"),
+        alpha: Some(100_000),
+    };
+    assert_eq!(
+        deck.masters.first().map(|master| &master.page.bg.value),
+        Some(&read)
+    );
 }

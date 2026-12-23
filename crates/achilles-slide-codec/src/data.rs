@@ -9,7 +9,6 @@ use crate::deck::{
     CellLook, Content, Deck, Element, Paragraph, RunContent, Slide, Source, Sourced, Table,
     TextStyle, Track,
 };
-use crate::defaults;
 use crate::numbering::sign;
 use crate::paint::{Fill, Line, Link};
 use crate::props::Fit;
@@ -176,8 +175,8 @@ impl View<'_> {
             }
             Fill::Image { image, mode, alpha } => map("image")
                 .with("image", self.image(Some(image)))
-                .with("mode", mode.unwrap_or(defaults::IMAGE_MODE))
-                .with("alpha", alpha.unwrap_or(defaults::ALPHA))
+                .some("mode", *mode)
+                .some("alpha", *alpha)
                 .into(),
         }
     }

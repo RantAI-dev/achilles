@@ -3,7 +3,9 @@
 //! is left out whole. A key that no table names is passed over.
 
 use crate::Plain;
+use crate::RuleError;
 use crate::color::{Fonts, color_map, color_scheme, fonts};
+use crate::defaults;
 use crate::frame::{crop, flip, frame, inset, rotation, slide_size, track_size};
 use crate::ids::{alt, id, is_id, name, position, split_cell_key};
 use crate::keys::{
@@ -348,7 +350,7 @@ fn page_value<'a, V: Plain<'a>>(
         "hidden" => page.hidden = crate::flag(value)?,
         "hideParent" => page.hide_parent = crate::flag(value)?,
         "name" => page.name = Some(name(value)?.to_owned()),
-        "bg" => page.bg = Some(fill(value)?),
+        "bg" => page.bg = Some(read_fill(value)?),
         "transition" => {
             let found = transition(value)?;
             page.transition = Some((found.kind, found.ms));
@@ -387,7 +389,7 @@ fn element_value<'a, V: Plain<'a>>(
         // A name this crate does not know is kept, and drawn as `rect` (R9).
         "geom" => boxed.geom = Some(crate::value::text(value)?.to_owned()),
         "adjust" => boxed.adjust = Some(adjust(value)?),
-        "fill" => boxed.fill = Some(fill(value)?),
+        "fill" => boxed.fill = Some(read_fill(value)?),
         "stroke" => boxed.stroke = Some(line(value)?),
         "inset" => boxed.inset = Some(inset(value)?),
         "vAlign" => boxed.v_align = Some(v_align(value)?),
@@ -409,7 +411,7 @@ fn cell_value<'a, V: Plain<'a>>(
     value: V,
 ) -> Result<(), crate::RuleError> {
     match key {
-        "fill" => cell.fill = Some(fill(value)?),
+        "fill" => cell.fill = Some(read_fill(value)?),
         "borderTop" => cell.borders[0] = Some(line(value)?),
         "borderRight" => cell.borders[1] = Some(line(value)?),
         "borderBottom" => cell.borders[2] = Some(line(value)?),
@@ -423,4 +425,14 @@ fn cell_value<'a, V: Plain<'a>>(
         _ => {}
     }
     Ok(())
+}
+
+/// R12: a picture fill holds what its absent `mode` and `alpha` read as.
+fn read_fill<'a>(value: impl Plain<'a>) -> Result<Fill, RuleError> {
+    let mut found = fill(value)?;
+    if let Fill::Image { mode, alpha, .. } = &mut found {
+        mode.get_or_insert(defaults::IMAGE_MODE);
+        alpha.get_or_insert(defaults::ALPHA);
+    }
+    Ok(found)
 }

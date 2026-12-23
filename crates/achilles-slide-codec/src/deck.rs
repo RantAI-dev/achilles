@@ -2,6 +2,10 @@
 //! key can leave out stands here as it reads, with the place it comes from, so a writer can write
 //! only what a page sets itself. Colours stay as stored; [`Deck::slide_palette`] and its two
 //! fellows say what they are where they are shown (R6).
+//!
+//! Three things have no value of their own to stand here, and a writer decides them: an absent
+//! `adjust` means the standard's own values for the shape, a line of width 0 is drawn as thin as
+//! can be, and `+major` and `+minor` name no font when the master has no usable `fonts`.
 
 use std::collections::BTreeMap;
 
