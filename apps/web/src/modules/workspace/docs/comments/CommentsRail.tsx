@@ -7,7 +7,13 @@ import type { DocPartProps } from '../editor/parts';
 import { scrollToText } from './commentMarks';
 import { commentsStore } from './commentsStore';
 import { ThreadCard } from './ThreadCard';
-import { useCanComment, useChosenThread, useComments, useOpenThreads } from './useCommentThreads';
+import {
+  deletedWithReply,
+  useCanComment,
+  useChosenThread,
+  useComments,
+  useOpenThreads,
+} from './useCommentThreads';
 import { inTextOrder, usePlaces } from './usePlaces';
 
 const TABS = [
@@ -36,19 +42,23 @@ function useReturnToTextOnClose(editor: DocPartProps['editor']) {
 
 const List: React.FC<DocPartProps> = ({ assetId, session, editor, snapshot }) => {
   const store = commentsStore(session);
-  const { tab, selected, notice, setTab, select } = useComments(store);
+  const state = useComments(store);
+  const { tab, selected, notice, gone, setTab, select } = state;
   const section = useReturnToTextOnClose(editor);
   const open = useOpenThreads(assetId);
   const resolved = useThreadList(assetId, 'resolved', tab === 'resolved');
   const resolvedThreads = useMemo(() => threadRows(resolved.data), [resolved.data]);
   const query = tab === 'open' ? open : resolved;
   const all = useMemo(() => [...open.threads, ...resolvedThreads], [open.threads, resolvedThreads]);
-  const chosen = useChosenThread(assetId, selected?.id ?? null, all);
+  const chosen = useChosenThread(assetId, selected?.id ?? null, all, gone);
   const rows = useMemo(() => {
     const own = tab === 'open' ? open.threads : resolvedThreads;
-    const missing = chosen && chosen.isResolved === (tab === 'resolved') && !own.some((t) => t.id === chosen.id);
-    return missing ? [...own, chosen] : own;
-  }, [tab, open.threads, resolvedThreads, chosen]);
+    // The chosen one, should no page read so far hold it, and deleted ones with a reply still typed.
+    const more = [...(chosen ? [chosen] : []), ...deletedWithReply(state)].filter(
+      (thread) => thread.isResolved === (tab === 'resolved') && !own.some((t) => t.id === thread.id),
+    );
+    return more.length > 0 ? [...own, ...new Map(more.map((thread) => [thread.id, thread])).values()] : own;
+  }, [tab, open.threads, resolvedThreads, chosen, state.drafts, gone]);
   const places = usePlaces(editor, rows, snapshot.generation);
 
   const choose = (id: string) => {
@@ -87,6 +97,7 @@ const List: React.FC<DocPartProps> = ({ assetId, session, editor, snapshot }) =>
           <li key={thread.id}>
             <ThreadCard
               assetId={assetId}
+              store={store}
               thread={thread}
               place={places.get(thread.id)}
               chosen={selected?.id === thread.id ? selected.from : null}
