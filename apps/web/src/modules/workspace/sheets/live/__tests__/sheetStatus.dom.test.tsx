@@ -212,7 +212,20 @@ describe('who is here', () => {
   it('shows five and counts the rest', async () => {
     await withPeople(...Array.from({ length: 8 }, (_, i) => person(`c${i}`, `u${i}`, `Person ${i}`)));
     expect(names().length).toBe(6);
-    expect(names().at(-1)).toBe('+3');
+    const rest = within(within(here()!).getAllByRole('listitem').at(-1)!);
+    expect(rest.getByText('+3').getAttribute('aria-hidden')).toBe('true');
+    expect(rest.getByText('and 3 more people').className).toBe('sr-only');
+  }, 20000);
+
+  it('says one more person as one', async () => {
+    await withPeople(...Array.from({ length: 6 }, (_, i) => person(`c${i}`, `u${i}`, `Person ${i}`)));
+    expect(within(here()!).getByText('and 1 more person')).toBeTruthy();
+  }, 20000);
+
+  it('does not read the initials before the name', async () => {
+    await withPeople(person('c2', 'u-kim', 'Kim Lee'));
+    expect(within(here()!).getByText('KL').closest('[aria-hidden="true"]') !== null).toBe(true);
+    expect(within(here()!).getByText('Kim Lee').closest('[aria-hidden="true"]') === null).toBe(true);
   }, 20000);
 
   it('shows nobody while the connection is down', async () => {
