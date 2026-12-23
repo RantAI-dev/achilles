@@ -2,6 +2,7 @@
 import type { Editor } from '@tiptap/core';
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import { ManualClock } from '../../../../../lib/docSync/__tests__/support/clock';
 import { fragmentOf, linesOf, paragraph, textAt } from '../../../../../lib/docSync/__tests__/support/docs';
 import { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
 import { TAG } from '../../../../../lib/docSync/__tests__/support/wire';
@@ -25,7 +26,8 @@ function start(h: Harness) {
   const session = tab.open();
   const reports = { broken: 0, mended: 0, editors: [] as (Editor | null)[] };
   const element = document.body.appendChild(document.createElement('div'));
-  const follow = followSession(session, { element });
+  // A clock of its own that no test moves: nothing is mended here unless somebody else does it.
+  const follow = followSession(session, { element, clock: new ManualClock() });
   follow.onEvent((event) => {
     if (event.kind === 'broken') reports.broken += 1;
     if (event.kind === 'mended') reports.mended += 1;
@@ -244,6 +246,10 @@ const broken: Record<string, { tree: () => Y.XmlElement; mend: (fragment: Y.XmlF
     tree: () => el('bulletList', el('listItem', el('bulletList', el('listItem', paragraph('inner'))))),
     mend: (root) => first(root, 0, 0).insert(0, [paragraph('mended')]),
   },
+  'a row without cells': {
+    tree: () => el('table', el('tableRow', el('tableCell', paragraph('a'))), el('tableRow')),
+    mend: (root) => first(root, 0, 1).insert(0, [el('tableCell', paragraph('mended'))]),
+  },
   'everything deleted': { tree: () => null as never, mend: (root) => root.insert(0, [paragraph('mended')]) },
 };
 
@@ -308,23 +314,6 @@ describe('a document the schema cannot show', () => {
       expect(session.getSnapshot().unsent).toBe(0);
     });
   }
-
-  // The schema takes a row without cells, so it is shown as it is; only Tiptap would repair it.
-  test('a row without cells is shown and nothing is written', async () => {
-    const { h, editor, session, reports } = await live();
-    h.room.edit((root) => root.insert(0, [el('table', el('tableRow', el('tableCell', paragraph('a'))), el('tableRow'))]));
-    await h.settle();
-    const before = written(session.getSnapshot().doc!);
-    lookAround(editor());
-    await h.settle();
-    expect(reports.broken).toBe(0);
-    expect(unchanged(session.getSnapshot().doc!, before)).toBe(true);
-    expect(sent(h)).toEqual([]);
-    expect(shownLines(editor())[0]).toContain('tableRow');
-    h.room.edit((root) => root.push([paragraph('later')]));
-    await h.settle();
-    expect(editor().getText()).toContain('later');
-  });
 });
 
 test('a listener that comes after a broken document was opened still hears it', async () => {
