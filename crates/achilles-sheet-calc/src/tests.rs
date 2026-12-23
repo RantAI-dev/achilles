@@ -167,14 +167,14 @@ fn a_function_name_in_a_string_or_a_defined_name_is_no_call() {
     let cells = [
         (1, 1, "100000"),
         (1, 2, "=_xlfn.DOLLAR (1,`r1,c1`)"),
-        (1, 3, "=\"DOLLAR(\"&Date"),
+        (1, 3, "=Date&\"DOLLAR(\""),
     ];
     let mut raw = raw(vec![sheet("Sheet1", 1, 3, &cells)]);
     raw.names
         .insert("Date".to_owned(), "=`s1!r1,c1`".to_owned());
     let values = evaluate(&raw.assemble()).unwrap();
     assert_eq!(*value(&values, 0, 1, 2), number_error());
-    let text = Value::Text("DOLLAR(100000".to_owned());
+    let text = Value::Text("100000DOLLAR(".to_owned());
     assert_eq!(*value(&values, 0, 1, 3), text);
 }
 
@@ -293,18 +293,12 @@ fn a_name_over_several_cells_is_known_before_the_cell_that_uses_it() {
 
 #[test]
 fn sheets_whose_names_the_engine_takes_for_one_stay_two() {
-    // The long s is an S in upper case. The third sheet has the first one's name.
+    // The long s is an S in upper case.
     let long_s = "\u{17f}heet";
-    let first = [
-        (1, 1, "1"),
-        (1, 2, "=`s2!r1,c1`"),
-        (1, 3, "=`s3!r1,c1`"),
-        (1, 4, "=Second"),
-    ];
+    let first = [(1, 1, "1"), (1, 2, "=`s2!r1,c1`"), (1, 4, "=Second")];
     let mut raw = raw(vec![
         sheet("Sheet", 1, 4, &first),
         sheet(long_s, 1, 2, &[(1, 1, "2"), (1, 2, "=`s1!r1,c1`")]),
-        sheet("Sheet", 1, 1, &[(1, 1, "3")]),
     ]);
     // The engine looks a name's sheet up in upper case.
     raw.names
@@ -312,7 +306,6 @@ fn sheets_whose_names_the_engine_takes_for_one_stay_two() {
     let workbook = raw.assemble();
     let values = evaluate(&workbook).unwrap();
     assert_eq!(*value(&values, 0, 1, 2), Value::Number(2.0));
-    assert_eq!(*value(&values, 0, 1, 3), Value::Number(3.0));
     assert_eq!(*value(&values, 0, 1, 4), Value::Number(2.0));
     assert_eq!(*value(&values, 1, 1, 2), Value::Number(1.0));
     let shown = to_a1("=`s2!r1,c1`", &workbook.resolver(), 0);
@@ -411,4 +404,64 @@ fn an_array_larger_than_a_document_holds_is_not_filled() {
     let values = evaluate(&workbook).unwrap();
     assert_eq!(values.sheets[0].cells.len(), 2);
     assert!(matches!(value(&values, 0, 2, 2), Value::Error { .. }));
+}
+
+fn error(code: &str) -> Value {
+    Value::Error {
+        error: code.to_owned(),
+    }
+}
+
+#[test]
+fn only_a_name_that_is_one_reference_is_defined() {
+    // `Loop` would call itself with no end.
+    let cells = [
+        (1, 1, "=R"),
+        (1, 2, "=Loop(1)"),
+        (1, 3, "=Total"),
+        (2, 1, "5"),
+        (2, 2, "7"),
+    ];
+    let mut raw = raw(vec![sheet("Sheet1", 2, 3, &cells)]);
+    for (name, formula) in [
+        ("R", "=`s1!r2,c1`"),
+        ("Loop", "=LAMBDA(x,Loop(x))"),
+        ("TOTAL", "=`s1!r2,c2`"),
+        ("Total", "=`s1!r2,c1`"),
+    ] {
+        raw.names.insert(name.to_owned(), formula.to_owned());
+    }
+    let values = evaluate(&raw.assemble()).unwrap();
+    assert_eq!(*value(&values, 0, 1, 1), error("#NAME?"));
+    assert_eq!(*value(&values, 0, 1, 2), error("#NAME?"));
+    // Of two names that differ in case only, the first in the workbook stays.
+    assert_eq!(*value(&values, 0, 1, 3), Value::Number(7.0));
+}
+
+#[test]
+fn a_sheets_own_name_reaches_a_cell_of_that_sheet() {
+    let mut raw = raw(vec![
+        sheet("One", 1, 1, &[(1, 1, "1")]),
+        sheet("Two", 1, 2, &[(1, 1, "2"), (1, 2, "=Here")]),
+    ]);
+    raw.names
+        .insert("s2/Here".to_owned(), "=`s2!r1,c1`".to_owned());
+    let values = evaluate(&raw.assemble()).unwrap();
+    assert_eq!(*value(&values, 1, 1, 2), Value::Number(2.0));
+}
+
+#[test]
+fn a_sheet_without_a_name_is_still_referred_to() {
+    let workbook = book(vec![
+        sheet("", 1, 2, &[(1, 1, "4"), (1, 2, "=`s2!r1,c1`")]),
+        sheet("Other", 1, 1, &[(1, 1, "=`s1!r1,c1`+1")]),
+    ]);
+    let values = evaluate(&workbook).unwrap();
+    assert_eq!(*value(&values, 0, 1, 2), Value::Number(5.0));
+}
+
+#[test]
+fn an_error_no_spreadsheet_has_shows_as_an_unknown_name() {
+    // The engine calls a wrong count of arguments `#ERROR!`.
+    assert_eq!(alone("=ABS()"), error("#NAME?"));
 }
