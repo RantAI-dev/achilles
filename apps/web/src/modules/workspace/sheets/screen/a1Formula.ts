@@ -40,12 +40,17 @@ function address(sheet: SheetMirror, { reference }: Token): string | null {
   return first !== null && last !== null && first <= last ? `${name(first, reference.first)}:${name(last, reference.last)}` : null;
 }
 
-export function a1Formula(formula: string, own: string, sheetOf: (id: string) => SheetMirror | null): string {
+export function a1Formula(
+  formula: string,
+  own: string,
+  sheetOf: (id: string) => SheetMirror | null,
+  shown?: ReadonlyMap<string, string>,
+): string {
   return mapTokens(formula, (token) => {
     const sheet = sheetOf(token.sheet ?? own);
     const found = sheet && address(sheet, token);
     if (!sheet || !found) return GONE;
-    const name = sheet.map.get('name');
+    const name = shown?.get(sheet.id) ?? sheet.map.get('name');
     return sheet.id === own ? found : `${quoted(typeof name === 'string' ? name : 'Sheet')}!${found}`;
   });
 }

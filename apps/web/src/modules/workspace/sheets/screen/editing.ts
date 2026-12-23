@@ -288,6 +288,8 @@ export class Editing {
   compositionEnd(): void {
     this.composing = false;
     this.flushStructure();
+    // The structure that waited may have renamed a tab.
+    this.c.emit();
   }
 
   /** The text functions can write now. What waited for them is moved before they get the new structure. */
