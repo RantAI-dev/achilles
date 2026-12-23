@@ -12,20 +12,33 @@ type MeResponse = components['schemas']['MeResponse'];
 export interface UploadLimits {
   maxBytes: number | null;
   storageConfigured: boolean;
+  /** The largest file sent in parts; `null` means this server takes no uploads in parts. */
+  multipartMaxBytes: number | null;
 }
 
 /** The one sentence every storage-off surface shares: the refusal, and the Drive note. */
 export const STORAGE_OFF_MESSAGE = 'Uploads are turned off here. Ask your administrator to set up file storage.';
 
 /** The limits of a session that has not named any: storage on, no known size limit. */
-export const UNKNOWN_UPLOAD_LIMITS: UploadLimits = { maxBytes: null, storageConfigured: true };
+export const UNKNOWN_UPLOAD_LIMITS: UploadLimits = {
+  maxBytes: null,
+  storageConfigured: true,
+  multipartMaxBytes: null,
+};
 
 /** Reads the limits off a `/me` answer; a server without the fields leaves them unknown. */
 export function uploadLimitsFromMe(
-  me: Pick<MeResponse, 'maxUploadBytes' | 'isStorageConfigured'> | null | undefined
+  me:
+    | (Pick<MeResponse, 'maxUploadBytes' | 'isStorageConfigured'> & { maxMultipartUploadBytes?: number | null })
+    | null
+    | undefined
 ): UploadLimits {
   if (!me || me.isStorageConfigured === undefined) return UNKNOWN_UPLOAD_LIMITS;
-  return { maxBytes: me.maxUploadBytes ?? null, storageConfigured: me.isStorageConfigured };
+  return {
+    maxBytes: me.maxUploadBytes ?? null,
+    storageConfigured: me.isStorageConfigured,
+    multipartMaxBytes: me.maxMultipartUploadBytes ?? null,
+  };
 }
 
 /**
