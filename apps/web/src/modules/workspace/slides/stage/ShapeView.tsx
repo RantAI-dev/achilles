@@ -1,19 +1,27 @@
 import type { ShapeBox } from '../deck';
 import { Drawing, mirror } from './Drawing';
 import { boxLabel } from './labels';
+import type { SourceOf } from './pictures';
 import { anchorProps } from './RunLink';
 import { shapePath } from './shapes/shapePath';
 import { Paragraphs, TextColumn, type Written } from './TextBody';
 import { round } from './units';
 
-export function ShapeView({ element, w, h, number, live }: Written & { element: ShapeBox; w: number; h: number }) {
+interface Props extends Written {
+  element: ShapeBox;
+  w: number;
+  h: number;
+  sourceOf: SourceOf;
+}
+
+export function ShapeView({ element, w, h, number, live, sourceOf }: Props) {
   const { flipH, flipV } = element;
   const { d, text } = shapePath(element.geom, w, h, element.adjust);
   const [x, y, textW, textH] = text;
   const anchor = anchorProps(element.link, live);
   return (
     <>
-      <Drawing d={d} fill={element.fill} stroke={element.stroke} w={w} h={h} style={mirror(w, h, flipH, flipV)} />
+      <Drawing d={d} fill={element.fill} stroke={element.stroke} w={w} h={h} sourceOf={sourceOf} style={mirror(w, h, flipH, flipV)} />
       {/* Under the text, which lets the pointer through, so a link among the words still wins. */}
       {anchor && <a {...anchor} aria-label={boxLabel(element)} style={{ position: 'absolute', inset: 0 }} />}
       <div
