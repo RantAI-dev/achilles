@@ -24,10 +24,11 @@ import type { Explorer } from '../workQuery/contract';
 import { emptyExplorer } from '../workQuery/contract';
 import { filterRows } from '../workQuery/engine';
 import { ExplorerControls } from '../workQuery/ui';
+import { OutlineToggleAll } from '../workOutline';
 import type { WorkSurface } from '../workSurface';
 import { AllWorkResults } from './AllWorkResults';
 import { BulkDialog } from './BulkDialog';
-import { CreateWorkDialog } from './CreateWorkDialog';
+import { CreateWorkDialog, type CreateWorkDefaults } from './CreateWorkDialog';
 import { CustomTypeDialog } from './CustomTypeDialog';
 import { DisplayDialog } from './DisplayDialog';
 import { FilterDialog } from './FilterDialog';
@@ -36,6 +37,7 @@ import { SaveViewDialog } from './SaveViewDialog';
 import type { ColumnPrefs, GroupKey, Layout, SortKey, WorkFilters } from './types';
 import { DEFAULT_COLUMNS, DEFAULT_FILTERS } from './types';
 import { useWorkPrefs } from './useWorkPrefs';
+import { useWorkTree } from './useWorkTree';
 import { directMoveBlocked, stageLabel } from './workflow';
 import {
   activeFilterCaptions,
@@ -82,6 +84,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [activeSaved, setActiveSaved] = useState('');
   const [dialog, setDialog] = useState<DialogName>(null);
+  const [createDefaults, setCreateDefaults] = useState<CreateWorkDefaults>({});
   const [moveError, setMoveError] = useState('');
   const [liveMessage, setLiveMessage] = useState('');
 
@@ -288,6 +291,13 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     setExplorer((current) => clearExplorerWhere(current));
   };
 
+  const openCreate = (defaults: CreateWorkDefaults = {}) => {
+    setCreateDefaults(defaults);
+    setDialog('create');
+  };
+
+  const tree = useWorkTree(baseItems, filtered, surface.projects, filters.archive === 'hide', app.currentUser.id, canEdit);
+
   const bulkCandidates = filtered.filter((task) => !isTaskArchived(task, surface.projects) && canEdit(task));
 
   return (
@@ -311,7 +321,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             <Shapes className="h-3.5 w-3.5" />
             <span className="max-sm:sr-only">New work type</span>
           </Button>
-          <Button type="button" size="sm" onClick={() => setDialog('create')} className="max-md:h-11">
+          <Button type="button" size="sm" onClick={() => openCreate()} className="max-md:h-11">
             <Plus className="h-3.5 w-3.5" />
             New work
           </Button>
@@ -465,6 +475,9 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             Reset
           </button>
         )}
+        {layout === 'List' && !hasLocalFilters && explorer.groups.length === 0 && (
+          <OutlineToggleAll fold={tree.fold} items={tree.foldable} className="ml-auto max-md:h-11" />
+        )}
       </div>
 
       {moveError && (
@@ -513,6 +526,15 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             onToggleSelect={toggleSelect}
             onOpen={openItem}
             onMove={moveWork}
+            fold={tree.fold}
+            filtered={hasLocalFilters}
+            inProject={!!focus?.startsWith('project:')}
+            pool={tree.pool}
+            canAddChild={tree.canAddChild}
+            onAddChild={(task) => {
+              tree.fold.setFolded(task.id, false);
+              openCreate({ parentId: task.id, projectId: task.projectId ?? '', teamId: task.teamId });
+            }}
           />
         </div>
       )}
@@ -560,6 +582,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
         open={dialog === 'create'}
         onOpenChange={(open) => setDialog(open ? 'create' : null)}
         surface={surface}
+        defaults={createDefaults}
         onCreated={(id) => setLiveMessage(`Created ${baseItems.find((item) => item.id === id)?.key ?? 'work'}.`)}
       />
       <CustomTypeDialog open={dialog === 'type'} onOpenChange={(open) => setDialog(open ? 'type' : null)} />

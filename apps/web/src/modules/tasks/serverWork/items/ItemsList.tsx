@@ -3,7 +3,6 @@ import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { priorityColumn, WorkTable, type TableColumn } from '../../workOutline';
-import { projectName } from './grouping';
 import { toWorkRow } from './itemOutline';
 import { formatDateOnly } from './labels';
 import type { PersonOption } from './people';
@@ -52,16 +51,12 @@ export const ItemsList: React.FC<ItemsListProps> = ({
       label={caption}
       items={items.map((item) => {
         const parent = getRef(item.parentId);
-        return {
-          ...toWorkRow(item, {
-            teams,
-            people,
-            parentKey: item.parentId ? (parent?.available ? parent.key ?? parent.title : parent?.loading ? 'Loading…' : 'Unavailable item') : undefined,
-          }),
-          project: item.projectId
-            ? { name: projectName({ projects }, item.projectId), color: projects.find((project) => project.id === item.projectId)?.color }
-            : undefined,
-        };
+        return toWorkRow(item, {
+          projects,
+          teams,
+          people,
+          parentKey: item.parentId ? (parent?.available ? parent.key ?? parent.title : parent?.loading ? 'Loading…' : 'Unavailable item') : undefined,
+        });
       })}
       onOpen={onOpen}
       hideProject={hideProject}

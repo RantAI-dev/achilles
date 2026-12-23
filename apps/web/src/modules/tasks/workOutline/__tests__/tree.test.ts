@@ -33,6 +33,12 @@ describe('work outline tree', () => {
     expect(rows.map((row) => [row.item.id, row.context])).toEqual([['epic', true], ['a', true], ['a1', false]]);
   });
 
+  it('follows the order of the matches and puts a context parent where its first match is', () => {
+    const pool = [epic('one'), item('a', 'one'), epic('two'), item('b', 'two'), item('c', 'two')];
+    const rows = outlineRows(buildOutline([pool[4]!, pool[1]!, pool[3]!], pool), open);
+    expect(shape(rows)).toEqual(['two', '-c', '-b', 'one', '-a']);
+  });
+
   it('never loses a row to an unknown parent or a loop', () => {
     const rows = outlineRows(buildOutline([item('orphan', 'gone'), item('x', 'y'), item('y', 'x'), item('self', 'self')]), open);
     expect(rows.map((row) => row.item.id).sort()).toEqual(['orphan', 'self', 'x', 'y']);

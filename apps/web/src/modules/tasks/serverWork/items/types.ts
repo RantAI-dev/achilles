@@ -26,7 +26,7 @@ export interface ColumnPrefs {
 
 export const DEFAULT_COLUMNS: ColumnPrefs = {
   start: false,
-  priority: false,
+  priority: true,
   labels: false,
 };
 
@@ -70,7 +70,8 @@ export interface WorkListContext {
   personalBucket?: TasksFilter;
 }
 
-export const WORK_PAGE_SIZE = 50;
+/** The most the server returns at once. */
+export const WORK_PAGE_SIZE = 100;
 
 const SORT_PARAM: Record<WorkSort, string> = {
   'Due date': 'dueOn',

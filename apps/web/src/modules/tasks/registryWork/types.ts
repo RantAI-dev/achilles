@@ -55,7 +55,7 @@ export interface ColumnPrefs {
 
 export const DEFAULT_COLUMNS: ColumnPrefs = {
   start: false,
-  priority: false,
+  priority: true,
   points: false,
   labels: false,
   source: false,

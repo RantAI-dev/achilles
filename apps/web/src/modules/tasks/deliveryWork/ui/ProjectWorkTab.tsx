@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronsUpDown, Columns3, List, ListFilter, Plus, Users, Zap } from 'lucide-react';
+import { Columns3, List, ListFilter, Plus, Users, Zap } from 'lucide-react';
 import { SegmentedControl } from '../../../../components/ui/SegmentedControl';
 import { useAchilles } from '../../../../store/AchillesContext';
 import type { TaskItem, TaskStatus } from '../../../../types/achilles';
 import { AllWorkBoard } from '../../registryWork/AllWorkBoard';
 import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
-import { buildOutline, foldableItems, outlineProgress, useOutlineFold, WorkOutline } from '../../workOutline';
+import { buildOutline, foldableItems, outlineProgress, OutlineToggleAll, useOutlineFold, WorkOutline } from '../../workOutline';
 import { getApproval, isItemActive, isItemDone, teamIdentity } from '../items';
 import type { AddWorkDefaults, ProjectTabProps } from './context';
 import { projectOutlineItems, riskHeadline } from './projectOutline';
@@ -118,16 +118,8 @@ export const ProjectWorkTab: React.FC<ProjectTabProps> = (tab) => {
           value={priorityFilter} options={PRIORITIES} onChange={setPriorityFilter} />
         <div className="ml-auto flex items-center gap-1 max-sm:w-full">
           {onClassic && <GhostButton onClick={onClassic} className="text-fg-2 hover:text-foreground max-sm:ml-auto">Sprints &amp; backlog</GhostButton>}
-          {view === 'List' && !filtered && foldable.length > 0 && (
-            <button
-              type="button"
-              onClick={() => fold.toggleAll(foldable)}
-              aria-label="Expand or collapse all"
-              title="Expand or collapse all"
-              className="grid h-9 w-9 place-items-center rounded-md text-fg-2 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer max-sm:order-last"
-            >
-              <ChevronsUpDown className="h-4 w-4" aria-hidden="true" />
-            </button>
+          {view === 'List' && !filtered && (
+            <OutlineToggleAll fold={fold} items={foldable} compact className="h-9 w-9 max-sm:order-last" />
           )}
           <span className="max-sm:order-first">
             <SegmentedControl

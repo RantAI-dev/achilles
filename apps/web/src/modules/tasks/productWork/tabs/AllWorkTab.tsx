@@ -20,7 +20,7 @@ import type { TabBase } from '../ui/types';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { workTableRow } from '../../registryWork/AllWorkList';
 import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
-import { WorkTable, type TableColumn } from '../../workOutline';
+import { buildOutline, useOutlineFold, WorkOutline, type OutlineColumn } from '../../workOutline';
 
 export const AllWorkTab: React.FC<
   TabBase & { onOpenFeature: (id: string) => void }
@@ -82,17 +82,22 @@ export const AllWorkTab: React.FC<
   );
 
   const rowContext = { allItems: items, projects, teams: app.teams, getUser, customTypes: prefs.customTypes };
+  const fold = useOutlineFold(`product-work|${productKey}|${viewerId}`);
+  const narrowed = !!normalized || statusFilter !== 'all';
+  const pool = rows.filter((row) => showArchived || !row.archived);
+  const toRow = (row: ProductWorkRow) => workTableRow(row.task, rowContext);
   const byId = new Map(filtered.map((row) => [row.task.id, row]));
   const inHiddenProject = (row: ProductWorkRow) => row.reasons.projectIds.some((id) => !projectMap.has(id));
   // A linked project is the usual reason and has its own column; only the others need saying.
   const hasOwnLink = (row: ProductWorkRow) =>
     row.reasons.direct || row.reasons.featureIds.length > 0 || inHiddenProject(row) || row.archived;
-  const linkColumn: TableColumn = {
+  const linkColumn: OutlineColumn = {
     key: 'link',
     label: 'Linked by',
     width: 132,
     render: ({ id }) => {
-      const row = byId.get(id)!;
+      const row = byId.get(id);
+      if (!row) return null;
       if (!hasOwnLink(row)) return 'Project';
       return (
         <span className="flex min-w-0 flex-wrap gap-x-2.5 gap-y-0.5 whitespace-normal">
@@ -219,9 +224,11 @@ export const AllWorkTab: React.FC<
           }
         />
       ) : (
-        <WorkTable
+        <WorkOutline
           label="Product work"
-          items={filtered.map((row) => workTableRow(row.task, rowContext))}
+          nodes={buildOutline(filtered.map(toRow), pool.map(toRow))}
+          fold={narrowed ? { ...fold, isFolded: () => false } : fold}
+          showProject
           onOpen={(id) => open({ kind: 'item', id })}
           columns={filtered.some(hasOwnLink) ? [linkColumn] : []}
         />

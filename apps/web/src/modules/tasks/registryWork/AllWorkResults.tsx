@@ -5,6 +5,7 @@ import { GroupedResults } from '../workQuery/ui';
 import { AllWorkBoard } from './AllWorkBoard';
 import { AllWorkList } from './AllWorkList';
 import { AllWorkTimeline } from './AllWorkTimeline';
+import type { OutlineFold } from '../workOutline';
 import type { ColumnPrefs, CustomWorkType, Layout } from './types';
 
 export interface AllWorkResultsProps {
@@ -23,6 +24,14 @@ export interface AllWorkResultsProps {
   onToggleSelect: (id: string, checked: boolean) => void;
   onOpen: (id: string) => void;
   onMove: (id: string, status: TaskStatus) => void;
+  fold: OutlineFold;
+  filtered: boolean;
+  /** The page is focused on one project. */
+  inProject: boolean;
+  /** Work that may appear as the parent of a match. */
+  pool: TaskItem[];
+  canAddChild: (task: TaskItem) => boolean;
+  onAddChild: (task: TaskItem) => void;
 }
 
 export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
@@ -41,6 +50,12 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
   onToggleSelect,
   onOpen,
   onMove,
+  fold,
+  filtered,
+  inProject,
+  pool,
+  canAddChild,
+  onAddChild,
 }) => {
   const itemsOf = (some: QueryRow[]) =>
     some.map((row) => itemById.get(row.id)).filter((item): item is TaskItem => !!item);
@@ -64,6 +79,13 @@ export const AllWorkResults: React.FC<AllWorkResultsProps> = ({
               onToggleSelect={onToggleSelect}
               onOpen={onOpen}
               caption={label || 'Work items'}
+              fold={fold}
+              filtered={filtered}
+              hideProject={inProject || groups.some((group) => group.field === 'project')}
+              hideTeam={groups.some((group) => group.field === 'team')}
+              pool={groups.length > 0 ? items : pool}
+              canAddChild={canAddChild}
+              onAddChild={onAddChild}
             />
           )}
           {layout === 'Board' && (

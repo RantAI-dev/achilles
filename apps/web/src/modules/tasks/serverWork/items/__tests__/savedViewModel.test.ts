@@ -151,8 +151,9 @@ describe('saved Work view mapping', () => {
       sort: 'title',
       layout: 'timeline',
       groupBy: 'none',
-      columns: [],
+      columns: ['priority'],
     });
+    expect(decodeSavedView(savedView({ columns: [] })).columns.priority).toBe(false);
     expect(patch.name).toBeUndefined();
   });
 
