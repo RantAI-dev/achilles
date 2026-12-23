@@ -52,6 +52,7 @@ yrs.workspace = true
 [dev-dependencies]
 achilles-audit.workspace = true
 achilles-collab = { workspace = true, features = ["test-support"] }
+achilles-slides = { workspace = true, features = ["test-support"] }
 base64ct.workspace = true
 hmac.workspace = true
 http-body-util.workspace = true
@@ -228,4 +229,9 @@ required-features = ["pg-tests"]
 # A sheet through the store boot wires: compaction and the kept version, with the real handler.
 [[test]]
 name = "sheet_document_pg"
+required-features = ["pg-tests"]
+
+# A deck through the store boot wires: compaction, its pictures and its search text.
+[[test]]
+name = "slide_document_pg"
 required-features = ["pg-tests"]
