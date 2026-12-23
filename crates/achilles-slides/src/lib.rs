@@ -20,5 +20,6 @@ pub use handler::SlidesHandler;
 pub const SEED: &[u8] = include_bytes!("../tests/fixtures/slide-seed.v1.bin");
 #[cfg(any(test, feature = "test-support"))]
 pub use test_support::{
-    is_poisoned, lengthen_lists, rendered, reset_steps, steps, stored_deck, stored_parts, structure,
+    counts, is_poisoned, lengthen_lists, rendered, reset_steps, steps, stored_deck, stored_parts,
+    structure,
 };

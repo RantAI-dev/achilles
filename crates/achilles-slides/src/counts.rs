@@ -1,6 +1,7 @@
 //! The counts the limits are about, kept by difference: only the things and paragraphs an update
 //! made, changed or deleted are read.
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use achilles_crdt::{HandlerViolation, Wid};
@@ -11,7 +12,7 @@ use achilles_slide_codec::limits::{
     MAX_MASTERS, MAX_PAGES, MAX_ROWS, MAX_TABLE_CELLS,
 };
 use yrs::branch::BranchID;
-use yrs::{Map, MapRef, ReadTxn, Text, XmlElementRef, XmlFragment, XmlOut};
+use yrs::{Map, MapRef, ReadTxn, Text, XmlTextRef};
 
 use crate::schema::{Keys, Node, Structure};
 use crate::test_support::count_steps;
@@ -73,8 +74,10 @@ pub(crate) struct Counts {
     totals: HashMap<Count, usize>,
     /// The slides, elements, rows and columns that are counted as not deleted.
     live: HashSet<Wid>,
-    /// Each paragraph with its body and the units of its text.
+    /// Each paragraph with its body and the units of its pieces.
     paragraphs: HashMap<Wid, (Wid, usize)>,
+    /// Each text and inline element with its paragraph and its units.
+    pieces: HashMap<Wid, (Wid, usize)>,
 }
 
 /// What one apply made and changed.
@@ -115,6 +118,19 @@ impl Counts {
         self.paragraphs.get(&paragraph).map_or(0, |held| held.1)
     }
 
+    /// Every count above 0, sorted.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn rendered(&self) -> Vec<String> {
+        let totals = self.totals.iter().filter(|(_, total)| **total > 0);
+        let mut lines: Vec<String> = totals.map(|total| format!("total {total:?}")).collect();
+        lines.extend(self.live.iter().map(|id| format!("live {id:?}")));
+        let paragraphs = self.paragraphs.iter();
+        lines.extend(paragraphs.map(|held| format!("paragraph {held:?}")));
+        lines.extend(self.pieces.iter().map(|held| format!("piece {held:?}")));
+        lines.sort();
+        lines
+    }
+
     fn add(&mut self, moved: &mut Moved, count: Count, more: usize, less: usize) {
         if more == less {
             return;
@@ -134,14 +150,10 @@ impl Counts {
         gone: &[Wid],
     ) -> Result<(), HandlerViolation> {
         let mut moved = Moved::default();
-        for id in gone {
-            if let Some((body, units)) = self.paragraphs.remove(id) {
-                self.add(&mut moved, Count::Paragraphs(body), 0, 1);
-                self.add(&mut moved, Count::Units(body), 0, units);
-            }
-        }
+        self.take_off(&mut moved, gone);
         self.stored(&mut moved, structure, touched);
-        let mut paragraphs: BTreeSet<Wid> = BTreeSet::new();
+        // Read after every new paragraph is counted, whatever the order of their ids.
+        let mut pieces = Vec::new();
         for &id in &touched.changed {
             match structure.node(id) {
                 Some(Node::Page(PageType::Slide)) => {
@@ -159,17 +171,19 @@ impl Counts {
                     }
                     _ => {}
                 },
-                Some(Node::Paragraph { .. }) => {
-                    paragraphs.insert(id);
-                }
-                Some(Node::Text { paragraph }) => {
-                    paragraphs.insert(paragraph);
-                }
+                Some(Node::Paragraph { body }) => self.paragraph(&mut moved, id, body),
+                Some(Node::Text { paragraph }) => pieces.push((id, paragraph, true)),
+                Some(Node::Inline { paragraph }) => pieces.push((id, paragraph, false)),
                 _ => {}
             }
         }
-        for id in paragraphs {
-            self.paragraph(&mut moved, txn, structure, id);
+        for (id, paragraph, text) in pieces {
+            if text {
+                self.text(&mut moved, txn, id, paragraph);
+            } else if !self.pieces.contains_key(&id) {
+                count_steps(1);
+                self.piece(&mut moved, id, paragraph, 1);
+            }
         }
         for (count, before) in moved.0 {
             let after = self.totals.get(&count).copied().unwrap_or(0);
@@ -224,34 +238,58 @@ impl Counts {
         }
     }
 
-    /// Reads the text of one paragraph again.
-    fn paragraph(&mut self, moved: &mut Moved, txn: &impl ReadTxn, structure: &Structure, id: Wid) {
-        let Some(Node::Paragraph { body }) = structure.node(id) else {
-            return;
-        };
-        let Some(element) = BranchID::get_nested(txn, &id.to_yrs_id()).map(XmlElementRef::from)
-        else {
-            return;
-        };
-        let mut units = 0_usize;
-        for child in element.children(txn) {
-            count_steps(1);
-            // A break, a slide number and an empty text count as one each.
-            let more = match child {
-                XmlOut::Text(text) => (text.len(txn) as usize).max(1),
-                _ => 1,
-            };
-            units = units.saturating_add(more);
+    /// Takes off what was deleted: the pieces first, so that a paragraph then gives back only
+    /// what is left of it.
+    fn take_off(&mut self, moved: &mut Moved, gone: &[Wid]) {
+        for id in gone {
+            if let Some((paragraph, units)) = self.pieces.remove(id) {
+                self.add_units(moved, paragraph, 0, units);
+            }
         }
-        let before = self.paragraphs.insert(id, (body, units));
-        if before.is_none() {
+        for id in gone {
+            if let Some((body, units)) = self.paragraphs.remove(id) {
+                self.add(moved, Count::Paragraphs(body), 0, 1);
+                self.add(moved, Count::Units(body), 0, units);
+            }
+        }
+    }
+
+    /// Counts a paragraph once, with no units: its pieces bring them.
+    fn paragraph(&mut self, moved: &mut Moved, id: Wid, body: Wid) {
+        if let Entry::Vacant(new) = self.paragraphs.entry(id) {
+            count_steps(1);
+            new.insert((body, 0));
             self.add(moved, Count::Paragraphs(body), 1, 0);
         }
-        self.add(
-            moved,
-            Count::Units(body),
-            units,
-            before.map_or(0, |held| held.1),
-        );
+    }
+
+    /// Reads how long one text is.
+    fn text(&mut self, moved: &mut Moved, txn: &impl ReadTxn, id: Wid, paragraph: Wid) {
+        let Some(text) = BranchID::get_nested(txn, &id.to_yrs_id()).map(XmlTextRef::from) else {
+            return;
+        };
+        count_steps(1);
+        // An empty text counts as one, as a break and a slide number do.
+        let units = (text.len(txn) as usize).max(1);
+        self.piece(moved, id, paragraph, units);
+    }
+
+    /// Holds the units of one text or inline element of a counted paragraph.
+    fn piece(&mut self, moved: &mut Moved, id: Wid, paragraph: Wid, units: usize) {
+        if !self.paragraphs.contains_key(&paragraph) {
+            return;
+        }
+        let before = self.pieces.insert(id, (paragraph, units));
+        self.add_units(moved, paragraph, units, before.map_or(0, |held| held.1));
+    }
+
+    /// Moves the units of a paragraph and of its body.
+    fn add_units(&mut self, moved: &mut Moved, paragraph: Wid, more: usize, less: usize) {
+        let Some(held) = self.paragraphs.get_mut(&paragraph) else {
+            return;
+        };
+        held.1 = held.1.saturating_add(more).saturating_sub(less);
+        let body = held.0;
+        self.add(moved, Count::Units(body), more, less);
     }
 }
