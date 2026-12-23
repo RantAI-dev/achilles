@@ -1,13 +1,24 @@
 //! Runs one Office task in a process of its own. A file from another person can make the parse or
 //! the calculation use all memory, run for hours or abort, which nothing inside the server stops.
 
+mod exit;
+mod shell;
+mod supervise;
+
 use std::path::PathBuf;
 use std::time::Duration;
 
+use tokio::sync::oneshot;
+
 use crate::error::OfficeError;
+pub use exit::exit_code;
 
 /// The subcommand of the program that runs one task.
 pub const SUBCOMMAND: &str = "office-worker";
+
+/// Where the program writes its result. Not standard output, which the child sends to nowhere:
+/// a library that prints a line there would corrupt the result.
+pub const RESULT_PATH: &str = "/dev/fd/3";
 
 /// What one child may use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,7 +64,7 @@ impl OfficeWorker {
         }
     }
 
-    /// Runs `task` with `args` on `input` and returns what the child wrote to standard output.
+    /// Runs `task` with `args` on `input` and returns what the child wrote to [`RESULT_PATH`].
     ///
     /// `hold` is dropped once the child is gone, also when the caller drops this future first. Pass
     /// the [`crate::OfficePermit`] of the job, or an `Arc` of it: the runner takes none.
@@ -72,10 +83,22 @@ impl OfficeWorker {
         input: Vec<u8>,
         limits: ChildLimits,
     ) -> Result<Vec<u8>, OfficeError> {
-        let _ = (&self.program, task, args, input, limits);
-        drop(hold);
-        Err(OfficeError::Internal(
-            "the office child is not built yet".to_owned(),
-        ))
+        let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+        let command = shell::command(&self.program, task, &args, limits);
+        let (reply, answer) = oneshot::channel();
+        // A task of its own holds the child, so a caller that goes away leaves none behind.
+        tokio::spawn(supervise::supervise(
+            command,
+            hold,
+            task.to_owned(),
+            input,
+            limits,
+            reply,
+        ));
+        answer.await.unwrap_or_else(|_| {
+            Err(OfficeError::Internal(
+                "the office child's task ended without an answer".to_owned(),
+            ))
+        })
     }
 }
