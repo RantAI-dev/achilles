@@ -25,8 +25,18 @@ async function codeOf(res: Response): Promise<[number, string]> {
 }
 
 describe('which kinds have a document', () => {
-  test('a doc has one', () => {
-    expect(hasDocument('doc')).toBe(true);
+  test.each(['doc', 'sheet'])('a %s has one', async (kind) => {
+    expect(hasDocument(kind)).toBe(true);
+    expect(typeof (await documentRulesOf(kind)).open).toBe('function');
+  });
+
+  test('a sheet has a ticket, a state, versions and a role', async () => {
+    const app = demo();
+    const id = await made(app, 'sheet');
+    expect((await app.fetch(`/v1/crdt/${id}/ws-ticket`, { method: 'POST' })).status).toBe(201);
+    expect((await app.fetch(`/v1/crdt/${id}/state`)).status).toBe(200);
+    expect((await app.fetch(`/v1/crdt/${id}/versions`)).status).toBe(200);
+    expect(docRoleFor(app.store, orgFixture.id, DEFAULT_DEMO_USER.id, id)).toBe('editor');
   });
 
   test('the other kinds, and a name no kind has, have none', async () => {
