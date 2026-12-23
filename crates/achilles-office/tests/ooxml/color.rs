@@ -3,9 +3,10 @@
 
 use achilles_office::OfficeError;
 use achilles_office::ooxml::color::{
-    Change, Color, ColorBase, ColorMap, Rgba, SchemeColor, Theme, ThemeSlot,
+    Change, Color, ColorBase, ColorMap, PresetName, Rgba, SchemeColor, SystemColor, Theme,
+    ThemeSlot,
 };
-use achilles_office::ooxml::units::{Angle, Percent};
+use achilles_office::ooxml::units::{Angle, FixedAngle, FixedPercent, Percent};
 use achilles_office::ooxml::xml_in::{Node, XmlReader, namespace};
 use achilles_office::ooxml::xml_out::document;
 
@@ -25,12 +26,16 @@ fn changed(rgb: u32, changes: &[Change]) -> u32 {
     u32::from_be_bytes([0, color.red, color.green, color.blue])
 }
 
+fn fixed(thousandths: i32) -> FixedPercent {
+    FixedPercent::new(Percent::new(thousandths))
+}
+
 fn tint(percent: i32) -> Change {
-    Change::Tint(Percent::new(percent * 1_000))
+    Change::Tint(fixed(percent * 1_000))
 }
 
 fn shade(percent: i32) -> Change {
-    Change::Shade(Percent::new(percent * 1_000))
+    Change::Shade(fixed(percent * 1_000))
 }
 
 fn lum_mod(percent: i32) -> Change {
@@ -84,7 +89,7 @@ fn lum_mod_and_lum_off_work_on_hsl_lightness() {
 fn a_nearly_black_colour_keeps_its_saturation() {
     // Five shades of 0.001% leave red at 1e-25, where L is tiny and S is still 1. Lightness
     // 0.5 with that saturation is pure red. `1 - |2L - 1|` rounds to 0 there.
-    let tiny = Change::Shade(Percent::new(1));
+    let tiny = Change::Shade(fixed(1));
     assert_eq!(
         changed(0xFF0000, &[tiny, tiny, tiny, tiny, tiny, lum_off(50)]),
         0xFF0000
@@ -96,10 +101,10 @@ fn alpha_is_rounded_the_same_way() {
     let black = |changes: &[Change]| resolve(ColorBase::Srgb([0; 3]), changes).unwrap().alpha;
     assert_eq!(black(&[]), 255);
     // 0.5 * 255 = 127.5 -> 128, 0.25 * 255 = 63.75 -> 64.
-    assert_eq!(black(&[Change::Alpha(Percent::new(50_000))]), 128);
-    assert_eq!(black(&[Change::Alpha(Percent::new(25_000))]), 64);
-    assert_eq!(black(&[Change::Alpha(Percent::new(i32::MAX))]), 255);
-    assert_eq!(black(&[Change::Alpha(Percent::new(i32::MIN))]), 0);
+    assert_eq!(black(&[Change::Alpha(fixed(50_000))]), 128);
+    assert_eq!(black(&[Change::Alpha(fixed(25_000))]), 64);
+    assert_eq!(black(&[Change::Alpha(fixed(i32::MAX))]), 255);
+    assert_eq!(black(&[Change::Alpha(fixed(i32::MIN))]), 0);
 }
 
 fn rgb(base: ColorBase) -> Option<u32> {
@@ -109,7 +114,7 @@ fn rgb(base: ColorBase) -> Option<u32> {
 #[test]
 fn every_kind_of_colour_resolves() {
     let hsl = |degrees| ColorBase::Hsl {
-        hue: Angle::new(degrees * 60_000),
+        hue: FixedAngle::new(Angle::new(degrees * 60_000)),
         saturation: Percent::new(100_000),
         luminance: Percent::new(50_000),
     };
@@ -137,18 +142,18 @@ fn every_kind_of_colour_resolves() {
         ("yellowGreen", 0x9ACD32),
     ] {
         assert_eq!(
-            rgb(ColorBase::Preset(name.to_owned())),
+            rgb(PresetName::new(name).map(ColorBase::Preset).unwrap()),
             Some(value),
             "{name}"
         );
     }
-    assert_eq!(rgb(ColorBase::Preset("nope".to_owned())), None);
+    assert_eq!(PresetName::new("nope"), None);
 }
 
 #[test]
 fn a_system_colour_takes_its_last_value() {
     let system = |name: &str, last| ColorBase::System {
-        name: name.to_owned(),
+        name: SystemColor::parse(name).unwrap(),
         last,
     };
     assert_eq!(rgb(system("windowText", Some([1, 2, 3]))), Some(0x010203));
@@ -223,10 +228,10 @@ fn colours_read_with_their_changes_in_order() {
         color.changes,
         [
             lum_mod(75),
-            Change::Alpha(Percent::new(5_000)),
+            Change::Alpha(fixed(5_000)),
             lum_off(25),
-            Change::Tint(Percent::new(1)),
-            Change::Shade(Percent::new(2)),
+            Change::Tint(fixed(1)),
+            Change::Shade(fixed(2)),
         ]
     );
     assert_eq!(read(r#"<d:gradFill/>"#), Ok(None));
@@ -252,16 +257,16 @@ fn colours_write_and_read_back() {
         ColorBase::Srgb([0x0A, 0xB0, 0xFF]),
         ColorBase::Scheme(SchemeColor::FolHlink),
         ColorBase::System {
-            name: "windowText".to_owned(),
+            name: SystemColor::WindowText,
             last: Some([0, 0, 0]),
         },
         ColorBase::System {
-            name: "window".to_owned(),
+            name: SystemColor::Window,
             last: None,
         },
-        ColorBase::Preset("dkBlue".to_owned()),
+        ColorBase::Preset(PresetName::new("dkBlue").unwrap()),
         ColorBase::Hsl {
-            hue: Angle::new(5),
+            hue: FixedAngle::new(Angle::new(5)),
             saturation: Percent::new(6),
             luminance: Percent::new(7),
         },
@@ -286,5 +291,109 @@ fn colours_write_and_read_back() {
             panic!("no colour");
         };
         assert_eq!(Color::read(&mut reader, &element), Ok(Some(color)));
+    }
+}
+
+fn written(color: &Color) -> String {
+    let bytes = document("a:r", &[("xmlns:a", namespace::DRAWING)], |writer| {
+        color.write(writer);
+        Ok(())
+    })
+    .unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn values_outside_their_range_are_brought_into_it_when_read() {
+    for (inner, kept) in [
+        (
+            r#"<d:hslClr hue="-60000" sat="0" lum="0"><d:tint val="200000"/></d:hslClr>"#,
+            [r#"hue="21540000""#, r#"<a:tint val="100000""#],
+        ),
+        (
+            r#"<d:hslClr hue="21600000" sat="0" lum="0"><d:shade val="-1"/></d:hslClr>"#,
+            [r#"hue="0""#, r#"<a:shade val="0""#],
+        ),
+        (
+            r#"<d:hslClr hue="21599999" sat="0" lum="0"><d:alpha val="150%"/></d:hslClr>"#,
+            [r#"hue="21599999""#, r#"<a:alpha val="100000""#],
+        ),
+    ] {
+        let xml = written(&read(inner).unwrap().unwrap());
+        for value in kept {
+            assert!(xml.contains(value), "{value} is not in {xml}");
+        }
+    }
+}
+
+#[test]
+fn a_system_colour_name_the_schema_lacks_is_refused() {
+    assert_eq!(read(r#"<d:sysClr val="nope"/>"#), Err(OfficeError::Invalid));
+}
+
+#[test]
+fn a_colour_built_in_code_cannot_be_written_outside_the_ranges() {
+    let color = Color {
+        base: ColorBase::Hsl {
+            hue: FixedAngle::new(Angle::new(-1)),
+            saturation: Percent::new(0),
+            luminance: Percent::new(0),
+        },
+        changes: vec![tint(101), shade(-1), Change::Alpha(fixed(i32::MAX))],
+    };
+    let xml = written(&color);
+    for value in [
+        r#"hue="21599999""#,
+        r#"<a:tint val="100000""#,
+        r#"<a:shade val="0""#,
+        r#"<a:alpha val="100000""#,
+    ] {
+        assert!(xml.contains(value), "{value} is not in {xml}");
+    }
+}
+
+#[test]
+fn every_default_of_the_colour_map_names_its_slot() {
+    let slots = [
+        ThemeSlot::Dk1,
+        ThemeSlot::Lt1,
+        ThemeSlot::Dk2,
+        ThemeSlot::Lt2,
+        ThemeSlot::Accent1,
+        ThemeSlot::Accent2,
+        ThemeSlot::Accent3,
+        ThemeSlot::Accent4,
+        ThemeSlot::Accent5,
+        ThemeSlot::Accent6,
+        ThemeSlot::Hlink,
+        ThemeSlot::FolHlink,
+    ];
+    // Each slot has a red of its own: its place in the list.
+    let theme = Theme(
+        slots
+            .into_iter()
+            .zip((0..).map(|red| [red, 0, 0]))
+            .collect(),
+    );
+    for (scheme, red) in [
+        (SchemeColor::Tx1, 0),
+        (SchemeColor::Bg1, 1),
+        (SchemeColor::Tx2, 2),
+        (SchemeColor::Bg2, 3),
+        (SchemeColor::Accent1, 4),
+        (SchemeColor::Accent2, 5),
+        (SchemeColor::Accent3, 6),
+        (SchemeColor::Accent4, 7),
+        (SchemeColor::Accent5, 8),
+        (SchemeColor::Accent6, 9),
+        (SchemeColor::Hlink, 10),
+        (SchemeColor::FolHlink, 11),
+    ] {
+        let color = Color {
+            base: ColorBase::Scheme(scheme),
+            changes: Vec::new(),
+        };
+        let found = color.resolve(&theme, &ColorMap::default());
+        assert_eq!(found.map(|color| color.red), Some(red), "{scheme:?}");
     }
 }
