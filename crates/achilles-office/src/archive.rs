@@ -156,7 +156,7 @@ pub fn check_raw_size(data: &[u8], format: OfficeFormat) -> Result<(), OfficeErr
     Ok(())
 }
 
-fn check_totals(
+pub(crate) fn check_totals(
     total_decompressed: u64,
     compressed_bytes: u64,
     limits: &ZipLimits,
@@ -206,7 +206,10 @@ const CD_HEADER_FIXED_BYTES: u64 = 46;
 /// equal the declared count, and every raw and Unicode-path (`0x7075`) name must be valid
 /// and unique (`400`). Both passes use only checked offsets into `data`. Returns the
 /// physical header count for the parity check against `zip` in [`SafeZipArchive::open`].
-fn prescan_central_directory(data: &[u8], limits: &ZipLimits) -> Result<usize, OfficeError> {
+pub(crate) fn prescan_central_directory(
+    data: &[u8],
+    limits: &ZipLimits,
+) -> Result<usize, OfficeError> {
     let (cd_offset, cd_size, declared_entries, footer_start) = central_directory_location(data)?;
     if limits.max_entries > 0
         && declared_entries > u64::try_from(limits.max_entries).unwrap_or(u64::MAX)

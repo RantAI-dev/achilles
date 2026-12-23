@@ -28,6 +28,9 @@ use crate::error::OfficeError;
 /// The most attributes one element may carry.
 pub const MAX_ATTRIBUTES_PER_ELEMENT: usize = 256;
 
+/// The most elements one inside another. A tree reader frees its tree by recursion.
+const MAX_DEPTH: u32 = 256;
+
 /// Validates one XML document against the rules above.
 pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
     let text = decode_boundary(bytes)?;
@@ -85,9 +88,11 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
                     seen_root = true;
                 }
                 depth = depth.saturating_add(1);
+                check_depth(depth)?;
                 check_attributes(&start)?;
             }
             Event::Empty(start) => {
+                check_depth(depth.saturating_add(1))?;
                 if depth == 0 {
                     if seen_root {
                         return Err(OfficeError::Invalid);
@@ -123,6 +128,13 @@ pub fn validate_xml(bytes: &[u8]) -> Result<(), OfficeError> {
             _ => {}
         }
     }
+}
+
+fn check_depth(depth: u32) -> Result<(), OfficeError> {
+    if depth > MAX_DEPTH {
+        return Err(OfficeError::Invalid);
+    }
+    Ok(())
 }
 
 /// The encoding boundary: refuse UTF-16/UTF-32 BOMs, strip an optional UTF-8 BOM, require
@@ -534,5 +546,18 @@ mod tests {
         assert!(!contains_unsafe_entity(b"a &#38; b"));
         assert!(!contains_unsafe_entity(b"fish & chips"));
         assert!(!contains_unsafe_entity(b"plain text"));
+    }
+
+    #[test]
+    fn elements_nest_to_the_bound_and_no_deeper() {
+        let nested = |n: usize, leaf: &str| "<a>".repeat(n) + leaf + &"</a>".repeat(n);
+        for (xml, ok) in [
+            (nested(256, ""), true),
+            (nested(255, "<b/>"), true),
+            (nested(257, ""), false),
+            (nested(256, "<b/>"), false),
+        ] {
+            assert_eq!(validate_xml(xml.as_bytes()).is_ok(), ok, "{}", xml.len());
+        }
     }
 }
