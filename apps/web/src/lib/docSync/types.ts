@@ -131,7 +131,10 @@ export interface DocOpenOptions {
 export interface RecoveryCopy {
   /** The blocks the unsaved changes touched, as the person saw them. */
   blocks: PmNode[];
-  /** Some deletions did not reach the server. They have no text to give back. */
+  /**
+   * Something did not reach the server and is not in `blocks`: deletions, which have no text to give
+   * back, or what a document's own reader failed on.
+   */
   deletionsLost: boolean;
 }
 

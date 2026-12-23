@@ -7,7 +7,7 @@ import { LimitState } from './limit';
 import { NextStep } from './nextStep';
 import { PresenceController } from './presence';
 import { ReconnectBackoff } from './reconnect';
-import { buildUnsentCopy, readerFor } from './recovery';
+import { buildUnsentCopy, unsavedReader } from './recovery';
 import { createRefusalHandlers, type SessionCore } from './refusals';
 import { RestoreTracker } from './restore';
 import { applyServerBytes, canRead, fitsSocket, openState, type ReadState } from './serverBytes';
@@ -21,7 +21,6 @@ import {
   type DocSyncDeps,
   type PeerAwareness,
   type RestoreOutcome,
-  type TouchedReader,
 } from './types';
 import { UnsentSaver } from './unsentSaver';
 import { FramePacer } from './updateQueue';
@@ -45,13 +44,12 @@ export function createDocSession(options: {
   touched?: DocOpenOptions['touched'];
 }): TrackedDocSession {
   const { assetId, title, userId, deps } = options;
-  const read = readerFor(options.touched);
-  const touched: TouchedReader = (doc, updates) => read(doc, updates) ?? [];
+  const reader = unsavedReader(options.touched);
 
   const state = new SessionState(() => {
     emit();
     if (joined && (state.phase === 'live' || state.phase === 'draining')) pumpQueue();
-  }, touched);
+  }, reader);
   const { queue } = state;
   const pacer = new FramePacer();
   const backoff = new ReconnectBackoff();
@@ -77,7 +75,7 @@ export function createDocSession(options: {
   let paceTimer: unknown = null;
   let holdHelloTimer: unknown = null;
 
-  const unsentSaver = new UnsentSaver(userId, assetId, title, deps.unsentText, deps.clock, read, () => ({
+  const unsentSaver = new UnsentSaver(userId, assetId, title, deps.unsentText, deps.clock, reader.read, () => ({
     doc: state.doc,
     queued: state.unsent().map((entry) => entry.bytes),
     recovery: state.recovery,
@@ -93,6 +91,7 @@ export function createDocSession(options: {
   const store = new SnapshotStore(snapshot());
 
   function emit(): void {
+    state.forgetSavedReads();
     unsentSaver.observe();
     store.update(snapshot());
   }
@@ -452,7 +451,7 @@ export function createDocSession(options: {
     },
     unsentCopy() {
       const unsent = state.unsent().map((entry) => entry.bytes);
-      return state.doc && unsent.length > 0 ? buildUnsentCopy(state.doc, unsent, touched) : null;
+      return state.doc && unsent.length > 0 ? buildUnsentCopy(state.doc, unsent, reader.read) : null;
     },
     restoreStarted() {
       if (destroyed) return;
