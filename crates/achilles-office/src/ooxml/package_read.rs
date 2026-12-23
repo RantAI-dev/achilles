@@ -121,17 +121,24 @@ impl PackageReader {
         Ok(list)
     }
 
-    /// The part the package's `officeDocument` relationship leads to.
+    /// The part the package's `officeDocument` relationships lead to. More than one is
+    /// taken only when all of them name the same part.
     pub fn main_part(&self) -> Result<PartName, OfficeError> {
-        let relationships = self.relationships(None)?;
-        let main = relationships
-            .iter()
-            .find(|relationship| relationship.is_kind("officeDocument"))
-            .ok_or(OfficeError::Invalid)?;
-        match main.target()? {
-            Target::Part(name) if self.contains(&name) => Ok(name),
-            _ => Err(OfficeError::Invalid),
+        let mut main = None;
+        for relationship in self.relationships(None)? {
+            if !relationship.is_kind("officeDocument") {
+                continue;
+            }
+            match relationship.target()? {
+                Target::Part(name)
+                    if self.contains(&name) && main.as_ref().is_none_or(|main| *main == name) =>
+                {
+                    main = Some(name);
+                }
+                _ => return Err(OfficeError::Invalid),
+            }
         }
+        main.ok_or(OfficeError::Invalid)
     }
 }
 
