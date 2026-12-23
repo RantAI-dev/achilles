@@ -132,7 +132,7 @@ describe('who may change the document', () => {
     caret(editor, 'end');
     type(editor, ' www.example.com ');
     expect(shared(doc)).toContain('<link');
-    expect(shared(doc)).toContain('http://www.example.com');
+    expect(shared(doc)).toContain('https://www.example.com');
   });
 
   test('a change appended to a transaction that changed nothing is dropped', () => {
