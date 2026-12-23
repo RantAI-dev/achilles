@@ -16,6 +16,9 @@ mod live_standing;
 #[path = "asset_lock_auth_pg/team_space.rs"]
 mod team_space;
 
+#[path = "asset_lock_auth_pg/version_write.rs"]
+mod version_write;
+
 use std::future::Future;
 use std::str::FromStr;
 use std::sync::Arc;

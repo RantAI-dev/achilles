@@ -120,6 +120,8 @@ pub struct WireUpdate {
     /// number of clients a hostile frame can carry.
     block_index: HashMap<u64, usize>,
     delete_index: HashMap<u64, usize>,
+    /// The decoded bytes: `Any` values are read back from them, never stored as a tree.
+    bytes: Vec<u8>,
 }
 
 /// One client's entry in an update. Its clocks cover `[start_clock, end_clock)` minus
@@ -222,17 +224,25 @@ pub enum WireTypeRef {
 }
 
 /// What the grammar needs to know about an `Any` content block: how many values it
-/// holds and whether a buffer or a `BigInt` occurs anywhere inside them. The values
-/// themselves are walked and discarded by the decoder, so a large array of nulls costs
-/// its input bytes, not a stored tree many times their size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// holds, whether a buffer or a `BigInt` occurs anywhere inside them, and where they lie.
+/// The values themselves are walked and discarded by the decoder, so a large array of nulls
+/// costs its input bytes, not a stored tree many times their size.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnyValues {
     pub count: u32,
     pub has_buffer: bool,
     pub has_bigint: bool,
+    /// The bytes of the `count` encoded values in the update, without the count itself.
+    pub bytes: Range<usize>,
 }
 
 impl WireUpdate {
+    /// The encoded values of an `Any` block of this update, one after the other. The decoder
+    /// walked them, so they are whole and at most [`MAX_ANY_DEPTH`] deep.
+    pub fn any_bytes(&self, values: &AnyValues) -> Option<&[u8]> {
+        self.bytes.get(values.bytes.clone())
+    }
+
     /// The location `(client entry, block)` of the block covering `id`, if the update has one.
     pub fn block_loc(&self, id: Wid) -> Option<(usize, usize)> {
         let entry_index = *self.block_index.get(&id.client)?;
@@ -642,6 +652,7 @@ fn read_content(cursor: &mut Cursor<'_>, ref_number: u8) -> Result<(WireContent,
             let len = u32::try_from(count).map_err(|_| WireError::LengthOverflow)?;
             let mut has_buffer = false;
             let mut has_bigint = false;
+            let start = cursor.pos;
             for _ in 0..count {
                 read_any_summary(cursor, &mut has_buffer, &mut has_bigint)?;
             }
@@ -650,6 +661,7 @@ fn read_content(cursor: &mut Cursor<'_>, ref_number: u8) -> Result<(WireContent,
                     count: len,
                     has_buffer,
                     has_bigint,
+                    bytes: start..cursor.pos,
                 }),
                 len,
             ))
@@ -682,7 +694,8 @@ impl WireUpdate {
     /// and about 126 bytes per input byte. At the other extreme, one minimal
     /// block per client (152,154 clients in a 1 MiB frame) retains one block per
     /// client once decoded vectors are shrunk to fit: measured about 34 bytes
-    /// per input byte for blocks plus client entries. This decoder imposes no
+    /// per input byte for blocks plus client entries. Both figures gain one byte per
+    /// input byte, because the update keeps a copy of its bytes. This decoder imposes no
     /// byte cap of its own; the bound is the caller's per-update cap
     /// (`CrdtConfig::max_update_bytes`, 1 MiB by default), which bounds both the
     /// retained memory and the transient growth peak at that scale. Callers must
@@ -815,6 +828,7 @@ impl WireUpdate {
             delete_set,
             block_index,
             delete_index,
+            bytes: bytes.to_vec(),
         })
     }
 }
@@ -855,4 +869,24 @@ fn read_delete_set(cursor: &mut Cursor<'_>) -> Result<Vec<WireDeleteClient>, Wir
         out.push(WireDeleteClient { client, ranges });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WireContent, WireUpdate};
+
+    #[test]
+    fn an_any_block_gives_back_the_bytes_of_its_values() {
+        // One client and one block of two values in root `r`: the integer 1 and the text "a".
+        let update = [1, 1, 5, 0, 8, 1, 1, b'r', 2, 125, 1, 119, 1, b'a', 0];
+        let wire = WireUpdate::decode(&update).ok();
+        let found = wire.as_ref().and_then(|wire| {
+            let item = wire.iter_blocks().next()?.item()?;
+            match &item.content {
+                WireContent::Any(values) => wire.any_bytes(values),
+                _ => None,
+            }
+        });
+        assert_eq!(found, Some(&[125, 1, 119, 1, b'a'][..]));
+    }
 }

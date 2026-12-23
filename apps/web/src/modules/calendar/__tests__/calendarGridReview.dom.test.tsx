@@ -21,6 +21,10 @@ import {
   teamBusyHandlers,
   timedEvent,
 } from './calendarFullDay.harness';
+import { openAllHours } from './openAllHours';
+
+// These tests read the full 24-hour grid.
+beforeEach(openAllHours);
 
 beforeEach(() => {
   installLayoutStubs();

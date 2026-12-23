@@ -5,7 +5,12 @@
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 
-export type IdempotencyScope = 'calendar_event_create' | 'team_create';
+export type IdempotencyScope =
+  | 'calendar_event_create'
+  | 'team_create'
+  | 'doc_comment_thread_create'
+  | 'doc_comment_create'
+  | 'doc_mention_notify';
 
 export type IdempotencyLookup =
   | { kind: 'miss' }

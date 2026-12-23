@@ -1,12 +1,31 @@
-//! Document sync routes (`/v1/crdt/{assetId}/*`): the scoped ticket, the whole-state
-//! read and the document socket. The room engine lives in `achilles-collab`; this module
+//! Document routes (`/v1/crdt/{assetId}/*`): the scoped ticket, the whole-state read, the
+//! document socket and the version history. The room engine lives in `achilles-collab`; this module
 //! wires it to the store, the Docs handler and the workspace access check.
 
 pub mod access;
 pub mod boot;
 pub mod handlers;
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod linger_tests;
+pub(crate) mod restore;
 pub(crate) mod revocation;
+#[cfg(all(test, feature = "pg-tests"))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod socket_doubles;
 mod transport;
+pub(crate) mod versions;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -14,13 +33,15 @@ use std::sync::Arc;
 use achilles_collab::manager::RoomManager;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtStore;
+use achilles_docs::comments::{ThreadChange, ThreadChangeNotifier};
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
 use achilles_workspace::WorkspaceService;
 use axum::Router;
 use axum::extract::FromRef;
-use axum::routing::{get, post};
+use axum::routing::{get, patch, post};
 use tokio::sync::Semaphore;
+use uuid::Uuid;
 
 use crate::auth::AuthState;
 
@@ -43,6 +64,14 @@ pub struct CrdtState {
     pub(crate) handler_kinds: HashSet<AssetKind>,
     pub(crate) max_frame_bytes: usize,
     pub(crate) merge_permits: Arc<Semaphore>,
+}
+
+/// The open document rooms are told of a comment change after its commit (frame `0x07`).
+impl ThreadChangeNotifier for CrdtState {
+    fn notify(&self, org_id: Uuid, asset_id: Uuid, thread_id: Uuid, change: ThreadChange) {
+        self.manager
+            .hint_comments(org_id, asset_id, thread_id, change.as_str());
+    }
 }
 
 impl CrdtState {
@@ -100,4 +129,16 @@ pub fn router() -> Router<CrdtState> {
         )
         .route("/v1/crdt/{assetId}/state", get(handlers::document_state))
         .route("/v1/crdt/{assetId}/ws", get(handlers::document_socket))
+        .route(
+            "/v1/crdt/{assetId}/versions",
+            get(versions::list_document_versions).post(versions::name_live_document_version),
+        )
+        .route(
+            "/v1/crdt/{assetId}/versions/{versionId}",
+            patch(versions::name_document_version),
+        )
+        .route(
+            "/v1/crdt/{assetId}/versions/{versionId}/restore",
+            post(restore::restore_document_version),
+        )
 }

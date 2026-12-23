@@ -18,6 +18,8 @@ export type FeatureKey =
   // The department tree and user groups in Contacts (W2-7).
   | 'contacts.departments'
   | 'contacts.groups'
+  // Comment threads and mentions on a document.
+  | 'docs.comments'
   // Calendar settings, holidays and rooms (W3-2w); the module itself is the `calendar` ModuleId.
   | 'calendar.settings'
   // Host controls for Meetings (W3-6w).

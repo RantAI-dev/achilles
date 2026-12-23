@@ -20,6 +20,7 @@ mod state;
 mod store;
 #[cfg(feature = "test-support")]
 pub mod test_support;
+mod versions;
 mod wire;
 mod worker;
 
@@ -42,7 +43,11 @@ pub use places::{intern_comparisons, reset_intern_comparisons};
 pub use policy::{HeadStats, SnapshotKind, decide};
 pub use snapshot::{PgSnapshotStore, SnapshotMeta, SnapshotStore, StorageBackend};
 pub use state::{DocState, StoredUpdate, UpdateAck};
-pub use store::CrdtStore;
+pub use store::{CommitSeam, CrdtStore};
+pub use versions::{
+    RestoreOutcome, Restored, UnsettledRestore, Version, VersionAuthor, VersionChange,
+    VersionCursor, VersionDenied, VersionError, VersionGuard, VersionPage, VersionScope,
+};
 pub use wire::{
     AnyValues, Wid, WireBlock, WireBlockKind, WireClient, WireContent, WireDeleteClient, WireError,
     WireItem, WireParent, WireTypeRef, WireUpdate,

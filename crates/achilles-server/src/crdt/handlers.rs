@@ -37,14 +37,14 @@ use crate::ws::handlers::{
 /// The generation of the state a `GET .../state` answer carries.
 const GENERATION_HEADER: HeaderName = HeaderName::from_static("achilles-crdt-generation");
 /// Seconds to ask callers to wait when no state merge slot is free.
-const RETRY_AFTER_SECONDS: u64 = 5;
+pub(super) const RETRY_AFTER_SECONDS: u64 = 5;
 /// Headroom above the frame cap for axum's own limits, so a frame one byte over the cap
 /// reaches the socket loop, which closes it 1009 itself.
 const AXUM_HEADROOM_BYTES: usize = 1024 * 1024;
 
 /// Parses one asset path id the way the workspace routes do: a field error, never a bare
 /// framework rejection.
-fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
+pub(super) fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| {
         ApiError::invalid(vec![FieldError {
             field: "/assetId".to_owned(),
@@ -56,7 +56,7 @@ fn parse_asset_id(raw: &str) -> Result<Uuid, ApiError> {
 
 /// The one access check of the ticket and state routes: the caller's document access, or
 /// the shared 404 when there is none or the kind has no handler.
-async fn require_document_access(
+pub(super) async fn require_document_access(
     state: &CrdtState,
     session: &SessionContext,
     asset_id: Uuid,
@@ -161,7 +161,7 @@ fn merge_under_permit(
 
 /// Takes one merge slot without queueing: with none free the caller answers the
 /// documented 503 at once, before any state is loaded.
-fn try_merge_permit(permits: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
+pub(super) fn try_merge_permit(permits: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
     Arc::clone(permits)
         .try_acquire_owned()
         .map_err(|_| ApiError::new(ErrorCode::Unavailable).with_retry_after(RETRY_AFTER_SECONDS))

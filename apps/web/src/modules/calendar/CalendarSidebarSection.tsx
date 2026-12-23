@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Pencil } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useCalendarEvents, useOrgCalendarSettings } from '../../api/queries/useCalendar';
 import { Calendar } from '../../components/ui/calendar';
@@ -11,10 +11,8 @@ import { toneClass, type CalendarTone } from '../../lib/calendarTone';
 import { isOrgAdmin, isTeamMember } from '../../lib/permissions';
 import {
   addDays,
-  formatHour,
   formatMonthYear,
   formatDayHeader,
-  formatWorkingDaysLabel,
   getTimezoneIana,
   getWeekDates,
   parseIsoDate,
@@ -25,6 +23,7 @@ import { useAchilles } from '../../store/AchillesContext';
 import { useCalendarUiStore } from '../../store/calendarUiStore';
 import type { CalendarLayer, CompanyHoliday } from '../../types/achilles';
 import { useCalendarTodayIso } from './useCalendarTodayIso';
+import { WorkingHoursRow } from './WorkingHoursRow';
 
 const HEADING = 'px-2 pt-4 pb-1 text-xs font-medium text-muted-foreground flex items-center gap-1 min-h-8';
 const ROW = 'h-8 flex items-center gap-2.5 rounded-md px-2 text-sm text-foreground hover:bg-sidebar-accent transition-colors duration-150 cursor-pointer';
@@ -167,12 +166,12 @@ export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) =>
         </label>
 
         <div className={HEADING}>
-          <span className="flex-1 truncate">Company schedule</span>
+          <span className="flex-1 truncate">Working hours</span>
           {canManage && (
-            <Tooltip content="Edit hours and holidays in Admin">
+            <Tooltip content="Edit company hours and holidays in Admin">
               <button
                 type="button"
-                aria-label="Edit hours and holidays in Admin"
+                aria-label="Edit company hours and holidays in Admin"
                 onClick={() => {
                   setAdminTab('teams');
                   setActiveModule('admin');
@@ -184,13 +183,7 @@ export const CalendarSidebarSection: React.FC<{ live: boolean }> = ({ live }) =>
             </Tooltip>
           )}
         </div>
-        <div className="h-8 flex items-center gap-2.5 px-2 text-sm text-foreground min-w-0">
-          <Clock className="h-4 w-4 shrink-0 text-muted-foreground" />
-          <span className="truncate tabular-nums">
-            {formatWorkingDaysLabel(calSettings.workingDays)} · {formatHour(calSettings.workStartHour)}–
-            {formatHour(calSettings.workEndHour)}
-          </span>
-        </div>
+        <WorkingHoursRow company={calSettings} live={live} />
 
         <p className={HEADING}>Holidays in {formatMonthYear(toIsoDate(miniMonthDate))}</p>
         {monthHolidays.length === 0 ? (

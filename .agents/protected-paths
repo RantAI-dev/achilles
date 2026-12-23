@@ -160,6 +160,9 @@
 ^crates/achilles-doc-codec/tests/acceptance\.rs$
 ^apps/web/src/lib/__tests__/fixtures/doc-(extract|markdown|validate|y)-cases\.json$
 
+# W4-6 acceptance tests of the sheet codec, written before the build.
+^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
+
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
 # W4-12 acceptance test for the two-stage MIME allowlist, written by the lead before the build.
@@ -211,3 +214,14 @@
 # W4-3 Docs acceptance tests: what a Docs document may hold.
 ^crates/achilles-docs/tests/(acceptance|blobs_pg|honest|hostile)\.rs$
 ^crates/achilles-docs/tests/fixtures/
+
+# W4-4 Docs comments: the two migrations and the acceptance tests, written before the build.
+^migrations/2027012409(0000_doc_comments|0100_notifications_doc_comment_index)\.sql$
+^tests/contract/doc-comments(-[a-z]+)?(\.contract\.test)?\.ts$
+^crates/achilles-server/tests/doc_comments_pg(\.rs$|/)
+^apps/web/src/lib/__tests__/docCommentAnchor\.test\.ts$
+
+# W4-4 Docs images: the migration and the acceptance tests, written before the build.
+^migrations/20270125090000_workspace_asset_images\.sql$
+^tests/contract/workspace-asset-images(-[a-z]+)?(\.contract\.test)?\.ts$
+^crates/achilles-server/tests/asset_images_pg(\.rs$|/)

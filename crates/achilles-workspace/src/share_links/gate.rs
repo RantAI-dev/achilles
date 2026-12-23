@@ -41,18 +41,66 @@ use achilles_auth::OrgRole;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use crate::WorkspaceService;
 use crate::assets::AssetRow;
+use crate::assets::row::{AssetRowLock, fetch_asset_row, lock_organization_shared};
+use crate::caller::WorkspaceCaller;
 use crate::error::WorkspaceError;
 
 /// Attempts at the team-then-Space section before the gate answers with the retryable error.
 const MAX_GATE_ATTEMPTS: u32 = 3;
+
+impl WorkspaceService {
+    /// Takes the organization lock, the asset row `FOR SHARE` and [`lock_access_inputs`] in the
+    /// caller's transaction, then judges the view: unseen is `NotFound`, and after it an
+    /// inactive caller is `PermissionDenied`. Returns the caller with the role read under the
+    /// lock, and the row, which may be trashed.
+    pub(crate) async fn lock_viewed_asset(
+        &self,
+        conn: &mut PgConnection,
+        caller: &WorkspaceCaller,
+        asset_id: Uuid,
+    ) -> Result<(WorkspaceCaller, AssetRow), WorkspaceError> {
+        lock_organization_shared(conn, caller.org_id).await?;
+        // Locked without the live check: a caller who lost the view while waiting is told
+        // `NotFound`, never that the asset is in Trash.
+        let row = fetch_asset_row(&mut *conn, caller.org_id, asset_id, AssetRowLock::Share)
+            .await?
+            .ok_or(WorkspaceError::NotFound)?;
+        let role = match lock_access_inputs(conn, caller.org_id, caller.user_id, &row).await {
+            Ok(role) => role,
+            Err(WorkspaceError::PermissionDenied) => {
+                // No view access outranks inactive membership.
+                if !self
+                    .check_asset_on(conn, caller, asset_id, "viewer")
+                    .await?
+                {
+                    return Err(WorkspaceError::NotFound);
+                }
+                return Err(WorkspaceError::PermissionDenied);
+            }
+            Err(err) => return Err(err),
+        };
+        let caller = WorkspaceCaller {
+            role,
+            ..caller.clone()
+        };
+        if !self
+            .check_asset_on(conn, &caller, asset_id, "viewer")
+            .await?
+        {
+            return Err(WorkspaceError::NotFound);
+        }
+        Ok((caller, row))
+    }
+}
 
 /// Takes the share locks named above on `conn`, in the caller's transaction, and returns the
 /// caller's org role as read from the locked `org_members` row. The caller holds the asset row
 /// lock (and the link row lock, for a change) already. A missing membership, or one that is not
 /// active, is `PermissionDenied`: refused as for a person without access. A missing Space or
 /// team row locks nothing: the access read that follows decides, as today.
-pub(super) async fn lock_access_inputs(
+pub(crate) async fn lock_access_inputs(
     conn: &mut PgConnection,
     org_id: Uuid,
     caller_user_id: Uuid,

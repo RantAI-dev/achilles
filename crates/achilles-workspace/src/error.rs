@@ -31,6 +31,9 @@ pub enum WorkspaceError {
     /// A legal hold covers the asset; it cannot be purged from Trash.
     #[error("asset under legal hold")]
     AssetLegalHold,
+    /// A stored blob is larger than the blob limit of today.
+    #[error("blob over the size limit")]
+    BlobTooLarge,
     /// The Space is still a team's default Space.
     #[error("space is a team default")]
     SpaceTeamDefault,
@@ -94,6 +97,8 @@ impl From<WorkspaceError> for ApiError {
                 Self::new(ErrorCode::Conflict).with_message(message)
             }
             WorkspaceError::AssetTrashed => Self::new(ErrorCode::AssetTrashed),
+            WorkspaceError::BlobTooLarge => Self::new(ErrorCode::PayloadTooLarge)
+                .with_message("The file exceeds the maximum allowed size in bytes."),
             WorkspaceError::AssetLegalHold => Self::new(ErrorCode::AssetLegalHold),
             WorkspaceError::SpaceTeamDefault => Self::new(ErrorCode::SpaceTeamDefault),
             WorkspaceError::SpaceNotEmpty => Self::new(ErrorCode::SpaceNotEmpty),

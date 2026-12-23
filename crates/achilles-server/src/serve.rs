@@ -36,7 +36,8 @@ use crate::chat::{ChatState, GatewayFanout};
 use crate::meetings::{LiveKitWebhookState, MeetingsState, RecordingSetup};
 use crate::notifications::{
     CalendarNotificationSource, CallsNotificationSource, ChatNotificationSource,
-    GatewayNotificationPublisher, NotificationsState, WorkspaceNotificationSource,
+    DocsNotificationSource, GatewayNotificationPublisher, NotificationsState,
+    WorkspaceNotificationSource,
 };
 use crate::org::OrgState;
 use crate::ready::AppState;
@@ -284,6 +285,10 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         .register(Arc::new(WorkspaceNotificationSource::new(
             Arc::clone(&perm),
             db.pool().clone(),
+        )))?
+        .register(Arc::new(DocsNotificationSource::new(
+            Arc::clone(&perm),
+            db.pool().clone(),
         )))?;
     if media.is_some() {
         registry = registry.register(Arc::new(CallsNotificationSource::new(
@@ -328,6 +333,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         config.crdt.max_frame_bytes,
         config.shutdown_timeout,
     )?;
+    let org = org.with_thread_notifier(Arc::new(crdt_boot.state.clone()));
     let mut job_registry = JobRegistry::new();
     if config.env == AppEnv::Test {
         job_registry = job_registry.register(Arc::new(ContractPingJob))?;

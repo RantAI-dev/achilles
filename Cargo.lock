@@ -184,11 +184,18 @@ dependencies = [
 name = "achilles-docs"
 version = "0.1.0"
 dependencies = [
+ "achilles-audit",
  "achilles-core",
  "achilles-crdt",
+ "achilles-db",
  "achilles-doc-codec",
  "achilles-docs",
+ "achilles-perm",
+ "achilles-workspace",
+ "base64ct",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx",
  "thiserror",
  "tokio",
@@ -353,6 +360,14 @@ dependencies = [
  "utoipa",
  "uuid",
  "yrs",
+]
+
+[[package]]
+name = "achilles-sheet-codec"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

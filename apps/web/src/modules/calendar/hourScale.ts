@@ -3,6 +3,11 @@ import { HOUR_HEIGHT, type CalendarSegment } from './calendarSegments';
 /** Height of a folded run of hours outside working hours. */
 export const FOLD_HEIGHT = 32;
 
+/** The least height of a card: one line of text. */
+export const MIN_CARD_PX = 20;
+/** A card moves down at most this far; past it the card would sit at the wrong time. */
+const MAX_SHIFT_PX = 24;
+
 export type FoldEdge = 'early' | 'late';
 
 export interface HourFold {
@@ -95,7 +100,57 @@ export function scaledBox(segment: CalendarSegment, scale: HourScale): { topPx: 
   const from = scale.early ? Math.max(segment.startHour, scale.early.to) : segment.startHour;
   const to = scale.late ? Math.min(segment.endHour, scale.late.from) : segment.endHour;
   const top = scale.y(from);
-  return { topPx: top + 2, heightPx: Math.max(32, scale.y(Math.max(from, to)) - top - 4) };
+  return { topPx: top + 2, heightPx: Math.max(MIN_CARD_PX, scale.y(Math.max(from, to)) - top - 4) };
+}
+
+/**
+ * The drawn boxes of one day's segments. A card grown to MIN_CARD_PX can reach into the next event,
+ * which starts after it ended: that one moves down to sit under it as its own line, instead of both
+ * splitting the day into narrow columns. Segments that really overlap in time keep their place
+ * and share the day in columns. A chain of moved cards that would move one too far, or run past
+ * the end of the open hours (a fold or midnight), stays where its events are and shares columns.
+ */
+export function stackedBoxes(
+  segments: readonly CalendarSegment[],
+  scale: HourScale
+): { topPx: number; heightPx: number }[] {
+  const boxes = segments.map((segment) => scaledBox(segment, scale));
+  const drawn = [...boxes];
+  const order = segments.map((_, i) => i).sort((a, b) => segments[a].startHour - segments[b].startHour || a - b);
+  // Each moved card joins the chain of the card it sits under.
+  const chain = segments.map((_, i) => i);
+  const root = (i: number): number => (chain[i] === i ? i : (chain[i] = root(chain[i])));
+  order.forEach((i, at) => {
+    let top = boxes[i].topPx;
+    let under = -1;
+    for (const j of order.slice(0, at)) {
+      const below = drawn[j].topPx + drawn[j].heightPx + 1;
+      if (segments[j].endHour <= segments[i].startHour && below > top) [top, under] = [below, j];
+    }
+    if (under < 0) return;
+    // The card still ends where its event does, unless that leaves less than one line.
+    drawn[i] = { topPx: top, heightPx: Math.max(MIN_CARD_PX, boxes[i].topPx + boxes[i].heightPx - top) };
+    chain[root(i)] = root(under);
+  });
+  const end = scale.late ? scale.y(scale.late.from) : scale.totalPx;
+  const broken = new Set(
+    order
+      .filter((i) => drawn[i].topPx - boxes[i].topPx > MAX_SHIFT_PX || drawn[i].topPx + drawn[i].heightPx > end)
+      .map(root)
+  );
+  return drawn.map((box, i) => (broken.has(root(i)) ? boxes[i] : box));
+}
+
+/** The current hour where the grid draws it, or null inside a folded run, which has no line for it. */
+export function openNowHour(scale: HourScale, nowHour: number | null): number | null {
+  if (nowHour === null || (scale.early && nowHour < scale.early.to) || (scale.late && nowHour >= scale.late.from)) return null;
+  return nowHour;
+}
+
+/** "2 events", "1 busy", "1 event · 2 busy": what a folded run holds. */
+export function foldCountText(events: number, busy: number): string {
+  const counts = [events > 0 && `${events} ${events === 1 ? 'event' : 'events'}`, busy > 0 && `${busy} busy`];
+  return counts.filter(Boolean).join(' · ');
 }
 
 /** "00:00–09:00" for a fold. */

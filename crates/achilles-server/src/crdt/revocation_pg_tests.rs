@@ -3,41 +3,22 @@
 //! and `TEST_DATABASE_URL`; included by `revocation.rs` as its `pg_tests` module.
 
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::Ordering;
 
-use achilles_auth::{OrgRole, SessionContext};
 use achilles_collab::RecheckScope;
-use achilles_collab::access::{AccessCheck, AccessError, DocRole, DocumentAccess};
+use achilles_collab::access::{AccessCheck, AccessError, DocumentAccess};
 use achilles_collab::config::CollabConfig;
 use achilles_collab::manager::RoomManager;
-use achilles_collab::protocol::{
-    ClientFrame, ServerFrame, decode_server_frame, encode_client_frame,
-};
 use achilles_collab::revocation::{PagePlan, RevocationProgress};
-use achilles_collab::socket::run_document_socket;
 use achilles_collab::store::RoomStore;
-use achilles_collab::transport::{
-    BoxFuture, DocInbound, DocOutbound, DocTransport, TransportClosed,
-};
-use achilles_core::asset_kind::AssetKind;
-use achilles_crdt::{
-    BlobCheckError, Changes, CompactOutcome, CompactionExtractor, CrdtAssetHandler, CrdtError,
-    DocState, ExtractError, ExtractedContent, HandlerLimits, HandlerViolation, RootKind, UpdateAck,
-    WireUpdate,
-};
-use achilles_realtime::BoxFuture as RealtimeBoxFuture;
-use achilles_realtime::gateway::{SessionCheck, SessionCheckError};
+use achilles_collab::transport::BoxFuture;
+use achilles_crdt::{CompactOutcome, CrdtError, DocState, UpdateAck};
 use serde_json::json;
 use sqlx::PgPool;
-use tokio::sync::mpsc;
 use uuid::Uuid;
 
-#[path = "../../../achilles-perm/tests/support/pg.rs"]
-mod pg;
-
 use super::*;
-use pg::TestDb;
+use crate::crdt::socket_doubles::pg::TestDb;
 
 struct StubStore;
 
@@ -251,10 +232,11 @@ async fn a_commit_between_pages_is_not_skipped_by_the_second_page() {
         }],
         "A's row survived to the next poll and B's rows were not repeated"
     );
-    // Bounded wait for the cluster frontier to pass B (parallel tests can hold it).
+    // Bounded wait for the cluster frontier to pass B (parallel tests can hold it for
+    // seconds each).
     let last_b = (b_tx, b_ids[599]);
     let mut crossed = progress.cursor() >= last_b;
-    for _ in 0..50 {
+    for _ in 0..200 {
         if crossed {
             break;
         }
@@ -358,7 +340,7 @@ async fn a_later_commit_is_acted_on_first_but_never_skips_the_earlier_open_one()
     // The frontier is cluster-wide: a parallel test's still-open transaction can hold
     // it below B for a while, so poll (bounded) until it passes and the cursor crosses.
     let mut crossed = progress.cursor() >= (b_tx, b_id);
-    for _ in 0..50 {
+    for _ in 0..200 {
         if crossed {
             break;
         }
@@ -485,6 +467,14 @@ async fn poll_once_drains_pages_and_moves_the_cursor_to_the_last_row() {
     }
     drop(plain);
     let last_tx = tx_id_of(&pool, last_id).await;
+    // Another test's open transaction, a database drop included, holds the cluster frontier below
+    // these rows for a while. The cursor cannot pass them until it has moved on.
+    for _ in 0..200 {
+        if frontier_of(&pool).await > last_tx {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 
     let (done, owed) = poll_once(pool.clone(), manager(), progress, Vec::new())
         .await

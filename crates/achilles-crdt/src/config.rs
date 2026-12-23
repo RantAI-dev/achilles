@@ -15,6 +15,11 @@ pub struct CrdtConfig {
     pub zstd_level: i32,
     /// Attempts of one compaction, prepare and commit together, before `Conflicted`.
     pub max_commit_attempts: u32,
+    /// The longest a restore works under the head lock before it commits or gives up. A statement that
+    /// runs when the limit passes ends by its own timer, at most one more limit later. Twice the limit
+    /// must stay below the 5 s an append waits for that lock, or a restore that gives up would still
+    /// cost a writer its socket.
+    pub restore_lock_limit: Duration,
     /// When the worker compacts a head.
     pub policy: CompactionPolicy,
 }
@@ -27,6 +32,7 @@ impl Default for CrdtConfig {
             max_snapshot_bytes: 268_435_456,
             zstd_level: 3,
             max_commit_attempts: 3,
+            restore_lock_limit: Duration::from_secs(2),
             policy: CompactionPolicy::default(),
         }
     }

@@ -1,10 +1,18 @@
 //! Adapter from axum's `WebSocket` to `achilles_collab::DocTransport`. Unlike the gateway
 //! transport, binary payloads are carried: a document frame is binary.
 
+use std::time::Duration;
+
 use achilles_collab::transport::{
     BoxFuture, DocInbound, DocOutbound, DocTransport, TransportClosed,
 };
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
+
+/// How long a closed socket waits for the client's own close.
+pub(super) const LINGER_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How much a closed socket reads and throws away before it stops waiting.
+pub(super) const LINGER_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 /// One inbound axum message as the document socket reads it. `None` once the peer has gone:
 /// a close frame, a transport error, or the end of the stream.
@@ -36,11 +44,15 @@ fn outbound(frame: DocOutbound) -> Message {
 
 pub(crate) struct AxumDocTransport {
     socket: WebSocket,
+    has_sent_close: bool,
 }
 
 impl AxumDocTransport {
     pub(crate) fn new(socket: WebSocket) -> Self {
-        Self { socket }
+        Self {
+            socket,
+            has_sent_close: false,
+        }
     }
 }
 
@@ -56,10 +68,37 @@ impl DocTransport for AxumDocTransport {
 
     fn send(&mut self, frame: DocOutbound) -> BoxFuture<'_, Result<(), TransportClosed>> {
         Box::pin(async move {
+            let is_close = matches!(frame, DocOutbound::Close { .. });
             self.socket
                 .send(outbound(frame))
                 .await
-                .map_err(|_| TransportClosed)
+                .map_err(|_| TransportClosed)?;
+            self.has_sent_close = is_close;
+            Ok(())
+        })
+    }
+
+    /// RFC 6455 section 7.1.1: after its close the server reads on and throws away what arrives, until
+    /// the client's own close. Dropping the connection with unread bytes makes TCP reset it, and a
+    /// client that was still sending then sees 1006 instead of the code.
+    fn linger(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            if !self.has_sent_close {
+                return;
+            }
+            let discard = async {
+                let mut left = LINGER_MAX_BYTES;
+                while let Some(Ok(message)) = self.socket.recv().await {
+                    if matches!(message, Message::Close(_)) {
+                        return;
+                    }
+                    let Some(rest) = left.checked_sub(message.into_data().len()) else {
+                        return;
+                    };
+                    left = rest;
+                }
+            };
+            let _ = tokio::time::timeout(LINGER_TIMEOUT, discard).await;
         })
     }
 }

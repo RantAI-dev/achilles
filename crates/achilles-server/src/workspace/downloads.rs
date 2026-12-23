@@ -108,7 +108,7 @@ fn parse_disposition(raw: Option<&str>) -> Result<ContentDisposition, WorkspaceE
 /// `no-store` cache header. The resolution above already committed any share-link use row;
 /// signing happens here, with no transaction open, inside the blob service's own audit
 /// transaction.
-async fn issue_download(
+pub(super) async fn issue_download(
     blobs: &BlobService,
     caller: &OrgCaller,
     resolved: ResolvedDownload,

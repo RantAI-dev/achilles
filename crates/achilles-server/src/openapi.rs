@@ -31,6 +31,10 @@ use crate::ws::handlers::WsTicketResponse;
         crate::ws::handlers::issue_ticket,
         crate::crdt::handlers::issue_document_ticket,
         crate::crdt::handlers::document_state,
+        crate::crdt::versions::list_document_versions,
+        crate::crdt::versions::name_live_document_version,
+        crate::crdt::versions::name_document_version,
+        crate::crdt::restore::restore_document_version,
     ),
     components(schemas(
         HealthBody,
@@ -56,6 +60,13 @@ use crate::ws::handlers::WsTicketResponse;
         BlobResource,
         BlobStatus,
         WsTicketResponse,
+        crate::crdt::versions::DocumentVersion,
+        crate::crdt::versions::DocumentVersionAuthor,
+        crate::crdt::versions::DocumentVersionKind,
+        crate::crdt::versions::DocumentVersionList,
+        crate::crdt::versions::NameVersionRequest,
+        crate::crdt::restore::RestoreVersionRequest,
+        crate::crdt::restore::RestoredDocumentVersion,
     ))
 )]
 struct ApiDoc;
@@ -70,6 +81,7 @@ pub fn spec_json() -> Result<String, serde_json::Error> {
     doc.merge(crate::meetings::openapi());
     doc.merge(crate::calls::openapi());
     doc.merge(crate::workspace::openapi());
+    doc.merge(crate::docs::openapi());
     let mut json = serde_json::to_string_pretty(&doc)?;
     json.push('\n');
     Ok(json)

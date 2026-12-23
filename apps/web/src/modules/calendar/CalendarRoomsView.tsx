@@ -215,7 +215,7 @@ export const CalendarRoomsView: React.FC<CalendarRoomsViewProps> = ({
           ref={gridScroll.scrollRef}
           onScroll={gridScroll.onScroll}
           data-calendar-scroll="rooms"
-          className="flex-1 overflow-auto bg-background pb-24 [overflow-anchor:none]"
+          className="flex-1 overflow-auto bg-background [overflow-anchor:none]"
         >
           {/* --rooms-col is the room column width. The header and the rows share it, so they stay aligned. */}
           <div

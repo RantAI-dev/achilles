@@ -37,7 +37,7 @@ const MAX_EPOCH_RETRIES: u32 = 5;
 
 /// Runs one document socket on `transport` for `asset_id` until it closes. `admission` is the slot
 /// the server's upgrade took; `origin` is the request's Origin header. Returns once the socket has
-/// sent its last frame and left its room.
+/// sent its last frame, left its room and waited for the client's own close.
 pub async fn run_document_socket<T: DocTransport>(
     manager: Arc<RoomManager>,
     mut transport: T,
@@ -65,6 +65,18 @@ pub async fn run_document_socket<T: DocTransport>(
             outbox.close_dropping_queued(close);
             ready::flush(&mut transport, &outbox).await;
         }
+    }
+    // The person's slot is free and the room is left by now. A socket refused before it was
+    // authenticated keeps its waiting slot, so that the limit on such connections covers this wait
+    // too. Neither may hold up a shutdown.
+    let Some(_place) = ctx.manager.linger_place() else {
+        return;
+    };
+    let mut shutdown = ctx.registry.subscribe_shutdown();
+    tokio::select! {
+        biased;
+        () = wait_true(&mut shutdown) => {}
+        () = transport.linger() => {}
     }
 }
 

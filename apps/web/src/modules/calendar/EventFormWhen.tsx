@@ -1,4 +1,5 @@
 import React from 'react';
+import { useOwnHours } from './useOwnHours';
 import { AlertTriangle } from 'lucide-react';
 import type { CompanyHoliday, OrganizationCalendarSettings } from '../../types/achilles';
 import { DatePicker } from '../../components/ui/date-picker';
@@ -48,6 +49,9 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
   selectedDateIsWorking,
   fieldErrors,
 }) => {
+  // The event is the caller's, so warn against the caller's hours, also while another person's
+  // calendar is on screen.
+  const { hours: ownHours } = useOwnHours(calSettings);
   const todayIso = useCalendarTodayIso(getTimezoneIana(useCalendarUiStore((s) => s.primaryTimezone)));
   const startNumber = Number(startHour);
   const durationNumber = Number(duration);
@@ -55,7 +59,7 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
     !isAllDay &&
     Number.isFinite(startNumber) &&
     Number.isFinite(durationNumber) &&
-    (startNumber < calSettings.workStartHour || startNumber + durationNumber > calSettings.workEndHour);
+    (startNumber < ownHours.start || startNumber + durationNumber > ownHours.end);
   return (
   <>
       <div className="flex items-center justify-between gap-2">
@@ -174,7 +178,7 @@ export const EventFormWhen: React.FC<EventFormWhenProps> = ({
       {outsideWorkingHours && (
         <div className="flex items-center gap-2 rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
           <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-          <span>This time is outside standard working hours.</span>
+          <span>This time is outside your working hours.</span>
         </div>
       )}
   </>

@@ -64,6 +64,8 @@ pub struct CollabConfig {
     pub shutdown_checkpoint_wait: Duration,
     /// Room loads that run at once (item 15).
     pub room_load_concurrency: usize,
+    /// Closed sockets that wait for the client's own close at once. One more is dropped right away.
+    pub max_lingering: usize,
 }
 
 const MIB: usize = 1024 * 1024;
@@ -98,6 +100,7 @@ impl Default for CollabConfig {
             access_check_concurrency: 8,
             shutdown_checkpoint_wait: Duration::from_secs(10),
             room_load_concurrency: 4,
+            max_lingering: 1000,
         }
     }
 }

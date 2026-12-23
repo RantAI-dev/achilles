@@ -38,6 +38,8 @@ mod download;
 mod exports;
 #[path = "service/quota_create.rs"]
 mod quota_create;
+#[path = "service/raster.rs"]
+mod raster;
 #[path = "service/server_object.rs"]
 mod server_object;
 #[path = "service/trusted_write.rs"]
@@ -45,6 +47,7 @@ mod trusted_write;
 
 pub use download::DownloadOptions;
 pub use exports::{EXPORT_DOWNLOAD_TTL, ExportObject, export_key};
+pub use raster::{RasterImage, is_raster_type};
 pub(crate) use server_object::egress_key_lock_name;
 pub use server_object::{
     MAX_SERVER_OBJECT_BYTES, NewServerObject, SERVER_OBJECT_FRAME_IDLE_TIMEOUT,

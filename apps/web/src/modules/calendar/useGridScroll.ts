@@ -10,6 +10,11 @@ export interface FocusRequest {
 
 interface UseGridScrollArgs {
   workStartHour: number;
+  /**
+   * Where a vertical grid opens, when its rows are not all one hour tall (folded off-hours). A ref
+   * is read when the opening is applied, so a view can set it from a scale it builds after this hook.
+   */
+  openAtPx?: number | { readonly current: number };
   axis?: GridScrollAxis;
   /** Remounts of the scroller in the same view restore the saved position instead of opening at working hours. */
   restoreOnRemount?: boolean;
@@ -22,6 +27,12 @@ interface UseGridScrollArgs {
 interface UseGridScrollResult {
   scrollRef: (node: HTMLElement | null) => void;
   onScroll: (event: UIEvent<HTMLElement>) => void;
+  /** The scroller, once mounted. */
+  element: HTMLElement | null;
+  /** The user placed the grid (opened or folded a run): later changes leave the position alone. */
+  keep: () => void;
+  /** Re-applies the opening position while nobody has placed the grid, after the rows change height. */
+  reopen: () => void;
 }
 
 /**
@@ -46,6 +57,7 @@ const same = (a: number, b: number) => Math.abs(a - b) < 0.5;
  */
 export function useGridScroll({
   workStartHour,
+  openAtPx,
   axis = 'vertical',
   restoreOnRemount = false,
   fallbackUnit = 92,
@@ -64,6 +76,8 @@ export function useGridScroll({
   const handledFocusRef = useRef<FocusRequest | null>(focusRequest);
   const workStartHourRef = useRef(workStartHour);
   workStartHourRef.current = workStartHour;
+  const openAtPxRef = useRef(openAtPx);
+  openAtPxRef.current = openAtPx;
   const axisRef = useRef(axis);
   axisRef.current = axis;
   const fallbackUnitRef = useRef(fallbackUnit);
@@ -108,6 +122,16 @@ export function useGridScroll({
     return width > 0 ? width : fallbackUnitRef.current;
   }, []);
 
+  const openPosition = useCallback(
+    (node: HTMLElement) =>
+      axisRef.current === 'vertical' && openAtPxRef.current !== undefined
+        ? typeof openAtPxRef.current === 'number'
+          ? openAtPxRef.current
+          : openAtPxRef.current.current
+        : workStartHourRef.current * measureUnit(node),
+    [measureUnit]
+  );
+
   // The sticky header grows when an all-day row appears. An untouched grid goes back to working hours,
   // because the browser does not keep the first visible row once the header is taller.
   const headerRef = useRef<{ node: HTMLElement; height: number } | null>(null);
@@ -119,11 +143,13 @@ export function useGridScroll({
     const last = headerRef.current;
     headerRef.current = { node: element, height: header.offsetHeight };
     if (last?.node === element && last.height !== header.offsetHeight && holdRef.current === 'opening') {
-      setPosition(element, workStartHourRef.current * measureUnit(element));
+      setPosition(element, openPosition(element));
     }
   });
 
   // Opening: working hours on a mount, and on a settings change while nobody has placed the grid.
+  // Opening or folding a run is not a settings change: the view calls keep() first, and openAtPx is
+  // read through a ref, so a fold never scrolls the grid back to working hours.
   // A remount restores the saved position when the view asks for it, or when a focus placed it.
   useLayoutEffect(() => {
     if (!element) return;
@@ -133,8 +159,8 @@ export function useGridScroll({
       setPosition(element, savedRef.current);
       return;
     }
-    if (holdRef.current === 'opening') setPosition(element, workStartHourRef.current * measureUnit(element));
-  }, [element, workStartHour, restoreOnRemount, measureUnit, setPosition]);
+    if (holdRef.current === 'opening') setPosition(element, openPosition(element));
+  }, [element, workStartHour, restoreOnRemount, openPosition, setPosition]);
 
   // A focus scrolls its trigger the least distance that shows it, and keeps the position.
   const revealFocus = useCallback(
@@ -187,7 +213,16 @@ export function useGridScroll({
     [positionOf]
   );
 
-  return { scrollRef, onScroll };
+  const keep = useCallback(() => {
+    holdRef.current = 'kept';
+  }, []);
+
+  const reopen = useCallback(() => {
+    const node = elementRef.current;
+    if (node && holdRef.current === 'opening') setPosition(node, openPosition(node));
+  }, [openPosition, setPosition]);
+
+  return { scrollRef, onScroll, element, keep, reopen };
 }
 
 /** A value for a double-quoted attribute selector, such as `[data-slot-key="…"]`. */

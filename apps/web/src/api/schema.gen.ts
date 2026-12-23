@@ -1481,6 +1481,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/crdt/{assetId}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists the kept versions of one document, newest first. */
+        get: operations["list_document_versions"];
+        put?: never;
+        /** Keeps the live state of one document as a named version. */
+        post: operations["name_live_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/crdt/{assetId}/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Names or renames one kept version. */
+        patch: operations["name_document_version"];
+        trace?: never;
+    };
+    "/v1/crdt/{assetId}/versions/{versionId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes one kept version the live state of the document. */
+        post: operations["restore_document_version"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/crdt/{assetId}/ws-ticket": {
         parameters: {
             query?: never;
@@ -1535,6 +1587,113 @@ export interface paths {
         head?: never;
         /** Renames, moves, or changes the head of a department. */
         patch: operations["update_department"];
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/comment-threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists comment threads on a document, newest first. */
+        get: operations["list_threads"];
+        put?: never;
+        /** Creates a new anchored comment thread on a document. */
+        post: operations["create_thread"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/comment-threads/{threadId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads one comment thread on a document. */
+        get: operations["get_thread"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Resolves or reopens a comment thread idempotently. */
+        patch: operations["resolve_thread"];
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/comment-threads/{threadId}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists comments in a thread, oldest first (root comment included). */
+        get: operations["list_comments"];
+        put?: never;
+        /** Posts a reply comment in a thread, reopening the thread if resolved. */
+        post: operations["create_comment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/comments/{commentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reads one comment on a document. */
+        get: operations["get_comment"];
+        put?: never;
+        post?: never;
+        /** Hard-deletes a reply comment, or deletes the entire thread when given its root comment. */
+        delete: operations["delete_comment"];
+        options?: never;
+        head?: never;
+        /** Edits a comment's body and optionally replaces its mentions (author only). */
+        patch: operations["edit_comment"];
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/mention-candidates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists mention candidates for a document in display name order (up to 10 per page). */
+        get: operations["mention_candidates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/docs/{assetId}/mentions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Notifies users mentioned in the body of a document (editors only). */
+        post: operations["notify_mentions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/features/{featureId}": {
@@ -3721,6 +3880,40 @@ export interface paths {
         patch: operations["update_grant"];
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/images": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Registers a ready blob as an image of a Doc or Slide, so its viewers can download it. */
+        post: operations["register_asset_image"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspace/assets/{assetId}/images/{blobId}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Downloads one image of a Doc or Slide for a viewer of the asset: a presigned inline URL. */
+        get: operations["download_asset_image"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/move": {
         parameters: {
             query?: never;
@@ -4259,6 +4452,16 @@ export interface components {
          * @enum {string}
          */
         AdmissionStateResponse: "admitted" | "pending" | "waiting" | "rejected";
+        /** @description Encoded Yjs v1 relative position pair (`start` and `end`). */
+        AnchorRequest: {
+            end: string;
+            start: string;
+        };
+        /** @description Encoded Yjs v1 relative position pair (`start` and `end`) in a response. */
+        AnchorResponse: {
+            end: string;
+            start: string;
+        };
         /** @description The caller's access to one asset, as the API shows it. */
         AssetAccessResponse: {
             canDuplicate: boolean;
@@ -4279,6 +4482,17 @@ export interface components {
             id: string;
             role: string;
             subject: components["schemas"]["GrantSubjectResponse"];
+        };
+        /** @description One image registered on an asset. `contentType` is the type read from the bytes. */
+        AssetImageResponse: {
+            blobId: string;
+            contentType: string;
+            /** Format: int32 */
+            height: number;
+            /** Format: int64 */
+            sizeBytes: number;
+            /** Format: int32 */
+            width: number;
         };
         /** @description The owner of one asset, as the API shows it. */
         AssetOwnerResponse: {
@@ -4523,6 +4737,17 @@ export interface components {
          * @enum {string}
          */
         CallStateSchema: "ringing" | "active" | "ended";
+        /** @description Page of mention candidates. */
+        CandidatePageResponse: {
+            data: components["schemas"]["CandidateResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One mention candidate. */
+        CandidateResponse: {
+            displayName: string;
+            id: string;
+            isGuest: boolean;
+        };
         CaptureDraft: {
             acceptance?: string;
             assigneeId?: string | null;
@@ -4606,6 +4831,28 @@ export interface components {
             position: number;
             promotedItemId?: string | null;
             text: string;
+            updatedAt: string;
+        };
+        /** @description Caller capabilities on a single comment. */
+        CommentAccessResponse: {
+            canDelete: boolean;
+            canEdit: boolean;
+        };
+        /** @description Page of comments in a thread. */
+        CommentPageResponse: {
+            data: components["schemas"]["CommentResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One comment on a document thread. */
+        CommentResponse: {
+            access: components["schemas"]["CommentAccessResponse"];
+            author?: null | components["schemas"]["PersonRefResponse"];
+            body: string;
+            createdAt: string;
+            editedAt?: string | null;
+            id: string;
+            mentions: components["schemas"]["PersonRefResponse"][];
+            threadId: string;
             updatedAt: string;
         };
         /** @description The password-reset confirmation body. */
@@ -4735,6 +4982,11 @@ export interface components {
         CreateCardRequest: {
             cardType?: string | null;
             input?: Record<string, never> | null;
+        };
+        /** @description Request body for posting a reply comment. */
+        CreateCommentRequest: {
+            body: string;
+            mentionUserIds?: string[] | null;
         };
         /** @description Request body to add a direct individual contributor to a project or product. */
         CreateContributor: {
@@ -4874,6 +5126,15 @@ export interface components {
             memberIds?: string[] | null;
             name: string;
         };
+        /** @description Request body for creating a comment thread. */
+        CreateThreadRequest: {
+            anchor: components["schemas"]["AnchorRequest"];
+            body: string;
+            /** Format: int64 */
+            generation: number;
+            mentionUserIds?: string[] | null;
+            quotedText: string;
+        };
         /** @description Request body to create a user group. */
         CreateUserGroupRequest: {
             description?: string | null;
@@ -4984,6 +5245,26 @@ export interface components {
         DirectoryPage: {
             data: components["schemas"]["DirectoryEntryResponse"][];
             nextCursor?: string | null;
+        };
+        DocumentVersion: {
+            createdAt: string;
+            id: string;
+            isCurrent: boolean;
+            kind: components["schemas"]["DocumentVersionKind"];
+            name: string | null;
+            namedBy: null | components["schemas"]["DocumentVersionAuthor"];
+        };
+        DocumentVersionAuthor: {
+            displayName: string;
+            id: string;
+        };
+        /** @enum {string} */
+        DocumentVersionKind: "named" | "checkpoint";
+        DocumentVersionList: {
+            data: components["schemas"]["DocumentVersion"][];
+            /** Format: int64 */
+            generation: number;
+            nextCursor: string | null;
         };
         /** @description Response body for `GET /v1/blobs/{id}/download`. */
         DownloadBlobResponse: {
@@ -5676,6 +5957,10 @@ export interface components {
             projectId?: string | null;
             teamId?: string | null;
         };
+        NameVersionRequest: {
+            /** @description 1 to 120 characters after trimming, without control characters. */
+            name: string;
+        };
         NewApprovalStep: {
             approverId?: string | null;
             name: string;
@@ -5967,6 +6252,10 @@ export interface components {
             id: string;
             parentId: string | null;
             type: string;
+        };
+        /** @description Request body for notifying body mentions in a document. */
+        NotifyMentionsRequest: {
+            userIds: string[];
         };
         ObservationFollowup: {
             createdAt: string;
@@ -6743,6 +7032,11 @@ export interface components {
             isDone?: boolean | null;
             text?: string | null;
         };
+        /** @description Request body for editing a comment. */
+        PatchCommentRequest: {
+            body: string;
+            mentionUserIds?: string[] | null;
+        };
         PatchContextDocument: {
             pinned: boolean;
         };
@@ -6944,6 +7238,11 @@ export interface components {
             messageId: string;
             preview: string | null;
             senderId: string;
+        };
+        /** @description Minimal user identity in comments and threads. */
+        PersonRefResponse: {
+            displayName: string;
+            id: string;
         };
         /** @description One visible role (via team or individual contributor) on a person's Work profile. */
         PersonRoleRow: {
@@ -7187,6 +7486,14 @@ export interface components {
          * @enum {string}
          */
         RecordingStatus: "starting" | "recording" | "stopping" | "processing" | "ready" | "failed";
+        /**
+         * @description Request body for `POST /v1/workspace/assets/{assetId}/images`. `sourceAssetId` names the
+         *     document an image is pasted from, needed when another person uploaded it.
+         */
+        RegisterImageRequest: {
+            blobId: string;
+            sourceAssetId?: string | null;
+        };
         ReleaseBlocker: {
             itemId?: string | null;
             kind: string;
@@ -7335,6 +7642,10 @@ export interface components {
             expectedVersion: number;
             note?: string | null;
         };
+        /** @description Request body for resolving or reopening a comment thread. */
+        ResolveThreadRequest: {
+            isResolved: boolean;
+        };
         ResourceLinkCapabilities: {
             hasDetachAccess: boolean;
             hasOpenAccess: boolean;
@@ -7347,6 +7658,19 @@ export interface components {
             resourceType: string;
             revisionId?: string | null;
             sourceModule: string;
+        };
+        RestoreVersionRequest: {
+            /**
+             * Format: int64
+             * @description The generation the caller last saw, a whole number of at least 1.
+             */
+            expectedGeneration: number;
+        };
+        RestoredDocumentVersion: {
+            /** Format: int64 */
+            generation: number;
+            previousVersionId: string | null;
+            version: components["schemas"]["DocumentVersion"];
         };
         ResubmitRequest: {
             answers?: unknown;
@@ -7757,6 +8081,35 @@ export interface components {
             inProgress: string;
             inReview: string;
             todo: string;
+        };
+        /** @description Caller capabilities on a comment thread. */
+        ThreadAccessResponse: {
+            canDelete: boolean;
+            canResolve: boolean;
+        };
+        /** @description Page of comment threads. */
+        ThreadPageResponse: {
+            data: components["schemas"]["ThreadResponse"][];
+            nextCursor?: string | null;
+        };
+        /** @description One anchored comment thread on a document. */
+        ThreadResponse: {
+            access: components["schemas"]["ThreadAccessResponse"];
+            anchor: components["schemas"]["AnchorResponse"];
+            assetId: string;
+            createdAt: string;
+            /** Format: int64 */
+            generation: number;
+            id: string;
+            isResolved: boolean;
+            lastReplyAt?: string | null;
+            quotedText: string;
+            /** Format: int64 */
+            replyCount: number;
+            resolvedAt?: string | null;
+            resolvedBy?: null | components["schemas"]["PersonRefResponse"];
+            rootComment: components["schemas"]["CommentResponse"];
+            updatedAt: string;
         };
         /**
          * Format: binary
@@ -14657,6 +15010,294 @@ export interface operations {
             };
         };
     };
+    list_document_versions: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, maximum 100) */
+                limit?: string;
+                /** @description The nextCursor of the page before */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of versions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersionList"];
+                };
+            };
+            /** @description Invalid assetId, limit or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No view access, or the asset is missing, foreign, trashed, or of a kind with no handler */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    name_live_document_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NameVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The named version */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description Invalid assetId, name or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No view access, or the asset is missing, foreign, trashed, or of a kind with no handler */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many merges at once, or the document changed during every attempt */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    name_document_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+                /** @description Version ID (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NameVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The named version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentVersion"];
+                };
+            };
+            /** @description Invalid assetId, versionId, name or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is not visible, or it has no kept version with this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    restore_document_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset ID (UUID) */
+                assetId: string;
+                /** @description Version ID (UUID) */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestoreVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The version that is live now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoredDocumentVersion"];
+                };
+            };
+            /** @description Invalid assetId, versionId, expectedGeneration or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit the document, or the request origin is not allowed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is not visible, or it has no kept version with this id */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The document is at another generation */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many merges at once, the document stayed busy, or the result of the commit is not known yet */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     issue_document_ticket: {
         parameters: {
             query?: never;
@@ -14969,6 +15610,767 @@ export interface operations {
                 };
             };
             /** @description A sibling has this name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_threads: {
+        parameters: {
+            query?: {
+                /** @description Filter: open (default), resolved, or all */
+                status?: string;
+                /** @description Page size (default 50, max 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of comment threads */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadPageResponse"];
+                };
+            };
+            /** @description Invalid assetId, status, limit, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read document comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document not found, trashed, or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_thread: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Comment thread created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadResponse"];
+                };
+            };
+            /** @description Invalid path, body, anchor, or mentions */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not a commenter or is deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document is trashed or Idempotency-Key conflicts */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadResponse"];
+                };
+            };
+            /** @description Invalid assetId or threadId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read document comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resolve_thread: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveThreadRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated comment thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadResponse"];
+                };
+            };
+            /** @description Invalid path or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not resolve this thread */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_comments: {
+        parameters: {
+            query?: {
+                /** @description Page size (default 50, max 100) */
+                limit?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of comments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentPageResponse"];
+                };
+            };
+            /** @description Invalid path, limit, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read document comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_comment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Thread ID (UUID) */
+                threadId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Reply comment created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Invalid path, body, or mentions */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not a commenter or is deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or thread not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document is trashed or Idempotency-Key conflicts */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Comment ID (UUID) */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Invalid assetId or commentId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Viewer cannot read document comments */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Comment ID (UUID) */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Comment or thread deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid assetId or commentId */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not delete this comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    edit_comment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+                /** @description Comment ID (UUID) */
+                commentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchCommentRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated comment */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CommentResponse"];
+                };
+            };
+            /** @description Invalid path, body, or mentions */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller may not edit this comment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document or comment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document is trashed */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    mention_candidates: {
+        parameters: {
+            query?: {
+                /** @description comments (default) or document */
+                scope?: string;
+                /** @description Case-insensitive display name substring */
+                q?: string;
+                /** @description Opaque cursor from a previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page of mention candidates */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CandidatePageResponse"];
+                };
+            };
+            /** @description Invalid assetId, scope, q, or cursor */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller lacks commenter/editor access for this scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document not found, trashed, or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    notify_mentions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Document asset ID (UUID) */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotifyMentionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Mentions recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid assetId, userIds, or Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Caller is not a document editor or is deactivated */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document not found or not viewable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Document is trashed or Idempotency-Key conflicts */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -23803,6 +25205,208 @@ export interface operations {
             /** @description The asset is in Trash */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    register_asset_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterImageRequest"];
+            };
+        };
+        responses: {
+            /** @description The asset already had this image */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetImageResponse"];
+                };
+            };
+            /** @description Image registered on the asset */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetImageResponse"];
+                };
+            };
+            /** @description Invalid body, or the blob is not a JPEG, PNG, WebP or GIF of at most 16384 by 16384 pixels */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this asset */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable, or a blob the caller may not use */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is not a live Doc or Slide, the upload is not complete, or the org quota is full */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The blob exceeds the blob limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_asset_image: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Blob id of a registered image */
+                blobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Presigned download URL */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileDownloadResponse"];
+                };
+            };
+            /** @description Invalid asset or blob id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller's membership is no longer active */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset not found or not viewable, or no such image on it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The asset is not a Doc or Slide, or is in Trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Blob storage is not configured */
+            503: {
+                headers: {
+                    /** @description Seconds to wait before retrying */
+                    "Retry-After"?: string;
                     [name: string]: unknown;
                 };
                 content: {

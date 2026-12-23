@@ -8,8 +8,9 @@ import { errorResponse, hasJsonContentType, isBodyTooLarge, readJsonObject } fro
  */
 export async function readWorkspaceBody(
   ctx: RequestContext,
+  limit?: number,
 ): Promise<{ ok: true; obj: Record<string, unknown> } | { ok: false; response: Response }> {
-  if (isBodyTooLarge(ctx.init)) return { ok: false, response: errorResponse('payload_too_large', ctx.requestId) };
+  if (isBodyTooLarge(ctx.init, limit)) return { ok: false, response: errorResponse('payload_too_large', ctx.requestId) };
   if (!hasJsonContentType(ctx.init)) return { ok: false, response: errorResponse('unsupported_media_type', ctx.requestId) };
   const obj = await readJsonObject(ctx.init.body);
   return obj ? { ok: true, obj } : { ok: false, response: errorResponse('invalid_request', ctx.requestId) };

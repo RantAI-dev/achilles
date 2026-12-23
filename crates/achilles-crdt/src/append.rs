@@ -190,7 +190,7 @@ async fn check_not_trashed(
     }
 }
 
-async fn ensure_head(
+pub(crate) async fn ensure_head(
     conn: &mut PgConnection,
     org_id: Uuid,
     asset_id: Uuid,

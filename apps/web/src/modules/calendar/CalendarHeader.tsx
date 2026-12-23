@@ -261,7 +261,7 @@ export const TimezoneHeaderCell: React.FC<TimezoneHeaderCellProps> = ({
   };
 
   return (
-    <div className="px-1.5 pb-1.5 pt-2 border-r border-border flex items-end justify-end">
+    <div className="sticky left-0 z-10 bg-card px-1 border-r border-border flex items-center justify-end">
       <Popover.Root>
         <Popover.Trigger
           type="button"
@@ -271,7 +271,7 @@ export const TimezoneHeaderCell: React.FC<TimezoneHeaderCellProps> = ({
               : `Time zone: ${primaryTimezone} — click to configure`
           }
           aria-label="Configure calendar time zone"
-          className={`w-full rounded px-1 py-0.5 flex items-center text-[10px] font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color] duration-150 cursor-pointer tabular-nums ${
+          className={`w-full rounded px-1 py-0.5 flex items-center text-[11px] text-muted-foreground hover:text-foreground hover:bg-accent transition-[background-color,color] duration-150 cursor-pointer tabular-nums ${
             hasSecondaryTz ? 'justify-between gap-1' : 'justify-end'
           }`}
         >

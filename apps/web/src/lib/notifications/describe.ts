@@ -62,6 +62,16 @@ export function describeNotification(
     case 'workspace_share':
       title = `${name} shared a file with you`;
       break;
+    case 'docs_comment_mention':
+      title = `${name} mentioned you in a comment`;
+      break;
+    case 'docs_comment_reply':
+      title = `${name} replied in a comment thread`;
+      break;
+    // The body is the document's title: the server groups these per document and person.
+    case 'docs_mention':
+      title = `${name} mentioned you in a document`;
+      break;
     default:
       title = `${name} sent you a notification`;
       break;

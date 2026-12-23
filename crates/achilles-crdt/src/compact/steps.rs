@@ -27,7 +27,7 @@ const LOCK_ASSET_SQL: &str =
     "SELECT 1 FROM workspace_assets WHERE org_id = $1 AND id = $2 FOR SHARE";
 
 const LOCK_HEAD_SQL: &str = "SELECT generation, last_seq, compacted_seq, current_snapshot_id, \
-     compaction_failures::bigint FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
+     compaction_failures::bigint, pins_incomplete FROM crdt_heads WHERE org_id = $1 AND asset_id = $2 FOR UPDATE";
 
 const LOCK_SNAPSHOT_SQL: &str =
     "SELECT kind FROM crdt_snapshots WHERE org_id = $1 AND id = $2 FOR UPDATE";
@@ -85,6 +85,7 @@ pub(crate) struct HeadLock {
     pub(crate) current_snapshot_id: Option<Uuid>,
     /// `compaction_failures` as the lock read it. A re-pin that leaves blobs pending counts one more.
     pub(crate) compaction_failures: i64,
+    pub(crate) pins_incomplete: bool,
 }
 
 impl HeadLock {
@@ -121,19 +122,20 @@ pub(crate) async fn lock_head(
     org_id: Uuid,
     asset_id: Uuid,
 ) -> Result<Option<HeadLock>, CrdtError> {
-    let row: Option<(i64, i64, i64, Option<Uuid>, i64)> = sqlx::query_as(LOCK_HEAD_SQL)
+    let row: Option<(i64, i64, i64, Option<Uuid>, i64, bool)> = sqlx::query_as(LOCK_HEAD_SQL)
         .bind(org_id)
         .bind(asset_id)
         .fetch_optional(conn)
         .await?;
     Ok(row.map(
-        |(generation, last_seq, compacted_seq, current_snapshot_id, compaction_failures)| {
+        |(generation, last_seq, compacted_seq, current_snapshot_id, failures, pins_incomplete)| {
             HeadLock {
                 generation,
                 last_seq,
                 compacted_seq,
                 current_snapshot_id,
-                compaction_failures,
+                compaction_failures: failures,
+                pins_incomplete,
             }
         },
     ))
@@ -326,8 +328,9 @@ pub(crate) struct ContentUpdated {
     pub(crate) generation: i64,
     pub(crate) snapshot_id: Uuid,
     pub(crate) compacted_seq: i64,
-    /// Why the row is written: `"working"` or `"checkpoint"` for a merge, `"duplicate"` for the
-    /// first snapshot of a duplicate's copy (see `duplicate.rs`).
+    /// Why the row is written: `"working"`, `"checkpoint"` or `"named"` for a merge, `"restore"` for a
+    /// restored version, `"duplicate"` for the first snapshot of a duplicate's copy (see
+    /// `duplicate.rs`).
     pub(crate) reason: &'static str,
 }
 
@@ -335,6 +338,15 @@ pub(crate) struct ContentUpdated {
 /// runs for it (plan item 11).
 pub(crate) async fn insert_content_updated(
     conn: &mut PgConnection,
+    event: &ContentUpdated,
+) -> Result<(), CrdtError> {
+    insert_content_updated_as(conn, Uuid::now_v7(), event).await
+}
+
+/// The same row under `id`, so its writer can later ask whether the row landed.
+pub(crate) async fn insert_content_updated_as(
+    conn: &mut PgConnection,
+    id: Uuid,
     event: &ContentUpdated,
 ) -> Result<(), CrdtError> {
     let payload = json!({
@@ -348,7 +360,7 @@ pub(crate) async fn insert_content_updated(
     insert_outbox_event(
         conn,
         &NewOutboxEvent {
-            id: Uuid::now_v7(),
+            id,
             org_id: Some(event.org_id),
             event_type: "asset.content_updated".to_owned(),
             aggregate_type: "asset".to_owned(),

@@ -86,9 +86,12 @@ const EPS_PX = 0.001;
  * (touching boxes reuse a column), and every item in a group is narrowed to the group's
  * column count. Unrelated groups keep their own count.
  */
-export function layoutSegments(items: readonly SegmentLayoutItem[]): SegmentLayout[] {
+export function layoutSegments(
+  items: readonly SegmentLayoutItem[],
+  boxOf: (segment: CalendarSegment) => { topPx: number; heightPx: number } = segmentBox
+): SegmentLayout[] {
   const boxes = items.map((item, index) => {
-    const box = segmentBox(item.segment);
+    const box = boxOf(item.segment);
     return { id: item.id, index, top: box.topPx, bottom: box.topPx + box.heightPx };
   });
   const sorted = [...boxes].sort((a, b) => a.top - b.top || a.bottom - b.bottom || a.index - b.index);

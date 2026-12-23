@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use achilles_auth::SessionContext;
 use achilles_core::asset_kind::AssetKind;
 use achilles_crdt::CrdtAssetHandler;
-use tokio::sync::{Semaphore, mpsc::UnboundedSender, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc::UnboundedSender, oneshot};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -57,6 +57,8 @@ pub(crate) struct Shared {
     /// Bounds access checks in flight across every room, so revalidation rounds
     /// cannot drain the database pool between them.
     pub(crate) checks: Arc<Semaphore>,
+    /// Bounds the closed sockets that wait for the client's own close.
+    pub(crate) lingering: Arc<Semaphore>,
     /// Bumped by every recheck before it looks for members. A socket reads it before its access
     /// check and carries it in its join; a join under an older epoch is not admitted, so a
     /// recheck that raced the check is never passed by a stale grant.
@@ -115,6 +117,7 @@ impl RoomManager {
             )),
             loads: Arc::new(Semaphore::new(config.room_load_concurrency)),
             checks: Arc::new(Semaphore::new(config.access_check_concurrency.max(1))),
+            lingering: Arc::new(Semaphore::new(config.max_lingering)),
             rooms: Mutex::new(Rooms::default()),
             access_epoch: AtomicU64::new(0),
             #[cfg(feature = "test-support")]
@@ -185,11 +188,36 @@ impl RoomManager {
             .collect()
     }
 
+    /// Tells the open room of `asset_id`, if there is one, that a comment thread changed. It
+    /// never opens a room and never waits: a hint with no room to go to is dropped.
+    pub fn hint_comments(&self, org_id: Uuid, asset_id: Uuid, thread_id: Uuid, change: &str) {
+        let senders =
+            lock(&self.shared.rooms).senders(|asset, org| asset == asset_id && org == org_id);
+        if senders.is_empty() {
+            return;
+        }
+        let json = serde_json::json!({ "threadId": thread_id.to_string(), "change": change })
+            .to_string()
+            .into_bytes();
+        for (_, tx) in senders {
+            let _ = tx.send(RoomMsg::Comments { json: json.clone() });
+        }
+    }
+
     /// Closes every member of `asset_id` with 4409 and drops the room, without a checkpoint
     /// (plan item 19).
     pub async fn close_asset(&self, asset_id: Uuid) {
         let senders = lock(&self.shared.rooms).senders(|asset, _| asset == asset_id);
-        ask_all(senders, |done| RoomMsg::CloseAsset { done }).await;
+        ask_all(senders, |done| RoomMsg::CloseAsset { below: None, done }).await;
+    }
+
+    /// [`close_asset`](Self::close_asset), but only a room whose generation is below `generation`. A
+    /// room that is still loading is judged once its load is in. A join queued behind the close is
+    /// not refused, because it may name the new generation: it goes to a new room.
+    pub async fn close_asset_below(&self, asset_id: Uuid, generation: i64) {
+        let senders = lock(&self.shared.rooms).senders(|asset, _| asset == asset_id);
+        let below = Some(generation);
+        ask_all(senders, |done| RoomMsg::CloseAsset { below, done }).await;
     }
 
     /// Drains the rooms at shutdown: each room is closed and checkpointed, and pending checkpoints
@@ -239,6 +267,11 @@ impl RoomManager {
 
     pub(crate) fn config(&self) -> &CollabConfig {
         &self.shared.config
+    }
+
+    /// The place of one closed socket that waits for the client's own close, if one is free.
+    pub(crate) fn linger_place(&self) -> Option<OwnedSemaphorePermit> {
+        Arc::clone(&self.shared.lingering).try_acquire_owned().ok()
     }
 
     /// The current access epoch. A socket reads it before its access check.

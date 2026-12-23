@@ -9,6 +9,10 @@ import { TooltipProvider } from '../../../components/ui/tooltip';
 import { useCalendarUiStore } from '../../../store/calendarUiStore';
 import { expectAbsent } from '../../../test/expectAbsent';
 import { CalendarModule } from '../CalendarModule';
+import { openAllHours } from './openAllHours';
+
+// These tests read the full 24-hour grid.
+beforeEach(openAllHours);
 
 const AT = '2026-12-01T00:00:00.000Z';
 const TEAM_ID = '0193b2c4-0000-7000-8000-000000000101';
@@ -759,7 +763,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.type(title, 'Night deploy v2');
 
     expect(screen.getByRole('combobox', { name: 'Start time' }).textContent).toContain('23:31');
-    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));
@@ -796,7 +800,7 @@ describe('recurring events in the Calendar form and views', () => {
     await user.type(title, 'Workshop v2');
 
     expect(screen.getByRole('combobox', { name: 'Event duration' }).textContent).toContain('3 hours');
-    expect(await screen.findByText('This time is outside standard working hours.')).toBeTruthy();
+    expect(await screen.findByText('This time is outside your working hours.')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Save Changes' }));
     await waitFor(() => expect(writes(calls, 'PATCH').length).toBe(1));

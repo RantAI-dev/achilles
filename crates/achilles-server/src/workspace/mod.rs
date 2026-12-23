@@ -7,6 +7,7 @@
 mod assets;
 mod downloads;
 mod files;
+mod images;
 mod settings;
 mod share_links;
 mod sharing;
@@ -42,6 +43,7 @@ pub(crate) fn router() -> Router<OrgState> {
         .merge(share_links::router())
         .merge(files::router())
         .merge(downloads::router())
+        .merge(images::router())
         .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY_BYTES))
 }
 
@@ -56,11 +58,12 @@ pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     doc.merge(share_links::ShareLinksDoc::openapi());
     doc.merge(files::FilesDoc::openapi());
     doc.merge(downloads::DownloadsDoc::openapi());
+    doc.merge(images::ImagesDoc::openapi());
     doc
 }
 
 /// The workspace caller behind an org caller: the same session, in workspace terms.
-pub(super) fn workspace_caller(caller: &Caller) -> WorkspaceCaller {
+pub(crate) fn workspace_caller(caller: &Caller) -> WorkspaceCaller {
     WorkspaceCaller {
         user_id: caller.user_id,
         org_id: caller.org_id,
@@ -75,7 +78,7 @@ pub(super) fn field_error(field: &str, message: &str) -> achilles_workspace::Wor
 }
 
 /// Parses one UUID request value, naming its field when it is not a UUID.
-pub(super) fn parse_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
+pub(crate) fn parse_uuid(field: &str, raw: &str) -> Result<Uuid, ApiError> {
     Uuid::parse_str(raw).map_err(|_| ApiError::from(field_error(field, "Use a valid UUID.")))
 }
 
@@ -95,11 +98,20 @@ pub(super) async fn read_json<T: DeserializeOwned>(
 /// Like [`read_json`], but deserializes the body bytes straight into `T` instead of through a
 /// JSON value, so a duplicated field is refused like the demo door's strict object read
 /// instead of silently keeping the last spelling.
-pub(super) async fn read_json_exact<T: DeserializeOwned>(
+pub(crate) async fn read_json_exact<T: DeserializeOwned>(
     headers: &HeaderMap,
     body: Body,
 ) -> Result<T, ApiError> {
-    let bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+    read_json_exact_within(headers, body, MAX_BODY_BYTES).await
+}
+
+/// [`read_json_exact`] for a route with a body limit of its own.
+pub(crate) async fn read_json_exact_within<T: DeserializeOwned>(
+    headers: &HeaderMap,
+    body: Body,
+    limit: usize,
+) -> Result<T, ApiError> {
+    let bytes = axum::body::to_bytes(body, limit)
         .await
         .map_err(|_| ApiError::new(achilles_core::error_codes::ErrorCode::PayloadTooLarge))?;
     // The content-type gate and the JSON syntax check, exactly as `read_json` answers them;
@@ -119,7 +131,7 @@ pub(super) async fn read_json_exact<T: DeserializeOwned>(
 }
 
 /// One percent-decoded query value by name, without requiring the `query` extractor.
-pub(super) fn query_value(uri: &Uri, name: &str) -> Option<String> {
+pub(crate) fn query_value(uri: &Uri, name: &str) -> Option<String> {
     let query = uri.query()?;
     for pair in query.split('&') {
         if pair.is_empty() {

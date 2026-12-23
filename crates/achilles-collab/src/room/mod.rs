@@ -176,13 +176,16 @@ pub(crate) async fn run(init: RoomInit) {
                     let _ = join.reply.send(JoinReply::Refused(close));
                 }
             }
-            RoomMsg::CloseAsset { done } | RoomMsg::Shutdown { done } => {
+            RoomMsg::CloseAsset { done, .. } | RoomMsg::Shutdown { done } => {
                 let _ = done.send(());
             }
             RoomMsg::Recheck { done, .. } => {
                 let _ = done.send(true);
             }
-            RoomMsg::Update { .. } | RoomMsg::Awareness { .. } | RoomMsg::Leave { .. } => {}
+            RoomMsg::Update { .. }
+            | RoomMsg::Awareness { .. }
+            | RoomMsg::Comments { .. }
+            | RoomMsg::Leave { .. } => {}
         }
     }
     if let Some(done) = end.done {
@@ -387,6 +390,10 @@ impl Room {
                 self.on_awareness(conn, state);
                 Flow::Continue
             }
+            RoomMsg::Comments { json } => {
+                self.on_comments(json);
+                Flow::Continue
+            }
             RoomMsg::Leave { conn } => {
                 self.on_leave(conn);
                 Flow::Continue
@@ -395,12 +402,19 @@ impl Room {
                 self.start_checks(user, done).await;
                 Flow::Continue
             }
-            RoomMsg::CloseAsset { done } => Flow::End(End {
-                members: Some(Close::coded(crate::protocol::CLOSE_STALE_GENERATION)),
-                joins: Some(Close::coded(crate::protocol::CLOSE_STALE_GENERATION)),
-                checkpoint: false,
-                done: Some(done),
-            }),
+            RoomMsg::CloseAsset { below, done } => {
+                if below.is_some_and(|below| self.generation >= below) {
+                    let _ = done.send(());
+                    return Flow::Continue;
+                }
+                let stale = Close::coded(crate::protocol::CLOSE_STALE_GENERATION);
+                Flow::End(End {
+                    members: Some(stale),
+                    joins: below.is_none().then_some(stale),
+                    checkpoint: false,
+                    done: Some(done),
+                })
+            }
             RoomMsg::Shutdown { done } => Flow::End(End {
                 members: Some(Close::plain(crate::protocol::CLOSE_GOING_AWAY)),
                 joins: Some(Close::plain(crate::protocol::CLOSE_GOING_AWAY)),

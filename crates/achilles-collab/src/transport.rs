@@ -44,4 +44,10 @@ pub trait DocTransport: Send + 'static {
     fn recv(&mut self) -> BoxFuture<'_, Option<DocInbound>>;
     /// Writes one message. Fails once the peer has gone.
     fn send(&mut self, frame: DocOutbound) -> BoxFuture<'_, Result<(), TransportClosed>>;
+    /// Runs once, after the socket's last message and before the transport is dropped. A transport
+    /// over TCP reads on here for a bounded time: a connection dropped with unread bytes is reset,
+    /// and the peer then loses the close.
+    fn linger(&mut self) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }

@@ -100,7 +100,14 @@ vector][diff]`, where the role byte is `0` viewer, `1` commenter or `2` editor; 
 for your own, after the commit; `0x05` AWARENESS `[JSON]` with the sender's `connId`, `userId`,
 `displayName` and `role` from its session (never from its payload) and its `state`, which is
 `null` when it leaves or clears; `0x06` ERROR `[JSON {"code"}]`, sent just before every `44xx`
-close.
+close; `0x07` COMMENTS `[JSON {"threadId","change"}]` when a comment thread changed, `change` being
+`created`, `updated` or `deleted`.
+
+COMMENTS goes only to members whose role is commenter or editor, as the room holds it after its
+last recheck, so a commenter just lowered to viewer may still get one. It holds no comment text:
+fetch the thread over HTTP ([doc-comments.md](doc-comments.md)), which refuses anyone without the
+role. It is a hint: the server drops it when the document has no open room or the member's queue is
+full, and another server process never hears of it. Refetch when you rejoin and on focus.
 
 After SYNC, send your own missing diff first — the update from the server's state vector to
 yours — and only then apply the server's diff and go live. Applying the server's diff first lets
