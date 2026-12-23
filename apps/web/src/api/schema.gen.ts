@@ -2613,6 +2613,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspace/assets/{assetId}/versions/{versionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Keeps one version forever, or lets the retention rule have it again. The same value again
+         *     changes nothing.
+         */
+        patch: operations["pin_file_version"];
+        trace?: never;
+    };
     "/v1/workspace/assets/{assetId}/versions/{versionId}/download": {
         parameters: {
             query?: never;
@@ -3877,6 +3897,17 @@ export interface components {
              */
             pinnedCount: number;
         };
+        /** @description The version as the request left it. */
+        FileVersionPinResponse: {
+            /** Format: int64 */
+            pinLimit: number;
+            /**
+             * Format: int64
+             * @description The pinned versions of the whole file.
+             */
+            pinnedCount: number;
+            version: components["schemas"]["FileVersionResponse"];
+        };
         /** @description One version of a Drive file. */
         FileVersionResponse: {
             contentType: string;
@@ -4510,6 +4541,11 @@ export interface components {
         PersonRefResponse: {
             displayName: string;
             id: string;
+        };
+        /** @description Request body for the pin of one version. */
+        PinVersionRequest: {
+            /** @description `true` keeps the version forever. */
+            isPinned: boolean;
         };
         /** @description Request body for `POST /v1/calendar/events/{eventId}/propose-time`. */
         ProposeTimeRequest: {
@@ -18037,6 +18073,80 @@ export interface operations {
                 headers: {
                     /** @description Seconds to wait before retrying */
                     "Retry-After"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    pin_file_version: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Asset id */
+                assetId: string;
+                /** @description Version id */
+                versionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description The version and the file's pin count */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileVersionPinResponse"];
+                };
+            };
+            /** @description Invalid id or body */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The caller may not edit this file */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Asset or version not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Not a file, the file is in Trash, or no more versions can be pinned */
+            409: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

@@ -6,12 +6,14 @@ mod add;
 mod append;
 mod download;
 mod list;
+mod pin;
 mod restore;
 mod thin;
 mod view;
 
 pub use add::AddedVersion;
 pub use list::{PIN_LIMIT, VersionPage};
+pub use pin::PinnedVersion;
 pub use restore::RestoredVersion;
 pub use thin::{
     FILE_VERSION_THINNING_FIRST_DELAY, FILE_VERSION_THINNING_INTERVAL, FileVersionThinningCursor,

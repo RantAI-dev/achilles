@@ -1,8 +1,8 @@
 //! The history of a Drive file under `/v1/workspace/assets/{assetId}/versions`: the list, the
-//! restore of one version and the download of one. Only the download needs object storage.
+//! restore of one version, its pin and its download. Only the download needs object storage.
 
 use achilles_core::error::ApiError;
-use achilles_workspace::files::versions::{PIN_LIMIT, RestoredVersion, VersionPage};
+use achilles_workspace::files::versions::{PIN_LIMIT, PinnedVersion, RestoredVersion, VersionPage};
 use axum::Json;
 use axum::Router;
 use axum::body::Body;
@@ -22,10 +22,17 @@ use crate::org::{OrgCaller, OrgState};
 /// This area's OpenAPI paths and schemas.
 #[derive(utoipa::OpenApi)]
 #[openapi(
-    paths(list_file_versions, restore_file_version, download_file_version),
+    paths(
+        list_file_versions,
+        restore_file_version,
+        pin_file_version,
+        download_file_version
+    ),
     components(schemas(
         FileVersionListResponse,
         RestoreVersionRequest,
+        PinVersionRequest,
+        FileVersionPinResponse,
         FileVersionResultResponse,
         FileDownloadResponse,
     ))
@@ -37,6 +44,10 @@ pub(super) fn router() -> Router<OrgState> {
         .route(
             "/v1/workspace/assets/{assetId}/versions",
             axum::routing::get(list_file_versions),
+        )
+        .route(
+            "/v1/workspace/assets/{assetId}/versions/{versionId}",
+            axum::routing::patch(pin_file_version),
         )
         .route(
             "/v1/workspace/assets/{assetId}/versions/{versionId}/restore",
@@ -77,6 +88,34 @@ impl From<VersionPage> for FileVersionListResponse {
 pub(crate) struct RestoreVersionRequest {
     /// The current version the caller saw; the restore is refused when the file has moved on.
     pub expected_current_version_id: String,
+}
+
+/// Request body for the pin of one version.
+#[derive(Debug, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct PinVersionRequest {
+    /// `true` keeps the version forever.
+    pub is_pinned: bool,
+}
+
+/// The version as the request left it.
+#[derive(Debug, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FileVersionPinResponse {
+    pub version: FileVersionResponse,
+    /// The pinned versions of the whole file.
+    pub pinned_count: i64,
+    pub pin_limit: i64,
+}
+
+impl From<PinnedVersion> for FileVersionPinResponse {
+    fn from(pinned: PinnedVersion) -> Self {
+        Self {
+            version: pinned.version.into(),
+            pinned_count: pinned.pinned_count,
+            pin_limit: PIN_LIMIT,
+        }
+    }
 }
 
 /// Lists the versions of a file.
@@ -174,6 +213,55 @@ pub(crate) async fn restore_file_version(
             };
             (StatusCode::CREATED, Json(answer)).into_response()
         }
+        Err(err) => ApiError::from(err).into_response(),
+    }
+}
+
+/// Keeps one version forever, or lets the retention rule have it again. The same value again
+/// changes nothing.
+#[utoipa::path(
+    patch,
+    path = "/v1/workspace/assets/{assetId}/versions/{versionId}",
+    params(
+        ("assetId" = String, Path, description = "Asset id"),
+        ("versionId" = String, Path, description = "Version id"),
+    ),
+    request_body = PinVersionRequest,
+    responses(
+        (status = 200, description = "The version and the file's pin count", body = FileVersionPinResponse),
+        (status = 400, description = "Invalid id or body", body = ErrorEnvelope),
+        (status = 401, description = "No live session", body = ErrorEnvelope),
+        (status = 403, description = "The caller may not edit this file", body = ErrorEnvelope),
+        (status = 404, description = "Asset or version not found", body = ErrorEnvelope),
+        (status = 409, description = "Not a file, the file is in Trash, or no more versions can be pinned", body = ErrorEnvelope),
+    )
+)]
+pub(crate) async fn pin_file_version(
+    State(state): State<OrgState>,
+    OrgCaller(caller): OrgCaller,
+    Path((raw_asset_id, raw_version_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let (asset_id, version_id) = match parse_version_ids(&raw_asset_id, &raw_version_id) {
+        Ok(ids) => ids,
+        Err(err) => return err.into_response(),
+    };
+    let request: PinVersionRequest = match read_json_exact(&headers, body).await {
+        Ok(request) => request,
+        Err(err) => return err.into_response(),
+    };
+    let pinned = state
+        .workspace_service()
+        .set_file_version_pin(
+            &workspace_caller(&caller),
+            asset_id,
+            version_id,
+            request.is_pinned,
+        )
+        .await;
+    match pinned {
+        Ok(pinned) => Json(FileVersionPinResponse::from(pinned)).into_response(),
         Err(err) => ApiError::from(err).into_response(),
     }
 }
