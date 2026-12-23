@@ -81,6 +81,17 @@ fn lum_mod_and_lum_off_work_on_hsl_lightness() {
 }
 
 #[test]
+fn a_nearly_black_colour_keeps_its_saturation() {
+    // Five shades of 0.001% leave red at 1e-25, where L is tiny and S is still 1. Lightness
+    // 0.5 with that saturation is pure red. `1 - |2L - 1|` rounds to 0 there.
+    let tiny = Change::Shade(Percent::new(1));
+    assert_eq!(
+        changed(0xFF0000, &[tiny, tiny, tiny, tiny, tiny, lum_off(50)]),
+        0xFF0000
+    );
+}
+
+#[test]
 fn alpha_is_rounded_the_same_way() {
     let black = |changes: &[Change]| resolve(ColorBase::Srgb([0; 3]), changes).unwrap().alpha;
     assert_eq!(black(&[]), 255);
