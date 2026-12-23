@@ -1,5 +1,6 @@
-//! Clean-up of uploads that never finished: the pending `blobs` rows past their deadline, and the
-//! staged objects under `uploads/` that no pending row owns.
+//! Clean-up of single uploads that never finished: their pending `blobs` rows past the deadline,
+//! and the staged objects under `uploads/` that no pending row owns. A multipart upload ends
+//! through its own states.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -130,7 +131,7 @@ async fn remove_expired_pending(
     loop {
         let batch: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
             "SELECT id, org_id, expires_at::text FROM blobs \
-             WHERE status = 'pending' \
+             WHERE status = 'pending' AND upload_kind = 'single' \
                AND expires_at < $1::timestamptz \
                AND (expires_at, id) > ($2::timestamptz, $3) \
              ORDER BY expires_at, id \
@@ -193,7 +194,8 @@ async fn remove_one(
     deps.quota_guard.lock_org_storage(&mut tx, org_id).await?;
     deps.quota_guard.release(&mut tx, org_id, blob_id).await?;
     let still_expired: Option<bool> = sqlx::query_scalar(
-        "SELECT status = 'pending' AND expires_at < now() - $3 * interval '1 millisecond' \
+        "SELECT status = 'pending' AND upload_kind = 'single' \
+           AND expires_at < now() - $3 * interval '1 millisecond' \
          FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
     )
     .bind(org_id)

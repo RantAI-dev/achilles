@@ -250,12 +250,15 @@ async fn drain_key(
 
 /// Whether any live row names `key`. A pending row has no `storage_key` yet, so its staged object
 /// is named by the ids in the key. One statement on purpose: a table added here joins it with
-/// `OR EXISTS`, because two separate reads would miss a key that moves between the tables.
+/// `OR EXISTS`, because two separate reads would miss a key that moves between the tables. An
+/// upload that turns `ready` moves its key to `blobs`.
 async fn key_is_named(pool: &PgPool, key: &str) -> Result<bool, BlobError> {
     let (org_id, blob_id) = staged_ids(key).unzip();
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM blobs WHERE storage_key = $1) \
-             OR EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND id = $3 AND status = 'pending')",
+             OR EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND id = $3 AND status = 'pending') \
+             OR EXISTS (SELECT 1 FROM blob_multipart_uploads \
+                        WHERE storage_key = $1 AND state IN ('open', 'completing', 'verifying'))",
     )
     .bind(key)
     .bind(org_id)
