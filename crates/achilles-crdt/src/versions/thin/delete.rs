@@ -207,10 +207,10 @@ async fn delete(
     for blob in kept {
         dropped.remove(&blob);
     }
-    // In id order, as every batch of one transaction is one set.
-    for blob in dropped {
-        achilles_blobs::schedule_blob_reclaim(&mut *conn, org, blob).await?;
-    }
+    // In id order, as every batch of one transaction is one set. One statement for all of them: the
+    // head is locked.
+    let dropped: Vec<Uuid> = dropped.into_iter().collect();
+    achilles_blobs::schedule_blob_reclaims(conn, org, &dropped).await?;
     Ok(())
 }
 
