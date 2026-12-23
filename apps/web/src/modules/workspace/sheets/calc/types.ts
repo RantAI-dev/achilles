@@ -41,6 +41,28 @@ export interface CalcEngine {
   calculate(careful: boolean): Map<string, Map<string, CalcValue>>;
 }
 
+/** What the text functions need to know: order, names and axes, never cells. */
+export interface SheetStructure {
+  book: CalcBook;
+  sheets: [id: string, sheet: Omit<CalcSheet, 'cells' | 'cellStyles'>][];
+}
+
+/** The text of formulas, on the page. */
+export interface SheetText {
+  /** While it loads or after it failed, formulas cannot be edited, everything else can. */
+  getSnapshot(): 'loading' | 'ready' | 'failed';
+  subscribe(run: () => void): () => void;
+  retry(): void;
+  setStructure(structure: SheetStructure): void;
+  /** Sheet id to the name it shows under, equal ones made unique, of the structure set last. */
+  shownNames(): ReadonlyMap<string, string>;
+  /** `=A1+1` typed in a sheet to the stored form with ids. An error is a formula that cannot be read. */
+  toStable(text: string, sheet: string): { ok: string } | { error: 'syntax' | 'tooLong' };
+  toA1(stored: string, sheet: string): string;
+  /** Called with the new structure while the old one is still set: the typed text, finished or not, with its references moved. */
+  retarget(text: string, sheet: string, caret: number, next: SheetStructure): { text: string; caret: number };
+}
+
 export interface CalcSnapshot {
   status: 'loading' | 'calculating' | 'ready' | 'failed';
   /** The document version the values belong to. */
