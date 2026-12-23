@@ -108,6 +108,11 @@ export class SheetMirror {
     return out;
   }
 
+  /** The style table changed, so an own style may count now, or no longer. */
+  restyled(): void {
+    this.used = undefined;
+  }
+
   merges(): MergeBoxes {
     this.boxes ??= MergeBoxes.of(this.merged, this.rows, this.cols);
     return this.boxes;
