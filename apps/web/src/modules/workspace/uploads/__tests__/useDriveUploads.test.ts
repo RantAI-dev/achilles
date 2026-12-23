@@ -196,6 +196,35 @@ describe('DriveUploadQueue', () => {
     expect(transport.calls.filter((c) => c.method === 'PUT').map((c) => c.path)).toEqual([path, path]);
   });
 
+  test('an attach answer without a current version makes no thumbnail and sends none', async () => {
+    class UnversionedTransport extends FakeTransport {
+      override async request<T>(req: TransportRequest): Promise<T> {
+        const answer = await super.request<T>(req);
+        return req.path === '/v1/workspace/files' ? { ...answer, currentVersion: null } : answer;
+      }
+    }
+    const transport = new UnversionedTransport();
+    const seen = { made: 0, retried: 0 };
+    const queue = new DriveUploadQueue({
+      transport,
+      external: new FakeExternal().fetch,
+      thumbnailRetryDelayMs: () => {
+        seen.retried += 1;
+        return 0;
+      },
+      makeThumbnail: () => {
+        seen.made += 1;
+        return Promise.resolve(new Blob(['thumb'], { type: 'image/webp' }));
+      },
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen).toEqual({ made: 0, retried: 0 });
+    expect(transport.calls.filter((c) => c.method === 'PUT')).toEqual([]);
+  });
+
   test('a thumbnail that fails once with a 500 is tried again and stored', async () => {
     const transport = new FakeTransport();
     transport.thumbnailFailures = [new ApiError({ status: 500, code: 'internal', message: 'later' })];
