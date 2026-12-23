@@ -75,8 +75,8 @@ function openFile(ctx: RequestContext, session: Session): Checked<AssetRecord> {
   const refuse = (response: Response) => ({ ok: false as const, response });
   const asset = viewedAsset(ctx.store, session.caller, session.assetId);
   if (!asset) return refuse(errorResponse('not_found', ctx.requestId));
-  const role = assetAccess(ctx.store, asset, session.caller).role;
-  if (role !== 'owner' && role !== 'editor') return refuse(errorResponse('permission_denied', ctx.requestId));
+  // Not the role: the owner of a file in a view-only Space may not edit it, and `canRename` says so.
+  if (!assetAccess(ctx.store, asset, session.caller).canRename) return refuse(errorResponse('permission_denied', ctx.requestId));
   if (asset.kind !== 'file' || !ctx.store.workspaceFiles.versionsByAsset.has(asset.id)) {
     return refuse(errorResponse('conflict', ctx.requestId));
   }
