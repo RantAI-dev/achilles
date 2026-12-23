@@ -6,15 +6,10 @@ import type { ClipCell, ClipTable } from '../clipboard/types';
 import type { Area, SheetView, StoredCell } from '../model/types';
 import type { GridSelection } from '../grid/types';
 import type { Controller } from '../screen/controller';
+import { idsOf, type AreaIds } from './lines';
 
 /** `<td></td>`: an area of more places than this cannot be written as HTML, so it is not walked. */
 const MAX_PLACES = MAX_INPUT / 9;
-
-/** The rows and columns by id, so that they are found again after others moved them. */
-export interface AreaIds {
-  rows: string[];
-  cols: string[];
-}
 
 export interface Copied {
   table: ClipTable;
@@ -32,11 +27,6 @@ function copiedArea(view: SheetView, { area, whole }: GridSelection): Area {
     right: whole === 'cols' ? area.right : Math.max(area.left, used?.right ?? 1),
   };
 }
-
-export const idsOf = (view: SheetView, { top, left, bottom, right }: Area): AreaIds => ({
-  rows: Array.from({ length: bottom - top + 1 }, (_, i) => view.rowAt(top + i) as string),
-  cols: Array.from({ length: right - left + 1 }, (_, i) => view.colAt(left + i) as string),
-});
 
 function cellAt(c: Controller, view: SheetView, row: number, col: number): ClipCell | null {
   const stored = view.cellAt(row, col);
