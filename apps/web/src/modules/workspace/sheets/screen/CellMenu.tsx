@@ -5,17 +5,27 @@ import type { GridAxisName, GridMenu } from '../grid/types';
 import type { Controller } from './controller';
 import { lineEntries } from './lineEntries';
 import { PointMenu } from './PointMenu';
+import type { SheetEditorProps } from './types';
 
 interface CellMenuProps {
   controller: Controller;
+  clipboard: SheetEditorProps['clipboard'];
   menu: GridMenu;
   onClose(): void;
   onResize(axis: GridAxisName): void;
   returnFocus(): HTMLElement | false;
 }
 
-export function CellMenu({ controller, menu, onClose, onResize, returnFocus }: CellMenuProps) {
-  const groups = lineEntries(controller, menu.target, onResize).filter((group) => group.length > 0);
+interface Entry {
+  label: string;
+  keys?: string;
+  run(): void;
+}
+
+export function CellMenu({ controller, clipboard, menu, onClose, onResize, returnFocus }: CellMenuProps) {
+  const groups = [clipboard?.menu?.() ?? [], ...lineEntries(controller, menu.target, onResize)].filter(
+    (group: Entry[]) => group.length > 0,
+  ) as Entry[][];
   return (
     <PointMenu label="Cell options" at={menu} onClose={onClose} returnFocus={returnFocus}>
       {groups.map((group, index) => (
@@ -24,6 +34,7 @@ export function CellMenu({ controller, menu, onClose, onResize, returnFocus }: C
           {group.map((entry) => (
             <MenuItem key={entry.label} onClick={entry.run}>
               {entry.label}
+              {entry.keys && <span className="ml-auto pl-4 text-xs text-muted-foreground">{entry.keys}</span>}
             </MenuItem>
           ))}
         </Fragment>

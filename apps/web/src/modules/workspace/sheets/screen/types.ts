@@ -42,6 +42,10 @@ export interface SheetClipboard {
   marked?(): Area | null;
   /** A key pressed in the grid while no cell is edited. */
   keyDown?(event: KeyboardEvent): void;
+  /** A cut or a paste tried on a sheet that can only be read. */
+  refused?(what: 'cut' | 'paste'): void;
+  /** Entries for the cell menu, each with the keys that do the same. */
+  menu?(): { label: string; keys: string; run(): void }[];
 }
 
 /** What the text functions need to know: order, names and axes, never cells. */

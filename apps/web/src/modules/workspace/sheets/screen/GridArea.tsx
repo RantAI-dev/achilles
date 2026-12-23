@@ -1,5 +1,5 @@
 /** The grid of the open sheet with what belongs on top of it: reasons, the menu and the resize dialog. */
-import { useRef } from 'react';
+import { useRef, type ClipboardEvent } from 'react';
 import { SheetGrid } from '../grid/SheetGrid';
 import type { GridAxisName, GridMenu } from '../grid/types';
 import { CutOutline } from '../paste/CutOutline';
@@ -41,6 +41,12 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
     controller.run(() => (axis === 'row' ? actions.resizeRows : actions.resizeCols)(sheet, from, to, size), 'cell');
   };
   controller.fit = (axis, from, to) => within.current && fitLines(controller, within.current, axis, from, to);
+  /** The grid hands on no cut or paste of a sheet that can only be read, so it is answered here. */
+  const refuse = (what: 'cut' | 'paste') => (event: ClipboardEvent) => {
+    if (!readOnly || edit || !fromGrid(event.target)) return;
+    event.preventDefault();
+    clipboard?.refused?.(what);
+  };
   const toGrid = () => {
     controller.after.focusGrid = true;
     controller.emit();
@@ -56,6 +62,8 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
       onKeyDownCapture={(event) => {
         if (!edit && fromGrid(event.target)) clipboard?.keyDown?.(event.nativeEvent);
       }}
+      onCutCapture={refuse('cut')}
+      onPasteCapture={refuse('paste')}
     >
       <SheetGrid
         ref={(handle) => {
@@ -94,6 +102,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
       {menu && (
         <CellMenu
           controller={controller}
+          clipboard={clipboard}
           menu={menu}
           onClose={() => setMenu(null)}
           onResize={(axis) => {
