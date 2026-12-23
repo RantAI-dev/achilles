@@ -9,7 +9,6 @@ import type { ActionResult, ActionReturn, RawChange, SheetTab, SheetView } from 
 import { Editing } from './editing';
 import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
-import { SheetHistory } from './sheetHistory';
 import { Signal } from './signal';
 import type { SheetText } from './types';
 import type { Workbook } from './workbook';
@@ -35,7 +34,6 @@ export class Controller {
   readonly signal = new Signal();
   readonly editing = new Editing(this);
   workbook: Workbook | null = null;
-  history: SheetHistory | null = null;
   grid: SheetGridHandle | null = null;
   sheetId = '';
   tabs: SheetTab[] = [];
@@ -72,7 +70,6 @@ export class Controller {
 
   attach(workbook: Workbook): void {
     this.workbook = workbook;
-    this.history = new SheetHistory(workbook.model);
     this.tabs = workbook.model.sheets();
     if (!this.tabs.some((tab) => tab.id === this.sheetId)) this.sheetId = this.tabs[0]?.id ?? workbook.model.raw.order[0];
     this.shown = null;
@@ -92,7 +89,6 @@ export class Controller {
     for (const off of this.off) off();
     this.off = [];
     this.workbook = null;
-    this.history = null;
     this.progress = null;
     this.emit();
   }
@@ -176,20 +172,24 @@ export class Controller {
 
   /** A step on another sheet opens that sheet. */
   private step(which: 'undo' | 'redo'): void {
-    const { history } = this;
-    if (!history || this.readOnly || this.editing.edit) return;
+    const model = this.workbook?.model;
+    if (!model || this.readOnly || this.editing.edit) return;
     const changed = new Set<string>();
-    this.run(
-      () =>
-        history[which]((changes) => {
-          for (const change of changes) if (change.kind !== 'book') changed.add(change.sheet);
-        }),
-      'cell',
-      () => {
-        const other = this.tabs.find((tab) => changed.has(tab.id));
-        if (changed.size > 0 && !changed.has(this.sheetId) && other) this.open(other.id);
-      },
-    );
+    const replay = (): ActionReturn => {
+      const off = model.subscribe((changes, origin) => {
+        if (origin === 'mine') for (const change of changes) if (change.kind !== 'book') changed.add(change.sheet);
+      });
+      const end = (result: ActionResult) => {
+        off();
+        return result;
+      };
+      const result = model[which]();
+      return result instanceof Promise ? result.then(end) : end(result);
+    };
+    this.run(replay, 'cell', () => {
+      const other = this.tabs.find((tab) => changed.has(tab.id));
+      if (changed.size > 0 && !changed.has(this.sheetId) && other) this.open(other.id);
+    });
   }
 
   private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
