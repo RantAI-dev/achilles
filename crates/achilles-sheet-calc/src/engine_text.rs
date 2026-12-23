@@ -14,13 +14,73 @@ pub(crate) const MAX_TOKENS: usize = MAX_FORMULA_UTF16;
 pub(crate) const REFUSED: &str = "=#NAME?";
 
 /// The A1 text itself, or [`REFUSED`].
+#[cfg(test)]
 pub(crate) fn engine_text(a1: String) -> String {
+    engine_text_within(a1, usize::MAX)
+}
+
+/// [`engine_text`] for a stack that holds `max_nesting` levels of a formula.
+pub(crate) fn engine_text_within(a1: String, max_nesting: usize) -> String {
     let taken = a1
         .strip_prefix('=')
         .is_some_and(|body| !body.trim().is_empty())
         && !has_long_column(&a1)
-        && lex(&a1).is_some_and(|lexed| takes(&lexed) && calls_are_safe(&lexed));
+        && lex(&a1).is_some_and(|lexed| {
+            takes(&lexed) && calls_are_safe(&lexed) && nesting(&lexed) <= max_nesting
+        });
     if taken { a1 } else { REFUSED.to_owned() }
+}
+
+/// The most levels the engine's tree of a formula can have: in one argument, one for each token
+/// that is no value and those of the deepest bracket in it; one more for the bracket around it.
+/// Arguments stand beside one another. The first token is the `=`.
+fn nesting(lexed: &[Lexed]) -> usize {
+    #[derive(Default)]
+    struct Open {
+        operators: usize,
+        inner: usize,
+        earlier: usize,
+    }
+    impl Open {
+        fn deepest(&self) -> usize {
+            self.earlier.max(self.operators + self.inner)
+        }
+    }
+    let mut outer: Vec<Open> = Vec::new();
+    let mut now = Open::default();
+    let close = |outer: &mut Vec<Open>, now: &mut Open| {
+        let levels = now.deepest() + 1;
+        if let Some(mut around) = outer.pop() {
+            around.inner = around.inner.max(levels);
+            *now = around;
+        }
+    };
+    for one in lexed.iter().skip(1) {
+        match one.token {
+            TokenType::Number(_)
+            | TokenType::String(_)
+            | TokenType::Boolean(_)
+            | TokenType::Error(_)
+            | TokenType::Ident(_)
+            | TokenType::Reference { .. }
+            | TokenType::Range { .. } => {}
+            TokenType::LeftParenthesis | TokenType::LeftBrace => {
+                outer.push(std::mem::take(&mut now));
+            }
+            TokenType::RightParenthesis | TokenType::RightBrace => close(&mut outer, &mut now),
+            TokenType::Comma | TokenType::Semicolon => {
+                now.earlier = now.deepest();
+                now.operators = 0;
+                now.inner = 0;
+            }
+            _ => now.operators += 1,
+        }
+    }
+    // The engine closes a bracket that was left open.
+    while !outer.is_empty() {
+        close(&mut outer, &mut now);
+    }
+    now.deepest()
 }
 
 fn takes(lexed: &[Lexed]) -> bool {

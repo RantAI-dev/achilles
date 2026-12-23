@@ -11,13 +11,17 @@ use ironcalc_base::expressions::utils::{is_valid_identifier, quote_name};
 use ironcalc_base::types::{DefinedName, MergedCell, Row, Worksheet};
 
 use crate::a1::write_a1;
-use crate::engine_text::{REFUSED, calls_a_panicking_function, engine_text};
+use crate::engine_text::{REFUSED, calls_a_panicking_function, engine_text_within};
 use crate::lex::lex;
 
-/// The workbook in the engine, not yet calculated.
-/// The engine's model of the workbook. With `refuse_panicking`, a formula that calls one of
+/// The engine's model of the workbook, not yet calculated. A formula nested past `max_nesting` is
+/// refused. With `refuse_panicking`, a formula that calls one of
 /// [`PANICS_ON_A_VALUE`](crate::engine_text::PANICS_ON_A_VALUE) is `#NUM!` instead.
-pub(crate) fn build(workbook: &Workbook, refuse_panicking: bool) -> Result<Model<'static>, String> {
+pub(crate) fn build(
+    workbook: &Workbook,
+    refuse_panicking: bool,
+    max_nesting: usize,
+) -> Result<Model<'static>, String> {
     let resolver = workbook.resolver();
     let names = sheet_names(&workbook.sheets);
     let mut frame = Model::new_empty("workbook", "en", "UTC", "en")?.workbook;
@@ -43,7 +47,7 @@ pub(crate) fn build(workbook: &Workbook, refuse_panicking: bool) -> Result<Model
             if a1.bare {
                 return "=#REF!".to_owned();
             }
-            let text = engine_text(a1.text);
+            let text = engine_text_within(a1.text, max_nesting);
             if refuse_panicking && calls_a_panicking_function(&text) {
                 "=#NUM!".to_owned()
             } else {
