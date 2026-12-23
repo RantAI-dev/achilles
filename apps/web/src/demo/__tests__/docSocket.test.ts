@@ -16,6 +16,7 @@ import { DemoStore } from '../store';
 import { createDemoFetchWithStore } from '../transport';
 
 const LAUNCH = '5006adc9-ab6f-58c6-9997-b44aacfa4ef0';
+const OTHER_PERSON = 'bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e';
 
 function demo(options: DemoDocSocketOptions = {}) {
   const store = new DemoStore();
@@ -214,6 +215,14 @@ describe('after a request that changes something', () => {
     expect(member.errors()).toEqual(['unauthenticated']);
   });
 
+  test('acting as another person closes the sockets of the one before', async () => {
+    const app = demo();
+    const member = await join(app);
+    app.fetch.setActingUser(OTHER_PERSON);
+    await member.ends(4401);
+    expect(member.errors()).toEqual(['unauthenticated']);
+  });
+
   test('a restore closes the sockets as a conflict', async () => {
     const app = demo();
     const member = await join(app);
@@ -261,12 +270,18 @@ describe('the version routes see the room', () => {
 
   test('a state replaced behind the room is what the next one to join gets', async () => {
     const app = demo();
-    await (await join(app)).write(1, 'Typed in the room');
+    const before = await join(app);
+    await before.write(1, 'Typed in the room');
     const imported = new Y.Doc();
     addParagraph(imported, 'Replaced by the import');
     app.store.docVersions.write(LAUNCH, Y.encodeStateAsUpdate(imported));
+    // Whoever was in the old room reads again; writing on would put the old text back.
+    await before.ends(4409);
+    expect(before.errors()).toEqual(['state_refetch']);
     const next = await join(app);
     expect(linesOf(next.doc)).toEqual(['Replaced by the import']);
+    await next.write(1, 'Typed after the import');
+    expect(await stored(app)).toEqual(['Replaced by the import', 'Typed after the import']);
   });
 });
 
@@ -288,4 +303,41 @@ test('a socket gets one SYNC, of the HELLO generation, before anything else, and
   const stale = await join(app, LAUNCH, 7);
   await stale.ends(4409);
   expect(stale.frames.map((frame) => frame.type)).toEqual(['error']);
+});
+
+describe('what the room refuses', () => {
+  test('a refused change leaves nothing behind that a good change to the same paragraph meets', async () => {
+    const app = demo();
+    const careless = await join(app);
+    const careful = await join(app);
+    const block = (member: Member) => member.doc.getXmlFragment('default').get(0) as Y.XmlElement;
+    const change = (member: Member, edit: () => void) => {
+      const before = Y.encodeStateVector(member.doc);
+      edit();
+      member.socket.send(wire.updateFrame(1, Y.encodeStateAsUpdate(member.doc, before)));
+    };
+    change(careless, () => block(careless).setAttribute('onclick', 'open()'));
+    await careless.ends(4400);
+    change(careful, () => (block(careful).get(0) as Y.XmlText).insert(0, 'Reviewed. '));
+    await until('acknowledged', () => careful.count('ack') === 1 || careful.closed !== null);
+    expect(careful.closed).toBeNull();
+    expect((await stored(app))[0]).toStartWith('Reviewed. ');
+  });
+
+  test('presence that is no valid UTF-8 is an invalid request', async () => {
+    const app = demo();
+    const member = await join(app);
+    member.socket.send(Uint8Array.of(wire.TAG.awareness, ...new TextEncoder().encode('{"cursor":"'), 0xff, 0x22, 0x7d));
+    await member.ends(4400);
+    expect(member.errors()).toEqual(['invalid_request']);
+  });
+
+  test('a sign-in text that names a field twice is refused', async () => {
+    const app = demo();
+    const ticket = await ticketOf(app, LAUNCH);
+    const member = new Member(app, LAUNCH);
+    await until('open', () => member.opened);
+    member.socket.send(`{"type":"auth","type":"auth","ticket":${JSON.stringify(ticket)}}`);
+    await member.ends(4401);
+  });
 });

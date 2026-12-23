@@ -36,7 +36,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function hasForbiddenQueryParam(rawUrl: string): boolean {
+export function hasForbiddenQueryParam(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl, 'http://demo.invalid');
     return parsed.searchParams.has('ticket') || parsed.searchParams.has('token');

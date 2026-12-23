@@ -8,6 +8,7 @@
 // - 4413 update_too_costly and 1013 for a busy server
 import * as Y from 'yjs';
 import { type DocCodec, loadDocCodec } from '../lib/docCodec';
+import { concatFrame, decodeVarUint, encodeVarUint } from '../lib/docSync/frames';
 import { refusalIn } from './docRules';
 import {
   type DemoCommentChange,
@@ -21,44 +22,10 @@ import type { DemoStore } from './store';
 export const TAG = { hello: 0x01, sync: 0x02, update: 0x03, ack: 0x04, awareness: 0x05, error: 0x06, comments: 0x07 } as const;
 const ROLE_BYTES: Record<DemoDocRole, number> = { viewer: 0, commenter: 1, editor: 2 };
 const MAX_AWARENESS_BYTES = 4096;
-const MAX_VARUINT_BYTES = 8;
 
 const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder();
-
-function encodeVarUint(value: number): number[] {
-  const out: number[] = [];
-  let rest = value;
-  while (rest >= 128) {
-    out.push((rest % 128) + 128);
-    rest = Math.floor(rest / 128);
-  }
-  out.push(rest);
-  return out;
-}
-
-function readVarUint(bytes: Uint8Array, offset: number): { value: number; next: number } | null {
-  let value = 0;
-  let scale = 1;
-  const limit = Math.min(bytes.length, offset + MAX_VARUINT_BYTES);
-  for (let i = offset; i < limit; i += 1) {
-    const byte = bytes[i];
-    // Arithmetic avoids 32-bit truncation for safe-integer generations and sequences.
-    value += (byte % 128) * scale;
-    if (!Number.isSafeInteger(value)) return null;
-    if (byte < 128) return { value, next: i + 1 };
-    scale *= 128;
-  }
-  return null;
-}
-
-function concatFrame(tag: number, header: number[], payload: Uint8Array): Uint8Array {
-  const out = new Uint8Array(1 + header.length + payload.length);
-  out[0] = tag;
-  out.set(header, 1);
-  out.set(payload, 1 + header.length);
-  return out;
-}
+// As strict as the server's JSON reader: bad UTF-8 or a byte order mark is an error.
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 function syncFrame(generation: number, role: DemoDocRole, stateVector: Uint8Array, diff: Uint8Array): Uint8Array {
   const header = [...encodeVarUint(generation), ROLE_BYTES[role], ...encodeVarUint(stateVector.length)];
@@ -182,7 +149,7 @@ export class DemoRoom implements DemoDocRoomHandle {
    */
   join(peer: RoomPeer, bytes: Uint8Array): boolean {
     if (this.dropped) return false;
-    const gen = readVarUint(bytes, 1);
+    const gen = decodeVarUint(bytes, 1);
     if (!gen) {
       peer.refuse(4400, 'invalid_request');
       return false;
@@ -268,17 +235,17 @@ export class DemoRoom implements DemoDocRoomHandle {
     }
   }
 
-  closeForRestore(): void {
+  closeEveryone(why: 'conflict' | 'state_refetch'): void {
     const peers = [...this.members.values()];
     this.members.clear();
-    // Everyone goes together on restore, so nobody receives leave announcements for the others.
+    // Everyone goes together, so nobody receives leave announcements for the others.
     for (const member of peers) {
       member.hadPresence = false;
       member.presence = null;
     }
     this.drop();
     for (const member of peers) {
-      member.peer.refuse(4409, 'conflict');
+      member.peer.refuse(4409, why);
     }
   }
 
@@ -291,7 +258,7 @@ export class DemoRoom implements DemoDocRoomHandle {
   }
 
   private handleUpdate(member: MemberState, bytes: Uint8Array): void {
-    const gen = readVarUint(bytes, 1);
+    const gen = decodeVarUint(bytes, 1);
     if (!gen || gen.next >= bytes.length) {
       member.peer.refuse(4400, 'invalid_request');
       return;
