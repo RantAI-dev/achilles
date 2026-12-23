@@ -20,6 +20,7 @@ import { onDemoTargetedMessage } from '../chatNotificationSource';
 import { isVisibleToMember, recipientsWhoSee, threadSeqFor } from '../chatHistoryVisibility';
 import { withQuoteFor } from '../chatQuotes';
 import { randomUuid } from '../../lib/randomUuid';
+import { publishChatMemberRevoked } from '../accessRevokedEvents';
 
 export function publishConversationCreated(store: DemoStore, conv: ConversationRecord): void {
   const eventId = randomUuid();
@@ -234,6 +235,7 @@ export function publishLeaveEvents(
     data: { conversationId: conv.id, reason },
   });
   store.notifications.publishRestricted(store, leaverOrgId, leaverUserId);
+  publishChatMemberRevoked(store, leaverOrgId, leaverUserId);
 
   publishConversationEvent(store, conv, 'conversation.members_removed', {
     conversationId: conv.id,
