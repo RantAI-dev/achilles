@@ -11,10 +11,10 @@ import type * as Y from 'yjs';
 import { isAllowedUrl, isBareAddress } from './attributeRules';
 import { plainPasteProps } from './plainPaste';
 
-// Its handlers run before those of every other extension, so no other paste or drop runs.
+// Plugins of the same priority run last-registered first. So this one, listed after every extension
+// that handles a paste, runs before them and after those a part adds to the editor.
 const PlainInput = Extension.create({
   name: 'plainInput',
-  priority: 10_000,
   addProseMirrorPlugins: () => [plainPasteProps()],
 });
 
@@ -39,6 +39,8 @@ const DocTaskItem = TaskItem.extend({
 const DocImage = Image.extend({
   parseHTML: () => [],
   addInputRules: () => [],
+  // A node view of Tiptap would win over the plugin of a part.
+  addNodeView: null,
   renderHTML({ node }) {
     return ['div', { 'data-doc-image': '', role: 'img', 'aria-label': (node.attrs.alt as string | null) || 'Image' }];
   },
@@ -66,7 +68,6 @@ export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensio
         isAllowedUri: (url) => isAllowedUrl(url) || isBareAddress(url),
       },
     }),
-    PlainInput,
     TaskList,
     DocTaskItem,
     Table.configure({ resizable: false }),
@@ -75,6 +76,7 @@ export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensio
     TableCell,
     DocImage,
     DocMention,
+    PlainInput,
     ...(document ? [Collaboration.configure({ document, field: 'default' })] : []),
   ];
 }

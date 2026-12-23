@@ -6,14 +6,15 @@ import { fragmentOf, linesOf, paragraph, textAt } from '../../../../../lib/docSy
 import { Harness } from '../../../../../lib/docSync/__tests__/support/harness';
 import { TAG } from '../../../../../lib/docSync/__tests__/support/wire';
 import { detachDom } from '../../../../../test/dom';
-import { followSession, type Following } from '../docEditor';
+import { followSession } from '../docEditor';
+import type { DocEditorHandle } from '../parts';
 import { caret, lookAround, openDom, pasteText, type, unchanged, written } from './helpers';
 
-const following: Following[] = [];
+const following: DocEditorHandle[] = [];
 
 beforeAll(openDom);
 afterEach(() => {
-  for (const one of following.splice(0)) one.stop();
+  for (const one of following.splice(0)) one.destroy();
   document.body.innerHTML = '';
 });
 afterAll(detachDom);
@@ -23,14 +24,14 @@ function start(h: Harness) {
   const session = tab.open();
   const reports = { broken: 0, mended: 0, editors: [] as (Editor | null)[] };
   const element = document.body.appendChild(document.createElement('div'));
-  const follow = followSession(session, {
-    element,
-    onBroken: () => (reports.broken += 1),
-    onMended: () => (reports.mended += 1),
-    onEditor: (editor) => reports.editors.push(editor),
+  const follow = followSession(session, { element });
+  follow.onEvent((event) => {
+    if (event.kind === 'broken') reports.broken += 1;
+    if (event.kind === 'mended') reports.mended += 1;
   });
+  follow.subscribe(() => reports.editors.push(follow.getEditor()));
   following.push(follow);
-  return { tab, session, follow, reports, element, editor: () => follow.editor! };
+  return { tab, session, follow, reports, element, editor: () => follow.getEditor()! };
 }
 
 async function live(h = new Harness()) {
@@ -165,15 +166,31 @@ describe('following the session', () => {
     expect(editor().isEditable).toBe(true);
   });
 
-  test('stop destroys the editor and follows no more', async () => {
-    const { h, follow, editor, element } = await live();
+  test('destroy takes the editor away and follows no more', async () => {
+    const { h, follow, editor, element, reports } = await live();
     const last = editor();
-    follow.stop();
+    follow.destroy();
     expect(last.isDestroyed).toBe(true);
-    expect(follow.editor).toBeNull();
+    expect(follow.getEditor()).toBeNull();
+    const seen = reports.editors.length;
     h.room.setRole('ada', 'viewer');
     await h.advance(5_000);
     expect(element.childNodes).toHaveLength(0);
+    expect(reports.editors).toHaveLength(seen);
+  });
+
+  test('a broken editor that a new document replaces is reported as mended', async () => {
+    const { h, editor, reports } = await live();
+    h.room.edit((root) => root.insert(0, [new Y.XmlElement('bulletList')]));
+    await h.settle();
+    expect(reports).toMatchObject({ broken: 1, mended: 0 });
+    const state = new Y.Doc();
+    fragmentOf(state).insert(0, [paragraph('Restored')]);
+    h.room.restore(Y.encodeStateAsUpdate(state));
+    await h.advance(60_000);
+    expect(reports).toMatchObject({ broken: 1, mended: 1 });
+    expect(editor().isEditable).toBe(true);
+    expect(editor().getText()).toBe('Restored');
   });
 });
 
