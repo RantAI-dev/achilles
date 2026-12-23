@@ -4,5 +4,10 @@
 
 mod document;
 mod export_csv;
+mod first_update;
+mod import;
+mod import_csv;
+mod new_sheet;
 
 pub use export_csv::{EXPORT_CSV, EXPORT_CSV_LIMITS, export_csv};
+pub use import::{IMPORT_SHEET, IMPORT_SHEET_LIMITS, import_sheet};

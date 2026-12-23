@@ -1,0 +1,139 @@
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+//! CSV into a sheet document.
+
+mod support;
+
+use achilles_office::OfficeError;
+use achilles_sheet_codec::CellContent;
+use support::*;
+
+fn csv(bytes: &[u8]) -> Imported {
+    import("csv", bytes).unwrap()
+}
+
+#[test]
+fn a_file_saved_by_libreoffice_with_semicolons_in_windows_1252() {
+    let out = fixture("contacts-libreoffice.csv");
+    let sheet = out.sheet("Sheet1");
+    assert_eq!(cell(sheet, "A3"), Some(&text("Jürgen Müller")));
+    assert_eq!(cell(sheet, "C4"), Some(&text("007")));
+    assert_eq!(cell(sheet, "D2"), Some(&number(1250.5)));
+    assert_eq!(cell(sheet, "A4"), Some(&text("Zoë Dubois")));
+    let values: Vec<_> = sheet.cells.values().collect();
+    for expected in [
+        text("Note; with semicolon"),
+        text("=not a formula"),
+        number(-3.25),
+        CellContent::Bool(true),
+        CellContent::Bool(false),
+    ] {
+        assert!(values.contains(&&expected), "{expected:?}");
+    }
+    assert!(out.dropped.is_empty());
+}
+
+#[test]
+fn the_separator_with_the_most_even_rows_wins() {
+    for separator in [",", ";", "\t"] {
+        let file = "a|b|c\n1|2|3\n\"x,;\ty\"|2|3\n".replace('|', separator);
+        let out = csv(file.as_bytes());
+        assert_eq!(cell(out.first(), "C2"), Some(&number(3.0)), "{separator:?}");
+        assert_eq!(cell(out.first(), "A3"), Some(&text("x,;\ty")));
+    }
+}
+
+#[test]
+fn empty_lines_stay_rows() {
+    for end in ["\n", "\r\n", "\r"] {
+        let file = "|a|||b|".replace('|', end);
+        let out = csv(file.as_bytes());
+        assert_eq!(cell(out.first(), "A2"), Some(&text("a")), "{end:?}");
+        assert_eq!(cell(out.first(), "A5"), Some(&text("b")), "{end:?}");
+    }
+}
+
+#[test]
+fn byte_order_marks_name_the_encoding() {
+    let utf8 = csv("\u{feff}é,2".as_bytes());
+    assert_eq!(cell(utf8.first(), "A1"), Some(&text("é")));
+    let units: Vec<u16> = "\u{feff}é,😀".encode_utf16().collect();
+    for bytes in [u16::to_le_bytes, u16::to_be_bytes] {
+        let out = csv(&units.iter().flat_map(|u| bytes(*u)).collect::<Vec<_>>());
+        assert_eq!(cell(out.first(), "A1"), Some(&text("é")));
+        assert_eq!(cell(out.first(), "B1"), Some(&text("😀")));
+    }
+    let ansi = csv(b"\x80,\x93q\x94");
+    assert_eq!(cell(ansi.first(), "A1"), Some(&text("€")));
+    assert_eq!(cell(ansi.first(), "B1"), Some(&text("“q”")));
+}
+
+#[test]
+fn only_plain_numbers_and_the_two_words_are_not_text() {
+    let out = csv(b"0,-1.5e3,007,+1,1e400,1234567890123456,TRUE,true,'x,=1+1, 1,1 ");
+    let sheet = out.first();
+    assert_eq!(cell(sheet, "A1"), Some(&number(0.0)));
+    assert_eq!(cell(sheet, "B1"), Some(&number(-1500.0)));
+    for (at, kept) in [
+        ("C1", "007"),
+        ("D1", "+1"),
+        ("E1", "1e400"),
+        ("F1", "1234567890123456"),
+        ("H1", "true"),
+        ("I1", "'x"),
+        ("J1", "=1+1"),
+        ("K1", " 1"),
+        ("L1", "1 "),
+    ] {
+        assert_eq!(cell(sheet, at), Some(&text(kept)), "{at}");
+    }
+    assert_eq!(cell(sheet, "G1"), Some(&CellContent::Bool(true)));
+}
+
+#[test]
+fn refusals() {
+    let binary = import("csv", b"a,b\n\0,1").err();
+    assert_eq!(binary, Some(OfficeError::UnsupportedMediaType));
+    let long = "x".repeat(32_768);
+    assert_eq!(
+        import("csv", long.as_bytes()).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+    let rows = "1\n".repeat(200_001);
+    assert_eq!(
+        import("csv", rows.as_bytes()).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+    let wide = ",".repeat(16_385) + "1";
+    assert_eq!(
+        import("csv", wide.as_bytes()).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+    let cells = "1,1,1,1,1\n".repeat(50_001);
+    assert_eq!(
+        import("csv", cells.as_bytes()).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+    // Empty lines alone: nothing but the size is above a limit.
+    let file = vec![b'\n'; (10 << 20) + 1];
+    assert_eq!(
+        import("csv", &file).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+}
+
+/// A document holds at most 16 MiB: a byte of Windows-1252 can be three bytes of it.
+#[test]
+fn a_document_above_the_size_cap_is_refused() {
+    let row = [vec![0x80_u8; 8_000], vec![b'\n']].concat();
+    let file = row.repeat(800);
+    assert_eq!(
+        import("csv", &file).err(),
+        Some(OfficeError::PayloadTooLarge)
+    );
+}

@@ -1,0 +1,5 @@
+"Name";"City";"Phone";"Amount";"Paid"
+"Rina Kurnia";"Jakarta";"0812-555-0101";1250.5;TRUE
+"Jürgen Müller";"Köln";"0049 221 5550";980;FALSE
+"Zoë Dubois";"Genève";"007";12;TRUE
+"Note; with semicolon";"“quoted” €";"=not a formula";-3.25;FALSE
