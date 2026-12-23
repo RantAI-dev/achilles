@@ -41,9 +41,13 @@ export class TestDocument {
   }
 }
 
+/** The rows and columns a sheet lists unless a test says otherwise. A row is there only when listed. */
+const ROWS = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9'];
+const COLS = ['c1', 'c2', 'c3'];
+
 export function sheet(cells: [string, StoredCell][] = [], rest: Partial<CalcSheet> = {}): CalcSheet {
   return {
-    state: 'visible', frozenRows: 0, frozenCols: 0, rows: [], cols: [], deletedRows: [], deletedCols: [],
+    state: 'visible', frozenRows: 0, frozenCols: 0, rows: [...ROWS], cols: [...COLS], deletedRows: [], deletedCols: [],
     rowProps: [], colProps: [], cells, cellStyles: [], merges: [], ...rest,
   };
 }
@@ -86,8 +90,7 @@ export class StandInEngine implements CalcEngine {
       for (const [key, cell] of cells) {
         const [row, col] = key.split(':');
         if (found.deletedRows.includes(row) || found.deletedCols.includes(col)) continue;
-        // A list left empty stands for one that holds every id.
-        if ((found.rows.length && !found.rows.includes(row)) || (found.cols.length && !found.cols.includes(col))) continue;
+        if (!found.rows.includes(row) || !found.cols.includes(col)) continue;
         const formula = typeof cell === 'object' ? cell.f : typeof cell === 'string' && cell.startsWith('=') ? cell : null;
         let value: CalcValue['value'];
         if (formula === '=boom') {

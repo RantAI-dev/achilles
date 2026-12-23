@@ -98,9 +98,9 @@ describe('after a careful calculation succeeded', () => {
 describe('a row, column or sheet that goes away while careful', () => {
   type Extra = Partial<Parameters<typeof sheet>[1]>;
   const rows: Extra = { rows: ['r1', 'r2', 'r3'], cols: ['c1', 'c2'] };
-  const structure = (extra: Extra): CalcChange => {
+  const structure = (extra: Extra) => {
     const { cells: _cells, cellStyles: _styles, ...value } = sheet([], { ...rows, ...extra });
-    return { kind: 'sheet', sheet: 's1', value };
+    return { kind: 'sheet' as const, sheet: 's1', value };
   };
   /** `=boom` sits in `r1:c1`, `=sum` in `r2:c2`, and `r3` and a second sheet's `r1` hold no formula. */
   async function careful(extra: Extra = {}) {
@@ -165,6 +165,21 @@ describe('a row, column or sheet that goes away while careful', () => {
     const world = await careful({ deletedRows: ['r2'] });
     expect(await world.care(structure({ deletedRows: [] }))).toBe(true);
     expect(await world.care(structure({ deletedRows: ['r2'] }))).toBe(false);
+  });
+
+  test('a row no list names holds no formula, neither while the list is empty nor once it names others', async () => {
+    const world = await careful();
+    world.change({ kind: 'sheet', sheet: 's3', value: structure({ rows: [], cols: [] }).value });
+    world.change({ kind: 'book', value: book(['s1', 's2', 's3']) });
+    await world.run();
+    expect(await world.care({ kind: 'cells', sheet: 's3', set: [['r1:c1', '=sum']] })).toBe(true);
+    expect(await world.care({ kind: 'sheet', sheet: 's3', value: structure({ rows: ['r2'], cols: ['c1'] }).value })).toBe(true);
+    expect(world.workers).toHaveLength(2);
+  });
+
+  test('a list that is left empty takes its formulas away', async () => {
+    const world = await careful();
+    expect(await world.care(structure({ rows: [] }))).toBe(false);
   });
 
   test('is counted once', async () => {
