@@ -483,12 +483,13 @@ mod tests {
             txn.encode_state_as_update_v1(&before)
         };
 
-        // The handler as `build` registers it.
+        // A handler with a database, made here the way `build` makes the one it registers.
         let handler = SlidesHandler::with_database(test_boot().revocation_pool.clone());
         let stored = seeded();
         let mut room = handler.room_state(&stored);
         let update = WireUpdate::decode(&typed).unwrap();
         let cost = handler.check_update(&stored, &update, &mut *room).unwrap();
+        assert!(cost > 0, "the handler did not count the update");
         assert!(cost < achilles_collab::HEAVY_UPDATE_COST, "cost {cost}");
     }
 
