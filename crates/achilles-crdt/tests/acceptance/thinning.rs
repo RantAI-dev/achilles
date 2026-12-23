@@ -17,6 +17,7 @@ use tokio::time::Instant;
 use uuid::Uuid;
 
 use crate::compaction_support::{join, payload_rows, pin_rows, pins_of};
+use crate::duplicate_race::wait_for_lock_waits;
 use crate::support::{self, Snap, storage_key};
 use crate::thinning_support::{
     DELETING, Hold, LOOKING, finished, insert_superseded, left, live, one_day, patient_limits,
@@ -350,6 +351,42 @@ async fn a_deleting_transaction_that_takes_too_long_as_a_whole_deletes_nothing()
     assert_eq!((report.failed, report.deleted), (1, 0));
     assert_eq!(left(pool, asset).await.len(), 4);
     assert_eq!(thin(pool).await.deleted, 2, "with more time it goes");
+    doc.db.finish().await;
+}
+
+/// PostgreSQL grants the head before the pass hears of it, so the time starts when the pass asks.
+#[tokio::test]
+async fn the_wait_for_the_head_counts_toward_the_limit() {
+    let doc = Doc::new().await;
+    let (pool, org, asset) = (doc.pool(), doc.org, doc.asset);
+    live(pool, org, asset).await;
+    one_day(pool, org, asset, 3).await;
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_here() RETURNS trigger LANGUAGE plpgsql AS \
+         $$ BEGIN PERFORM pg_sleep(1.2); RETURN NULL; END $$; \
+         CREATE TRIGGER trg_slow_versions AFTER DELETE ON crdt_snapshots \
+         FOR EACH STATEMENT EXECUTE FUNCTION slow_here();",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    let mut typing = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM crdt_heads WHERE asset_id = $1 FOR UPDATE")
+        .bind(asset)
+        .execute(&mut *typing)
+        .await
+        .unwrap();
+    let passing = tokio::spawn({
+        let pool = pool.clone();
+        let limits = ThinningLimits::default();
+        async move { run_version_thinning_once(&pool, &NoopLegalHoldGuard, &limits, None).await }
+    });
+    wait_for_lock_waits(pool, 1).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    typing.commit().await.unwrap();
+    let report = finished(join(passing).await.unwrap());
+    assert_eq!((report.failed, report.deleted), (1, 0));
+    assert_eq!(left(pool, asset).await.len(), 4);
     doc.db.finish().await;
 }
 
