@@ -283,3 +283,9 @@
 # Sheets on the demo's document socket: what a sheet may hold and what its socket does.
 ^apps/web/src/demo/__tests__/sheet(Rules|Limits|Socket)\.test\.ts$
 ^apps/web/src/demo/__tests__/sheet(Rules|Socket)Support\.ts$
+
+# W4-7 the tests of the live slides limits, the cost of an update, the first content, the pictures
+# and the reading of a live deck.
+^crates/achilles-slides/tests/(limits|cost|first_content|projection|images_pg)\.rs$
+^crates/achilles-slides/tests/fixtures/slide-seed\.v1\.bin$
+^crates/achilles-collab/tests/asset_blob_check\.rs$
