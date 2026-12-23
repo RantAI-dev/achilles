@@ -23,6 +23,6 @@ describe('LeftOutList', () => {
 
   it('draws nothing when nothing was left out', () => {
     render(<LeftOutList words={{}} dropped={[]} />);
-    expect(screen.queryByRole('list')).toBeNull();
+    expect(screen.queryByRole('list') === null).toBe(true);
   });
 });

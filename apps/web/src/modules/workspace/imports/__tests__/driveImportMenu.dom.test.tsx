@@ -55,7 +55,7 @@ describe('the import items of the New menu', () => {
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Choose file'));
     await userEvent.keyboard('{Escape}');
 
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog') === null).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: /^New$/ })));
   });
 
@@ -64,7 +64,7 @@ describe('the import items of the New menu', () => {
       mountDrive(driveRuntime([]), { access: { capabilities: ['workspace'], migrated: ['workspace'], hybrid } });
       await screen.findByText('Q4 Product Launch Plan');
       await openNew();
-      expect(screen.queryByRole('menuitem', { name: WORD_ITEM })).toBeNull();
+      expect(screen.queryByRole('menuitem', { name: WORD_ITEM }) === null).toBe(true);
       cleanup();
     }
   });
@@ -79,7 +79,7 @@ describe('the import items of the New menu', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^New$/ }));
     await screen.findByRole('menuitem', { name: 'Document' });
 
-    expect(screen.queryByRole('menuitem', { name: WORD_ITEM })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: WORD_ITEM }) === null).toBe(true);
   });
 
   it('a Space sends its own id with the upload and the start, and attaches nothing', async () => {
