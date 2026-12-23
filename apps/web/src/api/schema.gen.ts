@@ -1065,6 +1065,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/conversations/{conversationId}/docs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Creates an empty document from a chat; the chat's members get Editor. */
+        post: operations["create_doc_from_chat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/conversations/{id}": {
         parameters: {
             query?: never;
@@ -3166,6 +3183,20 @@ export interface components {
             /** @description `admin` or `member`. Ownership moves only through transfer-ownership or leave. */
             role: string;
         };
+        /** @description The new document and who in the chat can reach it, not counting the caller. */
+        ChatDocResponse: {
+            asset: components["schemas"]["AssetResponse"];
+            /**
+             * Format: int64
+             * @description Active members of the caller's organization who are not guests.
+             */
+            membersWithAccess: number;
+            /**
+             * Format: int64
+             * @description Guests and people of other organizations: each needs a direct share.
+             */
+            membersWithoutAccess: number;
+        };
         /** @description Caller capabilities on a single comment. */
         CommentAccessResponse: {
             canDelete: boolean;
@@ -3269,6 +3300,10 @@ export interface components {
         CreateCardRequest: {
             cardType?: string | null;
             input?: Record<string, never> | null;
+        };
+        /** @description Request body for creating a document from a chat. */
+        CreateChatDocRequest: {
+            title: string;
         };
         /** @description Request body for posting a reply comment. */
         CreateCommentRequest: {
@@ -9238,6 +9273,81 @@ export interface operations {
                 };
             };
             /** @description Idempotency-Key reused with another channel request body */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_doc_from_chat: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description Conversation ID (UUID) */
+                conversationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateChatDocRequest"];
+            };
+        };
+        responses: {
+            /** @description Document created, or the one this key created before */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatDocResponse"];
+                };
+            };
+            /** @description Invalid conversationId, body or Idempotency-Key */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description No live session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Guest caller */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Conversation not found or caller is not a member */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Chat hosted by another organization or archived, Idempotency-Key reused, or storage limit reached */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -5538,6 +5538,108 @@
         }
       }
     },
+    "/v1/conversations/{conversationId}/docs": {
+      "post": {
+        "tags": [],
+        "summary": "Creates an empty document from a chat; the chat's members get Editor.",
+        "operationId": "create_doc_from_chat",
+        "parameters": [
+          {
+            "name": "conversationId",
+            "in": "path",
+            "description": "Conversation ID (UUID)",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Optional; 1-128 chars of [A-Za-z0-9._-], not starting with sys.",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateChatDocRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Document created, or the one this key created before",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDocResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid conversationId, body or Idempotency-Key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Guest caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found or caller is not a member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Chat hosted by another organization or archived, Idempotency-Key reused, or storage limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{id}": {
       "get": {
         "tags": [],
@@ -18526,6 +18628,30 @@
         },
         "additionalProperties": false
       },
+      "ChatDocResponse": {
+        "type": "object",
+        "description": "The new document and who in the chat can reach it, not counting the caller.",
+        "required": [
+          "asset",
+          "membersWithAccess",
+          "membersWithoutAccess"
+        ],
+        "properties": {
+          "asset": {
+            "$ref": "#/components/schemas/AssetResponse"
+          },
+          "membersWithAccess": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Active members of the caller's organization who are not guests."
+          },
+          "membersWithoutAccess": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Guests and people of other organizations: each needs a direct share."
+          }
+        }
+      },
       "CommentAccessResponse": {
         "type": "object",
         "description": "Caller capabilities on a single comment.",
@@ -18890,6 +19016,19 @@
               "object",
               "null"
             ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateChatDocRequest": {
+        "type": "object",
+        "description": "Request body for creating a document from a chat.",
+        "required": [
+          "title"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
           }
         },
         "additionalProperties": false
