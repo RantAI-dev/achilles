@@ -86,6 +86,7 @@ export function touchedCells(doc: Y.Doc, updates: readonly Uint8Array[], limit: 
       const [rowId, colId] = key.split(':');
       const row = sheet.rows.numberOf(rowId);
       const col = sheet.cols.numberOf(colId);
+      // A cell under a merge stays in the list: it is the person's text, and more text is better than lost text.
       if (row !== null && col !== null) cells.push({ row, col, text: textOf(value) });
     }
     cells.sort((a, b) => a.row - b.row || a.col - b.col);

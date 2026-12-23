@@ -1,8 +1,9 @@
 // Merged cells and frozen rows and columns.
 import type * as Y from 'yjs';
-import { MAX_FROZEN, MAX_MERGED_CELLS, MAX_MERGES } from '../limits';
+import { MAX_FROZEN, MAX_MERGED_CELLS } from '../limits';
 import { mergeArea, overlaps, sizeOf } from '../mergeBoxes';
 import type { Step } from '../plan';
+import { full } from '../room';
 import type { SheetMirror } from '../sheetMirror';
 import type { Area } from '../types';
 import { validArea } from './format';
@@ -15,7 +16,9 @@ function removals(sheet: SheetMirror, area: Area): Step[] {
   const out: Step[] = [];
   for (const [first, last] of sheet.raw.merges) {
     const found = mergeArea(first, last, sheet.rows, sheet.cols);
-    if (found && overlaps(found, area)) out.push({ kind: 'work', tracked: true, items: 1, bytes: 0, run: () => merges.delete(first) });
+    if (found && overlaps(found, area)) {
+      out.push({ kind: 'work', tracked: true, items: 1, bytes: 0, adds: [['merges', -1]], run: () => merges.delete(first) });
+    }
   }
   return out;
 }
@@ -50,11 +53,10 @@ export function merge(context: Context, sheetId: string, area: Area): Prepared {
     const gone = removals(sheet, at);
     let covered = sizeOf(at);
     for (const other of sheet.merges().areas) if (!overlaps(other, at)) covered += sizeOf(other);
-    let held = 0;
-    for (const other of context.book.all.values()) held += other.raw.merges.size;
-    if (covered > MAX_MERGED_CELLS || held - gone.length + 1 > MAX_MERGES) return refused('merges');
+    if (covered > MAX_MERGED_CELLS || full(context.book, 'merges', 1 - gone.length)) return refused('merges');
     const merges = sheet.map.get('merges') as Y.Map<string>;
-    return { steps: [...gone, { kind: 'work', tracked: true, items: 2, bytes: 0, run: () => merges.set(first, last) }] };
+    const set: Step = { kind: 'work', tracked: true, items: 2, bytes: 0, adds: [['merges', 1]], run: () => merges.set(first, last) };
+    return { steps: [...gone, set] };
   });
 }
 

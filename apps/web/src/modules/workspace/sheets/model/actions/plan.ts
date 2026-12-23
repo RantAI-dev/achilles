@@ -9,7 +9,14 @@ export interface Context {
   views: SheetViews;
 }
 
-export type Planned = { steps: Step[]; sheet?: string } | { refused: Refusal };
+export type Planned =
+  | {
+      steps: Step[];
+      sheet?: string;
+      /** Asked after each pause: why nothing more of the action may be written. */
+      halt?(): Refusal | null;
+    }
+  | { refused: Refusal };
 
 export type Prepared = { plan(): Planned } | { refused: Refusal };
 

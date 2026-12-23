@@ -1,8 +1,9 @@
 // Rows and columns: inserting, deleting, sizing and hiding.
 import type * as Y from 'yjs';
 import { newId } from '../ids';
-import { MAX_AXIS_IDS, MAX_DELETED_IDS, MAX_PROPS, MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_SIZE_PX, TRANSACTION_ITEMS } from '../limits';
+import { MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_SIZE_PX, TRANSACTION_ITEMS } from '../limits';
 import type { Step, Write } from '../plan';
+import { type Adds, full } from '../room';
 import type { SheetMirror } from '../sheetMirror';
 import type { AxisProps } from '../types';
 import { insertIds } from './axis';
@@ -11,33 +12,35 @@ import { type Context, type Planned, type Prepared, refused, within } from './pl
 export type Axis = 'rows' | 'cols';
 
 const SIDES = {
-  rows: { deleted: 'deletedRows', props: 'rowProps', max: MAX_SHEET_ROWS, full: 'rows', side: 'rows' },
-  cols: { deleted: 'deletedCols', props: 'colProps', max: MAX_SHEET_COLS, full: 'columns', side: 'cols' },
+  rows: { deleted: 'deletedRows', props: 'rowProps', max: MAX_SHEET_ROWS, over: 'rows', side: 'rows' },
+  cols: { deleted: 'deletedCols', props: 'colProps', max: MAX_SHEET_COLS, over: 'columns', side: 'cols' },
 } as const;
-
-/** The workbook's ids, live and deleted: what the server counts. */
-export function axisIds({ book }: Context): number {
-  let held = 0;
-  for (const sheet of book.all.values()) held += sheet.rows.items + sheet.cols.items;
-  return held;
-}
 
 export function insertLines(context: Context, sheetId: string, axis: Axis, before: number, count: number): Prepared {
   const sheet = context.book.sheet(sheetId);
   if (!sheet) return refused('sheet');
   const lines = sheet[axis];
   if (!within(before, lines.count + 1) || !Number.isInteger(count) || count < 1) return refused('area');
-  const { max, full } = SIDES[axis];
-  if (count > max) return refused(full);
+  const { max, over } = SIDES[axis];
+  if (count > max) return refused(over);
   const neighbour = lines.at(before) ?? null;
   return {
     plan(): Planned {
       const target = context.book.sheet(sheetId);
       if (!target) return refused('sheet');
-      if (target[axis].items + count > max) return refused(full);
-      if (axisIds(context) + count > MAX_AXIS_IDS) return refused('axisIds');
+      const adds = (more: number): Adds => [
+        [`${axis}/${sheetId}`, more],
+        ['axisIds', more],
+      ];
+      for (const [what, more] of adds(count)) {
+        const reason = full(context.book, what, more);
+        if (reason) return refused(reason);
+      }
       const ids = Array.from({ length: count }, newId);
-      return { steps: insertIds(target[axis], target.map.get(axis) as Y.Array<unknown>, neighbour, ids) };
+      const steps = insertIds(target[axis], target.map.get(axis) as Y.Array<unknown>, neighbour, ids);
+      if (!steps) return refused(over);
+      // What is outside undo moves or makes batches; only the rest writes the new ids.
+      return { steps: steps.map((step) => (step.kind === 'work' && step.tracked ? { ...step, adds: adds(step.items) } : step)) };
     },
   };
 }
@@ -72,9 +75,8 @@ export function deleteLines(context: Context, sheetId: string, axis: Axis, from:
       if (!target) return refused('sheet');
       // Without the ones another person deleted in the meantime.
       const live = ids.filter((id) => target[axis].numberOf(id) !== null);
-      let flagged = 0;
-      for (const other of context.book.all.values()) flagged += other.rows.deleted.items + other.cols.deleted.items;
-      if (flagged + live.length > MAX_DELETED_IDS) return refused('axisIds');
+      const reason = full(context.book, 'deletedIds', live.length);
+      if (reason) return refused(reason);
       const steps: Step[] = [];
       for (let at = 0; at < live.length; at += TRANSACTION_ITEMS) {
         const part = live.slice(at, at + TRANSACTION_ITEMS);
@@ -112,12 +114,11 @@ function changeProps(
         change(next);
         const empty = Object.keys(next).length === 0;
         if (empty ? old === undefined : old && old.size === next.size && old.hidden === next.hidden && old.style === next.style) continue;
-        added += (empty ? 0 : 1) - target[list].holding(id).length;
+        added += (empty ? 0 : 1) - target[list].count(id);
         writes.push([id, empty ? null : next]);
       }
-      let held = 0;
-      for (const other of context.book.all.values()) held += other.rowProps.items + other.colProps.items;
-      if (added > 0 && held + added > MAX_PROPS) return refused('props');
+      const reason = full(context.book, 'props', added);
+      if (reason) return refused(reason);
       return { steps: [{ kind: 'entries', sheet: sheetId, list, writes }] };
     },
   };

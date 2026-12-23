@@ -1,11 +1,14 @@
 // The mirror of one axis list: a tree of batches that counts live ids per batch, so a change costs
 // work in proportion to the batches it touches, not to the axis.
 import * as Y from 'yjs';
+import { MAX_BATCH_LEVELS } from './limits';
 import type { Reach } from './types';
 
 interface Node {
   type: Y.Array<unknown>;
   parent: Node | null;
+  /** 0 for a batch of the list, one more for each batch inside; the list itself is -1. */
+  level: number;
   /** Its place in the parent's items. */
   at: number;
   items: (string | Node)[];
@@ -15,9 +18,17 @@ interface Node {
   live: Int32Array | null;
 }
 
+interface Flagged {
+  ids: string[];
+  level: number;
+  /** The batches inside this one, which go with it. */
+  inner: Y.Array<unknown>[];
+}
+
 /** The ids of a batched list of ids, with each held id counted: deleted ids are a set of these. */
 export class IdSet {
-  private readonly batches = new Map<Y.Array<unknown>, string[]>();
+  private readonly batches = new Map<Y.Array<unknown>, Flagged>();
+  private top: Y.Array<unknown>[] = [];
   private readonly counts = new Map<string, number>();
   private listed: string[] | null = null;
   /** Items held, repeats included. */
@@ -46,23 +57,49 @@ export class IdSet {
   }
 
   refresh(type: Y.Array<unknown>): void {
-    if (type === this.root) {
-      for (const batch of type.toArray()) {
-        if (batch instanceof Y.Array && !this.batches.has(batch)) this.read(batch);
-      }
-    } else this.read(type);
+    if (type !== this.root) {
+      const held = this.batches.get(type);
+      if (held) this.read(type, held.level);
+      return;
+    }
+    const top = type.toArray().filter((batch): batch is Y.Array<unknown> => batch instanceof Y.Array);
+    const present = new Set(top);
+    for (const gone of this.top) if (!present.has(gone)) this.drop(gone);
+    this.top = top;
+    for (const batch of top) if (!this.batches.has(batch)) this.read(batch, 0);
   }
 
-  private read(type: Y.Array<unknown>): void {
-    const old = this.batches.get(type) ?? [];
-    if (!this.batches.has(type)) this.adopt(type);
+  private read(type: Y.Array<unknown>, level: number): void {
+    const old = this.batches.get(type);
+    if (!old) this.adopt(type);
     const ids: string[] = [];
-    this.batches.set(type, ids);
+    const inner: Y.Array<unknown>[] = [];
+    this.batches.set(type, { ids, level, inner });
     for (const item of type.toArray()) {
       if (typeof item === 'string') ids.push(item);
       // Only `rows` and `cols` may nest, but reading a nested batch here costs nothing.
-      else if (item instanceof Y.Array && !this.batches.has(item)) this.read(item);
+      else if (item instanceof Y.Array && level < MAX_BATCH_LEVELS) {
+        inner.push(item);
+        if (!this.batches.has(item)) this.read(item, level + 1);
+      }
     }
+    if (old) {
+      const kept = new Set(inner);
+      for (const gone of old.inner) if (!kept.has(gone)) this.drop(gone);
+    }
+    this.recount(old?.ids ?? [], ids);
+  }
+
+  private drop(type: Y.Array<unknown>): void {
+    const held = this.batches.get(type);
+    if (!held) return;
+    this.batches.delete(type);
+    for (const inner of held.inner) this.drop(inner);
+    this.recount(held.ids, []);
+  }
+
+  /** A batch that held `old` holds `ids` now. */
+  private recount(old: readonly string[], ids: readonly string[]): void {
     this.items += ids.length - old.length;
     const delta = new Map<string, number>();
     for (const id of old) delta.set(id, (delta.get(id) ?? 0) - 1);
@@ -185,7 +222,7 @@ export class AxisTree {
   }
 
   private node(type: Y.Array<unknown>, parent: Node | null): Node {
-    const node: Node = { type, parent, at: 0, items: [], first: new Map(), live: null };
+    const node: Node = { type, parent, level: parent ? parent.level + 1 : -1, at: 0, items: [], first: new Map(), live: null };
     this.nodes.set(type, node);
     this.adopt(type);
     return node;
@@ -204,7 +241,7 @@ export class AxisTree {
         if (!first.has(item)) first.set(item, items.length);
         items.push(item);
         this.items += 1;
-      } else if (item instanceof Y.Array) {
+      } else if (item instanceof Y.Array && node.level < MAX_BATCH_LEVELS) {
         let child = this.nodes.get(item);
         if (!child) {
           child = this.node(item, node);
@@ -219,7 +256,11 @@ export class AxisTree {
     node.items = items;
     node.first = first;
     for (const id of before.keys()) if (!first.has(id)) this.unhold(id, node);
-    for (const id of first.keys()) if (!before.has(id)) this.hold(id, node);
+    for (const id of first.keys()) {
+      if (!before.has(id)) this.hold(id, node);
+      // Its first place here may have passed a batch that holds it too, whose count then changes.
+      else if (Array.isArray(this.holders.get(id))) this.marked(id);
+    }
     this.dirty(node);
   }
 

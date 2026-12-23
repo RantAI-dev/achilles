@@ -128,3 +128,74 @@ describe('undo of a split action', () => {
     expect(model.raw.sheets.get('s1')?.cells.size).toBe(0);
   }, 60_000);
 });
+
+describe('actions through one object of oneStep', () => {
+  const one = { top: 1, left: 1, bottom: 1, right: 1 };
+
+  test('are one step to undo and redo', () => {
+    const { model } = open();
+    const step = model.oneStep();
+    step.setCells('s1', [[1, 1, 5]]);
+    step.setStyle('s1', one, { numFmt: '0.00' });
+    const view = model.view('s1');
+    const both = () => [view.cellAt(1, 1), view.styleAt(1, 1)?.numFmt];
+    model.undo();
+    expect([both(), model.canUndo]).toEqual([[undefined, undefined], false]);
+    model.redo();
+    expect([both(), model.canRedo]).toEqual([[5, '0.00'], false]);
+  });
+
+  test('keep what was written before a refused one, and nothing written leaves no step', () => {
+    const { model } = open();
+    model.oneStep().setCells('s1', [[0, 1, 'nowhere']]);
+    expect(model.canUndo).toBe(false);
+    const step = model.oneStep();
+    expect(step.setCells('s1', [[1, 1, 'kept']])).toEqual({ done: true });
+    expect(step.merge('s1', one)).toEqual({ refused: 'area' });
+    expect(model.view('s1').cellAt(1, 1)).toBe('kept');
+    model.undo();
+    expect([model.view('s1').cellAt(1, 1), model.canUndo]).toEqual([undefined, false]);
+  });
+
+  test('are passed over together when another person wrote over both', () => {
+    const { a, b, sync, cell } = pair();
+    a.model.actions.setCells('s1', [[3, 1, 'older']]);
+    const step = a.model.oneStep();
+    step.setCells('s1', [[1, 1, 'first']]);
+    step.setCells('s1', [[2, 1, 'second']]);
+    sync();
+    b.model.actions.setCells('s1', [[1, 1, null], [2, 1, null]]);
+    sync();
+    a.model.undo();
+    expect([cell(a, 1, 1), cell(a, 2, 1), cell(a, 3, 1), a.model.canUndo]).toEqual([undefined, undefined, undefined, false]);
+  });
+
+  test('are one step also when one is split and the next waits', async () => {
+    const { model } = open();
+    const step = model.oneStep();
+    const large = step.setCells('s1', Array.from({ length: 300 * 26 }, (_, i) => [Math.floor(i / 26) + 1, (i % 26) + 1, i] as [number, number, number]));
+    const small = step.setCells('s1', [[1, 1, 'last']]);
+    expect(small).toBeInstanceOf(Promise);
+    await done(large);
+    await done(small);
+    await done(model.undo());
+    expect([model.raw.sheets.get('s1')?.cells.size, model.canUndo]).toEqual([0, false]);
+    await done(model.redo());
+    expect([model.raw.sheets.get('s1')?.cells.size, model.view('s1').cellAt(1, 1), model.canRedo]).toEqual([7_800, 'last', false]);
+  }, 60_000);
+
+  test('are two steps around another action that comes in between', () => {
+    const { model } = open();
+    const step = model.oneStep();
+    step.setCells('s1', [[1, 1, 'a']]);
+    model.actions.setCells('s1', [[2, 1, 'b']]);
+    step.setCells('s1', [[3, 1, 'c']]);
+    const view = model.view('s1');
+    const column = () => [1, 2, 3].map((row) => view.cellAt(row, 1));
+    model.undo();
+    expect(column()).toEqual(['a', 'b', undefined]);
+    model.undo();
+    model.undo();
+    expect([column(), model.canUndo]).toEqual([[undefined, undefined, undefined], false]);
+  });
+});
