@@ -63,7 +63,7 @@ async function setup() {
     return types;
   }
 
-  return { store, orgId, otherOrgId, person, call, channel, docFrom, chatGrant, framesTo };
+  return { store, demoFetch, orgId, otherOrgId, person, call, channel, docFrom, chatGrant, framesTo };
 }
 
 describe('a Doc created from a chat, demo door', () => {
@@ -115,5 +115,28 @@ describe('a Doc created from a chat, demo door', () => {
     const card = t.store.chat.messagesByConversation.get(chatId)!.find((m) => m.card)!.card!;
     expect(card.title).toBe(`${'é'.repeat(199)}…`);
     expect(t.store.workspace.assets.get(assetId)!.title).toBe(title);
+  });
+
+  it('judges the chat again once the body has arrived', async () => {
+    const t = await setup();
+    const [owner, member] = [await t.person(), await t.person()];
+    const chatId = await t.channel(owner, [member]);
+    const payload = JSON.stringify({ title: 'Rencana peluncuran' });
+    const create = (body: BodyInit) => {
+      const headers = { cookie: member.cookie, 'content-type': 'application/json', 'idempotency-key': 'plan-1' };
+      return t.demoFetch(`/v1/conversations/${chatId}/docs`, { method: 'POST', headers, body });
+    };
+    expect((await create(payload)).status).toBe(201);
+    // The member is removed while the body of their repeat is still on the way.
+    const pull = async (controller: ReadableStreamDefaultController<Uint8Array>) => {
+      const path = `/v1/conversations/${chatId}/members/${member.userId}`;
+      expect((await t.call(owner, 'DELETE', path)).status).toBe(204);
+      controller.enqueue(new TextEncoder().encode(payload));
+      controller.close();
+    };
+
+    const repeat = await create(new ReadableStream({ pull }, { highWaterMark: 0 }));
+
+    expect(repeat.status).toBe(404);
   });
 });
