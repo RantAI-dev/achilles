@@ -8,7 +8,8 @@ use std::time::Duration;
 use achilles_blobs::{BoxFuture, ObjectStore, StoreError, VerifiedObject};
 use achilles_core::asset_kind::AssetKind;
 use achilles_office::{
-    ChildLimits, Dropped, ImportPayload, OfficeError, OfficeFormat, OfficeImporter, OfficePermit,
+    ChildLimits, Dropped, ImportContext, ImportPayload, OfficeError, OfficeFormat, OfficeImporter,
+    OfficePermit, PreparedDocument,
 };
 use achilles_server::office::ImportChild;
 use tokio::sync::Semaphore;
@@ -77,6 +78,10 @@ pub struct FakeChild {
     pub runs: AtomicUsize,
     /// Runs whose caller dropped them before they answered.
     pub abandoned: AtomicUsize,
+    /// Where the bytes the last run was given lie.
+    pub input_at: AtomicUsize,
+    /// Where the bytes the importer read lie.
+    pub source_at: AtomicUsize,
 }
 
 impl Default for FakeChild {
@@ -88,6 +93,8 @@ impl Default for FakeChild {
             entered: Semaphore::new(0),
             runs: AtomicUsize::new(0),
             abandoned: AtomicUsize::new(0),
+            input_at: AtomicUsize::new(0),
+            source_at: AtomicUsize::new(0),
         }
     }
 }
@@ -138,11 +145,12 @@ impl ImportChild for FakeChild {
         _hold: Arc<OfficePermit>,
         _task: &'static str,
         _format: OfficeFormat,
-        _input: Vec<u8>,
+        input: Arc<Vec<u8>>,
         _limits: ChildLimits,
     ) -> achilles_db::BoxFuture<'a, Result<Vec<u8>, OfficeError>> {
         Box::pin(async move {
             self.runs.fetch_add(1, Ordering::SeqCst);
+            self.input_at.store(input.as_ptr().addr(), Ordering::SeqCst);
             let mut abandoned = Abandoned(Some(&self.abandoned));
             let held = *self.holding.lock().unwrap();
             self.entered.add_permits(1);
@@ -162,7 +170,8 @@ impl ImportChild for FakeChild {
     }
 }
 
-pub struct StubImporter;
+/// Takes the child's payload as the document and notes what source it was given.
+pub struct StubImporter(pub Arc<FakeChild>);
 
 impl OfficeImporter for StubImporter {
     fn asset_kind(&self) -> AssetKind {
@@ -171,6 +180,23 @@ impl OfficeImporter for StubImporter {
 
     fn task(&self) -> &'static str {
         "stub"
+    }
+
+    fn prepare<'a>(
+        &'a self,
+        _context: ImportContext,
+        answer: ImportPayload,
+        source: &'a [u8],
+    ) -> achilles_db::BoxFuture<'a, Result<PreparedDocument, OfficeError>> {
+        self.0
+            .source_at
+            .store(source.as_ptr().addr(), Ordering::SeqCst);
+        Box::pin(async move {
+            Ok(PreparedDocument {
+                update: answer.payload,
+                dropped: answer.dropped,
+            })
+        })
     }
 
     fn limits(&self) -> ChildLimits {
