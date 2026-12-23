@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -106,9 +107,9 @@ describe('WorkHub read-only dashboard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Open To Do · 2 work items' }));
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).queryByText('Epic item')).toBeNull();
-    expect(within(dialog).queryByText('Archived item')).toBeNull();
-    expect(within(dialog).queryByText('Outside item')).toBeNull();
+    expectAbsent(within(dialog).queryByText('Epic item'));
+    expectAbsent(within(dialog).queryByText('Archived item'));
+    expectAbsent(within(dialog).queryByText('Outside item'));
     await user.click(within(dialog).getByRole('button', { name: /Open item/ }));
     expect(opened).toEqual([{ kind: 'item', id: 'open' }]);
 
@@ -127,7 +128,7 @@ describe('WorkHub read-only dashboard', () => {
 
     await user.click(screen.getByRole('button', { name: 'Delete saved view Open per team' }));
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Open per team' })).toBeNull()
+      expectAbsent(screen.queryByRole('button', { name: 'Open per team' }))
     );
     expect(document.querySelector('[data-measure="total"]')?.textContent).toBe('2');
 

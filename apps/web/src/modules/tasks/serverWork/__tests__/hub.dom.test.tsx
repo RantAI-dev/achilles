@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../test/expectAbsent';
 import { ProfileRolesSection } from '../../workTeams/ui/ProfileRolesSection';
 import { afterEach, expect, it } from 'bun:test';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -37,11 +38,11 @@ it('keeps project documents, dates and Base drilldown scoped and read-only', asy
     </AccessProvider>
   </RuntimeProvider>);
   expect(await screen.findByText('Launch brief')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: /Unlink/ })).toBeNull();
+  expectAbsent(screen.queryByRole('button', { name: /Unlink/ }));
   expect(await screen.findByText('Publish artwork')).toBeTruthy();
   expect(await screen.findByText('Proofread')).toBeTruthy();
   fireEvent.click(screen.getByText('done'));
-  expect(screen.queryByText('Proofread')).toBeNull();
+  expectAbsent(screen.queryByText('Proofread'));
   fireEvent.click(screen.getByText('Artwork'));
   await waitFor(() => expect(window.location.search).toBe('?item=a'));
   expect(calls.filter(call => !call.key.startsWith('GET '))).toEqual([]);
@@ -70,13 +71,13 @@ it('follows Work dates explicitly, removes them, and never creates a Calendar ev
   const control = screen.getByLabelText('Show in My calendar') as HTMLInputElement;
   await waitFor(() => expect(control.disabled).toBe(false));
   expect(control.checked).toBe(false);
-  expect(screen.queryByText(/Due · Brief/)).toBeNull();
+  expectAbsent(screen.queryByText(/Due · Brief/));
   fireEvent.click(control);
   expect(await screen.findByText(/Due · Brief/)).toBeTruthy();
   await waitFor(() => expect(control.checked && !control.disabled).toBe(true));
   fireEvent.click(control);
   await waitFor(() => expect(!control.checked && !control.disabled).toBe(true));
-  expect(screen.queryByText(/Due · Brief/)).toBeNull();
+  expectAbsent(screen.queryByText(/Due · Brief/));
   expect(calls.map(call => call.key).filter(key => !key.startsWith('GET '))).toEqual([`PUT ${path}`, `DELETE ${path}`]);
 });
 

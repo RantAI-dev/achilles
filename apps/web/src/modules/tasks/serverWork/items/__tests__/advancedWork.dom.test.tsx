@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -69,7 +70,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     await user.selectOptions(select, 'view-1');
 
     await waitFor(() => expect(screen.getByText('3 items')).toBeTruthy());
-    expect(screen.queryByText('Launch campaign')).toBeNull();
+    expectAbsent(screen.queryByText('Launch campaign'));
     expect(screen.getByText('Review onboarding copy')).toBeTruthy();
     expect(screen.getByText('Ship brief')).toBeTruthy();
     expect(screen.getByText('Personal follow-up')).toBeTruthy();
@@ -92,8 +93,8 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
 
     fireEvent.click(screen.getByRole('button', { name: 'Timeline' }));
     expect(await screen.findByText('Could not load all matching work')).toBeTruthy();
-    expect(screen.queryByText('2 items')).toBeNull();
-    expect(screen.queryByRole('table', { name: 'Timeline table' })).toBeNull();
+    expectAbsent(screen.queryByText('2 items'));
+    expectAbsent(screen.queryByRole('table', { name: 'Timeline table' }));
     expect(screen.getByText('Counting…')).toBeTruthy();
 
     fail = false;
@@ -141,7 +142,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     expect(await screen.findByText('Could not load all matching work')).toBeTruthy();
     expect(screen.getByText(/A work page repeated/)).toBeTruthy();
     expect(calls(server, 'GET', '/v1/work-items')).toHaveLength(2);
-    expect(screen.queryByText('1 item')).toBeNull();
+    expectAbsent(screen.queryByText('1 item'));
   });
 
   it('renders accessible inclusive Timeline ranges, target line and Unscheduled work', async () => {
@@ -235,7 +236,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     await waitFor(() => expect(calls(server, 'DELETE', `/v1/work-views/${viewId}`)).toHaveLength(1));
     expect(calls(server, 'DELETE', `/v1/work-views/${viewId}`)[0]!.search.get('expectedVersion')).toBe('2');
     expect(server.state.details.size).toBeGreaterThan(0);
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete saved view My query' })).toBeNull());
+    await waitFor(() => expectAbsent(screen.queryByRole('button', { name: 'Delete saved view My query' })));
   });
 
   it('submits one atomic bulk edit, preserves drafts on conflict, refreshes and retries with latest versions', async () => {
@@ -260,7 +261,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     expect(new Set(targets.map((target) => target.id))).toEqual(new Set([TASK_ID, DONE_ID]));
     expect(targets.every((target) => target.expectedVersion === 1)).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(screen.queryByRole('dialog', { name: 'Bulk edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: 'Bulk edit' }));
     expect(server.state.details.get(TASK_ID)?.priority).toBe('urgent');
 
     await user.click(screen.getByRole('checkbox', { name: 'Select WRK-2' }));
@@ -290,7 +291,7 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     expect(retryTargets.find((target) => target.id === TASK_ID)?.expectedVersion).toBe(3);
     expect(retryTargets.find((target) => target.id === DONE_ID)?.expectedVersion).toBe(2);
     await new Promise((resolve) => setTimeout(resolve, 250));
-    expect(screen.queryByRole('dialog', { name: 'Bulk edit' })).toBeNull();
+    expectAbsent(screen.queryByRole('dialog', { name: 'Bulk edit' }));
     expect(server.state.details.get(DONE_ID)?.priority).toBe('high');
   });
 
@@ -298,9 +299,9 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     const server = createMockServer({ role: 'guest' });
     renderServerItems(server);
     await screen.findByText('Review onboarding copy');
-    expect(screen.queryByRole('button', { name: 'Save view' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Bulk edit' })).toBeNull();
-    expect(screen.queryByRole('checkbox', { name: 'Select WRK-2' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Save view' }));
+    expectAbsent(screen.queryByRole('button', { name: 'Bulk edit' }));
+    expectAbsent(screen.queryByRole('checkbox', { name: 'Select WRK-2' }));
   });
 
 });

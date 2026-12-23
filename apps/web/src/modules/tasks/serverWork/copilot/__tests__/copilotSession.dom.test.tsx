@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../../../test/expectAbsent';
 import { describe, expect, it } from 'bun:test';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -52,14 +53,14 @@ describe('API Work Copilot session and responsive UI', () => {
     );
 
     await user.click(screen.getByRole('button', { name: 'Close Copilot' }));
-    expect(screen.queryByLabelText('Ask Work Copilot')).toBeNull();
-    expect(screen.queryByLabelText('Draft title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Ask Work Copilot'));
+    expectAbsent(screen.queryByLabelText('Draft title'));
 
     await openCopilot(user);
     expect(screen.getByRole('button', { name: 'Create task Review launch copy' })).toBeTruthy();
-    expect(screen.queryByText('Create task Secret draft')).toBeNull();
+    expectAbsent(screen.queryByText('Create task Secret draft'));
     expect((screen.getByLabelText('Ask Work Copilot') as HTMLInputElement).value).toBe('');
-    expect(screen.queryByLabelText('Draft title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Draft title'));
     expect(mounted.calls.filter((call) => !call.key.startsWith('GET '))).toEqual([]);
   });
 
@@ -77,7 +78,7 @@ describe('API Work Copilot session and responsive UI', () => {
         'Phone draft',
       );
       await user.click(screen.getByRole('button', { name: 'Close dialog' }));
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expectAbsent(screen.queryByRole('dialog')));
     } finally {
       restore();
     }
@@ -89,7 +90,7 @@ describe('API Work Copilot session and responsive UI', () => {
     await openCopilot(user);
     await ask(user, 'Tolak permintaan ini');
     expect(await screen.findByText(/can't approve, reject or confirm/i)).toBeTruthy();
-    expect(screen.queryByLabelText('Draft title')).toBeNull();
+    expectAbsent(screen.queryByLabelText('Draft title'));
     expect(mounted.calls.filter((call) => !call.key.startsWith('GET '))).toEqual([]);
   });
 });

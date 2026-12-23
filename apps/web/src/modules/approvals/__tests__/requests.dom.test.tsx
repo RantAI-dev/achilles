@@ -1,3 +1,4 @@
+import { expectAbsent } from '../../../test/expectAbsent';
 import { afterEach, describe, expect, it } from 'bun:test';
 import {
   act,
@@ -126,7 +127,7 @@ describe('Requests catalog, intake, and triage', () => {
     expect(screen.getAllByText('Routed to Discovery').length).toBeGreaterThan(0);
     expect(shell.tasks.length).toBe(before.tasks);
     expect(shell.approvals.length).toBe(before.approvals);
-    expect(screen.queryByRole('button', { name: /Open work item/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open work item/ }));
   }, LONG);
 
   it('accepts a team request into one work item and preserves the reporter', async () => {
@@ -198,7 +199,7 @@ describe('Requests catalog, intake, and triage', () => {
     await user.click(screen.getByRole('tab', { name: 'Submitted' }));
     expect(screen.getAllByText('Declined').length).toBeGreaterThan(0);
     expect(screen.getAllByText(/Covered by the handbook/).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Open work item/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open work item/ }));
   }, LONG);
 
   it('moves a request to another team queue and marks a duplicate without adding work', async () => {
@@ -245,7 +246,7 @@ describe('Requests approvals and fulfillment', () => {
     await user.click(screen.getByRole('tab', { name: 'Approvals' }));
     await user.click(await screen.findByRole('button', { name: /Camera stand/ }));
     expect(screen.getByText(/Waiting for Chris Walker/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve request' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Approve request' }));
 
     act(() => shell.switchCurrentUser(chris));
     await waitFor(() =>
@@ -317,8 +318,8 @@ describe('Requests approvals and fulfillment', () => {
       expect(screen.getAllByText('Approved').length).toBeGreaterThan(0)
     );
     expect(screen.getAllByText('Resolved').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Open fulfillment task/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /Open work item/ })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: /Open fulfillment task/ }));
+    expectAbsent(screen.queryByRole('button', { name: /Open work item/ }));
   }, LONG);
 
   it('never allows self-approval even when a chain lists the requester', async () => {
@@ -350,7 +351,7 @@ describe('Requests approvals and fulfillment', () => {
     await user.click(screen.getByRole('tab', { name: 'Approvals' }));
     await user.click(await screen.findByRole('button', { name: /Self approval guard/ }));
     expect(screen.getByText('Self-approval is disabled for this request.')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Approve request' })).toBeNull();
+    expectAbsent(screen.queryByRole('button', { name: 'Approve request' }));
     const result = requests.ops.decideApproval(selfApproval.id, 'approve');
     expect(result.ok).toBe(false);
     expect(result.error).toMatch(/own request/i);
@@ -463,7 +464,7 @@ describe('TeamIntake scope', () => {
     mountTeamIntake('Engineering');
     expect(screen.getByText('Team inbox')).toBeTruthy();
     expect((await screen.findAllByText('Track webinar conversions')).length).toBeGreaterThan(0);
-    expect(screen.queryByText('Create a comparison sheet')).toBeNull();
+    expectAbsent(screen.queryByText('Create a comparison sheet'));
     act(() => shell.switchCurrentUser(userId('David Kim')));
     expect(
       await screen.findByText(
