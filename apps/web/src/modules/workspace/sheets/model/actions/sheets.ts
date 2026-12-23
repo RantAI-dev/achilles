@@ -66,7 +66,7 @@ function full(context: Context, content: Content) {
   if (past(added('cellStyles'), cellStyles, MAX_CELL_STYLES)) return refused('cellStyles');
   if (past(added('rowProps') + added('colProps'), props, MAX_PROPS)) return refused('props');
   if (past(content.merges.length, merges, MAX_MERGES)) return refused('merges');
-  if (past(content.names.length, book.raw.names.size, MAX_NAMES)) return refused('names');
+  if (past(content.names.length, book.roots.names.size, MAX_NAMES)) return refused('names');
   return null;
 }
 
