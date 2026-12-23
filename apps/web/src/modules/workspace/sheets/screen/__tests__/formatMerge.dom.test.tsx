@@ -9,7 +9,7 @@ useGridSize(beforeAll, afterAll);
 const merges = (view: Mounted) => view.serverModel((model) => [...model.view(model.raw.order[0]).merges]);
 
 describe('merge', () => {
-  test('merges an empty or one-value selection at once, and unmerges', async () => {
+  test('merges at once when only the first cell holds something, and unmerges', async () => {
     const view = await mount(room((model) => void model.actions.setCells(model.raw.order[0], [[1, 1, 'first']])));
     await select(view, 1, 1, { row: 2, col: 2 });
     expect(pressed(view, 'Merge cells')).toBe(false);
@@ -34,6 +34,14 @@ describe('merge', () => {
 
   const two = () =>
     room((model) => void model.actions.setCells(model.raw.order[0], [[1, 1, 'first'], [2, 2, 'second']]));
+
+  test('asks first when the only value is not in the first cell, because it would not show', async () => {
+    const view = await mount(room((model) => void model.actions.setCells(model.raw.order[0], [[2, 2, 'second']])));
+    await select(view, 1, 1, { row: 2, col: 2 });
+    await press(view, 'Merge cells');
+    expect(view.queryByRole('dialog', { name: 'Merge cells?' }) !== null).toBe(true);
+    expect(merges(view)).toEqual([]);
+  });
 
   test('asks first when more than one cell holds something, and can be left', async () => {
     const view = await mount(two());
