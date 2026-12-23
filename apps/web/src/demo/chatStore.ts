@@ -140,6 +140,7 @@ export interface WsTicketRecord {
   token: string;
   userId: string;
   orgId: string;
+  assetId: string | null;
   sessionKey: string;
   sessionToken: string | null;
   origin: string | null;
@@ -354,6 +355,7 @@ export class ChatStore {
     token: string;
     userId: string;
     orgId: string;
+    assetId?: string | null;
     sessionKey: string;
     sessionToken: string | null;
     origin: string | null;
@@ -375,6 +377,7 @@ export class ChatStore {
       token: opts.token,
       userId: opts.userId,
       orgId: opts.orgId,
+      assetId: opts.assetId ?? null,
       sessionKey: opts.sessionKey,
       sessionToken: opts.sessionToken,
       origin: opts.origin,

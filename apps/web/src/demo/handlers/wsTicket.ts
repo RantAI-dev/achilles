@@ -10,7 +10,7 @@ function extractOrigin(headersInit: HeadersInit | undefined): { valid: boolean; 
   return { valid: true, value: lower };
 }
 
-export function handleWsTicket(ctx: RequestContext): Response {
+export function issueWsTicket(ctx: RequestContext, assetId: string | null): Response {
   const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
   if (!auth.ok) return auth.response;
 
@@ -29,6 +29,7 @@ export function handleWsTicket(ctx: RequestContext): Response {
     token: ticket,
     userId: auth.caller.userId,
     orgId: auth.caller.orgId,
+    assetId,
     sessionKey,
     sessionToken,
     origin: origin.value,
@@ -43,4 +44,8 @@ export function handleWsTicket(ctx: RequestContext): Response {
     ctx.requestId,
     { 'Cache-Control': 'no-store' }
   );
+}
+
+export function handleWsTicket(ctx: RequestContext): Response {
+  return issueWsTicket(ctx, null);
 }
