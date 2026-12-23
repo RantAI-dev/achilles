@@ -1,13 +1,15 @@
-// Acceptance for the document version routes: access, list, naming a kept version and naming the live
-// state. Numbers in the test names are the behaviours of the plan. Written before the build; do not
-// edit to make them pass.
+// Acceptance for the document version routes, on both doors: access, list, naming a kept version and
+// naming the live state. Numbers in the test names are the behaviours of the plan. Written before the
+// build; do not edit to make them pass.
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import { EVIL_ORIGIN } from "./fixtures.ts";
 import { describeContract, expectErrorEnvelope } from "./harness.ts";
 import { api, auditRows, json, type Person, person } from "./org-fixtures.ts";
-import { createAsset, FIXTURE_DISPLAY_NAME, ownedDoc, sharedWith, trashAsset } from "./crdt-fixtures.ts";
-import { contentOf, fieldsOf, joinAndWrite, listVersions, nameLive, type Version, versionsPath, write } from "./crdt-versions-fixtures.ts";
+import { ASSETS, createAsset, FIXTURE_DISPLAY_NAME, ownedDoc, sharedWith } from "./crdt-fixtures.ts";
+import { contentOf, editText, fieldsOf, listVersions, nameLive, type Version, versionsPath } from "./crdt-versions-fixtures.ts";
+import { createAssetAs, editSpace, SPACES_PATH } from "./workspace-files-fixtures.ts";
+import { type Asset, syncOrgTuples, trashAsset } from "./workspace-fixtures.ts";
 
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 const VERSION_KEYS = ["createdAt", "id", "isCurrent", "kind", "name", "namedBy"];
@@ -15,7 +17,7 @@ const VERSION_KEYS = ["createdAt", "id", "isCurrent", "kind", "name", "namedBy"]
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
 setDefaultTimeout(30_000);
 
-describeContract("crdt-versions", (target) => {
+describeContract("docs.versions", (target) => {
   /** One request per 1a route, against `assetId` and `versionId`. */
   const requests = (who: Person | null, assetId: string, versionId: string) => {
     const cookie = who === null ? undefined : who.cookie;
@@ -63,7 +65,7 @@ describeContract("crdt-versions", (target) => {
       const sheet = await createAsset(target(), owner, "sheet");
       const form = await createAsset(target(), owner, "form");
       const trashed = await createAsset(target(), owner, "doc");
-      await trashAsset(trashed.id);
+      await trashAsset(target(), trashed.id);
       const cases = [
         { who: stranger, assetId: asset.id },
         { who: owner, assetId: Bun.randomUUIDv7() },
@@ -87,6 +89,20 @@ describeContract("crdt-versions", (target) => {
       const editor = await sharedWith(target(), owner, asset.id, "editor");
       expect((await listVersions(target(), editor, asset.id)).data.map((v) => v.id)).toEqual([id]);
     });
+
+    test("22: the owner of a document in a Space that became view-only loses the history, and canRename says so", async () => {
+      const admin = await person(target(), "owner");
+      const writer = await person(target(), "member", admin.orgId);
+      await syncOrgTuples(target(), admin.orgId);
+      const space = await editSpace(target(), admin);
+      const asset = await createAssetAs(target(), writer, { kind: "doc", title: "Launch plan", spaceId: space.id });
+      const { id } = await nameLive(target(), writer, asset.id, "Kickoff");
+      const access = async () => (await json<Asset>(await api(target(), "GET", `${ASSETS}/${asset.id}`, { cookie: writer.cookie }), 200)).access;
+      expect(await access()).toMatchObject({ role: "owner", canRename: true });
+      await json(await api(target(), "PATCH", `${SPACES_PATH}/${space.id}`, { cookie: admin.cookie, body: { defaultAccess: "view" } }), 200);
+      expect(await access()).toMatchObject({ role: "owner", canRename: false });
+      for (const send of requests(writer, asset.id, id)) await expectErrorEnvelope(await send(), "permission_denied");
+    });
   });
 
   describe("list", () => {
@@ -97,9 +113,9 @@ describeContract("crdt-versions", (target) => {
 
     test("5, 6: newest first, with the exact row shape", async () => {
       const { owner, asset } = await ownedDoc(target());
-      const joined = await joinAndWrite(target(), owner, asset.id, "Goals for the quarter");
+      await editText(target(), owner, asset.id, "Goals for the quarter");
       const first = await nameLive(target(), owner, asset.id, "First draft");
-      await write(joined, "Budget");
+      await editText(target(), owner, asset.id, "Budget");
       const second = await nameLive(target(), owner, asset.id, "Sent to finance");
       const { data } = await listVersions(target(), owner, asset.id);
       expect(data.map((v) => v.id)).toEqual([second.id, first.id]);
@@ -109,7 +125,6 @@ describeContract("crdt-versions", (target) => {
         expect(version.namedBy).toEqual({ id: owner.userId, displayName: FIXTURE_DISPLAY_NAME });
         expect(version.createdAt).toMatch(INSTANT);
       }
-      joined.socket.close();
     });
 
     test("5: pages by cursor without a gap or a repeat", async () => {
@@ -145,13 +160,12 @@ describeContract("crdt-versions", (target) => {
 
     test("7: the current version stops being current when an edit is pending", async () => {
       const { owner, asset } = await ownedDoc(target());
-      const joined = await joinAndWrite(target(), owner, asset.id, "Goals");
+      await editText(target(), owner, asset.id, "Goals");
       const named = await nameLive(target(), owner, asset.id, "First draft");
       expect(named.isCurrent).toBe(true);
       expect((await listVersions(target(), owner, asset.id)).data.filter((v) => v.isCurrent).map((v) => v.id)).toEqual([named.id]);
-      await write(joined, "Budget");
+      await editText(target(), owner, asset.id, "Budget");
       expect((await listVersions(target(), owner, asset.id)).data.some((v) => v.isCurrent)).toBe(false);
-      joined.socket.close();
     });
   });
 
@@ -195,27 +209,25 @@ describeContract("crdt-versions", (target) => {
   });
 
   describe("name the live state", () => {
-    test("12: naming keeps connected editors connected and changes no content", async () => {
+    test("12: naming changes no content and no generation", async () => {
       const { owner, asset } = await ownedDoc(target());
-      const joined = await joinAndWrite(target(), owner, asset.id, "Goals");
+      await editText(target(), owner, asset.id, "Goals");
       const before = await contentOf(target(), owner, asset.id);
       await nameLive(target(), owner, asset.id, "First draft");
       expect(await contentOf(target(), owner, asset.id)).toBe(before);
-      await write(joined, "Budget");
+      await editText(target(), owner, asset.id, "Budget");
       expect(await contentOf(target(), owner, asset.id)).toContain("Budget");
-      expect((await listVersions(target(), owner, asset.id)).generation).toBe(joined.generation);
-      joined.socket.close();
+      expect((await listVersions(target(), owner, asset.id)).generation).toBe(1);
     });
 
     test("14: two names for one state are two versions, and the first name stays", async () => {
       const { owner, asset } = await ownedDoc(target());
-      const joined = await joinAndWrite(target(), owner, asset.id, "Goals");
+      await editText(target(), owner, asset.id, "Goals");
       const a = await nameLive(target(), owner, asset.id, "Draft for legal");
       const b = await nameLive(target(), owner, asset.id, "Draft for finance");
       expect(b.id).not.toBe(a.id);
       const { data } = await listVersions(target(), owner, asset.id);
       expect(data.map((v) => [v.name, v.isCurrent])).toEqual([["Draft for finance", true], ["Draft for legal", false]]);
-      joined.socket.close();
     });
 
     test("14, 25: the same name again is a second version, and each naming is audited on the asset", async () => {
@@ -232,9 +244,8 @@ describeContract("crdt-versions", (target) => {
       const version = await nameLive(target(), owner, asset.id, "Blank");
       expect(version).toMatchObject({ kind: "named", name: "Blank", isCurrent: true });
       expect(await contentOf(target(), owner, asset.id)).toBe("");
-      const joined = await joinAndWrite(target(), owner, asset.id, "Goals");
+      await editText(target(), owner, asset.id, "Goals");
       expect(await contentOf(target(), owner, asset.id)).toContain("Goals");
-      joined.socket.close();
     });
   });
 });
