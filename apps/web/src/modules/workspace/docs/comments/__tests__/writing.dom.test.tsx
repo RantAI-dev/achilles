@@ -156,6 +156,30 @@ describe('a new comment', () => {
     await waitFor(() => expect(card().getByText('Which hall?')).toBeTruthy());
   }, 20000);
 
+  it('keeps its text when the sheet on a phone closes, until it is cancelled', async () => {
+    const view = (window as unknown as { happyDOM: { setViewport(size: { width: number }): void } }).happyDOM;
+    const width = window.innerWidth;
+    view.setViewport({ width: 390 });
+    try {
+      await openCommented();
+      const open = async () => {
+        selectWords('November');
+        await userEvent.click(await screen.findByRole('button', { name: 'Comment on the selection' }));
+        return field('Comment');
+      };
+      const gone = () => waitFor(() => expect(screen.queryByRole('textbox', { name: 'Comment' }) === null).toBe(true));
+      await userEvent.type(await open(), 'Half a thought');
+      await userEvent.keyboard('{Escape}');
+      await gone();
+      expect((await open()).value).toBe('Half a thought');
+      await userEvent.click(within(composer()!).getByRole('button', { name: 'Cancel' }));
+      await gone();
+      expect((await open()).value).toBe('');
+    } finally {
+      view.setViewport({ width });
+    }
+  }, 20000);
+
   it('keeps its text over a restore and asks for the selection again', async () => {
     const doc = await openCommented();
     selectWords('November');
