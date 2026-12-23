@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { OVERFLOW_REACH } from '../paint';
+import type { Area } from '../types';
 import { draw, num, text, theme, type Call } from './paintScene';
+import { counted, farMerges } from './sheetModel';
 
 /** Grid lines: one device pixel thick rects in the grid line colour, inside the cells. */
 const gridLines = (rects: number[][]) => ({
@@ -249,5 +251,20 @@ describe('sharpness', () => {
     for (const rect of rects(theme.gridLine)) {
       for (const value of rect) expect(Math.abs(value * dpr - Math.round(value * dpr))).toBeLessThan(1e-6);
     }
+  });
+});
+
+describe('merges far from the view', () => {
+  it('cost a frame nothing', () => {
+    const near = { top: 3, left: 2, bottom: 4, right: 3 };
+    const reads = (merges: Area[]) => {
+      const sheet = counted(merges);
+      const spec = { rows: 200_000, cols: 16_384, merges: sheet.merges, cells: { '3,2': text('merged') } };
+      draw(spec);
+      sheet.reset();
+      draw(spec);
+      return sheet.reads();
+    };
+    expect(reads([near, ...farMerges])).toBe(reads([near]));
   });
 });
