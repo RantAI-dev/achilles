@@ -3,7 +3,7 @@
  * the ones that were cut.
  */
 import { canonical } from '../model/styles';
-import type { ActionResult, ActionReturn, Area, SheetView } from '../model/types';
+import type { ActionResult, ActionReturn, Area, RawChange, SheetView } from '../model/types';
 import type { Controller } from '../screen/controller';
 import type { AreaIds } from './lines';
 
@@ -34,31 +34,47 @@ function areaOf(view: SheetView, { rows, cols }: AreaIds): Area | null {
   return { top, left, bottom: top + rows.length - 1, right: left + cols.length - 1 };
 }
 
-/**
- * All that a move takes along: contents, styles and merges, told apart by their place in the area.
- * The stored entries, as the move reads them: a merge hides what a cell under it still holds.
- */
-function printOf(c: Controller, sheet: string, { top, left, bottom, right }: Area): string {
+/** The merges that reach into the area, told apart by their place in it. */
+function mergesIn(c: Controller, sheet: string, { top, left, bottom, right }: Area): unknown[] {
   const view = c.view(sheet);
-  const raw = c.workbook!.model.raw.sheets.get(sheet)!;
-  const cells: unknown[] = [];
-  for (let row = top; row <= bottom; row += 1) {
-    for (let col = left; col <= right; col += 1) {
-      const style = view.styleAt(row, col);
-      cells.push([raw.cells.get(`${view.rowAt(row)}:${view.colAt(col)}`) ?? null, style ? canonical(style) : null]);
-    }
-  }
   const merges: unknown[] = view.merges
     .filter((m) => m.top <= bottom && m.bottom >= top && m.left <= right && m.right >= left)
     .map((m) => [m.top - top, m.left - left, m.bottom - top, m.right - left]);
   // Also the stored merges that another one puts out of force.
-  for (const [first, last] of raw.merges) {
+  for (const [first, last] of c.workbook!.model.raw.sheets.get(sheet)!.merges) {
     const [rowId, colId] = first.split(':');
     const row = view.rowOf(rowId);
     const col = view.colOf(colId);
     if (row !== null && col !== null && row >= top && row <= bottom && col >= left && col <= right) merges.push([row - top, col - left, last]);
   }
-  return JSON.stringify([cells, merges.sort()]);
+  return merges.sort();
+}
+
+/**
+ * All that a move takes along: contents, styles and merges, told apart by their place in the area.
+ * The stored entries, as the move reads them: a merge hides what a cell under it still holds.
+ */
+function printOf(c: Controller, sheet: string, area: Area): string {
+  const view = c.view(sheet);
+  const raw = c.workbook!.model.raw.sheets.get(sheet)!;
+  const cells: unknown[] = [];
+  for (let row = area.top; row <= area.bottom; row += 1) {
+    for (let col = area.left; col <= area.right; col += 1) {
+      const style = view.styleAt(row, col);
+      cells.push([raw.cells.get(`${view.rowAt(row)}:${view.colAt(col)}`) ?? null, style ? canonical(style) : null]);
+    }
+  }
+  return JSON.stringify([cells, mergesIn(c, sheet, area)]);
+}
+
+/** What can change without a change of any cell entry: merges and the styles of whole lines. */
+function frameOf(c: Controller, sheet: string, area: Area, { rows, cols }: AreaIds): string {
+  const raw = c.workbook!.model.raw.sheets.get(sheet)!;
+  return JSON.stringify([
+    rows.map((id) => raw.rowProps.get(id)?.style),
+    cols.map((id) => raw.colProps.get(id)?.style),
+    mergesIn(c, sheet, area),
+  ]);
 }
 
 export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
@@ -66,6 +82,7 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
   const area = () => (c.workbook?.model.raw.order.includes(sheet) ? areaOf(c.view(sheet), ids) : null);
   const first = area();
   const print = first && printOf(c, sheet, first);
+  const frame = first && frameOf(c, sheet, first, ids);
   const intact = () => {
     const now = area();
     return now && printOf(c, sheet, now) === print ? now : null;
@@ -81,6 +98,24 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
     // Before the emit, which would call back here.
     for (const off of offs.splice(0)) off();
     c.emit();
+  };
+  const rows = new Set(ids.rows);
+  const cols = new Set(ids.cols);
+  const held = (key: string) => {
+    const [row, col] = key.split(':');
+    return rows.has(row) && cols.has(col);
+  };
+  /** Ends the mark when changes made here leave something other than what was cut. */
+  const follow = (changes: RawChange[]) => {
+    const here = changes.filter((change) => change.kind === 'book' || change.sheet === sheet);
+    if (here.some((change) => 'set' in change && change.set.some(([key]) => held(key)))) {
+      if (!intact()) end();
+      return;
+    }
+    // No entry of the source changed, so its cells are not read again for what was written elsewhere.
+    if (!here.some((change) => !('set' in change))) return;
+    const now = area();
+    if (!now || frameOf(c, sheet, now, ids) !== frame) end();
   };
   const move = (write: () => ActionReturn): ActionReturn => {
     let wrote = false;
@@ -104,8 +139,8 @@ export function holdCut(c: Controller, sheet: string, ids: AreaIds): Cut {
     });
   };
   offs.push(
-    model.subscribe((_, origin) => {
-      if (origin === 'mine' && !moving && !intact()) end();
+    model.subscribe((changes, origin) => {
+      if (origin === 'mine' && !moving) follow(changes);
     }),
     c.signal.subscribe(() => {
       const { edit } = c.editing;
