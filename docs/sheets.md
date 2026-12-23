@@ -1,0 +1,232 @@
+# Sheets
+
+The contract of a Sheet document for a client. A Sheet is a Yjs document on the same routes and
+socket as a Doc ([realtime.md](realtime.md)). The server checks every update against this page and
+never calculates a formula in the live room.
+
+## The first content
+
+The first content of a Sheet is the seed, `crates/achilles-sheets/tests/fixtures/sheet-seed.v1.bin`:
+one update made by client id 1, holding one sheet of 1,000 rows and 26 columns. An empty document
+reads as the seed. A client that opens an empty Sheet sends exactly these bytes, as their own frame,
+before its first edit. Two clients that do it at once send the same items, so the second is a no-op.
+
+The server refuses any other first content, and refuses new blocks of client id 1 after that. Never
+use client id 1 for your own edits.
+
+## Schema
+
+"Any" is one plain value. No Any holds a buffer or a BigInt.
+
+An **id** is 1 to 16 characters of `[A-Za-z0-9_-]`. The seed and the server's import write ids of at
+most 5 characters. A client makes ids of 8 to 16 characters, random or from its client id, so the two
+never meet. The server checks the shape only.
+
+A **batched list** is an Array whose items are Arrays (batches). The list reads as its batches joined
+in order. In `rows` and `cols` only, a batch may also hold batches among its ids, at most 32 levels
+deep, and they read in place.
+
+- An **id list** is a batched list of id strings.
+- An **entry list** is a batched list of `[key, value]` pairs, each a two-element Any array.
+
+These are all the roots:
+
+| Root | Type | Value |
+|---|---|---|
+| `order` | Array | sheet ids in tab order |
+| `sheets` | Map | sheet id to sheet Map |
+| `styles` | Map | style id to style |
+| `names` | Map | `name` or `sheetId/name` to a formula |
+| `settings` | Map | `locale`, `timeZone`, each 1 to 64 characters of `[A-Za-z0-9_+/-]` |
+
+A defined name is 1 to 255 characters: a letter, `_` or `\`, then letters, digits, `.` and `_`.
+Its key, with the sheet id, is at most 1,024 bytes of UTF-8.
+
+A sheet Map has these keys and no other. The nine nested types (the id lists, the entry lists and
+`merges`) are all made in the update that makes the sheet. The other keys may be missing.
+
+| Key | Type | Value |
+|---|---|---|
+| `name` | Any | 1 to 31 UTF-16 units, none of `` []:*?/\ `` and no control character, no `'` at either end |
+| `state` | Any | `visible` or `hidden` |
+| `color` | Any | `#RRGGBB` |
+| `frozenRows`, `frozenCols` | Any | integer, 0 to 1,000 |
+| `rows`, `cols` | id list | the axis, live and deleted ids |
+| `deletedRows`, `deletedCols` | id list | the ids that are deleted |
+| `rowProps`, `colProps` | entry list | row or column id to a map with any of `size` (above 0, at most 2,500 px), `hidden` (only `true`), `style` (style id) |
+| `cells` | entry list | `rowId:colId` to cell content |
+| `cellStyles` | entry list | `rowId:colId` to a style id |
+| `merges` | Map | `rowId:colId` of the first corner to `rowId:colId` of the last corner |
+
+### Cell content
+
+One of a finite number, a boolean, a string, or an array formula `{"f": formula, "to": "rowId:colId"}`
+with exactly those two keys.
+
+- A string that starts with `=` is a formula.
+- A string that starts with `'` is the literal text after the `'`.
+- Any other string is literal text.
+- An empty string is refused. A cleared cell has no entry.
+- An error constant is the formula `=#N/A`.
+
+Text is at most 32,767 UTF-16 units and a formula at most 8,192.
+
+### Formulas
+
+A formula starts with `=`. Outside `"..."` strings, a backtick opens a reference token that ends at
+the next backtick. The token holds ids, so nobody rewrites a formula when rows move or a sheet is
+renamed.
+
+- A cell is `[sheet!]R,C`, a range `[sheet!]R,C:R,C`, whole columns `[sheet!],C:,C` and whole rows
+  `[sheet!]R,:R,`.
+- `R` is `[$](rowId|#n)` and `C` is `[$](colId|#n)`. `#n` is a fixed 1-based position for a reference
+  past the end of the axis, without leading zeros: 1 to 1,048,576 for a row, 1 to 16,384 for a column.
+- A token without a sheet means the formula's own sheet. A workbook-wide name has none, so such a
+  token there reads as `#REF!`.
+- Write a reference to an unknown sheet as `#REF!`.
+
+`(` and `{` nest at most 64 deep outside strings and never close more than they opened. The only
+control characters are newline and tab. The server checks this form and nothing else: a formula the
+calculator cannot parse is stored and shows an error.
+
+For example, `` =SUM(`r1,c1:r9,c1`)*2 `` doubles the sum of nine rows of one column.
+
+### Styles
+
+A style is an Any map with any of:
+
+- `numFmt` (1 to 255 characters) and `font` (1 to 64 characters);
+- `bold`, `italic`, `underline`, `strike`, `wrap` (only `true`: to turn one off, leave the key out, as
+  for `hidden` of a row or column);
+- `size` (1 to 409);
+- `color`, `fill` (`#RRGGBB`);
+- `align` (`left`, `center`, `right`, `justify`) and `vAlign` (`top`, `middle`, `bottom`);
+- `border`, a map with any of `top`, `right`, `bottom`, `left`, each `{"style": ..., "color"?: "#RRGGBB"}`
+  where `style` is `thin`, `medium`, `thick`, `double`, `dotted` or `dashed`.
+
+The empty map is the plain style. It is how a cell undoes the style of its row or column.
+
+## Writing rules
+
+The server does not enforce these. A client that breaks one loses other people's edits or its own
+undo.
+
+- **W1.** To set a key of an entry list, delete every entry of the key you see and append one to the
+  last batch, in one transaction. To clear the key, only delete. When the last batch holds 256
+  entries, start a new one.
+- **W2.** Create structure (a sheet with its nine nested types, or a batch) in its own transaction,
+  outside the undo manager's tracked origins, and fill it in the next, tracked one. For a new sheet the
+  tracked part is the insert of its id in `order`.
+- **W3.** Never delete structure, also when it is empty, because someone offline may be writing to it.
+  An empty batch costs about 10 bytes. To delete a sheet, take its id out of `order` and delete the
+  entries of its lists, its ids and its merges in the same tracked action.
+- **W4.** No transaction writes more than 512 KiB. Split a larger paste, in row order, and close the
+  undo manager's capture after each part. The UI may undo the parts as one step. A client that was
+  offline sends its own updates one by one, in order, never one merged difference.
+  A transaction that keeps to the following is always within the cost limit below:
+  - the new blocks and the items it deletes number at most 500 together, where a run of values
+    pushed or inserted at one place is one block, and so is one map key set;
+  - each list or map key it writes to holds at most 2,000 items, deleted ones and its own included;
+  - a map key never written before does not count towards the 500, and there are at most 4,000 of
+    them.
+
+  The undo of such a transaction is within the limit too. Split a larger change: deleting many rows
+  or columns takes more than one transaction.
+- **W5.** To insert up to 256 rows or columns, put the ids in the batch that holds the neighbour. For
+  more, or when that batch holds 4,096 ids, insert new batches of at most 1,000 ids at that place in
+  it.
+- **W6.** Do not clean up rows that are deleted or cells that are hidden. Another person's undo or
+  offline work may need them.
+
+Undoing your own write brings back the value before it, also when someone else cleared the cell in
+between, as with a `Y.Map`. When someone else wrote a newer value, that one stays.
+
+## Reading rules
+
+The server (`achilles_sheets::project`) and every client read the same document the same way.
+
+- **R1.** An id list, or `order`, that holds an id twice reads as if only the first one were there. In
+  an entry list the last entry of a key wins.
+- **R2.** A sheet id in `order` without an entry in `sheets` is skipped. An entry of `sheets` that is
+  not in `order` is not part of the workbook. A missing name reads as `Sheet`.
+- **R3.** A row is live when its id is in the axis and not in `deletedRows`. The live rows, counted
+  from 1, are the A1 row numbers. Columns alike.
+- **R4.** A cell, style, prop or merge key whose row or column is not live is not part of the grid.
+- **R5.** A reference to a cell whose id is not live is `#REF!`. In a range, each axis on its own:
+  give both ends their position in the axis list, deleted ids included. `#n` has the position of the
+  n-th live id, or list length + (n - live count) when n is past the live ids. The smaller end moves
+  forward to the next live id and the larger back to the previous one. A position past the list stays.
+  If they cross, or an end's id is not in the list, the range is `#REF!`. A reference into a sheet
+  outside the workbook is `#REF!`.
+- **R6.** A merge whose first corner is not live is dropped. Its last corner shrinks as in R5. A merge
+  whose last corner is before its first, or that covers one cell, is dropped. The rest are taken in
+  order of first row, then first column. One that overlaps a merge already taken, or that would bring
+  the cells covered in the sheet above 1,000,000, is dropped. A cell under a merge, other than its
+  first, is not part of the grid: its entry stays stored and shows again after an unmerge. Its style
+  stays part of the workbook.
+- **R7.** A style id that is not in `styles` reads as no style. The props of a row or column with no
+  field set are left out.
+- **R8.** Sheet names are made unique in tab order. Two names are equal when Rust's
+  `str::to_lowercase` gives the same text for both. A name that equals an earlier one gets ` (2)`,
+  ` (3)` and so on, cut to stay within 31 units, and a cut never splits a character. A web client
+  takes the names from the codec as WebAssembly instead of repeating this. The stored names do not
+  change.
+- **R9.** The `to` of an array formula shrinks as in R5. Arrays are taken in row-major order of their
+  anchors. An array is its anchor cell only when `to` is before the anchor, when it covers more than
+  10,000 cells or would bring the arrays of the workbook above 250,000 cells, when its area holds
+  another cell with an entry, or when it overlaps a merge or an array already taken. An array whose
+  `to` is its own cell counts as one of the 250,000 cells. One that reads as its anchor only for a
+  reason above counts none.
+
+The searchable text of a Sheet is, per sheet in tab order, its name, then the literal texts and
+numbers of the grid in row then column order, with a tab between cells of a row and a newline between
+rows. Formulas and booleans are left out. It is cut at 1 MiB.
+
+## Limits
+
+Reaching a limit exactly is allowed. A limit refuses only an update that adds to what it counts, so a
+client can always delete its way back under one.
+
+| What | Limit |
+|---|---|
+| One update | 1,048,576 bytes |
+| The document | 16,777,216 bytes |
+| Yjs blocks in the document | 500,000 |
+| Live entries of `cells`, of `cellStyles`, and of `rowProps` with `colProps`, each over the workbook | 250,000 |
+| Axis ids in the workbook, live and deleted | 500,000 |
+| Deleted ids in the workbook | 500,000 |
+| Merges in the workbook | 10,000 |
+| Entries of `styles` | 4,000 |
+| Entries of `names` | 2,000 |
+| Rows of one sheet | 200,000 |
+| Columns of one sheet | 16,384 |
+| Items of `order` | 200 |
+| Entries of `sheets` (a sheet once made stays) | 1,000 |
+| Live items of one batch | 8,192 |
+| Cost of one update | 67,108,864 |
+
+The server counts the cost of an update before it applies it. The cost grows with the new blocks,
+the items deleted and the number of blocks in the document. What the document already has, in an
+update sent again, costs nothing. A transaction that follows W4 is within the limit.
+
+The server counts blocks as an estimate and recounts when the estimate passes the limit, so a
+document near it may be refused a little early.
+
+## What closes the socket
+
+The server answers a refused update with close `4400`, after an `ERROR` frame. Discard the local
+document and reload it from `GET /v1/crdt/{assetId}/state`. The third `4400` within five minutes
+refuses your joins to that Sheet for five minutes, with `4429`, so do not send the same update again.
+
+The server refuses:
+
+- a root, key or value this page does not allow, including any XML, text or formatting content;
+- another first content than the seed, and new blocks of client id 1;
+- an update that deletes structure (a sheet Map, one of its nested types or a batch), or writes inside
+  a deleted type;
+- a new sheet without its nine nested types in the same update;
+- an update that takes the document past a limit;
+- an update with a gap in your clocks, or with another user's client id.
+
+A frame longer than `ACHILLES_CRDT_MAX_FRAME_BYTES` closes with `1009`. The other close codes are
+those of every document socket ([realtime.md](realtime.md)).

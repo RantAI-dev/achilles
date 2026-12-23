@@ -1,5 +1,5 @@
-//! Boot wiring of the document sync: one store with the Docs handler, one room manager
-//! over it, the compaction worker on its own shutdown signal, and the revocation tailer
+//! Boot wiring of the document sync: one store with the Docs and Sheets handlers, one room
+//! manager over it, the compaction worker on its own shutdown signal, and the revocation tailer
 //! that rechecks sockets after a permission delete. Shutdown runs in order: the tailer
 //! is signalled first (in `drain_and_join_workers`), the gateway drains its sockets,
 //! the tailer is joined, the rooms drain and checkpoint, and only then does the
@@ -15,12 +15,11 @@ use achilles_collab::config::CollabConfig;
 use achilles_collab::manager::RoomManager;
 use achilles_collab::store::RoomStore;
 use achilles_core::asset_kind::AssetKind;
-use achilles_crdt::{
-    CompactionExtractor, CrdtAssetHandler, CrdtConfig, CrdtStore, run_compaction_worker,
-};
+use achilles_crdt::{CrdtAssetHandler, CrdtConfig, CrdtStore, run_compaction_worker};
 use achilles_docs::DocsHandler;
 use achilles_realtime::gateway::Gateway;
 use achilles_realtime::ticket::TicketStore;
+use achilles_sheets::SheetsHandler;
 use achilles_workspace::{WorkspaceHooks, WorkspaceService};
 use sqlx::PgPool;
 use tokio::sync::{Notify, watch};
@@ -191,18 +190,20 @@ pub fn build(
     shutdown_timeout: Duration,
 ) -> Result<CrdtBoot, ServerError> {
     let docs = Arc::new(DocsHandler::new(pool.clone()));
-    let handler: Arc<dyn CrdtAssetHandler> = docs.clone();
-    let handlers: HashMap<AssetKind, Arc<dyn CrdtAssetHandler>> =
-        HashMap::from([(AssetKind::Doc, handler)]);
+    let sheets = Arc::new(SheetsHandler::new());
+    let handlers: HashMap<AssetKind, Arc<dyn CrdtAssetHandler>> = HashMap::from([
+        (AssetKind::Doc, docs.clone() as Arc<dyn CrdtAssetHandler>),
+        (AssetKind::Sheet, sheets.clone()),
+    ]);
     let store_config = CrdtConfig::default();
     check_handler_limits(&handlers, &store_config)?;
 
     let revocation_pool = pool.clone();
-    let extractor: Arc<dyn CompactionExtractor> = docs;
     let store = Arc::new(
         CrdtStore::new(pool)
             .with_config(store_config)
-            .with_extractor(extractor)
+            .with_extractor(docs)
+            .with_extractor(sheets)
             .with_outbox_wake(notify)
             .with_reservation_releaser(hooks.reservation_releaser().clone()),
     );
@@ -424,6 +425,15 @@ mod tests {
                 }
             ),
             "unexpected error: {err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn docs_and_sheets_are_registered() {
+        let boot = test_boot();
+        assert_eq!(
+            boot.state.handler_kinds,
+            HashSet::from([AssetKind::Doc, AssetKind::Sheet])
         );
     }
 
