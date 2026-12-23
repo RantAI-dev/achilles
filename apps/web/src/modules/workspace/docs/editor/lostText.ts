@@ -52,6 +52,9 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
   const typed = new TypedChars();
   let received: Uint8Array[] = [];
   const unlisten = onReceivedBytes(doc, (update) => received.push(update));
+  // Nothing of one transaction counts for the next.
+  const start = () => (received = []);
+  doc.on('beforeTransaction', start);
   let order = 0;
   /** Stretches taken by remote changes that have not settled yet. */
   let pending: { order: number; text: string; before: number }[] = [];
@@ -150,6 +153,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
 
   doc.on('afterTransaction', read);
   return () => {
+    doc.off('beforeTransaction', start);
     doc.off('afterTransaction', read);
     unlisten();
     if (timer !== null) clock.clearTimeout(timer);

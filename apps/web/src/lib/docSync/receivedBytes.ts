@@ -6,11 +6,20 @@ type Listener = (update: Uint8Array) => void;
 
 const listeners = new WeakMap<Y.Doc, Set<Listener>>();
 
-/** Runs just before an update of the server is applied to `doc`, in the same transaction. */
+/** Runs once an update of the server has been applied to `doc`, before its transaction ends. */
 export function onReceivedBytes(doc: Y.Doc, run: Listener): () => void {
   const known = listeners.get(doc) ?? new Set();
   listeners.set(doc, known.add(run));
   return () => known.delete(run);
 }
 
-export const announceBytes = (doc: Y.Doc, update: Uint8Array): void => listeners.get(doc)?.forEach((run) => run(update));
+/** A listener that fails is reported and passed over: the update is in the document either way. */
+export function announceBytes(doc: Y.Doc, update: Uint8Array): void {
+  for (const run of listeners.get(doc) ?? []) {
+    try {
+      run(update);
+    } catch (error) {
+      console.error('A listener for received bytes failed', error);
+    }
+  }
+}

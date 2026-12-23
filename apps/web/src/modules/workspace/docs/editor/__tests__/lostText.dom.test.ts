@@ -1,6 +1,8 @@
 // Text a person typed that went with a block somebody else changed at the same moment.
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import type { PmNode } from '../../../../../lib/docCodec';
+import { onReceivedBytes } from '../../../../../lib/docSync/receivedBytes';
+import { applyServerBytes } from '../../../../../lib/docSync/serverBytes';
 import { detachDom } from '../../../../../test/dom';
 import { block, caret, loaded, openDom, p, type } from './helpers';
 import { pair, pass, sync, type Person } from './pair';
@@ -197,4 +199,26 @@ test('text moved into a block that was deleted at the same moment is reported', 
   expect(a.editor.getText()).not.toContain('world');
   pass(a, 1000);
   expect(a.lost).toEqual([[' world']]);
+});
+
+/** Somebody else deletes the first block. */
+const drop = ({ editor }: Person) => editor.view.dispatch(editor.state.tr.delete(0, editor.state.doc.child(0).nodeSize));
+
+describe('updates as they may arrive', () => {
+  test('one that cannot be read leaves the editor working', async () => {
+    const [a] = await two(p('hello'), p('end'));
+    expect(applyServerBytes(a.doc, [new Uint8Array([255, 255, 255, 255, 255])])).toBe(false);
+    typeAfter(a, 'hello', ' world');
+    expect(a.editor.getText()).toContain('hello world');
+  });
+
+  test('a listener that fails does not fail the update', async () => {
+    const [a, b] = await two(p('hello'), p('end'));
+    onReceivedBytes(a.doc, () => {
+      throw new Error('listener');
+    });
+    typeAfter(b, 'hello', ' there');
+    expect(applyServerBytes(a.doc, b.out.splice(0))).toBe(true);
+    expect(a.editor.getText()).toContain('hello there');
+  });
 });
