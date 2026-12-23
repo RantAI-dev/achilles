@@ -3,16 +3,20 @@ import React, { useSyncExternalStore } from 'react';
 import { LiveSessionNotices } from '../../../components/live-status/LiveSessionNotices';
 import { LiveStatusLine } from '../../../components/live-status/LiveStatusLine';
 import { loginPathFor } from '../../../auth/paths';
+import { cn } from '../../../lib/cn';
+import { useIsPhone } from '../../../lib/phone';
 import type { DocSession } from '../../../lib/docSync/types';
 import { useAchilles } from '../../../store/AchillesContext';
 import { blocksToText } from './blocksToText';
 import { DocRecovery } from './DocRecovery';
 import { useDocSession } from './docSessions';
+import { DocToolbar } from './DocToolbar';
 import type { DocPartContext } from './editor/parts';
 import { EditorNotices } from './EditorNotices';
 import { EditorLoadFailed } from './LiveDocScreen';
 import { PartSlot, useRail } from './PartSlots';
 import { ScreenMenu } from './ScreenMenu';
+import { TEXT_STYLES } from './textStyles';
 import { useDocEditor } from './useDocEditor';
 
 export interface DocScreenProps {
@@ -36,6 +40,12 @@ const OpenDocument: React.FC<{ session: DocSession; me: DocPartContext['me'] }> 
   const { host, editor, notices, dismiss } = useDocEditor(context);
   const partProps = editor ? { ...context, editor, snapshot } : null;
   const rail = useRail(partProps);
+  const phone = useIsPhone();
+  const toolbar = partProps && snapshot.role === 'editor' && (
+    <DocToolbar editor={partProps.editor} editable={snapshot.editable && partProps.editor.isEditable} atFoot={phone}>
+      <PartSlot slot="Toolbar" props={partProps} />
+    </DocToolbar>
+  );
   // The button that was pressed goes away with its notice.
   const thenToText = (act: () => void) => () => {
     act();
@@ -51,6 +61,7 @@ const OpenDocument: React.FC<{ session: DocSession; me: DocPartContext['me'] }> 
         </>
       }
     >
+      {!phone && toolbar}
       <LiveSessionNotices
         snapshot={snapshot}
         noun="document"
@@ -65,11 +76,16 @@ const OpenDocument: React.FC<{ session: DocSession; me: DocPartContext['me'] }> 
       <div className="flex min-h-0 flex-1">
         <div className="relative min-w-0 flex-1 overflow-y-auto">
           {/* The editor draws into it; React gives it no children. */}
-          <div ref={host} className="mx-auto w-full max-w-3xl px-4 py-6 md:px-10" hidden={snapshot.doc === null} />
+          <div
+            ref={host}
+            className={cn('mx-auto w-full max-w-3xl px-4 py-6 md:px-10', TEXT_STYLES)}
+            hidden={snapshot.doc === null}
+          />
           {partProps && <PartSlot slot="Overlay" props={partProps} />}
         </div>
         {rail.panel}
       </div>
+      {phone && toolbar}
     </Frame>
   );
 };
