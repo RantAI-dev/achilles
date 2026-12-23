@@ -54,6 +54,13 @@ export function createCalcClient({
   /** The one careful retry since a person's last change was posted is used up. */
   let recovered = false;
   let destroyed = false;
+  /** The last finished calculation was careful, so the next ones are too: it kept the engine alive. */
+  let careful = false;
+  let runningCareful = false;
+  /** A formula was set or cleared since changes last went out, so a calculation in full is worth a try. */
+  let recheck = false;
+  /** The cells that hold a formula. */
+  const formulas = new CellMap<true>();
   /** No state has been marked stale since `load`. */
   let unmarked = false;
   let locale: string | undefined;
@@ -115,6 +122,7 @@ export function createCalcClient({
 
   const send = (port: CalcPort, message: ToWorker, ms: number) => {
     running = message.version;
+    runningCareful = message.careful;
     arm(ms);
     port.post(message);
   };
@@ -129,10 +137,18 @@ export function createCalcClient({
     changed.set(sheet, key, true);
   };
 
+  const noteFormula = (sheet: string, key: string, cell: StoredCell | null) => {
+    const formula = cell !== null && !isPlain(cell);
+    if (formula || formulas.get(sheet, key)) recheck = true;
+    if (formula) formulas.set(sheet, key, true);
+    else formulas.delete(sheet, key);
+  };
+
   /** Loads a new worker with the present state, which holds every change made so far. */
-  function start(careful: boolean): void {
+  function start(withCare: boolean): void {
     unschedule();
     pending = [];
+    recheck = false;
     try {
       const port = startWorker();
       worker = port;
@@ -150,9 +166,11 @@ export function createCalcClient({
         for (const [id, sheet] of state.sheets) for (const [key, cell] of sheet.cells) markStale(id, key, cell);
         unmarked = false;
       }
+      formulas.clear();
+      for (const [id, sheet] of state.sheets) for (const [key, cell] of sheet.cells) if (!isPlain(cell)) formulas.set(id, key, true);
       unconfirmed.clear();
       for (const [sheet, key] of values.entries()) unconfirmed.set(sheet, key, true);
-      if (worker === port) send(port, { kind: 'load', book: state.book, sheets: state.sheets, version, careful }, loadCapMs);
+      if (worker === port) send(port, { kind: 'load', book: state.book, sheets: state.sheets, version, careful: withCare }, loadCapMs);
     } catch {
       fail();
     }
@@ -185,8 +203,10 @@ export function createCalcClient({
       const changes = pending;
       pending = [];
       recovered = false;
+      const withCare = careful && !recheck;
+      recheck = false;
       try {
-        send(worker, { kind: 'changes', changes, version, careful: false }, timeCapMs);
+        send(worker, { kind: 'changes', changes, version, careful: withCare }, timeCapMs);
       } catch {
         fail();
       }
@@ -198,6 +218,7 @@ export function createCalcClient({
     disarm();
     running = null;
     failed = false;
+    careful = runningCareful;
     shown = done;
     for (const [sheet, key] of unconfirmed.entries()) {
       values.delete(sheet, key);
@@ -262,7 +283,12 @@ export function createCalcClient({
       for (const change of changes) {
         pending.push(change);
         if (change.kind === 'book') locale = change.value.locale;
-        else if (change.kind === 'cells') for (const [key, cell] of change.set) markStale(change.sheet, key, cell);
+        else if (change.kind === 'cells') {
+          for (const [key, cell] of change.set) {
+            markStale(change.sheet, key, cell);
+            noteFormula(change.sheet, key, cell);
+          }
+        }
       }
       schedule();
       tell();

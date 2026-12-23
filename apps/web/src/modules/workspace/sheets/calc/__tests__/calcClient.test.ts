@@ -240,19 +240,15 @@ describe('failures', () => {
     world.set(['r2:c1', 3]);
     await world.run();
     expect(world.last().received.map((message) => message.kind)).toEqual(['load', 'changes']);
-    expect(world.last().received[1]).toMatchObject({ careful: false, changes: [{ set: [['r2:c1', 3]] }] });
+    expect(world.last().received[1]).toMatchObject({ careful: true, changes: [{ set: [['r2:c1', 3]] }] });
     expect(world.read('r2:c1')).toEqual(value(3));
   });
 
-  test('an engine that throws is replaced by a careful one, and the next change is calculated in full', async () => {
+  test('an engine that throws is replaced by a careful one', async () => {
     const world = await opened([['r1:c1', '=boom']]);
     expect(world.workers).toHaveLength(2);
     expect(world.read('r1:c1')).toEqual(value({ error: '#CAREFUL' }, '#CAREFUL'));
     expect(world.client.getSnapshot().status).toBe('ready');
-    world.set(['r1:c1', 1]);
-    await world.run();
-    expect(world.last().received.at(-1)).toMatchObject({ kind: 'changes', careful: false });
-    expect(world.workers).toHaveLength(2);
   });
 
   test('drops values of cells that a new worker no longer has', async () => {
@@ -387,6 +383,98 @@ describe('failures', () => {
     }
     expect(world.workers).toHaveLength(2);
     expect(world.client.getSnapshot().status).toBe('failed');
+  });
+});
+
+describe('after a careful calculation succeeded', () => {
+  type World = Awaited<ReturnType<typeof opened>>;
+  /** The first worker stops at `=boom`, so the second one has calculated with care. */
+  const careful = (cells: [string, StoredCell][] = [], options: HarnessOptions = {}) => opened([['r1:c1', '=boom'], ...cells], options);
+  const nextCare = async (world: World, ...cells: [string, StoredCell | null][]) => {
+    const before = world.last().received.length;
+    const worker = world.last();
+    world.set(...cells);
+    await world.run();
+    const sent = worker.received[before];
+    return sent.kind === 'changes' && sent.careful;
+  };
+
+  test('later changes are calculated with care on the same worker', async () => {
+    const world = await careful();
+    expect(await nextCare(world, ['r2:c1', 1])).toBe(true);
+    expect(await nextCare(world, ['r3:c1', 'a'], ['r2:c1', null])).toBe(true);
+    world.change({ kind: 'cellStyles', sheet: 's1', set: [['r3:c1', 'bold']] });
+    await world.run();
+    expect(world.last().received.at(-1)).toMatchObject({ careful: true });
+    expect(world.workers).toHaveLength(2);
+    expect(world.read('r1:c1')).toEqual(value({ error: '#CAREFUL' }, '#CAREFUL'));
+  });
+
+  test('a formula that is set gets one normal try, with the usual recovery', async () => {
+    const world = await careful();
+    expect(await nextCare(world, ['r2:c1', '=sum'])).toBe(false);
+    expect(world.workers).toHaveLength(3);
+    expect(world.last().received[0]).toMatchObject({ kind: 'load', careful: true });
+    expect(world.client.getSnapshot().status).toBe('ready');
+    expect(await nextCare(world, ['r3:c1', 1])).toBe(true);
+    expect(world.workers).toHaveLength(3);
+  });
+
+  test('so does an array formula', async () => {
+    const world = await careful();
+    expect(await nextCare(world, ['r2:c1', { f: '=sum', to: 'r3:c1' }])).toBe(false);
+  });
+
+  test.each<[string, StoredCell | null]>([['cleared', null], ['overwritten with a number', 5]])(
+    'a formula that is %s gets one, and without it the care ends',
+    async (_how, cell) => {
+      const world = await careful();
+      expect(await nextCare(world, ['r1:c1', cell])).toBe(false);
+      expect(await nextCare(world, ['r2:c1', 1])).toBe(false);
+      expect(world.workers).toHaveLength(2);
+    },
+  );
+
+  test('a formula that was there when the worker was loaded counts, and one set later', async () => {
+    const world = await careful([['r2:c1', '=sum']]);
+    expect(await nextCare(world, ['r2:c1', 3])).toBe(false);
+    expect(world.workers).toHaveLength(3);
+    // The cell holds no formula any more.
+    expect(await nextCare(world, ['r2:c1', 4])).toBe(true);
+    await nextCare(world, ['r3:c1', '=sum']);
+    expect(world.workers).toHaveLength(4);
+    expect(await nextCare(world, ['r3:c1', null])).toBe(false);
+  });
+
+  test('a formula set while the careful worker calculates is tried after it', async () => {
+    const world = await opened([['r1:c1', 1]]);
+    world.document.apply([{ kind: 'cells', sheet: 's1', set: [['r1:c1', '=boom']] }]);
+    world.last().crash();
+    world.set(['r2:c1', '=sum']);
+    await world.run();
+    expect(world.workers[1].received.map((message) => message.kind === 'changes' && message.careful)).toEqual([false, false]);
+  });
+
+  test('retry and load calculate in full again', async () => {
+    for (const again of ['retry', 'load'] as const) {
+      const world = await careful();
+      world.document.apply([{ kind: 'cells', sheet: 's1', set: [['r1:c1', 1]] }]);
+      world.client[again]();
+      expect(world.last().received[0]).toMatchObject({ kind: 'load', careful: false });
+      await world.run();
+      expect(await nextCare(world, ['r2:c1', 2])).toBe(false);
+    }
+  });
+
+  test('also when that calculation was the try of a failed client', async () => {
+    const world = await careful([], { prepare: (worker, index) => index === 1 && (worker.hangs = true) });
+    world.clock.advance(LOAD_CAP);
+    await world.run();
+    expect(world.client.getSnapshot().status).toBe('failed');
+    world.set(['r2:c1', 1]);
+    await world.run();
+    expect(world.client.getSnapshot().status).toBe('ready');
+    expect(await nextCare(world, ['r2:c1', 2])).toBe(true);
   });
 });
 
