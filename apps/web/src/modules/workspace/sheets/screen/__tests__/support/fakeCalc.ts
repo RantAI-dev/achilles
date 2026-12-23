@@ -21,13 +21,12 @@ export class FakeCalc implements CalcClient {
   isStale(sheet: string, key: string): boolean {
     return this.stale.has(`${sheet}/${key}`);
   }
-  getSnapshot(): CalcSnapshot {
-    return this.snapshot;
-  }
-  subscribe(run: (changed: { sheet: string; keys: string[] }[]) => void): () => void {
+  // Handed to React on their own, so they hold on to `this`.
+  getSnapshot = (): CalcSnapshot => this.snapshot;
+  subscribe = (run: (changed: { sheet: string; keys: string[] }[]) => void): (() => void) => {
     this.listeners.add(run);
-    return () => this.listeners.delete(run);
-  }
+    return () => void this.listeners.delete(run);
+  };
   retry(): void {}
   destroy(): void {
     this.listeners.clear();

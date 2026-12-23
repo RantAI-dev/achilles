@@ -1,9 +1,9 @@
 /** The line at the foot: what the selected numbers make, and what is not going as usual. */
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Button } from '../../../../components/ui/button';
 import { FORMULAS_UNAVAILABLE } from './cellContent';
 import type { Controller } from './controller';
-import { selectedSummary } from './selectedSummary';
+import { useSelectedSummary } from './useSelectedSummary';
 
 /** A calculation shorter than this is not worth a word. */
 const MOMENT_MS = 500;
@@ -32,14 +32,7 @@ export function StatusLine({ controller }: { controller: Controller }) {
   const calculation = useSyncExternalStore(calc.subscribe, calc.getSnapshot);
   const { status } = calculation;
   const calculating = useSlow(status === 'loading' || status === 'calculating');
-  const { area } = controller.selection();
-  const several = area.top !== area.bottom || area.left !== area.right;
-  const { sheetId, changes } = controller;
-  // Not on every keystroke of an edit: the selection may hold very many cells.
-  const summary = useMemo(
-    () => (several ? selectedSummary(model, calc, sheetId, area) : null),
-    [model, calc, calculation, sheetId, area, changes],
-  );
+  const summary = useSelectedSummary(controller, controller.selection().area);
   const number = formatter(model.raw.locale);
   const { progress } = controller;
   const noFormulas = controller.text.getSnapshot() === 'failed';
