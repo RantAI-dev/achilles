@@ -88,6 +88,24 @@ fn each_mark_is_its_run_property() {
 }
 
 #[test]
+fn a_code_run_keeps_its_marks_only_under_a_link() {
+    let all = ["code", "bold", "italic", "underline", "strike"];
+    let linked_code = json!({ "type": "text", "text": "l", "marks": [{ "type": "code" },
+        { "type": "bold" }, { "type": "link", "attrs": { "href": "https://example.com/" } }] });
+    // The schema keeps other marks off a code run, so the document is one that never passed it.
+    let written = write(&unchecked(json!([node(
+        "paragraph",
+        json!([marked("a", &all), marked("b", &["code"]), linked_code])
+    )])));
+    assert_eq!(
+        body_of(&written),
+        "<w:p><w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/></w:rPr><w:t>ab</w:t></w:r>\
+         <w:hyperlink r:id=\"rId2\"><w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/><w:b/></w:rPr>\
+         <w:t>l</w:t></w:r></w:hyperlink></w:p>"
+    );
+}
+
+#[test]
 fn neighbours_with_equal_marks_share_a_run() {
     assert_eq!(
         body(json!([node(
@@ -159,6 +177,32 @@ fn a_link_address_is_cleaned_before_it_is_written() {
     assert!(
         part(&written, "word/_rels/document.xml.rels").contains("Target=\"https://example.com/x\"")
     );
+}
+
+#[test]
+fn a_link_address_is_written_as_a_uri_reference() {
+    let target = |href: &str| {
+        let written = write(&doc(json!([node("paragraph", json!([linked("a", href)]))])));
+        let relationships = part(&written, "word/_rels/document.xml.rels");
+        let (_, rest) = relationships.split_once("Target=\"https:").unwrap();
+        format!("https:{}", rest.split('"').next().unwrap())
+    };
+    assert_eq!(
+        target("https://example.com/a b|c\\d^e{f}g<h>i\"j`k"),
+        "https://example.com/a%20b%7Cc%5Cd%5Ee%7Bf%7Dg%3Ch%3Ei%22j%60k"
+    );
+    // An escape already there stays; a percent sign that starts none is escaped.
+    assert_eq!(
+        target("https://example.com/%41%2f?a=100%&b=%zz%4"),
+        "https://example.com/%41%2f?a=100%25&amp;b=%25zz%254"
+    );
+    assert_eq!(
+        target("https://example.com/\u{e9}\u{20ac}"),
+        "https://example.com/%C3%A9%E2%82%AC"
+    );
+    assert_eq!(target("https://\u{fffe}"), "https://%20");
+    let held = "https://u@[::1]:8/-._~!$'()*+,;=:@?q#f";
+    assert_eq!(target(held), held);
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Inline content to runs and hyperlinks.
 
 use std::borrow::Cow;
+use std::fmt::Write as _;
 
 use achilles_doc_codec::{PmMark, PmNode, validate_url};
 use serde_json::Value;
@@ -29,6 +30,18 @@ impl Look {
             strike: has("strike"),
             underline: has("underline"),
             code: has("code"),
+        }
+    }
+
+    /// What the run shows. Code that is not a link loses the marks beside it.
+    fn shown(self, linked: bool) -> Self {
+        if self.code && !linked {
+            Self {
+                code: true,
+                ..Self::default()
+            }
+        } else {
+            self
         }
     }
 }
@@ -84,8 +97,28 @@ fn address(href: &str) -> Address {
     } else if cleaned.starts_with(['/', '#']) {
         Address::Internal
     } else {
-        Address::External(cleaned)
+        Address::External(uri_reference(&clean(&cleaned)))
     }
+}
+
+/// The address as a relationship `Target` may hold it: every byte a URI reference (RFC 3986)
+/// may not hold is percent-encoded. An escape already there is kept.
+fn uri_reference(address: &str) -> String {
+    let bytes = address.as_bytes();
+    let mut written = String::with_capacity(bytes.len());
+    for (at, &byte) in bytes.iter().enumerate() {
+        let escape = byte == b'%'
+            && bytes
+                .get(at + 1..at + 3)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit));
+        if escape || byte.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=".contains(&byte) {
+            written.push(char::from(byte));
+        } else {
+            // Writing to a `String` cannot fail.
+            let _ = write!(written, "%{byte:02X}");
+        }
+    }
+    written
 }
 
 impl State {
@@ -137,8 +170,8 @@ impl State {
 }
 
 fn runs(w: &mut XmlWriter, pieces: &[Piece<'_>], linked: bool) {
-    for run in pieces.chunk_by(|a, b| a.look == b.look) {
-        let Some(look) = run.first().map(|piece| piece.look) else {
+    for run in pieces.chunk_by(|a, b| a.look.shown(linked) == b.look.shown(linked)) {
+        let Some(look) = run.first().map(|piece| piece.look.shown(linked)) else {
             continue;
         };
         let text: String = run.iter().map(|piece| piece.text.as_ref()).collect();

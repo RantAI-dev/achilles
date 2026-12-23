@@ -271,7 +271,7 @@ fn markup_in_text_and_attributes_is_escaped() {
     assert!(document.contains("w:tooltip=\"&lt;&amp;&quot;&gt;\""));
     assert!(
         part(&written, "word/_rels/document.xml.rels")
-            .contains("Target=\"https://example.com/?a=&lt;&amp;&quot;\"")
+            .contains("Target=\"https://example.com/?a=%3C&amp;%22\"")
     );
     let mut reader = XmlReader::new(document.as_bytes(), &[]).unwrap();
     while reader.next_node().unwrap() != Node::Eof {}
