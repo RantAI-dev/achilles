@@ -239,6 +239,11 @@ required-features = ["pg-tests"]
 name = "slide_document_pg"
 required-features = ["pg-tests"]
 
+# Comments on a deck; doc_comments_pg.rs is protected.
+[[test]]
+name = "slide_comments_pg"
+required-features = ["pg-tests"]
+
 # Blob routes on uploads in parts that are not ready, against an in-process router.
 [[test]]
 name = "multipart_blob_routes_pg"
