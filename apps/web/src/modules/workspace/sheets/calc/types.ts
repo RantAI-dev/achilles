@@ -59,7 +59,10 @@ export interface SheetText {
   /** `=A1+1` typed in a sheet to the stored form with ids. An error is a formula that cannot be read. */
   toStable(text: string, sheet: string): { ok: string } | { error: 'syntax' | 'tooLong' };
   toA1(stored: string, sheet: string): string;
-  /** Called with the new structure while the old one is still set: the typed text, finished or not, with its references moved. */
+  /**
+   * Called with the new structure while the old one is still set: the typed text, finished or not, with its references moved.
+   * One reference alone comes back as exactly one, `#REF!` included: held structure changes are applied that way.
+   */
   retarget(text: string, sheet: string, caret: number, next: SheetStructure): { text: string; caret: number };
 }
 

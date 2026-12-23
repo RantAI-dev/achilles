@@ -210,3 +210,35 @@ describe('loading', () => {
     expect([opened, seen.length]).toEqual([1, 1]);
   });
 });
+
+// The screen hands `retarget` one reference at a time and puts what comes back in its place.
+describe('one reference that is moved', () => {
+  const moved = (reference: string, next: SheetStructure, from = structure()) => {
+    text.setStructure(from);
+    const formula = `=${reference}`;
+    return text.retarget(formula, 's1', formula.length, next);
+  };
+  const alone = (reference: string) => ({ text: `=${reference}`, caret: reference.length + 1 });
+
+  test.each([
+    ['a dead one', '#REF!', inserted, '#REF!'],
+    ['a cell that is deleted', 'A2', structure({ deletedRows: ['r2'] }), '#REF!'],
+    ['a range with one dead end', 'A2:A4', structure({ deletedRows: ['r2'] }), 'A2:A3'],
+    ['a range with its other end dead', 'A2:A4', structure({ deletedRows: ['r4'] }), 'A2:A3'],
+    ['a range with nothing left', 'A2:A3', structure({ deletedRows: ['r2', 'r3'] }), '#REF!'],
+    ['a sheet renamed to a name that needs quotes', 'Data!B3', structure({}, 'Q1 plan'), "'Q1 plan'!B3"],
+    ['a range of such a sheet', 'Data!A1:B2', structure({}, "It's (new)"), "'It''s (new)'!A1:B2"],
+    ['a whole column', 'B:B', structure({ cols: ['c0', 'c1', 'c2', 'c3', 'c4'] }), 'C:C'],
+    ['a whole column that is deleted', 'B:B', structure({ deletedCols: ['c2'] }), '#REF!'],
+    ['a whole column of another sheet', 'Data!B:B', structure({}, 'Q1 plan'), "'Q1 plan'!B:B"],
+  ])('comes back as one: %s', (_what, reference, next, written) => {
+    expect(moved(reference, next)).toEqual(alone(written));
+  });
+
+  test('also under a quoted sheet name, and with a sheet that is gone', () => {
+    const quoted = structure({}, 'Q1 plan');
+    const without: SheetStructure = { book: book(['s1']), sheets: [['s1', held('Sheet1')]] };
+    expect(moved("'Q1 plan'!B3", structure(), quoted)).toEqual(alone('Data!B3'));
+    expect(moved("'Q1 plan'!B3", without, quoted)).toEqual(alone('#REF!'));
+  });
+});
