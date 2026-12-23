@@ -10,15 +10,42 @@ const TYPING_MS = 500;
 export interface History extends DeckHistory {
   /** The origin of the transactions of an action that undo takes back. */
   readonly origin: unknown;
-  /** The transactions `write` makes are one step, and `write` calls `cut` before each. */
-  step(write: () => void): void;
+  /** The transactions `write` makes are one step, and `write` calls `cut` before each. Gives the step's number. */
+  step(write: () => void): number;
   destroy(): void;
 }
 
-/** Structure is never taken back: only plain values, and text as the text binding takes it. */
+/**
+ * A required key that is not fixed (W4). Where two people wrote it at once, taking the own value back
+ * deletes it and writes nothing in its place, and the server refuses a thing without it.
+ */
+function isRequired(item: Y.Item): boolean {
+  const key = item.parentSub;
+  const map = item.parent;
+  if (key === null || !(map instanceof Y.Map) || !map._item) return false;
+  const held = map._item.parent as Y.AbstractType<unknown>;
+  // Where the thing is gone and cannot be asked what it is, every test below keeps the value.
+  switch (held._item ? held._item.parentSub : 'pages') {
+    case 'pages': {
+      const type = map.get('type');
+      return key === 'pos' || (key === 'parent' && type !== 'master') || ((key === 'colors' || key === 'fonts') && type !== 'slide' && type !== 'layout');
+    }
+    case 'elements': {
+      const kind = map.get('kind');
+      return key === 'pos' || (key === 'geom' && kind !== 'line' && kind !== 'image') || ((key === 'frame' || key === 'image') && !map.has('ph'));
+    }
+    case 'rows':
+    case 'cols':
+      return key === 'pos' || key === 'size';
+    default:
+      return false;
+  }
+}
+
+/** Structure and required values are never taken back: other plain values, and text as the text binding takes it. */
 function mayDelete(item: Y.Item): boolean {
   const content = item.content;
-  if (!(content instanceof Y.ContentType)) return true;
+  if (!(content instanceof Y.ContentType)) return !isRequired(item);
   const type: Y.AbstractType<unknown> = content.type;
   // What still holds another person's text stays: `_length` counts what is not deleted.
   if (type instanceof Y.XmlText) return type._length === 0;
@@ -81,7 +108,8 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
   return {
     origin,
     step(write) {
-      current = ++made;
+      const action = ++made;
+      current = action;
       try {
         write();
       } finally {
@@ -89,6 +117,7 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
         manager.stopCapturing();
         tell();
       }
+      return action;
     },
     undo: () => replay('undo'),
     redo: () => replay('redo'),
