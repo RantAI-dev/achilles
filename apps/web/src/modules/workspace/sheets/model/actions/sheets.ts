@@ -1,25 +1,13 @@
 // The tabs: adding, duplicating, renaming, deleting, moving, colouring and hiding sheets.
 import * as Y from 'yjs';
 import { newId } from '../ids';
-import {
-  BATCH_IDS,
-  MAX_AXIS_IDS,
-  MAX_CELL_STYLES,
-  MAX_CELLS,
-  MAX_MERGES,
-  MAX_NAMES,
-  MAX_ORDER,
-  MAX_PROPS,
-  MAX_SHEET_NAME_UTF16,
-  MAX_SHEETS,
-  TRANSACTION_ITEMS,
-} from '../limits';
+import { BATCH_IDS, MAX_SHEET_NAME_UTF16, TRANSACTION_ITEMS } from '../limits';
 import type { Step, Write } from '../plan';
+import { type Adds, full } from '../room';
 import { copiedFormula } from '../shiftTokens';
 import { ENTRY_LISTS, ID_LISTS, type SheetMirror } from '../sheetMirror';
 import type { AxisProps, StoredCell } from '../types';
 import { cellRefusal } from '../validate';
-import { axisIds } from './lines';
 import { type Context, type Planned, type Prepared, refused } from './plan';
 
 const SEED_ROWS = 1_000;
@@ -30,7 +18,7 @@ const BARRED = /[[\]:*?/\\`\p{Cc}]/u;
 export const validName = (name: string): boolean =>
   name.length > 0 && name.length <= MAX_SHEET_NAME_UTF16 && !BARRED.test(name) && !name.startsWith("'") && !name.endsWith("'");
 
-const work = (run: () => void, items = 1, tracked = true, bytes = 0): Step => ({ kind: 'work', tracked, items, bytes, run });
+const work = (run: () => void, items = 1, tracked = true, bytes = 0, adds?: Adds): Step => ({ kind: 'work', tracked, items, bytes, adds, run });
 
 /** The visible sheets of the workbook. */
 const visible = ({ book }: Context): string[] => book.raw.order.filter((id) => book.raw.sheets.get(id)?.state === 'visible');
@@ -46,27 +34,22 @@ interface Content {
 }
 
 /** Why the workbook has no room for another sheet with this content. */
-function full(context: Context, content: Content) {
-  const { book } = context;
-  if (book.all.size + 1 > MAX_SHEETS || book.roots.order.length + 1 > MAX_ORDER) return refused('sheets');
-  if (axisIds(context) + content.rows.length + content.cols.length > MAX_AXIS_IDS) return refused('axisIds');
-  let cells = 0;
-  let cellStyles = 0;
-  let props = 0;
-  let merges = 0;
-  for (const sheet of book.all.values()) {
-    cells += sheet.cells.items;
-    cellStyles += sheet.cellStyles.items;
-    props += sheet.rowProps.items + sheet.colProps.items;
-    merges += sheet.raw.merges.size;
+function roomFor({ book }: Context, content: Content) {
+  const count = (list: (typeof ENTRY_LISTS)[number]) => content.entries[list]?.length ?? 0;
+  const needed: Adds = [
+    ['sheets', 1],
+    ['tabs', 1],
+    ['axisIds', content.rows.length + content.cols.length],
+    ['cells', count('cells')],
+    ['cellStyles', count('cellStyles')],
+    ['props', count('rowProps') + count('colProps')],
+    ['merges', content.merges.length],
+    ['names', content.names.length],
+  ];
+  for (const [what, more] of needed) {
+    const reason = full(book, what, more);
+    if (reason) return refused(reason);
   }
-  const added = (list: (typeof ENTRY_LISTS)[number]) => content.entries[list]?.length ?? 0;
-  const past = (more: number, held: number, max: number) => more > 0 && held + more > max;
-  if (past(added('cells'), cells, MAX_CELLS)) return refused('cells');
-  if (past(added('cellStyles'), cellStyles, MAX_CELL_STYLES)) return refused('cellStyles');
-  if (past(added('rowProps') + added('colProps'), props, MAX_PROPS)) return refused('props');
-  if (past(content.merges.length, merges, MAX_MERGES)) return refused('merges');
-  if (past(content.names.length, book.roots.names.size, MAX_NAMES)) return refused('names');
   return null;
 }
 
@@ -106,7 +89,7 @@ function makeSheet({ book }: Context, id: string, content: Content, after: strin
     // One batch a piece, so that the ids of a long sheet go out in updates of bounded size.
     ...axes.flatMap(({ batches }) =>
       batches.map(({ batch, ids }) =>
-        work(() => batch.push(ids), 1, false, ids.reduce((bytes, held) => bytes + held.length + 3, 0)),
+        work(() => batch.push(ids), 1, false, ids.reduce((bytes, held) => bytes + held.length + 3, 0), [['axisIds', ids.length]]),
       ),
     ),
   ];
@@ -114,16 +97,24 @@ function makeSheet({ book }: Context, id: string, content: Content, after: strin
     const writes = content.entries[list];
     if (writes) steps.push({ kind: 'entries', sheet: id, list, writes });
   }
-  for (const [first, last] of content.merges) steps.push(work(() => (map.get('merges') as Y.Map<string>).set(first, last)));
+  for (const [first, last] of content.merges) {
+    steps.push(work(() => (map.get('merges') as Y.Map<string>).set(first, last), 1, true, 0, [['merges', 1]]));
+  }
   for (const [key, formula] of content.names) {
-    steps.push(work(() => book.roots.names.set(key, formula), 1, true, key.length + formula.length));
+    steps.push(work(() => book.roots.names.set(key, formula), 1, true, key.length + formula.length, [['names', 1]]));
   }
   steps.push(
-    work(() => {
-      const { order } = book.roots;
-      const at = after === null ? -1 : order.toArray().indexOf(after);
-      order.insert(at < 0 ? order.length : at + 1, [id]);
-    }),
+    work(
+      () => {
+        const { order } = book.roots;
+        const at = after === null ? -1 : order.toArray().indexOf(after);
+        order.insert(at < 0 ? order.length : at + 1, [id]);
+      },
+      1,
+      true,
+      0,
+      [['tabs', 1]],
+    ),
   );
   return steps;
 }
@@ -140,7 +131,7 @@ export function addSheet(context: Context, name: string): Prepared {
     names: [],
   };
   return {
-    plan: () => full(context, content) ?? { steps: makeSheet(context, id, content, null), sheet: id },
+    plan: () => roomFor(context, content) ?? { steps: makeSheet(context, id, content, null), sheet: id },
   };
 }
 
@@ -220,7 +211,7 @@ export function duplicateSheet(context: Context, sourceId: string, name: string)
         const reason = cellRefusal(value as StoredCell);
         if (reason) return refused(reason);
       }
-      return full(context, content) ?? { steps: makeSheet(context, id, content, sourceId), sheet: id };
+      return roomFor(context, content) ?? { steps: makeSheet(context, id, content, sourceId), sheet: id };
     },
   };
 }

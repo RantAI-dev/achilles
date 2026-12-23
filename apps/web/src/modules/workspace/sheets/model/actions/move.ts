@@ -4,6 +4,7 @@ import type * as Y from 'yjs';
 import { MAX_CELL_STYLES, MAX_CELLS } from '../limits';
 import { overlaps } from '../mergeBoxes';
 import type { Step, Write } from '../plan';
+import { full } from '../room';
 import type { SheetMirror } from '../sheetMirror';
 import { type Grids, moveReferences, type MovedFrom } from '../shiftTokens';
 import { canonical, styleId } from '../styles';
@@ -67,12 +68,12 @@ function mergeSteps({ from, to, source, target }: Move): Step[] | Refusal {
   const down = target.top - source.top;
   const along = target.left - source.left;
   const deletes = [...gone].flatMap(([sheet, keys]) =>
-    [...keys].map((key): Step => ({ kind: 'work', tracked: true, items: 1, bytes: 0, run: () => merges(sheet).delete(key) })),
+    [...keys].map((key): Step => ({ kind: 'work', tracked: true, items: 1, bytes: 0, adds: [['merges', -1]], run: () => merges(sheet).delete(key) })),
   );
   const sets = moving.map((area): Step => {
     const first = `${to.rows.at(area.top + down)}:${to.cols.at(area.left + along)}`;
     const last = `${to.rows.at(area.bottom + down)}:${to.cols.at(area.right + along)}`;
-    return { kind: 'work', tracked: true, items: 2, bytes: 0, run: () => merges(to).set(first, last) };
+    return { kind: 'work', tracked: true, items: 2, bytes: 0, adds: [['merges', 1]], run: () => merges(to).set(first, last) };
   });
   return [...deletes, ...sets];
 }
@@ -230,12 +231,9 @@ function plan(context: Context, move: Move): Planned {
   const grows = (kind: 'cells' | 'cellStyles', changes: [SheetMirror, Write[]][]) => {
     let added = 0;
     for (const [sheet, writes] of changes) {
-      for (const [key, value] of writes) added += (value === null ? 0 : 1) - sheet[kind].holding(key).length;
+      for (const [key, value] of writes) added += (value === null ? 0 : 1) - sheet[kind].count(key);
     }
-    if (added <= 0) return false;
-    let held = 0;
-    for (const sheet of book.all.values()) held += sheet[kind].items;
-    return held + added > (kind === 'cells' ? MAX_CELLS : MAX_CELL_STYLES);
+    return full(book, kind, added) !== null;
   };
   if (grows('cells', [[to, targetCells], [from, clearedCells]])) return refused('cells');
   if (grows('cellStyles', [[to, targetStyles], [from, clearedStyles]])) return refused('cellStyles');
@@ -246,6 +244,7 @@ function plan(context: Context, move: Move): Planned {
       tracked: false,
       items: 1,
       bytes: canonical(style).length + id.length,
+      adds: [['styles', 1]],
       run: () => book.setStyle(id, style),
     }),
   );
