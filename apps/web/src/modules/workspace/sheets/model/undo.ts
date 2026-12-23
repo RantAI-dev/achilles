@@ -15,6 +15,8 @@ export class History {
     this.manager = new Y.UndoManager([roots.order, roots.sheets, roots.names, roots.settings], {
       trackedOrigins: new Set([tracked]),
       captureTimeout: 0,
+      // Undo puts no name back when two people renamed the sheet at once; then the present one stays.
+      deleteFilter: ({ parentSub, parent }) => !(parentSub === 'name' && (parent as Y.AbstractType<unknown>).parent === roots.sheets),
     });
     this.manager.on('stack-item-added', ({ stackItem }) => stackItem.meta.set('action', this.current));
   }
