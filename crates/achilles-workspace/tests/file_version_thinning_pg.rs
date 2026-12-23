@@ -27,7 +27,9 @@ use achilles_workspace::files::{
     FileVersionThinningLimits, FileVersionThinningOutcome, FileVersionThinningReport,
     run_file_version_thinning_once,
 };
-use achilles_workspace::storage::{Contributors, PgBlobQuotaGuard, reconcile_org};
+use achilles_workspace::storage::{
+    Contributors, PgBlobQuotaGuard, RefDelta, apply_ref_deltas, lock_org_storage, reconcile_org,
+};
 use pg::TestDb;
 use sqlx::{PgConnection, PgPool, Postgres, Transaction};
 use tokio::task::JoinHandle;
@@ -408,6 +410,126 @@ async fn a_cancel_of_an_old_versions_upload_during_the_delete_waits_and_both_end
     .await
     .unwrap();
     assert_eq!(reclaims, 1, "the cancel finds the reclaim of the pass");
+    assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
+    db.finish().await;
+}
+
+/// Version 1 is far past the rule when the pass finds it, and `sql` moves it to the edge.
+async fn goes_at_the_edge(sql: &'static str) {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (org, asset) = one_to_go(pool).await;
+
+    let done = pass(pool, &UnderTheLock::run(sql), Duration::from_secs(30)).await;
+
+    assert_eq!((done.failed, done.deleted), (0, 1));
+    assert_eq!(numbers(pool, asset).await, [2]);
+    assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
+    db.finish().await;
+}
+
+#[tokio::test]
+async fn a_version_superseded_exactly_30_days_ago_goes() {
+    goes_at_the_edge(
+        "UPDATE workspace_file_versions SET superseded_at = now() - interval '30 days' \
+         WHERE version_number = 1",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_version_unpinned_exactly_24_hours_ago_goes() {
+    goes_at_the_edge(
+        "UPDATE workspace_file_versions SET unpinned_at = now() - interval '24 hours' \
+         WHERE version_number = 1",
+    )
+    .await;
+}
+
+/// The counts of every blob of `org`, and its active and trashed bytes.
+async fn ledger(conn: &mut PgConnection, org: Uuid) -> (Vec<(Uuid, i32, i32)>, (i64, i64)) {
+    let refs = sqlx::query_as(
+        "SELECT blob_id, live_ref_count, trashed_ref_count FROM workspace_blob_refs \
+         WHERE org_id = $1 ORDER BY blob_id",
+    )
+    .bind(org)
+    .fetch_all(&mut *conn)
+    .await
+    .unwrap();
+    let bytes = sqlx::query_as(
+        "SELECT active_blob_bytes, trashed_blob_bytes FROM workspace_org_storage WHERE org_id = $1",
+    )
+    .bind(org)
+    .fetch_one(conn)
+    .await
+    .unwrap();
+    (refs, bytes)
+}
+
+/// The live file keeps a live count on the blob, so the ledger would accept that the pass takes
+/// one away. Only the look at Trash under the lock keeps the versions.
+#[tokio::test]
+async fn a_trashed_file_keeps_an_old_version_whose_blob_a_live_file_uses() {
+    let db = TestDb::new().await;
+    let pool = &db.pool;
+    let (org, asset) = one_to_go(pool).await;
+    sqlx::raw_sql(
+        "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id) \
+             SELECT gen_random_uuid(), org_id, 'file', 'floor-plan-copy.jpg', owner_id \
+             FROM workspace_assets; \
+         INSERT INTO workspace_file_versions (id, org_id, asset_id, version_number, blob_id) \
+             SELECT gen_random_uuid(), c.org_id, c.id, 1, v.blob_id \
+             FROM workspace_assets c, workspace_file_versions v \
+             WHERE c.title = 'floor-plan-copy.jpg' AND v.version_number = 1; \
+         UPDATE workspace_assets a SET current_file_version_id = v.id \
+             FROM workspace_file_versions v \
+             WHERE v.asset_id = a.id AND a.title = 'floor-plan-copy.jpg'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    reconcile_org(pool, org).await.unwrap();
+    let mut trash = pool.begin().await.unwrap();
+    sqlx::query("SELECT 1 FROM workspace_assets WHERE id = $1 FOR UPDATE")
+        .bind(asset)
+        .execute(&mut *trash)
+        .await
+        .unwrap();
+    let passing = passing(pool, NoopLegalHoldGuard);
+    wait_for_the_pass(&mut trash, &passing).await;
+    sqlx::query(
+        "UPDATE workspace_assets SET trashed_at = now(), purge_at = now() + interval '30 days' \
+         WHERE id = $1",
+    )
+    .bind(asset)
+    .execute(&mut *trash)
+    .await
+    .unwrap();
+    lock_org_storage(&mut trash, org).await.unwrap();
+    let blobs: Vec<Uuid> =
+        sqlx::query_scalar("SELECT blob_id FROM workspace_file_versions WHERE asset_id = $1")
+            .bind(asset)
+            .fetch_all(&mut *trash)
+            .await
+            .unwrap();
+    let deltas = blobs.into_iter().map(|blob_id| RefDelta {
+        blob_id,
+        size_bytes: 200,
+        live: -1,
+        trashed: 1,
+    });
+    apply_ref_deltas(&mut trash, org, &deltas.collect::<Vec<_>>())
+        .await
+        .unwrap();
+    let before = ledger(&mut trash, org).await;
+    trash.commit().await.unwrap();
+
+    assert_eq!(passing.await.unwrap(), FileVersionThinningReport::default());
+
+    assert_eq!(numbers(pool, asset).await, [1, 2]);
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(ledger(&mut conn, org).await, before);
+    drop(conn);
     assert!(!reconcile_org(pool, org).await.unwrap().has_drift());
     db.finish().await;
 }
