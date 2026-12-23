@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bot, Globe, Users } from 'lucide-react';
+import { Bot, Globe, LayoutList, Users } from 'lucide-react';
 import { useAccess } from '../../api/AccessProvider';
 import { useDepartments } from '../../api/queries/useDepartments';
 import { useDirectory, useExternalContacts } from '../../api/queries/useContacts';
@@ -7,6 +7,7 @@ import { useUserGroups } from '../../api/queries/useUserGroups';
 import { cn } from '../../lib/cn';
 import { canViewAgent } from '../../lib/permissions';
 import { useAchilles } from '../../store/AchillesContext';
+import { TeamIcon } from '../tasks/workTeams/TeamIcon';
 import { effectiveContactsTab, isContactsTabVisible } from './contactsAccess';
 import { useContactsStore } from './contactsStore';
 import type { DepartmentNode } from './departmentTree';
@@ -159,9 +160,10 @@ export const ContactsSidebarSection: React.FC = () => {
             <div className="space-y-0.5">
               {hasWorkDirectory && (
                 <button type="button" aria-current={teamsDirectory ? 'page' : undefined}
-                  className="w-full rounded-md px-3 py-2 text-left text-sm hover:bg-hover aria-[current=page]:bg-muted"
+                  className={itemClass(teamsDirectory)}
                   onClick={go('teams', { selectedTeamId: null, teamsDirectory: true })}>
-                  Browse all teams
+                  <LayoutList className="h-4 w-4 shrink-0 opacity-80" />
+                  <span className="truncate">Browse all teams</span>
                 </button>
               )}
               {teams.map((team) => {
@@ -174,6 +176,7 @@ export const ContactsSidebarSection: React.FC = () => {
                     onClick={go('teams', { selectedTeamId: team.id, teamsDirectory: false })}
                     className={itemClass(active)}
                   >
+                    <TeamIcon name={team.name} />
                     <span className="truncate">{team.name}</span>
                     <Count n={teamMemberIds(team).length} />
                   </button>

@@ -70,7 +70,7 @@ export function contextName(contexts: readonly WorkContext[], key: ContextKey | 
   return contexts.find((c) => c.key === key)?.name ?? key.replace(/^(product|project):/, '');
 }
 
-export const ContextGlyph: React.FC<{ context: WorkContext | undefined; className?: string }> = ({ context, className }) => {
+export const ContextGlyph: React.FC<{ context: Pick<WorkContext, 'key'> | undefined; className?: string }> = ({ context, className }) => {
   const isProduct = context?.key.startsWith('product:') ?? false;
   const Icon = isProduct ? Box : FolderKanban;
   const tone = toneClass(isProduct ? 'purple' : 'blue');
