@@ -139,11 +139,16 @@ fn three_people_who_were_offline_all_pass() {
     }
 }
 
-/// The deck with `t1` of 75 rows and 75 columns, and a cell at every crossing.
+/// The deck with `t1` of 75 rows and 75 columns, and a cell with a fill at every crossing.
 fn full_table() -> Vec<u8> {
     let server = Client::new(SERVER, &deck());
     server.edit(|txn, roots| {
         let cells = roots.table(txn, "cells");
+        let filled = with(cell_entries(), "fill", val(json!({"type": "none"})));
+        for key in ["r1:c1:n1", "r2:c1:n2"] {
+            let cell = map_at(txn, &cells, key);
+            cell.insert(txn, "fill", any(&json!({"type": "none"})));
+        }
         for row in 3..=MAX_LIVE_ROWS {
             let id = format!("r{row}");
             make(txn, &roots.table(txn, "rows"), &id, track_entries());
@@ -155,7 +160,7 @@ fn full_table() -> Vec<u8> {
         for row in 1..=MAX_LIVE_ROWS {
             for col in 1..=MAX_LIVE_COLS {
                 if col > 1 || row > 2 {
-                    make(txn, &cells, &format!("r{row}:c{col}:n"), cell_entries());
+                    make(txn, &cells, &format!("r{row}:c{col}:n"), filled.clone());
                 }
             }
         }
@@ -163,7 +168,7 @@ fn full_table() -> Vec<u8> {
     state_of(&server.doc)
 }
 
-/// A fill set on `count` cells of the full table, and its undo, each taken by a room whose
+/// A fill over `count` filled cells of the full table, and its undo, each taken by a room whose
 /// block lists are `longer`. Each room is built from storage, so no count of it is taken again.
 fn fill_and_undo(count: usize, longer: usize) {
     let bytes = full_table();
@@ -174,7 +179,7 @@ fn fill_and_undo(count: usize, longer: usize) {
     });
     undo.expand_scope(&client.doc, &client.roots.pages);
     undo.include_origin(EDIT);
-    let room = |bytes: &[u8]| {
+    let room = |bytes: &[u8], longer: usize| {
         let mut room = Room::load(bytes);
         lengthen_lists(&mut *room.state, u32::try_from(longer).unwrap());
         room
@@ -189,23 +194,27 @@ fn fill_and_undo(count: usize, longer: usize) {
             cell.insert(txn, "fill", any(&json!({"type": "none"})));
         }
     });
-    let mut first = room(&bytes);
+    // The longer lists count, so the cases below say something about them.
+    let long = cost_of(&mut room(&bytes, longer), &fill);
+    let short = cost_of(&mut room(&bytes, 0), &fill);
+    assert!(long > short, "{long} {short}");
+    let mut first = room(&bytes, longer);
     taken(&mut first, &fill, "fill");
     let filled = first.snapshot();
     undo.undo_blocking();
     let sent = client.drain();
     assert_eq!(sent.len(), 1, "undo");
-    taken(&mut room(&filled), &sent[0], "undo");
+    taken(&mut room(&filled, longer), &sent[0], "undo");
 }
 
 #[test]
-fn a_fill_of_every_cell_of_a_full_table_and_its_undo_pass() {
+fn a_fill_over_every_filled_cell_of_a_full_table_passes_with_long_lists() {
     fill_and_undo(MAX_LIVE_ROWS * MAX_LIVE_COLS, 100_000);
 }
 
 /// The places of one transaction by W11.
 #[test]
-fn a_fill_of_500_cells_and_its_undo_pass_in_the_largest_document() {
+fn a_fill_over_500_filled_cells_passes_in_the_largest_document() {
     fill_and_undo(500, MAX_BLOCKS);
 }
 
