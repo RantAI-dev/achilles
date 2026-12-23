@@ -9,6 +9,8 @@ export interface Run {
   large: boolean;
   steps: Generator<number, Refusal | void>;
   result: ActionResult;
+  /** Why the rest may not be written, asked after each pause. */
+  halt?(): Refusal | null;
   /** Called when the run ends, also when the rest is dropped. */
   end(): void;
 }
@@ -88,6 +90,8 @@ export class Runner {
         this.options.onProgress?.(next.value, run.total);
         await pause();
         if (this.barred()) return { dropped: true };
+        const reason = run.halt?.();
+        if (reason) return { dropped: true, reason };
       }
       if (!next.value) this.options.onProgress?.(run.total, run.total);
       return ended(run, next.value);
