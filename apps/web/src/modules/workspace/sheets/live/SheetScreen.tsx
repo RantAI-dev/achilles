@@ -7,6 +7,7 @@ import type { DocSession } from '../../../../lib/docSync/types';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useDocSession } from '../../docs/docSessions';
 import { EditorLoadFailed } from '../../docs/LiveDocScreen';
+import { createSheetClipboard } from '../paste/sheetClipboard';
 import { SheetEditor } from '../screen/SheetEditor';
 import type { SheetEditorProps, SheetLeave } from '../screen/types';
 import { keepLostText, personEpoch } from './lostText';
@@ -32,6 +33,7 @@ const Frame: React.FC<FrameProps> = ({ bar, menu, children }) => (
 const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> = ({ session, me }) => {
   const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const [text] = useState(createSheetText);
+  const [clipboard] = useState(createSheetClipboard);
   useEffect(() => nameSheetsAs(session.assetId, () => text.shownNames?.()), [session, text]);
   const grid = useRef<HTMLDivElement>(null);
   const leave = useRef<SheetLeave>(null);
@@ -68,6 +70,7 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
           session={session}
           me={me}
           text={text}
+          clipboard={clipboard}
           leave={leave}
           onLost={(lost) => keepLostText(lost, epoch)}
         />
