@@ -80,7 +80,10 @@ function mendInside(schema: Schema, node: Y.XmlFragment, type: NodeType): boolea
   if (type.name === 'table') {
     const spans = node.toArray().map((row) => {
       if (!(row instanceof Y.XmlElement) || row.nodeName !== 'tableRow') return [1];
-      return elements(row).map((cell) => Number(cell.getAttribute('rowspan')) || 1);
+      const cells = elements(row);
+      // A row with anything in it stays: loose text would go with it.
+      if (cells.length === 0 && !holdsNothing(row)) return [1];
+      return cells.map((cell) => Number(cell.getAttribute('rowspan')) || 1);
     });
     for (const row of bareRows(spans).reverse()) node.delete(row, 1);
   }
@@ -121,6 +124,7 @@ export function mending({ doc, clock, random, onBroken, onMended }: MendingOptio
             };
             const mend = () => {
               timer = null;
+              if (view.isDestroyed) return;
               tried = true;
               const { schema } = view.state;
               doc.transact(() => mendInside(schema, doc.getXmlFragment('default'), schema.topNodeType), MEND_ORIGIN);
@@ -130,6 +134,8 @@ export function mending({ doc, clock, random, onBroken, onMended }: MendingOptio
               if (isBroken(view.state) !== broken) {
                 broken = !broken;
                 (broken ? onBroken : onMended)?.();
+                // The one who was told may have destroyed the editor.
+                if (view.isDestroyed) return;
               }
               if (!broken || !editor.options.editable) cancel();
               else if (timer === null && !tried) {
