@@ -97,6 +97,7 @@ export const OfficeImportDialog: React.FC<OfficeImportDialogProps> = ({ kind, sp
   const inProgress = state.phase === 'starting' || (state.phase === 'job' && !finished);
   const assetId = job?.status === 'succeeded' ? job.resultAssetId : null;
   const view = `${state.phase}/${job?.status ?? ''}`;
+  const canRetry = state.phase === 'error' && state.canRetry;
 
   // A button that left the screen takes the focus with it: put it on the next step's button.
   useEffect(() => {
@@ -180,7 +181,7 @@ export const OfficeImportDialog: React.FC<OfficeImportDialogProps> = ({ kind, sp
             )}
             {(state.phase === 'error' || finished) && (
               <>
-                <Button ref={assetId ? undefined : primaryRef} variant="ghost" size="sm" onClick={close}>
+                <Button ref={assetId || canRetry ? undefined : primaryRef} variant="ghost" size="sm" onClick={close}>
                   {assetId ? 'Done' : 'Close'}
                 </Button>
                 {assetId === null && (
@@ -188,8 +189,8 @@ export const OfficeImportDialog: React.FC<OfficeImportDialogProps> = ({ kind, sp
                     Choose another file
                   </Button>
                 )}
-                {state.phase === 'error' && state.canRetry && (
-                  <Button size="sm" onClick={() => void run.retry()}>
+                {canRetry && (
+                  <Button ref={primaryRef} size="sm" onClick={() => void run.retry()}>
                     Try again
                   </Button>
                 )}

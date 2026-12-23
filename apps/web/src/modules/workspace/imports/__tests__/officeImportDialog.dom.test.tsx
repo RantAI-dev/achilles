@@ -123,6 +123,8 @@ describe('importing a file', () => {
     await pick(fileNamed('Report.docx'));
     expect(screen.getByRole('alert').textContent).toBe(importErrorText('unavailable'));
     expect(server.blobDeletes()).toHaveLength(0);
+    // The keyboard is left on the way forward, not on Close.
+    expect(document.activeElement?.textContent).toBe('Try again');
 
     await press('Try again');
     expect(server.starts()).toHaveLength(2);
