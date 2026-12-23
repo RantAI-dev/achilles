@@ -12,6 +12,7 @@ use std::time::Duration;
 use sqlx::{PgConnection, PgPool};
 use tokio::sync::watch;
 
+use crate::cleanup::staged_ids;
 use crate::error::BlobError;
 use crate::guards::BlobQuotaGuard;
 use crate::pass_lock::{run_every, run_locked};
@@ -243,15 +244,20 @@ async fn drain_key(
     }
 }
 
-/// Whether any live row names `key`. One statement on purpose: a table added here joins it with
+/// Whether any live row names `key`. A pending row has no `storage_key` yet, so its staged object
+/// is named by the ids in the key. One statement on purpose: a table added here joins it with
 /// `OR EXISTS`, because two separate reads would miss a key that moves between the tables.
 async fn key_is_named(pool: &PgPool, key: &str) -> Result<bool, BlobError> {
-    Ok(
-        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM blobs WHERE storage_key = $1)")
-            .bind(key)
-            .fetch_one(pool)
-            .await?,
+    let (org_id, blob_id) = staged_ids(key).unzip();
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM blobs WHERE storage_key = $1) \
+             OR EXISTS (SELECT 1 FROM blobs WHERE org_id = $2 AND id = $3 AND status = 'pending')",
     )
+    .bind(key)
+    .bind(org_id)
+    .bind(blob_id)
+    .fetch_one(pool)
+    .await?)
 }
 
 async fn delete_from_store(
@@ -265,9 +271,9 @@ async fn delete_from_store(
         return Err("the key is outside blobs/ and uploads/".to_owned());
     }
     if let Some(upload_id) = claim.upload_id.as_deref() {
-        // An upload the store no longer has is already a success there.
         match tokio::time::timeout(timeout, store.abort_multipart(key, upload_id)).await {
-            Ok(Ok(())) => {}
+            // An upload the store no longer has needs no abort.
+            Ok(Ok(()) | Err(StoreError::NoSuchUpload)) => {}
             Ok(Err(err)) => return Err(err.to_string()),
             Err(_elapsed) => return Err("aborting the upload timed out".to_owned()),
         }
