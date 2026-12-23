@@ -135,7 +135,7 @@ export class FakeTransport implements Transport {
       }
       return undefined as T;
     }
-    if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
+    if (req.method === 'PUT' && req.path.split('?')[0].endsWith('/thumbnail')) {
       if (this.thumbnailGate) await this.thumbnailGate;
       const failure = this.thumbnailFailures.shift();
       if (failure) throw failure;

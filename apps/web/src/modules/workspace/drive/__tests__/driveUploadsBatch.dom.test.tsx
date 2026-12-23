@@ -36,7 +36,7 @@ function distinctListReads(recorded: RecordedRequest[]): number {
 }
 
 function thumbnailPuts(recorded: RecordedRequest[]): number {
-  return recorded.filter((r) => r.method === 'PUT' && r.path.endsWith('/thumbnail')).length;
+  return recorded.filter((r) => r.method === 'PUT' && r.path.split('?')[0].endsWith('/thumbnail')).length;
 }
 
 /**
@@ -156,7 +156,7 @@ function failingThumbnailRuntime(recorded: RecordedRequest[], failAt: number): {
   let refusedPath: string | null = null;
   const transport: Transport = {
     async request(req) {
-      if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
+      if (req.method === 'PUT' && req.path.split('?')[0].endsWith('/thumbnail')) {
         attempts += 1;
         if (attempts === failAt) refusedPath = req.path;
         if (req.path === refusedPath) {
