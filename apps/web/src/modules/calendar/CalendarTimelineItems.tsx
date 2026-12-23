@@ -3,7 +3,8 @@ import { Popover } from '@base-ui/react/popover';
 import { occurrenceKey } from './calendarOccurrence';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatInstantRange, type CalendarBusyBlock, type CalendarViewEvent } from './calendarMappers';
-import { BusyPopoverBody, EventPopoverBody } from './EventPopoverContent';
+import { BusyPopoverBody } from './BusyPopoverBody';
+import { EventPopoverBody } from './EventPopoverContent';
 import { COLOR_BAR, COLOR_STYLES, TONE_BLOCK, TONE_BLOCK_NOW, toneClass } from '../../lib/calendarTone';
 import {
   layoutSegments,
@@ -263,7 +264,7 @@ export const CalendarTimelineItems: React.FC<CalendarTimelineItemsProps> = ({
               <Popover.Positioner side="right" sideOffset={8} align="start" className="z-40">
                 <Popover.Popup className={EVENT_POPOVER_SURFACE}>
                   {busy ? (
-                    <BusyPopoverBody busy={busy} viewerTimeZone={timeZone} />
+                    <BusyPopoverBody busy={busy} viewerTimeZone={timeZone} onClose={() => onSelectEventKey(null)} />
                   ) : (
                     <EventPopoverBody
                       event={ev!}
