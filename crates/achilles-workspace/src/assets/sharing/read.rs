@@ -233,6 +233,8 @@ async fn chat_names(
 
 /// Turns stored rows into API grants. People and chats are named in one query each, a group in
 /// one query each. A subject that no longer resolves has no name, and only a person has an email.
+/// A subject type this server does not know is left out: a newer server may have written it, and
+/// one such row must not fail the list.
 async fn describe(
     conn: &mut PgConnection,
     reader: &WorkspaceCaller,
@@ -283,7 +285,10 @@ async fn describe(
                     .and_then(|(_, name)| name.clone()),
                 email: None,
             },
-            _ => return Err(stored_value("subject type")),
+            other => {
+                tracing::warn!(grant_id = %row.id, subject_type = other, "unknown grant subject type");
+                continue;
+            }
         };
         let role = AssetRole::parse(&row.role).ok_or_else(|| stored_value("role"))?;
         grants.push(AssetGrant {
