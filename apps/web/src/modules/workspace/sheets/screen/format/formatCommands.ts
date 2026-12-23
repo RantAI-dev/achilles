@@ -16,3 +16,8 @@ export function stepDecimals(c: Controller, step: (code: string) => string): voi
   const start = decimalStart(view.styleAt(anchor.row, anchor.col)?.numFmt, shown);
   applyStyle(c, { numFmt: step(start) });
 }
+
+export function clearFormatting(c: Controller): void {
+  const { view, area } = formatTarget(c);
+  c.run(() => c.workbook!.model.actions.clearFormat(view.id, area), 'cell');
+}

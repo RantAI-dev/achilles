@@ -4,7 +4,7 @@ import { toolbarFormats } from '../../calc/numberFormats';
 import { toggleStyle } from '../cellCommands';
 import { ofComposition } from '../cellContent';
 import type { Controller } from '../controller';
-import { applyStyle } from './formatCommands';
+import { applyStyle, clearFormatting } from './formatCommands';
 import { localCurrency } from './numberChoices';
 
 type Act = (controller: Controller) => void;
@@ -30,6 +30,7 @@ const NUMBERS: Record<string, Act> = {
 function shortcut({ code, ctrlKey, metaKey, shiftKey, altKey }: KeyboardEvent): Act | undefined {
   const command = ctrlKey || metaKey;
   if (altKey) return shiftKey && !command && code === 'Digit5' ? strike : undefined;
+  if (command && !shiftKey && code === 'Backslash') return clearFormatting;
   if (!command || !shiftKey) return undefined;
   if (code === 'KeyX') return strike;
   return ctrlKey && !metaKey ? NUMBERS[code] : undefined;
