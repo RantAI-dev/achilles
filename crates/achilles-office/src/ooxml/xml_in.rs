@@ -124,6 +124,10 @@ enum Frame {
 }
 
 /// Reads one part. Its bytes pass [`validate_xml`] before the first node.
+///
+/// Of markup compatibility only `mc:AlternateContent` is applied. `mc:Ignorable`,
+/// `mc:MustUnderstand` and `mc:ProcessContent` are not, so a caller must skip the elements
+/// and attributes of namespaces it does not know.
 pub struct XmlReader<'a> {
     reader: NsReader<&'a [u8]>,
     understood: &'static [&'static str],
