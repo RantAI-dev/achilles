@@ -59,4 +59,6 @@ export const MIGRATED_MODULES: readonly string[] = [
   'docs.comments',
   // The version history of a document on both doors; the panel comes with it.
   'docs.versions',
+  // The sheet on the document socket; no capability, only its contract suite.
+  'crdt-sheet',
 ];
