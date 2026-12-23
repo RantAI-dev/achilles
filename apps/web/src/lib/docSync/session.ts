@@ -21,6 +21,7 @@ import {
   type DocSyncDeps,
   type PeerAwareness,
   type RestoreOutcome,
+  type TouchedReader,
 } from './types';
 import { UnsentSaver } from './unsentSaver';
 import { FramePacer } from './updateQueue';
@@ -44,7 +45,8 @@ export function createDocSession(options: {
   touched?: DocOpenOptions['touched'];
 }): TrackedDocSession {
   const { assetId, title, userId, deps } = options;
-  const touched = readerFor(options.touched);
+  const read = readerFor(options.touched);
+  const touched: TouchedReader = (doc, updates) => read(doc, updates) ?? [];
 
   const state = new SessionState(() => {
     emit();
@@ -75,7 +77,7 @@ export function createDocSession(options: {
   let paceTimer: unknown = null;
   let holdHelloTimer: unknown = null;
 
-  const unsentSaver = new UnsentSaver(userId, assetId, title, deps.unsentText, deps.clock, touched, () => ({
+  const unsentSaver = new UnsentSaver(userId, assetId, title, deps.unsentText, deps.clock, read, () => ({
     doc: state.doc,
     queued: state.unsent().map((entry) => entry.bytes),
     recovery: state.recovery,
