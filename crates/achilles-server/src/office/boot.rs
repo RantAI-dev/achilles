@@ -115,18 +115,14 @@ impl Readers {
     }
 }
 
-/// The running loop, when there is a format to run. Without one, queued jobs wait for a server
-/// that can run them.
+/// The running loop, whenever there is a service: it recovers lost jobs also when this server can
+/// import nothing, and leaves queued ones for a server that can.
 pub struct Loop(Option<JoinHandle<()>>);
 
 impl Loop {
     #[must_use]
     pub fn spawn(imports: Option<Arc<OfficeImports>>, shutdown: &watch::Sender<bool>) -> Self {
-        Self(
-            imports
-                .filter(|imports| imports.offers_a_format())
-                .map(|imports| tokio::spawn(run_import_loop(imports, shutdown.subscribe()))),
-        )
+        Self(imports.map(|imports| tokio::spawn(run_import_loop(imports, shutdown.subscribe()))))
     }
 
     /// Waits for the loop to end after the shutdown signal.

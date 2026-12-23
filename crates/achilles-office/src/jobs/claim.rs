@@ -43,6 +43,9 @@ impl OfficeImportService {
     /// at the same moment may start two. What protects the machine is the semaphore, which
     /// bounds the children of the whole server.
     pub async fn claim_next(&self, formats: &[&str]) -> Result<Option<ClaimedImport>, OfficeError> {
+        if formats.is_empty() {
+            return Ok(None);
+        }
         let formats: Vec<String> = formats.iter().map(|&format| format.to_owned()).collect();
         let Some(permit) = self.semaphore().try_acquire() else {
             return Ok(None);

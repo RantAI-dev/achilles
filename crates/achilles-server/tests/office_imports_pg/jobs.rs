@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use achilles_office::OfficeError;
-use achilles_server::office::run_import_loop;
+use achilles_server::office::{ImportLoop, run_import_loop};
 use achilles_workspace::storage::prune_expired_committed;
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -186,6 +186,24 @@ async fn a_job_whose_server_stopped_runs_again_once() {
     assert_eq!(run.status.as_str(), "succeeded", "{run:?}");
     assert_eq!(world.assets().await, 1);
     assert!(!world.reserved(source).await);
+    world.finish().await;
+}
+
+#[tokio::test]
+async fn the_loop_recovers_a_lost_job_also_with_no_format() {
+    let world = World::new().await;
+    let (job, _) = world.queued(&world.owner, None).await;
+    world.child.hold();
+    let running = tokio::spawn(world.imports.clone().run_next());
+    world.child.started().await;
+    running.abort();
+    assert!(running.await.unwrap_err().is_cancelled());
+    world.expire_lease(job).await;
+    let (shutdown, _) = watch::channel(false);
+    let import_loop = ImportLoop::spawn(Some(world.without_formats()), &shutdown);
+    world.wait_until_status(job, "queued").await;
+    shutdown.send(true).unwrap();
+    import_loop.stopped().await;
     world.finish().await;
 }
 
