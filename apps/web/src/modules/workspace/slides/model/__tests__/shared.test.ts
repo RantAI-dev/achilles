@@ -90,7 +90,16 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
       runs,
     };
   };
-  const cells = (table: Data) => {
+  /** The case gives the paragraphs of a crossing as one list. Its stored cells say whose they are. */
+  const bodies = (held: Data, at: string, paragraphs: Data[]) => {
+    const keys = Object.keys(held ?? {}).filter((key) => key.startsWith(`${at}:`)).sort();
+    const nothing = (body: Data[] = []) => body.length <= 1 && body.every((made) => (made.content ?? []).length === 0);
+    const shown = keys.filter((key, place) => place === 0 || !nothing(held[key].body));
+    if (shown.length === 0) return [{ key: null, paragraphs }];
+    let from = 0;
+    return shown.map((key) => ({ key, paragraphs: paragraphs.slice(from, (from += Math.max(1, held[key].body?.length ?? 0))) }));
+  };
+  const cells = (table: Data, held: Data) => {
     const spans = new Map(table.merges.map((merge: Data) => [`${merge.row}:${merge.col}`, merge]));
     const stored = new Map(table.cells.map((cell: Data) => [`${cell.row}:${cell.col}`, cell]));
     const covered = new Set<string>();
@@ -112,12 +121,12 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
             top: stroke(value(cell.borderTop)), right: stroke(value(cell.borderRight)),
             bottom: stroke(value(cell.borderBottom)), left: stroke(value(cell.borderLeft)),
           },
-          paragraphs: cell.body.map(paragraph),
+          bodies: bodies(held, `${table.rows[row].id}:${table.cols[col].id}`, cell.body.map(paragraph)),
         }];
       }),
     );
   };
-  const element = (from: Page) => (found: Data) => {
+  const element = (from: Page, source: string) => (found: Data) => {
     const flip = value(found.flip) ?? 'none';
     const box = {
       id: found.id, from, frame: value(found.frame), rot: value(found.rot) ?? 0,
@@ -125,7 +134,7 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
       group: found.group ?? null, placeholder: found.ph?.[0] ?? null, name: found.name ?? null, alt: found.alt ?? null,
     };
     if (found.kind === 'table') {
-      return { ...box, kind: 'table', fill: fill(value(found.fill)), headerRow: found.headerRow, rows: found.rows, cols: found.cols, cells: cells(found) };
+      return { ...box, kind: 'table', fill: fill(value(found.fill)), headerRow: found.headerRow, rows: found.rows, cols: found.cols, cells: cells(found, parts.pages[source].elements[found.id].cells) };
     }
     const shaped = { geom: value(found.geom), adjust: value(found.adjust) };
     if (found.kind === 'line') return { ...box, kind: 'line', ...shaped, stroke: stroke(value(found.stroke)), ends: found.ends };
@@ -149,19 +158,13 @@ function expected(deck: Data, parts: Data, page: Data, type: 'slide' | 'layout' 
       background: fill(value(page.bg)),
       hidden: page.hidden ?? false,
       transition: page.transition ?? { type: 'none', ms: 500 },
-      elements: [...(page.under ?? []).map((found: Data) => element(from(found.page))(found)), ...page.elements.map(element(type))],
+      elements: [...(page.under ?? []).map((found: Data) => element(from(found.page), found.page)(found)), ...page.elements.map(element(type, page.id))],
     },
     notes: page.notes?.map(paragraph),
   };
 }
 
 type Page = 'slide' | 'layout' | 'master';
-
-/** A table's bodies one after the other, as the cases give them: without the keys of the cells. */
-const flat = (element: Data) =>
-  element.kind !== 'table'
-    ? element
-    : { ...element, cells: element.cells.map(({ bodies, ...cell }: Data) => ({ ...cell, paragraphs: bodies.flatMap((body: Data) => body.paragraphs) })) };
 
 describe('shared document cases', () => {
   for (const one of docCases as Data[]) {
@@ -172,8 +175,8 @@ describe('shared document cases', () => {
       const { deck, parts } = one;
       const kept = (pages: Data[]) => pages.filter((page) => !page.deleted);
       expect([...reader.size]).toEqual(deck.size);
-      expect(reader.slides().map(({ id, layout }) => ({ id, layout }))).toEqual(deck.slides.map(({ id, layout }: Data) => ({ id, layout })));
-      expect(reader.layouts().map(({ id, master }) => ({ id, master }))).toEqual(kept(deck.layouts).map(({ id, master }: Data) => ({ id, master })));
+      expect(reader.slides()).toEqual(deck.slides.map(({ id, name = null, hidden = false, layout }: Data) => ({ id, name, hidden, layout })));
+      expect(reader.layouts()).toEqual(kept(deck.layouts).map(({ id, name = null, master }: Data) => ({ id, name, master })));
       const pages = [['master', deck.masters], ['layout', deck.layouts], ['slide', deck.slides]] as const;
       for (const [type, list] of pages) {
         for (const [at, page] of kept(list as Data[]).entries()) {
@@ -181,7 +184,7 @@ describe('shared document cases', () => {
           const want = expected(deck, parts, page, type, String(number ?? '#'));
           const made = reader.page(page.id);
           // The cases name what a layout or master has itself, not what it shows of its master.
-          const elements = made?.elements.filter((element) => type === 'slide' || element.from === type).map(flat);
+          const elements = made?.elements.filter((element) => type === 'slide' || element.from === type);
           expect({ ...made, elements }).toEqual({ ...want.page, number } as Data);
           if (type === 'slide') expect(reader.notes(page.id)).toEqual(want.notes);
         }
