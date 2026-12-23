@@ -317,6 +317,40 @@ describe('the answer', () => {
   });
 });
 
+describe('signing out over a document client that throws', () => {
+  async function broken() {
+    leftBehind('asset-9', 'Offsite agenda', 'Book the room');
+    const s = await setup();
+    const fail = () => {
+      throw new Error('broken client');
+    };
+    Object.assign(s.sessions()!, { unsent: fail, open: fail, subscribe: fail, destroyAll: fail });
+    return s;
+  }
+
+  it('still names and copies the stored text', async () => {
+    const s = await broken();
+    const written: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    });
+    await s.leave();
+    expect(question()?.textContent ?? '').toContain('Offsite agenda');
+    await answer('Copy unsaved text');
+    await waitFor(() => expect(written).toEqual(['Book the room']));
+  });
+
+  it('still removes the stored text after a yes', async () => {
+    const s = await broken();
+    await s.leave();
+    expect(question() !== null).toBe(true);
+    await answer('Sign out');
+    await signedOut(s.events);
+    expect(stored()).toEqual([]);
+  });
+});
+
 describe('a tab that another tab signs out', () => {
   it('keeps its own stored text', async () => {
     const s = await setup();
