@@ -1,5 +1,6 @@
 // What a reload needs to go on with a large upload: one sessionStorage record per upload, and a
 // lock that says a tab still owns it. Storage may throw or be full; the upload then goes on without.
+import { registerStoreReset } from '../../../store/resetRegistry';
 
 export interface ResumeRecord {
   blobId: string;
@@ -71,10 +72,10 @@ export function sessionResumeRecords(userId: string, orgId: string): ResumeRecor
   };
 }
 
-/** Sign-out and a switch of person or organization forget every upload of this tab. */
-export function clearAllResumeRecords(): void {
+// Sign-out and a switch of person or organization forget every upload of this tab.
+registerStoreReset(() => {
   quietly(() => keysUnder(PREFIX).forEach((key) => sessionStorage.removeItem(key)));
-}
+});
 
 /**
  * Takes the lock of one upload, so a duplicated tab (which copies sessionStorage) leaves it

@@ -7,9 +7,10 @@ import { invalidateAssetReads, invalidateStorageReads } from '../../../api/queri
 import { UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from '../../../api/uploadLimits';
 import type { WsTransport } from '../../../api/ws';
 import { asRecord } from '../../../lib/frameRecord';
+import { registerBeforeSignOut } from '../../../store/beforeSignOut';
 import { registerStoreReset } from '../../../store/resetRegistry';
 import { RefreshScheduler } from './refreshScheduler';
-import { clearAllResumeRecords, sessionResumeRecords } from './resumeRecords';
+import { sessionResumeRecords } from './resumeRecords';
 import type { UploadDoor } from './uploadQueueTypes';
 import { DriveUploadQueue } from './useDriveUploads';
 import type { UploadClock } from './uploadWaits';
@@ -146,9 +147,13 @@ function endSessions(keep = false): void {
   sessions.clear();
 }
 
+registerBeforeSignOut(() => {
+  const sending = [...sessions.values()].map((session) => session.queue.stopForSignOut()).filter((sent) => sent !== null);
+  return sending.length > 0 ? Promise.allSettled(sending) : null;
+});
+
 registerStoreReset(() => {
   endSessions();
-  clearAllResumeRecords();
 });
 
 /** What a page reload does to the uploads. For tests. */
