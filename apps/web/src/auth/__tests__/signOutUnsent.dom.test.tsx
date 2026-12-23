@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLayoutEffect } from 'react';
 import type { ApiConfig } from '../../api/config';
 import { createAppRuntime } from '../../api/runtime';
 import { append } from '../../lib/docSync/__tests__/support/docs';
@@ -13,7 +14,6 @@ import { createUnsentTextStore } from '../../lib/docSync/unsentText';
 import { desktopAlerts, watchLogout } from '../../lib/notifications/desktopAlerts';
 import { resetAllStores } from '../../store/resetRegistry';
 import { SessionProvider, useSession } from '../SessionContext';
-import { createUnauthorizedHandler } from '../unauthorized';
 
 const API: ApiConfig = { mode: 'api', hybrid: false, apiBaseUrl: '', wsBaseUrl: 'ws://localhost:5173' };
 
@@ -98,13 +98,28 @@ async function setup(client: 'not loaded' | 'loaded' | 'fails to load' = 'loaded
       </button>
     );
   }
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <SessionProvider me={ME} runtime={runtime} navigate={(to) => events.push(`navigate ${to}`)}>
+  /** The dialog's text on each person's first commit, or null. */
+  const drawn: (string | null)[] = [];
+  function Watch({ userId }: { userId: string }) {
+    useLayoutEffect(() => {
+      drawn.push(document.querySelector('[role="dialog"]')?.textContent ?? null);
+    }, [userId]);
+    return null;
+  }
+  const queries = new QueryClient();
+  const app = (userId: string) => (
+    <QueryClientProvider client={queries}>
+      <SessionProvider
+        me={{ ...ME, user: { ...ME.user, id: userId } }}
+        runtime={runtime}
+        navigate={(to) => events.push(`navigate ${to}`)}
+      >
         <Probe />
       </SessionProvider>
-    </QueryClientProvider>,
+      <Watch userId={userId} />
+    </QueryClientProvider>
   );
+  const { rerender } = render(app('ada'));
   // Signing in ends whatever the runtime had loaded before; what follows is about signing out.
   events.length = 0;
 
@@ -137,6 +152,9 @@ async function setup(client: 'not loaded' | 'loaded' | 'fails to load' = 'loaded
     goAway,
     typeOffline,
     sessions: () => sessions,
+    drawn,
+    /** Another person in the same provider, as after a re-read of who is signed in. */
+    become: (userId: string) => rerender(app(userId)),
     told: () => told,
     leave: () => userEvent.click(screen.getByRole('button', { name: 'leave' })),
   };
@@ -351,17 +369,28 @@ describe('signing out over a document client that throws', () => {
   });
 });
 
-describe('a tab that another tab signs out', () => {
-  it('keeps its own stored text', async () => {
+describe('the person changes while the question is open', () => {
+  it('takes the question away as a no, and asks the new person anew', async () => {
+    leftBehind('asset-9', 'Offsite agenda', 'Book the room');
     const s = await setup();
-    await s.typeOffline();
-    await act(() => s.h.advance(300));
-    expect(stored().length).toBe(1);
-    createUnauthorizedHandler({
-      queryClient: new QueryClient(),
-      navigate: () => {},
-      getLocation: () => ({ pathname: '/workspace', search: '' }),
-    })();
-    expect(stored().length).toBe(1);
+    await s.leave();
+    expect(question() !== null).toBe(true);
+
+    s.become('grace');
+    expect(s.drawn.at(-1)).toBeNull();
+    expect(question() === null).toBe(true);
+    createUnsentTextStore(sessionStorage, 'earlier-page').save({
+      userId: 'grace',
+      assetId: 'asset-2',
+      title: 'Budget notes',
+      blocks: [{ type: 'paragraph', content: [{ type: 'text', text: 'Cut travel' }] }],
+      savedAt: 1,
+    });
+    await quiet();
+    expect(requests(s.events)).toEqual([]);
+
+    await s.leave();
+    expect(question()?.textContent).toContain('Budget notes');
+    expect(question()?.textContent).not.toContain('Offsite agenda');
   });
 });

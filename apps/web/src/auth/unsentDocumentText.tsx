@@ -12,14 +12,20 @@ import { discardAllText, earlierText, storedText } from '../modules/workspace/do
 
 /** Who each runtime was last cleaned for: the sessions it has loaded since are that person's. */
 const cleanedFor = new WeakMap<AppRuntime, string>();
+/** Runtimes whose sessions could not be ended: they may hold another person's documents. */
+const unended = new WeakSet<AppRuntime>();
 
 function dropOthersText(userId: string, runtime: AppRuntime): void {
   if (cleanedFor.get(runtime) !== userId) {
     try {
       // Before the next step: a session that is ended writes what it had not stored yet.
       runtime.loadedDocSessions?.()?.destroyAll();
+      cleanedFor.set(runtime, userId);
+      unended.delete(runtime);
     } catch {
-      // Nothing here may keep the person signed in from the app.
+      // Not marked as done, so it is tried again. Nothing here may keep the person from the app.
+      cleanedFor.delete(runtime);
+      unended.add(runtime);
     }
   }
   try {
@@ -27,8 +33,10 @@ function dropOthersText(userId: string, runtime: AppRuntime): void {
   } catch {
     // As above.
   }
-  cleanedFor.set(runtime, userId);
 }
+
+/** The loaded sessions, unless another person's documents may be in them. */
+const readableSessions = (runtime: AppRuntime) => (unended.has(runtime) ? null : runtime.loadedDocSessions?.());
 
 /** Holds the app back until nothing of another person is left for it to open or read. */
 export function OwnDocumentTextOnly({
@@ -69,7 +77,7 @@ function orNone<T>(read: () => T[]): T[] {
 /** The documents with text that would be lost. It loads nothing. */
 function unsavedDocuments(userId: string, runtime: AppRuntime): Unsaved[] {
   const found = new Map<string, string>();
-  for (const doc of orNone(() => runtime.loadedDocSessions?.()?.unsent() ?? [])) found.set(doc.assetId, doc.title);
+  for (const doc of orNone(() => readableSessions(runtime)?.unsent() ?? [])) found.set(doc.assetId, doc.title);
   for (const { entry } of orNone(() => storedText(userId))) {
     if (!found.has(entry.assetId)) found.set(entry.assetId, entry.title);
   }
@@ -79,7 +87,7 @@ function unsavedDocuments(userId: string, runtime: AppRuntime): Unsaved[] {
 /** What the open session of a document holds, or null where there is none to ask. */
 function sessionBlocks(userId: string, runtime: AppRuntime, assetId: string, title: string): PmNode[] | null {
   try {
-    const sessions = runtime.loadedDocSessions?.();
+    const sessions = readableSessions(runtime);
     const live = sessions?.unsent().find((doc) => doc.assetId === assetId);
     if (!sessions || !live) return null;
     // The document is in the list, so this is the session it has and no new one.
@@ -122,19 +130,33 @@ function forget(userId: string, runtime: AppRuntime): void {
 
 export function useSignOutQuestion(userId: string, runtime: AppRuntime) {
   /** Null while no question is open. */
-  const [documents, setDocuments] = useState<Unsaved[] | null>(null);
+  const [asked, setAsked] = useState<{ userId: string; documents: Unsaved[] } | null>(null);
   const reply = useRef<((yes: boolean) => void) | null>(null);
   /** A question is open, or was answered yes: further clicks do nothing. */
   const taken = useRef(false);
+  // Of another person's question nothing is drawn, not even before the effect below clears it.
+  const documents = asked?.userId === userId ? asked.documents : null;
   const open = documents !== null;
+
+  // A question belongs to the person it was asked for: with another one it is a no.
+  useLayoutEffect(
+    () => () => {
+      const resolve = reply.current;
+      reply.current = null;
+      taken.current = false;
+      setAsked(null);
+      resolve?.(false);
+    },
+    [userId],
+  );
 
   // The documents go on saving behind the question.
   useEffect(() => {
     if (!open) return;
     // Ending the sessions after a yes tells this too, and must not bring the question back.
-    const read = () => reply.current && setDocuments(unsavedDocuments(userId, runtime));
+    const read = () => reply.current && setAsked({ userId, documents: unsavedDocuments(userId, runtime) });
     try {
-      return runtime.loadedDocSessions?.()?.subscribe(read);
+      return readableSessions(runtime)?.subscribe(read);
     } catch {
       // The question then stays as it was opened.
       return undefined;
@@ -147,7 +169,7 @@ export function useSignOutQuestion(userId: string, runtime: AppRuntime) {
     const found = unsavedDocuments(userId, runtime);
     if (found.length === 0) return null;
     taken.current = true;
-    setDocuments(found);
+    setAsked({ userId, documents: found });
     return new Promise((resolve) => {
       reply.current = resolve;
     });
@@ -157,7 +179,7 @@ export function useSignOutQuestion(userId: string, runtime: AppRuntime) {
     const resolve = reply.current;
     if (!resolve) return;
     reply.current = null;
-    setDocuments(null);
+    setAsked(null);
     if (yes) forget(userId, runtime);
     else taken.current = false;
     resolve(yes);
