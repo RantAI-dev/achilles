@@ -2,7 +2,7 @@
 import { act } from '@testing-library/react';
 import { describe, expect, it } from 'bun:test';
 import * as Y from 'yjs';
-import type { ActionResult, SheetActions } from '../../model/types';
+import type { ActionResult, ActionReturn, SheetActions } from '../../model/types';
 import { Controller } from '../controller';
 import { Workbook } from '../workbook';
 import { FakeCalc } from './support/fakeCalc';
@@ -16,12 +16,18 @@ async function editor() {
   const controller = new Controller(me.session, new StandInText(), () => ({ year: 2026, month: 12, day: 23 }));
   const workbook = new Workbook(doc, new FakeCalc(), { editable: () => true });
   controller.attach(workbook);
-  /** Lets `name` answer later, with `result` in place of what it did. */
-  const promising = (name: 'setCells' | 'setStyle', result?: ActionResult) => {
-    const actions = workbook.model.actions as SheetActions;
-    const real = actions[name].bind(actions) as (...args: unknown[]) => ActionResult;
-    Object.assign(actions, { [name]: (...args: unknown[]) => Promise.resolve(result ?? real(...args)) });
+  /** Puts `answer` in the place of `name`, on the actions that are one step. */
+  const answering = (name: 'setCells' | 'setStyle', answer: (real: () => ActionReturn) => ActionReturn) => {
+    const oneStep = workbook.model.oneStep.bind(workbook.model);
+    workbook.model.oneStep = () => {
+      const actions = oneStep();
+      const real = actions[name].bind(actions) as (...args: unknown[]) => ActionReturn;
+      return { ...actions, [name]: (...args: unknown[]) => answer(() => real(...args)) } as SheetActions;
+    };
   };
+  /** Lets `name` answer later, with `result` in place of what it did. */
+  const promising = (name: 'setCells' | 'setStyle', result?: ActionResult) =>
+    answering(name, (real) => Promise.resolve(result ?? real()));
   const commit = async (typed: string) => {
     let closed = false;
     await act(async () => {
@@ -30,7 +36,7 @@ async function editor() {
     });
     return closed;
   };
-  return { controller, workbook, promising, commit };
+  return { controller, workbook, answering, promising, commit };
 }
 
 describe('a write that is promised', () => {
@@ -56,13 +62,44 @@ describe('a write that is promised', () => {
     expect(workbook.model.view('s1').cellAt(1, 1)).toBe('typed');
   });
 
-  it('writes the value too when the format of it is promised', async () => {
+  it.each(['setCells', 'setStyle'] as const)('writes value and format when %s is promised', async (name) => {
     const { controller, workbook, promising, commit } = await editor();
-    promising('setStyle');
+    promising(name);
     await commit('50%');
 
     expect(workbook.model.view('s1').cellAt(1, 1)).toBe(0.5);
     expect(workbook.model.view('s1').styleAt(1, 1)?.numFmt).toContain('%');
     expect(controller.notices).toEqual([]);
+  });
+});
+
+describe('a value that brings its format', () => {
+  const cell = (workbook: Workbook) => [workbook.model.view('s1').cellAt(1, 1), workbook.model.view('s1').styleAt(1, 1)?.numFmt];
+
+  it('leaves the old format when the value is refused, and is one step after a retry', async () => {
+    const { controller, workbook, answering, commit } = await editor();
+    let refuse = true;
+    answering('setCells', (real) => (refuse ? { refused: 'cells' } : real()));
+
+    expect(await commit('50%')).toBe(false);
+    expect(controller.editing.edit?.problem).toBe('The workbook is full, so no more cells can be filled');
+    expect(cell(workbook)).toEqual([undefined, undefined]);
+    expect(workbook.model.canUndo).toBe(false);
+
+    refuse = false;
+    await act(async () => void controller.editing.commit());
+    expect(cell(workbook)).toEqual([0.5, expect.stringContaining('%')]);
+    await act(async () => controller.undo());
+    expect(cell(workbook)).toEqual([undefined, undefined]);
+    expect(workbook.model.canUndo).toBe(false);
+  });
+
+  it('keeps a value whose format is refused, and says so', async () => {
+    const { controller, workbook, answering, commit } = await editor();
+    answering('setStyle', () => ({ refused: 'styles' }));
+
+    expect(await commit('50%')).toBe(true);
+    expect(cell(workbook)).toEqual([0.5, undefined]);
+    expect(controller.notices.map((notice) => notice.text)).toEqual(['The number format was not applied: this workbook cannot hold more different styles.']);
   });
 });
