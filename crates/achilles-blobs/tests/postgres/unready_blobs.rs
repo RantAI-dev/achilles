@@ -149,6 +149,7 @@ async fn server_side_readers_refuse_every_unready_blob() {
             use_detected_type: false,
             share_link_id: None,
             asset_id: None,
+            filename: None,
         };
         conflict(
             f.service.download_with_options(&me, org, id, options).await,
