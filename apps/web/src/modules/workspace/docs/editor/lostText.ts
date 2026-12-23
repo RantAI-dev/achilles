@@ -8,6 +8,8 @@ import { broughtBack, deletedText, movedChars, TypedChars, writtenText, type Cha
 
 /** How long nothing may arrive before the loss is taken as real. */
 const SETTLE_MS = 1000;
+/** What a change names may never arrive. After this long, what was held is judged without it. */
+const HOLD_MS = 10_000;
 
 interface Lost {
   order: number;
@@ -99,6 +101,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
   let waiting: Received[] = [];
   // Yjs deletes at once and writes what it builds on later, so what was taken waits for its new place.
   let held: { deleted: Deleted[]; written: Char[][] } = { deleted: [], written: [] };
+  let overdue: unknown = null;
   let received: Uint8Array[] = [];
   const unlisten = onReceivedBytes(doc, (update) => received.push(update));
   let order = 0;
@@ -159,10 +162,28 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
     if (remote) {
       deleted = [...held.deleted, ...deleted];
       written = [...held.written, ...written];
-      const early = doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
-      held = early ? { deleted, written } : { deleted: [], written: [] };
-      if (early) return;
+      held = { deleted, written };
+      if (doc.store.pendingStructs !== null || doc.store.pendingDs !== null) {
+        overdue ??= clock.setTimeout(() => judgeHeld(waiting), HOLD_MS);
+        return;
+      }
+      return judgeHeld(updates);
     }
+    judge(deleted, written, [], transaction);
+  };
+
+  const judgeHeld = (updates: Received[]) => {
+    if (overdue !== null) clock.clearTimeout(overdue);
+    overdue = null;
+    const { deleted, written } = held;
+    held = { deleted: [], written: [] };
+    waiting = [];
+    judge(deleted, written, updates, null);
+  };
+
+  /** Without `own`, the change came from the server. */
+  const judge = (deleted: Deleted[], written: Char[][], updates: Received[], own: Y.Transaction | null) => {
+    const remote = own === null;
     // A remote change names what its maker had; this person's own changes had everything.
     const had = ({ client, clock }: Pick<Char, 'client' | 'clock'>) =>
       !remote || updates.some(({ ds }) => Y.isDeleted(ds, Y.createID(client, clock)));
@@ -199,7 +220,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
     if (!remote) {
       const copies = new Set(moved.values());
       // An undo or redo types nothing: it brings back, and only what was this person's is remembered.
-      const back = transaction.origin instanceof Y.UndoManager ? broughtBack(mine, doc.store, transaction) : null;
+      const back = own.origin instanceof Y.UndoManager ? broughtBack(mine, doc.store, own) : null;
       for (const stretch of written) {
         for (const char of stretch) {
           if (copies.has(char)) continue;
@@ -229,5 +250,6 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
     doc.off('afterTransaction', read);
     unlisten();
     if (timer !== null) clock.clearTimeout(timer);
+    if (overdue !== null) clock.clearTimeout(overdue);
   };
 }
