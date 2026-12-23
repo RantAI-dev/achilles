@@ -1,0 +1,6 @@
+//! Acceptance tests of the shared package module of `achilles_office::ooxml`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
+
+mod xml_out;

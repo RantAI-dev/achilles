@@ -6,6 +6,7 @@ pub mod archive;
 pub mod error;
 pub mod format;
 pub mod jobs;
+pub mod ooxml;
 pub mod semaphore;
 pub mod xml;
 
