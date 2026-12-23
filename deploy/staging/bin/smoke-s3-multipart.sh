@@ -1,0 +1,442 @@
+#!/usr/bin/env bash
+# Probe of S3 multipart uploads against the storage service in staging.env, in both S3 modes
+# (local SeaweedFS through Caddy :8444, or the external endpoint). docs/staging.md says how to run it.
+#
+# It creates only its own objects, under a fresh prefix _smoke/multipart-<time>-<random>/:
+#   complete.bin  a two-part upload, completed, read back and deleted
+#   aborted.bin   an upload that is aborted twice
+#   burst.bin     an upload that gets six parts at once and is aborted
+# On a failure, Ctrl-C or SIGTERM it aborts its open uploads and deletes its objects.
+# It prints steps, HTTP statuses and S3 error codes only: never a key, secret, signature, URL,
+# endpoint, bucket or account id.
+# A trace would print the secrets and the signed URLs, so tracing stays off for the whole run.
+{ set +x; } 2>/dev/null
+set -euo pipefail
+# shellcheck source=lib.sh
+. "$(dirname "$0")/lib.sh"
+
+[ -r "$STG_ENV_FILE" ] || stg_die "missing env file: $STG_ENV_FILE"
+command -v python3 >/dev/null 2>&1 || stg_die "python3 is required to presign the part URLs"
+
+host="$(env_get ACHILLES_STAGING_HOST)"
+s3_port="$(env_get ACHILLES_S3_PORT)"; s3_port="${s3_port:-8444}"
+bucket="$(env_get ACHILLES_S3_BUCKET)"; bucket="${bucket:-achilles-staging}"
+region="$(env_get ACHILLES_S3_REGION)"; region="${region:-us-east-1}"
+access_key="$(env_get ACHILLES_S3_ACCESS_KEY_ID)"
+secret_key="$(env_get ACHILLES_S3_SECRET_ACCESS_KEY)"
+endpoint_env="$(env_get ACHILLES_S3_ENDPOINT)"; endpoint_env="${endpoint_env%/}"
+public_endpoint="$(env_get ACHILLES_S3_PUBLIC_ENDPOINT)"; public_endpoint="${public_endpoint%/}"
+
+[ -n "$access_key" ] || stg_die "ACHILLES_S3_ACCESS_KEY_ID is unset in $STG_ENV_FILE"
+[ -n "$secret_key" ] || stg_die "ACHILLES_S3_SECRET_ACCESS_KEY is unset in $STG_ENV_FILE"
+
+mode=local
+if [ -n "$endpoint_env" ] && [ "$endpoint_env" != "http://seaweedfs:8333" ]; then
+  mode=external
+  s3_base="${public_endpoint:-$endpoint_env}"
+else
+  [ -n "$host" ] || stg_die "ACHILLES_STAGING_HOST is unset in $STG_ENV_FILE"
+  s3_base="https://${host}:${s3_port}"
+fi
+
+PART_BYTES=5242880
+prefix="_smoke/multipart-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')/"
+tmpdir="$(mktemp -d)"
+cert_file="$tmpdir/root.crt"
+step=setup
+started=0
+# Upload ids by object name, for the clean-up.
+declare -A open_uploads=()
+declare -A objects=()
+
+cacert_args=()
+if [ "$mode" = local ]; then
+  cacert_args=(--cacert "$cert_file")
+fi
+
+say() { printf 'multipart probe: %s\n' "$*"; }
+
+# A value inside curl's quoted config syntax.
+cfg_quote() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+# One curl call. The URL (and, when signed, the key pair) goes in on stdin, so no argv that ps can
+# show holds it; curl's own messages name hosts, so they are dropped. Leaves <base>.code, .body
+# and .headers.
+#   call <base> signed|presigned <url> [curl args...]
+call() {
+  local base="$1" auth="$2" url="$3" code
+  shift 3
+  local extra=()
+  [ "$auth" = signed ] && extra=(--aws-sigv4 "aws:amz:${region}:s3")
+  : >"$base.body"; : >"$base.headers"
+  code="$({
+    if [ "$auth" = signed ]; then
+      printf 'user = "%s:%s"\n' "$(cfg_quote "$access_key")" "$(cfg_quote "$secret_key")"
+    fi
+    printf 'url = "%s"\n' "$(cfg_quote "$url")"
+  } | curl -sS --connect-timeout 20 --max-time 300 "${cacert_args[@]}" "${extra[@]}" -K - \
+    -D "$base.headers" -o "$base.body" -w '%{http_code}' "$@" 2>/dev/null)" || code="000"
+  printf '%s' "${code:-000}" >"$base.code"
+}
+
+# Every <tag> element of an answer, one per line, and the text of a tag inside one of them.
+blocks() { tr -d '\r\n' <"$1" | sed "s/<$2>/\n<$2>/g" | grep "^<$2>" | sed "s/<\/$2>.*//"; }
+text_of() {
+  local pattern="<$2>([^<]*)</$2>"
+  [[ $1 =~ $pattern ]] && printf '%s' "${BASH_REMATCH[1]}"
+}
+
+# The S3 error code of an answer, letters only so that nothing else from the body is ever printed.
+s3_code() {
+  local found
+  found="$(sed -n 's/.*<Code>\([A-Za-z]\{1,64\}\)<\/Code>.*/\1/p' "$1.body" 2>/dev/null | head -n1)"
+  printf '%s' "${found:--}"
+}
+
+die_at() {
+  say "FAILED at $step: $*"
+  exit 1
+}
+
+fail_answer() { die_at "HTTP $(cat "$1.code") $(s3_code "$1")"; }
+
+expect() {
+  local base="$1" code want
+  code="$(cat "$base.code")"
+  shift
+  for want in "$@"; do
+    [ "$code" = "$want" ] && return 0
+  done
+  fail_answer "$base"
+}
+
+url_of() { printf '%s/%s/%s%s' "$s3_base" "$bucket" "$prefix" "$1"; }
+
+# A presigned URL: presign <METHOD> <name> <signed content-length or ""> [query=value...]
+presign() {
+  SMOKE_S3_BASE="$s3_base" SMOKE_BUCKET="$bucket" SMOKE_KEY="$prefix$2" SMOKE_REGION="$region" \
+    SMOKE_ACCESS_KEY_ID="$access_key" SMOKE_SECRET_ACCESS_KEY="$secret_key" \
+    python3 -I - "$1" "$3" "${@:4}" 2>/dev/null <<'PY'
+import hashlib, hmac, os, sys, urllib.parse
+from datetime import datetime, timezone
+
+method, length, *pairs = sys.argv[1:]
+env = os.environ
+parts = urllib.parse.urlsplit(env["SMOKE_S3_BASE"])
+now = datetime.now(timezone.utc)
+amz_date = now.strftime("%Y%m%dT%H%M%SZ")
+date = now.strftime("%Y%m%d")
+scope = f"{date}/{env['SMOKE_REGION']}/s3/aws4_request"
+uri = "/" + urllib.parse.quote(env["SMOKE_BUCKET"] + "/" + env["SMOKE_KEY"], safe="/")
+signed = "content-length;host" if length else "host"
+params = dict(pair.split("=", 1) for pair in pairs)
+params.update({
+    "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+    "X-Amz-Credential": f"{env['SMOKE_ACCESS_KEY_ID']}/{scope}",
+    "X-Amz-Date": amz_date,
+    "X-Amz-Expires": "600",
+    "X-Amz-SignedHeaders": signed,
+})
+query = "&".join(
+    f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(params[k], safe='')}"
+    for k in sorted(params)
+)
+headers = (f"content-length:{length}\n" if length else "") + f"host:{parts.netloc}\n"
+request = "\n".join([method, uri, query, headers, signed, "UNSIGNED-PAYLOAD"])
+to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope,
+                     hashlib.sha256(request.encode()).hexdigest()])
+key = ("AWS4" + env["SMOKE_SECRET_ACCESS_KEY"]).encode()
+for message in (date, env["SMOKE_REGION"], "s3", "aws4_request"):
+    key = hmac.new(key, message.encode(), hashlib.sha256).digest()
+signature = hmac.new(key, to_sign.encode(), hashlib.sha256).hexdigest()
+print(f"{parts.scheme}://{parts.netloc}{uri}?{query}&X-Amz-Signature={signature}")
+PY
+}
+
+# PUT of one part through a presigned URL, as a browser sends it.
+#   put_part <base> <name> <upload id> <part number> <signed length> <file>
+put_part() {
+  local url
+  url="$(presign PUT "$2" "$5" "partNumber=$4" "uploadId=$3")" || url=""
+  [ -n "$url" ] || die_at "could not presign the part URL"
+  call "$1" presigned "$url" -X PUT -H 'Content-Type:' -H 'Expect:' --data-binary "@$6"
+}
+
+etag_of() { tr -d '\r' <"$1.headers" | awk 'tolower($1) == "etag:" { print $2; exit }'; }
+header_of() {
+  tr -d '\r' <"$1.headers" |
+    awk -v name="$2:" 'tolower($1) == name { sub(/^[^:]*:[[:space:]]*/, ""); print; exit }'
+}
+
+# The server's later upload routes take a part's ETag only as hex, maybe with "-<count>", quoted or
+# not; the probe shows whether this storage answers in that form, without printing the value.
+etag_form() {
+  local LC_ALL=C hex='[0-9a-fA-F]{1,120}(-[0-9]{1,5})?' pattern
+  pattern="^($hex|\"$hex\")\$"
+  [[ $1 =~ $pattern ]]
+}
+etag_shape() {
+  local LC_ALL=C kinds=""
+  [[ $1 == *\"* ]] && kinds+=" quotes"
+  [[ $1 =~ [0-9] ]] && kinds+=" digits"
+  [[ $1 =~ [a-f] ]] && kinds+=" a-f"
+  [[ $1 =~ [A-F] ]] && kinds+=" A-F"
+  [[ $1 =~ [g-zG-Z] ]] && kinds+=" other-letters"
+  [[ $1 == *-* ]] && kinds+=" dash"
+  [[ $1 =~ [^0-9a-zA-Z\"-] ]] && kinds+=" other"
+  printf 'length %s, characters:%s' "${#1}" "${kinds:- none}"
+}
+# The ETag the part listing gives for a part number, its XML quotes turned back.
+listed_etag() {
+  local block value
+  while IFS= read -r block; do
+    [ "$(text_of "$block" PartNumber)" = "$1" ] || continue
+    value="$(text_of "$block" ETag)"
+    value="${value//&quot;/\"}"
+    printf '%s' "${value//&#34;/\"}"
+  done < <(blocks "$tmpdir/parts.body" Part)
+}
+
+# Sets upload_id and records it for the clean-up.
+create_upload() {
+  local base="$tmpdir/create-$1" id
+  objects["$1"]=1
+  call "$base" signed "$(url_of "$1")?uploads=" -X POST \
+    -H 'Content-Type: application/octet-stream' -H 'Content-Length: 0' \
+    -H "Content-Disposition: attachment; filename=\"$1\""
+  expect "$base" 200
+  id="$(sed -n 's/.*<UploadId>\([^<]*\)<\/UploadId>.*/\1/p' "$base.body" | head -n1)"
+  [ -n "$id" ] || die_at "HTTP 200 without an upload id"
+  open_uploads["$1"]="$id"
+  upload_id="$id"
+}
+
+# A call on one upload goes out as a presigned URL: curl signs a %2B in a query as a space, so a
+# signed header would not match an upload id that holds a plus.
+#   on_upload <base> <METHOD> <name> <upload id> [curl args...]
+on_upload() {
+  local base="$1" method="$2" url
+  url="$(presign "$2" "$3" "" "uploadId=$4")" || url=""
+  shift 4
+  call "$base" presigned "$url" -X "$method" "$@"
+}
+
+abort_upload() { on_upload "$tmpdir/abort" DELETE "$1" "$2"; }
+
+# The listing of this run's unfinished uploads. The prefix needs only its slashes encoded.
+list_uploads() { call "$1" signed "$s3_base/$bucket?prefix=${prefix//\//%2F}&uploads=" -X GET; }
+
+# Called by cleanup only: adds to its list what could not be aborted.
+abort_or_keep() {
+  abort_upload "$1" "$2"
+  case "$(cat "$tmpdir/abort.code")" in
+    204 | 404) ;;
+    *) left+=("$1") ;;
+  esac
+}
+
+# Aborts every upload and deletes every object of this run. A lost create answer leaves an upload
+# whose id is unknown, so the prefix is listed too.
+cleanup() {
+  local status=$? name block id key left=() base="$tmpdir/cleanup"
+  # Every step is tried, whatever the one before it did.
+  set +e
+  trap '' INT TERM
+  # shellcheck disable=SC2046 # pids hold no spaces
+  kill $(jobs -p) 2>/dev/null
+  wait 2>/dev/null
+  if [ "$started" -eq 1 ]; then
+    for name in "${!open_uploads[@]}"; do
+      abort_or_keep "$name" "${open_uploads[$name]}"
+    done
+    list_uploads "$base"
+    if [ "$(cat "$base.code")" = 200 ]; then
+      while IFS= read -r block; do
+        key="$(text_of "$block" Key)"
+        id="$(text_of "$block" UploadId)"
+        [ -n "$id" ] && abort_or_keep "${key#"$prefix"}" "$id"
+      done < <(blocks "$base.body" Upload)
+    else
+      left+=("${!objects[@]}")
+    fi
+    for name in "${!objects[@]}"; do
+      call "$base" signed "$(url_of "$name")" -X DELETE
+      case "$(cat "$base.code")" in
+        200 | 204 | 404) ;;
+        *) left+=("$name") ;;
+      esac
+    done
+  fi
+  rm -rf "$tmpdir"
+  if [ "${#left[@]}" -gt 0 ]; then
+    for name in $(printf '%s\n' "${left[@]}" | sort -u); do
+      say "clean-up FAILED: remove by hand $name (prefix $prefix)"
+    done
+    [ "$status" -ne 0 ] || status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [ "$mode" = local ]; then
+  step="read the Caddy root certificate"
+  caddy_cid="$(stg_compose ps -q caddy 2>/dev/null)" || caddy_cid=""
+  [ -n "$caddy_cid" ] || die_at "caddy container is not running"
+  docker cp "${caddy_cid}:${STG_CADDY_ROOT_IN_CONTAINER}" "$cert_file" >/dev/null 2>&1 ||
+    die_at "docker cp failed"
+fi
+
+head -c "$PART_BYTES" /dev/zero | tr '\0' a >"$tmpdir/part1"
+printf '0123456789abcdef' >"$tmpdir/part2"
+printf '0123456789abcde' >"$tmpdir/short"
+say "prefix $prefix"
+
+step=create
+started=1
+create_upload complete.bin
+complete_id="$upload_id"
+say "create ok"
+
+step="upload two parts"
+put_part "$tmpdir/p1" complete.bin "$complete_id" 1 "$PART_BYTES" "$tmpdir/part1" &
+first_pid=$!
+put_part "$tmpdir/p2" complete.bin "$complete_id" 2 16 "$tmpdir/part2" &
+second_pid=$!
+wait "$first_pid" || exit 1
+wait "$second_pid" || exit 1
+expect "$tmpdir/p1" 200
+expect "$tmpdir/p2" 200
+etag1="$(etag_of "$tmpdir/p1")"
+etag2="$(etag_of "$tmpdir/p2")"
+[ -n "$etag1" ] && [ -n "$etag2" ] || die_at "HTTP 200 without an ETag"
+say "upload two parts ok"
+
+step="refuse a part with a wrong length"
+put_part "$tmpdir/wrong" complete.bin "$complete_id" 3 16 "$tmpdir/short"
+case "$(cat "$tmpdir/wrong.code")" in
+  429) fail_answer "$tmpdir/wrong" ;;
+  4??) ;;
+  *) fail_answer "$tmpdir/wrong" ;;
+esac
+say "refuse a part with a wrong length ok: HTTP $(cat "$tmpdir/wrong.code")"
+
+step="list parts"
+on_upload "$tmpdir/parts" GET complete.bin "$complete_id"
+expect "$tmpdir/parts" 200
+# One line per part: "<number> <size>". SeaweedFS lists a part once for each time it was sent.
+listed="$(blocks "$tmpdir/parts.body" Part | while IFS= read -r block; do
+  printf '%s %s\n' "$(text_of "$block" PartNumber)" "$(text_of "$block" Size)"
+done | sort -u)" || listed=""
+[ "$listed" = "$(printf '1 %s\n2 16' "$PART_BYTES")" ] || die_at "HTTP 200 with the wrong parts"
+say "list parts ok"
+
+# A different form does not stop the run, so one run still answers every step; it fails at the end.
+etag_different=""
+for number in 1 2; do
+  if [ "$number" = 1 ]; then sent="$etag1"; else sent="$etag2"; fi
+  stored="$(listed_etag "$number")" || stored=""
+  bare_sent="${sent#\"}"
+  bare_stored="${stored#\"}"
+  if ! etag_form "$sent" || ! etag_form "$stored" || [ "${bare_sent%\"}" != "${bare_stored%\"}" ]; then
+    etag_different="part $number: upload answer $(etag_shape "$sent"); listing $(etag_shape "$stored")"
+    [ "${bare_sent%\"}" = "${bare_stored%\"}" ] || etag_different+="; the two differ"
+    break
+  fi
+done
+if [ -z "$etag_different" ]; then
+  say "part ETag form: ok"
+else
+  say "part ETag form: DIFFERENT ($etag_different)"
+fi
+
+step="list uploads"
+list_uploads "$tmpdir/uploads"
+expect "$tmpdir/uploads" 200
+for wanted in "<Key>${prefix}complete.bin</Key>" "<UploadId>${complete_id}</UploadId>"; do
+  grep -qF "$wanted" "$tmpdir/uploads.body" || die_at "HTTP 200 without this upload"
+done
+say "list uploads ok"
+
+step=complete
+printf '<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>%s</ETag></Part><Part><PartNumber>2</PartNumber><ETag>%s</ETag></Part></CompleteMultipartUpload>' \
+  "$etag1" "$etag2" >"$tmpdir/complete.xml"
+on_upload "$tmpdir/complete" POST complete.bin "$complete_id" \
+  -H 'Content-Type: application/xml' --data-binary "@$tmpdir/complete.xml"
+expect "$tmpdir/complete" 200
+# S3 may answer 200 and put the failure in the body.
+grep -q '<CompleteMultipartUploadResult' "$tmpdir/complete.body" || fail_answer "$tmpdir/complete"
+unset 'open_uploads[complete.bin]'
+say "complete ok"
+
+step="get a range"
+call "$tmpdir/range" signed "$(url_of complete.bin)" -X GET -H "Range: bytes=$((PART_BYTES - 4))-$((PART_BYTES + 3))"
+expect "$tmpdir/range" 206
+[ "$(cat "$tmpdir/range.body")" = "aaaa0123" ] || die_at "HTTP 206 with the wrong bytes"
+say "get a range ok"
+
+step="response overrides"
+disposition="attachment; filename=\"probe.bin\"; filename*=UTF-8''probe.bin"
+url="$(presign GET complete.bin "" "response-content-disposition=$disposition" "response-content-type=video/mp4")" || url=""
+[ -n "$url" ] || die_at "could not presign the download URL"
+call "$tmpdir/override" presigned "$url" -X GET -H 'Range: bytes=0-3'
+expect "$tmpdir/override" 206
+[ "$(header_of "$tmpdir/override" content-disposition)" = "$disposition" ] ||
+  die_at "HTTP 206 without the signed Content-Disposition"
+[ "$(header_of "$tmpdir/override" content-type)" = "video/mp4" ] ||
+  die_at "HTTP 206 without the signed Content-Type"
+say "response overrides ok"
+
+step=delete
+call "$tmpdir/delete" signed "$(url_of complete.bin)" -X DELETE
+expect "$tmpdir/delete" 204 200
+unset 'objects[complete.bin]'
+say "delete ok"
+
+step="abort twice"
+create_upload aborted.bin
+abort_upload aborted.bin "$upload_id"
+expect "$tmpdir/abort" 204
+abort_upload aborted.bin "$upload_id"
+# R2 answers 404 the second time, SeaweedFS 204.
+expect "$tmpdir/abort" 204 404
+unset 'open_uploads[aborted.bin]'
+say "abort twice ok"
+
+step="six parts at once"
+create_upload burst.bin
+burst_id="$upload_id"
+pids=()
+for number in 1 2 3 4 5 6; do
+  put_part "$tmpdir/burst$number" burst.bin "$burst_id" "$number" "$PART_BYTES" "$tmpdir/part1" &
+  pids+=("$!")
+done
+for pid in "${pids[@]}"; do
+  wait "$pid" || exit 1
+done
+limited=0
+for number in 1 2 3 4 5 6; do
+  case "$(cat "$tmpdir/burst$number.code")" in
+    200)
+      sent="$(etag_of "$tmpdir/burst$number")"
+      if [ -z "$etag_different" ] && ! etag_form "$sent"; then
+        etag_different="part $number: upload answer $(etag_shape "$sent")"
+        say "part ETag form: DIFFERENT ($etag_different)"
+      fi
+      ;;
+    429) limited=$((limited + 1)) ;;
+    *) fail_answer "$tmpdir/burst$number" ;;
+  esac
+done
+abort_upload burst.bin "$burst_id"
+expect "$tmpdir/abort" 204
+unset 'open_uploads[burst.bin]'
+say "six parts at once ok: $limited of 6 answered 429"
+
+if [ -n "$etag_different" ]; then
+  step="part ETag form"
+  die_at "DIFFERENT, see above"
+fi
+
+say "multipart probe ok ($mode)"
