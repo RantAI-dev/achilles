@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQuery, type InfiniteData, type QueryClient } from 
 import { useEffect, useMemo, useRef } from 'react';
 import {
   getCommentThread,
+  getDocComment,
   listCommentThreads,
   listThreadComments,
   type CommentThreadPageResponse,
@@ -95,6 +96,8 @@ export interface CommentCache {
   /** Reads one thread again. Null when it is gone. */
   refresh(threadId: string): Promise<CommentThreadResponse | null>;
   refreshAll(): void;
+  /** The thread a comment is in, read now. Null when the comment or its thread is gone. */
+  threadOf(commentId: string): Promise<CommentThreadResponse | null>;
 }
 
 export function commentCache(queryClient: QueryClient, transport: Transport, epoch: number, assetId: string): CommentCache {
@@ -132,18 +135,28 @@ export function commentCache(queryClient: QueryClient, transport: Transport, epo
     queryClient.removeQueries({ queryKey: docCommentKeys.comments(epoch, assetId, threadId) });
     place(threadId, null);
   };
+  const refresh = async (threadId: string) => {
+    try {
+      const thread = await getCommentThread(transport, assetId, threadId);
+      upsert(thread);
+      await queryClient.invalidateQueries({ queryKey: docCommentKeys.comments(epoch, assetId, threadId) });
+      return thread;
+    } catch (error) {
+      if (!(isApiError(error) && error.status === 404)) throw error;
+      remove(threadId);
+      return null;
+    }
+  };
   return {
     upsert,
     remove,
-    async refresh(threadId) {
+    refresh,
+    async threadOf(commentId) {
       try {
-        const thread = await getCommentThread(transport, assetId, threadId);
-        upsert(thread);
-        await queryClient.invalidateQueries({ queryKey: docCommentKeys.comments(epoch, assetId, threadId) });
-        return thread;
+        const comment = await getDocComment(transport, assetId, commentId);
+        return await refresh(comment.threadId);
       } catch (error) {
         if (!(isApiError(error) && error.status === 404)) throw error;
-        remove(threadId);
         return null;
       }
     },
