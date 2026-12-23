@@ -57,7 +57,6 @@ describe('style values', () => {
       c: '#AbCdEf', tint: 1, shade: 2, alpha: 3, mod: 1_000_000, off: -100_000,
     });
     expect(color({ c: 'bg1' })).toEqual({ c: 'bg1' });
-    expect(color({ c: 'dk1', later: 1 })).toEqual({ c: 'dk1' });
     for (const wrong of [{ c: '#abc' }, { c: 'red' }, { c: '#000000', tint: 100_001 }, { c: '#000000', off: 'a' }, {}]) {
       expect(color(wrong)).toBe(null);
     }
@@ -86,12 +85,29 @@ describe('style values', () => {
     expect(link({ href: 'javascript:1' })).toBe(null);
   });
 
-  test('level styles keep what is valid of each level', () => {
-    expect(levels([{ size: 2000, bold: false, list: 'bullet', level: 3, start: 2 }, { size: 1, font: 'Arial' }, 5])).toEqual([
-      { size: 2000, bold: false, list: 'bullet' }, { font: 'Arial' }, {},
-    ]);
+  test('level styles are whole or absent', () => {
+    const levelsOfTwo = [{ size: 2000, bold: false, list: 'bullet' }, {}] as const;
+    expect(levels(levelsOfTwo)).toEqual([...levelsOfTwo]);
+    for (const bad of [{ size: 1 }, { font: null }, { later: 1 }, { level: 1 }, { start: 2 }, 5]) {
+      expect(levels([{ size: 2000 }, bad])).toBe(null);
+    }
     expect(levels([])).toBe(null);
     expect(levels(Array.from({ length: 10 }, () => ({})))).toBe(null);
+  });
+
+  test('a value with one key too many is absent as a whole', () => {
+    const paint = { c: 'tx1' };
+    const stops = [[0, paint], [100_000, paint]];
+    expect(color({ c: 'dk1', later: 1 })).toBe(null);
+    for (const wrong of [
+      { type: 'none', color: paint }, { type: 'solid', color: paint, angle: 0 }, { type: 'gradient', angle: 0, stops, mode: 'tile' },
+      { type: 'image', image: 'i1', color: paint }, { type: 'solid', color: paint, later: 1 },
+    ]) {
+      expect(fill(wrong)).toBe(null);
+    }
+    expect(line({ type: 'none', width: 0 })).toBe(null);
+    expect(line({ type: 'solid', color: paint, width: 1, later: 1 })).toBe(null);
+    expect(link({ href: '#a', later: 1 })).toBe(null);
   });
 });
 
@@ -130,6 +146,14 @@ describe('other keys', () => {
     expect(colorMap({ bg1: 'bg2' })).toBe(null);
     expect(fonts({ major: 'A', minor: 'B' })).toEqual({ major: 'A', minor: 'B' });
     expect(fonts({ major: '+minor', minor: 'B' })).toBe(null);
+  });
+
+  test('a theme, a map and a transition take no key of their own', () => {
+    const names = ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'];
+    expect(colorScheme(Object.fromEntries([...names, 'later'].map((n) => [n, '#AABBCC'])))).toBe(null);
+    expect(colorMap({ bg1: 'dk1', later: 'lt1' })).toBe(null);
+    expect(fonts({ major: 'A', minor: 'B', later: 'C' })).toBe(null);
+    expect(transition({ type: 'push', later: 1 })).toBe(null);
   });
 
   test('nothing throws on a hostile value', () => {

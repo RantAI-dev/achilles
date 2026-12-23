@@ -1,11 +1,17 @@
 // Plain values as a reader takes them (rule R1): each check gives the value, or `null` for absent.
-// Only known keys are read, so a value is never walked further than the schema is deep.
+// A value is never walked further than the schema is deep.
 
 /** A plain object, and nothing else: not a buffer, not a list, not an object with a prototype of its own. */
 export function record(value: unknown): Record<string, unknown> | null {
   if (value === null || typeof value !== 'object') return null;
   const proto: unknown = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null ? (value as Record<string, unknown>) : null;
+}
+
+/** A plain object with no key but these. A value with one more is not this value. */
+export function only(value: unknown, keys: readonly string[]): Record<string, unknown> | null {
+  const map = record(value);
+  return map && Object.keys(map).every((key) => keys.includes(key)) ? map : null;
 }
 
 export function own(map: Record<string, unknown>, key: string): unknown {

@@ -1,6 +1,6 @@
-// Colours, fills, line styles, links and level styles. A value with a known part that is wrong is
-// absent as a whole; a key this reader does not know is skipped.
-import { font, hrefAllowed, id, list, oneOf, own, printable, record, whole } from './values';
+// Colours, fills, line styles, links and level styles. A value with a part that is wrong, or with a
+// key this reader does not know, is absent as a whole, as it is for the server.
+import { font, hrefAllowed, id, list, oneOf, only, own, printable, record, whole } from './values';
 
 export const SCHEME_NAMES = ['dk1', 'lt1', 'dk2', 'lt2', 'accent1', 'accent2', 'accent3', 'accent4', 'accent5', 'accent6', 'hlink', 'folHlink'] as const;
 export type SchemeName = (typeof SCHEME_NAMES)[number];
@@ -28,8 +28,10 @@ export function hex(value: unknown): string | null {
 
 const COLOR_PARTS = [['tint', 0, ALL], ['shade', 0, ALL], ['alpha', 0, ALL], ['mod', 0, 1_000_000], ['off', -100_000, 100_000]] as const;
 
+const COLOR_KEYS = ['c', ...COLOR_PARTS.map(([key]) => key)];
+
 export function color(value: unknown): ColorValue | null {
-  const map = record(value);
+  const map = only(value, COLOR_KEYS);
   if (!map) return null;
   const base = own(map, 'c');
   const c = hex(base) ?? oneOf(base, THEME_NAMES);
@@ -45,10 +47,18 @@ export function color(value: unknown): ColorValue | null {
   return out;
 }
 
+const FILL_KEYS = {
+  none: ['type'],
+  solid: ['type', 'color'],
+  gradient: ['type', 'angle', 'stops'],
+  image: ['type', 'image', 'mode', 'alpha'],
+} as const;
+
 export function fill(value: unknown): FillValue | null {
-  const map = record(value);
+  const type = oneOf(record(value)?.type, ['none', 'solid', 'gradient', 'image']);
+  const map = type && only(value, FILL_KEYS[type]);
   if (!map) return null;
-  switch (own(map, 'type')) {
+  switch (type) {
     case 'none':
       return { type: 'none' };
     case 'solid': {
@@ -76,8 +86,6 @@ export function fill(value: unknown): FillValue | null {
       }
       return out;
     }
-    default:
-      return null;
   }
 }
 
@@ -96,9 +104,9 @@ function gradientStops(value: unknown): (readonly [number, ColorValue])[] | null
 }
 
 export function line(value: unknown): LineValue | null {
-  const map = record(value);
+  const map = only(value, ['type', 'color', 'width', 'dash']);
   if (!map) return null;
-  if (own(map, 'type') === 'none') return { type: 'none' };
+  if (own(map, 'type') === 'none') return Object.keys(map).length === 1 ? { type: 'none' } : null;
   if (own(map, 'type') !== 'solid') return null;
   const paint = color(own(map, 'color'));
   const width = whole(own(map, 'width'), 0, 20_116_800);
@@ -113,7 +121,7 @@ export function line(value: unknown): LineValue | null {
 }
 
 export function link(value: unknown): LinkValue | null {
-  const map = record(value);
+  const map = only(value, ['href', 'page']);
   if (!map) return null;
   const hasHref = Object.hasOwn(map, 'href');
   if (hasHref === Object.hasOwn(map, 'page')) return null;
@@ -163,18 +171,20 @@ const LEVEL_RULES: { [K in keyof Required<LevelStyle>]: (value: unknown) => NonN
   strike: toggle,
 };
 
-/** 1 to 9 maps, for levels 0 to 8. Each key of a map is a value of its own, as an attribute is. */
+function levelStyle(value: unknown): LevelStyle | null {
+  const map = record(value);
+  if (!map) return null;
+  const style: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(map)) {
+    const found = Object.hasOwn(LEVEL_RULES, key) ? LEVEL_RULES[key as keyof LevelStyle](item) : null;
+    if (found === null) return null;
+    style[key] = found;
+  }
+  return style;
+}
+
+/** 1 to 9 maps, for levels 0 to 8. */
 export function levels(value: unknown): LevelStyle[] | null {
-  const items = list(value, 1, 9);
-  if (!items) return null;
-  return items.map((item) => {
-    const map = record(item);
-    const style: Record<string, unknown> = {};
-    if (!map) return style;
-    for (const [key, rule] of Object.entries(LEVEL_RULES)) {
-      const found = rule(own(map, key));
-      if (found !== null) style[key] = found;
-    }
-    return style;
-  });
+  const styles = list(value, 1, 9)?.map(levelStyle);
+  return styles && styles.every((style) => style !== null) ? (styles as LevelStyle[]) : null;
 }

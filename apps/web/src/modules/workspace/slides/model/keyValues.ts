@@ -1,7 +1,7 @@
 // The values of the other keys of the settings, the images, the pages, the elements and the cells.
 import type { LineEnd, PlaceholderRole } from '../deck';
 import { ALL, hex, MAX_LENGTH, SCHEME_NAMES, type SchemeName } from './styleValues';
-import { font, id, list, oneOf, own, record, whole } from './values';
+import { font, id, list, oneOf, only, own, whole } from './values';
 
 export const ROLES: readonly PlaceholderRole[] = ['title', 'centerTitle', 'subtitle', 'body', 'object', 'picture', 'date', 'footer', 'number'];
 const LINE_ENDS: readonly LineEnd[] = ['none', 'triangle', 'stealth', 'diamond', 'oval', 'arrow'];
@@ -59,7 +59,7 @@ export function fit(value: unknown): Fit | null {
 export interface Transition { type: 'none' | 'fade' | 'push' | 'wipe'; ms?: number }
 
 export function transition(value: unknown): Transition | null {
-  const map = record(value);
+  const map = only(value, ['type', 'ms']);
   const type = map && oneOf(own(map, 'type'), ['none', 'fade', 'push', 'wipe']);
   if (!map || !type) return null;
   if (!Object.hasOwn(map, 'ms')) return { type };
@@ -90,7 +90,7 @@ export function imageEntry(value: unknown): readonly [string, number, number] | 
 export type ColorScheme = Readonly<Record<SchemeName, string>>;
 
 export function colorScheme(value: unknown): ColorScheme | null {
-  const map = record(value);
+  const map = only(value, SCHEME_NAMES);
   if (!map || !SCHEME_NAMES.every((key) => hex(own(map, key)) !== null)) return null;
   return Object.fromEntries(SCHEME_NAMES.map((key) => [key, map[key] as string])) as ColorScheme;
 }
@@ -99,7 +99,7 @@ export const COLOR_MAP_KEYS = ['bg1', 'tx1', 'bg2', 'tx2', 'accent1', 'accent2',
 export type ColorMap = Readonly<Partial<Record<(typeof COLOR_MAP_KEYS)[number], SchemeName>>>;
 
 export function colorMap(value: unknown): ColorMap | null {
-  const map = record(value);
+  const map = only(value, COLOR_MAP_KEYS);
   if (!map) return null;
   const out: Record<string, SchemeName> = {};
   for (const key of COLOR_MAP_KEYS) {
@@ -114,7 +114,7 @@ export function colorMap(value: unknown): ColorMap | null {
 export interface Fonts { major: string; minor: string }
 
 export function fonts(value: unknown): Fonts | null {
-  const map = record(value);
+  const map = only(value, ['major', 'minor']);
   if (!map) return null;
   const major = font(own(map, 'major'));
   const minor = font(own(map, 'minor'));
