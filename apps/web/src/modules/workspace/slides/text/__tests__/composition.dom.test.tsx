@@ -3,7 +3,8 @@ import '@testing-library/react';
 import type { Editor } from '@tiptap/core';
 import { beforeAll, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
-import { benchOf, bodyIn, deckOf, end, fromOther, open, openDom, press, select, stored, words } from './bench';
+import { MAX_UNITS } from '../bodyLimits';
+import { benchOf, bodyIn, deckOf, end, fromOther, open, openDom, press, select, stored, type, words } from './bench';
 
 beforeAll(openDom);
 
@@ -69,6 +70,27 @@ describe('while a text is composed', () => {
       if (step === 1) fromOther(bench.doc, (doc) => stringIn(doc).format(0, 3, { bold: {} }));
     });
     expect(stored(bodyIn(bench.doc))[0].runs).toEqual([['one', { bold: {} }], [' \u4f60two', {}]]);
+  });
+
+  test('what a full body refuses is not left on the screen, and typing goes on', async () => {
+    let refused = 0;
+    const bench = benchOf(deckOf([{ content: ['x'.repeat(MAX_UNITS - 2)] }, { content: ['ab'] }]));
+    const { editor } = open(bench, undefined, { onRefused: () => void (refused += 1) });
+    editor.view.focus();
+    end(editor);
+    const { dom } = editor.view;
+    const node = textNode(dom, 'ab');
+    dom.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    node.appendData('n');
+    document.getSelection()!.collapse(node, 3);
+    dom.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', data: 'n' }));
+    await wait(60);
+    dom.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: 'n' }));
+    await wait(60);
+    expect([refused > 0, words(bodyIn(bench.doc))[1], dom.lastElementChild!.textContent]).toEqual([true, 'ab', 'ab']);
+    select(editor, 1, 0, 1);
+    type(editor, 'c');
+    expect([words(bodyIn(bench.doc))[1], dom.lastElementChild!.textContent]).toEqual(['cb', 'cb']);
   });
 
   test('no key is taken', async () => {
