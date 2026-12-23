@@ -1,5 +1,7 @@
 // The first content of a deck: the bytes, and what the deck they make holds.
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import * as Y from 'yjs';
 import { colorMapper, resolveColor } from '../color';
 import * as rule from '../keyValues';
@@ -7,6 +9,9 @@ import { createDeckReader } from '../reader';
 import { buildSeed, seedUpdate } from '../seed';
 import { fill, levels } from '../styleValues';
 import { isId, position } from '../values';
+
+/** The bytes the server writes into a new deck. */
+const SERVER_SEED = join(import.meta.dir, '../../../../../../../../crates/achilles-slides/tests/fixtures/slide-seed.v1.bin');
 
 const seeded = () => {
   const doc = new Y.Doc();
@@ -26,6 +31,10 @@ const RULES: Record<string, (value: unknown) => unknown> = {
 const SHARED = ['elements', 'notes', 'body'];
 
 describe('the seed', () => {
+  test("the bytes are the server's", () => {
+    expect(Buffer.from(seedUpdate()).equals(readFileSync(SERVER_SEED))).toBe(true);
+  });
+
   test('the bytes kept are what the function builds, all of client 1', () => {
     const built = Y.encodeStateAsUpdate(buildSeed());
     expect(Buffer.from(seedUpdate()).toString('base64')).toBe(Buffer.from(built).toString('base64'));
