@@ -193,6 +193,31 @@ fn a_package_without_a_usable_main_part_is_refused() {
 }
 
 #[test]
+fn a_content_type_declared_twice_is_refused() {
+    let declare = |items: &str| {
+        let types = format!(
+            r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">{items}</Types>"#
+        );
+        PackageReader::new(vec![entry("[Content_Types].xml", &types)]).map(|_| ())
+    };
+    let default = |extension: &str, value: &str| {
+        format!(r#"<Default Extension="{extension}" ContentType="{value}"/>"#)
+    };
+    let part =
+        |name: &str, value: &str| format!(r#"<Override PartName="{name}" ContentType="{value}"/>"#);
+    assert_eq!(declare(&default("png", "a")), Ok(()));
+    for twice in [
+        default("png", "a") + &default("png", "b"),
+        default("png", "a") + &default("PNG", "a"),
+        part("/a.xml", "a") + &part("/a.xml", "b"),
+        part("/a.xml", "a") + &part("/A.XML", "a"),
+        part("/a.xml", "a") + &part("/%61.xml", "a"),
+    ] {
+        assert_eq!(declare(&twice), Err(OfficeError::Invalid), "{twice}");
+    }
+}
+
+#[test]
 fn a_damaged_package_is_refused() {
     let invalid = |entries| package(entries).map(|_| ());
     assert_eq!(
