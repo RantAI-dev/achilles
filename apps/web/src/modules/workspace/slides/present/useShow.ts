@@ -49,7 +49,7 @@ export function useShow(slides: readonly ShowSlide[], start: string, onEnd: (rea
   useEffect(() => {
     if (empty) onEnd('empty');
     // Once: the caller may pass a new function on every render.
-  }, [empty]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [empty]);
 
   const index = slides.findIndex((slide) => slide.id === at);
   const go = (to: string | null, forward: boolean) =>
