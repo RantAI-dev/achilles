@@ -11,6 +11,12 @@ const MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta'];
 
 const isMac = () => /Mac|iPhone|iPad/.test(navigator.platform);
 
+/** Idle again: nothing but the selected placeholder. */
+function rest(element: HTMLTextAreaElement): void {
+  if (element.value !== PLACEHOLDER) element.value = PLACEHOLDER;
+  if (document.activeElement === element) element.setSelectionRange(0, PLACEHOLDER.length);
+}
+
 function menuTarget(whole: 'rows' | 'cols' | 'all' | null): GridMenu['target'] {
   return whole === 'rows' ? 'row' : whole === 'cols' ? 'col' : whole === 'all' ? 'corner' : 'cells';
 }
@@ -25,6 +31,11 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     seeded: false,
     composing: false,
     justComposed: false,
+    /**
+     * The edit ended under the input method, so the rest of its composition belongs to no cell.
+     * 'composing' until it says it ended, then 'tail' for Safari's last `input`.
+     */
+    dropping: false as false | 'composing' | 'tail',
     /** The text when the composition began, and the parent's own change since. */
     base: '',
     outside: null as string | null,
@@ -52,6 +63,15 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     element.inputMode = readOnly || (state.current.touch && !edit) ? 'none' : 'text';
   }, [latest, textarea]);
 
+  /** Puts back what the textarea should hold, after something that is thrown away wrote in it. */
+  const settle = useCallback(
+    (element: HTMLTextAreaElement) => {
+      if (latest.current.edit) element.value = state.current.sent ?? latest.current.edit.text;
+      else rest(element);
+    },
+    [latest],
+  );
+
   /** Brings the textarea in line with the parent's edit. */
   useLayoutEffect(() => {
     const element = textarea.current;
@@ -62,9 +82,18 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     applyInputMode();
     if (!edit) {
       if (now.composing && !now.wasEditing) return;
+      const cut = now.composing;
       Object.assign(now, { mode: 'present', sent: null, seeded: false, outside: null, wasEditing: false, composing: false, caret: false });
-      if (element.value !== PLACEHOLDER) element.value = PLACEHOLDER;
-      if (document.activeElement === element) element.setSelectionRange(0, PLACEHOLDER.length);
+      if (cut) {
+        now.dropping = 'composing';
+        // Leaving the field makes the input method let go, so that what is typed next is new.
+        if (document.activeElement === element) {
+          element.blur();
+          element.focus({ preventScroll: true });
+        }
+      }
+      // While the input method still holds the value, it is left alone.
+      if (now.dropping !== 'composing') rest(element);
       return;
     }
     const arrived = !now.wasEditing;
@@ -103,15 +132,15 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     const element = textarea.current;
     const now = state.current;
     if (!element) return;
+    if (now.dropping) {
+      if (now.dropping === 'tail') settle(element);
+      return;
+    }
     const { edit, readOnly, onEditStart } = latest.current;
     let value = element.value;
     if (!edit) {
       value = withoutPlaceholder(value);
-      if (readOnly || value === '') {
-        element.value = PLACEHOLDER;
-        element.setSelectionRange(0, PLACEHOLDER.length);
-        return;
-      }
+      if (readOnly || value === '') return rest(element);
       Object.assign(now, { mode: 'typed', sent: value, seeded: false });
       element.value = value;
       const at = activeAnchor();
@@ -129,12 +158,15 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     if (now.composing && now.outside !== null) value = mergeEdits(now.base, value, now.outside);
     report(value);
     view.reveal(edit.at);
-  }, [activeAnchor, latest, report, textarea, view]);
+  }, [activeAnchor, latest, report, settle, textarea, view]);
 
   const compositionStart = useCallback(() => {
     const now = state.current;
     const { edit, readOnly, onEditStart } = latest.current;
     if (readOnly) return;
+    // A new composition: the one being thrown away is over, said or not.
+    if (now.dropping && textarea.current) settle(textarea.current);
+    now.dropping = false;
     now.composing = true;
     now.outside = null;
     if (edit) {
@@ -145,16 +177,25 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     const at = activeAnchor();
     onEditStart(at, '');
     view.reveal(at);
-  }, [activeAnchor, latest, view]);
+  }, [activeAnchor, latest, settle, textarea, view]);
 
   const compositionEnd = useCallback(() => {
     const element = textarea.current;
     const now = state.current;
-    if (!element || !now.composing) return;
+    if (!element || !(now.composing || now.dropping)) return;
     now.composing = false;
     now.justComposed = true;
     // Two turns: Safari's Enter comes in this task or the next.
-    window.setTimeout(() => window.setTimeout(() => (now.justComposed = false), 0), 0);
+    const over = () => {
+      now.justComposed = false;
+      if (now.dropping === 'tail') now.dropping = false;
+    };
+    window.setTimeout(() => window.setTimeout(over, 0), 0);
+    if (now.dropping) {
+      now.dropping = 'tail';
+      settle(element);
+      return;
+    }
     const typed = now.seeded ? withoutPlaceholder(element.value) : element.value;
     const value = now.outside === null ? typed : mergeEdits(now.base, typed, now.outside);
     now.seeded = false;
@@ -165,7 +206,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
       element.setSelectionRange(caret, caret);
     }
     if (latest.current.edit) report(value);
-  }, [latest, report, textarea]);
+  }, [latest, report, settle, textarea]);
 
   const openMenu = useCallback(() => {
     const { selection, source, onMenu } = latest.current;
@@ -250,6 +291,11 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
         event.preventDefault();
         return;
       }
+      // A key that is not the input method's own: what was being thrown away is over.
+      if (now.dropping && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && textarea.current) {
+        now.dropping = false;
+        settle(textarea.current);
+      }
       const { selection, edit, readOnly, pointing } = latest.current;
       // The parent moved the selection, so a remembered row of Tabs is over.
       const { memoryAt } = now;
@@ -275,7 +321,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
       event.preventDefault();
       run(action);
     },
-    [latest, run, view],
+    [latest, run, settle, textarea, view],
   );
 
   const clipboard = useCallback(
