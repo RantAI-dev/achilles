@@ -1,12 +1,13 @@
 //! The walk charges against a plain list that places, splits and joins items the way yrs 0.28.2
 //! does, over random concurrent edits and over right origins no client would write.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use yrs::{Any, Array, ArrayRef, Out};
 
 use super::encoder::{AnySpec, BlockSpec, ContentSpec, RawBlock, UpdateSpec};
 use super::*;
+use crate::wire::WireBlock;
 
 const SERVER: u64 = 500;
 const WRITERS: [u64; 4] = [3, 400, 600, 9_000];
@@ -271,6 +272,44 @@ fn hostile(model: &Model, client: u64, random: &mut Random) -> Vec<u8> {
     UpdateSpec::one_client(client, start, blocks).encode()
 }
 
+/// The blocks in the order yrs integrates them: the client with the highest id first, and before a
+/// block whatever it is written beside.
+fn in_yrs_order<'a>(wire: &'a WireUpdate, model: &Model) -> Vec<&'a WireBlock> {
+    let mut queues: BTreeMap<u64, VecDeque<&WireBlock>> = BTreeMap::new();
+    for block in wire.iter_blocks() {
+        queues.entry(block.id.client).or_default().push_back(block);
+    }
+    let mut ends: BTreeMap<u64, u32> = BTreeMap::new();
+    for piece in &model.0 {
+        let end = ends.entry(piece.client).or_default();
+        *end = (*end).max(piece.clock + piece.len);
+    }
+    let mut order = Vec::new();
+    while let Some((&client, _)) = queues.iter().rfind(|(_, queue)| !queue.is_empty()) {
+        next_of(client, &mut queues, &mut ends, &mut order);
+    }
+    order
+}
+
+fn next_of<'a>(
+    client: u64,
+    queues: &mut BTreeMap<u64, VecDeque<&'a WireBlock>>,
+    ends: &mut BTreeMap<u64, u32>,
+    order: &mut Vec<&'a WireBlock>,
+) {
+    let block = queues.get_mut(&client).unwrap().pop_front().unwrap();
+    let item = block.item().unwrap();
+    for beside in [item.origin, item.right_origin].into_iter().flatten() {
+        while beside.client != client
+            && ends.get(&beside.client).copied().unwrap_or_default() <= beside.clock
+        {
+            next_of(beside.client, queues, ends, order);
+        }
+    }
+    ends.insert(client, block.end_clock());
+    order.push(block);
+}
+
 /// Sends `update` to the room and the model, and holds each walk against its charge.
 fn send(room: &mut Room, model: &mut Model, update: &[u8]) -> u64 {
     let charged: std::collections::HashMap<Wid, u64> = room
@@ -281,7 +320,7 @@ fn send(room: &mut Room, model: &mut Model, update: &[u8]) -> u64 {
         .collect();
     let wire = WireUpdate::decode(update).unwrap();
     let mut furthest = 0;
-    for block in wire.iter_blocks() {
+    for block in in_yrs_order(&wire, model) {
         let end = model.end(block.id.client);
         if block.end_clock() <= end {
             continue;
@@ -353,4 +392,46 @@ fn no_walk_of_a_list_looks_at_more_items_than_are_charged() {
     }
     // The edits do make yrs walk.
     assert!(furthest > 10, "{furthest}");
+}
+
+/// As above, where one update brings the edits of several writers, so that the order in which yrs
+/// takes in the clients matters.
+#[test]
+fn no_walk_of_an_update_of_several_clients_looks_at_more_items_than_are_charged() {
+    let (mut furthest, mut several) = (0, 0);
+    for seed in 1..=60_u64 {
+        let mut random = Random(seed.wrapping_mul(0xD134_2543_DE82_EF95));
+        let server = document(SERVER);
+        server.get_or_insert_array("p");
+        let writers: Vec<Writer> = WRITERS
+            .iter()
+            .map(|&client| Writer::new(&server, client))
+            .collect();
+        let mut room = Room::load(server);
+        let mut model = Model::default();
+        for _ in 0..30 {
+            for writer in &writers {
+                writer.edit(&mut random);
+            }
+            if random.below(3) > 0 {
+                continue;
+            }
+            let sending: Vec<&Writer> = writers.iter().filter(|_| random.below(3) > 0).collect();
+            let mut updates: Vec<Vec<u8>> = sending.iter().filter_map(|w| w.queued()).collect();
+            if random.below(3) == 0 && !model.0.is_empty() {
+                updates.extend(HOSTILE.map(|client| hostile(&model, client, &mut random)));
+            }
+            if updates.is_empty() {
+                continue;
+            }
+            let update = yrs::merge_updates_v1(updates).unwrap();
+            let clients = &WireUpdate::decode(&update).unwrap().clients;
+            several += u32::from(clients.len() > 1);
+            furthest = furthest.max(send(&mut room, &mut model, &update));
+            for writer in sending {
+                writer.receive(&room.doc);
+            }
+        }
+    }
+    assert!(furthest > 10 && several > 100, "{furthest} {several}");
 }
