@@ -37,7 +37,7 @@ export const CASES: Case[] = [
     },
   },
   {
-    name: 'a hard break is no text, a null attribute is absent, and a mark takes a theme font (R5)',
+    name: 'a hard break alone is something (R7), a null attribute is absent, and a mark takes a theme font (R5)',
     doc: {
       pages: {
         m: master,
@@ -58,9 +58,30 @@ export const CASES: Case[] = [
       s: {
         elements: [
           { text: { empty: false, paragraphs: [{ sign: '\u2022', runs: [{ text: 'a', style: { font: 'Georgia' } }, { type: 'break' }, { text: 'b', style: { font: 'Verdana' } }] }] } },
-          { text: { empty: true, paragraphs: [{ runs: [{ type: 'break' }] }] } },
+          { text: { empty: false, paragraphs: [{ runs: [{ type: 'break' }] }] } },
         ],
       },
+    },
+  },
+  {
+    name: 'a body is empty when it is one paragraph at most with nothing in it (R7)',
+    doc: {
+      pages: {
+        m: master,
+        l: layout,
+        s: {
+          ...slide,
+          elements: {
+            a: text(null, { pos: 'A', body: [{}] }),
+            b: text(null, { pos: 'B', body: [] }),
+            c: text(null, { pos: 'C', body: [{}, {}] }),
+            d: text(null, { pos: 'D', body: [{ content: [{ el: 'slideNumber' }] }] }),
+          },
+        },
+      },
+    },
+    pages: {
+      s: { elements: [{ text: { empty: true } }, { text: { empty: true } }, { text: { empty: false } }, { text: { empty: false } }] },
     },
   },
   {

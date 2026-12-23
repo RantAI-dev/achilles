@@ -31,9 +31,8 @@ export function readBody(body: Y.XmlFragment | null): RawParagraph[] {
   return out.length > 0 ? out : [{ attrs: {}, items: [] }];
 }
 
-/** No text at all: a break is none, a slide number is some. */
-export const isBlank = (paragraphs: readonly RawParagraph[]): boolean =>
-  paragraphs.every(({ items }) => items.every((item) => 'el' in item && item.el === 'hardBreak'));
+/** One paragraph at most and nothing in it (R7): a break or a slide number is something. */
+export const isBlank = (paragraphs: readonly RawParagraph[]): boolean => paragraphs.length <= 1 && paragraphs.every(({ items }) => items.length === 0);
 
 /** What the theme of a shown page gives its text. */
 export interface Theme {
