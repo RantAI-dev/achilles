@@ -263,18 +263,43 @@ async fn a_deactivation_waits_for_a_restore_that_already_judged_the_editor() {
     h.world.finish().await;
 }
 
-/// `blob.reclaim` locks a blob and then its refs, so a restore must lock the old blob and
-/// thumbnail before it touches the refs: the new row's foreign keys would lock them after.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_restore_locks_the_old_blobs_before_their_refs() {
-    let world = World::new(ROOMY).await;
+/// A file at version 2 whose first version has a thumbnail.
+struct Drawn {
+    asset: Uuid,
+    first: Uuid,
+    blob: Uuid,
+    thumbnail: Uuid,
+    current: Uuid,
+}
+
+async fn drawn_first_version(world: &World) -> Drawn {
     let (asset, blob) = world.file(&jpeg(1)).await;
     let first = world.versions(asset).await[0].id;
     let drawn = put_thumbnail(&world.owner, asset, Some(first));
     world.ok(drawn, StatusCode::OK).await;
     let thumbnail = world.versions(asset).await[0].thumbnail_blob_id.unwrap();
     let (_, answer) = world.new_version(&world.owner, asset, &jpeg(2)).await;
-    let mut current = id_of(&answer["version"]["id"]);
+    Drawn {
+        asset,
+        first,
+        blob,
+        thumbnail,
+        current: id_of(&answer["version"]["id"]),
+    }
+}
+
+/// `blob.reclaim` locks a blob and then its refs, so a restore must lock the old blob and
+/// thumbnail before it touches the refs: the new row's foreign keys would lock them after.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_locks_the_old_blobs_before_their_refs() {
+    let world = World::new(ROOMY).await;
+    let Drawn {
+        asset,
+        first,
+        blob,
+        thumbnail,
+        mut current,
+    } = drawn_first_version(&world).await;
 
     for held in [blob, thumbnail] {
         let sql = "SELECT id FROM blobs WHERE id = $1 FOR UPDATE";
@@ -293,6 +318,34 @@ async fn a_restore_locks_the_old_blobs_before_their_refs() {
         assert_eq!(status, StatusCode::CREATED, "{body}");
         current = id_of(&body["version"]["id"]);
     }
+    world.finish().await;
+}
+
+/// Ids follow the clock of the server that made them, so a thumbnail can sort before its file.
+/// The two columns are swapped here to get that order, which leaves every reference count.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_locks_a_lower_thumbnail_before_the_file() {
+    let world = World::new(ROOMY).await;
+    let drawn = drawn_first_version(&world).await;
+    let swap = "UPDATE workspace_file_versions \
+                SET blob_id = thumbnail_blob_id, thumbnail_blob_id = blob_id WHERE id = $1";
+    world.set(swap, drawn.first).await;
+    let (file, thumbnail) = (drawn.thumbnail, drawn.blob);
+    assert!(thumbnail < file, "{thumbnail} {file}");
+
+    let sql = "SELECT id FROM blobs WHERE id = $1 FOR UPDATE";
+    let mut holder = world.holding(sql, thumbnail).await;
+    let request = restore(&world.owner, drawn.asset, drawn.first, drawn.current);
+    let restored = world.spawn(request);
+    world.queued(1, &restored).await;
+
+    // Queued on the lower id, the restore must not hold the higher one yet.
+    let sql = "SELECT id FROM blobs WHERE id = $1 FOR UPDATE NOWAIT";
+    release(world.holding(sql, file).await).await;
+    sqlx::query("ROLLBACK").execute(&mut holder).await.unwrap();
+
+    let (status, body) = restored.await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{body}");
     world.finish().await;
 }
 
