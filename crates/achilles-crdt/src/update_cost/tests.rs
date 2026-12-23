@@ -10,13 +10,17 @@ use std::sync::{Arc, Mutex};
 use yrs::updates::decoder::Decode;
 use yrs::{ClientID, Doc, IdSet, ReadTxn, StateVector, Transact, Update, WriteTxn};
 
+use super::index::Left;
 use super::*;
 use crate::places::{resolve_build, resolve_update};
 
 mod born_deleted;
 mod drift;
 mod joins;
+mod model;
+mod reach;
 mod terms;
+mod walked;
 
 #[path = "../../tests/support/encoder.rs"]
 mod encoder;
