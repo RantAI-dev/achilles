@@ -84,7 +84,7 @@ describe('links', () => {
       (node.marks ?? []).map((mark) => [node.text, mark.attrs?.href]),
     );
     expect(links).toEqual([
-      ['www.example.com', 'http://www.example.com'],
+      ['www.example.com', 'https://www.example.com'],
       ['a@example.org', 'mailto:a@example.org'],
     ]);
   });
