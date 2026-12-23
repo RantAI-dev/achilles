@@ -211,7 +211,7 @@ describe('a refused change', () => {
     key('Delete');
     expect(screen.getByRole('progressbar', { name: 'Writing the change' })).toBeTruthy();
     await settle(doc, 180);
-    await waitFor(() => expect(screen.queryByRole('progressbar')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('progressbar') === null).toBe(true));
 
     await userEvent.click(within(dialog()).getByRole('button', { name: 'Done' }));
     await closed();
