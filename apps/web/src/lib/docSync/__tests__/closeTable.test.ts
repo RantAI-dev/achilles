@@ -155,8 +155,13 @@ describe('a role that no longer writes', () => {
     return context;
   }
 
-  test('after 4403 the copy is read only and no socket follows', async () => {
+  test('after 4403 again and again the copy is read only and no socket follows', async () => {
     const { h, tab, session } = await forbidden();
+    // The first three within a minute join again: accessLost.test.ts.
+    for (let more = 0; more < 3; more += 1) {
+      h.room.end(h.room.last(), 4403);
+      await h.settle();
+    }
     const shot = session.getSnapshot();
     expect(shot.phase).toBe('readOnly');
     expect(shot.editable).toBe(false);
