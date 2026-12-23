@@ -199,6 +199,8 @@ describe('the open panel', () => {
     expect(screen.getByText(REFUSED)).toBeTruthy();
     await userEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(panel() === null).toBe(true));
+    // The button that opened it is gone, so its neighbour takes the focus.
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^(Star|Unstar) file$|^Link to Project$/));
   }, 20000);
 
   it('closes when another file is opened, and does not come back with the first', async () => {
