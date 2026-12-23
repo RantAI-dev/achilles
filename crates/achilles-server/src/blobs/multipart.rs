@@ -188,6 +188,7 @@ pub(crate) async fn no_such_upload() -> ApiError {
 #[utoipa::path(
     post,
     path = "/v1/blobs/multipart/{id}/parts",
+    operation_id = "multipart_part_urls",
     params(("id" = String, Path, description = "Blob ID (UUID)")),
     request_body = PartUrlsRequest,
     responses(
@@ -230,6 +231,7 @@ pub(crate) async fn part_urls(
 #[utoipa::path(
     post,
     path = "/v1/blobs/multipart/{id}/complete",
+    operation_id = "complete_multipart_upload",
     params(("id" = String, Path, description = "Blob ID (UUID)")),
     request_body = CompleteMultipartRequest,
     responses(
@@ -288,6 +290,7 @@ pub(crate) async fn complete(
 #[utoipa::path(
     get,
     path = "/v1/blobs/multipart/{id}",
+    operation_id = "get_multipart_upload",
     params(("id" = String, Path, description = "Blob ID (UUID)")),
     responses(
         (status = 200, description = "The upload", body = MultipartUploadResponse,
@@ -318,6 +321,7 @@ pub(crate) async fn status(
 #[utoipa::path(
     delete,
     path = "/v1/blobs/multipart/{id}",
+    operation_id = "abort_multipart_upload",
     params(("id" = String, Path, description = "Blob ID (UUID)")),
     responses(
         (status = 204, description = "Aborted, now or before"),
