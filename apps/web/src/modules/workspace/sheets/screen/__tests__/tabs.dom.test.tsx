@@ -70,7 +70,7 @@ describe('sheet tabs', () => {
     fireEvent.keyDown(field, { key: 'Enter' });
     await view.settle();
     expect(serverNames(view)).toEqual(['Budget']);
-    expect(view.queryByRole('textbox', { name: 'Sheet name' })).toBeNull();
+    expect(view.queryByRole('textbox', { name: 'Sheet name' }) === null).toBe(true);
     expect(document.activeElement).toBe(tab(view, 'Budget'));
   });
 
@@ -140,7 +140,7 @@ describe('sheet tabs', () => {
     await choose(view, 'Delete');
     const dialog = await view.findByRole('dialog', { name: 'Delete “Sheet1”?' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(view.queryByRole('dialog') === null).toBe(true));
     expect(names(view)).toEqual(['Sheet1', 'Two']);
     await waitFor(() => expect(document.activeElement).toBe(view.getByRole('button', { name: 'Sheet options' })));
 
@@ -149,7 +149,7 @@ describe('sheet tabs', () => {
     await view.settle();
     expect(serverNames(view)).toEqual(['Two']);
     expect(selected(view)).toBe('Two');
-    expect(view.queryByRole('region', { name: 'Notices' })).toBeNull();
+    expect(view.queryByRole('region', { name: 'Notices' }) === null).toBe(true);
   });
 
   test('colours a tab and takes the colour off', async () => {
@@ -163,7 +163,7 @@ describe('sheet tabs', () => {
 
   test('hides a sheet and shows it again', async () => {
     const view = await mount(withSheets('Two'));
-    expect(view.queryByRole('button', { name: 'Hidden sheets' })).toBeNull();
+    expect(view.queryByRole('button', { name: 'Hidden sheets' }) === null).toBe(true);
     await choose(view, 'Hide');
     expect(names(view)).toEqual(['Two']);
     await userEvent.click(view.getByRole('button', { name: 'Hidden sheets' }));
@@ -211,7 +211,7 @@ describe('sheet tabs', () => {
     );
     const close = async () => {
       await userEvent.keyboard('{Escape}');
-      await waitFor(() => expect(view.queryByRole('menu')).toBeNull());
+      await waitFor(() => expect(view.queryByRole('menu') === null).toBe(true));
     };
     const focused = (element: () => Element) => waitFor(() => expect(document.activeElement).toBe(element()));
     const button = (name: string) => () => view.getByRole('button', { name });

@@ -27,7 +27,7 @@ describe('a new document object', () => {
     const session = h.tab('ada').open();
     const view = render(<SheetEditor session={session} me={{ id: 'ada', displayName: 'Ada' }} text={new StandInText()} />);
     expect(view.getByRole('status').textContent).toBe('Loading sheet');
-    expect(view.queryByRole('grid')).toBeNull();
+    expect(view.queryByRole('grid') === null).toBe(true);
     view.unmount();
     await act(() => h.settle());
   });
