@@ -88,12 +88,21 @@ function openFile(ctx: RequestContext, session: Session): Checked<AssetRecord> {
 function applyRetention(ctx: RequestContext, asset: AssetRecord): void {
   const files = ctx.store.workspaceFiles;
   const removed = files.history.prune(asset.id, ctx.store.nowMs());
+  if (removed.length === 0) return;
   const blobIds = new Set(removed.flatMap((version) => [version.blobId, version.thumbnailBlobId]));
+  let freedBytes = 0;
   for (const blobId of blobIds) {
     if (blobId === null || demoBlobInUse(ctx, asset.orgId, blobId)) continue;
+    freedBytes += ctx.store.chat.blobs.get(blobId)?.sizeBytes ?? 0;
     ctx.store.chat.blobs.delete(blobId);
     files.recordReclaim(asset.orgId, blobId);
   }
+  const versionNumbers = removed.map((version) => version.versionNumber).sort((a, b) => a - b);
+  ctx.store.audit(asset.orgId, 'workspace.file_versions_thinned', 'asset', asset.id, {
+    versionNumbers,
+    count: versionNumbers.length,
+    freedBytes,
+  });
 }
 
 function toFileVersion(ctx: RequestContext, version: FileVersionRecord): FileVersion {
