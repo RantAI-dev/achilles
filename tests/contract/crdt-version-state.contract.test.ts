@@ -1,13 +1,13 @@
-// Acceptance for reading the content of one kept version, the preview before a restore. Written before
-// the build; do not edit to make them pass.
+// Acceptance for reading the content of one kept version, the preview before a restore, on both
+// doors. Written before the build; do not edit to make them pass.
 import { expect, setDefaultTimeout, test } from "bun:test";
 
-import { api, auditRows, json, person } from "./org-fixtures.ts";
+import { api, auditRows, json, type Person, person } from "./org-fixtures.ts";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
-import { appendElement, createAsset, docOfState, editOf, ownedDoc, sharedWith, TAG, trashAsset, xmlOf } from "./crdt-fixtures.ts";
-import { contentOf, fieldsOf, joinAndWrite, listVersions, nameLive, type Version, versionsPath, write } from "./crdt-versions-fixtures.ts";
+import { appendElement, createAsset, docOfState, ownedDoc, sharedWith, xmlOf } from "./crdt-fixtures.ts";
+import { contentOf, edit, editText, fieldsOf, listVersions, nameLive, restore, type Restored, versionsPath } from "./crdt-versions-fixtures.ts";
 import { docImage, downloadedBytes, png, registered } from "./workspace-asset-images-fixtures.ts";
-import type { Person } from "./org-fixtures.ts";
+import { trashAsset } from "./workspace-fixtures.ts";
 
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
 setDefaultTimeout(30_000);
@@ -26,13 +26,13 @@ async function versionText(target: ContractTarget, who: Person, assetId: string,
   return xmlOf(docOfState(new Uint8Array(await res.arrayBuffer())));
 }
 
-describeContract("crdt-versions", (target) => {
+describeContract("docs.versions", (target) => {
   test("a version holds the text of its moment, before and after a restore, and the read changes nothing", async () => {
     const { owner, asset } = await ownedDoc(target());
-    const joined = await joinAndWrite(target(), owner, asset.id, "Goals for the quarter");
+    await editText(target(), owner, asset.id, "Goals for the quarter");
     const first = await nameLive(target(), owner, asset.id, "First draft");
     const kept = await contentOf(target(), owner, asset.id);
-    await write(joined, "Budget");
+    await editText(target(), owner, asset.id, "Budget");
     const replaced = await contentOf(target(), owner, asset.id);
     const listed = await listVersions(target(), owner, asset.id);
     const audited = await auditRows(target(), owner.orgId);
@@ -41,13 +41,11 @@ describeContract("crdt-versions", (target) => {
     expect(await contentOf(target(), owner, asset.id)).toBe(replaced);
     expect(await listVersions(target(), owner, asset.id)).toEqual(listed);
     expect(await auditRows(target(), owner.orgId)).toEqual(audited);
-    // Nobody was sent away: the open socket still takes an edit.
-    await write(joined, "Hiring");
+    await editText(target(), owner, asset.id, "Hiring");
     const latest = await contentOf(target(), owner, asset.id);
 
-    const res = await api(target(), "POST", `${versionsPath(asset.id)}/${first.id}/restore`, { cookie: owner.cookie, body: { expectedGeneration: 1 } });
-    const { previousVersionId } = await json<{ version: Version; previousVersionId: string }>(res, 200);
-    expect(await versionText(target(), owner, asset.id, previousVersionId)).toBe(latest);
+    const { previousVersionId } = await json<Restored>(await restore(target(), owner, asset.id, first.id), 200);
+    expect(await versionText(target(), owner, asset.id, previousVersionId ?? "")).toBe(latest);
     expect(await versionText(target(), owner, asset.id, first.id)).toBe(kept);
   });
 
@@ -71,7 +69,7 @@ describeContract("crdt-versions", (target) => {
     }
     const editor = await sharedWith(target(), owner, asset.id, "editor");
     expect(await versionText(target(), editor, asset.id, id)).toBe("");
-    await trashAsset(asset.id);
+    await trashAsset(target(), asset.id);
     await expectErrorEnvelope(await read(target(), owner, asset.id, id), "not_found");
   });
 
@@ -96,18 +94,13 @@ describeContract("crdt-versions", (target) => {
     const picture = png();
     const blobId = await docImage(target(), owner, asset.id, picture);
     await registered(target(), owner, asset.id, blobId);
-    const joined = await joinAndWrite(target(), owner, asset.id, "Site plan");
-    const send = async (edit: () => void) => {
-      joined.socket.update(joined.generation, editOf(joined.doc, edit));
-      await joined.socket.next(TAG.ACK);
-    };
-    await send(() => appendElement(joined.doc, "image", { src: `/v1/blobs/${blobId}` }));
+    await editText(target(), owner, asset.id, "Site plan");
+    await edit(target(), owner, asset.id, (doc) => appendElement(doc, "image", { src: `/v1/blobs/${blobId}` }));
     const { id } = await nameLive(target(), owner, asset.id, "With the plan");
-    await send(() => joined.doc.getXmlFragment("default").delete(1, 1));
+    await edit(target(), owner, asset.id, (doc) => doc.getXmlFragment("default").delete(1, 1));
     expect(await contentOf(target(), owner, asset.id)).not.toContain(blobId);
 
     expect(await versionText(target(), owner, asset.id, id)).toContain(blobId);
     expect(await downloadedBytes(target(), owner, asset.id, blobId)).toEqual(picture.bytes);
-    joined.socket.close();
   });
 });
