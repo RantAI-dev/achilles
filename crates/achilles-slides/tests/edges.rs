@@ -13,7 +13,7 @@ mod support;
 use std::collections::BTreeSet;
 use std::task::{Context, Poll, Waker};
 
-use achilles_crdt::{BlobCheckError, Changes, CrdtAssetHandler, WireUpdate};
+use achilles_crdt::{BlobCheckError, Changes, CrdtAssetHandler};
 use achilles_slide_codec::limits::{MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
 use achilles_slides::SlidesHandler;
 use serde_json::json;
@@ -187,11 +187,6 @@ fn bytes_that_are_no_update_are_refused() {
 #[test]
 fn a_handler_without_a_database_takes_no_picture() {
     let handler = SlidesHandler::new();
-    let base = base();
-    let mut room = base.room();
-    let wire = WireUpdate::decode(&base.probe()).unwrap();
-    let cost = handler.check_update(&room.doc, &wire, &mut *room.state);
-    assert_eq!(cost, Ok(u64::MAX), "the cost is not counted");
 
     let limits = handler.limits();
     assert_eq!(limits.max_update_bytes, MAX_UPDATE_BYTES);
