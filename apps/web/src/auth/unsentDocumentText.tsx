@@ -8,7 +8,7 @@ import { Dialog, DialogContent } from '../components/ui/dialog';
 import type { PmNode } from '../lib/docCodec';
 import { createUnsentTextStore, tabStorage } from '../lib/docSync/unsentText';
 import { blocksToText } from '../modules/workspace/docs/blocksToText';
-import { discardAllText, earlierText, storedText } from '../modules/workspace/docs/earlierText';
+import { discardAllText, earlierText, storedText } from '../modules/workspace/docs/storedText';
 
 export function useForgetOthersText(userId: string, runtime: AppRuntime): void {
   // While rendering, so it is done before anything inside can open a document or read the store.
