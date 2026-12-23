@@ -14,6 +14,8 @@ before its first edit. Two clients that do it at once send the same items, so th
 The server refuses any other first content, and refuses new blocks of client id 1 after that. Never
 use client id 1 for your own edits.
 
+A Sheet made by an [import](#import) is not empty. It takes no seed.
+
 ## Schema
 
 "Any" is one plain value. No Any holds a buffer or a BigInt.
@@ -232,3 +234,23 @@ The server refuses:
 An update larger than 1,048,576 bytes, one that takes the document past 16,777,216 bytes and a frame
 longer than `ACHILLES_CRDT_MAX_FRAME_BYTES` close with `1009` and without an `ERROR` frame. The other
 close codes are those of every document socket ([realtime.md](realtime.md)).
+
+## Import
+
+An import of the format `csv` (`POST /v1/office/imports`, a file of at most 10 MiB) makes a new
+Sheet with one sheet, `Sheet1`, of at least 1,000 rows and 26 columns. The server writes its content
+with client id 2.
+
+- **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16. Any other file with a
+  NUL byte is refused. The rest is read as UTF-8, or as Windows-1252 when it is not UTF-8.
+- **Separator.** Comma, semicolon or tab: the one that splits the most of the first 100 records into
+  the same number of fields. A tie goes to the first in that order, and a file none of them splits
+  has one column.
+- **Rows.** An empty line stays an empty row.
+- **Numbers.** A field written as a JSON number with at most 15 digits is a number, such as
+  `-1250.5` or `2e3`. `TRUE` and `FALSE` are booleans. Everything else is text, so `007`, `+5`,
+  `1,250`, `$5` and a number with a space around it stay as written.
+- **Formulas.** None. A text that starts with `=` or `'` is stored with a leading `'`.
+- **Limits.** More than 200,000 rows, 16,384 columns or 250,000 filled cells, a text of more than
+  32,767 UTF-16 code units, or a document of more than 16,777,216 bytes fails the job with
+  `payload_too_large`.
