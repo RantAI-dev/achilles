@@ -1,6 +1,6 @@
 //! Clean-up of single uploads that never finished: their pending `blobs` rows past the deadline,
 //! and the staged objects under `uploads/` that no pending row owns. A multipart upload ends
-//! through its own states.
+//! through its own states, in `service/multipart_expiry.rs`, which the same loop runs.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -15,7 +15,7 @@ use crate::error::BlobError;
 use crate::orphan_keys::{BlobCleanupConfig, BlobCleanupDeps, enqueue_orphan_key, millis};
 use crate::pass_lock::{run_every, run_locked};
 use crate::reclaim::{blob_tuples, delete_row_unless_referenced};
-use crate::service::staging_key;
+use crate::service::{run_multipart_expiry_once, staging_key};
 use crate::store::StoreError;
 
 /// How often pending uploads past their deadline are removed.
@@ -82,16 +82,17 @@ pub async fn run_uploads_sweep_once(
     }))
 }
 
-/// Runs [`run_pending_cleanup_once`] every `interval` until shutdown.
+/// Runs [`run_pending_cleanup_once`] and [`run_multipart_expiry_once`] every `interval` until
+/// shutdown.
 pub async fn run_pending_cleanup_loop(
     deps: BlobCleanupDeps,
     interval: Duration,
     shutdown: watch::Receiver<bool>,
 ) {
     run_every("blob pending cleanup", interval, shutdown, || async {
-        run_pending_cleanup_once(&deps, BlobCleanupConfig::DEFAULT)
-            .await
-            .map(|_| ())
+        let single = run_pending_cleanup_once(&deps, BlobCleanupConfig::DEFAULT).await;
+        let multipart = run_multipart_expiry_once(&deps, BlobCleanupConfig::DEFAULT).await;
+        single.and(multipart).map(|_| ())
     })
     .await;
 }

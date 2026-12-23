@@ -506,8 +506,9 @@ const EGRESS_REGISTRATION_FUNCTIONS: [(&str, &[&str]); 4] = [
 ];
 
 /// Production files that may hold an `INSERT INTO blobs` statement.
-const BLOB_INSERT_FILES: [&str; 3] = [
+const BLOB_INSERT_FILES: [&str; 4] = [
     "achilles-blobs/src/service.rs",
+    "achilles-blobs/src/service/multipart_start.rs",
     "achilles-blobs/src/service/server_object.rs",
     "achilles-blobs/src/service/trusted_write.rs",
 ];
