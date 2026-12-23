@@ -1,9 +1,11 @@
-//! Docs comments, mentions and mention candidates, and a Doc created from a chat.
+//! Docs comments, mentions and mention candidates, a Doc created from a chat, and the
+//! Markdown export.
 //!
 //! No Rust string literal under `crates/` may contain `/v1/docs/` because `rust_reads_test.sh`
 //! treats `docs/` in a string literal as a read of the repository `docs/` directory.
 
 pub(crate) mod card;
+mod export;
 mod from_chat;
 pub(crate) mod handlers;
 pub(crate) mod types;
@@ -12,6 +14,7 @@ use axum::Router;
 use axum::routing::{get, post};
 
 use crate::body_limit::DOCS_BODY_MAX_BYTES;
+use crate::crdt::CrdtState;
 use crate::org::OrgState;
 
 const DOCS_PREFIX: &str = "/v1/docs";
@@ -57,10 +60,20 @@ pub(crate) fn router() -> Router<OrgState> {
         .layer(axum::extract::DefaultBodyLimit::max(DOCS_BODY_MAX_BYTES))
 }
 
+/// The Docs route on the document state: an export takes one of the merge slots of the state
+/// route.
+pub(crate) fn export_router() -> Router<CrdtState> {
+    Router::new().route(
+        &docs_route("/{assetId}/markdown"),
+        get(export::export_markdown),
+    )
+}
+
 /// OpenAPI paths and schemas of the Docs routes.
 pub(crate) fn openapi() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
     let mut doc = handlers::DocsDoc::openapi();
     doc.merge(from_chat::FromChatDoc::openapi());
+    doc.merge(export::ExportDoc::openapi());
     doc
 }
