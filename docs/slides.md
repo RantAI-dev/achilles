@@ -3,6 +3,8 @@
 The shape of a Slides document, the rules a client follows when it writes one and the rules a reader
 follows when it reads one.
 
+Comment threads on a slide or an object of a deck are in [doc-comments.md](doc-comments.md#slides).
+
 A value in this page is one plain value. No value holds a buffer or a BigInt. A "whole" number has no
 fraction. Lengths are EMU (914,400 to the inch, 12,700 to the point), angles are 1/60000 of a degree,
 font sizes are 1/100 of a point, and "permille" is 1/1000 of a percent, so 100,000 is all of it. A

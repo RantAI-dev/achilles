@@ -172,6 +172,29 @@ comment again, so no write takes a comment lock before its thread. Grants, trash
 asset row `FOR UPDATE`, and Space, team and group removals and a deactivation lock their own row
 first, so each runs before or after a comment write and never in the middle of it.
 
+## Slides
+
+A comment thread on a slide of a deck, or on one object of it, follows everything above: access,
+the order of answers, mentions, idempotency, limits, deletes, live update and lock order. Only what
+follows differs. A server that has these routes lists the capability `slides.comments`.
+
+- The routes are those of [Routes](#routes) at `/v1/slides/{assetId}`, without `POST /mentions`. A
+  deck has no `document` scope: `?scope=document` is `400`. The id of a Doc is `404` here, as the id
+  of a deck is under `/v1/docs`.
+- `POST /comment-threads` takes `{anchor: {pageId, elementId?}, quotedText?, body, mentionUserIds?}`.
+  A thread answers `anchor: {pageId, elementId}`, `elementId` being `null` for a thread on the slide
+  itself, and `quotedText` or `null`. It has no `generation`.
+- `pageId` and `elementId` are [ids of a deck](slides.md#ids-positions-and-names). Another form is
+  `400` on `/anchor/pageId` or `/anchor/elementId`. The server does not open the deck: it does not
+  check that the slide or object exists, and deleting one changes no thread. A client must expect a
+  thread whose target is gone.
+- `quotedText` is optional, 1 to 500 characters when given.
+- The request of an `Idempotency-Key` holds the anchor and `quotedText` in place of the anchor bytes
+  and `generation`. Docs and decks share the two scopes, so one key used on both is `409`.
+- Notifications are those of a Doc, with the same kinds and the target
+  `{type: "doc_comment", id: commentId, parentId: assetId}`; the asset tells the client which editor
+  to open. Audit actions keep their `docs.` names.
+
 ## Images in a document
 
 A document names an image as `/v1/blobs/<id>`. The server hands out bytes only for a blob that is
