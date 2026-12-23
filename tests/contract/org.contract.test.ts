@@ -394,7 +394,7 @@ describeContract("admin", (target) => {
     expect((await api(target(), "GET", `/v1/contacts/directory/${org.guest.userId}`, { cookie: org.guest.cookie })).status).toBe(200);
   });
 
-  test("39: capabilities name admin, chat, contacts and notifications on both targets", async () => {
+  test("39: capabilities name admin, chat, contacts and notifications on both targets, office.import on the server only", async () => {
     const org = await orgWithRoles(target());
     const me = await json<{ capabilities: string[] }>(await api(target(), "GET", "/v1/auth/me", { cookie: org.member.cookie }), 200);
     // The server serves chat since W1-7; the demo transport since W1-9. Notifications since W2-2.
@@ -409,6 +409,7 @@ describeContract("admin", (target) => {
     // calendar.rsvp and calendar.notifications: calendar-rsvp and calendar-notifications contract tests.
     // docs.comments: comment threads and mentions on a document (doc-comments*.contract.test.ts).
     // docs.versions: the version history of a document (crdt-version*.contract.test.ts).
-    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace"]);
+    // office.import: on the server only, the demo has no import routes.
+    expect([...me.capabilities].sort()).toEqual(["admin", "admin.chats", "admin.departments", "admin.groups", "calendar.events", "calendar.notifications", "calendar.recurrence", "calendar.rsvp", "calendar.settings", "calls", "chat", "contacts", "contacts.departments", "contacts.groups", "docs.comments", "docs.versions", "meetings", "meetings.host", "meetings.recording", "notifications", "workspace", ...(target().name === "server" ? ["office.import"] : [])].sort());
   });
 });
