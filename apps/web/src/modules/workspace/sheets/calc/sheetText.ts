@@ -57,9 +57,12 @@ export function createSheetText(loadOutput: () => Promise<TextOutput> = loadText
   let names: ReadonlyMap<string, string> | null = null;
   const listeners = new Set<() => void>();
 
+  const tell = () => {
+    for (const run of [...listeners]) run();
+  };
   const become = (next: typeof status) => {
     status = next;
-    for (const run of [...listeners]) run();
+    tell();
   };
 
   /** What `call` answers with the structure in place, or `otherwise` while there is no instance to ask. */
@@ -77,7 +80,10 @@ export function createSheetText(loadOutput: () => Promise<TextOutput> = loadText
       try {
         output.discard();
       } catch {
+        // There is no new instance to be had until `retry`, and a render may be what is asking.
+        output = null;
         status = 'failed';
+        queueMicrotask(tell);
       }
       return otherwise;
     }
