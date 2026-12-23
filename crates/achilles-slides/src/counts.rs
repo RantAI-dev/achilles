@@ -2,7 +2,7 @@
 //! made, changed or deleted are read.
 
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use achilles_crdt::{HandlerViolation, Wid};
 use achilles_slide_codec::keys::PageType;
@@ -21,7 +21,7 @@ use crate::test_support::count_steps;
 const DELETED: &str = "deleted";
 
 /// One number that has a limit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Count {
     LiveSlides,
     Pages,
@@ -108,9 +108,10 @@ impl Touched {
     }
 }
 
-/// The totals a change moved, with what each was before it.
+/// The totals a change moved, with what each was before it, in the order of [`Count`]: of the
+/// limits one change passes, the first of them refuses it.
 #[derive(Default)]
-struct Moved(HashMap<Count, usize>);
+struct Moved(BTreeMap<Count, usize>);
 
 impl Counts {
     /// The units of a paragraph, or 0 for a paragraph that is not counted.
