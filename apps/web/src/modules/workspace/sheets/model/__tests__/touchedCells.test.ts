@@ -109,4 +109,14 @@ describe('touchedCells', () => {
     expect(touchedCells(copy, updates, 10)).toEqual([{ sheet: 's1', cell: 'A1', text: 'x' }]);
     expect([...copy.share.keys()]).toEqual(held);
   });
+
+  test('passes over a stored null, which only a damaged document holds', () => {
+    const { doc } = open({}, seededDoc());
+    const updates = captured(doc, () => {
+      const batch = new Y.Array<unknown>();
+      (doc.getMap<Y.Map<unknown>>('sheets').get('s1')?.get('cells') as Y.Array<unknown>).push([batch]);
+      batch.push([['r1:c1', null], ['r2:c1', 'kept']]);
+    });
+    expect(touchedCells(doc, updates, 10)).toEqual([{ sheet: 's1', cell: 'A2', text: 'kept' }]);
+  });
 });
