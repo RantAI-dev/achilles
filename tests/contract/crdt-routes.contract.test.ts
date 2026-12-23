@@ -86,12 +86,12 @@ describeContract("crdt-routes", (target) => {
       }
     });
 
-    test("1: a trashed asset, and a slide or a form asset, are 404 not_found even for the owner", async () => {
+    test("1: a trashed asset, and a base or a form asset, are 404 not_found even for the owner", async () => {
       const { owner, asset } = await ownedDoc(target());
       await docTicket(target(), owner, asset.id);
       await trashAsset(asset.id);
       await expectErrorEnvelope(await api(target(), "POST", `${CRDT}/${asset.id}/ws-ticket`, { cookie: owner.cookie }), "not_found");
-      for (const kind of ["slide", "form"] as const) {
+      for (const kind of ["base", "form"] as const) {
         const other = await createAsset(target(), owner, kind);
         await expectErrorEnvelope(await api(target(), "POST", `${CRDT}/${other.id}/ws-ticket`, { cookie: owner.cookie }), "not_found");
       }
@@ -112,12 +112,12 @@ describeContract("crdt-routes", (target) => {
       await expectErrorEnvelope(res, "unauthenticated");
     });
 
-    test("2: the same 404 not_found rule as the ticket route, for a stranger, a missing, foreign, trashed, slide or form asset", async () => {
+    test("2: the same 404 not_found rule as the ticket route, for a stranger, a missing, foreign, trashed, base or form asset", async () => {
       const { owner, asset } = await ownedDoc(target());
       await fetchState(target(), owner, asset.id);
       const stranger = await person(target(), "member", owner.orgId);
       const foreign = await ownedDoc(target());
-      const slide = await createAsset(target(), owner, "slide");
+      const base = await createAsset(target(), owner, "base");
       const form = await createAsset(target(), owner, "form");
       const trashed = await createAsset(target(), owner, "doc");
       await trashAsset(trashed.id);
@@ -126,7 +126,7 @@ describeContract("crdt-routes", (target) => {
         { who: owner, id: Bun.randomUUIDv7() },
         { who: owner, id: foreign.asset.id },
         { who: owner, id: trashed.id },
-        { who: owner, id: slide.id },
+        { who: owner, id: base.id },
         { who: owner, id: form.id },
       ];
       for (const { who, id } of cases) {
