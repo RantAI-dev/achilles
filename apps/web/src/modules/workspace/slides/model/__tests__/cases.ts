@@ -132,6 +132,30 @@ export const CASES: Case[] = [
     pages: { s: { elements: [{ text: { paragraphs: [{ runs: [{ style: { font: 'Arial', color: { hex: '#000000' } } }] }] } }] } },
   },
   {
+    name: 'two cells at one crossing with different spans: the lowest key wins (R7)',
+    doc: {
+      pages: {
+        m: master,
+        l: layout,
+        s: {
+          ...slide,
+          elements: {
+            x: {
+              kind: 'table', pos: 'A', frame: [0, 0, 5, 5], rows: { r: { pos: 'V', size: 10 }, q: { pos: 'W', size: 10 } },
+              cols: { c: { pos: 'V', size: 20 }, d: { pos: 'W', size: 20 } },
+              cells: { 'r:c:b': { spanTo: ['q', 'd'] }, 'r:c:a': { spanTo: ['r', 'd'] } },
+            },
+          },
+        },
+      },
+    },
+    pages: {
+      s: {
+        elements: [{ cells: [{ row: 0, col: 0, rowSpan: 1, colSpan: 2 }, { row: 1, col: 0, rowSpan: 1, colSpan: 1 }, { row: 1, col: 1, rowSpan: 1, colSpan: 1 }] }],
+      },
+    },
+  },
+  {
     name: 'slides with one position are numbered by id, and a deleted one is no page (R13)',
     doc: { pages: { m: master, l: layout, b: slide, a: slide, c: { ...slide, deleted: true } } },
     pages: { a: { number: 1 }, b: { number: 2 }, c: null },
