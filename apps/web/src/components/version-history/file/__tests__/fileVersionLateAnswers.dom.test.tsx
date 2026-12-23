@@ -1,0 +1,114 @@
+// A change the person cancelled, answered with "that version is gone": they are told, and nothing
+// on their screen is taken from under them.
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { act, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { listFileVersions, setFileVersionPin } from '../../../../api/clients/fileVersions';
+import {
+  click,
+  failure,
+  focused,
+  is,
+  LIST,
+  message,
+  openPanel,
+  PIN,
+  press,
+  RESTORE,
+  row,
+  rows,
+  setViewport,
+  threeVersions,
+  type Script,
+} from './fileHarness';
+
+const originalMatchMedia = window.matchMedia;
+const noMotion = document.createElement('style');
+noMotion.textContent = '[role="dialog"], [data-vaul-overlay] { animation-name: none !important; }';
+
+beforeEach(() => {
+  document.head.appendChild(noMotion);
+  setViewport('wide');
+});
+afterEach(() => {
+  noMotion.remove();
+  window.matchMedia = originalMatchMedia;
+});
+
+const GONE = 'That version is no longer there. This is the current list.';
+const heading = () => screen.getByRole('heading', { level: 3 }).textContent;
+const download = () => screen.getByRole('button', { name: 'Download' });
+
+/** Holds the write, then answers that the version is gone, as every list read after it does. */
+function goneLate(method: string, ending: RegExp, versionId: string) {
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  let gone = false;
+  const script: Script = async (req, pass) => {
+    if (is(req, method, ending)) {
+      await gate;
+      gone = true;
+      throw failure(404);
+    }
+    const body = await pass();
+    if (!gone || !is(req, 'GET', LIST)) return body;
+    const page = body as { data: { id: string }[] };
+    return { ...page, data: page.data.filter((version) => version.id !== versionId) };
+  };
+  return { script, release: () => act(async () => release()) };
+}
+
+/** The answer is in and the list is read again: what was on the screen is still there. */
+async function onlyTold(number: number, left: number) {
+  const found = await screen.findByText(GONE);
+  expect(found.getAttribute('role')).toBe('alert');
+  await waitFor(async () => expect((await rows()).length).toBe(left));
+  expect(message().textContent).toBe('');
+  expect(heading()).toBe(`Version ${number}`);
+  expect(focused() === download()).toBe(true);
+}
+
+describe('a version gone while its change was on the way', () => {
+  for (const [way, cancel] of [
+    ['Cancel', () => click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['Escape', () => userEvent.keyboard('{Escape}')],
+  ] as const) {
+    it(`is only told after a restore was left with ${way}`, async () => {
+      const w = await threeVersions();
+      const [, , first] = (await listFileVersions(w.alex.transport, w.file.id)).data;
+      const write = goneLate('POST', RESTORE, first.id);
+      const seen = await openPanel(w.alex, w.file.id, write.script);
+      await click(await row(1));
+      await press('Restore this version');
+      await click(screen.getByRole('button', { name: 'Restore this version' }));
+      screen.getByRole('button', { name: 'Cancel' }).focus();
+      await cancel();
+      download().focus();
+      await write.release();
+      await onlyTold(1, 2);
+      // A later read, as on focus, says it no second time.
+      await seen.reread();
+      expect(focused() === download()).toBe(true);
+      // Choosing another version lets the gone one go.
+      await click(await row(2));
+      expect(heading()).toBe('Version 2');
+    });
+  }
+
+  it('is only told after unpinning was cancelled', async () => {
+    const w = await threeVersions(40);
+    const [, second] = (await listFileVersions(w.alex.transport, w.file.id)).data;
+    await setFileVersionPin(w.alex.transport, w.file.id, second.id, true);
+    w.store.nowMs = () => Date.now();
+    const write = goneLate('PATCH', PIN, second.id);
+    await openPanel(w.alex, w.file.id, write.script);
+    await click(await row(2));
+    await press('Stop keeping');
+    await press('Stop keeping');
+    await click(screen.getByRole('button', { name: 'Cancel' }));
+    download().focus();
+    await write.release();
+    // The age rule already took the oldest one, so only the current version is left.
+    await onlyTold(2, 1);
+  });
+});
