@@ -1,0 +1,29 @@
+/** Each refusal of the model in plain words. */
+import type { Refusal } from '../model/types';
+
+export const REFUSAL_TEXT: Record<Refusal, string> = {
+  cells: 'The workbook is full, so no more cells can be filled',
+  cellStyles: 'This workbook cannot hold more formatted cells',
+  props: 'This workbook cannot hold more resized or hidden rows and columns',
+  styles: 'This workbook cannot hold more different styles',
+  rows: 'A sheet cannot have more rows',
+  columns: 'A sheet cannot have more columns',
+  axisIds: 'The workbook has no room for more rows or columns',
+  sheets: 'The workbook cannot have more sheets',
+  merges: 'The workbook cannot have more merged cells',
+  names: 'The workbook cannot have more named ranges',
+  textLength: 'This text is too long for one cell',
+  formulaLength: 'This formula is too long',
+  formula: 'This formula cannot be read',
+  value: 'This value is not allowed',
+  sheetName: 'This sheet name is not allowed',
+  area: 'Those cells are not there any more',
+  sheet: 'That sheet is not there any more',
+  lastVisibleSheet: 'A workbook needs at least one visible sheet',
+  arrayFormula: 'This would split an array formula',
+  mergeCut: 'This would split merged cells',
+};
+
+export const NO_LONGER_EDITABLE = 'You can no longer edit';
+export const STILL_WRITING = 'Wait for the last change to finish';
+export const REST_NOT_WRITTEN = 'The document changed, so the rest of the change was not written';
