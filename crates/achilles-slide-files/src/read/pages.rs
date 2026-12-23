@@ -353,7 +353,7 @@ impl Pages {
         overrides(&mut keys, &xml);
         keys.extend(background(reader, &part, &xml)?.map(|bg| ("bg", bg)));
         let elements = shapes::elements(reader, &part, xml.path(&["cSld", "spTree"]))?;
-        let bytes = package.part(name).ok_or(OfficeError::Invalid)?;
+        let bytes = package.part(name)?;
         keys.extend(transition::read(reader, bytes)?.map(|how| ("transition", how)));
         let notes = notes::read(reader, &part, &mut self.noted)?;
         let comments = part.rels.ending("comments");
