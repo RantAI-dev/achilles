@@ -5,7 +5,6 @@
 
 use std::sync::Arc;
 
-use achilles_slide_codec::deck::Deck;
 use achilles_slide_codec::raw::{
     Entries, RawBlock, RawBody, RawCell, RawDeck, RawElement, RawPage, RawPiece, RawTrack,
 };
@@ -63,11 +62,6 @@ pub(crate) struct Parts {
     settings: Values,
     images: Values,
     pages: Vec<StoredPage>,
-}
-
-/// The deck `doc` reads as.
-pub(crate) fn project(doc: &Doc) -> Deck {
-    Parts::of(doc).raw().assemble()
 }
 
 impl Parts {

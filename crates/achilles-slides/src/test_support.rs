@@ -16,7 +16,7 @@ use achilles_slide_codec::{Plain, Shape, Value};
 use yrs::Doc;
 
 #[cfg(any(test, feature = "test-support"))]
-use crate::project::{Parts, project};
+use crate::project::Parts;
 #[cfg(any(test, feature = "test-support"))]
 use crate::room_state::SlidesRoomState;
 
@@ -76,7 +76,7 @@ pub fn is_poisoned(state: &(dyn Any + Send)) -> bool {
 /// The deck `doc` reads as.
 #[cfg(any(test, feature = "test-support"))]
 pub fn stored_deck(doc: &Doc) -> Deck {
-    project(doc)
+    Parts::of(doc).raw().assemble()
 }
 
 /// The parts that are read out of `doc`, written by [`rendered`].
