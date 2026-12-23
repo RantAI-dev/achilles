@@ -89,7 +89,7 @@ describe('the status line', () => {
     expect(view.getByRole('progressbar', { name: 'Writing the change' })).toBeTruthy();
     view.key('b', { ctrlKey: true });
     expect(view.getByRole('alert').textContent).toBe('Wait for the last change to finish');
-    await waitFor(() => expect(view.queryByRole('progressbar')).toBeNull());
+    await waitFor(() => expect(view.queryByRole('progressbar') === null).toBe(true));
     await view.settle(180);
     expect([view.stored(1, 1), view.stored(1000, 6)]).toEqual([undefined, undefined]);
   });

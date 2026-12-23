@@ -108,7 +108,7 @@ describe('rows and columns', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Resize' }));
     await view.settle();
     expect(size(view, 'col', 2)).toBe(150);
-    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(view.queryByRole('dialog') === null).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(view.input()));
   });
 
