@@ -12,7 +12,8 @@ reads as the seed. A client that opens an empty Sheet sends exactly these bytes,
 before its first edit. Two clients that do it at once send the same items, so the second is a no-op.
 
 The server refuses any other first content, and refuses new blocks of client id 1 after that. Never
-use client id 1 for your own edits.
+use client id 1 for your own edits. Client id 2 writes the content of an import: never use it
+either.
 
 A Sheet made by an [import](#import) is not empty. It takes no seed.
 
@@ -243,7 +244,8 @@ with client id 2.
 
 - **Encodings.** A file that starts with a UTF-16 byte order mark is UTF-16, and one that does not
   decode as that fails the job with `invalid_request`. The rest is read as UTF-8, or as
-  Windows-1252 when it is not UTF-8. A file with a NUL character is refused in every encoding, which
+  Windows-1252 when it is not UTF-8. A file with a NUL character is refused in every encoding
+  (`unsupported_media_type`), which
   refuses UTF-32 too. Other control characters are kept as they are.
 - **Separator.** Tab, semicolon or comma: the one that splits the most of the first 100 records into
   the same number of fields. A tie goes to the first in that order, and a file none of them splits
@@ -252,7 +254,8 @@ with client id 2.
 - **Quotes.** A field in quotes is read by the same rules as one without, so `"12"` is a number.
 - **Numbers.** A field written as a JSON number with at most 15 digits is a number, such as
   `-1250.5` or `2e3`. `TRUE` and `FALSE` are booleans. Everything else is text, so `007`, `+5`,
-  `1,250`, `$5` and a number with a space around it stay as written.
+  `1,250`, `$5` and a number with a space around it stay as written. So does a number
+  a double cannot hold, such as `1e400` or `1e-400`.
 - **Formulas.** None. A text that starts with `=` or `'` is stored with a leading `'`.
 - **Limits.** More than 200,000 rows, 16,384 columns or 250,000 filled cells, a text of more than
   32,767 UTF-16 code units, or a document of more than 16,777,216 bytes fails the job with
