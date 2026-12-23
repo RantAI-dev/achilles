@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant};
 
 use achilles_office::SafeEntry;
+use achilles_office::ooxml::color::{Color, ColorMap, Theme};
 use achilles_office::ooxml::package_read::PackageReader;
 use achilles_office::ooxml::part_name::PartName;
 use achilles_office::ooxml::units::{Angle, CentiPoints, Emu, Percent, Points};
@@ -197,7 +198,7 @@ fn xml(random: &mut Random, root: &str, space: &str) -> Vec<u8> {
     bytes
 }
 
-/// Walks a document, skipping now and then.
+/// Walks a document, reading colours and skipping now and then.
 fn walk(random: &mut Random, bytes: &[u8]) -> bool {
     let understood = &[namespace::DRAWING];
     let Ok(mut reader) = XmlReader::new(bytes, understood) else {
@@ -206,8 +207,9 @@ fn walk(random: &mut Random, bytes: &[u8]) -> bool {
     loop {
         match reader.next_node() {
             Ok(Node::Start(element)) => {
-                let _ = element.attr("val");
-                if random.below(10) == 0 && reader.skip().is_err() {
+                if let Ok(Some(color)) = Color::read(&mut reader, &element) {
+                    let _ = color.resolve(&Theme::default(), &ColorMap::default());
+                } else if random.below(10) == 0 && reader.skip().is_err() {
                     return false;
                 }
             }
