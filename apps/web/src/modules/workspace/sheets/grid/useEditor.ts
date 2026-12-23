@@ -1,6 +1,6 @@
 /** The textarea that always holds the focus: keys, typing, input methods and the clipboard. */
 import { useCallback, useLayoutEffect, useRef, type ClipboardEvent, type KeyboardEvent, type RefObject } from 'react';
-import { mergeEdits, moveCaret, PLACEHOLDER, withoutComposed, withoutPlaceholder } from './editorText';
+import { composedIn, moveCaret, PLACEHOLDER, splitAtComposed, withoutPlaceholder } from './editorText';
 import { keyAction, noMemory, type KeyAction, type KeyMemory, type PointState } from './gridKeys';
 import { anchorOf, areaOf, growToMerges } from './selection';
 import type { Area, GridMenu, Pos, SheetGridProps } from './types';
@@ -36,9 +36,14 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
      * 'composing' until it says it ended, then 'tail' for Safari's last `input`.
      */
     dropping: false as false | 'composing' | 'tail',
-    /** The text when the composition began, and the parent's own change since. */
+    /** The text the composition began in, and the stretch of it that the composition replaces. */
     base: '',
-    outside: null as string | null,
+    from: 0,
+    to: 0,
+    /** Once the parent has rewritten the text: what lies before and after the composition now. */
+    around: null as { head: string; tail: string } | null,
+    /** How much of `sent` after `around.head` is the composition itself. */
+    held: 0,
     memory: noMemory as KeyMemory,
     /** The cell `memory` belongs to. */
     memoryAt: null as Pos | null,
@@ -72,6 +77,15 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     [latest],
   );
 
+  /** The textarea's value during a composition, with the parent's rewrites around it. */
+  const rewritten = useCallback((value: string) => {
+    const now = state.current;
+    if (!now.around) return value;
+    const { composed } = composedIn(now.base, now.from, now.to, value);
+    now.held = composed.length;
+    return now.around.head + composed + now.around.tail;
+  }, []);
+
   /** Brings the textarea in line with the parent's edit. */
   useLayoutEffect(() => {
     const element = textarea.current;
@@ -83,7 +97,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     if (!edit) {
       if (now.composing && !now.wasEditing) return;
       const cut = now.composing;
-      Object.assign(now, { mode: 'present', sent: null, seeded: false, outside: null, wasEditing: false, composing: false, caret: false });
+      Object.assign(now, { mode: 'present', sent: null, seeded: false, around: null, wasEditing: false, composing: false, caret: false });
       if (cut) {
         now.dropping = 'composing';
         // Leaving the field makes the input method let go, so that what is typed next is new.
@@ -99,9 +113,14 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     const arrived = !now.wasEditing;
     now.wasEditing = true;
     if (now.composing) {
-      // The input method owns the value: the change waits, and is merged into what is reported.
+      // The input method owns the value: the change waits, and is put around what is reported.
       if (now.sent !== null && edit.text !== now.sent) {
-        now.outside = withoutComposed(now.base, withoutPlaceholder(element.value), edit.text);
+        const typed = composedIn(now.base, now.from, now.to, withoutPlaceholder(element.value));
+        const at = now.around?.head.length ?? typed.head.length;
+        const length = now.around ? now.held : typed.composed.length;
+        const split = splitAtComposed(now.sent, at, at + length, edit.text);
+        now.around = split;
+        now.held = split.length;
         now.sent = edit.text;
       }
       return;
@@ -155,10 +174,10 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
         now.seeded = false;
       }
     }
-    if (now.composing && now.outside !== null) value = mergeEdits(now.base, value, now.outside);
+    if (now.composing) value = rewritten(value);
     report(value);
     view.reveal(edit.at);
-  }, [activeAnchor, latest, report, settle, textarea, view]);
+  }, [activeAnchor, latest, report, rewritten, settle, textarea, view]);
 
   const compositionStart = useCallback(() => {
     const now = state.current;
@@ -167,13 +186,13 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     // A new composition: the one being thrown away is over, said or not.
     if (now.dropping && textarea.current) settle(textarea.current);
     now.dropping = false;
-    now.composing = true;
-    now.outside = null;
+    Object.assign(now, { composing: true, around: null, held: 0 });
     if (edit) {
-      now.base = now.sent ?? edit.text;
+      const element = textarea.current;
+      Object.assign(now, { base: now.sent ?? edit.text, from: element?.selectionStart ?? 0, to: element?.selectionEnd ?? 0 });
       return;
     }
-    Object.assign(now, { mode: 'typed', sent: '', base: '', seeded: true });
+    Object.assign(now, { mode: 'typed', sent: '', base: '', from: 0, to: 0, seeded: true });
     const at = activeAnchor();
     onEditStart(at, '');
     view.reveal(at);
@@ -197,16 +216,16 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
       return;
     }
     const typed = now.seeded ? withoutPlaceholder(element.value) : element.value;
-    const value = now.outside === null ? typed : mergeEdits(now.base, typed, now.outside);
+    const value = rewritten(typed);
     now.seeded = false;
-    now.outside = null;
+    now.around = null;
     if (value !== element.value) {
       const caret = moveCaret(element.value, value, element.selectionStart);
       element.value = value;
       element.setSelectionRange(caret, caret);
     }
     if (latest.current.edit) report(value);
-  }, [latest, report, settle, textarea]);
+  }, [latest, report, rewritten, settle, textarea]);
 
   const openMenu = useCallback(() => {
     const { selection, source, onMenu } = latest.current;
