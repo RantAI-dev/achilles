@@ -269,3 +269,7 @@
 # File version history acceptance tests, written before the build (contract tests are under tests/contract/).
 ^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
 ^crates/achilles-server/tests/file_versions_pg(\.rs$|/)
+
+# Sheets on the demo's document socket: what a sheet may hold and what its socket does.
+^apps/web/src/demo/__tests__/sheet(Rules|Limits|Socket)\.test\.ts$
+^apps/web/src/demo/__tests__/sheet(Rules|Socket)Support\.ts$
