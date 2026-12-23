@@ -144,7 +144,8 @@ pub struct UnsettledRestore {
 
 /// Judges and records a version call on its own transaction. An error rolls the call back.
 pub trait VersionGuard: Send + Sync {
-    /// Runs on every attempt, after the asset row is locked `FOR SHARE` and before the head is locked.
+    /// For a write, runs on every attempt, after the asset row is locked `FOR SHARE` and before the
+    /// head is locked. For a content read, runs once, first in the read-only snapshot, with no lock.
     fn check<'a>(&'a self, conn: &'a mut PgConnection) -> BoxFuture<'a, Result<(), VersionDenied>>;
 
     /// Runs once, last before the commit.
