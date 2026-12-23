@@ -6,8 +6,8 @@ use std::sync::Arc;
 use achilles_blobs::{
     BlobCleanupDeps, BlobService, EGRESS_GC_INTERVAL, EXPORT_GC_INTERVAL, EgressGcDeps,
     ExportGcDeps, ORPHAN_DRAIN_INTERVAL, ObjectStore, PENDING_CLEANUP_INTERVAL,
-    UPLOADS_SWEEP_INTERVAL, run_egress_gc_loop, run_export_gc_loop, run_orphan_drain_loop,
-    run_pending_cleanup_loop, run_uploads_sweep_loop,
+    UPLOADS_SWEEP_INTERVAL, run_egress_gc_loop, run_export_gc_loop, run_multipart_verifier,
+    run_orphan_drain_loop, run_pending_cleanup_loop, run_uploads_sweep_loop,
 };
 use achilles_meetings::{
     EgressPlane, RecordingHashDeps, RecordingReconcileDeps, RecordingWakes,
@@ -32,14 +32,15 @@ pub(crate) struct RecordingWorkers {
     orphan_drain: Option<JoinHandle<()>>,
     pending_cleanup: Option<JoinHandle<()>>,
     uploads_sweep: Option<JoinHandle<()>>,
+    multipart_verifier: Option<JoinHandle<()>>,
     storage_reconcile: JoinHandle<()>,
 }
 
 impl RecordingWorkers {
     /// Spawns each worker whose required subsystem is configured:
     /// - `run_recording_reconcile` whenever a media/egress plane is configured (even with the flag off);
-    /// - `run_recording_hash_worker`, `run_egress_gc_loop`, `run_export_gc_loop` and the three
-    ///   blob clean-up loops whenever S3 is configured.
+    /// - `run_recording_hash_worker`, `run_multipart_verifier`, `run_egress_gc_loop`,
+    ///   `run_export_gc_loop` and the three blob clean-up loops whenever S3 is configured.
     /// - `run_storage_reconcile_loop` always: the Workspace storage ledger needs no object storage.
     pub(crate) fn spawn(
         pool: &PgPool,
@@ -59,6 +60,10 @@ impl RecordingWorkers {
             };
             tokio::spawn(run_recording_reconcile(deps, shutdown_tx.subscribe()))
         });
+
+        let multipart_verifier = blobs
+            .clone()
+            .map(|blobs| tokio::spawn(run_multipart_verifier(blobs, shutdown_tx.subscribe())));
 
         let hash_worker = blobs.map(|blobs| {
             let deps = RecordingHashDeps {
@@ -138,6 +143,7 @@ impl RecordingWorkers {
             orphan_drain,
             pending_cleanup,
             uploads_sweep,
+            multipart_verifier,
             storage_reconcile,
         }
     }
@@ -152,6 +158,7 @@ impl RecordingWorkers {
             join_opt("blob orphan drain", self.orphan_drain),
             join_opt("blob pending cleanup", self.pending_cleanup),
             join_opt("blob uploads sweep", self.uploads_sweep),
+            join_opt("multipart verifier", self.multipart_verifier),
             join_opt("storage reconcile", Some(self.storage_reconcile)),
         );
     }

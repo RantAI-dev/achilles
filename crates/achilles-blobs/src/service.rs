@@ -29,6 +29,7 @@ use crate::sigv4::{self, Credentials};
 use crate::sniff;
 use crate::store::{BoxFuture, ObjectStore, StoreError};
 use crate::validation::{self, ContentDisposition, content_disposition, content_disposition_for};
+use crate::verifier::{VerifierState, VerifierStats};
 
 #[path = "service/complete_work.rs"]
 mod complete_work;
@@ -36,14 +37,22 @@ mod complete_work;
 mod download;
 #[path = "service/exports.rs"]
 mod exports;
+#[path = "service/multipart_complete.rs"]
+mod multipart_complete;
 #[path = "service/multipart_end.rs"]
 mod multipart_end;
 #[path = "service/multipart_expiry.rs"]
 mod multipart_expiry;
+#[path = "service/multipart_finish.rs"]
+mod multipart_finish;
+#[path = "service/multipart_queue.rs"]
+mod multipart_queue;
 #[path = "service/multipart_start.rs"]
 mod multipart_start;
 #[path = "service/multipart_upload.rs"]
 mod multipart_upload;
+#[path = "service/multipart_verify.rs"]
+mod multipart_verify;
 #[path = "service/quota_create.rs"]
 mod quota_create;
 #[path = "service/raster.rs"]
@@ -220,6 +229,7 @@ pub struct BlobService {
     scan_hook: Arc<dyn BlobScanHook>,
     export_limiter: Arc<ExportLimiter>,
     commit_seam: Option<CommitSeam>,
+    verifier: VerifierState,
 }
 
 /// Test seam around the completion transaction's commit: replaces `tx.commit()` so a
@@ -274,6 +284,7 @@ impl BlobService {
             scan_hook: Arc::new(NoScan),
             export_limiter: Arc::new(ExportLimiter::new()),
             commit_seam: None,
+            verifier: VerifierState::default(),
         }
     }
 
@@ -835,6 +846,16 @@ impl BlobService {
             Err(_elapsed) => {
                 tracing::warn!(key, "best-effort S3 delete timed out");
             }
+        }
+    }
+
+    async fn commit_through_seam(
+        &self,
+        tx: sqlx::Transaction<'static, sqlx::Postgres>,
+    ) -> Result<(), sqlx::Error> {
+        match &self.commit_seam {
+            Some(seam) => seam(tx).await,
+            None => tx.commit().await,
         }
     }
 

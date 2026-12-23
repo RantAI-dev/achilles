@@ -19,6 +19,7 @@ pub mod sigv4;
 pub mod sniff;
 mod store;
 mod validation;
+mod verifier;
 
 pub use cleanup::{
     PENDING_CLEANUP_INTERVAL, PendingCleanupReport, UPLOADS_SWEEP_INTERVAL, UploadsSweepReport,
@@ -66,3 +67,4 @@ pub use store::{
 pub use validation::{
     ContentDisposition, check_new_blob, content_disposition, content_disposition_for,
 };
+pub use verifier::{FailReason, VerifierConfig, VerifierStats, VerifyStep, run_multipart_verifier};
