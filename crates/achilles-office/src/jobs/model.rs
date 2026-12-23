@@ -8,6 +8,8 @@ use achilles_core::time::format_epoch_ms;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::payload::Dropped;
+
 /// Job lifecycle status (`queued`, `running`, `succeeded`, `failed`, `cancelled`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -68,7 +70,11 @@ pub struct OfficeImportJobView {
     pub id: Uuid,
     pub format: String,
     pub status: OfficeImportJobStatus,
+    pub title: String,
+    pub space_id: Option<Uuid>,
     pub result_asset_id: Option<Uuid>,
+    /// What the file has and the import left out, once it succeeded.
+    pub dropped: Vec<Dropped>,
     pub error: Option<OfficeImportJobError>,
     pub created_at: String,
     pub updated_at: String,
@@ -89,6 +95,10 @@ pub struct OfficeImportJob {
     pub source_blob_id: Uuid,
     pub format: String,
     pub target_space_id: Option<Uuid>,
+    pub title: String,
+    pub dropped: Vec<Dropped>,
+    /// How many times the job was claimed.
+    pub attempts: i16,
     pub status: OfficeImportJobStatus,
     pub result_asset_id: Option<Uuid>,
     pub error_code: Option<String>,
@@ -131,7 +141,10 @@ impl OfficeImportJob {
             id: self.id,
             format: self.format.clone(),
             status: self.status,
+            title: self.title.clone(),
+            space_id: self.target_space_id,
             result_asset_id: self.result_asset_id,
+            dropped: self.dropped.clone(),
             error,
             created_at: format_epoch_ms(self.created_at_ms),
             updated_at: format_epoch_ms(self.updated_at_ms),
@@ -160,6 +173,9 @@ mod tests {
             source_blob_id,
             format: "xlsx".to_owned(),
             target_space_id: None,
+            title: "Office budget".to_owned(),
+            dropped: Vec::new(),
+            attempts: 0,
             status,
             result_asset_id: None,
             error_code: (status == OfficeImportJobStatus::Failed)

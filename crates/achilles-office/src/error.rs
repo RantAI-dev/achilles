@@ -34,6 +34,18 @@ pub enum OfficeError {
     /// The job is in a state that does not allow the requested change.
     #[error("office import job conflict")]
     Conflict,
+    /// The person may not add to the import's target.
+    #[error("office import not permitted")]
+    PermissionDenied,
+    /// The organization's storage limit is reached.
+    #[error("office import storage limit reached")]
+    StorageLimitReached,
+    /// The person has as many imports waiting as one may have.
+    #[error("too many office import jobs")]
+    TooManyJobs {
+        /// Seconds the caller should wait before retrying (`Retry-After`).
+        retry_after_secs: u64,
+    },
     /// Database or internal invariant failure; the text is for server logs only.
     #[error("office internal failure: {0}")]
     Internal(String),
@@ -56,6 +68,9 @@ impl OfficeError {
             Self::Overloaded { .. } => ErrorCode::Unavailable,
             Self::NotFound => ErrorCode::NotFound,
             Self::Conflict => ErrorCode::Conflict,
+            Self::PermissionDenied => ErrorCode::PermissionDenied,
+            Self::StorageLimitReached => ErrorCode::WorkspaceStorageLimitReached,
+            Self::TooManyJobs { .. } => ErrorCode::RateLimited,
             Self::Internal(_) => ErrorCode::Internal,
         }
     }
@@ -76,17 +91,23 @@ impl OfficeError {
             }
             Self::UnsupportedMediaType => "This file type is not supported for import.".to_owned(),
             Self::UnsafeXml => "The file contains unsafe XML and cannot be imported.".to_owned(),
-            Self::Overloaded { .. } | Self::NotFound | Self::Conflict | Self::Internal(_) => {
-                self.error_code().message().to_owned()
-            }
+            Self::Overloaded { .. }
+            | Self::NotFound
+            | Self::Conflict
+            | Self::PermissionDenied
+            | Self::StorageLimitReached
+            | Self::TooManyJobs { .. }
+            | Self::Internal(_) => self.error_code().message().to_owned(),
         }
     }
 
-    /// The `Retry-After` delay in seconds, only for [`Self::Overloaded`].
+    /// The `Retry-After` delay in seconds, for [`Self::Overloaded`] and [`Self::TooManyJobs`].
     #[must_use]
     pub const fn retry_after_secs(&self) -> Option<u64> {
         match self {
-            Self::Overloaded { retry_after_secs } => Some(*retry_after_secs),
+            Self::Overloaded { retry_after_secs } | Self::TooManyJobs { retry_after_secs } => {
+                Some(*retry_after_secs)
+            }
             _ => None,
         }
     }
@@ -102,9 +123,12 @@ impl From<OfficeError> for ApiError {
             | OfficeError::UnsafeXml => {
                 ApiError::new(err.error_code()).with_message(err.public_message())
             }
-            OfficeError::Overloaded { .. } | OfficeError::NotFound | OfficeError::Conflict => {
-                ApiError::new(err.error_code())
-            }
+            OfficeError::Overloaded { .. }
+            | OfficeError::NotFound
+            | OfficeError::Conflict
+            | OfficeError::PermissionDenied
+            | OfficeError::StorageLimitReached
+            | OfficeError::TooManyJobs { .. } => ApiError::new(err.error_code()),
             OfficeError::Internal(cause) => {
                 ApiError::new(ErrorCode::Internal).with_cause(cause.clone())
             }
@@ -124,7 +148,10 @@ impl From<sqlx::Error> for OfficeError {
 
 impl From<achilles_blobs::BlobError> for OfficeError {
     fn from(err: achilles_blobs::BlobError) -> Self {
-        Self::Internal(err.to_string())
+        match err {
+            achilles_blobs::BlobError::StorageLimitReached => Self::StorageLimitReached,
+            other => Self::Internal(other.to_string()),
+        }
     }
 }
 
@@ -154,6 +181,19 @@ mod tests {
             ),
             (OfficeError::NotFound, 404, "not_found"),
             (OfficeError::Conflict, 409, "conflict"),
+            (OfficeError::PermissionDenied, 403, "permission_denied"),
+            (
+                OfficeError::StorageLimitReached,
+                409,
+                "workspace_storage_limit_reached",
+            ),
+            (
+                OfficeError::TooManyJobs {
+                    retry_after_secs: 30,
+                },
+                429,
+                "rate_limited",
+            ),
             (OfficeError::Internal("pg down".to_owned()), 500, "internal"),
         ];
         for (err, status, code) in cases {

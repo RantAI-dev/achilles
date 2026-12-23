@@ -18,8 +18,9 @@ pub use error::OfficeError;
 pub use format::{MAX_ZIP_ENTRIES, OfficeFormat, ZipLimits};
 pub use importer::{ImportContext, OfficeImporter, OfficeImporters, PreparedDocument};
 pub use jobs::{
-    OfficeImportHandler, OfficeImportJob, OfficeImportJobError, OfficeImportJobResponse,
-    OfficeImportJobStatus, OfficeImportJobView, OfficeImportService, PreparedImport,
+    ClaimedImport, NewImport, OfficeImportHandler, OfficeImportJob, OfficeImportJobError,
+    OfficeImportJobResponse, OfficeImportJobStatus, OfficeImportJobView, OfficeImportService,
+    PreparedImport, SourceBlob,
 };
 pub use payload::{Dropped, ImportPayload};
 pub use semaphore::{OfficePermit, OfficeSemaphore, QUEUE_WAIT_TIMEOUT};
