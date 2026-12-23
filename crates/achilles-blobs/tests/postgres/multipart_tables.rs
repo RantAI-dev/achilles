@@ -106,6 +106,11 @@ async fn the_new_checks_refuse_what_they_should() {
         ),
         (
             multipart,
+            format!("{upload} state = 'completing' WHERE blob_id = $1"),
+            "ck_blob_multipart_uploads_next_verify_at",
+        ),
+        (
+            multipart,
             format!("{upload} expected_parts = 0 WHERE blob_id = $1"),
             "ck_blob_multipart_uploads_expected_parts",
         ),
