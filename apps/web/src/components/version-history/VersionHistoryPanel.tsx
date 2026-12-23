@@ -1,5 +1,6 @@
 import React from 'react';
 import type { DocumentVersion, RestoredDocumentVersion } from '../../api/clients/docVersions';
+import type { RestoreOutcome } from '../../lib/docSync/types';
 import { VersionHistoryBody } from './VersionHistoryBody';
 import { VersionHistoryFrame } from './VersionHistoryFrame';
 
@@ -12,6 +13,9 @@ export interface VersionHistoryPanelProps {
   renderPreview: (state: Uint8Array, version: DocumentVersion) => React.ReactNode;
   /** After this person's restore. The editor loads the new state. */
   onRestored?: (restored: RestoredDocumentVersion) => void;
+  /** A restore request left. It is told how it ended even when this panel is closed by then. */
+  onRestoreStarted?: () => void;
+  onRestoreSettled?: (outcome: RestoreOutcome) => void;
   /** The server said this person is no editor. The panel says so and waits to be closed. */
   onAccessRefused?: () => void;
   /** Where focus goes on close, when the control that opened the panel is not what had focus. */
@@ -29,6 +33,8 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
   onOpenChange,
   renderPreview,
   onRestored,
+  onRestoreStarted,
+  onRestoreSettled,
   onAccessRefused,
   finalFocus,
 }) => {
@@ -43,6 +49,8 @@ export const VersionHistoryPanel: React.FC<VersionHistoryPanelProps> = ({
           onClose={() => onOpenChange(false)}
           renderPreview={renderPreview}
           onRestored={onRestored}
+          onRestoreStarted={onRestoreStarted}
+          onRestoreSettled={onRestoreSettled}
           onAccessRefused={onAccessRefused}
         />
       )}
