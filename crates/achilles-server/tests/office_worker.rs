@@ -129,6 +129,25 @@ async fn cells_that_double_a_text_end_at_the_memory_limit() {
 }
 
 #[tokio::test]
+async fn a_document_that_leaves_the_calculation_no_room_is_too_large() {
+    // Enough text that, once read, the stack of the calculation no longer fits a child without heap.
+    const ROWS: usize = 1_500;
+    let long = "x".repeat(32_000);
+    let spec = (1..=ROWS).fold(SheetSpec::new("s1", ROWS, 1), |spec, row| {
+        spec.cell(&format!("r{row}:c1"), text(&long))
+    });
+    let limits = ChildLimits {
+        heap_bytes: 0,
+        ..EXPORT_CSV_LIMITS
+    };
+
+    let result = child(EXPORT_CSV, &["s1"], state(&[spec]), limits).await;
+
+    assert_eq!(result, Err(OfficeError::PayloadTooLarge));
+    the_next_child_runs_as_usual().await;
+}
+
+#[tokio::test]
 async fn a_long_sum_ends_at_the_time_limit() {
     let sum = "=SUMPRODUCT((`#1,#1:#100000,#1`=`#1,#3:#100000,#3`)*1)";
     let mut spec = SheetSpec::new("s1", 100, 3);
