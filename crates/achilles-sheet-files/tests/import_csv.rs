@@ -102,6 +102,20 @@ fn a_tie_goes_to_tab_then_semicolon_then_comma() {
 }
 
 #[test]
+fn a_small_file_makes_a_sheet_of_1000_rows_and_26_columns() {
+    let out = csv(b"a,b\n");
+    let sheet = out.first();
+    assert_eq!((sheet.rows.len(), sheet.cols.len()), (1_000, 26));
+}
+
+#[test]
+fn a_control_character_stays_and_quotes_do_not_make_text() {
+    let out = csv(b"\"12\",a\x1fb\n");
+    assert_eq!(cell(out.first(), "A1"), Some(&number(12.0)));
+    assert_eq!(cell(out.first(), "B1"), Some(&text("a\u{1f}b")));
+}
+
+#[test]
 fn a_number_no_double_holds_stays_text() {
     let out = csv(b"1e-400,1.5e-320,0,0.00,0e5");
     let sheet = out.first();
