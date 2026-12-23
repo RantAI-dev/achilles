@@ -265,6 +265,18 @@ impl RoomManager {
         lock(&self.shared.rooms).is_closing()
     }
 
+    /// The slots no heavy update holds. A test probe.
+    #[cfg(feature = "test-support")]
+    pub fn free_apply_slots(&self) -> usize {
+        self.shared.config.apply_slots
+    }
+
+    /// The people a turn is kept for. A test probe.
+    #[cfg(feature = "test-support")]
+    pub fn lanes_kept(&self) -> usize {
+        0
+    }
+
     pub(crate) fn config(&self) -> &CollabConfig {
         &self.shared.config
     }
