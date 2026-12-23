@@ -424,8 +424,8 @@ export const cases: Case[] = [
             }),
           },
         }),
-        a: SLIDE({ pos: "B", parent: "l2", transition: { type: "wipe", ms: 200 } }),
         b: SLIDE({ pos: "B", parent: "l3", name: "Last" }),
+        a: SLIDE({ pos: "B", parent: "l2", transition: { type: "wipe", ms: 200 } }),
       },
     },
     deck: {

@@ -295,7 +295,9 @@ The file with the bytes of the seed comes with the server's live handler.
 
 ## Reading rules
 
-- **R1.** A reader skips what it does not know and never fails.
+- **R1.** A reader skips what it does not know and never fails. A plain value is read as a whole:
+  when its rule refuses it, an unknown key inside it included, the key that holds it reads as
+  absent. For `levels` that is the whole list.
 - **R2.** A slide whose `parent` is missing, deleted or no layout takes the first layout of the first
   master, and that master alone when it has none. A layout whose `parent` is missing, deleted or no master takes the first master. All other
   rules mean these parents when they say layout and master. "First" is by `pos`, then id, among those
@@ -338,7 +340,8 @@ The file with the bytes of the seed comes with the server's live handler.
 - **R7.** Several cells at one crossing: each of `fill`, the borders, `spanTo`, `vAlign` and `inset`
   comes from the lowest key that has it; the bodies stand one below the other in key order, leaving
   out empty ones after the first. No cell reads as an empty one. A body is empty when it has at most
-  one paragraph and nothing in it. Each body stays one of its own, so its lists begin again.
+  one paragraph and nothing in it; a hard break or a slide number is something. Each body stays one
+  of its own, so its lists begin again.
 - **R8.** A merge runs from its cell to `spanTo`. A cell in a deleted row or column is not shown and
   its merge does not count. An end that is deleted moves to the nearest one not deleted towards the
   start; an end that is unknown or before the start means no merge. Merges are taken by row, then
