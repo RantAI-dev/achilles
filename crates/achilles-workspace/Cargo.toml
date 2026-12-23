@@ -166,5 +166,11 @@ name = "asset_lock_auth_pg"
 path = "tests/asset_lock_auth_pg.rs"
 required-features = ["pg-tests"]
 
+# Drive and the reservation prune on blobs that are not ready, uploads in parts included.
+[[test]]
+name = "unready_blobs_pg"
+path = "tests/unready_blobs_pg.rs"
+required-features = ["pg-tests"]
+
 [lints]
 workspace = true
