@@ -2,7 +2,9 @@
 // back one transaction at a time, so that each stays as small as when it was made. Typing has no
 // action: each of its items is a step of its own.
 import * as Y from 'yjs';
+import type { Refused } from './actions';
 import type { DeckHistory } from './deckModel';
+import { createUndoLimits, type StackItem } from './undoLimits';
 
 /** Typing closer together than this is one step. */
 const TYPING_MS = 500;
@@ -53,6 +55,24 @@ function mayDelete(item: Y.Item): boolean {
   return false;
 }
 
+/** Takes back, or brings again, the newest item of a manager and no older one. */
+function takeOne(manager: Y.UndoManager, kind: 'undo' | 'redo'): boolean {
+  const stack = kind === 'undo' ? manager.undoStack : manager.redoStack;
+  // The manager goes on to older items when one changes nothing: give it one at a time.
+  const below = stack.splice(0, stack.length - 1);
+  const done = (kind === 'undo' ? manager.undo() : manager.redo()) !== null;
+  stack.unshift(...below);
+  return done;
+}
+
+/** The items on top of a stack that are one step: those of one action, or one of typing. */
+function stepOn(stack: readonly StackItem[]): StackItem[] {
+  const action = stack.at(-1)!.meta.get('action') as number | null;
+  let from = stack.length - 1;
+  while (action !== null && from > 0 && stack[from - 1].meta.get('action') === action) from--;
+  return stack.slice(from);
+}
+
 /**
  * `replayed` is told the number of the action that undo (`-1`) or redo (`1`) took, once for each of
  * them.
@@ -60,11 +80,14 @@ function mayDelete(item: Y.Item): boolean {
 export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (action: number, sign: 1 | -1) => void): History {
   const origin = { name: 'slides' };
   // Not `images`: an entry is never deleted.
-  const manager = new Y.UndoManager([doc.getMap('settings'), doc.getMap('pages')], {
-    captureTimeout: TYPING_MS,
-    trackedOrigins: new Set([origin, textOrigin]),
-    deleteFilter: mayDelete,
-  });
+  const managerOf = (on: Y.Doc, trackedOrigins: unknown[]) =>
+    new Y.UndoManager([on.getMap('settings'), on.getMap('pages')], {
+      captureTimeout: TYPING_MS,
+      trackedOrigins: new Set(trackedOrigins),
+      deleteFilter: mayDelete,
+    });
+  const manager = managerOf(doc, [origin, textOrigin]);
+  const limits = createUndoLimits(doc);
   let made = 0;
   let current: number | null = null;
   const listeners = new Set<() => void>();
@@ -84,21 +107,31 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
   manager.on('stack-cleared', changed);
   doc.on('afterAllTransactions', tell);
 
-  const replay = (kind: 'undo' | 'redo'): boolean => {
+  /** The transactions of a step as they would run on a copy of the document, with all the manager holds. */
+  const rehearsal = (kind: 'undo' | 'redo', transactions: number) => (copy: Y.Doc) => {
+    const twin = managerOf(copy, []);
+    twin.undoStack = [...manager.undoStack];
+    twin.redoStack = [...manager.redoStack];
+    return Array.from({ length: transactions }, () => () => void takeOne(twin, kind));
+  };
+
+  const replay = (kind: 'undo' | 'redo'): boolean | Refused => {
     const stack = () => (kind === 'undo' ? manager.undoStack : manager.redoStack);
-    let done = false;
+    let done: boolean | Refused = false;
     // A step of which nothing is left is passed over, so that a press does something.
-    while (!done && stack().length > 0) {
-      const action = stack().at(-1)!.meta.get('action') as number | null;
-      do {
-        // The manager goes on to older items when one changes nothing: give it one at a time.
-        const below = stack().splice(0, stack().length - 1);
-        current = action;
-        done = (kind === 'undo' ? manager.undo() : manager.redo()) !== null || done;
-        current = null;
-        stack().unshift(...below);
-      } while (action !== null && stack().at(-1)?.meta.get('action') === action);
-      if (action !== null) replayed?.(action, kind === 'undo' ? -1 : 1);
+    while (done === false && stack().length > 0) {
+      const items = stepOn(stack());
+      const over = limits.passed(items, rehearsal(kind, items.length));
+      if (over) done = { refused: over };
+      else {
+        const action = items[0].meta.get('action') as number | null;
+        for (let left = items.length; left > 0; left--) {
+          current = action;
+          done = takeOne(manager, kind) || done;
+          current = null;
+        }
+        if (action !== null) replayed?.(action, kind === 'undo' ? -1 : 1);
+      }
     }
     changed();
     tell();
@@ -136,6 +169,7 @@ export function createHistory(doc: Y.Doc, textOrigin: unknown, replayed?: (actio
     destroy() {
       doc.off('afterAllTransactions', tell);
       manager.destroy();
+      limits.destroy();
       listeners.clear();
     },
   };

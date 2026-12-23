@@ -1,7 +1,7 @@
 // What the rest of the Slides screen gets from the model.
 import type * as Y from 'yjs';
 import type { Page, Paragraph, ParagraphStyle, RunStyle } from '../deck';
-import type { DeckActions } from './actions';
+import type { DeckActions, Refused } from './actions';
 
 export interface SlideEntry { id: string; name: string | null; hidden: boolean; layout: string | null }
 export interface LayoutEntry { id: string; name: string | null; master: string }
@@ -20,8 +20,9 @@ export interface TextRules {
 
 /** Undo and redo of this person's own steps. */
 export interface DeckHistory {
-  undo(): boolean;
-  redo(): boolean;
+  /** `false`: nothing left to do. `Refused`: it would pass a limit; the step stays for later. */
+  undo(): boolean | Refused;
+  redo(): boolean | Refused;
   /** May be true with nothing left of any step; `undo()` then returns false. */
   readonly canUndo: boolean;
   readonly canRedo: boolean;
