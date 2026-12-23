@@ -32,6 +32,8 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     /** The cell `memory` belongs to. */
     memoryAt: null as Pos | null,
     point: null as PointState | null,
+    /** F2 was pressed while pointing. */
+    caret: false,
     released: false,
     /** The last pointer was a finger, so no keyboard opens until something is edited. */
     touch: false,
@@ -60,7 +62,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
     applyInputMode();
     if (!edit) {
       if (now.composing && !now.wasEditing) return;
-      Object.assign(now, { mode: 'present', sent: null, seeded: false, outside: null, wasEditing: false, composing: false });
+      Object.assign(now, { mode: 'present', sent: null, seeded: false, outside: null, wasEditing: false, composing: false, caret: false });
       if (element.value !== PLACEHOLDER) element.value = PLACEHOLDER;
       if (document.activeElement === element) element.setSelectionRange(0, PLACEHOLDER.length);
       return;
@@ -209,7 +211,11 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
           break;
         }
         case 'caretMode':
-          now.mode = now.mode === 'typed' ? 'present' : 'typed';
+          if (now.caret || props.pointing) {
+            now.caret = !now.caret;
+            now.point = null;
+            view.scheduleDraw();
+          } else now.mode = now.mode === 'typed' ? 'present' : 'typed';
           break;
         case 'cancel':
           props.onEditCancel();
@@ -253,7 +259,7 @@ export function useEditor(latest: RefObject<SheetGridProps>, view: GridView, tex
           sheet: view.sheet(),
           selection,
           memory: now.memory,
-          edit: edit ? { mode: now.mode, at: edit.at } : null,
+          edit: edit ? { mode: now.mode, at: edit.at, caret: now.caret } : null,
           readOnly,
           pointing,
           point: now.point,
