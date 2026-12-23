@@ -36,6 +36,8 @@ export function StatusLine({ controller }: { controller: Controller }) {
   const number = formatter(model.raw.locale);
   const { progress } = controller;
   const noFormulas = controller.text.getSnapshot() === 'failed';
+  // Neither typed nor calculated is one thing to the person, so it is said once.
+  const neither = noFormulas && status === 'failed';
 
   return (
     <div role="group" aria-label="Status" className="flex min-h-7 flex-wrap items-center gap-x-4 border-t border-border px-3 text-xs text-muted-foreground">
@@ -47,7 +49,23 @@ export function StatusLine({ controller }: { controller: Controller }) {
           </span>
         )}
         {calculating && <span>Calculating</span>}
-        {status === 'failed' && (
+        {neither && (
+          <span className="flex items-center gap-2">
+            Formulas are not calculated
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6"
+              onClick={() => {
+                controller.text.retry();
+                calc.retry();
+              }}
+            >
+              Try again
+            </Button>
+          </span>
+        )}
+        {status === 'failed' && !neither && (
           <span className="flex items-center gap-2 text-destructive">
             Could not be calculated
             <Button variant="outline" size="sm" className="h-6" onClick={() => calc.retry()}>
@@ -55,7 +73,7 @@ export function StatusLine({ controller }: { controller: Controller }) {
             </Button>
           </span>
         )}
-        {noFormulas && (
+        {noFormulas && !neither && (
           <span className="flex items-center gap-2">
             {FORMULAS_UNAVAILABLE}
             <Button variant="outline" size="sm" className="h-6" onClick={() => controller.text.retry()}>
