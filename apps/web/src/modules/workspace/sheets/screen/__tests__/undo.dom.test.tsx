@@ -18,12 +18,12 @@ async function press(view: Mounted, key: string, init: KeyboardEventInit = {}) {
 
 const style = (view: Mounted, row: number, col: number) => view.serverModel((model) => model.view(model.raw.order[0]).styleAt(row, col));
 const button = (view: Mounted, name: string) => view.getByRole('button', { name }) as HTMLButtonElement;
+const off = (view: Mounted, name: string) => button(view, name).getAttribute('aria-disabled');
 
 describe('undo and redo', () => {
   test('keys and buttons take a step back and do it again', async () => {
     const view = await mount();
-    expect(button(view, 'Undo').disabled).toBe(true);
-    expect(button(view, 'Redo').disabled).toBe(true);
+    expect([off(view, 'Undo'), off(view, 'Redo')]).toEqual(['true', 'true']);
     await enter(view, '1');
     await enter(view, '2');
     await press(view, 'z');

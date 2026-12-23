@@ -3,6 +3,8 @@ import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type Sy
 import { useIsPhone } from '../../../../lib/phone';
 import { startCalcWorker } from '../calc/startCalcWorker';
 import { Controller, type Today } from './controller';
+import { formatKeys } from './format/formatKeys';
+import { FormatToolbar } from './format/FormatToolbar';
 import { FormulaBar } from './FormulaBar';
 import { GridArea } from './GridArea';
 import { useLeaving } from './leaving';
@@ -71,7 +73,10 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
       onCompositionEnd={() => controller.editing.compositionEnd()}
       onKeyUp={(event) => noteCaret(controller, event)}
       onMouseUp={(event) => noteCaret(controller, event)}
-      onKeyDownCapture={(event) => switchSheet(controller, event)}
+      onKeyDownCapture={(event) => {
+        switchSheet(controller, event);
+        formatKeys(controller, event);
+      }}
       onKeyDown={(event) => undoKeys(controller, event)}
     >
       <Notices controller={controller} />
@@ -93,6 +98,7 @@ function Editor({ controller, clipboard }: { controller: Controller; clipboard: 
   const prefix = useId();
   return (
     <>
+      {!controller.readOnly && <FormatToolbar controller={controller} />}
       <FormulaBar controller={controller} />
       <GridArea controller={controller} clipboard={clipboard} id={`${prefix}-panel`} labelledBy={tabId(prefix, controller.sheetId)} />
       <SheetTabs controller={controller} prefix={prefix} />
