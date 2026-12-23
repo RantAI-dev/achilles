@@ -273,8 +273,9 @@ The file with the bytes of the seed comes with the server's live handler.
   no position of 256 characters is left. Then move as few as make room.
 - **W6.** A new row or column brings a cell for every crossing with a row or column that is not
   deleted. Make a missing cell only when a person types into it or formats it, by W1 and before
-  that. Where two cells share a crossing, a format goes to the one with the lowest key, and typing
-  into the body the person is in.
+  that. Where several cells share a crossing, a format or merge is set on the one with the lowest
+  key, and clearing it deletes that key from all of them. Typing goes into the body the person is
+  in.
 - **W7.** During a drag, resize or turn send the frames through AWARENESS and write `frame`, `rot`
   and `flip` once at the end. On an element with `ph` that has no `frame` yet write all three, or
   leave `rot` or `flip` out when it is 0 or none.
@@ -299,11 +300,14 @@ The file with the bytes of the seed comes with the server's live handler.
 - **R4.** The counterpart of a placeholder on its layout is the first of: same index and same
   family; same role; same family. Its counterpart on the master is the first of the family of the
   layout's counterpart, or of its own family when the layout has none. "First" is by `pos`, then id.
-  A deleted placeholder counts only when no other fits. From the layout's counterpart, else the
-  master's, an element takes the keys it lacks, as far as its kind has them: `frame` together with
-  `rot` and `flip`, `geom` together with `adjust`, `fill`, `stroke`, `inset`, `vAlign`, `fit`. No
-  other key is inherited here; `levels` are read by R5. An element with its own `frame` or `geom`
-  takes none of the keys that go with it. Families: title (`title`, `centerTitle`), body (`body`,
+  Both look through all the placeholders that are not deleted, and only when none of those fits
+  through the deleted ones. A placeholder takes a key it lacks from the layout's counterpart, else
+  from the master's, as far as its kind has it: `fill`, `stroke`, `inset`, `vAlign` and `fit` each
+  alone. `frame`, `rot` and `flip` go together: all three come from the first of the element, the
+  layout's counterpart and the master's that has a `frame`, and one that is absent there is absent.
+  `geom` and `adjust` go together in the same way, from the first that has a `geom`. When none has
+  the `frame` or the `geom`, the element's own `rot` and `flip`, or `adjust`, hold. No other key is
+  inherited here; `levels` are read by R5. Families: title (`title`, `centerTitle`), body (`body`,
   `subtitle`, `object`), and each other role alone. Without any `frame` it reads as `[w / 4, h / 4,
   w / 2, h / 2]` of the slide's size, rounded down.
 - **R5.** A text property comes from the mark; else the paragraph's attribute; else `levels` of the
@@ -347,3 +351,6 @@ The file with the bytes of the seed comes with the server's live handler.
   `["none", "none"]`, `adjust` the standard's values for the shape, `alpha` 100,000, `mode`
   `stretch`, `ms` 500, no `dash` a solid line, no `transition` none. `bg` comes from the slide, its
   layout, its master, else a solid `bg1`. A line of width 0 is drawn as thin as the screen can.
+- **R13.** A `slideNumber` shows the place of its slide, counted from 1, among the slides that are
+  not deleted, by `pos` then id. Hidden slides count. On a layout or master shown alone it shows
+  `#`.
