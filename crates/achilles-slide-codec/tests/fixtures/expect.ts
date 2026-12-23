@@ -108,7 +108,8 @@ export const shape = (id: string, frame: Json, over: Obj = {}): Obj => ({
   frame,
   ...turned(),
   ...worded(),
-  geom: def("rect"),
+  // `SHAPE` of documents.ts stores it, so it is the element's own.
+  geom: own("rect"),
   adjust: def(null),
   ...over,
 });

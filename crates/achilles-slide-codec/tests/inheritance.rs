@@ -195,7 +195,7 @@ fn placed(property: &Property, first: usize, role: Option<&str>) -> Deck {
     let mut master = json!({"type": "master", "pos": "V", "titleStyle": other, "bodyStyle": other,
         "otherStyle": other, "elements": {}});
     master[style] = styles(property, 4, first);
-    let mut element = |step: usize| {
+    let element = |step: usize| {
         let mut element = json!({"kind": "text", "pos": "V", "body": [],
             "levels": styles(property, step, first)});
         if let Some(role) = role {
