@@ -1,4 +1,5 @@
 import { caretsPart } from './carets/part';
+import { commentsPart } from './comments/commentsPart';
 import type { DocPart } from './editor/parts';
 import { imagesPart } from './insert/images';
 import { pastePart } from './insert/paste';
@@ -9,5 +10,6 @@ export const DOC_PARTS: readonly DocPart[] = [
   imagesPart,
   tablesPart,
   pastePart,
+  commentsPart,
   caretsPart,
 ];
