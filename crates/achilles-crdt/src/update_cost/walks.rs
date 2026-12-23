@@ -29,8 +29,9 @@ struct Walks {
     /// Of those, the ones of one client, and how many of them are placed.
     own: HashMap<(Left, u64), u64>,
     placed: HashMap<(Left, u64), u64>,
-    /// The clocks new blocks are written after.
-    origins: BTreeSet<Wid>,
+    /// The clocks that yrs ends a block at to place the new blocks: each left origin, and the
+    /// clock before each right origin.
+    ends: BTreeSet<Wid>,
     /// The origin and right origin of each new block, by its first new clock.
     blocks: HashMap<Wid, (Left, Option<Wid>)>,
     /// The blocks a chain of right origins holds from a block on. `None` while it is being read.
@@ -55,7 +56,16 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
                 walks.blocks.insert(new.id(), (left, new.right()));
             }
         }
-        walks.origins = new.iter().filter_map(|new| new.origin).collect();
+        let rights = new.iter().filter_map(New::right);
+        let before = rights.filter_map(|right| {
+            let clock = right.clock.checked_sub(1)?;
+            Some(Wid::new(right.client, clock))
+        });
+        walks.ends = new
+            .iter()
+            .filter_map(|new| new.origin)
+            .chain(before)
+            .collect();
         let mut overwritten = HashSet::new();
         for new in new {
             let (Some(_), Some(place)) = (new.block.item(), new.place) else {
@@ -147,8 +157,8 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
         Ok(if fresh { added } else { all })
     }
 
-    /// Whether `count` stored blocks of the origin `left` have the right origin `right` and
-    /// nothing written after them. Each block looked at is paid.
+    /// Whether `count` stored blocks of the origin `left` have the right origin `right`, nothing
+    /// written after them and no split from this update. Each block looked at is paid.
     fn all_end_at(
         &mut self,
         walks: &Walks,
@@ -168,8 +178,8 @@ impl<F: Fn(Wid) -> u64> Count<'_, F> {
             }
             let end = blocks.block_end(block);
             let last = Wid::new(block.client, end.saturating_sub(1));
-            let written = walks.origins.range(block..=last).next().is_some();
-            if !written && blocks.followers(Left::After(last)) == 0 {
+            let cut = walks.ends.range(block..=last).next().is_some();
+            if !cut && blocks.followers(Left::After(last)) == 0 {
                 found += 1;
             }
         }
