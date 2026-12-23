@@ -19,6 +19,8 @@ export const MAX_AT_ONCE = 10;
 export const NOT_ADDED = 'The image was not added.';
 /** The largest value the image attributes take. */
 const MAX_SIDE = 10_000;
+/** A paste cannot make more requests than this. */
+const MAX_COPIED = 50;
 
 export interface Upload {
   id: string;
@@ -80,9 +82,28 @@ export class ImageUploads {
     for (const run of this.listeners) run();
   }
 
-  private canInsert(): boolean {
+  get assetId(): string {
+    return this.deps.assetId;
+  }
+
+  canInsert(): boolean {
     const { editor, isCurrent } = this.deps;
     return !editor.isDestroyed && editor.isEditable && isCurrent();
+  }
+
+  /**
+   * Registers images of other documents on this one, so that they may be inserted here. Answers with
+   * the blobs that could not be.
+   */
+  async adopt(images: readonly (readonly [blobId: string, sourceAssetId: string])[]): Promise<Set<string>> {
+    const { transport, assetId } = this.deps;
+    const failed = new Set(images.slice(MAX_COPIED).map(([blobId]) => blobId));
+    await Promise.all(
+      images.slice(0, MAX_COPIED).map(async ([blobId, sourceAssetId]) => {
+        await registerAssetImage(transport, assetId, { blobId, sourceAssetId }).catch(() => failed.add(blobId));
+      }),
+    );
+    return failed;
   }
 
   add(files: Iterable<File>, pos: number): void {
