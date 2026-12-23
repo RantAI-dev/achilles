@@ -3,6 +3,7 @@ import type { Editor } from '@tiptap/core';
 import * as Y from 'yjs';
 import type { PmNode } from '../../../../../lib/docCodec';
 import { ManualClock } from '../../../../../lib/docSync/__tests__/support/clock';
+import { applyServerBytes } from '../../../../../lib/docSync/serverBytes';
 import { SERVER_ORIGIN } from '../../../../../lib/docSync/types';
 import { createDocEditor } from '../docEditor';
 
@@ -24,8 +25,7 @@ export function pass({ clock }: Person, ms: number): void {
 /** Hands the oldest waiting update of `from` to `to`; false when nothing waits. */
 export function deliver(from: Person, to: Person): boolean {
   const update = from.out.shift();
-  if (update) Y.applyUpdate(to.doc, update, SERVER_ORIGIN);
-  return !!update;
+  return !!update && applyServerBytes(to.doc, [update]);
 }
 
 export function sync(a: Person, b: Person): void {
