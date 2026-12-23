@@ -337,6 +337,7 @@ dependencies = [
  "achilles-meetings",
  "achilles-message",
  "achilles-notify",
+ "achilles-office",
  "achilles-perm",
  "achilles-realtime",
  "achilles-sheets",

@@ -28,6 +28,7 @@ achilles-db.workspace = true
 achilles-meetings.workspace = true
 achilles-message.workspace = true
 achilles-notify.workspace = true
+achilles-office.workspace = true
 achilles-perm.workspace = true
 achilles-realtime.workspace = true
 achilles-sheets.workspace = true
@@ -227,4 +228,9 @@ required-features = ["pg-tests"]
 # A sheet through the store boot wires: compaction and the kept version, with the real handler.
 [[test]]
 name = "sheet_document_pg"
+required-features = ["pg-tests"]
+
+# `store_export`, the one way an Office export reaches a person.
+[[test]]
+name = "office_export_store_pg"
 required-features = ["pg-tests"]
