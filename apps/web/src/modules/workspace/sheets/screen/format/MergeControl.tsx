@@ -23,7 +23,7 @@ export function MergeControl({ controller, target }: { controller: Controller; t
     if (merged) controller.run(() => controller.workbook!.model.actions.unmerge(view.id, area), 'cell');
     else if (single) return;
     // Counted on the press only, so that a render reads no cells of the selection.
-    else if (heldCells(controller, view, area).length > 1) question.onOpenChange(true);
+    else if (heldCells(controller, view, area).some(([row, col]) => row !== area.top || col !== area.left)) question.onOpenChange(true);
     else merge(controller);
   };
   return (
