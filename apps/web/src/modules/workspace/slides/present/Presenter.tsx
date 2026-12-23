@@ -6,8 +6,10 @@ import type { ImageUrl } from '../stage/pictures';
 import { cn } from '../../../../lib/cn';
 import { MODIFIERS, showKey } from './keys';
 import { ShowBar } from './ShowBar';
-import { SlideView } from './SlideView';
+import { Slides } from './Slides';
 import { usePointing } from './usePointing';
+import { usePreload } from './usePreload';
+import { useTransition } from './useTransition';
 import { useShow, type ShowSlide } from './useShow';
 import { useWindowSize } from './useWindowSize';
 
@@ -32,6 +34,8 @@ export function Presenter(props: PresenterProps) {
   const [width, height] = useWindowSize(window);
   const digits = useRef('');
   const shown = show.at === null ? null : page(show.at);
+  const transition = useTransition(shown, show.left, show.move);
+  usePreload(show.following === null ? null : page(show.following), imageUrl);
   const said = show.at === null ? 'End of the show' : [`Slide ${show.number} of ${slides.length}`, slides[show.number - 1]?.name].filter(Boolean).join(', ');
 
   const onKey = (event: KeyboardEvent) => {
@@ -40,6 +44,7 @@ export function Presenter(props: PresenterProps) {
     // Nothing below the show gets a key.
     event.stopPropagation();
     if (event.ctrlKey || event.metaKey || event.altKey || MODIFIERS.includes(event.key)) return;
+    transition.finish();
     // A focused button or link does its own.
     if ((event.key === 'Enter' || event.key === ' ') && (event.target as Element | null)?.closest?.('button, a[href]')) return;
     const action = showKey(event.key);
@@ -91,7 +96,15 @@ export function Presenter(props: PresenterProps) {
           {...pointing.handlers}
         >
           {shown ? (
-            <SlideView page={shown} width={width} height={height} imageUrl={imageUrl} onPage={show.goTo} />
+            <Slides
+              page={shown}
+              leaving={transition.running && show.left ? page(show.left.id) : null}
+              move={show.move}
+              width={width}
+              height={height}
+              imageUrl={imageUrl}
+              onPage={show.goTo}
+            />
           ) : (
             show.at === null && (
               <p className="flex h-full items-center justify-center text-sm" style={{ color: BLANK.white }}>
