@@ -92,12 +92,6 @@ impl OfficeImports {
         self
     }
 
-    /// Whether any format can be imported, so the capability is announced.
-    #[must_use]
-    pub fn offers_a_format(&self) -> bool {
-        !self.importers.is_empty()
-    }
-
     /// Takes the next job that may run, with the slot it runs in.
     async fn claim(&self) -> Option<ClaimedImport> {
         match self.service.claim_next(&self.importers.formats()).await {
