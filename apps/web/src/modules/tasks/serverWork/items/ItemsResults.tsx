@@ -108,6 +108,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
                 transitioningId={transitioningId}
                 onOpen={onOpen}
                 onTransition={onTransition}
+                compact={groups.length > 0}
                 selectedIds={canBulkEdit ? selectedIds : undefined}
                 onToggleSelect={canBulkEdit ? onToggleSelect : undefined}
               />
@@ -119,6 +120,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
               projects={projects}
               onOpen={onOpen}
               caption={label || 'Timeline'}
+              scaleItems={rowsToItems(rows, itemById)}
               selectedIds={canBulkEdit ? selectedIds : undefined}
               onToggleSelect={canBulkEdit ? onToggleSelect : undefined}
             />

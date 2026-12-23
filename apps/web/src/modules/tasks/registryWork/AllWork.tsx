@@ -455,7 +455,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
             </button>
           </span>
         )}
-        {hasLocalFilters && (
+        {hasActiveFilters(filters) && (
           <button
             type="button"
             onClick={resetLocal}

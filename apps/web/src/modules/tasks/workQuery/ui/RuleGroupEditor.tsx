@@ -53,8 +53,8 @@ export const RuleGroupEditor: React.FC<RuleGroupEditorProps> = ({
       role="group"
       aria-label={clause.not ? 'Negated rule group' : 'Rule group'}
       className={cn(
-        'space-y-2',
-        depth > 0 && 'rounded-lg border border-border bg-muted/25 p-2.5',
+        'space-y-3',
+        depth > 0 && 'rounded-lg bg-muted/60 p-3',
       )}
     >
       <div className="flex flex-wrap items-center gap-1.5">
@@ -124,7 +124,7 @@ export const RuleGroupEditor: React.FC<RuleGroupEditorProps> = ({
           Add a condition to start narrowing the list.
         </p>
       ) : (
-        <div className="space-y-2">
+        <div className="space-y-3">
           {clause.children.map((child, index) =>
             child.kind === 'rule' ? (
               <RuleRow

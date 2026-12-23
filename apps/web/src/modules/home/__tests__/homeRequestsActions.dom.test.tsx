@@ -178,7 +178,7 @@ describe('Home Requests quick actions', () => {
     expect(fulfillment).toHaveLength(1);
     expect(fulfillment[0]?.sourceLabel).toBe('Requests');
     await waitFor(() => {
-      expect(within(inbox).queryByRole('button', { name: 'Approve Buy monitor' })).toBeNull();
+      expectAbsent(within(inbox).queryByRole('button', { name: 'Approve Buy monitor' }));
     });
   });
 });

@@ -8,6 +8,7 @@ import {
   defaultOperator,
   fieldOptions,
   operatorIsMulti,
+  operatorLabel,
   operatorNeedsValue,
   operatorsFor,
 } from './queryModel';
@@ -52,7 +53,7 @@ export const RuleRow: React.FC<RuleRowProps> = ({
     <div
       role="group"
       aria-label="Condition"
-      className="grid grid-cols-1 gap-2 rounded-lg border border-border bg-background p-2.5 sm:grid-cols-[minmax(118px,1fr)_122px_minmax(160px,1.8fr)_auto] sm:items-start"
+      className="grid grid-cols-1 gap-2 sm:grid-cols-[minmax(118px,1fr)_122px_minmax(160px,1.8fr)_auto] sm:items-start"
     >
       <select
         aria-label="Field"
@@ -74,7 +75,7 @@ export const RuleRow: React.FC<RuleRowProps> = ({
       >
         {operators.map((operator) => (
           <option key={operator} value={operator}>
-            {operator}
+            {operatorLabel(operator, rule.field, context)}
           </option>
         ))}
       </select>

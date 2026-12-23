@@ -259,7 +259,7 @@ export const ItemsToolbar: React.FC<ItemsToolbarProps> = ({
             </button>
           </span>
         ))}
-        {(activeCount > 0 || advancedActive) && (
+        {activeCount > 0 && (
           <button
             type="button"
             onClick={() => {

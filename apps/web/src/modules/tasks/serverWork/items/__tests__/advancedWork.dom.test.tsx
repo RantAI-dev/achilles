@@ -304,6 +304,26 @@ describe('API-mode Work advanced explorer, timeline, saved views and bulk edit',
     expectAbsent(screen.queryByRole('checkbox', { name: 'Select WRK-2' }));
   });
 
+
+  it('draws grouped Timeline bars on one shared time scale', async () => {
+    const server = createMockServer();
+    const early = server.state.details.get(TASK_ID)!;
+    const late = server.state.details.get(DONE_ID)!;
+    Object.assign(early, { startOn: '2026-12-01', dueOn: '2026-12-02', priority: 'high' });
+    Object.assign(late, { startOn: '2026-12-09', dueOn: '2026-12-10', priority: 'low' });
+    server.state.details.delete(EPIC_ID);
+    const criteria = { where: { kind: 'all', children: [] }, order: [], groups: [{ field: 'priority', direction: 'desc', bucket: 'value' }] };
+    seedView(server, { filters: { explorer: criteria } as never, layout: 'timeline' });
+    renderServerItems(server);
+    const select = (await screen.findByLabelText('Saved views')) as HTMLSelectElement;
+    await waitFor(() => expect([...select.options].some((option) => option.value === 'view-1')).toBe(true));
+    fireEvent.change(select, { target: { value: 'view-1' } });
+    const first = await screen.findByTitle(/2026-12-01 to 2026-12-02/);
+    const last = await screen.findByTitle(/2026-12-09 to 2026-12-10/);
+    // Ten days in all: two of them cover a fifth, and the later item starts after eight.
+    expect([first.style.left, first.style.width]).toEqual(['0%', '20%']);
+    expect([last.style.left, last.style.width]).toEqual(['80%', '20%']);
+  });
 });
 
 const PROJECT_2 = PROJECT_1;

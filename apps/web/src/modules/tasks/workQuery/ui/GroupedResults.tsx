@@ -56,12 +56,13 @@ function collectKeys(groups: RowGroup[], parentPath = ''): string[] {
 interface GroupNodeProps {
   group: RowGroup;
   groupKey: string;
+  depth: number;
   collapsed: Set<string>;
   onToggle: (key: string) => void;
   render: (rows: QueryRow[], label?: string) => React.ReactNode;
 }
 
-const GroupNode: React.FC<GroupNodeProps> = ({ group, groupKey, collapsed, onToggle, render }) => {
+const GroupNode: React.FC<GroupNodeProps> = ({ group, groupKey, depth, collapsed, onToggle, render }) => {
   const id = useId();
   const contentId = `${id}-group`;
   const isCollapsed = collapsed.has(groupKey);
@@ -74,16 +75,16 @@ const GroupNode: React.FC<GroupNodeProps> = ({ group, groupKey, collapsed, onTog
     <section
       role="region"
       aria-label={group.label}
-      className="rounded-lg border border-border bg-card/50"
+      className={depth === 0 ? 'border-b border-border pb-5 last:border-b-0' : undefined}
     >
-      <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 pb-1.5">
         <button
           type="button"
           aria-expanded={!isCollapsed}
           aria-controls={contentId}
           aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} ${group.label}`}
           onClick={() => onToggle(groupKey)}
-          className="inline-flex min-h-8 items-center gap-1 rounded-md text-left text-[13px] font-semibold text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer max-md:min-h-11"
+          className={`${depth === 0 ? 'text-sm' : 'text-[13px]'} inline-flex min-h-8 items-center gap-1 rounded-md text-left font-semibold text-foreground transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer max-md:min-h-11`}
         >
           {isCollapsed ? (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-fg-3" aria-hidden="true" />
@@ -118,7 +119,7 @@ const GroupNode: React.FC<GroupNodeProps> = ({ group, groupKey, collapsed, onTog
         )}
       </div>
       {!isCollapsed && (
-        <div id={contentId} className="space-y-2 px-2.5 pb-2.5">
+        <div id={contentId} className={hasChildren ? 'space-y-4 md:pl-[18px]' : undefined}>
           {hasChildren
             ? group.children.map((child, index) => {
                 const childKey = nodeKey(groupKey, child, index);
@@ -127,6 +128,7 @@ const GroupNode: React.FC<GroupNodeProps> = ({ group, groupKey, collapsed, onTog
                     key={childKey}
                     group={child}
                     groupKey={childKey}
+                    depth={depth + 1}
                     collapsed={collapsed}
                     onToggle={onToggle}
                     render={render}
@@ -175,7 +177,7 @@ export const GroupedResults: React.FC<GroupedResultsProps> = ({
   };
 
   return (
-    <div className="space-y-2.5" data-grouped-results>
+    <div className="space-y-4" data-grouped-results>
       <div
         role="group"
         aria-label="Group controls"
@@ -209,6 +211,7 @@ export const GroupedResults: React.FC<GroupedResultsProps> = ({
             key={key}
             group={group}
             groupKey={key}
+            depth={0}
             collapsed={collapsed}
             onToggle={toggle}
             render={children}
