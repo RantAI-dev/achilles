@@ -74,6 +74,7 @@ impl Room {
         let wire = WireUpdate::decode(&update.encode()).map_err(|_| S)?;
         self.handler
             .check_update(&self.doc, &wire, &mut *self.state)
+            .map(drop)
     }
 }
 
@@ -966,7 +967,8 @@ async fn a_known_non_type_parent_is_collected_at_the_check_and_refused_by_the_ap
     let wire = WireUpdate::decode(&bytes).unwrap();
     assert_eq!(
         room.handler
-            .check_update(&room.doc, &wire, &mut *room.state),
+            .check_update(&room.doc, &wire, &mut *room.state)
+            .map(drop),
         Ok(())
     );
     let mut recorder = ChangeRecorder::start(&room.doc, room.handler.roots());
@@ -1093,7 +1095,9 @@ async fn a_paragraph_emptied_by_deleting_its_text_is_accepted() {
     let mut rebuilt = room.handler.room_state(&room.doc);
     let empty = WireUpdate::decode(&[0, 0]).unwrap();
     assert_eq!(
-        room.handler.check_update(&room.doc, &empty, &mut *rebuilt),
+        room.handler
+            .check_update(&room.doc, &empty, &mut *rebuilt)
+            .map(drop),
         Ok(())
     );
     let rewrite = UpdateSpec::one_client(

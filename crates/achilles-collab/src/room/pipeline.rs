@@ -234,7 +234,7 @@ fn gate(
         return Gate::TooBig;
     }
     match handler.check_update(&live.doc, &wire, &mut *live.state) {
-        Ok(()) => {}
+        Ok(_) => {}
         Err(HandlerViolation::TooCostly) => return Gate::TooCostly,
         Err(violation) => return Gate::Invalid(format!("handler check: {violation:?}")),
     }

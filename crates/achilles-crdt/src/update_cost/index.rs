@@ -137,13 +137,19 @@ pub struct StagedBlocks {
     pub(super) deleted: Vec<(u64, u32, u32)>,
     /// How many blocks yrs may join away in this apply.
     pub(super) joinable: usize,
-    #[cfg(test)]
     pub(super) cost: u64,
     #[cfg(test)]
     pub(super) clients_read: usize,
     /// The steps charged to place each new block, by its first new clock.
     #[cfg(test)]
     pub(super) walks: Vec<(Wid, u64)>,
+}
+
+impl StagedBlocks {
+    /// What the count found the update costs to apply, in copied items.
+    pub fn cost(&self) -> u64 {
+        self.cost
+    }
 }
 
 pub(super) fn keyed(place: &NominalPlace) -> bool {

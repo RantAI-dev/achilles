@@ -76,7 +76,7 @@ impl CrdtAssetHandler for Bounded {
         doc: &Doc,
         update: &WireUpdate,
         state: &mut (dyn Any + Send),
-    ) -> Result<(), HandlerViolation> {
+    ) -> Result<u64, HandlerViolation> {
         self.checks.fetch_add(1, Ordering::SeqCst);
         if update.iter_blocks().any(|block| block.id.client == COSTLY) {
             return Err(HandlerViolation::TooCostly);

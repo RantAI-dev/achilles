@@ -130,9 +130,9 @@ pub fn check_update_cost(
     count.deletes()?;
     count.walks(&new)?;
     count.joins(&new)?;
+    count.staged.cost = count.cost();
     #[cfg(test)]
     {
-        count.staged.cost = count.cost();
         count.staged.clients_read = count.lists.len();
     }
     Ok(count.staged)

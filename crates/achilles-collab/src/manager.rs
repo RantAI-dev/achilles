@@ -487,7 +487,7 @@ mod tests {
             _doc: &Doc,
             _update: &WireUpdate,
             _state: &mut (dyn Any + Send),
-        ) -> Result<(), HandlerViolation> {
+        ) -> Result<u64, HandlerViolation> {
             unimplemented!("the handler is never called")
         }
 
