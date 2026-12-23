@@ -48,8 +48,8 @@ export function job(over: Partial<OfficeImportJob> = {}): OfficeImportJob {
 export const succeeded = (over: Partial<OfficeImportJob> = {}) =>
   job({ status: 'succeeded', resultAssetId: ASSET_ID, ...over });
 
-export const refused = (status: number, code: string) =>
-  new ApiError({ status, code, message: `raw server text for ${code}` });
+export const refused = (status: number, code: string, retryAfterSeconds: number | null = null) =>
+  new ApiError({ status, code, message: `raw server text for ${code}`, retryAfterSeconds });
 
 type Answer = OfficeImportJob | Error;
 
@@ -63,36 +63,63 @@ export interface Script {
   holdPut?: boolean;
   /** Holds the start answer until the test calls `releaseStart`. */
   holdStart?: boolean;
+  /** Holds the cancel answer until the test calls `releaseCancel`. */
+  holdCancel?: boolean;
+  /** A job read that is never answered: only its abort ends it. */
+  holdRead?: boolean;
 }
 
 export function scriptedServer(script: Script = {}) {
   const requests: { method: string; path: string; body: unknown }[] = [];
   const puts: string[] = [];
-  let releaseStart = () => {};
-  const startGate = new Promise<void>((resolve) => {
-    releaseStart = resolve;
-  });
+  const gate = () => {
+    let open = () => {};
+    const wait = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { wait, open: () => open() };
+  };
+  const startGate = gate();
+  const cancelGate = gate();
+  /** The requests their caller gave up on, as `GET /path`. */
+  const aborted: string[] = [];
   const next = (answers: Answer[] | undefined, fallback: Answer): Answer =>
     !answers || answers.length === 0 ? fallback : answers.length > 1 ? answers.shift()! : answers[0];
 
-  const transport: Transport = {
-    async request<T>(req: TransportRequest): Promise<T> {
-      requests.push({ method: req.method, path: req.path, body: req.body });
+  const answerTo = async (req: TransportRequest): Promise<unknown> => {
       let answer: unknown;
       if (req.path === '/v1/workspace/uploads') {
         answer = { blob: { id: BLOB_ID }, upload: { url: 'https://storage.test/put', method: 'PUT', headers: [] } };
       } else if (req.path.startsWith('/v1/blobs/')) {
         answer = { blob: { id: BLOB_ID } };
       } else if (req.path === '/v1/office/imports') {
-        if (script.holdStart) await startGate;
+        if (script.holdStart) await startGate.wait;
         answer = next(script.start, job({ status: 'queued' }));
       } else if (req.path.endsWith('/cancel')) {
+        if (script.holdCancel) await cancelGate.wait;
         answer = next(script.cancel, job({ status: 'cancelled' }));
       } else {
+        if (script.holdRead) await new Promise(() => {});
         answer = next(script.read, job());
       }
       if (answer instanceof Error) throw answer;
-      return answer as T;
+      return answer;
+  };
+  const transport: Transport = {
+    request<T>(req: TransportRequest): Promise<T> {
+      requests.push({ method: req.method, path: req.path, body: req.body });
+      const signal = req.signal;
+      if (!signal) return answerTo(req) as Promise<T>;
+      // As the real transport: an aborted request rejects, whatever the server does.
+      return new Promise<T>((resolve, reject) => {
+        const stop = () => {
+          aborted.push(`${req.method} ${req.path}`);
+          reject(new DOMException('Aborted', 'AbortError'));
+        };
+        if (signal.aborted) return stop();
+        signal.addEventListener('abort', stop, { once: true });
+        void (answerTo(req) as Promise<T>).then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+      });
     },
   };
   const external: FetchLike = (url, init) => {
@@ -114,7 +141,9 @@ export function scriptedServer(script: Script = {}) {
     puts,
     runtime,
     calls,
-    releaseStart: () => releaseStart(),
+    aborted,
+    releaseStart: startGate.open,
+    releaseCancel: cancelGate.open,
     starts: () => calls('POST', '/v1/office/imports'),
     reads: () => calls('GET', `/v1/office/imports/${JOB_ID}`),
     cancels: () => calls('POST', `/v1/office/imports/${JOB_ID}/cancel`),

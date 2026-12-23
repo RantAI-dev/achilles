@@ -20,6 +20,9 @@ export interface OfficeImportDialogProps {
   onOpenAsset: (assetId: string) => void;
 }
 
+/** A button that waits stays focusable: a `disabled` one would drop the keyboard to the page. */
+const WAITING = 'aria-disabled:cursor-default aria-disabled:opacity-50 aria-disabled:active:scale-100';
+
 const busyRow = (text: string) => (
   <p className="flex items-center gap-2 text-sm text-foreground">
     <Loader2 aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin text-muted-foreground" />
@@ -169,7 +172,8 @@ export const OfficeImportDialog: React.FC<OfficeImportDialogProps> = ({ kind, sp
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={'cancelling' in state && state.cancelling}
+                  className={WAITING}
+                  aria-disabled={'cancelling' in state && state.cancelling}
                   onClick={() => void run.cancel()}
                 >
                   Cancel import
@@ -190,7 +194,13 @@ export const OfficeImportDialog: React.FC<OfficeImportDialogProps> = ({ kind, sp
                   </Button>
                 )}
                 {canRetry && (
-                  <Button ref={primaryRef} size="sm" onClick={() => void run.retry()}>
+                  <Button
+                    ref={primaryRef}
+                    size="sm"
+                    className={WAITING}
+                    aria-disabled={state.phase === 'error' && state.waiting}
+                    onClick={() => void run.retry()}
+                  >
                     Try again
                   </Button>
                 )}

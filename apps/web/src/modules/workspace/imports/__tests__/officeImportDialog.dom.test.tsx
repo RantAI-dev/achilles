@@ -7,6 +7,7 @@ import {
   ASSET_ID,
   BLOB_ID,
   FAKE_KIND,
+  JOB_ID,
   MIB,
   dialogText,
   fileNamed,
@@ -27,13 +28,25 @@ async function advance(ms: number): Promise<void> {
   await settle();
 }
 
+/** What was said in a toast, by title. */
+let said: unknown[] = [];
+const toasts = { info: toast.info, error: toast.error };
+
 beforeEach(() => {
   jest.useFakeTimers();
+  said = [];
+  const hear = ((message: unknown) => said.push(message)) as typeof toast.info;
+  toast.info = hear;
+  toast.error = hear;
 });
 afterEach(() => {
   cleanup();
+  toast.info = toasts.info;
+  toast.error = toasts.error;
   jest.useRealTimers();
 });
+
+const button = (name: string) => screen.getByRole('button', { name });
 
 describe('importing a file', () => {
   it('uploads, starts without a title, polls, lists what was left out and offers Open', async () => {
@@ -100,7 +113,7 @@ describe('importing a file', () => {
       expect(screen.getByRole('alert').textContent).toBe(importErrorText(code));
       expect(dialogText()).not.toContain('raw server text');
       expect(server.blobDeletes()).toHaveLength(1);
-      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' }) === null).toBe(true);
       cleanup();
     }
   });
@@ -239,23 +252,142 @@ describe('importing a file', () => {
   });
 
   it('stops polling on close, leaves the job running and says so', async () => {
-    const messages: unknown[] = [];
-    const info = toast.info;
-    toast.info = ((message: unknown) => messages.push(message)) as typeof toast.info;
-    try {
-      const server = scriptedServer();
+    const server = scriptedServer();
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await advance(1000);
+    await press('Close');
+    await advance(30_000);
+
+    expect(server.reads()).toHaveLength(1);
+    expect(server.cancels()).toHaveLength(0);
+    expect(said).toEqual(['The import is still running']);
+  });
+
+  it('gives up a read still on its way when the dialog closes', async () => {
+    const server = scriptedServer({ holdRead: true });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await advance(1000);
+    await press('Close');
+
+    expect(server.aborted).toEqual([`GET /v1/office/imports/${JOB_ID}`]);
+  });
+});
+
+describe('a cancel that does not go through', () => {
+  it('says the import is still running when it fails after the dialog was closed', async () => {
+    const server = scriptedServer({ holdCancel: true, cancel: [refused(503, 'unavailable')] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await press('Cancel import');
+    await press('Close');
+    expect(said).toEqual([]);
+    server.releaseCancel();
+    await settle();
+
+    expect(said).toEqual(['The import is still running']);
+  });
+
+  it('says so too when the cancel was asked for before the start had answered', async () => {
+    const server = scriptedServer({ holdStart: true, cancel: [refused(503, 'unavailable')] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await press('Cancel import');
+    await press('Close');
+    server.releaseStart();
+    await settle();
+
+    expect(server.cancels()).toHaveLength(1);
+    expect(said).toEqual(['The import is still running']);
+  });
+
+  it('stays silent when the cancel succeeds after the dialog was closed', async () => {
+    const server = scriptedServer({ holdCancel: true });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await press('Cancel import');
+    await press('Close');
+    server.releaseCancel();
+    await settle();
+
+    expect(said).toEqual([]);
+  });
+
+  it('frees Cancel again when it answers 409 and the job still reads as running', async () => {
+    const server = scriptedServer({ cancel: [refused(409, 'conflict')], read: [job()] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await press('Cancel import');
+
+    expect(screen.getByRole('alert').textContent).toContain('could not be cancelled');
+    expect(button('Cancel import').getAttribute('aria-disabled')).not.toBe('true');
+    expect(button('Cancel import').hasAttribute('disabled')).toBe(false);
+    await press('Close');
+    expect(said).toEqual(['The import is still running']);
+  });
+
+  it('keeps the keyboard on Cancel while the cancel is on its way, and sends it once', async () => {
+    const server = scriptedServer({ holdCancel: true });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    button('Cancel import').focus();
+    await press('Cancel import');
+
+    // A `disabled` button loses the focus in a browser; `aria-disabled` keeps it.
+    expect(button('Cancel import').hasAttribute('disabled')).toBe(false);
+    expect(button('Cancel import').getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement === button('Cancel import')).toBe(true);
+    await press('Cancel import');
+    expect(server.cancels()).toHaveLength(1);
+  });
+});
+
+describe('what a start that did not go through leaves behind', () => {
+  it('never deletes an upload that answered conflict: a job holds it', async () => {
+    const server = scriptedServer({ start: [refused(409, 'conflict')] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await press('Choose another file');
+    await press('Cancel');
+
+    expect(server.blobDeletes()).toHaveLength(0);
+  });
+
+  it('waits as long as the server asked before Try again works', async () => {
+    for (const [status, code] of [
+      [503, 'unavailable'],
+      [429, 'rate_limited'],
+    ] as const) {
+      const server = scriptedServer({ start: [refused(status, code, 10), job()] });
       mountDialog(server);
       await pick(fileNamed('Report.docx'));
-      await advance(1000);
-      await press('Close');
-      await advance(30_000);
+      expect(button('Try again').getAttribute('aria-disabled')).toBe('true');
+      await press('Try again');
+      await advance(9000);
+      expect(button('Try again').getAttribute('aria-disabled')).toBe('true');
+      expect(server.starts()).toHaveLength(1);
 
-      expect(server.reads()).toHaveLength(1);
-      expect(server.cancels()).toHaveLength(0);
-      expect(messages).toEqual(['The import is still running']);
-    } finally {
-      toast.info = info;
+      await advance(1000);
+      expect(button('Try again').getAttribute('aria-disabled')).not.toBe('true');
+      await press('Try again');
+      expect(server.starts()).toHaveLength(2);
+      cleanup();
     }
+  });
+
+  it('does not claim that nothing started when a closed start never answered', async () => {
+    const server = scriptedServer({ holdStart: true, start: [refused(0, 'unavailable')] });
+    mountDialog(server);
+    await pick(fileNamed('Report.docx'));
+    await press('Close');
+    said = [];
+    server.releaseStart();
+    await settle();
+    for (const ms of [1000, 2000, 4000]) await advance(ms);
+
+    expect(server.starts()).toHaveLength(4);
+    expect(said).toEqual(['The import may not have started']);
   });
 });
 

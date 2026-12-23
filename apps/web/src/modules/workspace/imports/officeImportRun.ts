@@ -29,7 +29,8 @@ export type ImportRunState =
       cancelling: boolean;
       trouble: 'read' | 'cancel' | null;
     }
-  | { phase: 'error'; fileName: string; message: string; canRetry: boolean };
+  /** `waiting`: the server asked for a pause, so Try again does not work yet. */
+  | { phase: 'error'; fileName: string; message: string; canRetry: boolean; waiting?: boolean };
 
 export interface ImportRunDeps {
   /** The Workspace door: the upload is a Drive upload. */
@@ -38,8 +39,10 @@ export interface ImportRunDeps {
   external: FetchLike;
   /** A job reached a final state: Drive and its storage figure have changed. */
   onFinished: () => void;
-  /** The dialog was closed while the start was still going, and it then failed. */
-  onStartLost: () => void;
+  /** The dialog was closed while the start was still going, and it then failed. `unsure`: it may have reached the server. */
+  onStartLost: (unsure: boolean) => void;
+  /** A cancel failed after the dialog was closed: the import goes on. */
+  onCancelFailed: () => void;
 }
 
 export function isFinished(job: OfficeImportJob): boolean {
@@ -107,7 +110,7 @@ export class OfficeImportRun {
   }
 
   async retry(): Promise<void> {
-    if (this.state.phase !== 'error' || !this.state.canRetry) return;
+    if (this.state.phase !== 'error' || !this.state.canRetry || this.state.waiting) return;
     await (this.blobId === null ? this.upload() : this.send());
   }
 
@@ -118,7 +121,7 @@ export class OfficeImportRun {
     } else if (state.phase === 'starting') {
       // No job id yet: it is cancelled as soon as the start answers.
       this.set({ ...state, cancelling: true });
-    } else if (state.phase === 'job' && !isFinished(state.job)) {
+    } else if (state.phase === 'job' && !isFinished(state.job) && !state.cancelling) {
       await this.cancelJob(state.job.id);
     }
   }
@@ -144,6 +147,24 @@ export class OfficeImportRun {
 
   private get fileName(): string {
     return this.source?.file.name ?? '';
+  }
+
+  /** Shows why the upload or the start failed, holding Try again for as long as the server asked. */
+  private fail(err: unknown): void {
+    const canRetry = canSendAgain(err);
+    const waitMs = canRetry && isApiError(err) ? (err.retryAfterSeconds ?? 0) * 1000 : 0;
+    const failed: ImportRunState = {
+      phase: 'error',
+      fileName: this.fileName,
+      message: errorText(err),
+      canRetry,
+      waiting: waitMs > 0,
+    };
+    this.set(failed);
+    if (waitMs === 0) return;
+    void wait(waitMs, this.abort.signal).then((waited) => {
+      if (waited && this.state === failed) this.set({ ...failed, waiting: false });
+    });
   }
 
   private releaseSource(): void {
@@ -176,7 +197,7 @@ export class OfficeImportRun {
     } catch (err) {
       if (signal.aborted) return;
       this.releaseSource();
-      this.set({ phase: 'error', fileName: this.fileName, message: errorText(err), canRetry: canSendAgain(err) });
+      this.fail(err);
       return;
     }
     if (!signal.aborted) await this.send();
@@ -201,16 +222,19 @@ export class OfficeImportRun {
           if (attempt < RESEND_MS.length && (await wait(RESEND_MS[attempt], signal))) continue;
           if (signal.aborted) return;
         }
-        // A conflict means a job holds this blob under other values.
-        if (isRefusal(err) && err.code !== 'conflict') {
+        if (isApiError(err, 'conflict')) {
+          // A job holds this blob under other values: it is never deleted from here.
+          this.blobId = null;
+        } else if (isRefusal(err)) {
           this.maybeStarted = false;
           this.releaseSource();
         }
         if (this.closed) {
+          const unsure = this.maybeStarted;
           this.releaseSource();
-          this.deps.onStartLost();
+          this.deps.onStartLost(unsure);
         }
-        this.set({ phase: 'error', fileName: this.fileName, message: errorText(err), canRetry: canSendAgain(err) });
+        this.fail(err);
         return;
       }
     }
@@ -247,19 +271,15 @@ export class OfficeImportRun {
     try {
       this.show(await cancelOfficeImport(this.deps.imports, id));
     } catch (err) {
-      // It finished before the cancel arrived: read how.
-      if (isApiError(err) && err.status === 409) {
-        try {
-          this.show(await getOfficeImport(this.deps.imports, id));
-          return;
-        } catch {
-          // The poll reads it again.
-        }
-      }
+      // A 409 says the job has finished: read how. A failed read is left to the poll.
+      const refusedAsFinished = isApiError(err) && err.status === 409;
+      const read = refusedAsFinished ? await getOfficeImport(this.deps.imports, id).catch(() => null) : null;
+      if (read) this.show(read);
       const state = this.state;
-      if (state.phase === 'job' && !isFinished(state.job)) {
-        this.set({ ...state, cancelling: false, trouble: 'cancel' });
-      }
+      if (state.phase !== 'job' || isFinished(state.job)) return;
+      this.set({ ...state, cancelling: false, trouble: 'cancel' });
+      // After the close, only a read can say that a job refused as finished still runs.
+      if (this.closed && (!refusedAsFinished || read)) this.deps.onCancelFailed();
     }
   }
 
