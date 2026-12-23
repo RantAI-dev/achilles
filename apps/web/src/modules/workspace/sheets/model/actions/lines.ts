@@ -37,10 +37,9 @@ export function insertLines(context: Context, sheetId: string, axis: Axis, befor
         if (reason) return refused(reason);
       }
       const ids = Array.from({ length: count }, newId);
-      const steps = insertIds(target[axis], target.map.get(axis) as Y.Array<unknown>, neighbour, ids);
+      const steps = insertIds(target[axis], target.map.get(axis) as Y.Array<unknown>, neighbour, ids, over);
       if (!steps) return refused(over);
-      // What is outside undo moves or makes batches; only the rest writes the new ids.
-      return { steps: steps.map((step) => (step.kind === 'work' && step.tracked ? { ...step, adds: adds(step.items) } : step)) };
+      return { steps: steps.map((step) => (step.kind === 'work' ? { ...step, adds: adds(step.items) } : step)) };
     },
   };
 }

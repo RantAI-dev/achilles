@@ -21,7 +21,19 @@ export type Step =
   /** What follows goes into another transaction. */
   | { kind: 'break' }
   /** One piece of a transaction: `items` new blocks and deleted items, `bytes` of new or old content. */
-  | { kind: 'work'; tracked: boolean; items: number; bytes: number; adds?: Adds; when?(): boolean; run(): void };
+  | {
+      kind: 'work';
+      tracked: boolean;
+      items: number;
+      bytes: number;
+      adds?: Adds;
+      when?(): boolean;
+      /** Why the batch it writes to cannot take it any more. */
+      room?(): Refusal | null;
+      /** The batches it fills, made outside undo right before it, so that none stays empty (W2). */
+      structure?(): void;
+      run(): void;
+    };
 
 const COUNTED: Record<EntryKind, Counted> = { cells: 'cells', cellStyles: 'cellStyles', rowProps: 'props', colProps: 'props' };
 
@@ -80,6 +92,8 @@ interface ListWrites {
 class Pending {
   readonly lists = new Map<string, ListWrites>();
   readonly work: (() => void)[] = [];
+  readonly structure: (() => void)[] = [];
+  readonly rooms: (() => Refusal | null)[] = [];
   /** The entries this transaction adds to each count, less those it takes away. */
   readonly added = new Map<Counted, number>();
   tracked = true;
@@ -200,8 +214,9 @@ function commit(doc: Y.Doc, pending: Pending, origins: Origins, around: () => vo
     return;
   }
   const lists = [...pending.lists.values()].map((list) => ({ list, ...targetsFor(list) }));
-  if (lists.some(({ fresh }) => fresh.length > 0)) {
+  if (pending.structure.length > 0 || lists.some(({ fresh }) => fresh.length > 0)) {
     doc.transact(() => {
+      for (const make of pending.structure) make();
       for (const { list, fresh } of lists) if (fresh.length > 0) list.root.push(fresh);
     }, origins.structure);
   }
@@ -249,6 +264,10 @@ export function* transactions(
         const reason = full(book, what, more);
         if (reason) return reason;
       }
+      for (const room of pending.rooms) {
+        const reason = room();
+        if (reason) return reason;
+      }
     }
     commit(doc, pending, origins, around);
     pending = new Pending();
@@ -278,6 +297,8 @@ export function* transactions(
       if (step.when && !step.when()) continue;
       pending.add(step.tracked, step.items, step.bytes, 0);
       for (const [what, more] of step.adds ?? []) pending.count(what, more);
+      if (step.room) pending.rooms.push(step.room);
+      if (step.structure) pending.structure.push(step.structure);
       pending.work.push(() => step.run());
       taken += step.items;
       continue;

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import { ENTRY_LISTS, ID_LISTS } from '../sheetMirror';
 import type { ActionReturn, SheetModel } from '../types';
-import { done, open, seededDoc } from './helpers';
+import { batchesOf, done, importedDoc, open, seededDoc } from './helpers';
 
 const sheets = (doc: Y.Doc) => doc.getMap<Y.Map<unknown>>('sheets');
 const many = <T>(count: number, make: (i: number) => T): T[] => Array.from({ length: count }, (_, i) => make(i));
@@ -237,6 +237,21 @@ describe('a merge that another person takes away first', () => {
     await done(model.actions.moveCells('s1', { top: 1, left: 1, bottom: 200, right: 26 }, sheet, 1, 1));
     expect(model.view(sheet).merges).toEqual([{ top: 1, left: 1, bottom: 1, right: 2 }]);
   });
+});
+
+describe('a batch that another person fills during a pause', () => {
+  const rows = (doc: Y.Doc) => (sheets(doc).get('big')?.get('rows') as Y.Array<Y.Array<unknown>>).get(0);
+
+  test('takes no more batches than it can hold, and none stays empty', async () => {
+    const doc = importedDoc(8_000);
+    const { model, arm } = paused(doc, () => doc.transact(() => rows(doc).insert(10, many(60, () => new Y.Array())), 'remote'));
+    arm();
+    expect(await model.actions.insertRows('big', 4_000, 60_000)).toEqual({ dropped: true, reason: 'rows' });
+    expect(batchesOf(doc, 'big', 'rows').longest).toBeLessThanOrEqual(8_192);
+    const empty = rows(doc).toArray().filter((item) => item instanceof Y.Array && item.length === 0);
+    expect(empty.length).toBe(60);
+    expect(model.view('big').rowCount).toBeGreaterThan(8_000);
+  }, 60_000);
 });
 
 describe('a limit that another person fills during a pause', () => {
