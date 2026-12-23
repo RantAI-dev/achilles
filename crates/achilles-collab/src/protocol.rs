@@ -20,6 +20,8 @@ pub const TAG_AWARENESS: u8 = 0x05;
 pub const TAG_ERROR: u8 = 0x06;
 /// Server to client: `[JSON {"threadId","change"}]`, for members with commenter or better.
 pub const TAG_COMMENTS: u8 = 0x07;
+/// Server to client: `[role byte]`, the member's own role, changed while the socket stays open.
+pub const TAG_ROLE: u8 = 0x08;
 
 /// Normal shutdown of the process (`1001`).
 pub const CLOSE_GOING_AWAY: u16 = 1001;
@@ -316,6 +318,12 @@ pub fn encode_server_frame(frame: &ServerFrame) -> Vec<u8> {
 /// [`ServerFrame`] variant: the room acceptance tests match that enum without a wildcard.
 pub(crate) fn encode_comments_frame(json: &[u8]) -> Vec<u8> {
     tagged(TAG_COMMENTS, json)
+}
+
+/// Encodes the `ROLE` frame: the member's own role, changed in place. Like `COMMENTS`, it is not a
+/// [`ServerFrame`] variant.
+pub(crate) fn encode_role_frame(role: DocRole) -> Vec<u8> {
+    tagged(TAG_ROLE, &[role_byte(role)])
 }
 
 /// Decodes a server frame. Used by the clients the tests drive.
