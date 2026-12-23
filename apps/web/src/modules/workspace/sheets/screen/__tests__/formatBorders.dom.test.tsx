@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { act, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MAX_STYLES } from '../../model/limits';
-import { REFUSAL_TEXT } from '../refusalText';
+import { partDone, REFUSAL_TEXT } from '../refusalText';
 import { at, mount, room, useGridSize, type Mounted } from './support/mount';
 import { rowHeader, surface } from './support/others';
 import { button, select, style, undo } from './support/toolbar';
@@ -97,7 +97,7 @@ describe('borders', () => {
     expect(held(view)).toEqual(styles);
   });
 
-  test('that do not all fit are refused as a whole', async () => {
+  test('that do not all fit say so and can be taken back', async () => {
     const given = room();
     const styles = given.h.room.doc.getMap('styles');
     given.h.room.doc.transact(() => {
@@ -107,7 +107,10 @@ describe('borders', () => {
     const view = await mount(given);
     await select(view, 2, 2, { row: 4, col: 4 });
     await choose(view, 'Outer borders');
-    expect(view.getByRole('alert').textContent).toBe(REFUSAL_TEXT.styles);
+    const notices = within(view.getByRole('region', { name: 'Notices' }));
+    expect(notices.queryByText(partDone(REFUSAL_TEXT.styles)) !== null).toBe(true);
+    await userEvent.click(notices.getByRole('button', { name: 'Undo' }));
+    await view.settle();
     expect([border(view, 2, 2), border(view, 4, 4), border(view, 2, 4)]).toEqual([undefined, undefined, undefined]);
   });
 });
