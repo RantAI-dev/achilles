@@ -253,6 +253,7 @@ export function usePointer(latest: RefObject<SheetGridProps>, view: GridView, ed
         const grab = point - start - along(now, axis).axis.sizeOf(hit.resize);
         const span = resized(axis, hit.resize);
         state.current.drag = { kind: 'resize', axis, index: hit.resize, ...span, start, down: point, now: point, grab };
+        latest.current.onResizeStart?.(axis, span.from, span.to);
         return;
       }
       // The commit goes first: moving the focus off the formula bar may look like leaving it.

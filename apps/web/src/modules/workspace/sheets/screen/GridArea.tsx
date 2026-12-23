@@ -8,6 +8,7 @@ import { clearContents, toggleStyle } from './cellCommands';
 import { CellMenu } from './CellMenu';
 import type { Controller } from './controller';
 import { fitLines } from './fitLines';
+import { holdLines, resizeHeld, type HeldLines } from './heldLines';
 import { ResizeDialog } from './ResizeDialog';
 import { gridPeers } from './sheetPresence';
 import type { SheetEditorProps } from './types';
@@ -26,6 +27,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
   const [menu, setMenu] = useForSheet<GridMenu>(controller);
   const [resizing, setResizing] = useForSheet<GridAxisName>(controller);
   const moved = useRef(false);
+  const dragged = useRef<HeldLines | null>(null);
   const workbook = controller.workbook!;
   const { sheetId } = controller;
   const source = workbook.source(sheetId);
@@ -83,7 +85,10 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onPoint={editing.point}
         peers={gridPeers(controller.peers.values(), controller.view())}
         onClear={(area) => !readOnly && clearContents(controller, area)}
-        onResize={(axis, from, to, size) => !readOnly && resize(axis, from, to, size)}
+        onResizeStart={(axis, from, to) => {
+          dragged.current = holdLines(controller, axis, from, to);
+        }}
+        onResize={(_axis, _from, _to, size) => !readOnly && dragged.current && resizeHeld(controller, dragged.current, size)}
         onAutoSize={(axis, from, to) => controller.fit(axis, from, to)}
         onMenu={(next) => {
           if (readOnly) return;

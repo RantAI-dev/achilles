@@ -155,6 +155,8 @@ export interface SheetGridProps {
   onPoint(area: Area, done: boolean): void;
   peers: readonly GridPeer[];
   onClear(area: Area): void;
+  /** A header edge was taken. Lines may move before `onResize` names the same numbers. */
+  onResizeStart?(axis: GridAxisName, from: number, to: number): void;
   onResize(axis: GridAxisName, from: number, to: number, size: number): void;
   onAutoSize(axis: GridAxisName, from: number, to: number): void;
   onMenu(menu: GridMenu): void;
