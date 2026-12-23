@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { act, fireEvent, screen } from '@testing-library/react';
 import type { Link } from '../../deck';
 import { page, paragraph, runStyle, shape, textBox } from '../../stage/__tests__/slideFixtures';
-import { blank, mount, onScreen, overlay, pageOf, press } from './showHarness';
+import { blank, mount, onScreen, overlay, pageOf, press, stayOnPage } from './showHarness';
 
 beforeEach(() => {
   jest.useFakeTimers();
@@ -54,6 +54,7 @@ describe('a click or a tap', () => {
 
   it('leaves a link to the web to the browser', () => {
     mount({ page: linked({ href: 'https://example.com/plan' }) });
+    stayOnPage();
     tap(screen.getByText('Read on'));
     expect(onScreen()).toEqual(['Slide 1, Welcome']);
     expect(screen.getByRole('link', { name: 'Read on' }).getAttribute('target')).toBe('_blank');

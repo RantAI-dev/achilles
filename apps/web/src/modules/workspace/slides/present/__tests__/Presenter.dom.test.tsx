@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { screen } from '@testing-library/react';
+import { page, shape, textBox } from '../../stage/__tests__/slideFixtures';
 import { blank, mount, onScreen, overlay, press, slides, status } from './showHarness';
 
 describe('which slide is shown', () => {
@@ -89,5 +90,47 @@ describe('which slide is shown', () => {
     mount({ slides: [slides[3], slides[0]], start: 's4' });
     press('ArrowRight');
     expect(onScreen()).toEqual(['Slide 1, Welcome']);
+  });
+});
+
+describe('a deck that changes while it is shown', () => {
+  const without = (...ids: string[]) => slides.filter((slide) => !ids.includes(slide.id));
+
+  it('shows the change of another person at once', () => {
+    const view = mount();
+    view.change({
+      slides: slides.map((slide) => (slide.id === 's1' ? { ...slide, name: 'Hello' } : slide)),
+      page: (id) => page([shape('new', { text: textBox('Rewritten') })], { id, name: 'Hello', number: 1 }),
+    });
+    expect(overlay().textContent).toContain('Rewritten');
+    expect(status()).toBe('Slide 1 of 4, Hello');
+  });
+
+  it('keeps the place by id, not by number', () => {
+    const view = mount({ start: 's2' });
+    view.change({ slides: [{ id: 's0', name: 'Cover', hidden: false }, ...slides] });
+    expect(onScreen()).toEqual(['Slide 2, Agenda']);
+    expect(status()).toBe('Slide 3 of 5, Agenda');
+  });
+
+  it('goes to the next live slide when the one on screen is deleted, else to the one before', () => {
+    const view = mount({ start: 's2' });
+    view.change({ slides: without('s2') });
+    expect(onScreen()).toEqual(['Slide 4, Thanks']);
+    view.change({ slides: without('s2', 's4') });
+    expect(onScreen()).toEqual(['Slide 1, Welcome']);
+    expect(view.ends.calls).toStrictEqual([]);
+  });
+
+  it('takes the nearest one before, past a hidden slide', () => {
+    const view = mount({ start: 's4' });
+    view.change({ slides: without('s4') });
+    expect(onScreen()).toEqual(['Slide 2, Agenda']);
+  });
+
+  it('ends with a word why when no slide is left to show', () => {
+    const view = mount();
+    view.change({ slides: without('s1', 's2', 's4') });
+    expect(view.ends.calls).toStrictEqual(['empty']);
   });
 });
