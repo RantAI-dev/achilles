@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test
 import * as Y from 'yjs';
 import { isItemAnchor } from '../../../../../demo/docCommentAnchor';
 import type { PmNode } from '../../../../../lib/docCodec';
+import { SERVER_ORIGIN } from '../../../../../lib/docSync/types';
 import { detachDom } from '../../../../../test/dom';
 import { createDocEditor } from '../../editor/docEditor';
 import { block, cell, fromServer, loaded, openDom, p, row, text } from '../../editor/__tests__/helpers';
@@ -185,5 +186,130 @@ describe('an anchor in the document of now', () => {
     const { editor } = open(p('Launch'));
     expect(resolveAnchor(editor.state, { start: 'not base64!', end: 'AAAA' }) === null).toBe(true);
     expect(resolveAnchor(editor.state, { start: btoa('\u0009'), end: btoa('\u0009') }) === null).toBe(true);
+  });
+});
+
+/** A change somebody else made with their own editor, as it arrives here. */
+function byAnother(doc: Y.Doc, change: (editor: Editor) => void): void {
+  const other = new Y.Doc();
+  Y.applyUpdate(other, Y.encodeStateAsUpdate(doc));
+  const second = createDocEditor({ doc: other, editable: true });
+  const before = Y.encodeStateVector(other);
+  change(second);
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(other, before), SERVER_ORIGIN);
+  second.destroy();
+}
+
+/** Enter, `offset` characters into `needle`. */
+const enter = (needle: string, offset = 0) => (editor: Editor) =>
+  void editor.chain().setTextSelection(at(editor, needle) + offset).splitBlock().run();
+const inside = (needle: string, run: (editor: Editor) => void) => (editor: Editor) => {
+  editor.commands.setTextSelection(at(editor, needle));
+  run(editor);
+};
+const quote = inside('Book', (e) => void e.commands.setBlockquote());
+const unquote = inside('Book', (e) => void e.commands.unsetBlockquote());
+const list = inside('Book', (e) => void e.commands.toggleBulletList());
+
+/** A document with a thread on `the hall`, judged once, as the screen does. */
+function booked(...blocks: PmNode[]) {
+  const opened = open(...(blocks.length > 0 ? blocks : [p('Intro'), p('Book the hall today'), p('Outro')]));
+  const draft = draftOf(opened.editor, around(opened.editor, 'the hall'));
+  return { ...opened, draft };
+}
+
+describe('text that was written anew where it stood', () => {
+  test('Enter inside, before and at the end of the text keeps the whole of it, and undo too', () => {
+    for (const [offset, text_] of [[2, 'th\ne hall'], [0, 'the hall'], [8, 'the hall']] as const) {
+      const { editor, draft } = booked();
+      enter('the hall', offset)(editor);
+      expect(found(editor, draft)).toBe(text_);
+      editor.commands.undo();
+      expect(found(editor, draft)).toBe('the hall');
+    }
+  });
+
+  test('a quote and a list around its paragraph keep it, and so does lifting it out again', () => {
+    for (const [wrap, lift] of [[quote, unquote], [list, list]]) {
+      const { editor, draft } = booked();
+      wrap(editor);
+      expect(found(editor, draft)).toBe('the hall');
+      lift(editor);
+      expect(found(editor, draft)).toBe('the hall');
+    }
+  });
+
+  test('two paragraphs joined keep it', () => {
+    const { editor, draft } = booked(p('Please'), p('Book the hall today'));
+    inside('Book', (e) => void e.commands.joinBackward())(editor);
+    expect(editor.state.doc.childCount).toBe(1);
+    expect(found(editor, draft)).toBe('the hall');
+  });
+
+  test('the same changes made by somebody else keep it', () => {
+    for (const [change, text_] of [[enter('the hall', 2), 'th\ne hall'], [enter('the hall'), 'the hall']] as const) {
+      const { doc, editor, draft } = booked();
+      byAnother(doc, change);
+      expect(found(editor, draft)).toBe(text_);
+    }
+    const { doc, editor, draft } = booked();
+    for (const change of [quote, unquote, list]) {
+      byAnother(doc, change);
+      expect(found(editor, draft)).toBe('the hall');
+    }
+  });
+
+  test('a thread over two blocks follows a split, a quote and a join', () => {
+    const blocks = () => [p('Book the hall'), p('for Monday')];
+    const start = () => {
+      const opened = open(...blocks());
+      const { editor } = opened;
+      const draft = draftOf(editor, select(editor, at(editor, 'hall'), at(editor, 'for') + 3));
+      return { ...opened, draft };
+    };
+    for (const [change, text_] of [
+      [enter('hall', 2), 'ha\nll\nfor'],
+      [enter('for', 1), 'hall\nf\nor'],
+      [inside('for', (e: Editor) => void e.commands.joinBackward()), 'hallfor'],
+      [(e: Editor) => void e.chain().selectAll().setBlockquote().run(), 'hall\nfor'],
+    ] as const) {
+      const { editor, draft } = start();
+      expect(draft.quotedText).toBe('hall\nfor');
+      change(editor);
+      expect(found(editor, draft)).toBe(text_);
+    }
+  });
+
+  test('two places that read the same leave the thread as it was', () => {
+    const { editor, draft } = booked(p('Book the hall today'), p('Is the hall free?'));
+    quote(editor);
+    expect(found(editor, draft) === null).toBe(true);
+    const split = booked(p('Book the hall today, not the hall upstairs'));
+    enter('the hall', 2)(split.editor);
+    expect(found(split.editor, split.draft)).toBe('th');
+  });
+
+  test('removed text stays detached, though the same words stand far away', () => {
+    const { editor, draft } = booked(p('Book the hall today'), p('One'), p('Two'), p('See the hall'));
+    const from = at(editor, 'the hall');
+    editor.commands.deleteRange({ from, to: from + 'the hall'.length });
+    expect(editor.state.doc.textContent).toContain('the hall');
+    expect(found(editor, draft) === null).toBe(true);
+  });
+
+  test('another generation takes only the same words', () => {
+    const wrapped = booked();
+    quote(wrapped.editor);
+    expect(found(wrapped.editor, wrapped.draft, 4)).toBe('the hall');
+    const split = booked();
+    enter('the hall', 2)(split.editor);
+    expect(found(split.editor, split.draft, 4) === null).toBe(true);
+  });
+
+  test('a quote that may have been cut off is not looked for again', () => {
+    const { editor } = open(p('a'.repeat(500)));
+    const draft = draftOf(editor, select(editor, 1, 501));
+    editor.chain().setTextSelection(1).setBlockquote().run();
+    expect(found(editor, draft) === null).toBe(true);
   });
 });
