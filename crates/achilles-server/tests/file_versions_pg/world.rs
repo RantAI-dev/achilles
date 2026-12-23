@@ -343,7 +343,7 @@ impl World {
     }
 
     /// A ready blob from `POST {uri}`, one of the upload start routes.
-    async fn upload(&self, who: &Person, uri: String, name: &str, bytes: &[u8]) -> Uuid {
+    pub async fn upload(&self, who: &Person, uri: String, name: &str, bytes: &[u8]) -> Uuid {
         let request = call(who, "POST", uri, Some(upload_body(name, bytes)));
         let created = self.ok(request, StatusCode::CREATED).await;
         self.complete(who, &created, bytes).await

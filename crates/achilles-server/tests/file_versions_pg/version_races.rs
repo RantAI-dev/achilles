@@ -407,7 +407,24 @@ async fn a_same_bytes_upload_waits_for_the_older_blob_before_it_locks_the_refs_r
     let bytes = filled(1, 1_000);
     let (asset, older) = world.file(&bytes).await;
     let uploaded = world.ready(&world.owner, asset, &bytes).await;
-    // The blob row as `blob.reclaim` holds it while its delete reads the refs row.
+    assert!(older < uploaded);
+    waits_for_the_older_blob(world, asset, older, uploaded).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_same_bytes_upload_that_began_first_still_waits_before_it_locks_the_refs_row() {
+    let world = World::new(ROOMY).await;
+    let bytes = filled(1, 1_000);
+    let uri = "/v1/workspace/uploads".to_owned();
+    let uploaded = world.upload(&world.owner, uri, "next.bin", &bytes).await;
+    let (asset, older) = world.file(&bytes).await;
+    assert!(uploaded < older);
+    waits_for_the_older_blob(world, asset, older, uploaded).await;
+}
+
+/// Posts `uploaded` while the older blob's row is held as `blob.reclaim` holds it, when its delete
+/// reads the refs row.
+async fn waits_for_the_older_blob(world: World, asset: Uuid, older: Uuid, uploaded: Uuid) {
     let sql = "SELECT id FROM blobs WHERE id = $1 FOR UPDATE";
     let holder = world.holding(sql, older).await;
     let posted = world.spawn(post_version(&world.owner, asset, uploaded));
