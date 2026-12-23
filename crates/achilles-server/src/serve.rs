@@ -459,6 +459,14 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         achilles_crdt::VERSION_THINNING_INTERVAL,
         shutdown_tx.subscribe(),
     ));
+    let file_version_thinning_handle =
+        tokio::spawn(achilles_workspace::files::run_file_version_thinning_loop(
+            db.pool().clone(),
+            Arc::clone(purge_trash_hooks.legal_hold_guard()),
+            achilles_workspace::files::FILE_VERSION_THINNING_FIRST_DELAY,
+            achilles_workspace::files::FILE_VERSION_THINNING_INTERVAL,
+            shutdown_tx.subscribe(),
+        ));
     let purge_trash_handle = tokio::spawn(achilles_workspace::storage::run_purge_trash_loop(
         db.pool().clone(),
         purge_trash_hooks,
@@ -519,6 +527,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     recovery_handle,
                     purge_trash_handle,
                     version_thinning_handle,
+                    file_version_thinning_handle,
                     session_repair_handle,
                     leftover_repair_handle,
                     recording_workers,
@@ -545,6 +554,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                         recovery_handle,
                         purge_trash_handle,
                         version_thinning_handle,
+                        file_version_thinning_handle,
                         session_repair_handle,
                         leftover_repair_handle,
                         recording_workers,
@@ -596,6 +606,7 @@ pub(crate) async fn drain_and_join_workers(
     recovery_handle: JoinHandle<()>,
     purge_trash_handle: JoinHandle<()>,
     version_thinning_handle: JoinHandle<()>,
+    file_version_thinning_handle: JoinHandle<()>,
     session_repair_handle: JoinHandle<()>,
     leftover_repair_handle: JoinHandle<()>,
     recording_workers: RecordingWorkers,
@@ -615,6 +626,7 @@ pub(crate) async fn drain_and_join_workers(
         recovery_handle,
         purge_trash_handle,
         version_thinning_handle,
+        file_version_thinning_handle,
         session_repair_handle,
         leftover_repair_handle,
         recording_workers.join(),
