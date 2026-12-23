@@ -5,14 +5,63 @@ import * as Y from 'yjs';
 import { ALEX_ID, mountDrive, openWorkspaceAsset, PersonaSwitcher } from '../../../drive/__tests__/demoDriveHarness';
 import { screenSetup, type Screen, type ScreenOptions } from '../../../docs/__tests__/screenHarness';
 import { SHEET_CHOICE_KEY } from '../../../docs/liveEditor';
+import type { FromWorker, ToWorker } from '../../calc/protocol';
+import { runWorkerProgram } from '../../calc/workerProgram';
 import { SHEET_SEED } from '../../model/seed';
 import { createSheetModel } from '../../model/sheetModel';
 import type { SheetModel } from '../../model/types';
-import { at } from '../../screen/__tests__/support/mount';
+import { at, useGridSize } from '../../screen/__tests__/support/mount';
 
 export const BUDGET_ID = '461c34b1-cc61-5594-941f-bcff5bc1d770';
 export const BUDGET_TITLE = 'Q4 Marketing Budget';
 export { ALEX_ID };
+
+/** The app's worker as it is now: its program, with no engine to load. */
+export class NoEngineWorker {
+  static started = 0;
+  onmessage: ((event: { data: FromWorker }) => void) | null = null;
+  onerror: unknown = null;
+  onmessageerror: unknown = null;
+  private toWorker: (message: ToWorker) => void = () => {};
+  private alive = true;
+
+  constructor() {
+    NoEngineWorker.started += 1;
+    runWorkerProgram(
+      {
+        post: (data) => queueMicrotask(() => this.alive && this.onmessage?.({ data })),
+        onMessage: (run) => {
+          this.toWorker = run;
+        },
+      },
+      () => Promise.reject(new Error('no engine')),
+    );
+  }
+
+  postMessage(message: ToWorker): void {
+    const copy = structuredClone(message);
+    queueMicrotask(() => this.alive && this.toWorker(copy));
+  }
+
+  terminate(): void {
+    this.alive = false;
+  }
+}
+
+type Hook = (run: () => void) => void;
+
+/** happy-dom has no layout and runs no module worker. */
+export function useSheetBrowser(beforeAll: Hook, afterAll: Hook): void {
+  useGridSize(beforeAll, afterAll);
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'Worker');
+  beforeAll(() => {
+    Object.defineProperty(globalThis, 'Worker', { configurable: true, writable: true, value: NoEngineWorker });
+  });
+  afterAll(() => {
+    if (real) Object.defineProperty(globalThis, 'Worker', real);
+    else Reflect.deleteProperty(globalThis, 'Worker');
+  });
+}
 
 export interface SheetScreenOptions extends Omit<ScreenOptions, 'lines' | 'before'> {
   /** What the room's sheet holds before anybody joins. */

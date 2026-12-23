@@ -5,10 +5,10 @@ import userEvent from '@testing-library/user-event';
 import * as Y from 'yjs';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { SHEET_SEED } from '../../model/seed';
-import { useGridSize } from '../../screen/__tests__/support/mount';
-import { ALEX_ID, input, notice, opened, openSheet, settle, status, write } from './sheetHarness';
+import { writeToken } from '../../model/tokens';
+import { ALEX_ID, cell, input, notice, opened, openSheet, settle, status, storedCell, write, useSheetBrowser } from './sheetHarness';
 
-useGridSize(beforeAll, afterAll);
+useSheetBrowser(beforeAll, afterAll);
 
 const clipboard: string[] = [];
 const realClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -221,5 +221,56 @@ describe('who is here', () => {
     act(() => doc.h.room.drop(doc.h.room.joined()[0]));
     await doc.advance(30_000);
     expect(here() === null).toBe(true);
+  }, 20000);
+});
+
+describe('with no calculation and no text functions', () => {
+  const foot = () => within(screen.getByRole('group', { name: 'Status' }));
+  const described = (row: number, col: number) => cell(row, col);
+
+  async function withFormula() {
+    const doc = await opened({
+      fill: (model) => {
+        const sheet = model.raw.order[0];
+        const view = model.view(sheet);
+        const first = writeToken(null, {
+          shape: 'cell',
+          first: { row: { absolute: false, at: view.rowAt(1)! }, col: { absolute: false, at: view.colAt(1)! } },
+        });
+        model.actions.setCells(sheet, [
+          [1, 1, 41],
+          [2, 1, `=${first}+1`],
+        ]);
+      },
+    });
+    await waitFor(() => expect(foot().getByText('Formulas are not calculated')).toBeTruthy(), { timeout: 8000 });
+    return { doc, stored: storedCell(doc, 2, 1) as string };
+  }
+
+  it('says so in one quiet line', async () => {
+    await withFormula();
+    expect(screen.queryByText('Could not be calculated') === null).toBe(true);
+    expect(screen.queryByText('Formulas cannot be edited now') === null).toBe(true);
+    expect(foot().getByText('Formulas are not calculated').closest('.text-destructive') === null).toBe(true);
+    expect(foot().getAllByRole('button', { name: 'Try again' }).length).toBe(1);
+  }, 20000);
+
+  it('shows values as they are and a formula cell by its stored text', async () => {
+    const { stored } = await withFormula();
+    expect(described(1, 1)).toBe('41');
+    expect(described(2, 1)).toBe(stored);
+  }, 20000);
+
+  it('takes values and text, and keeps a formula open with the reason', async () => {
+    const { doc } = await withFormula();
+    write(3, 1, '7');
+    write(4, 1, 'Note');
+    await settle(doc);
+    expect([storedCell(doc, 3, 1), storedCell(doc, 4, 1)]).toEqual([7, 'Note']);
+    expect([cell(3, 1), cell(4, 1)]).toEqual(['7', 'Note']);
+    write(5, 1, '=1+1');
+    await settle(doc);
+    expect(storedCell(doc, 5, 1)).toBeUndefined();
+    expect(screen.getByText('Formulas cannot be edited now')).toBeTruthy();
   }, 20000);
 });
