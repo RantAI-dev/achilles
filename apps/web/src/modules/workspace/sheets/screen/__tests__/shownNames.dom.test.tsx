@@ -47,7 +47,7 @@ describe('sheets that hold one name', () => {
     fireEvent.keyDown(field, { key: 'Enter' });
     await view.settle();
     expect(view.h.room.snapshot()).toEqual(sent);
-    expect(view.queryByRole('alert')).toBeNull();
+    expect(view.queryByRole('alert') === null).toBe(true);
 
     fireEvent.doubleClick(tab(view, 'budget (2)'));
     fireEvent.change(view.getByRole('textbox', { name: 'Sheet name' }), { target: { value: 'Travel' } });
