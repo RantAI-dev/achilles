@@ -51,6 +51,7 @@ export class Editing {
     if (typed === null && opened === null) return c.say(FORMULAS_UNAVAILABLE, 'cell');
     const text = typed ?? (opened as string);
     this.edit = { sheet: view.id, row: rowId, col: colId, text, opened, from, problem: null, caret: text.length, moveCaret: null };
+    this.held.begin(text, typed === null);
     c.callout = null;
     c.emit();
   };
@@ -59,7 +60,7 @@ export class Editing {
     const { edit } = this;
     if (!edit) return;
     Object.assign(edit, { text, caret, problem: null });
-    this.held.typed(text);
+    this.held.typed(text, caret);
     this.c.emit();
   }
 
@@ -231,7 +232,7 @@ export class Editing {
 
   /** Rows, columns or names moved: an open formula follows, but never under an input method. */
   structureChanged(): void {
-    this.held.add(this.c.workbook!.structure(), this.edit?.text ?? '');
+    this.held.add(this.c.workbook!.structure(), this.edit?.text ?? '', this.edit?.caret ?? 0);
     if (!this.composing) this.flushStructure();
   }
 

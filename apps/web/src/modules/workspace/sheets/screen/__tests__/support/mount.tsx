@@ -89,7 +89,7 @@ export interface Mounted extends RenderResult, Room {
   serverModel<T>(read: (model: SheetModel) => T): T;
   click(row: number, col: number, init?: PointerEventInit): void;
   /** Typing over the selected cell, or on in the open edit. */
-  type(value: string): void;
+  type(value: string, caret?: number): void;
   key(key: string, init?: KeyboardEventInit): void;
   /** Delivers what is on the wire and lets the calculation finish. */
   settle(ms?: number): Promise<void>;
@@ -154,7 +154,8 @@ export async function mount(given: Room = room(), options: MountOptions = {}): P
       fireEvent.pointerDown(surface, press);
       fireEvent.pointerUp(surface, press);
     },
-    type: (value: string) => void fireEvent.input(input(), { target: { value } }),
+    type: (value: string, caret = value.length) =>
+      void fireEvent.input(input(), { target: { value, selectionStart: caret, selectionEnd: caret } }),
     key: (key: string, init: KeyboardEventInit = {}) => void fireEvent.keyDown(input(), { key, ...init }),
     settle,
   });
