@@ -32,14 +32,8 @@ async fn turns() {
     }
 }
 
-async fn wait_until(mut check: impl FnMut() -> bool, what: &str) {
-    for _ in 0..10_000 {
-        if check() {
-            return;
-        }
-        tokio::task::yield_now().await;
-    }
-    panic!("{what} never happened");
+async fn wait_until(check: impl FnMut() -> bool, what: &str) {
+    assert!(support::wait_until(check).await, "{what} never happened");
 }
 
 #[tokio::test(start_paused = true)]

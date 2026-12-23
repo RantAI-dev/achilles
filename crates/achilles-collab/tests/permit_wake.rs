@@ -12,7 +12,7 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use achilles_auth::SessionContext;
 use achilles_collab::access::DocRole;
@@ -38,19 +38,13 @@ async fn turns() {
 }
 
 /// Waits until the room is inside its held blob check. The update gate runs on the blocking
-/// pool, so entry arrives by wall clock, never by yield count: on a loaded runner the blocking
-/// thread can need far longer than any spin needs to spend. The bound is wall clock for the
-/// same reason; the paused test clock cannot measure an OS thread.
+/// pool, so entry arrives by wall clock, never by yield count.
 async fn await_blob_check_entered(h: &Harness) {
     let entered = h.handler.blob_check_entered();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while *entered.borrow() == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "the room is stalled in the blob check"
-        );
-        tokio::task::yield_now().await;
-    }
+    assert!(
+        support::wait_until(|| *entered.borrow() != 0).await,
+        "the room is stalled in the blob check"
+    );
 }
 
 #[tokio::test(start_paused = true)]

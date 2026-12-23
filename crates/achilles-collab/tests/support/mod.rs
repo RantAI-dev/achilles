@@ -21,6 +21,7 @@ pub mod harness;
 pub mod peer;
 pub mod store;
 pub mod transport;
+pub mod wait;
 
 pub use access::FakeAccess;
 pub use client::{Client, Next, Synced, WAIT};
@@ -31,3 +32,4 @@ pub use harness::{
 };
 pub use peer::Peer;
 pub use store::{AppendFault, Call, FakeStore};
+pub use wait::wait_until;
