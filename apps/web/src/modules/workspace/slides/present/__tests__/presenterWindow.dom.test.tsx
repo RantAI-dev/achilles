@@ -55,8 +55,11 @@ const delivered = () => act(() => new Promise<void>((done) => setTimeout(done, 0
 describe("the presenter's window", () => {
   it('opens within the click, and shows the slide, the next one, the notes and the place', () => {
     mount();
+    // Seen while the click is still on its way: a browser blocks a window that is opened later.
+    let during = 0;
+    window.addEventListener('click', () => (during = opened.length), { once: true });
     fireEvent.click(button());
-    expect(opened).toHaveLength(1);
+    expect([during, opened.length]).toStrictEqual([1, 1]);
     expect(popup().document.title).toBe('Quarterly review (Presenter)');
     expect(shownThere()).toEqual(['Slide 1, Welcome', 'Slide 2, Agenda']);
     expect(text()).toContain('Say hello to everyone');
@@ -171,6 +174,9 @@ describe('the look of the second window', () => {
 
   it('is that of the app, also as it changes', async () => {
     const first = style('.first { color: rgb(1, 2, 3) }');
+    // Of two rules that weigh the same, the later sheet wins there as here.
+    style('.order { color: rgb(10, 0, 0) }');
+    style('.order { color: rgb(20, 0, 0) }');
     const link = document.head.appendChild(document.createElement('link'));
     link.dataset.probe = '';
     link.rel = 'stylesheet';
@@ -184,6 +190,7 @@ describe('the look of the second window', () => {
     const root = popup().document.documentElement;
     expect([colorThere('first'), colorThere('adopted'), root.className]).toEqual(['rgb(1, 2, 3)', 'rgb(4, 5, 6)', 'light']);
     expect(popup().document.querySelector('link')?.getAttribute('href')).toBe('http://localhost/assets/app.css');
+    expect(colorThere('order')).toBe('rgb(20, 0, 0)');
 
     const second = style('.second { color: rgb(7, 8, 9) }');
     first.textContent = '.first { color: rgb(9, 9, 9) }';
@@ -196,6 +203,9 @@ describe('the look of the second window', () => {
       'dark',
       'compact',
     ]);
+    style('.order { color: rgb(30, 0, 0) }');
+    await delivered();
+    expect(colorThere('order')).toBe('rgb(30, 0, 0)');
 
     second.remove();
     link.remove();
