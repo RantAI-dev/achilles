@@ -182,7 +182,7 @@ const GrantRow: React.FC<GrantRowProps> = ({
       {isOwn && confirmingLeave && (
         <div className="pl-9 space-y-1.5">
           <p className="text-xs text-foreground">
-            Leave this file? You can open it again only if {inSpace ? 'its Space, ' : ''}a group you
+            Leave this file? You can open it again only if {inSpace ? 'its Space, ' : ''}a group or chat you
             are in or a share link lets you.
           </p>
           <div className="flex gap-2">
