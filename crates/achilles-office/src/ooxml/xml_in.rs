@@ -2,6 +2,8 @@
 //! strict spellings of the namespaces read as the transitional ones, and
 //! `mc:AlternateContent` is replaced by the branch this reader takes.
 
+use std::collections::HashSet;
+
 use quick_xml::NsReader;
 use quick_xml::events::{BytesRef, BytesStart, Event};
 use quick_xml::name::{Namespace, QName, ResolveResult};
@@ -290,6 +292,14 @@ impl<'a> XmlReader<'a> {
                 utf8(name.into_inner())?.to_owned(),
                 value.into_owned(),
             ));
+        }
+        // `validate_xml` compares names as written; two prefixes can name one namespace.
+        let mut names = HashSet::with_capacity(attributes.len());
+        if !attributes
+            .iter()
+            .all(|(space, name, _)| names.insert((space.as_str(), name.as_str())))
+        {
+            return Err(OfficeError::Invalid);
         }
         Ok(Some(Element {
             namespace: space,

@@ -229,6 +229,24 @@ fn skipping_the_parent_from_inside_a_branch_ends_the_parent() {
     assert_eq!(seen, ["r", "parent", "a", "d"]);
 }
 
+#[test]
+fn one_attribute_under_two_prefixes_is_refused() {
+    // `validate_xml` compares the names as written, and these differ only there.
+    let twice = r#"<x xmlns:a="urn:r" xmlns:b="urn:r" a:id="1" b:id="2"/>"#;
+    assert_eq!(trace(twice, &[]), Err(OfficeError::Invalid));
+    // The two spellings of one namespace read as one, so they collide too.
+    let spellings = format!(
+        r#"<x xmlns:a="{R}" xmlns:b="http://purl.oclc.org/ooxml/officeDocument/relationships" a:id="1" b:id="2"/>"#
+    );
+    assert_eq!(trace(&spellings, &[]), Err(OfficeError::Invalid));
+    // One local name in different namespaces, or in one and in none, is two attributes.
+    let apart = r#"<x xmlns:a="urn:r" xmlns:b="urn:s" id="0" a:id="1" b:id="2"/>"#;
+    assert_eq!(
+        trace(apart, &[]).unwrap(),
+        ["<|x |id=0 urn:r|id=1 urn:s|id=2", ">"]
+    );
+}
+
 fn nested(depth: usize) -> String {
     format!("{}{}", "<a>".repeat(depth), "</a>".repeat(depth))
 }
