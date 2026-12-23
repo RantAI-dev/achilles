@@ -44,3 +44,21 @@ export const bounds = (frame: Frame, rot: number): Frame => (rot ? around(corner
 
 export const union = (frames: readonly Frame[]): Frame =>
   around(frames.flatMap(([x, y, w, h]): Point[] => [[x, y], [x + w, y + h]]));
+
+export interface GuideLine {
+  /** The axis it holds a box on. */
+  axis: 'x' | 'y';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  /** One of a pair of equal gaps, not an edge or a middle. */
+  gap: boolean;
+}
+
+/** What to add to a move so that a box lies on its guides, and the lines that show them. */
+export interface Snap {
+  dx: number;
+  dy: number;
+  lines: GuideLine[];
+}
