@@ -41,7 +41,7 @@ afterEach(() => {
 function setPhone(): void {
   window.matchMedia = ((query: string) =>
     ({
-      matches: query === PHONE_QUERY || query === '(width < 40rem)',
+      matches: query === PHONE_QUERY || query === '(width < 64rem)',
       media: query,
       onchange: null,
       addEventListener: () => {},
