@@ -11,27 +11,32 @@ use std::str::FromStr;
 use std::time::{Duration, Instant};
 
 use achilles_core::config::DbConfig;
-use achilles_db::Db;
+use achilles_db::{Db, DbError};
 use db_guard::{DbGuard, finish_all};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, ConnectOptions, PgPool};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 /// The last version before the two migrations.
 const BEFORE: i64 = 20_270_203_090_000;
 const COLUMNS: i64 = 20_270_210_090_000;
+const VALIDATED: i64 = 20_270_210_090_100;
 
 /// The head of the first migration's text, as `pg_stat_activity` shows it while it runs.
 const FIRST_LINE: &str = "-- Comment threads on an object";
+const SECOND_LINE: &str = "-- Checks the rows that were there before";
 
-/// A database of its own, migrated up to [`BEFORE`], with one text thread and its comment.
+/// A database of its own, migrated up to [`BEFORE`], with a Doc that holds one text thread and a
+/// deck for the object rows.
 struct Old {
     admin: PgPool,
     pool: PgPool,
     db: Db,
     guard: DbGuard,
     org: Uuid,
-    asset: Uuid,
+    doc: Uuid,
+    deck: Uuid,
     thread: Uuid,
 }
 
@@ -67,7 +72,8 @@ impl Old {
         })
         .unwrap();
 
-        let (org, user, asset) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+        let (org, user) = (Uuid::now_v7(), Uuid::now_v7());
+        let (doc, deck) = (Uuid::now_v7(), Uuid::now_v7());
         sqlx::query("INSERT INTO organizations (id, name) VALUES ($1, 'Org')")
             .bind(org)
             .execute(&pool)
@@ -90,16 +96,19 @@ impl Old {
         .execute(&pool)
         .await
         .unwrap();
-        sqlx::query(
-            "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id) \
-             VALUES ($1, $2, 'slide', 'Launch', $3)",
-        )
-        .bind(asset)
-        .bind(org)
-        .bind(user)
-        .execute(&pool)
-        .await
-        .unwrap();
+        for (asset, kind) in [(doc, "doc"), (deck, "slide")] {
+            sqlx::query(
+                "INSERT INTO workspace_assets (id, org_id, kind, title, owner_id) \
+                 VALUES ($1, $2, $3, 'Launch', $4)",
+            )
+            .bind(asset)
+            .bind(org)
+            .bind(kind)
+            .bind(user)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
 
         let old = Self {
             admin,
@@ -107,7 +116,8 @@ impl Old {
             db,
             guard,
             org,
-            asset,
+            doc,
+            deck,
             thread: Uuid::now_v7(),
         };
         old.insert_as_before(old.thread).await.unwrap();
@@ -123,7 +133,7 @@ impl Old {
         )
         .bind(id)
         .bind(self.org)
-        .bind(self.asset)
+        .bind(self.doc)
         .execute(&self.pool)
         .await
         .map(|_| ())
@@ -140,7 +150,7 @@ impl Old {
         )))
         .bind(Uuid::now_v7())
         .bind(self.org)
-        .bind(self.asset)
+        .bind(if object == NONE { self.doc } else { self.deck })
         .execute(&self.pool)
         .await
         .map(|_| ())
@@ -169,7 +179,8 @@ impl Old {
     /// The migrations are in, their checks are validated and the old thread is as it was.
     async fn assert_migrated(&self) {
         assert!(self.has_column().await);
-        assert!(self.applied().await.contains(&COLUMNS));
+        let applied = self.applied().await;
+        assert!(applied.contains(&COLUMNS) && applied.contains(&VALIDATED));
         let validated: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM pg_constraint \
              WHERE conrelid = 'doc_comment_threads'::regclass AND convalidated \
@@ -200,6 +211,43 @@ impl Old {
         );
         // The server of the release before still writes while the deploy rolls over.
         self.insert_as_before(Uuid::now_v7()).await.unwrap();
+    }
+
+    /// Starts the migrations and returns once the one whose file starts with `first_line` runs.
+    async fn spawn_migration(&self, first_line: &str) -> JoinHandle<Result<usize, DbError>> {
+        let db = self.db.clone();
+        let migration = tokio::spawn(async move { achilles_db::migrate(&db).await });
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            let trying: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND pid <> pg_backend_pid() \
+                 AND state = 'active' AND query LIKE $1 || '%')",
+            )
+            .bind(first_line)
+            .fetch_one(&self.pool)
+            .await
+            .unwrap();
+            if trying {
+                return migration;
+            }
+            assert!(!migration.is_finished(), "the migration did not wait");
+            assert!(Instant::now() < deadline, "the migration did not start");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// Whether PostgreSQL has checked the old rows against each of the two new constraints.
+    async fn new_checks_validated(&self) -> Vec<bool> {
+        sqlx::query_scalar(
+            "SELECT convalidated FROM pg_constraint \
+             WHERE conrelid = 'doc_comment_threads'::regclass AND conname IN \
+             ('ck_doc_comment_threads_anchor', 'ck_doc_comment_threads_anchor_object') \
+             ORDER BY conname",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .unwrap()
     }
 
     async fn finish(self) {
@@ -295,13 +343,23 @@ async fn a_thread_without_exactly_one_whole_anchor_is_refused() {
         assert_eq!(db.constraint(), Some(constraint), "{what}: {db}");
     }
 
-    // The limit is on the text PostgreSQL writes for the value.
-    for (length, allowed) in [(512, true), (513, false)] {
-        let empty = r#"{"kind": "slide", "pageId": ""}"#;
-        let id = "a".repeat(length - empty.len());
+    // The limit is on the bytes of the text PostgreSQL writes for the value, not its characters.
+    let empty = r#"{"kind": "slide", "pageId": ""}"#.len();
+    for (id, allowed) in [
+        ("a".repeat(512 - empty), true),
+        ("a".repeat(513 - empty), false),
+        ("\u{1F600}".repeat(120), true),
+        ("\u{1F600}".repeat(125), false),
+    ] {
         let object = format!(r#"'{{"kind": "slide", "pageId": "{id}"}}'"#);
         let outcome = old.insert([NONE, NONE, NONE, NONE, &object]).await;
-        assert_eq!(outcome.is_ok(), allowed, "{length} bytes: {outcome:?}");
+        let refused_by = outcome.as_ref().err().and_then(|err| {
+            err.as_database_error()
+                .and_then(sqlx::error::DatabaseError::constraint)
+        });
+        let expected = (!allowed).then_some(OBJECT);
+        assert_eq!(refused_by, expected, "{} bytes: {outcome:?}", id.len());
+        assert_eq!(outcome.is_ok(), allowed);
     }
     old.finish().await;
 }
@@ -317,26 +375,7 @@ async fn a_migration_that_cannot_lock_in_time_changes_nothing_and_runs_again_lat
         .unwrap();
 
     let started = Instant::now();
-    let db = old.db.clone();
-    let migration = tokio::spawn(async move { achilles_db::migrate(&db).await });
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let trying: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
-             WHERE datname = current_database() AND pid <> pg_backend_pid() \
-             AND state = 'active' AND query LIKE $1 || '%')",
-        )
-        .bind(FIRST_LINE)
-        .fetch_one(&old.pool)
-        .await
-        .unwrap();
-        if trying {
-            break;
-        }
-        assert!(!migration.is_finished(), "the migration did not wait");
-        assert!(Instant::now() < deadline, "the migration did not start");
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    let migration = old.spawn_migration(FIRST_LINE).await;
     for _ in 0..3 {
         let asked = Instant::now();
         tokio::time::timeout(
@@ -371,5 +410,40 @@ async fn a_migration_that_cannot_lock_in_time_changes_nothing_and_runs_again_lat
     holder.rollback().await.unwrap();
     achilles_db::migrate(&old.db).await.unwrap();
     old.assert_migrated().await;
+    old.finish().await;
+}
+
+#[tokio::test]
+async fn the_second_migration_gives_up_on_a_busy_table_and_leaves_the_first_in_place() {
+    let old = Old::new().await;
+    sqlx::migrate!("../../migrations")
+        .run_to(COLUMNS, &old.pool)
+        .await
+        .unwrap();
+    // The first one reads no row, so the new checks stay unchecked until the second.
+    assert_eq!(old.new_checks_validated().await, [false, false]);
+
+    // What a vacuum or an index build holds.
+    let mut holder = old.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE doc_comment_threads IN SHARE UPDATE EXCLUSIVE MODE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let migration = old.spawn_migration(SECOND_LINE).await;
+    old.insert_as_before(Uuid::now_v7()).await.unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(20), migration)
+        .await
+        .expect("the migration gives up while the lock is still held")
+        .unwrap();
+
+    let error = outcome.expect_err("the lock never came free");
+    assert!(error.to_string().contains("lock timeout"), "{error}");
+    assert_eq!(old.applied().await, [COLUMNS]);
+    assert_eq!(old.new_checks_validated().await, [false, false]);
+
+    holder.rollback().await.unwrap();
+    achilles_db::migrate(&old.db).await.unwrap();
+    old.assert_migrated().await;
+    assert_eq!(old.new_checks_validated().await, [true, true]);
     old.finish().await;
 }
