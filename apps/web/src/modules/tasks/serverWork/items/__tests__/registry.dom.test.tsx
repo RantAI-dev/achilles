@@ -242,4 +242,16 @@ describe('API-mode Work registry', () => {
       assigneeId: '0193b2c4-1111-7111-8111-111111111111',
     });
   });
+
+  it('lets an explicit status replace the open-work default', async () => {
+    const server = createMockServer();
+    renderServerItems(server, { props: { openOnly: true } });
+    await screen.findByText('Review onboarding copy');
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Status'), { target: { value: 'done' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: /Apply/ }));
+    expect(await screen.findByText('Ship brief')).toBeTruthy();
+    expectAbsent(screen.queryByText('Review onboarding copy'));
+  });
 });

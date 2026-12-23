@@ -6,6 +6,7 @@ import {
   resolveDateFunction,
 } from './dates';
 import {
+  canonicalSource,
   findChoice,
   normalizeStatus,
   parseDynamicFunction,
@@ -116,13 +117,14 @@ function choiceEquals(
   queryRaw: string,
   context: QueryContext,
 ): boolean {
+  if (field === 'source' && canonicalSource(rowRaw) === canonicalSource(queryRaw)) return true;
   if (rowRaw === queryRaw) return true;
   const rowChoice = findChoice(field, rowRaw, context);
-  const queryChoice = findChoice(field, queryRaw, context);
-  if (rowChoice && queryChoice) return rowChoice.value === queryChoice.value;
-  if (queryChoice) return rowRaw === queryChoice.value || rowRaw === queryChoice.label;
-  if (rowChoice) return rowChoice.value === queryRaw || rowChoice.label === queryRaw;
-  return false;
+  const rowId = rowChoice?.value ?? rowRaw;
+  // An exact ID is never ambiguous. A name matches every choice that carries it, in any case.
+  if (context.options?.[field]?.some((option) => option.value === queryRaw)) return rowId === queryRaw;
+  const name = queryRaw.trim().toLowerCase();
+  return rowId.toLowerCase() === name || rowChoice?.label.toLowerCase() === name;
 }
 
 export function matchesEquality(

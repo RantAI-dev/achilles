@@ -1,3 +1,4 @@
+import { isValidDateLiteral, toFiniteNumber } from '../engine';
 import { emptyExplorer, fieldKind } from '../contract';
 import { FIELD_TITLES } from '../contract';
 import type {
@@ -380,6 +381,14 @@ export function validateClause(clause: Clause, context: QueryContext): string | 
     if (operatorNeedsValue(child.op)) {
       if (child.values.length === 0 || child.values.some((value) => value === '')) {
         return `Choose a value for ${fieldTitle(child.field, context)}.`;
+      }
+      if (child.op === '~' || child.op === '!~') continue;
+      const kind = fieldKind(child.field, context);
+      const bad = kind === 'number' ? child.values.find((value) => toFiniteNumber(value) === null)
+        : kind === 'date' ? child.values.find((value) => !isValidDateLiteral(value))
+          : undefined;
+      if (bad !== undefined) {
+        return `“${bad}” is not a valid ${kind} for ${fieldTitle(child.field, context)}.`;
       }
     }
   }

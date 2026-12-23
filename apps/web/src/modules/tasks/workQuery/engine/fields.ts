@@ -131,6 +131,12 @@ export function normalizeStatus(value: string): string {
   return value.trim().toLowerCase().replace(/[\s-]+/g, '_');
 }
 
+/** The demo registry calls Workspace documents `docs`; the server calls their module `workspace`. */
+export function canonicalSource(value: string): string {
+  const name = value.trim().toLowerCase();
+  return name === 'docs' ? 'workspace' : name;
+}
+
 export function normalizeFieldValue(field: Field, raw: string): string {
   return field === 'status' ? normalizeStatus(raw) : raw;
 }
@@ -143,7 +149,7 @@ export function findChoice(
 ): Choice | undefined {
   const options = context.options?.[field] ?? [];
   if (!options.length) return undefined;
-  const direct = options.find((option) => option.value === raw || option.label === raw);
+  const direct = options.find((option) => option.value === raw) ?? options.find((option) => option.label === raw);
   if (direct) return direct;
   if (normalizeStatusValue || field === 'status') {
     const normalized = normalizeStatus(raw);

@@ -224,7 +224,7 @@ function lexQuery(input: string): Token[] {
   return tokens;
 }
 
-function isValidDateLiteral(value: string): boolean {
+export function isValidDateLiteral(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed) return false;
   if (parseRelativeDate(trimmed)) return true;

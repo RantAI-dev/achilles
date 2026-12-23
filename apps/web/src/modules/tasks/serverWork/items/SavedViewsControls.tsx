@@ -17,8 +17,10 @@ import {
 import {
   buildNewWorkView,
   buildPatchWorkView,
+  InvalidExplorerError,
   type WorkViewDefinition,
 } from './savedViewModel';
+import { isExplorer } from '../../workQuery/validation';
 
 async function listAllViews(
   items: WorkItemsClient,
@@ -189,6 +191,7 @@ export const SavedViewsControls: React.FC<SavedViewsControlsProps> = ({
 
   const saveView = async (name: string): Promise<string | null> => {
     if (!canManage) return 'Saved views are read-only for this account.';
+    if (!isExplorer(definition.explorer)) return new InvalidExplorerError().message;
     const body = buildNewWorkView(name, definition);
     if (!body.name) return 'Enter a view name.';
     if (body.name.length > 120) return 'Use a view name of 1 to 120 characters.';
@@ -207,6 +210,10 @@ export const SavedViewsControls: React.FC<SavedViewsControlsProps> = ({
 
   const updateView = async () => {
     if (!active || !canManage || pending) return;
+    if (!isExplorer(definition.explorer)) {
+      setError(new InvalidExplorerError().message);
+      return;
+    }
     setPending(true);
     setError('');
     setNotice('');

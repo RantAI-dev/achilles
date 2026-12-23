@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Lock, X } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { formatMutationError, isApiError } from '../../../../api/errors';
@@ -6,7 +6,7 @@ import type { WorkItemDetail, WorkItemSummary } from '../../../../api/clients/wo
 import type { WorkProduct, WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useWorkItemDetail, useResolvedWorkRefs } from './queries';
-import { isWorkRefused } from './api';
+import { isWorkRefused, useWorkQueryClient, useWorkScope, workKeys } from './api';
 import { DetailSkeleton } from './ItemBits';
 import { projectName } from './grouping';
 import type { PersonOption } from './people';
@@ -48,8 +48,14 @@ export const WorkDetailPanel: React.FC<WorkDetailPanelProps> = ({
   onLoadMoreProducts,
 }) => {
   const detailQuery = useWorkItemDetail(itemId);
+  const queryClient = useWorkQueryClient();
+  const scope = useWorkScope();
   const refused = detailQuery.isError && isWorkRefused(detailQuery.error);
   const detail = refused ? undefined : detailQuery.data;
+  // Losing one item means the cached lists may still name it, so read them again.
+  useEffect(() => {
+    if (refused) void queryClient.invalidateQueries({ queryKey: [...workKeys.root(scope), 'items', 'list'] });
+  }, [refused, queryClient, scope]);
   const referenceIds = detail
     ? [
         detail.parentId,

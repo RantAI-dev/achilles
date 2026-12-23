@@ -148,12 +148,12 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
   }, [surface.teams.focus]);
 
   useEffect(() => {
-    const ids = new Set(baseItems.map((item) => item.id));
+    // A row that a filter hides leaves the selection for good, so it cannot return already ticked.
     setSelected((prev) => {
-      const next = new Set([...prev].filter((id) => ids.has(id)));
+      const next = new Set([...prev].filter((id) => visibleIdSet.has(id)));
       return next.size === prev.size ? prev : next;
     });
-  }, [baseItems]);
+  }, [visibleIdSet]);
 
   useEffect(() => {
     if (activeSaved && !prefs.savedViews.some((view) => view.id === activeSaved && view.ownerId === app.currentUser.id)) {
@@ -225,7 +225,7 @@ export const AllWork: React.FC<WorkSurface> = (surface) => {
     const legacy = view as typeof view & { sort?: SortKey; group?: GroupKey };
     const restoredExplorer = view.explorer
       ? cloneExplorer(view.explorer)
-      : explorerFromLegacy(restoredFilters, legacy.sort, legacy.group);
+      : explorerFromLegacy(legacy.sort, legacy.group);
     setFilters(restoredFilters);
     setExplorer(restoredExplorer);
     setSort(orderingToSort(restoredExplorer.order[0]) ?? 'Due date');

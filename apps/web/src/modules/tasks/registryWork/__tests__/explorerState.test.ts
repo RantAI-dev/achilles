@@ -104,12 +104,12 @@ describe('Explorer state and saved views', () => {
     expect(legacy.filters.q).toBe('mine');
     expect(legacy.explorer.order).toEqual([{ field: 'priority', direction: 'desc' }]);
     expect(legacy.explorer.groups).toEqual([{ field: 'team', direction: 'asc', bucket: 'value' }]);
-    expect(legacy.explorer.where.children).toContainEqual({ kind: 'rule', field: 'project', op: 'IS EMPTY', values: [] });
-    expect(legacy.explorer.where.children).toContainEqual({ kind: 'rule', field: 'product', op: '=', values: ['ach'] });
-    expect(legacy.explorer.where.children).toContainEqual({ kind: 'rule', field: 'blocked', op: '=', values: ['true'] });
+    // The basic filters stay the only copy of these rules, so editing one takes effect.
+    expect(legacy.filters).toMatchObject({ project: '__none__', product: 'product:ach', blocker: 'blocked' });
+    expect(legacy.explorer.where.children).toEqual([]);
     expect(legacy.layout).toBe('Timeline');
     expect(legacy.columns.points).toBe(true);
-    expect(explorerFromLegacy({ ...DEFAULT_FILTERS }, undefined, undefined).where.children).toEqual([]);
+    expect(explorerFromLegacy().where.children).toEqual([]);
   });
 
   it('creates, updates and scopes saved views by owner with whole query definitions', () => {

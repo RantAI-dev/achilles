@@ -9,7 +9,6 @@ import type {
 } from '../../../../api/clients/work/items';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { inputClass } from '../../registryWork/formStyles';
-import { Section } from '../../taskDetailParts';
 import { useWorkApi, useWorkScope, isWorkConflict } from './api';
 import { flattenPages, type WorkRef } from './queries';
 import {
