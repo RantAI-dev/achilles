@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use achilles_blobs::ObjectStore;
@@ -23,6 +23,8 @@ use crate::world::{
 };
 
 const LASTS: Duration = Duration::from_secs(8);
+/// A loaded machine runs longer, until every action has happened, but never past this.
+const AT_MOST: Duration = Duration::from_secs(60);
 /// The most files at once; duplicates stop here, purges stop at [`FEWEST_FILES`].
 const MOST_FILES: usize = 8;
 const FEWEST_FILES: usize = 4;
@@ -99,10 +101,21 @@ struct Mix<'a> {
     fresh: AtomicUsize,
     /// How often each action was accepted.
     done: Mutex<BTreeMap<String, usize>>,
+    deleted: AtomicU64,
+    started: Instant,
     seed: u64,
 }
 
 impl Mix<'_> {
+    /// Whether the actors go on: for [`LASTS`], then until every action went through and a
+    /// version was deleted.
+    fn goes_on(&self) -> bool {
+        let running = self.started.elapsed();
+        let all_happened = self.done.lock().unwrap().len() == WEIGHTS.len()
+            && self.deleted.load(Ordering::SeqCst) > 0;
+        running < LASTS || (running < AT_MOST && !all_happened)
+    }
+
     fn any_file(&self, random: &mut Random) -> Uuid {
         let files = self.files.lock().unwrap();
         files[random.below(files.len())]
@@ -238,9 +251,9 @@ impl Mix<'_> {
         }
     }
 
-    async fn person(&self, who: &Person, number: u64, end: Instant) {
+    async fn person(&self, who: &Person, number: u64) {
         let mut random = Random(self.seed.wrapping_mul(2 * number + 3) | 1);
-        while Instant::now() < end {
+        while self.goes_on() {
             let act = any_act(&mut random);
             if self.act(who, act, &mut random).await {
                 *self
@@ -254,11 +267,10 @@ impl Mix<'_> {
     }
 
     /// Makes one file's history old, under the file's row like every writer of a version row, and
-    /// runs the pass. Returns how many versions the passes deleted.
-    async fn thinner(&self, end: Instant) -> u64 {
+    /// runs the pass.
+    async fn thinner(&self) {
         let mut random = Random(self.seed.rotate_left(23) | 1);
-        let mut deleted = 0;
-        while Instant::now() < end {
+        while self.goes_on() {
             let asset = self.any_file(&mut random);
             let mut tx = self.world.pool.begin().await.unwrap();
             sqlx::query("SELECT 1 FROM workspace_assets WHERE id = $1 FOR UPDATE")
@@ -280,10 +292,9 @@ impl Mix<'_> {
             let pass = thin_with(&self.world.pool, &NoopLegalHoldGuard).await;
             let done = finished(pass);
             assert_eq!(done.failed, 0, "seed {}: {done:?}", self.seed);
-            deleted += done.deleted;
+            self.deleted.fetch_add(done.deleted, Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        deleted
     }
 }
 
@@ -439,18 +450,20 @@ async fn storage_mix() {
         files: Mutex::new(files),
         fresh: AtomicUsize::new(0),
         done: Mutex::default(),
+        deleted: AtomicU64::new(0),
+        started: Instant::now(),
         seed,
     };
-    let end = Instant::now() + LASTS;
-    let (deleted, (), (), (), ()) = tokio::join!(
-        mix.thinner(end),
-        mix.person(&world.owner, 0, end),
-        mix.person(&mix.editors[0], 1, end),
-        mix.person(&mix.editors[1], 2, end),
-        mix.person(&mix.editors[2], 3, end),
+    tokio::join!(
+        mix.thinner(),
+        mix.person(&world.owner, 0),
+        mix.person(&mix.editors[0], 1),
+        mix.person(&mix.editors[1], 2),
+        mix.person(&mix.editors[2], 3),
     );
 
     let done = mix.done.lock().unwrap().clone();
+    let deleted = mix.deleted.load(Ordering::SeqCst);
     println!("storage_mix: {done:?}, {deleted} versions deleted");
     assert!(deleted > 0, "seed {seed}: no pass deleted anything");
     for (act, _) in WEIGHTS {
