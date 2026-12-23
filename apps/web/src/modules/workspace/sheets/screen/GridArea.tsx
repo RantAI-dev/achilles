@@ -1,5 +1,6 @@
 /** The grid of the open sheet with what belongs on top of it: reasons, the menu and the resize dialog. */
 import { useRef, type ClipboardEvent } from 'react';
+import { useFill } from '../fill/useFill';
 import { SheetGrid } from '../grid/SheetGrid';
 import type { GridAxisName, GridMenu } from '../grid/types';
 import { CutOutline } from '../paste/CutOutline';
@@ -26,6 +27,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
   const within = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useForSheet<GridMenu>(controller);
   const [resizing, setResizing] = useForSheet<GridAxisName>(controller);
+  const fill = useFill(controller);
   const moved = useRef(false);
   const dragged = useRef<HeldLines | null>(null);
   const workbook = controller.workbook!;
@@ -101,6 +103,7 @@ export function GridArea({ controller, clipboard, id, labelledBy }: GridAreaProp
         onUndo={controller.undo}
         onRedo={controller.redo}
         onShortcut={(name) => !readOnly && toggleStyle(controller, name)}
+        fill={fill}
       />
       {marked && <CutOutline controller={controller} area={marked} within={within} />}
       {problem !== null && <Callout text={problem} at={editing.position() ?? selection.active} grid={controller.grid} />}
