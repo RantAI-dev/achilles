@@ -53,3 +53,36 @@ fn theme_colours_stay_names() {
     };
     assert_eq!(body[0].runs[0].style.color.value, theme("lt1"));
 }
+
+#[test]
+fn one_picture_used_twice_is_listed_once() {
+    let mut pptx = Pptx::default();
+    let logo = "ppt/media/image1.png";
+    let copy = "ppt/media/image2.png";
+    pptx.add(logo, png(30, 20));
+    pptx.add(copy, png(30, 20));
+    pptx.add("ppt/media/image3.svg", b"<svg/>".to_vec());
+    for target in [logo, logo, copy] {
+        pptx.slide_with("", &picture("rId2"), "", &[Rel::Part("image", target)]);
+    }
+    let svg = [Rel::Part("image", "ppt/media/image3.svg")];
+    pptx.slide_with("", &picture("rId2"), "", &svg);
+    let (read, deck) = read(&pptx.build());
+
+    let pictures: Vec<_> = read.pictures.iter().collect();
+    assert_eq!(pictures.len(), 1);
+    assert_eq!((pictures[0].width, pictures[0].height), (30, 20));
+    assert_eq!(pictures[0].part, logo);
+    for at in 0..3 {
+        let Content::Image(image) = &element(slide(&deck, at), 0).content else {
+            panic!("a picture");
+        };
+        assert_eq!(image.image.as_ref(), Some(&pictures[0].id));
+        assert_eq!(
+            element(slide(&deck, at), 0).alt.as_deref(),
+            Some("a picture")
+        );
+    }
+    assert!(slide(&deck, 3).page.elements.is_empty());
+    assert_eq!(dropped(&read), [("pictures", 1)]);
+}
