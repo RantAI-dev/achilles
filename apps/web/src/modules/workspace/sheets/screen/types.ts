@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import type { DocSession } from '../../../../lib/docSync/types';
 import type { CalcPort } from '../calc/protocol';
 import type { CalcBook, CalcSheet } from '../calc/types';
@@ -12,6 +13,21 @@ export interface SheetEditorProps {
   today?: () => { year: number; month: number; day: number };
   /** Without it, copy, cut and paste do nothing. */
   clipboard?: SheetClipboard;
+  /** For the one who shows the editor, to write the open edit before taking it away. */
+  leave?: Ref<SheetLeave>;
+  /** Typed text the editor could not write and can no longer show, as it goes away. */
+  onLost?: (lost: LostText) => void;
+}
+
+export interface SheetLeave {
+  /** False when the open edit cannot be written: it stays with its reason, and so should the editor. */
+  write(): boolean;
+}
+
+export interface LostText {
+  /** What happened, as a notice of the editor would say it. */
+  message: string;
+  text: string;
 }
 
 export interface SheetClipboard {

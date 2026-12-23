@@ -8,7 +8,8 @@ import { useAchilles } from '../../../../store/AchillesContext';
 import { useDocSession } from '../../docs/docSessions';
 import { EditorLoadFailed } from '../../docs/LiveDocScreen';
 import { SheetEditor } from '../screen/SheetEditor';
-import type { SheetEditorProps } from '../screen/types';
+import type { SheetEditorProps, SheetLeave } from '../screen/types';
+import { keepLostText, personEpoch } from './lostText';
 import type { SheetScreenProps } from './LiveSheetScreen';
 import { SheetRecovery } from './SheetRecovery';
 import { SheetScreenMenu } from './SheetScreenMenu';
@@ -16,11 +17,13 @@ import { linesText, nameSheetsAs, sheetOpenOptions } from './sheetSessions';
 import { createSheetText } from './sheetText';
 import { WhoIsHere } from './WhoIsHere';
 
-const Frame: React.FC<{ bar?: React.ReactNode; children: React.ReactNode }> = ({ bar, children }) => (
+type FrameProps = { bar?: React.ReactNode; menu?: React.ComponentProps<typeof SheetScreenMenu>; children: React.ReactNode };
+
+const Frame: React.FC<FrameProps> = ({ bar, menu, children }) => (
   <div className="flex min-h-0 flex-1 flex-col" data-sheet-screen="" data-phone-footer="">
     <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1">
       <div className="flex min-w-0 flex-1 items-center gap-2">{bar}</div>
-      <SheetScreenMenu />
+      <SheetScreenMenu {...menu} />
     </div>
     {children}
   </div>
@@ -31,13 +34,17 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
   const [text] = useState(createSheetText);
   useEffect(() => nameSheetsAs(session.assetId, () => text.shownNames?.()), [session, text]);
   const grid = useRef<HTMLDivElement>(null);
+  const leave = useRef<SheetLeave>(null);
+  const [epoch] = useState(personEpoch);
+  const toGrid = () => grid.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea')?.focus({ preventScroll: true });
   // The button that was pressed goes away with its notice.
   const thenToGrid = (act: () => void) => () => {
     act();
-    grid.current?.querySelector<HTMLElement>('[data-grid-scroller] textarea')?.focus({ preventScroll: true });
+    toGrid();
   };
   return (
     <Frame
+      menu={{ mayLeave: () => leave.current?.write() ?? true, onStayed: toGrid }}
       bar={
         <>
           <LiveStatusLine snapshot={snapshot} noun="sheet" className="min-w-0 flex-1 truncate" />
@@ -57,7 +64,13 @@ const OpenSheet: React.FC<{ session: DocSession; me: SheetEditorProps['me'] }> =
       />
       <SheetRecovery session={session} snapshot={snapshot} />
       <div ref={grid} className="min-h-0 flex-1">
-        <SheetEditor session={session} me={me} text={text} />
+        <SheetEditor
+          session={session}
+          me={me}
+          text={text}
+          leave={leave}
+          onLost={(lost) => keepLostText(lost, epoch)}
+        />
       </div>
     </Frame>
   );
