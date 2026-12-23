@@ -62,7 +62,7 @@ export const DriveUploadRow: React.FC<DriveUploadRowProps> = ({
   // body. While focus is in the row, a cancel moves it to Dismiss, a cancel that failed (the
   // row returns as failed) moves it back to Retry, and a retry that runs moves it to Cancel
   // and then to Dismiss when the file lands. A sent version has no button until its answer is
-  // here, so the row itself holds the focus meanwhile.
+  // here, and a large row none while it cancels: the row itself holds the focus meanwhile.
   const rowRef = React.useRef<HTMLLIElement>(null);
   const cancelRef = React.useRef<HTMLButtonElement>(null);
   const dismissRef = React.useRef<HTMLButtonElement>(null);
@@ -86,13 +86,14 @@ export const DriveUploadRow: React.FC<DriveUploadRowProps> = ({
     // button that is still there was left on purpose, by a click outside the row.
     const active = document.activeElement;
     if ((active === null || active === document.body) && focusedRef.current?.isConnected === false) {
-      (chooseRef.current ?? retryRef.current ?? cancelRef.current ?? dismissRef.current)?.focus();
+      (chooseRef.current ?? retryRef.current ?? cancelRef.current ?? dismissRef.current ?? rowRef.current)?.focus();
     }
+    if (document.activeElement === rowRef.current) dismissRef.current?.focus();
   }, [u.status, u.cancelPending, u.noCancel]);
   return (
     <li
       ref={rowRef}
-      tabIndex={u.versionOf ? -1 : undefined}
+      tabIndex={u.versionOf || u.large ? -1 : undefined}
       data-upload-id={u.id}
       className="rounded-lg border border-border bg-card px-4 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       onFocus={(event) => {

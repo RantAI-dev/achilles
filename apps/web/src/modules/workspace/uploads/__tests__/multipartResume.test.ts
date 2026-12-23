@@ -11,6 +11,7 @@ import {
   demoUploads,
   dropQueues,
   hang,
+  LIMITS,
   reaches,
   row,
   until,
@@ -240,6 +241,39 @@ describe('after a reload', () => {
     expect(demo.records.list()).toHaveLength(0);
   });
 
+  test('a part that reaches storage late is still held against the chosen file', async () => {
+    const demo = demoUploads();
+    const before = await halfSent(demo);
+    const { queue, id } = await reload(demo, before.queue);
+    await reaches(queue, id(), 'interrupted');
+    const sent = demo.puts.length;
+
+    // Parts 1 and 2 as sent; part 3 has a digest, and storage does not list it yet.
+    const bytes = new Uint8Array(await bigFile('interview.wav').arrayBuffer());
+    bytes[bytes.length - 1] = 9;
+    queue.resume(id(), new File([bytes], 'interview.wav', { lastModified: 1_700_000_000_000 }));
+    await until(() => !['hashing', 'uploading'].includes(row(queue, id()).status), 'the comparison');
+
+    expect(row(queue, id())).toMatchObject({ status: 'interrupted', message: MULTIPART_MESSAGES.notSameFile });
+    expect(demo.puts.length).toBe(sent);
+  });
+
+  test('a retry on an upload past its expiresAt says that it expired', async () => {
+    const demo = demoUploads();
+    demo.hooks.put = async () => new Response(null, { status: 400 });
+    const queue = demo.queue();
+    const [id] = queue.enqueue([bigFile('interview.wav')], null);
+    await until(() => (demo.clock.advance(8000), row(queue, id).status === 'failed'), 'the row fails');
+    // A tab left open for more than a day.
+    [...demo.parts.uploads.values()][0].expiresAtMs = Date.now() - 1;
+    demo.hooks.put = undefined;
+
+    queue.retry(id);
+    await until(() => !['hashing', 'uploading'].includes(row(queue, id).status), 'the answer');
+    expect(row(queue, id)).toMatchObject({ status: 'expired', message: MULTIPART_MESSAGES.expired });
+    expect(demo.records.list()).toHaveLength(0);
+  });
+
   test('a record the server no longer knows, or older than a day, expired', async () => {
     const demo = demoUploads();
     const before = await halfSent(demo);
@@ -360,7 +394,7 @@ describe('beside other uploads', () => {
   });
 });
 
-test('asking for another person\'s queue leaves this one alone', () => {
+test('asking for another person\'s queue leaves this one alone', async () => {
   const demo = demoUploads();
   const deps = {
     transport: demo.transport,
@@ -369,8 +403,26 @@ test('asking for another person\'s queue leaves this one alone', () => {
     queryClient: new QueryClient(),
   };
   const session = (userId: string) => driveUploadSession({ epoch: 1, userId, orgId: 'org' }, deps);
+  // A session asks before the tab closes while it sends; bun alone has no window.
+  const bare = !('window' in globalThis);
+  if (bare) Object.defineProperty(globalThis, 'window', { configurable: true, value: new EventTarget() });
   const first = session('one');
+  first.limits = LIMITS;
+  const signals: AbortSignal[] = [];
+  demo.hooks.put = (_n, init) => {
+    signals.push(init.signal!);
+    return hang(init);
+  };
+  const [id] = first.queue.enqueue([bigFile('interview.wav')], null);
+  await until(() => signals.length === 3, 'three PUTs');
+
   expect(session('two')).not.toBe(first);
+  // The first person's upload goes on.
+  expect(row(first.queue, id).status).toBe('uploading');
+  expect(signals.some((signal) => signal.aborted)).toBe(false);
+  first.queue.cancel(id);
+  // Gone before the reset: other stores read more of a window than this one has.
+  if (bare) delete (globalThis as { window?: unknown }).window;
   expect(session('one')).toBe(first);
   resetAllStores();
   expect(session('one')).not.toBe(first);

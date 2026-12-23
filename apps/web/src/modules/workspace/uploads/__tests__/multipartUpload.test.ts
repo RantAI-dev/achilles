@@ -98,7 +98,7 @@ describe('sending the parts', () => {
     expect(demo.records.list()).toHaveLength(0);
   });
 
-  test('bytes in flight are counted, and a part that is lost takes none back', () => {
+  test('bytes in flight are counted, and a part that is lost takes none back', async () => {
     const state = newMultipartState(0, null);
     state.partSizeBytes = 8 * MIB;
     const item = { view: { sizeBytes: 17 * MIB }, multipart: state } as unknown as InternalItem;
@@ -110,6 +110,36 @@ describe('sending the parts', () => {
     state.loaded.delete(2);
     countProgress(item);
     expect(item.view.sentBytes).toBe(13 * MIB);
+
+    // And the sending notes them: an XHR that reports half of each part and never ends.
+    const demo = demoUploads();
+    const request = demo.transport.request.bind(demo.transport);
+    demo.transport.request = async <T>(req: Parameters<typeof request>[0]) => {
+      const answer = await request<T>(req);
+      if (!PARTS.test(req.path)) return answer;
+      return JSON.parse(JSON.stringify(answer).replaceAll('blobs.demo.invalid', 'storage.example')) as T;
+    };
+    class HalfSent {
+      upload: { onprogress?: (event: object) => void } = {};
+      open() {}
+      abort() {}
+      send(body: Blob) {
+        queueMicrotask(() =>
+          this.upload.onprogress?.({ lengthComputable: true, loaded: body.size / 2, total: body.size })
+        );
+      }
+    }
+    const xhr = Object.getOwnPropertyDescriptor(globalThis, 'XMLHttpRequest');
+    Object.defineProperty(globalThis, 'XMLHttpRequest', { configurable: true, value: HalfSent });
+    try {
+      const queue = demo.queue();
+      const [id] = queue.enqueue([bigFile('minutes.zip')], null);
+      await until(() => row(queue, id).sentBytes === 8.5 * MIB, () => row(queue, id));
+      queue.cancel(id);
+    } finally {
+      if (xhr) Object.defineProperty(globalThis, 'XMLHttpRequest', xhr);
+      else delete (globalThis as { XMLHttpRequest?: unknown }).XMLHttpRequest;
+    }
   });
 
   test('only a large file being sent holds the tab open', async () => {
@@ -296,6 +326,33 @@ describe('complete, check and attach', () => {
     const [id] = queue.enqueue([bigFile('minutes.zip')], null);
     await finish(demo, queue, id);
     expect(demo.asked('GET', UPLOAD)).toHaveLength(1);
+
+    // One that comes while `complete` is still unanswered, so before the row waits.
+    let answer = () => {};
+    demo.hooks.after = (req) =>
+      COMPLETE.test(req.path) ? new Promise<void>((resolve) => (answer = resolve)) : undefined;
+    const [early] = queue.enqueue([bigFile('agenda.zip')], null);
+    await until(() => demo.asked('POST', COMPLETE).length === 2 && demo.records.list().length === 1, 'the complete');
+    const blobId = demo.records.list()[0].blobId;
+    await until(() => demo.parts.uploads.get(blobId)!.state === 'completing', 'the server has it');
+    await demo.check(blobId);
+    queue.wake(blobId);
+    answer();
+    await reaches(queue, early, 'done');
+  });
+
+  test('a 403 that a new URL does not cure is counted, and ends with Retry', async () => {
+    const demo = demoUploads();
+    demo.hooks.put = async () => new Response(null, { status: 403 });
+    const queue = demo.queue();
+    let waited = false;
+    queue.subscribe(() => (waited ||= queue.getSnapshot().some((u) => u.waiting === true)));
+    const [id] = queue.enqueue([bigFile('minutes.zip')], null);
+    await until(() => (demo.clock.advance(8000), row(queue, id).status === 'failed'), 'the row fails');
+
+    expect(row(queue, id)).toMatchObject({ retryable: true, message: MULTIPART_MESSAGES.failed });
+    expect(new Set(demo.clock.waits)).toEqual(new Set([1000, 2000, 4000, 8000]));
+    expect(waited).toBe(false);
   });
 
   test('a failed check ends the row without Retry', async () => {

@@ -76,10 +76,16 @@ async function readUpload(host: MultipartHost, item: InternalItem): Promise<Mult
   }
 }
 
+/** The server calls an upload open until its clean-up comes by; only `expiresAt` tells. */
+function refuseExpired(host: MultipartHost, upload: MultipartUpload): void {
+  if (Date.parse(upload.expiresAt) <= host.clock.now()) throw new UploadMoved('gone');
+}
+
 /** The upload as far as the server has it, which must still be open. */
 async function readOpenUpload(host: MultipartHost, item: InternalItem): Promise<MultipartUpload> {
   const upload = await readUpload(host, item);
   if (upload.state !== 'open') throw new UploadMoved(upload.state);
+  refuseExpired(host, upload);
   item.multipart!.partSizeBytes = upload.partSizeBytes;
   return upload;
 }
@@ -199,18 +205,19 @@ async function restore(host: MultipartHost, item: InternalItem): Promise<UploadS
     if (upload.state === 'failed') throw new UploadMoved('gone');
     return stepFor(upload.state) as UploadStep;
   }
-  if (Date.parse(upload.expiresAt) <= host.clock.now()) throw new UploadMoved('gone');
+  refuseExpired(host, upload);
   item.multipart!.partSizeBytes = upload.partSizeBytes;
   item.multipart!.etags = storedParts(item, upload);
   countProgress(item);
   return null;
 }
 
-/** The chosen file is the same one only if every part storage holds matches its digest. */
+/** The chosen file is the same one only if every part that was sent or is listed matches. */
 async function match(host: MultipartHost, item: InternalItem): Promise<boolean> {
   const state = item.multipart!;
   const stored = storedParts(item, await readOpenUpload(host, item));
-  for (const partNumber of stored.keys()) {
+  // A part not listed yet may still reach storage, and is then trusted without another look.
+  for (const partNumber of new Set([...stored.keys(), ...Object.keys(state.digests).map(Number)])) {
     const digest = await digestOfSlice(sliceOfPart(item, partNumber), item.controller.signal);
     if (digest !== state.digests[partNumber]) return false;
   }

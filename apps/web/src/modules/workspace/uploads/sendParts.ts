@@ -160,12 +160,16 @@ export async function sendParts(host: MultipartHost, item: InternalItem): Promis
           if (err instanceof UploadMoved) throw err;
           if (isApiError(err, 'not_found') && batch === 0) throw new UploadMoved('gone');
           // Status 0 is a lost connection or an expired URL; storage may also answer 403 to one.
-          if (isApiError(err) && (err.status === 0 || (err.status === 403 && batch > 0))) {
+          const unanswered = isApiError(err) && err.status === 0;
+          if (unanswered || (isApiError(err) && err.status === 403 && batch > 0)) {
             urls.drop(batch);
             if (!renewed && !isOffline()) {
               renewed = true;
               continue;
             }
+          }
+          // A 403 that can be read and outlasts a new URL is a refusal, not a lost connection.
+          if (unanswered) {
             release ??= holdWaiting(item, host.emit);
             await pause(host.clock, lostWaitMs(lost++), signal);
           } else {
