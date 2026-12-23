@@ -130,5 +130,20 @@ describe('random changes, failures and slow answers', () => {
     // Without such a formula, the care may or may not have ended: only a formula change ends it.
     expect(world.last().received.at(-1)).toMatchObject(stops ? { kind: 'changes', careful: true } : { kind: 'changes' });
     expectFreshValues(world, [...KEYS, 'r4:c1']);
+
+    if (!stops) return;
+    // The row of the formula that stops the engine goes: the next calculation is in full again.
+    world.last().hangs = false;
+    const { cells: _cells, cellStyles: _styles, ...structure } = sheet([], { deletedRows: ['r1'] });
+    world.change({ kind: 'sheet', sheet: 's1', value: structure });
+    await rest();
+    expect(world.workers).toHaveLength(workers);
+    expect(world.last().received.at(-1)).toMatchObject({ kind: 'changes', careful: false });
+    expect(world.client.valueOf('s1', 'r1:c1')).toBeNull();
+    expectFreshValues(world, [...KEYS, 'r4:c1']);
+    world.set(['r4:c1', 8]);
+    await rest();
+    expect(world.last().received.at(-1)).toMatchObject({ kind: 'changes', careful: false });
+    expect(world.workers).toHaveLength(workers);
   });
 });

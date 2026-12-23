@@ -1,4 +1,5 @@
 import { CellMap } from './cellMap';
+import { FormulaCells } from './formulaCells';
 import type { CalcPort, FromWorker, ToWorker } from './protocol';
 import { isPlain, provisionalValue } from './provisional';
 import type { CalcChange, CalcClient, CalcSnapshot, CalcState, CalcValue, StoredCell } from './types';
@@ -57,10 +58,9 @@ export function createCalcClient({
   /** The last finished calculation was careful, so the next ones are too: it kept the engine alive. */
   let careful = false;
   let runningCareful = false;
-  /** A formula was set or cleared since changes last went out, so a calculation in full is worth a try. */
+  /** A formula was set, cleared or removed since changes last went out, so a calculation in full is worth a try. */
   let recheck = false;
-  /** The cells that hold a formula. */
-  const formulas = new CellMap<true>();
+  const formulas = new FormulaCells();
   /** No state has been marked stale since `load`. */
   let unmarked = false;
   let locale: string | undefined;
@@ -148,13 +148,6 @@ export function createCalcClient({
     changed.set(sheet, key, true);
   };
 
-  const noteFormula = (sheet: string, key: string, cell: StoredCell | null) => {
-    const formula = cell !== null && !isPlain(cell);
-    if (formula || formulas.get(sheet, key)) recheck = true;
-    if (formula) formulas.set(sheet, key, true);
-    else formulas.delete(sheet, key);
-  };
-
   /** Loads a new worker with the present state, which holds every change made so far. */
   function start(withCare: boolean): void {
     unschedule();
@@ -177,8 +170,7 @@ export function createCalcClient({
         for (const [id, sheet] of state.sheets) for (const [key, cell] of sheet.cells) markStale(id, key, cell);
         unmarked = false;
       }
-      formulas.clear();
-      for (const [id, sheet] of state.sheets) for (const [key, cell] of sheet.cells) if (!isPlain(cell)) formulas.set(id, key, true);
+      formulas.load(state);
       unconfirmed.clear();
       for (const [sheet, key] of values.entries()) unconfirmed.set(sheet, key, true);
       if (worker === port) send(port, { kind: 'load', book: state.book, sheets: state.sheets, version, careful: withCare }, loadCapMs);
@@ -293,13 +285,9 @@ export function createCalcClient({
       version += 1;
       for (const change of changes) {
         pending.push(change);
+        if (formulas.note(change)) recheck = true;
         if (change.kind === 'book') locale = change.value.locale;
-        else if (change.kind === 'cells') {
-          for (const [key, cell] of change.set) {
-            markStale(change.sheet, key, cell);
-            noteFormula(change.sheet, key, cell);
-          }
-        }
+        else if (change.kind === 'cells') for (const [key, cell] of change.set) markStale(change.sheet, key, cell);
       }
       schedule();
       tell();

@@ -1,8 +1,8 @@
 import { createCalcClient, type CalcClock } from '../../calcClient';
 import type { CalcPort, FromWorker, ToWorker } from '../../protocol';
-import type { CalcBook, CalcChange, CalcSheet, StoredCell } from '../../types';
+import type { CalcBook, CalcChange, CalcSheet, CalcValue, StoredCell } from '../../types';
 import { runWorkerProgram } from '../../workerProgram';
-import { book, StandInEngine, TestDocument } from './engine';
+import { book, sheet, StandInEngine, TestDocument } from './engine';
 
 export const FRAME = 16;
 export const TIME_CAP = 1000;
@@ -140,4 +140,15 @@ export function harness({ sheets = [], book: first = book(), pieceSize, prepare 
     throw new Error('the client never came to rest');
   };
   return { client, clock, document, workers, change, set, run, last: () => workers[workers.length - 1] };
+}
+
+export const value = (v: CalcValue['value'], text = String(v).toUpperCase()): CalcValue => ({ value: v, text });
+
+export async function opened(cells: [string, StoredCell][], options: HarnessOptions = {}) {
+  const world = harness({ sheets: [['s1', sheet(cells)]], ...options });
+  world.client.load();
+  await world.run();
+  const read = (key: string) => world.client.valueOf('s1', key);
+  const stale = (key: string) => world.client.isStale('s1', key);
+  return { ...world, read, stale };
 }
