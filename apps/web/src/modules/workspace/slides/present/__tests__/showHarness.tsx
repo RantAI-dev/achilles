@@ -47,6 +47,8 @@ export function mount(over: Partial<PresenterProps> = {}) {
 export const onScreen = () => screen.queryAllByRole('group', { name: /^Slide \d/ }).map((node) => node.getAttribute('aria-label'));
 export const status = () => document.querySelector('[data-say]')?.textContent;
 export const overlay = () => screen.getByRole('dialog');
+/** Without this happy-dom follows a web link and loads the page. */
+export const stayOnPage = () => overlay().addEventListener('click', (event) => event.preventDefault());
 export const blank = () => document.querySelector<HTMLElement>('[data-blank]')?.dataset.blank ?? null;
 
 /** A key as the browser sends it, to what has the focus; `false` when the presenter took it. */

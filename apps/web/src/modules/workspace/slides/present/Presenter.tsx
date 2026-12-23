@@ -10,6 +10,7 @@ import { Slides } from './Slides';
 import { usePointing } from './usePointing';
 import { usePreload } from './usePreload';
 import { useTransition } from './useTransition';
+import { useHeldFocus, useScreen } from './useScreen';
 import { useShow, type ShowSlide } from './useShow';
 import { useWindowSize } from './useWindowSize';
 
@@ -28,7 +29,9 @@ export interface PresenterProps {
 const BLANK = { black: '#000000', white: '#ffffff' };
 
 export function Presenter(props: PresenterProps) {
-  const { slides, page, imageUrl, start, onEnd } = props;
+  const { slides, page, imageUrl, start } = props;
+  const screen = useScreen(props.onEnd);
+  const onEnd = screen.end;
   const show = useShow(slides, start, onEnd);
   const [blank, setBlank] = useState<keyof typeof BLANK | null>(null);
   const [width, height] = useWindowSize(window);
@@ -83,6 +86,7 @@ export function Presenter(props: PresenterProps) {
     back: show.back,
     tap: () => (blank ? setBlank(null) : show.next()),
   });
+  useHeldFocus(pointing.root);
 
   return (
     <BaseDialog.Root open>
@@ -94,6 +98,10 @@ export function Presenter(props: PresenterProps) {
           className={cn('fixed inset-0 z-50 touch-none outline-none select-none', !pointing.shown && '[&_*]:cursor-none')}
           style={{ background: BLANK.black, cursor: pointing.shown ? undefined : 'none' }}
           {...pointing.handlers}
+          onClickCapture={(event) => {
+            // A web link opens a tab, and some browsers leave full screen for it.
+            if ((event.target as Element).closest('a[href]')) screen.spare();
+          }}
         >
           {shown ? (
             <Slides

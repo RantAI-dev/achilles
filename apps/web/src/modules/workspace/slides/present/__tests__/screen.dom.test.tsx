@@ -1,0 +1,120 @@
+import { afterEach, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
+import { act, fireEvent, screen as page } from '@testing-library/react';
+import { PHONE_QUERY } from '../../../../../lib/phone';
+import { page as slidePage, paragraph, runStyle, shape, textBox } from '../../stage/__tests__/slideFixtures';
+import { fakeScreen } from './fakeScreen';
+import { mount, onScreen, overlay, pageOf, press, stayOnPage } from './showHarness';
+
+let screen: ReturnType<typeof fakeScreen>;
+const { matchMedia } = window;
+const settle = () => act(async () => {});
+const visibility = (state: DocumentVisibilityState) => {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  act(() => void document.dispatchEvent(new Event('visibilitychange')));
+};
+
+beforeEach(() => {
+  screen = fakeScreen();
+});
+afterEach(() => {
+  screen.restore();
+  window.matchMedia = matchMedia;
+  setSystemTime();
+});
+
+describe('full screen', () => {
+  it('is asked for on opening and left when presenting ends', async () => {
+    const view = mount();
+    await settle();
+    expect(screen.full === document.documentElement).toBe(true);
+    view.unmount();
+    expect(screen.full === null).toBe(true);
+  });
+
+  it('may be refused: the show fills the window instead', async () => {
+    screen.refuses = true;
+    const { ends } = mount();
+    await settle();
+    press('ArrowRight');
+    expect([screen.requests, onScreen(), ends.calls]).toStrictEqual([1, ['Slide 2, Agenda'], []]);
+  });
+
+  it('ends the show when the browser leaves it', async () => {
+    const { ends } = mount();
+    await settle();
+    act(() => screen.leave());
+    expect(ends.calls).toStrictEqual([undefined]);
+  });
+
+  it('may be lost to a tab that a link of the slide opens', async () => {
+    setSystemTime(new Date('2026-12-23T10:00:00Z'));
+    const link = { href: 'https://example.com' };
+    const { ends } = mount({
+      page: (id) =>
+        id === 's1'
+          ? slidePage([shape('t', { text: textBox('', { empty: false, paragraphs: [paragraph('', { runs: [{ type: 'text', text: 'Read on', style: runStyle(), link }] })] }) })], { id, number: 1 })
+          : pageOf(id),
+    });
+    await settle();
+    stayOnPage();
+    fireEvent.click(page.getByRole('link', { name: 'Read on' }));
+    act(() => screen.leave());
+    expect(ends.calls).toStrictEqual([]);
+    screen.full = document.documentElement;
+    act(() => void document.dispatchEvent(new Event('fullscreenchange')));
+    setSystemTime(new Date('2026-12-23T10:00:05Z'));
+    act(() => screen.leave());
+    expect(ends.calls).toStrictEqual([undefined]);
+  });
+});
+
+describe('the screen and the focus', () => {
+  it('stays awake while presenting, asked again once the page is seen again', async () => {
+    const view = mount();
+    await settle();
+    expect(screen.locks.map((lock) => lock.released)).toEqual([false]);
+    // The browser drops the lock of a hidden page by itself.
+    visibility('hidden');
+    await settle();
+    expect(screen.locks).toHaveLength(1);
+    visibility('visible');
+    await settle();
+    expect(screen.locks).toHaveLength(2);
+    view.unmount();
+    expect(screen.locks[1].released).toBe(true);
+    visibility('visible');
+    expect(screen.locks).toHaveLength(2);
+  });
+
+  it('holds the focus and gives it back where it was', async () => {
+    const opener = document.body.appendChild(document.createElement('button'));
+    opener.focus();
+    const view = mount();
+    await settle();
+    expect(overlay().contains(document.activeElement)).toBe(true);
+    act(() => opener.focus());
+    await settle();
+    expect(overlay().contains(document.activeElement)).toBe(true);
+    view.unmount();
+    await settle();
+    expect(document.activeElement === opener).toBe(true);
+    opener.remove();
+  });
+
+  it('ends on Back on a phone, and takes its step of the history away when it ends otherwise', async () => {
+    window.matchMedia = ((query: string) => ({ matches: query === PHONE_QUERY, addEventListener() {}, removeEventListener() {} })) as unknown as typeof matchMedia;
+    window.history.replaceState({ at: 'deck' }, '');
+    const first = mount();
+    await settle();
+    expect(window.history.state).toHaveProperty('phonePage');
+    await act(async () => window.history.back());
+    expect(first.ends.calls).toStrictEqual([undefined]);
+    first.unmount();
+    const second = mount();
+    await settle();
+    press('Escape');
+    await settle();
+    expect(second.ends.calls).toStrictEqual([undefined]);
+    expect(window.history.state).toEqual({ at: 'deck' });
+  });
+});
