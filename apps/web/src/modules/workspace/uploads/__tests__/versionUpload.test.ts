@@ -46,7 +46,7 @@ function spied(person: Person, hooks: Hooks = {}) {
 const makesVersion = (request: TransportRequest) => request.method === 'POST' && request.path.endsWith('/versions');
 const lost = () => new ApiError({ status: 0, code: 'unavailable', message: 'offline' });
 
-async function scene(hooks: Hooks = {}, options: { space?: string } = {}) {
+async function scene(hooks: Hooks = {}, options: { space?: string; answerLimitMs?: number } = {}) {
   const w = world();
   const alex = await w.signIn('alex');
   const file = await newFile(alex, { text: 'first' }, options.space);
@@ -56,6 +56,7 @@ async function scene(hooks: Hooks = {}, options: { space?: string } = {}) {
     transport,
     external: alex.fetch,
     onStale: () => stale.push('stale'),
+    versionAnswerLimitMs: options.answerLimitMs,
     thumbnailRetryDelayMs: () => 0,
     makeThumbnail: () => Promise.resolve(new Blob([jpegBytes(100, 100)], { type: 'image/jpeg' })),
   });
@@ -112,6 +113,29 @@ describe('a new version through the upload queue', () => {
     const posts = sent.filter(makesVersion);
     expect(new Set(posts.map((post) => JSON.stringify(post.body))).size).toBe(1);
     expect(await rows()).toHaveLength(2);
+    expect(deletes()).toEqual([]);
+  });
+
+  const neverAnswers = (request: TransportRequest) => (makesVersion(request) ? new Promise<void>(() => {}) : undefined);
+
+  test('a request that never answers is timed out, asked once more, then the row can be retried', async () => {
+    const { queue, upload, sent, deletes } = await scene({ before: neverAnswers }, { answerLimitMs: 20 });
+    const failed = await waitFor(queue, upload(), 'failed');
+    expect(failed).toMatchObject({ message: 'Your version may already have been saved.', retryable: true, noCancel: true });
+    const posts = sent.filter(makesVersion);
+    expect(posts).toHaveLength(2);
+    expect(posts[0].body).toEqual(posts[1].body);
+    expect(posts.map((post) => post.signal?.aborted)).toEqual([true, true]);
+    expect(deletes()).toEqual([]);
+  });
+
+  test('ending the queue stops a request that never answers at once', async () => {
+    const { queue, upload, sent, deletes } = await scene({ before: neverAnswers });
+    const id = upload();
+    await waitFor(queue, id, 'attaching');
+    queue.cancelAll();
+    await waitFor(queue, id, 'cancelled');
+    expect(sent.filter(makesVersion).map((post) => post.signal?.aborted)).toEqual([true]);
     expect(deletes()).toEqual([]);
   });
 
