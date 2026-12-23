@@ -258,7 +258,9 @@ export function createDocSession(options: {
         waitingSync = null;
         waitingUpdates = [];
         // Each change by itself, as while live: read in one step, a deletion in one hides what another took.
-        const read = pending && applyServer(pending.fetchedState, pending.diff) && updates.every((one) => applyServer(one));
+        const read = pending && applyServer(pending.fetchedState, pending.diff) && updates.every((one) => isCurrent(id) && applyServer(one));
+        // Whoever follows the document may have ended the session between two changes.
+        if (!isCurrent(id)) return;
         if (pending && !read) {
           loseSocket(ws, id);
           return emit();
