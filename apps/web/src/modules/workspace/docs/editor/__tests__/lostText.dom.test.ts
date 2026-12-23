@@ -346,6 +346,21 @@ describe('updates as they may arrive', () => {
     expect(a.lost).toEqual([]);
   });
 
+  test('one that takes the old place of a move that has not arrived waits for it', async () => {
+    const [a, b] = await two(block('blockquote', [p('hello')]), p('end'));
+    typeAfter(a, 'hello', ' world');
+    sync(a, b);
+    caret(b.editor, after(b, 'hello'));
+    b.editor.commands.toggleCodeBlock();
+    const moved = b.out.splice(0);
+    drop(b);
+    applyServerBytes(a.doc, b.out.splice(0));
+    applyServerBytes(a.doc, moved);
+    pass(a, 5000);
+    expect(a.editor.getText()).not.toContain('world');
+    expect(a.lost).toEqual([]);
+  });
+
   test('one that cannot be read leaves the editor working', async () => {
     const [a] = await two(p('hello'), p('end'));
     expect(applyServerBytes(a.doc, [new Uint8Array([255, 255, 255, 255, 255])])).toBe(false);

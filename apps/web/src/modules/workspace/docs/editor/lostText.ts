@@ -162,7 +162,7 @@ export function watchLostText(doc: Y.Doc, clock: DocClock, report: (text: PmNode
     if (remote) {
       deleted = [...held.deleted, ...deleted];
       written = [...held.written, ...written];
-      const early = doc.store.pendingStructs !== null;
+      const early = doc.store.pendingStructs !== null || doc.store.pendingDs !== null;
       held = early ? { deleted, written } : { deleted: [], written: [] };
       if (early) return;
     }

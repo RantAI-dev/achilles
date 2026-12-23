@@ -11,7 +11,9 @@ afterAll(detachDom);
 describe('text lost to overlapping changes', () => {
   afterAll(() => console.log(JSON.stringify(totals)));
   const seeds = Array.from({ length: 60 }, (_, index) => 1 + index);
-  test.each(seeds)('is all reported and only it (seed %d)', async (seed) => {
+  // Seeds that once failed. 5019: a deletion arrived before the move whose old place it took.
+  const found = [5019];
+  test.each([...seeds, ...found])('is all reported and only it (seed %d)', async (seed) => {
     expect(await run(seed)).toEqual({ visible: [], unasked: [], unreported: [], apart: [] });
   });
 });
