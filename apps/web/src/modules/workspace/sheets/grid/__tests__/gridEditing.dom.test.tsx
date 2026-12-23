@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { fireEvent } from '@testing-library/react';
 import { selectCell } from '../selection';
-import { at, click, key, mount, type, type Harness } from './harness';
+import { at, click, drag, key, mount, type, type Harness } from './harness';
 
 const IDLE = '\u200B';
 
@@ -172,5 +172,21 @@ describe('a rewrite by the parent during a composition', () => {
     fireEvent.compositionEnd(h.textarea);
     expect(h.textarea.value).toBe('=A30+かん');
     expect(h.edit()?.text).toBe('=A30+かん');
+  });
+});
+
+describe('a drag of a header edge during an edit', () => {
+  it('leaves the edit open and the focus in the formula bar', () => {
+    const h = mount();
+    const bar = document.body.appendChild(document.createElement('input'));
+    bar.focus();
+    h.controls.set({ edit: { at: { row: 2, col: 2 }, text: '=1', from: 'bar' } });
+    // The right edge of column B.
+    drag(h.canvas, { clientX: 240, clientY: 12 }, { clientX: 270, clientY: 12 });
+
+    expect(h.calls('resize')).toHaveLength(1);
+    expect(h.calls('commit')).toHaveLength(0);
+    expect(document.activeElement).toBe(bar);
+    bar.remove();
   });
 });
