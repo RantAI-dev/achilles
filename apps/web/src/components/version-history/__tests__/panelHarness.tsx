@@ -9,6 +9,7 @@ import { ApiError } from '../../../api/errors';
 import { createFetchTransport, type Transport, type TransportRequest } from '../../../api/http';
 import { RuntimeProvider, type RuntimeHandle } from '../../../api/RuntimeProvider';
 import type { DocumentVersion, RestoredDocumentVersion } from '../../../api/clients/docVersions';
+import type { RestoreOutcome } from '../../../lib/docSync/types';
 import { PHONE_QUERY } from '../../../lib/phone';
 import { VersionHistoryPanel } from '../VersionHistoryPanel';
 
@@ -65,12 +66,14 @@ export interface Mounted {
   openChanges: boolean[];
   restored: RestoredDocumentVersion[];
   refusals: number[];
+  /** 'started', then each outcome, in order. */
+  restoreEvents: ('started' | RestoreOutcome)[];
 }
 
 export function mountPanel(assetId: string = LAUNCH_ID, script?: Script): Mounted {
   const demo = demoRuntime!;
   const inner = createFetchTransport({ fetch: demo.fetch, baseUrl: '' });
-  const seen: Mounted = { requests: [], openChanges: [], restored: [], refusals: [] };
+  const seen: Mounted = { requests: [], openChanges: [], restored: [], refusals: [], restoreEvents: [] };
   const transport: Transport = {
     request<T>(req: TransportRequest): Promise<T> {
       seen.requests.push(req);
@@ -97,6 +100,8 @@ export function mountPanel(assetId: string = LAUNCH_ID, script?: Script): Mounte
           setOpen(next);
         }}
         onRestored={(done) => seen.restored.push(done)}
+        onRestoreStarted={() => seen.restoreEvents.push('started')}
+        onRestoreSettled={(outcome) => seen.restoreEvents.push(outcome)}
         onAccessRefused={() => seen.refusals.push(1)}
         renderPreview={(state: Uint8Array, version: DocumentVersion) => (
           <p data-testid="preview" data-version={version.id}>
