@@ -64,7 +64,11 @@ export async function sendDraft<T>({ store, cache, draft, threadId, request, run
     return;
   }
   store.getState().discard(draft);
-  await done(answer);
+  try {
+    await done(answer);
+  } catch {
+    // It was taken. The next hint or focus reads the thread.
+  }
 }
 
 /** A resolve, a reopen or a delete: nothing typed to keep, so what happened is said above the list. */
