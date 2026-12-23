@@ -2,6 +2,7 @@ import { memo } from 'react';
 import type { SlideElement } from '../deck';
 import { ImageView } from './ImageView';
 import { boxLabel } from './labels';
+import { LineView } from './LineView';
 import { picturesOf, sameSources, type PictureSource, type SourceOf } from './pictures';
 import type { LiveLinks } from './RunLink';
 import { ShapeView } from './ShapeView';
@@ -22,6 +23,7 @@ function content(element: SlideElement, w: number, h: number, sourceOf: SourceOf
     return <ShapeView element={element} w={w} h={h} sourceOf={sourceOf} {...written} />;
   }
   if (element.kind === 'image') return <ImageView element={element} w={w} h={h} sourceOf={sourceOf} live={written.live} />;
+  if (element.kind === 'line') return <LineView element={element} w={w} h={h} />;
   return null;
 }
 
