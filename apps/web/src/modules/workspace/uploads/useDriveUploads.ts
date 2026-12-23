@@ -7,7 +7,7 @@ import {
   type UploadTarget,
 } from '../../../api/clients/blobs';
 import { putBytesWithProgress } from '../../../api/clients/presignedPut';
-import { attachWorkspaceFile, initWorkspaceUpload, setAssetThumbnail } from '../../../api/clients/workspaceFiles';
+import { type AssetResponse, attachWorkspaceFile, initWorkspaceUpload, setAssetThumbnail } from '../../../api/clients/workspaceFiles';
 import { isApiError } from '../../../api/errors';
 import { uploadRefusal, UNKNOWN_UPLOAD_LIMITS, type UploadLimits } from '../../../api/uploadLimits';
 import type { FetchLike, Transport } from '../../../api/http';
@@ -555,14 +555,14 @@ export class DriveUploadQueue {
         this.clearAttachCancelWait(item);
         this.emit();
         this.deps.onAttached?.();
-        await this.tryThumbnail(item, asset.id);
+        await this.tryThumbnail(item, asset);
         return;
       }
     }
   }
 
   /** A thumbnail failure never fails the upload: the first store is part of the row; refused retries run detached. */
-  private async tryThumbnail(item: InternalItem, assetId: string): Promise<void> {
+  private async tryThumbnail(item: InternalItem, asset: AssetResponse): Promise<void> {
     try {
       if (!item.bytes || !item.source) return;
       if (!isRasterImage(new Uint8Array(item.bytes, 0, Math.min(64, item.bytes.byteLength)))) return;
@@ -574,7 +574,7 @@ export class DriveUploadQueue {
       if (!thumbnail) return;
       // The queue may have ended (unmount, epoch change) while the thumbnail was made.
       if (item.controller.signal.aborted) return;
-      const put = () => setAssetThumbnail(this.deps.transport, assetId, thumbnail, item.controller.signal);
+      const put = () => setAssetThumbnail(this.deps.transport, asset.id, asset.currentVersion!.id, thumbnail, item.controller.signal);
       try {
         await put();
       } catch (error) {
@@ -582,7 +582,7 @@ export class DriveUploadQueue {
         // Detached retries run on the queue gate: only ending the queue stops them,
         // and at most THUMBNAIL_RETRY_CONCURRENCY of their PUTs run at once.
         this.thumbnailRetries.launchRetry({
-          put: (signal) => setAssetThumbnail(this.deps.transport, assetId, thumbnail, signal),
+          put: (signal) => setAssetThumbnail(this.deps.transport, asset.id, asset.currentVersion!.id, thumbnail, signal),
           error,
           delayMs: this.deps.thumbnailRetryDelayMs,
           onStored: () => this.deps.onThumbnailStored?.(),

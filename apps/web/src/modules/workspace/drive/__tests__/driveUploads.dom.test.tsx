@@ -226,7 +226,7 @@ describe('uploading through the panel', () => {
       expect(storageState().query?.state.isInvalidated).toBe(false);
 
       releaseBitmap();
-      await waitForRequest(recorded, (r) => r.method === 'PUT' && r.path.endsWith('/thumbnail'));
+      await waitForRequest(recorded, (r) => r.method === 'PUT' && r.path.split('?')[0].endsWith('/thumbnail'));
       await waitFor(() => {
         const state = storageState();
         expect(state.gets > settled.gets || state.query?.state.isInvalidated === true).toBe(true);
