@@ -397,6 +397,7 @@ dependencies = [
  "achilles-sheet-codec",
  "achilles-sheets",
  "csv",
+ "serde_json",
  "yrs",
 ]
 
