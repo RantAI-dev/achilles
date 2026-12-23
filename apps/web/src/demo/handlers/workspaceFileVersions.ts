@@ -144,10 +144,12 @@ function addVersion(ctx: RequestContext, caller: CallerContext, asset: AssetReco
   };
   files.history.push(version);
   asset.updatedAt = now;
-  ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', asset.id, {
+  const restored = version.restoredFromVersion !== null;
+  ctx.store.audit(caller.orgId, `workspace.file_version_${restored ? 'restored' : 'created'}`, 'asset', asset.id, {
     versionNumber: version.versionNumber,
     blobId: version.blobId,
     sizeBytes: ctx.store.chat.blobs.get(version.blobId)?.sizeBytes ?? 0,
+    ...(restored ? { restoredFromVersion: version.restoredFromVersion } : {}),
   });
   applyRetention(ctx, asset);
   return result(ctx, asset, caller, version, 201);
