@@ -2,10 +2,11 @@
 // `plan` then checks the document as it is when its turn comes.
 import type { BookMirror } from '../bookMirror';
 import type { Step } from '../plan';
-import type { Refusal } from '../types';
+import type { Refusal, SheetViews } from '../types';
 
 export interface Context {
   book: BookMirror;
+  views: SheetViews;
 }
 
 export type Planned = { steps: Step[]; sheet?: string } | { refused: Refusal };
