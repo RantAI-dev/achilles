@@ -36,22 +36,10 @@ export function applyBorders(c: Controller, choice: BorderChoice, pen: BorderEdg
   c.run(() => asOne(c, view.id, borderWrites(sheet, area, choice, pen)), 'cell');
 }
 
-/** Several writes as one step to undo. When one is refused, what the others wrote is taken back. */
+/** Several writes as one step to undo. What was written before a refusal stays, and `run` offers to undo it. */
 function asOne(c: Controller, sheet: string, writes: StyleWrite[]): ActionReturn {
-  const { model } = c.workbook!;
-  const step = model.oneStep();
-  let written = false;
-  const off = model.subscribe((changes, origin) => {
-    if (origin === 'mine' && changes.some((change) => change.kind !== 'book')) written = true;
-  });
-  const end = (results: ActionResult[]): ActionReturn => {
-    off();
-    const failed = results.find((result) => !('done' in result));
-    if (!failed) return { done: true };
-    if (!written) return failed;
-    const back = model.undo();
-    return back instanceof Promise ? back.then(() => failed) : failed;
-  };
+  const step = c.workbook!.model.oneStep();
+  const end = (all: ActionResult[]): ActionResult => all.find((result) => !('done' in result)) ?? { done: true };
   // All are asked for now, so that each takes its cells where they are now.
   const results: ActionReturn[] = [];
   for (const { area, change } of writes) {
