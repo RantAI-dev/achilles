@@ -1,6 +1,7 @@
 //! The in-process router as the booted server builds it (chat, Workspace, documents and the chat
-//! membership hook), an object store that only answers `head`, and the second connection the races
-//! hold their locks on. Shared with the Markdown export suite. Written before the build.
+//! membership hook), an object store that only answers `head` unless a suite brings its own, and
+//! the second connection the races hold their locks on. Shared with the export suites. Written
+//! before the build.
 
 #![allow(dead_code, reason = "each suite uses its own part")]
 
@@ -28,6 +29,7 @@ use achilles_realtime::gateway::{
 };
 use achilles_realtime::ticket::{TicketSettings, TicketStore};
 use achilles_server::crdt::boot;
+use achilles_server::office::exports::ExportServices;
 use achilles_server::storage_boot::{quota_contributors, workspace_hooks};
 use achilles_server::{
     AppState, AuthState, CAPABILITIES, CallsState, ChatState, LiveKitWebhookState, MeetingsState,
@@ -171,7 +173,23 @@ fn s3_config() -> S3Config {
     }
 }
 
-fn app(pool: &PgPool, auth_svc: Arc<AuthService>) -> (Router, boot::CrdtBoot) {
+/// Makes the export services from what the router is built with.
+pub trait ExportWiring:
+    FnOnce(PgPool, Arc<BlobService>, Arc<dyn PermissionService>) -> Option<ExportServices>
+{
+}
+
+impl<F> ExportWiring for F where
+    F: FnOnce(PgPool, Arc<BlobService>, Arc<dyn PermissionService>) -> Option<ExportServices>
+{
+}
+
+fn app(
+    pool: &PgPool,
+    auth_svc: Arc<AuthService>,
+    store: Arc<dyn ObjectStore>,
+    exports: impl ExportWiring,
+) -> (Router, boot::CrdtBoot) {
     let web = WebConfig {
         cors_allowed_origins: Vec::new(),
         web_origin: WEB_ORIGIN.to_owned(),
@@ -181,6 +199,7 @@ fn app(pool: &PgPool, auth_svc: Arc<AuthService>) -> (Router, boot::CrdtBoot) {
     let auth = AuthState::new(auth_svc, web, false, Duration::from_secs(3600))
         .with_capabilities(capabilities);
     let perm: Arc<dyn PermissionService> = Arc::new(PgPermissionService::new(pool.clone()));
+    let services_perm = Arc::clone(&perm);
     let hooks = workspace_hooks(LIMIT, &quota_contributors()).unwrap();
     let notify = Arc::new(Notify::new());
     let org = OrgState::new(auth.clone(), pool.clone(), Arc::clone(&perm))
@@ -189,7 +208,6 @@ fn app(pool: &PgPool, auth_svc: Arc<AuthService>) -> (Router, boot::CrdtBoot) {
             Arc::clone(&notify),
         )));
     let guard = Arc::new(PgBlobQuotaGuard::new(LIMIT, quota_contributors()));
-    let store = Arc::new(HeadStore);
     let blobs = BlobService::new(pool.clone(), Arc::clone(&perm), store, s3_config())
         .with_quota_guard(guard);
     let blobs = Arc::new(blobs);
@@ -241,7 +259,7 @@ fn app(pool: &PgPool, auth_svc: Arc<AuthService>) -> (Router, boot::CrdtBoot) {
     let router = build_app_with_meetings_and_crdt(
         AppState::new(Arc::new(OkProbe), Duration::from_millis(100)),
         org,
-        Some(blobs),
+        Some(Arc::clone(&blobs)),
         WsState::new(auth.clone(), gateway, tickets, Vec::new()),
         chat,
         notifications,
@@ -250,7 +268,11 @@ fn app(pool: &PgPool, auth_svc: Arc<AuthService>) -> (Router, boot::CrdtBoot) {
         LiveKitWebhookState::new(pool.clone(), None),
         AppEnv::Test,
         None,
-        Some(boot.state.clone()),
+        Some(boot.state.clone().with_office_exports(exports(
+            pool.clone(),
+            Arc::clone(&blobs),
+            Arc::clone(&services_perm),
+        ))),
     );
     (router, boot)
 }
@@ -342,6 +364,39 @@ pub fn id_of(value: &Value) -> Uuid {
     value.as_str().unwrap().parse().unwrap()
 }
 
+/// A new organization and its owner, signed in.
+async fn org_with_owner(
+    pool: &PgPool,
+    auth: &AuthService,
+    kind: OrgCreation,
+    domain: &str,
+) -> (Uuid, Person) {
+    let mut tx = pool.begin().await.unwrap();
+    let created = create_org_with_owner(
+        &mut tx,
+        auth,
+        kind,
+        Uuid::now_v7(),
+        domain,
+        Uuid::now_v7(),
+        &format!("owner@{domain}.test"),
+        "Rina Owner",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let token = created.link.rsplit_once("/invite/").unwrap().1;
+    let session = auth
+        .accept_invite(token, PASSWORD, None, &client())
+        .await
+        .unwrap();
+    let owner = Person {
+        id: session.me.user.id,
+        cookie: format!("achilles_session={}", session.token),
+    };
+    (session.me.organization.id, owner)
+}
+
 pub struct World {
     pub db: pg::TestDb,
     /// Wider than `db.pool`: a race holds two requests, a lock and the watcher at once.
@@ -356,6 +411,11 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
+        Self::with_services(Arc::new(HeadStore), |_, _, _| None).await
+    }
+
+    /// A world whose blobs live in `store`, with the Office export services `exports` makes.
+    pub async fn with_services(store: Arc<dyn ObjectStore>, exports: impl ExportWiring) -> Self {
         install_log();
         let db = pg::TestDb::new().await;
         let url = std::env::var("TEST_DATABASE_URL").expect("TEST_DATABASE_URL");
@@ -373,38 +433,24 @@ impl World {
             session_idle_timeout: Duration::from_secs(1800),
         };
         let auth = Arc::new(AuthService::new(pool.clone(), Arc::new(LogOnly), settings));
-        let mut tx = pool.begin().await.unwrap();
-        let created = create_org_with_owner(
-            &mut tx,
-            &auth,
-            OrgCreation::Bootstrap,
-            Uuid::now_v7(),
-            "Acme",
-            Uuid::now_v7(),
-            "owner@acme.test",
-            "Rina Owner",
-        )
-        .await
-        .unwrap();
-        tx.commit().await.unwrap();
-        let token = created.link.rsplit_once("/invite/").unwrap().1.to_owned();
-        let session = auth
-            .accept_invite(&token, PASSWORD, None, &client())
-            .await
-            .unwrap();
-        let (app, boot) = app(&pool, Arc::clone(&auth));
+        let (org_id, owner) = org_with_owner(&pool, &auth, OrgCreation::Bootstrap, "acme").await;
+        let (app, boot) = app(&pool, Arc::clone(&auth), store, exports);
         Self {
-            org_id: session.me.organization.id,
-            owner: Person {
-                id: session.me.user.id,
-                cookie: format!("achilles_session={}", session.token),
-            },
+            org_id,
+            owner,
             db,
             pool,
             app,
             boot,
             auth,
         }
+    }
+
+    /// The signed-in owner of a second organization in the same database.
+    pub async fn outsider(&self) -> Person {
+        org_with_owner(&self.pool, &self.auth, OrgCreation::Seed, "other")
+            .await
+            .1
     }
 
     pub async fn finish(self) {
