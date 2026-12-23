@@ -6,8 +6,11 @@
 //! removal. Any foreign key that still points at the blob keeps it: the handler names no other
 //! table. So every foreign key to `blobs` must stay `NO ACTION` or `RESTRICT` and not
 //! deferrable; an `ON DELETE CASCADE` or `SET NULL` key would let this job delete or clear the
-//! row that uses the blob instead of keeping the blob. A row that only permits fetching the blob
-//! is not a use of it: the quota guard removes it through `drop_registrations`.
+//! row that uses the blob instead of keeping the blob. There are two exceptions, both
+//! `ON DELETE CASCADE` and neither a use of the blob: its upload reservation, and its row in
+//! `blob_multipart_uploads`. A multipart blob that is not `ready` is left to its upload's own
+//! clean-up. A row that only permits fetching the blob is not a use of it either: the quota guard
+//! removes it through `drop_registrations`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -283,8 +286,9 @@ impl ScheduledJobHandler for BlobReclaimHandler {
 
             // Locks the row before the delete, so an attach that holds the row's share lock
             // finishes first and the foreign key check below sees its new reference.
-            let row: Option<Option<String>> = match sqlx::query_scalar(
-                "SELECT storage_key FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
+            let row: Option<(Option<String>, bool)> = match sqlx::query_as(
+                "SELECT storage_key, upload_kind = 'multipart' AND status <> 'ready' \
+                 FROM blobs WHERE org_id = $1 AND id = $2 FOR UPDATE",
             )
             .bind(org_id)
             .bind(blob_id)
@@ -297,7 +301,7 @@ impl ScheduledJobHandler for BlobReclaimHandler {
                     return Err(retry(err));
                 }
             };
-            let Some(storage_key) = row else {
+            let Some((storage_key, false)) = row else {
                 rollback_blob_reclaim_savepoint(&mut *conn)
                     .await
                     .map_err(retry)?;
