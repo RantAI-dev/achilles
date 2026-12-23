@@ -1,9 +1,9 @@
 # Achilles
 
 Achilles is an all-in-one AI-native workspace suite (Docs, Wiki, Base, Tasks, Calendar, Chat, Email,
-Meetings, Office, Admin/RBAC, AI Agents). Currently an in-memory SPA prototype in `apps/web` (React
-19, Vite 6, TypeScript 7, Tailwind CSS v4, Bun); the Wave 1+ Rust Modular Monolith backend
-(`crates/`, PostgreSQL, S3) is specified in `docs/ARCHITECTURE.md` and `docs/REQUIREMENTS.md`.
+Meetings, Office, Admin/RBAC, AI Agents). The web app is `apps/web` (React 19, Vite 6, TypeScript 7,
+Tailwind CSS v4, Bun). It runs against the Rust modular monolith in `crates/` (PostgreSQL, S3), or
+in memory in demo mode. The specs are `docs/ARCHITECTURE.md` and `docs/REQUIREMENTS.md`.
 
 ## Commands
 
@@ -23,7 +23,7 @@ Use **Bun** (`bun`, `bun test`, `bun run`) for all JS/TS work — never npm, pnp
 
 ## Where code lives
 
-- `apps/web/src/modules/` — workspace module UIs (Docs, Wiki, Base, Tasks, Calendar, Chat, Meetings, Admin).
+- `apps/web/src/modules/` — module UIs, one folder per module.
 - `apps/web/src/components/` — shared UI primitives (shadcn + Base UI + Lucide) and layout shell.
 - `apps/web/src/store/` — app state (`AchillesContext.tsx`).
 - `apps/web/src/data/` — seed data (`seedData.ts`).
@@ -34,7 +34,7 @@ Use **Bun** (`bun`, `bun test`, `bun run`) for all JS/TS work — never npm, pnp
   `cutover.md`). Read `docs/cutover.md` before touching `apps/web/src/api/`, `apps/web/src/demo/`
   or a server command: it defines the two doors, the transport router, `seed-dev`, `bootstrap`
   and the env variables that pick the mode.
-- `crates/` — planned Wave 1+ Rust Modular Monolith workspace (not yet initialized).
+- `crates/` — the Rust modular monolith workspace: the server and its domain crates.
 - `.agents/skills/` — repo workflow skills (`orchestrate`, `desk`, `sweep`, `adopt-guidelines`, `port-code`).
 
 ## Rules the gate enforces
