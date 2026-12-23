@@ -476,6 +476,7 @@ mod tests {
             )),
             loads: Arc::new(Semaphore::new(1)),
             checks: Arc::new(Semaphore::new(1)),
+            lingering: Arc::new(Semaphore::new(1)),
             caps: Caps {
                 max_rooms: 0,
                 max_rooms_per_org: 0,

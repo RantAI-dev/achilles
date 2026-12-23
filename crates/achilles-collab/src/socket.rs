@@ -66,8 +66,12 @@ pub async fn run_document_socket<T: DocTransport>(
             ready::flush(&mut transport, &outbox).await;
         }
     }
-    // The slot is free and the room is left by now, so a slow client holds only its connection. It must
-    // not hold up a shutdown either.
+    // The person's slot is free and the room is left by now. A socket refused before it was
+    // authenticated keeps its waiting slot, so that the limit on such connections covers this wait
+    // too. Neither may hold up a shutdown.
+    let Some(_place) = ctx.manager.linger_place() else {
+        return;
+    };
     let mut shutdown = ctx.registry.subscribe_shutdown();
     tokio::select! {
         biased;

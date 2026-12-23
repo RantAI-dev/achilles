@@ -21,6 +21,11 @@ const CLOSE: u8 = 0x88;
 /// A server that refuses every client after its first frame, as a stale HELLO is refused. It reports
 /// how long each socket stayed after its close. A client that hung up may already be gone.
 async fn refusing_server() -> (SocketAddr, mpsc::UnboundedReceiver<Duration>) {
+    server(true).await
+}
+
+/// The same server, which leaves the close out when `with_close` is false.
+async fn server(with_close: bool) -> (SocketAddr, mpsc::UnboundedReceiver<Duration>) {
     let (ended, times) = mpsc::unbounded_channel();
     let route = get(move |upgrade: WebSocketUpgrade| {
         let ended = ended.clone();
@@ -34,7 +39,9 @@ async fn refusing_server() -> (SocketAddr, mpsc::UnboundedReceiver<Duration>) {
                     code: 4409,
                     reason: "stale_generation".to_owned(),
                 };
-                let _ = transport.send(close).await;
+                if with_close {
+                    let _ = transport.send(close).await;
+                }
                 let closed = Instant::now();
                 transport.linger().await;
                 drop(transport);
@@ -143,5 +150,31 @@ async fn a_client_that_never_stops_sending_is_let_go_after_the_byte_limit() {
 async fn a_client_that_hangs_up_is_let_go_at_once() {
     let (addr, mut times) = refusing_server().await;
     drop(refused_client(addr).await);
+    assert!(stayed(&mut times).await < LINGER_TIMEOUT);
+}
+
+#[tokio::test]
+async fn a_client_that_trickles_is_let_go_after_the_same_time_limit() {
+    let (addr, mut times) = refusing_server().await;
+    let mut client = refused_client(addr).await;
+    let trickle = async {
+        while client.write_all(&frame(BINARY, b"x")).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    };
+    let time = tokio::select! {
+        time = stayed(&mut times) => time,
+        () = trickle => panic!("the connection ended first"),
+    };
+    assert!(
+        time >= LINGER_TIMEOUT && time < LINGER_TIMEOUT + Duration::from_secs(1),
+        "{time:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_socket_whose_close_was_never_sent_does_not_wait() {
+    let (addr, mut times) = server(false).await;
+    let _client = refused_client(addr).await;
     assert!(stayed(&mut times).await < LINGER_TIMEOUT);
 }
