@@ -2,6 +2,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { createWorkResourcesClient } from '../../../api/clients/work/resources';
 import { useFeatureTransport } from '../../../api/RuntimeProvider';
 import { useServerNavigation, useWorkQueryClient } from './navigation';
+import { formatDateOnly } from './items/labels';
 import { collectWorkPages } from './pages';
 
 export function CalendarSource({ kind, id }: { kind: 'product' | 'project' | 'item'; id: string }) {
@@ -51,7 +52,7 @@ export function PersonalWorkDates({ dates }: { dates: readonly string[] }) {
     {rows.map(row => <button key={row.itemId + row.markerKind + row.dateOn}
       className="min-h-8 max-w-72 shrink-0 truncate rounded bg-brand-soft px-2 text-brand-text"
       disabled={!row.hasOpenAccess} onClick={() => open({ kind: 'item', id: row.itemId })}>
-      {row.dateOn} · {row.markerKind === 'publication' ? 'Publish' : 'Due'} · {row.title}
+      {formatDateOnly(row.dateOn)} · {row.markerKind === 'publication' ? 'Publish' : 'Due'} · {row.title}
     </button>)}
   </section>;
 }

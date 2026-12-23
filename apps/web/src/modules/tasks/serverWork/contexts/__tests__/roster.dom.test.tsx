@@ -392,7 +392,7 @@ it('creates a new team from the roster at the current project without a Space', 
   let dialog = await screen.findByRole('dialog');
   await click(within(dialog).getByRole('button', { name: 'Create new team' }));
   dialog = await screen.findByRole('dialog');
-  const contextSelect = within(dialog).getByLabelText('Context') as HTMLSelectElement;
+  const contextSelect = within(dialog).getByLabelText('Product or project') as HTMLSelectElement;
   expect(contextSelect.value).toBe('project:prj-1');
   fireEvent.change(within(dialog).getByLabelText('Team name'), {
     target: { value: 'Launch Pod' },

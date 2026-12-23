@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Users } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { formatUserFacingError } from '../../../../api/errors';
@@ -176,20 +175,11 @@ export const CreateWorkTeamDialog: React.FC<{
     <Dialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
       <DialogContent
         title="New team"
-        description="Creates the team in People without a Workspace Space. Optionally link a product or project in the same transaction."
+        description="Creates a team in People. You can link it to a product or project now or later."
         className={dialogContentClass}
       >
         <form onSubmit={submit} noValidate className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-            <div className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-fg-2">
-              <Users className="mt-0.5 h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
-              <p className="min-w-0">
-                Membership lives in People. If you link a context, the lead starts as the point of contact with role
-                <span className="font-medium text-foreground"> Team lead </span>
-                and responsibility <span className="font-medium text-foreground">Delivery</span>. No automatic Workspace
-                Space is created.
-              </p>
-            </div>
             <InlineAlert>{error}</InlineAlert>
             {!allowed && (
               <p role="status" className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-fg-2">
@@ -250,7 +240,7 @@ export const CreateWorkTeamDialog: React.FC<{
                 </select>
               </Field>
               <Field
-                label="Context"
+                label="Product or project"
                 htmlFor="create-team-context"
                 error={fieldErrors.context}
                 hint={
@@ -258,7 +248,7 @@ export const CreateWorkTeamDialog: React.FC<{
                     ? 'Loading contexts…'
                     : contextFailed
                       ? 'Context options could not be loaded. You can create a standalone team.'
-                      : 'Optional. Linked in the same transaction.'
+                      : 'Optional.'
                 }
               >
                 <select
@@ -268,7 +258,7 @@ export const CreateWorkTeamDialog: React.FC<{
                   onChange={(event) => setContextValue(event.target.value)}
                   className={selectClass}
                 >
-                  <option value="">No context (standalone)</option>
+                  <option value="">None</option>
                   {contextOptions.map((row) => (
                     <option key={`${row.kind}:${row.id}`} value={`${row.kind}:${row.id}`}>
                       {row.kind === 'product' ? 'Product' : 'Project'} · {row.name}
@@ -300,7 +290,7 @@ export const CreateWorkTeamDialog: React.FC<{
             <fieldset className="space-y-2">
               <legend className="text-xs font-medium text-fg-2">Members</legend>
               <p className="text-xs text-fg-3">
-                The lead is always included. Other members join People; context roles are assigned separately.
+                The lead is always included.
               </p>
               <div className="max-h-44 space-y-0.5 overflow-y-auto rounded-lg border border-border p-1">
                 {activeUsers.map((user) => {
@@ -323,7 +313,7 @@ export const CreateWorkTeamDialog: React.FC<{
                       />
                       <span className="min-w-0 flex-1 truncate">{user.name}</span>
                       {isLead && (
-                        <span className="shrink-0 rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                        <span className="shrink-0 text-xs text-fg-3">
                           Lead
                         </span>
                       )}
@@ -338,11 +328,11 @@ export const CreateWorkTeamDialog: React.FC<{
               <p className="mt-1">
                 <span className="font-medium text-foreground">{name.trim() || 'This team'}</span> is created in People as{' '}
                 <span className="font-mono text-[11px]">@{slugifyHandle(handle || name) || 'team'}</span> with{' '}
-                {leadUser?.name ?? 'the chosen lead'} as lead and no Workspace Space.
+                {leadUser?.name ?? 'the chosen lead'} as lead.
               </p>
               <p className="mt-1">
                 {selectedContext
-                  ? `${leadUser?.name ?? 'The lead'} starts as contact for ${selectedContext.name} with responsibility Delivery and role Team lead.`
+                  ? `${leadUser?.name ?? 'The lead'} becomes the point of contact for ${selectedContext.name}, as team lead responsible for delivery.`
                   : 'No product or project is linked. The team can receive work directly or be linked later.'}
               </p>
             </div>

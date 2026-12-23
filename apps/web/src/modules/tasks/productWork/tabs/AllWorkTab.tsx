@@ -99,7 +99,7 @@ export const AllWorkTab: React.FC<
         </Button>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-border bg-card p-3">
+      <div className="flex min-w-0 flex-wrap items-end gap-x-3 gap-y-2">
         <div className="min-w-[180px] flex-1 space-y-1">
           <label htmlFor="all-work-search" className="block text-xs font-medium text-fg-2">
             Search work
@@ -135,7 +135,7 @@ export const AllWorkTab: React.FC<
             ]}
           />
         </div>
-        <div className="pb-2">
+        <div className="flex h-9 items-center">
           <CheckField
             label="Show archived projects"
             checked={showArchived}
@@ -149,7 +149,7 @@ export const AllWorkTab: React.FC<
           title={rows.length === 0 ? 'No work linked to this product' : 'No work matches these filters'}
           description={
             rows.length === 0
-              ? 'Create work in this product or link work to a feature. Direct, feature and project reasons appear separately.'
+              ? 'Create work here, link a project, or link work to a feature.'
               : 'Clear a filter to see the product work again.'
           }
           action={
@@ -186,52 +186,47 @@ export const AllWorkTab: React.FC<
             const hiddenProject =
               row.reasons.projectIds.length > 0 &&
               row.reasons.projectIds.some((id) => !projectMap.has(id));
-            const visibleProjectNames = row.reasons.projectIds
-              .filter((id) => projectMap.has(id))
-              .map((id) => projectMap.get(id)!.name);
             return (
-              <div key={task.id} className="min-w-0 px-3 py-3">
-                <div className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="w-16 shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                    {task.key ?? '—'}
-                  </span>
+              <div
+                key={task.id}
+                className="grid min-w-0 grid-cols-[68px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 px-3 py-2.5 text-[13px] lg:grid-cols-[68px_minmax(0,1fr)_64px_140px_128px_64px_96px]"
+              >
+                <span className="text-xs tabular-nums text-muted-foreground">{task.key ?? '—'}</span>
+                <div className="min-w-0">
                   <button
                     type="button"
+                    title={task.title}
                     onClick={() => open({ kind: 'item', id: task.id })}
-                    className="min-w-0 flex-1 basis-48 truncate text-left text-[13px] font-medium text-foreground outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className="block max-w-full truncate rounded-sm text-left font-medium text-foreground outline-none cursor-pointer hover:underline focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     {task.title}
                   </button>
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    <Badge tone="gray">{ISSUE_TYPE_LABEL[task.issueType ?? 'task']}</Badge>
-                    <Badge tone={TASK_STATUS_TONE[task.status]}>
-                      {TASK_STATUS_LABEL[task.status]}
-                    </Badge>
-                  </div>
+                  {/* A linked project is the usual reason and has its own column. */}
+                  {(row.reasons.direct || row.reasons.featureIds.length > 0 || hiddenProject || row.archived) && (
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
+                      {row.reasons.direct && <span>Linked directly</span>}
+                      {row.reasons.featureIds.map((id) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => onOpenFeature(id)}
+                          className="rounded-sm underline decoration-border underline-offset-2 outline-none cursor-pointer hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40"
+                        >
+                          {featureById(workspace, id)?.name ?? 'Feature'}
+                        </button>
+                      ))}
+                      {hiddenProject && <span>In a project you cannot see</span>}
+                      {row.archived && <span>Archived project</span>}
+                    </span>
+                  )}
                 </div>
-                <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-0 text-[11px] text-muted-foreground sm:pl-[72px]">
-                  <span>{project ? project.name : 'No project'}</span>
-                  <span>{getUser(task.assigneeId).name}</span>
-                  <span>Due {formatDate(task.dueDate)}</span>
-                  {row.archived && <Badge tone="gray">Archived project</Badge>}
-                </div>
-                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 sm:pl-[72px]">
-                  {row.reasons.direct && <Badge tone="blue">Direct</Badge>}
-                  {row.reasons.featureIds.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onOpenFeature(id)}
-                      className="rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    >
-                      <Badge tone="purple">{`Feature · ${featureById(workspace, id)?.name ?? 'Feature'}`}</Badge>
-                    </button>
-                  ))}
-                  {visibleProjectNames.map((name) => (
-                    <Badge key={name} tone="green">{`Project · ${name}`}</Badge>
-                  ))}
-                  {hiddenProject && <Badge tone="gray">Project</Badge>}
-                </div>
+                <span className="text-xs text-fg-2 max-lg:hidden">{ISSUE_TYPE_LABEL[task.issueType ?? 'task']}</span>
+                <span className="truncate text-xs text-fg-2 max-lg:hidden">{project ? project.name : 'No project'}</span>
+                <span className="truncate text-xs text-fg-2 max-lg:hidden">{getUser(task.assigneeId).name}</span>
+                <span className="text-xs tabular-nums text-fg-2 max-lg:hidden">{formatDate(task.dueDate)}</span>
+                <span>
+                  <Badge tone={TASK_STATUS_TONE[task.status]}>{TASK_STATUS_LABEL[task.status]}</Badge>
+                </span>
               </div>
             );
           })}

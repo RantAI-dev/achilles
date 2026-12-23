@@ -6,6 +6,7 @@ import { CreateFeedbackDialog } from './CreateFeedbackDialog';
 import { FeedbackDetailDialog } from './FeedbackDetailDialog';
 import { Badge, EmptyState, PRIORITY_TONE } from '../ui/shared';
 import type { TabBase } from '../ui/types';
+import { countOf } from '../../serverWork/items/labels';
 
 export const DiscoveryTab: React.FC<
   TabBase & {
@@ -83,7 +84,7 @@ export const DiscoveryTab: React.FC<
                     {opportunity.title}
                   </span>
                   <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                    {opportunity.evidence.length} signal(s) · {opportunity.priority} priority ·{' '}
+                    {countOf(opportunity.evidence.length, 'signal')} · {opportunity.priority} priority ·{' '}
                     {opportunity.itemIds.length} linked · {opportunity.stage}
                   </span>
                 </span>

@@ -7,7 +7,7 @@ import { FinanceAccess } from './FinanceAccess';
 
 export function ControlsTab({ project, open }: Pick<ServerDeliveryProps, 'project' | 'open'>) {
   return (
-    <div className="grid min-w-0 gap-x-6 gap-y-1 p-4 md:grid-cols-2">
+    <div className="grid min-w-0 gap-x-6 gap-y-1 px-4 pb-6 md:px-6 lg:grid-cols-2">
       <div className="min-w-0">
         <ControlsMilestones project={project} open={open} />
         <ControlsTarget project={project} open={open} />

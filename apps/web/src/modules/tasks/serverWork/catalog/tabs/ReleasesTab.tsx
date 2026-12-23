@@ -4,6 +4,7 @@ import { Button } from '../../../../../components/ui/button';
 import type { WorkProduct } from '../../../../../api/clients/work/contexts';
 import type { ReleaseDetail } from '../client';
 import { useReleasesQuery } from '../data';
+import { countOf } from '../../items/labels';
 import type { ServerNavigation } from '../../contract';
 import { canManageProductCandidate, findUser, useDirectoryIdentity } from '../../contexts/identity';
 import { ReleaseDetailDialog } from './ReleaseDetailDialog';
@@ -62,7 +63,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
             {release.status === 'released'
               ? formatTimestamp(release.snapshot?.releasedAt ?? release.releasedAt)
               : formatOn(release.plannedOn)}{' '}
-            · {release.itemIds.length} work item(s)
+            · {countOf(release.itemIds.length, 'work item')}
             {owner ? ` · ${owner.name}` : ''}
           </span>
         </span>
@@ -74,7 +75,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
   };
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
         <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">Releases</h2>
         <Button type="button" size="sm" disabled={!canManageProduct} onClick={() => setCreating(true)}>
@@ -83,7 +84,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
         </Button>
       </div>
       {product.isArchived ? (
-        <ReadOnlyNotice>Archived. Drafts and immutable release history stay readable but cannot be changed.</ReadOnlyNotice>
+        <ReadOnlyNotice>Archived. Drafts and release history stay readable but cannot be changed.</ReadOnlyNotice>
       ) : !canManageProduct ? (
         <ReadOnlyNotice>
           View only. Ask a product manager to plan releases. A release lead can manage releases assigned to them.
@@ -101,7 +102,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
         />
       ) : releases.length === 0 ? (
         <EmptyState>
-          No releases planned. Draft a version from completed product work; confirmed versions keep an immutable snapshot.
+          No releases planned. Draft a version from completed product work; a released version keeps its contents.
         </EmptyState>
       ) : (
         <div className="space-y-4">
@@ -117,7 +118,7 @@ export function ReleasesTab({ product, open }: { product: WorkProduct; open: Ser
               </div>
             )}
           </section>
-          <section aria-label="Released releases" className="min-w-0 space-y-2">
+          <section aria-label="Released versions" className="min-w-0 space-y-2">
             <h3 className="text-[13px] font-semibold text-foreground">
               Released <span className="font-normal tabular-nums text-fg-3">{released.length}</span>
             </h3>

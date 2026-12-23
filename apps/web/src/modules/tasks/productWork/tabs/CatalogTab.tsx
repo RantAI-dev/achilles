@@ -141,7 +141,7 @@ export const CatalogTab: React.FC<
         </div>
       </div>
 
-      <div className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-border bg-card p-3">
+      <div className="flex min-w-0 flex-wrap items-end gap-x-3 gap-y-2">
         <div className="min-w-[180px] flex-1 space-y-1">
           <label htmlFor="catalog-search" className="block text-xs font-medium text-fg-2">
             Find features
@@ -192,7 +192,7 @@ export const CatalogTab: React.FC<
             ]}
           />
         </div>
-        <div className="pb-2">
+        <div className="flex h-9 items-center">
           <CheckField
             label="Show retired"
             checked={filter.showRetired}
@@ -218,9 +218,11 @@ export const CatalogTab: React.FC<
 
       {rows.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border px-4 py-10 text-center">
-          <p className="text-[13px] font-medium text-foreground">No matching features.</p>
+          <p className="text-[13px] font-medium text-foreground">{productFeatures.length === 0 ? 'No features yet' : 'No matching features'}</p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Clear a filter or create a feature in this product.
+            {productFeatures.length === 0
+              ? 'Features describe what the product does. Work, releases and feedback link to them.'
+              : 'Clear a filter or create a feature in this product.'}
           </p>
           <div className="mt-3 flex flex-wrap justify-center gap-2">
             {active && (
@@ -416,7 +418,6 @@ export const CatalogTab: React.FC<
       )}
 
       <div className="flex flex-wrap gap-4 text-[11px] text-muted-foreground">
-        <span>Last release shown where available.</span>
         {workspace.features.some((feature) => feature.stage === 'Retired') && (
           <span>Retired features remain in history and old releases.</span>
         )}

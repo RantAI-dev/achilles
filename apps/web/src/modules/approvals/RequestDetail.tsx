@@ -84,7 +84,7 @@ export const RequestDetail: React.FC<{
           </div>
           {request.amount && (
             <div className="inline-flex flex-col rounded-lg border border-border bg-card px-3.5 py-2">
-              <span className="text-[11px] font-medium uppercase tracking-wider text-fg-3">
+              <span className="text-xs text-fg-3">
                 {request.service === 'leave' ? 'Dates / scope' : 'Amount / scope'}
               </span>
               <span className="font-mono text-sm font-semibold tabular-nums text-foreground">

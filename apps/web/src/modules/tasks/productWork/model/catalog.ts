@@ -10,6 +10,7 @@ import type {
 } from './types';
 import { FEATURE_STAGES, productIdOf } from './types';
 import { newId, normalizeText, unique } from './util';
+import { countOf } from '../../serverWork/items/labels';
 
 export interface CatalogFeatureRow {
   feature: Feature;
@@ -236,11 +237,11 @@ export function validateRetire(
   );
   const work = openWorkIds.filter(() => true);
   const issues: string[] = [];
-  if (activeChildren.length) issues.push(`Retire or move ${activeChildren.length} active subfeature(s).`);
+  if (activeChildren.length) issues.push(`Retire or move ${countOf(activeChildren.length, 'active subfeature')}.`);
   if (incoming.length) {
     issues.push(`Remove incoming dependencies from ${incoming.map((entry) => entry.name).join(', ')}.`);
   }
-  if (work.length) issues.push(`Resolve ${work.length} open work item(s) linked to this feature.`);
+  if (work.length) issues.push(`Resolve ${countOf(work.length, 'open work item')} linked to this feature.`);
   if (plannedReleaseCount > 0) issues.push('Remove this feature from planned releases.');
   if (issues.length) return `Resolve active work, subfeatures and planned releases before retiring. ${issues.join(' ')}`;
   return null;

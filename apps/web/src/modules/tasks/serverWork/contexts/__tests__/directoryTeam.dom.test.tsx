@@ -189,7 +189,7 @@ it('searches live teams, paginates, pins through the server and creates a team a
   fireEvent.click(screen.getByRole('button', { name: 'New team' }));
   fireEvent.change(screen.getByLabelText('Team name'), { target: { value: 'Social Media' } });
   await screen.findByRole('option', { name: 'Product · Alpha Product' });
-  fireEvent.change(screen.getByLabelText('Context'), { target: { value: 'product:prod-1' } });
+  fireEvent.change(screen.getByLabelText('Product or project'), { target: { value: 'product:prod-1' } });
   fireEvent.click(screen.getByRole('button', { name: 'Create team' }));
   await screen.findByText('Try again.');
   fireEvent.click(screen.getByRole('button', { name: 'Create team' }));

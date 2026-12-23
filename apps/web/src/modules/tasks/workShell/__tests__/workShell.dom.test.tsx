@@ -220,6 +220,15 @@ describe('Work item inspector, routes and phone', () => {
     expect(window.location.search).toContain('view=all');
   }, 20000);
 
+  it('keeps the project sections around its Teams page', async () => {
+    mount('/tasks?roster=project:cd2950df-214e-5dc4-9888-99cb2f27d926');
+    await ready();
+    const sections = await screen.findByRole('navigation', { name: 'Q4 Launch sections' });
+    expect(within(sections).getByRole('button', { name: 'Teams' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(within(sections).getByRole('button', { name: 'Controls' }));
+    expect((await screen.findByRole('tab', { name: 'Controls' })).getAttribute('aria-selected')).toBe('true');
+  }, 20000);
+
   it('opens the team Intake tab with the shared queue and returns to Work', async () => {
     mount('/tasks?view=all');
     await ready();

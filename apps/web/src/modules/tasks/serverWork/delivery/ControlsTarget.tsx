@@ -110,15 +110,15 @@ export function ControlsTarget({
       <dl className="grid gap-2 text-[13px] sm:grid-cols-2">
         <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
           <dt className="text-fg-3">Original baseline</dt>
-          <dd className="tabular-nums text-foreground">{baseline ? formatDate(baseline) : 'Not set'}</dd>
+          <dd className="whitespace-nowrap tabular-nums text-foreground">{baseline ? formatDate(baseline) : 'Not set'}</dd>
         </div>
         <div className="flex min-w-0 items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
           <dt className="text-fg-3">Current target</dt>
-          <dd className="tabular-nums font-medium text-foreground">{currentTarget ? formatDate(currentTarget) : 'Not set'}</dd>
+          <dd className="whitespace-nowrap tabular-nums font-medium text-foreground">{currentTarget ? formatDate(currentTarget) : 'Not set'}</dd>
         </div>
       </dl>
       <p className="text-xs text-fg-3">
-        Changing the target records the previous date, new date, actor and reason. Item, milestone and publication dates do not shift.
+        Each change is recorded with its reason. Work, milestone and publish dates do not move with it.
       </p>
 
       {openForm && (

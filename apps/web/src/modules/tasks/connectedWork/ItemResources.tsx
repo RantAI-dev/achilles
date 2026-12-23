@@ -383,7 +383,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
       ))}
 
       {!source && visibleLinks.length === 0 && (
-        <p className="px-1 text-xs text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Link a message, meeting or document to keep the source nearby.
         </p>
       )}
@@ -524,7 +524,7 @@ export const ItemResources: React.FC<ItemSurfaceProps> = (props) => {
               >
                 Conflicts with {conflicts.slice(0, 2).map((event) => event.title).join(', ')}
                 {conflicts.length > 2 ? ` and ${conflicts.length - 2} more` : ''} in{' '}
-                {scheduleZone}. You can still save; Work dates do not move.
+                {scheduleZone}. You can still save; the due and publish dates do not move.
               </p>
             )}
             {scheduleError && (

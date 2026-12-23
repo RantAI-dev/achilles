@@ -106,7 +106,7 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
   };
 
   return (
-    <div className="min-w-0 space-y-4 p-4">
+    <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
         <h2 className="text-base font-semibold tracking-[-0.01em] text-foreground">
           Feature catalog{' '}

@@ -1,10 +1,12 @@
 import React from 'react';
 import { AlertCircle } from 'lucide-react';
 import { Checkbox } from '../../../../components/ui/checkbox';
+import { cn } from '../../../../lib/cn';
+import { STATUS_TONE_CLASS } from '../../taskVisuals';
 import type { WorkItemSummary } from '../../../../api/clients/work/items';
 import type { WorkProject } from '../../../../api/clients/work/contexts';
 import { DueDate, WorkStatusBadge, WorkType } from './ItemBits';
-import { formatDateOnly, isTerminal, statusLabel } from './labels';
+import { formatDateOnly, isTerminal, statusForIcon, statusLabel } from './labels';
 
 const DAY_MS = 86_400_000;
 
@@ -139,7 +141,7 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
                       onClick={() => onOpen(item.id)}
                       className="flex min-w-0 items-center gap-1.5 rounded-md text-left outline-none cursor-pointer focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
-                      <WorkType typeKey={item.typeKey} />
+                      <WorkType typeKey={item.typeKey} iconOnly />
                       <span className="shrink-0 text-xs tabular-nums text-fg-3">{item.key}</span>
                       <span className="truncate text-[13px] font-medium text-foreground">{item.title}</span>
                     </button>
@@ -149,9 +151,12 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
                       <button
                         type="button"
                         onClick={() => onOpen(item.id)}
-                        aria-label={`Open ${item.key} on timeline, ${range.start} to ${range.due}, impact ${impact}`}
-                        title={`${range.start} to ${range.due} · ${impact}`}
-                        className="cal-tone-blue absolute top-1 flex h-4 min-w-2 cursor-pointer items-center justify-center rounded-full bg-[var(--ce-bg)] px-1 text-[10px] font-semibold text-[var(--ce-text)] outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                        aria-label={`Open ${item.key} on timeline, ${formatDateOnly(range.start)} to ${formatDateOnly(range.due)}, ${impact}`}
+                        title={`${formatDateOnly(range.start)} to ${formatDateOnly(range.due)} · ${impact}`}
+                        className={cn(
+                          STATUS_TONE_CLASS[statusForIcon(item.category)],
+                          'absolute top-1 flex h-4 min-w-2 cursor-pointer items-center justify-center rounded-full bg-[var(--ce-bar)] px-1 text-[10px] font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                        )}
                         style={{ left: `${left}%`, width: `${width}%` }}
                       >
                         {flag ? <AlertCircle className="h-2.5 w-2.5" aria-hidden="true" /> : null}
@@ -183,7 +188,7 @@ export const ItemsTimeline: React.FC<ItemsTimelineProps> = ({
                   onClick={() => onOpen(item.id)}
                   className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md text-left transition-colors duration-150 hover:bg-hover cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
-                  <WorkType typeKey={item.typeKey} />
+                  <WorkType typeKey={item.typeKey} iconOnly />
                   <span className="shrink-0 text-xs tabular-nums text-fg-3">{item.key}</span>
                   <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
                     {item.title}

@@ -464,8 +464,8 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
               </label>
             </div>
             <fieldset className="space-y-1.5">
-              <legend className="text-xs font-medium text-muted-foreground">Direct products</legend>
-              <p className="text-[11px] text-fg-3">Link this work directly to one or more products.</p>
+              <legend className="text-xs font-medium text-muted-foreground">Products</legend>
+              <p className="text-[11px] text-fg-3">The products this work belongs to.</p>
               <div className="flex flex-wrap gap-x-4 gap-y-1">
                 {activeProducts.map((product) => (
                   <label

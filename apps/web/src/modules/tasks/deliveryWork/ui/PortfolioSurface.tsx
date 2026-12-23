@@ -186,7 +186,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2 md:px-6">
         {tab === 'projects' && (
-          <div className="mx-auto max-w-5xl">
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2 py-3">
               <p className="text-xs text-fg-3" aria-live="polite">
                 {rows.length} project{rows.length === 1 ? '' : 's'}
@@ -215,7 +215,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                       key={project.id}
                       type="button"
                       onClick={() => props.open({ kind: 'project', id: project.id, tab: 'overview' })}
-                      className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left transition-colors hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      className="flex w-full min-w-0 flex-wrap items-center gap-x-4 gap-y-2 py-3 text-left transition-colors md:grid md:grid-cols-[minmax(0,1fr)_112px_104px_136px_80px_16px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                     >
                       <span className="flex min-w-[180px] flex-1 items-center gap-2.5">
                         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: project.color }} aria-hidden="true" />
@@ -224,13 +224,15 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                           <span className="block text-xs text-fg-3">{project.key}</span>
                         </span>
                       </span>
-                      <HealthBadge health={health.health as ProjectHealth} />
+                      <span>
+                        <HealthBadge health={health.health as ProjectHealth} />
+                      </span>
                       <ProgressBar
                         done={health.progress.done}
                         total={health.progress.total}
                         label={`${project.name}: ${health.progress.done} of ${health.progress.total} deliverables done`}
                       />
-                      <span className="hidden min-w-28 items-center sm:inline-flex">
+                      <span className="hidden min-w-0 items-center sm:inline-flex">
                         {lead ? <UserAvatar user={lead} size="xs" /> : null}
                         <span className="ml-1.5 truncate text-xs text-fg-2">{lead?.name ?? 'No lead'}</span>
                       </span>
@@ -238,7 +240,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
                         <Clock3 className="h-3.5 w-3.5" aria-hidden="true" />
                         {formatDate(delivery.targetDate)}
                       </span>
-                      <ChevronRight className="h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
+                      <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-fg-3" aria-hidden="true" />
                     </button>
                   );
                 })}
@@ -248,7 +250,7 @@ export const PortfolioSurface: React.FC<DeliverySurfaceProps> = (props) => {
         )}
 
         {tab === 'objectives' && (
-          <div className="mx-auto max-w-5xl py-2">
+          <div className="min-w-0 py-2">
             <p className="py-2 text-xs text-fg-3">
               Objectives roll up unique deliverables across each product's linked projects.
             </p>
@@ -379,7 +381,7 @@ const WorkloadView: React.FC<{
     workload.unassigned.items.length
   );
   return (
-    <div className="mx-auto max-w-5xl">
+    <div className="min-w-0">
       <SurfaceSection>
         <p className="text-sm font-medium text-foreground">Due in the next seven days</p>
         <p className="text-xs text-fg-3">

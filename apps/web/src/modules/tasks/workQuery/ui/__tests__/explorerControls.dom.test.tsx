@@ -104,7 +104,7 @@ describe('ExplorerControls quick filters', () => {
     expectAbsent(screen.queryByRole('button', { name: 'Filter' }));
     expectAbsent(screen.queryByRole('button', { name: 'Display options' }));
     expectAbsent(screen.queryByRole('button', { name: 'Reset' }));
-    expect(screen.getByRole('button', { name: 'Add filter' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Rules' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Advanced search' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Group' })).toBeTruthy();
   });
@@ -119,7 +119,7 @@ describe('ExplorerControls advanced dialog', () => {
         exploreCalls += 1;
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rules' }));
     expect(exploreCalls).toBe(1);
     const dialog = screen.getByRole('dialog', { name: 'Advanced search' });
     expect(within(dialog).getByText(/Loading choices/)).toBeTruthy();
@@ -149,7 +149,7 @@ describe('ExplorerControls advanced dialog', () => {
 
   it('discards drafts on cancel and Escape and returns focus to the trigger', () => {
     const { changes } = renderExplorer();
-    const trigger = screen.getByRole('button', { name: 'Add filter' });
+    const trigger = screen.getByRole('button', { name: 'Rules' });
     fireEvent.click(trigger);
     let dialog = screen.getByRole('dialog', { name: 'Advanced search' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add condition' }));
@@ -169,7 +169,7 @@ describe('ExplorerControls advanced dialog', () => {
 
   it('supports IS EMPTY without special options, date presets, custom fields and currentUser', () => {
     const { changes } = renderExplorer();
-    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rules' }));
     let dialog = screen.getByRole('dialog', { name: 'Advanced search' });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Add condition' }));
     let conditions = within(dialog).getAllByRole('group', { name: 'Condition' });
@@ -216,7 +216,7 @@ describe('ExplorerControls advanced dialog', () => {
         where: { kind: 'all', children: [{ kind: 'rule', field: 'status', op: '=', values: ['todo'] }] },
       },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Add filter' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Rules' }));
     const dialog = screen.getByRole('dialog', { name: 'Advanced search' });
     const root = within(dialog).getAllByRole('group', { name: 'Rule group' })[0]!;
     fireEvent.click(within(root).getByRole('button', { name: 'Add group' }));
@@ -258,6 +258,9 @@ describe('ExplorerControls grouped criteria and query text', () => {
     const { changes } = renderExplorer({ initial });
     fireEvent.click(screen.getByRole('button', { name: 'Group' }));
     let dialog = screen.getByRole('dialog', { name: 'Group' });
+    const offered = [...(within(dialog).getByLabelText('Group by') as HTMLSelectElement).options].map((option) => option.value);
+    expect(offered).toContain('status');
+    for (const field of ['key', 'title', 'text', 'description']) expect(offered).not.toContain(field);
     fireEvent.change(within(dialog).getByLabelText('Group by'), { target: { value: 'team' } });
     fireEvent.change(within(dialog).getByLabelText('Direction'), { target: { value: 'desc' } });
     const subgroup = within(dialog).getByLabelText('Subgroup by') as HTMLSelectElement;

@@ -3,6 +3,7 @@ import { AlertCircle } from 'lucide-react';
 import { cn } from '../../../lib/cn';
 import { formatTaskDueDate } from '../../../lib/taskDates';
 import type { TaskItem, TaskProject } from '../../../types/achilles';
+import { formatDate } from '../deliveryWork/dates';
 import { STATUS_TONE_CLASS } from '../taskVisuals';
 import { WorkStatusBadge, WorkTypeIcon } from './Visuals';
 import type { CustomWorkType } from './types';
@@ -62,9 +63,9 @@ export const AllWorkTimeline: React.FC<AllWorkTimelineProps> = ({
     <div className="space-y-4">
       {scheduled.length > 0 && (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
-          <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-fg-3">
-            <span>{dates[0]}</span>
-            <span>{dates[dates.length - 1]}</span>
+          <div className="flex items-center justify-between gap-3 border-b border-border px-3 py-2 text-xs tabular-nums text-fg-3">
+            <span>{formatDate(dates[0])}</span>
+            <span>{formatDate(dates[dates.length - 1])}</span>
           </div>
           <div className="relative divide-y divide-border/70">
             {targetLeft !== null && (

@@ -15,7 +15,7 @@ import { useFeatureTransport } from '../../../../api/RuntimeProvider';
 import { Button } from '../../../../components/ui/button';
 import { Dialog, DialogContent } from '../../../../components/ui/dialog';
 import { PRIMARY_TIMEZONE_OPTIONS, addDays, getTimezoneIana } from '../../../../lib/schedule';
-import { todayIsoLocal } from '../items/labels';
+import { formatDateOnly, todayIsoLocal } from '../items/labels';
 import { instantToWallClock, wallClockToInstant } from '../../../../lib/zonedTime';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { useCalendarUiStore } from '../../../../store/calendarUiStore';
@@ -227,9 +227,9 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
         )}
       </div>
       <p className="text-[11px] text-fg-3">
-        Work dates stay unchanged: Due {item.dueOn ?? 'not set'} · Publication{' '}
-        {item.publishOn ?? 'not set'}. Default time zone: {getTimezoneIana(currentTimeZone)} (
-        {currentTimeZone}).
+        Block time to work on this. The due date ({item.dueOn ? formatDateOnly(item.dueOn) : 'not set'}) and
+        publish date ({item.publishOn ? formatDateOnly(item.publishOn) : 'not set'}) stay the same. Times
+        use {getTimezoneIana(currentTimeZone)}.
       </p>
       {!canSchedule && (
         <p className="text-xs text-fg-3">
@@ -316,12 +316,12 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
           <form className="space-y-3 p-4" noValidate onSubmit={(event) => void submit(event)}>
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
               <dt className="text-fg-3">Due</dt>
-              <dd className="text-right font-medium text-foreground">{item.dueOn ?? 'Not set'}</dd>
+              <dd className="text-right font-medium text-foreground">{item.dueOn ? formatDateOnly(item.dueOn) : 'Not set'}</dd>
               <dt className="text-fg-3">Publication</dt>
-              <dd className="text-right font-medium text-foreground">{item.publishOn ?? 'Not set'}</dd>
+              <dd className="text-right font-medium text-foreground">{item.publishOn ? formatDateOnly(item.publishOn) : 'Not set'}</dd>
               <dt className="text-fg-3">Time zone</dt>
               <dd className="text-right font-medium text-foreground">
-                {zoneIana} ({zone})
+                {zoneIana}, {zone}
               </dd>
             </dl>
             <label className="block text-xs font-medium text-muted-foreground" htmlFor="schedule-title">
@@ -396,8 +396,8 @@ export function ServerScheduleTime({ item }: ServerScheduleTimeProps) {
                 className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-xs text-amber-800 dark:text-amber-200"
               >
                 Conflicts with {conflicts.slice(0, 2).map((event) => event.title).join(', ')}
-                {conflicts.length > 2 ? ` and ${conflicts.length - 2} more` : ''} in {zoneIana} ({zone}
-                ). You can still save; Work dates do not move.
+                {conflicts.length > 2 ? ` and ${conflicts.length - 2} more` : ''} in {zone}. You can
+                still save; the due and publish dates do not move.
               </p>
             )}
             {error && (

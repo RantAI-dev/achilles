@@ -9,6 +9,7 @@ import { STATUS_LABELS, UserAvatar } from '../../ui/UserAvatar';
 import { SidebarCreateSpaceDialog } from '../SidebarCreateSpaceDialog';
 import type { ModuleId } from '../../../types/achilles';
 import { TopBarNotificationCenter } from '../TopBarNotificationCenter';
+import { useHasModuleMenu } from '../moduleMenus';
 import { opensMenuAsSheet } from './phoneModuleMenu';
 import { UnreadCount } from './PhoneBarPill';
 import { PhoneProfilePage } from './PhoneProfilePage';
@@ -57,7 +58,8 @@ export const PhoneDrawer: React.FC<{
   // Popovers inside portal here: the drawer is modal, so a popup portalled to <body> could not be clicked.
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   // Docs keeps the last app as `activeModule`, but has no menu of its own.
-  const hasMenu = appMode !== 'docs' && opensMenuAsSheet(activeModule);
+  const hasModuleMenu = useHasModuleMenu();
+  const hasMenu = appMode !== 'docs' && opensMenuAsSheet(activeModule) && hasModuleMenu(activeModule);
   const [newSpaceOpen, setNewSpaceOpen] = useState(false);
   const canPresence = canAccess('presence');
   // The row under your name says your status first: it changes often, your role does not.

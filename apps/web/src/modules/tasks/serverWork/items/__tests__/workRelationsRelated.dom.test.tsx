@@ -43,9 +43,12 @@ describe('related work and duplicate editor mounted in the inspector', () => {
     renderServerItems(server, { props: { itemId: TASK_ID, projectId: PROJECT_1 } });
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
 
+    const input = await within(aside).findByLabelText('Search related work');
+    expect(relationSearches(server)).toHaveLength(0);
+    fireEvent.change(input, { target: { value: 'WRK' } });
     await waitFor(() => expect(relationSearches(server).length).toBeGreaterThan(0));
     const first = relationSearches(server)[0]!;
-    expect(first.search.get('q')).toBeNull();
+    expect(first.search.get('q')).toBe('WRK');
     expect(first.search.get('projectId')).toBeNull();
     expect(first.search.get('teamId')).toBeNull();
     expect(first.search.get('productId')).toBeNull();
@@ -158,6 +161,7 @@ describe('related work and duplicate editor mounted in the inspector', () => {
     });
     const denied = renderServerItems(server, { props: { itemId: TASK_ID } });
     const aside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    fireEvent.change(await within(aside).findByLabelText('Search related work'), { target: { value: 'Launch' } });
     expect(await within(aside).findByText('Related work search is unavailable.')).toBeTruthy();
     expectAbsent(within(aside).queryByRole('button', { name: 'Retry related search' }));
     denied.unmount();
@@ -179,6 +183,7 @@ describe('related work and duplicate editor mounted in the inspector', () => {
     });
     renderServerItems(flaky, { props: { itemId: TASK_ID } });
     const flakyAside = await screen.findByRole('complementary', { name: 'WRK-2 details' });
+    fireEvent.change(await within(flakyAside).findByLabelText('Search related work'), { target: { value: 'Launch' } });
     expect((await within(flakyAside).findAllByText(/Could not search work/)).length).toBeGreaterThan(0);
     failing = false;
     fireEvent.click(within(flakyAside).getByRole('button', { name: 'Retry related search' }));

@@ -15,6 +15,7 @@ import { formatDate, isValidDate } from '../../deliveryWork/dates';
 import type { ServerDestination } from '../contract';
 import { useServerNavigation, useWorkQueryClient } from '../navigation';
 import { collectWorkPages } from '../pages';
+import { sentenceCase } from '../items/labels';
 import {
   useActiveDirectory,
   useDeliveryActor,
@@ -213,13 +214,13 @@ export function ControlsMilestones({ project }: Props) {
         <Empty>{editable ? 'No milestones yet. Add one to track required delivery gates.' : 'No milestones recorded.'}</Empty>
       )}
       {query.isSuccess && query.data.length > 0 && (
-        <ul className="divide-y divide-border border-y border-border">
+        <ul className="divide-y divide-border border-t border-border">
           {query.data.map(milestone => (
             <li key={milestone.id} className="flex min-w-0 flex-wrap items-start gap-2 py-3">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="min-w-0 break-words text-sm font-medium text-foreground">{milestone.title}</span>
-                  <Badge tone={statusTone(milestone.status)}>{milestone.status}</Badge>
+                  <Badge tone={statusTone(milestone.status)}>{sentenceCase(milestone.status)}</Badge>
                   {milestone.isRequired && <Badge tone="blue">Required</Badge>}
                 </div>
                 <p className="break-words text-xs text-fg-3">
