@@ -70,8 +70,10 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   const [busy, setBusy] = useState(false);
   // The question whose Yes is on its way. Cancel and Escape clear it: the answer is then only told.
   const confirmed = useRef<FileVersionQuestion | null>(null);
-  // Gone, and told to someone who had left its change: its preview stays, as it may hold their focus.
-  const toldGone = useRef<string | null>(null);
+  // Gone, and told to someone who had left its change: its preview stays, as it may hold their focus,
+  // and offers no change to it.
+  const [toldGone, setToldGone] = useState<string | null>(null);
+  const gone = shown !== null && shown.id === toldGone;
 
   const pinnedCount = list.data?.pages[0]?.pinnedCount ?? null;
   const pinLimit = list.data?.pages[0]?.pinLimit ?? 200;
@@ -83,7 +85,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const pick = (version: FileVersion | null) => {
     chosenId.current = version?.id ?? null;
-    toldGone.current = null;
+    setToldGone(null);
     setChosen(version);
     setQuestion(null);
   };
@@ -101,7 +103,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const versionGone = (versionId: string, letGo = false) => {
     if (chosenId.current !== versionId) return;
-    if (letGo) toldGone.current = versionId;
+    if (letGo) setToldGone(versionId);
     else pick(null);
     setDone(null);
     fail(VERSION_TEXT.gone, letGo);
@@ -132,7 +134,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   // With every page read, a chosen version that is not in them was deleted.
   useEffect(() => {
     if (!chosen || !list.data || list.isFetching || list.hasNextPage || list.isError) return;
-    if (toldGone.current === chosen.id) return;
+    if (toldGone === chosen.id) return;
     if (!versions.some((version) => version.id === chosen.id)) versionGone(chosen.id);
   }, [list.data, list.isFetching]);
 
@@ -216,7 +218,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
   };
 
   const togglePin = () => {
-    if (!shown) return;
+    if (!shown || gone) return;
     if (!shown.isPinned) {
       if (pinnedCount !== null && pinnedCount >= pinLimit) return;
       void setPinned(shown, true);
@@ -231,7 +233,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
 
   const askRestore = () => {
     const current = versions.find((version) => version.isCurrent);
-    if (!shown || !current) return;
+    if (!shown || !current || gone) return;
     quiet();
     setQuestion({ kind: 'restore', versionId: shown.id, expectedCurrentVersionId: current.id });
     focus('cancelRestore');
@@ -305,6 +307,7 @@ export function useFileVersionHistory({ assetId, wide, focus, onStopped }: Optio
     list,
     versions,
     shown,
+    gone,
     pinnedCount,
     pinLimit,
     question,
