@@ -1,7 +1,8 @@
 /** The contents of one pane: fills, grid lines, text and borders, in that order. */
+import { mergeIndex } from './mergeIndex';
 import { fontOf, wrapLines, type Measure } from './paintText';
 import { shownColor } from './readable';
-import { intersects, mergeAt } from './selection';
+import { mergeAt } from './selection';
 import type { GridTheme } from './theme';
 import type { Area, BorderLine, GridCell, GridSource, PaintContext, SheetStyle } from './types';
 import type { Rect, View } from './viewport';
@@ -60,12 +61,6 @@ interface Item {
   merged: boolean;
 }
 
-interface Near {
-  merges: readonly Area[];
-  /** Grid lines that text runs over, as "row:col" for the line at the right of `col`. */
-  covered: Set<string>;
-}
-
 interface Placed {
   item: Item;
   font: string;
@@ -83,8 +78,8 @@ function alignOf(cell: GridCell): 'left' | 'center' | 'right' {
   return cell.kind === 'number' ? 'right' : cell.kind === 'text' ? 'left' : 'center';
 }
 
-/** `merges` cut the window; `inRows` also those beside it, which text must not run over. */
-function itemsOf(brush: Brush, pane: Pane, merges: Area[], inRows: Area[]): Item[] {
+/** `merges` are those that cut the window. */
+function itemsOf(brush: Brush, pane: Pane, merges: Area[]): Item[] {
   const items: Item[] = [];
   const add = (row: number, col: number, area: Area, merged: boolean) => {
     const cell = brush.read(row, col);
@@ -92,14 +87,15 @@ function itemsOf(brush: Brush, pane: Pane, merges: Area[], inRows: Area[]): Item
   };
   for (const merge of merges) add(merge.top, merge.left, merge, true);
   const { cols } = brush.view;
+  const all = brush.source.merges;
   const single = (row: number, col: number) => add(row, col, { top: row, bottom: row, left: col, right: col }, false);
   /** Text left or right of the window that may run into it: the nearest filled cell. */
   const beside = (row: number, from: number, step: (col: number) => number) => {
-    if (mergeAt(merges, row, from) || hasText(brush.read(row, from))) return;
+    if (mergeAt(all, row, from) || hasText(brush.read(row, from))) return;
     let col = from;
     for (let reach = 0; reach < OVERFLOW_REACH; reach++) {
       const next = step(col);
-      if (next === col || next < pane.minCol || next > pane.maxCol || mergeAt(inRows, row, next)) return;
+      if (next === col || next < pane.minCol || next > pane.maxCol || mergeAt(all, row, next)) return;
       col = next;
       const cell = brush.read(row, col);
       if (!hasText(cell)) continue;
@@ -108,7 +104,7 @@ function itemsOf(brush: Brush, pane: Pane, merges: Area[], inRows: Area[]): Item
     }
   };
   for (const row of pane.rows) {
-    for (const col of pane.cols) if (!mergeAt(merges, row, col)) single(row, col);
+    for (const col of pane.cols) if (!mergeAt(all, row, col)) single(row, col);
     beside(row, pane.cols[0], (col) => cols.prev(col));
     beside(row, pane.cols[pane.cols.length - 1], (col) => cols.next(col));
   }
@@ -116,7 +112,8 @@ function itemsOf(brush: Brush, pane: Pane, merges: Area[], inRows: Area[]): Item
 }
 
 /** The clip of text that runs over empty neighbours; the lines it covers are noted. */
-function runOver(brush: Brush, pane: Pane, item: Item, extra: number, align: Placed['align'], near: Near): Rect {
+/** `covered` takes the grid lines the text runs over, as "row:col" for the line at the right of `col`. */
+function runOver(brush: Brush, pane: Pane, item: Item, extra: number, align: Placed['align'], covered: Set<string>): Rect {
   const { cols } = brush.view;
   const { row, col, box } = item;
   const clip = { ...box };
@@ -126,8 +123,8 @@ function runOver(brush: Brush, pane: Pane, item: Item, extra: number, align: Pla
     for (let reach = 0; reach < OVERFLOW_REACH && got < needed; reach++) {
       const next = step(at);
       if (next === at || next < pane.minCol || next > pane.maxCol) break;
-      if (mergeAt(near.merges, row, next) || hasText(brush.read(row, next))) break;
-      near.covered.add(`${row}:${side > 0 ? at : next}`);
+      if (mergeAt(brush.source.merges, row, next) || hasText(brush.read(row, next))) break;
+      covered.add(`${row}:${side > 0 ? at : next}`);
       got += cols.sizeOf(next);
       at = next;
     }
@@ -139,7 +136,7 @@ function runOver(brush: Brush, pane: Pane, item: Item, extra: number, align: Pla
   return clip;
 }
 
-function place(brush: Brush, pane: Pane, item: Item, near: Near): Placed {
+function place(brush: Brush, pane: Pane, item: Item, covered: Set<string>): Placed {
   const { cell, box } = item;
   const { font, px } = fontOf(cell.style, brush.theme.font);
   const width = (part: string) => brush.measure(font, part);
@@ -153,18 +150,18 @@ function place(brush: Brush, pane: Pane, item: Item, near: Near): Placed {
     let text = cell.text.replace(/\r?\n/g, ' ');
     const wide = width(text) - room;
     if (wide > 0 && cell.kind === 'number') text = '#'.repeat(Math.max(1, Math.floor(room / width('#'))));
-    else if (wide > 0 && cell.kind === 'text' && !item.merged) clip = runOver(brush, pane, item, wide, align, near);
+    else if (wide > 0 && cell.kind === 'text' && !item.merged) clip = runOver(brush, pane, item, wide, align, covered);
     lines = [text];
   }
   return { item, font, px, lines, clip, align };
 }
 
-function gridLines(brush: Brush, pane: Pane, merges: Area[], covered: Set<string>): void {
+function gridLines(brush: Brush, pane: Pane, covered: Set<string>): void {
   const { view, theme, hair, snap } = brush;
   for (const row of pane.rows) {
     for (const col of pane.cols) {
       const box = boxOf(brush, pane, { top: row, bottom: row, left: col, right: col });
-      const merge = mergeAt(merges, row, col);
+      const merge = mergeAt(brush.source.merges, row, col);
       const right = view.cols.next(col);
       const below = view.rows.next(row);
       if (!(merge && right !== col && right <= merge.right) && !covered.has(`${row}:${col}`)) {
@@ -244,18 +241,14 @@ export function paintCells(brush: Brush, pane: Pane): void {
     left: pane.cols[0],
     right: pane.cols[pane.cols.length - 1],
   };
-  // A sheet can hold many merges; only those of the rows in view are searched per cell.
-  const inRows = brush.source.merges.filter((merge) => merge.bottom >= window.top && merge.top <= window.bottom);
-  const merges = inRows.filter((merge) => intersects(merge, window));
-  const items = itemsOf(brush, pane, merges, inRows);
+  const items = itemsOf(brush, pane, mergeIndex(brush.source.merges).within(window));
   for (const { cell, box } of items) {
     if (cell.style?.fill) fill(brush, cell.style.fill, box.x, box.y, box.width, box.height);
   }
   // Text is placed first: the lines it runs over are left out.
   const covered = new Set<string>();
-  const near = { merges: inRows, covered };
-  const texts = items.filter((item) => hasText(item.cell)).map((item) => place(brush, pane, item, near));
-  gridLines(brush, pane, merges, covered);
+  const texts = items.filter((item) => hasText(item.cell)).map((item) => place(brush, pane, item, covered));
+  gridLines(brush, pane, covered);
   for (const text of texts) drawText(brush, text);
   for (const item of items) drawBorders(brush, item);
 }

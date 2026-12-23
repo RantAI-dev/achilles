@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { keyAction, type KeyAction, type KeyPress, type KeyState } from '../gridKeys';
 import { selectCell, selectRange, selectRows } from '../selection';
 import type { Area, GridSelection, Pos } from '../types';
-import { model, type ModelSpec } from './sheetModel';
+import { counted, farMerges, model, type ModelSpec } from './sheetModel';
 
 interface Setup extends ModelSpec {
   at?: [number, number];
@@ -311,5 +311,21 @@ describe('while editing', () => {
     if (first.type !== 'point') return;
     const next = act('Shift+ArrowRight', { edit: 'typed', pointing: true, point: first.point });
     expect(next.type === 'point' && next.area).toEqual({ top: 6, left: 5, bottom: 6, right: 6 });
+  });
+});
+
+describe('merges far from the cell', () => {
+  it('cost a key press nothing', () => {
+    const near = { top: 3, left: 2, bottom: 4, right: 3 };
+    const chords = ['ArrowDown', 'ArrowRight', 'Shift+ArrowDown', 'Shift+ArrowRight', 'Tab', 'Enter', 'PageDown', 'Home'];
+    const reads = (merges: Area[]) => {
+      const sheet = counted(merges);
+      const run = () => chords.forEach((chord) => act(chord, { merges: sheet.merges, rows: 200_000, cols: 16_384, at: [2, 2] }));
+      run();
+      sheet.reset();
+      run();
+      return sheet.reads();
+    };
+    expect(reads([near, ...farMerges])).toBe(reads([near]));
   });
 });
