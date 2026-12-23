@@ -276,21 +276,21 @@ async fn an_old_unknown_upload_is_queued_and_aborted() {
 #[tokio::test]
 async fn an_upload_with_a_row_is_left() {
     let f = Fixture::new().await;
-    let [open, aborted, unheld] = std::array::from_fn(|_| key_with(Uuid::now_v7()));
-    row_for(&f, &open, "open").await;
-    row_for(&f, &aborted, "aborted").await;
     let old = Some(hours_ago(25));
-    // R2 lists an upload under another id than the `upload-1` its row holds.
-    let store = UploadStore::listing(vec![
-        upload(&open, "listed-1", old),
-        upload(&aborted, "listed-2", old),
-        // The id of a row does not protect another key.
-        upload(&unheld, "upload-1", old),
-    ]);
+    let mut listed = Vec::new();
+    for state in ["open", "completing", "verifying", "failed", "aborted"] {
+        let key = key_with(Uuid::now_v7());
+        row_for(&f, &key, state).await;
+        // R2 lists an upload under another id than the `upload-1` its row holds.
+        listed.push(upload(&key, &format!("listed-{state}"), old));
+    }
+    // The id of a row does not protect another key.
+    let unheld = key_with(Uuid::now_v7());
+    listed.push(upload(&unheld, "upload-1", old));
 
-    let report = sweep(&f, &store).await;
+    let report = sweep(&f, &UploadStore::listing(listed)).await;
 
-    assert_eq!((report.known, report.queued), (2, 1));
+    assert_eq!((report.known, report.queued), (5, 1));
     assert_eq!(queued_keys(&f.db.pool).await, [unheld]);
     f.finish().await;
 }
