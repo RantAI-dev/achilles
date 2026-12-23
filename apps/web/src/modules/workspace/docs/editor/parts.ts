@@ -48,6 +48,8 @@ export interface SlashItem {
   keywords: readonly string[];
   icon: LucideIcon;
   group: 'text' | 'lists' | 'insert';
+  /** Whether it can run at this place; an item without it always can. Where it cannot, it is not offered. */
+  canRun?(editor: Editor): boolean;
   /** The typed `/word` is already gone. */
   run(editor: Editor): void;
 }

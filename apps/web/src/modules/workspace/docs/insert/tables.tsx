@@ -4,7 +4,7 @@ import { Table } from 'lucide-react';
 import React from 'react';
 import type { DocPart, DocPartProps } from '../editor/parts';
 import { ToolbarButton, ToolbarTip } from '../ToolbarButton';
-import { addTable } from './tableActions';
+import { addTable, canAddTable } from './tableActions';
 import { TableMenu } from './TableMenu';
 import { tablePlugin } from './tablePlugin';
 
@@ -13,7 +13,7 @@ const TableToolbar: React.FC<DocPartProps> = ({ editor }) => (
     <ToolbarButton
       label="Table"
       icon={Table}
-      aria-disabled={!editor.isEditable}
+      aria-disabled={!canAddTable(editor)}
       onClick={() => addTable(editor)}
     />
   </ToolbarTip>
@@ -32,6 +32,14 @@ export const tablesPart: DocPart = {
   Toolbar: TableToolbar,
   Overlay: TableMenu,
   slashItems: [
-    { id: 'table', label: 'Table', keywords: ['grid', 'rows', 'columns'], icon: Table, group: 'insert', run: addTable },
+    {
+      id: 'table',
+      label: 'Table',
+      keywords: ['grid', 'rows', 'columns'],
+      icon: Table,
+      group: 'insert',
+      canRun: canAddTable,
+      run: addTable,
+    },
   ],
 };
