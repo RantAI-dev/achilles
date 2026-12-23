@@ -10,7 +10,7 @@ export interface TableSlot {
 }
 
 /** For each line, live or not, the place among the live ones of the nearest live line towards the start. */
-function places(lines: readonly Track[]): Map<string, { at: number; end: number }> {
+export function places(lines: readonly Track[]): Map<string, { at: number; end: number }> {
   let live = -1;
   return new Map(lines.map((line, at) => [line.id, { at, end: line.deleted ? live : (live += 1) }]));
 }

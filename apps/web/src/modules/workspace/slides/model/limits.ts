@@ -3,13 +3,20 @@
 import * as Y from 'yjs';
 import type { Limited } from './actions';
 import { sharedMap } from './raw';
-import type { Adds } from './writer';
+import type { Adds, TableAdds } from './writer';
 
 export const MAX = { slides: 500, pages: 2000, elements: 20_000, cells: 40_000, images: 2000, blocks: 300_000, bytes: 16 * 1024 * 1024 } as const;
 type Total = keyof typeof MAX;
 const TOTALS = Object.keys(MAX) as Total[];
 /** The limits of one page, table or body. */
-export const LIMIT = { onPage: 500, tracks: 75, paragraphs: 1000, units: 32_767 } as const;
+export const LIMIT = { onPage: 500, tracks: 75, storedTracks: 300, tableCells: 10_000, paragraphs: 1000, units: 32_767 } as const;
+
+type TableCount = Required<TableAdds>;
+const TABLE_MAX: TableCount = {
+  rows: LIMIT.tracks, cols: LIMIT.tracks, storedRows: LIMIT.storedTracks, storedCols: LIMIT.storedTracks, cells: LIMIT.tableCells,
+};
+const TABLE_KEYS = Object.keys(TABLE_MAX) as (keyof TableCount)[];
+const NONE: TableCount = { rows: 0, cols: 0, storedRows: 0, storedCols: 0, cells: 0 };
 
 export function blocksOf(doc: Y.Doc): number {
   let blocks = 0;
@@ -37,16 +44,26 @@ function count(doc: Y.Doc) {
   }
   totals.blocks = blocksOf(doc);
   totals.bytes = Y.encodeStateAsUpdate(doc).length;
-  return { totals, onPage };
+  return { totals, onPage, tables: new Map<string, TableCount>() };
+}
+
+function countTable(doc: Y.Doc, key: string): TableCount {
+  const [page, id] = key.split('/');
+  const elements = sharedMap(sharedMap(doc.getMap('pages').get(page))?.get('elements'));
+  const table = sharedMap(elements?.get(id));
+  const [rows, cols] = [things(table?.get('rows')), things(table?.get('cols'))];
+  const cells = sharedMap(table?.get('cells'))?.size ?? 0;
+  return { rows: live(rows), cols: live(cols), storedRows: rows.length, storedCols: cols.length, cells };
 }
 
 /** What an action took of the counts that deleting, and so undo, gives back. */
-interface Taken { slides: number; onPage: ReadonlyMap<string, number> }
+interface Taken { slides: number; onPage: ReadonlyMap<string, number>; tables: ReadonlyMap<string, TableAdds> }
 
 export function createLimits(doc: () => Y.Doc) {
   let counted: ReturnType<typeof count> | null = null;
   let used: Partial<Record<Total, number>> = {};
   let usedOnPage = new Map<string, number>();
+  let usedInTable = new Map<string, TableCount>();
   const taken = new Map<number, Taken>();
   const base = () => (counted ??= count(doc()));
   const onPage = (page: string): number => {
@@ -57,9 +74,20 @@ export function createLimits(doc: () => Y.Doc) {
     }
     return found;
   };
-  const give = ({ slides, onPage }: Taken, sign: 1 | -1) => {
+  const inTable = (key: string): TableCount => {
+    let found = base().tables.get(key);
+    if (!found) base().tables.set(key, (found = countTable(doc(), key)));
+    return found;
+  };
+  const useTable = (key: string, adds: TableAdds, sign: 1 | -1) => {
+    const now = { ...(usedInTable.get(key) ?? NONE) };
+    for (const part of TABLE_KEYS) now[part] += sign * (adds[part] ?? 0);
+    usedInTable.set(key, now);
+  };
+  const give = ({ slides, onPage, tables }: Taken, sign: 1 | -1) => {
     used.slides = (used.slides ?? 0) + sign * slides;
     for (const [page, n] of onPage) usedOnPage.set(page, (usedOnPage.get(page) ?? 0) + sign * n);
+    for (const [key, adds] of tables) useTable(key, adds, sign);
   };
 
   return {
@@ -67,11 +95,13 @@ export function createLimits(doc: () => Y.Doc) {
       counted = count(doc());
       used = {};
       usedOnPage = new Map();
+      usedInTable = new Map();
     },
     refused(adds: Adds = {}): Limited | null {
       // Counted before anything is written, also for an action that only takes away.
       base();
       for (const key of adds.onPage?.keys() ?? []) onPage(key);
+      for (const key of adds.tables?.keys() ?? []) inTable(key);
       for (const key of TOTALS) {
         const more = adds[key] ?? 0;
         if (more > 0 && (used[key] ?? 0) + more > share(MAX[key] - base().totals[key])) return key;
@@ -79,11 +109,24 @@ export function createLimits(doc: () => Y.Doc) {
       for (const [page, more] of adds.onPage ?? []) {
         if (more > 0 && (usedOnPage.get(page) ?? 0) + more > share(LIMIT.onPage - onPage(page))) return 'pageElements';
       }
+      for (const [table, more] of adds.tables ?? []) {
+        const full = TABLE_KEYS.some((part) => {
+          const add = more[part] ?? 0;
+          return add > 0 && (usedInTable.get(table)?.[part] ?? 0) + add > share(TABLE_MAX[part] - inTable(table)[part]);
+        });
+        if (full) return 'table';
+      }
       return null;
     },
     spend(action: number, adds: Adds = {}) {
       for (const key of TOTALS) if (key !== 'slides') used[key] = (used[key] ?? 0) + (adds[key] ?? 0);
-      const part = { slides: adds.slides ?? 0, onPage: adds.onPage ?? new Map() };
+      // What deleting gives back, and so undo: live rows and columns. Stored ones and cells stay.
+      const back = new Map<string, TableAdds>();
+      for (const [key, { rows, cols, storedRows, storedCols, cells }] of adds.tables ?? []) {
+        useTable(key, { storedRows, storedCols, cells }, 1);
+        back.set(key, { rows, cols });
+      }
+      const part = { slides: adds.slides ?? 0, onPage: adds.onPage ?? new Map(), tables: back };
       give(part, 1);
       taken.set(action, part);
     },

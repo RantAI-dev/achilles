@@ -8,6 +8,8 @@ export interface Write {
   tracked: boolean;
   /** A generous guess of what it adds to an update. */
   bytes: number;
+  /** The separate places it changes, when more than one (W11). */
+  places?: number;
   run: () => void;
 }
 
@@ -22,7 +24,12 @@ export interface Adds {
   bytes?: number;
   /** Elements not deleted, by page, of pages that are there already. */
   onPage?: ReadonlyMap<string, number>;
+  /** Of tables that are there already, by `page/element`. */
+  tables?: ReadonlyMap<string, TableAdds>;
 }
+
+/** Rows and columns not deleted and stored, and stored cells. */
+export interface TableAdds { rows?: number; cols?: number; storedRows?: number; storedCols?: number; cells?: number }
 
 export interface Plan<T> {
   result: T;
@@ -38,6 +45,8 @@ export const change = (run: () => void, data: unknown = null): Write => ({ track
 const MAKE = { name: 'slides.make' };
 /** Half of what one transaction may be, so that a short guess is still under it. */
 const CHUNK = 256 * 1024;
+/** At most this many places in one transaction, and so in one of undo. */
+const PLACES = 500;
 
 export function apply(doc: Y.Doc, history: History, writes: readonly Write[]): number {
   return history.step(() => {
@@ -45,7 +54,13 @@ export function apply(doc: Y.Doc, history: History, writes: readonly Write[]): n
       const { tracked } = writes[from];
       let to = from + 1;
       let bytes = writes[from].bytes;
-      while (to < writes.length && writes[to].tracked === tracked && bytes + writes[to].bytes <= CHUNK) bytes += writes[to++].bytes;
+      let places = writes[from].places ?? 1;
+      while (to < writes.length && writes[to].tracked === tracked) {
+        bytes += writes[to].bytes;
+        places += writes[to].places ?? 1;
+        if (bytes > CHUNK || places > PLACES) break;
+        to++;
+      }
       const chunk = writes.slice(from, to);
       history.cut();
       doc.transact(() => chunk.forEach((write) => write.run()), tracked ? history.origin : MAKE);

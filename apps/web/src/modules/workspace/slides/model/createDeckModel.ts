@@ -73,7 +73,7 @@ export function createDeckModel(doc: Y.Doc, options: { textOrigin: unknown; rand
     }
     if (!planned) return none;
     if ('refused' in planned) return planned;
-    if (planned.writes.length === 0) return none;
+    if (planned.writes.length === 0) return planned.result;
     const over = limits.refused(planned.adds);
     if (over) return { refused: over };
     if (standIn) {

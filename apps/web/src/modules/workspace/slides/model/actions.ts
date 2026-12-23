@@ -1,6 +1,9 @@
 // What the screen can do to the deck. Each call is one step for undo. A call that has nothing to do,
 // or whose values are not of the document, writes nothing.
 import type * as Y from 'yjs';
+import {
+  planCellForTyping, planFormatCells, planMerge, planUnmerge, type CellArea, type CellAt, type CellFormat,
+} from './cellActions';
 import type { Frame, LineEnd } from '../deck';
 import { planGroup, planOrder, planUngroup, type Order } from './arrangeActions';
 import { planAddImage, planAddLine, planAddShape, planAddText, planDuplicate, planFormat, planPlace, planRemove } from './boxActions';
@@ -11,6 +14,7 @@ import {
   planAddSlide, planDeleteSlides, planDuplicateSlides, planMoveSlides, planSetHidden, planSetName, planSetTransition,
 } from './slideActions';
 import type { FillValue, LineValue, LinkValue } from './styleValues';
+import { planAddTable, planDelete, planInsert, planSetHeaderRow, planSize } from './tableActions';
 import type { DeckReading } from './deckModel';
 import type { Plan } from './writer';
 
@@ -18,7 +22,7 @@ import type { Plan } from './writer';
 export type Limited = 'slides' | 'pages' | 'elements' | 'pageElements' | 'cells' | 'images' | 'blocks' | 'bytes' | 'text' | 'table';
 export interface Refused { refused: Limited }
 
-export type { Order, Theme };
+export type { CellArea, CellAt, CellFormat, Order, Theme };
 export type Flip = 'h' | 'v' | 'hv' | null;
 export interface Placed { frame: Frame; rot: number; flip: Flip }
 export interface NewPicture { src: string; width: number; height: number }
@@ -76,6 +80,23 @@ export interface DeckActions {
   setThemeFonts(master: string, fonts: Partial<Fonts>): Refused | undefined;
   /** Of every page. No box moves. */
   setSize(size: readonly [number, number]): Refused | undefined;
+  /** The rows and columns share the frame alike. */
+  addTable(page: string, rows: number, cols: number, frame: Frame): string | null | Refused;
+  /** Before the row `before`, or to the end, with the size of the row before. */
+  insertRows(page: string, table: string, before: string | null, count: number): string[] | Refused;
+  insertCols(page: string, table: string, before: string | null, count: number): string[] | Refused;
+  /** Not all of them: a table without a row or column is removed with `remove`. */
+  deleteRows(page: string, table: string, rows: readonly string[]): Refused | undefined;
+  deleteCols(page: string, table: string, cols: readonly string[]): Refused | undefined;
+  sizeRow(page: string, table: string, row: string, size: number): Refused | undefined;
+  sizeCol(page: string, table: string, col: string, size: number): Refused | undefined;
+  formatCells(page: string, table: string, area: CellArea, change: CellFormat): Refused | undefined;
+  /** One cell over the area. Each merge the area touches ends. */
+  merge(page: string, table: string, area: CellArea): Refused | undefined;
+  unmerge(page: string, table: string, area: CellArea): Refused | undefined;
+  setHeaderRow(page: string, table: string, on: boolean): Refused | undefined;
+  /** The key of the cell to type into; a missing one is made first. */
+  cellForTyping(page: string, table: string, row: string, col: string): string | null | Refused;
 }
 
 /** What an action is planned on. */
@@ -109,5 +130,17 @@ export function createActions(submit: Submit): DeckActions {
     setThemeColors: (master, colors) => submit((view) => planSetThemeColors(view, master, colors), undefined),
     setThemeFonts: (master, fonts) => submit((view) => planSetThemeFonts(view, master, fonts), undefined),
     setSize: (size) => submit((view) => planSetSize(view, size), undefined),
+    addTable: (page, rows, cols, frame) => submit<string | null>((view) => planAddTable(view, page, rows, cols, frame), null),
+    insertRows: (page, table, before, count) => submit<string[]>((view) => planInsert(view, page, table, 'rows', before, count), []),
+    insertCols: (page, table, before, count) => submit<string[]>((view) => planInsert(view, page, table, 'cols', before, count), []),
+    deleteRows: (page, table, rows) => submit((view) => planDelete(view, page, table, 'rows', rows), undefined),
+    deleteCols: (page, table, cols) => submit((view) => planDelete(view, page, table, 'cols', cols), undefined),
+    sizeRow: (page, table, row, size) => submit((view) => planSize(view, page, table, 'rows', row, size), undefined),
+    sizeCol: (page, table, col, size) => submit((view) => planSize(view, page, table, 'cols', col, size), undefined),
+    formatCells: (page, table, area, change) => submit((view) => planFormatCells(view, page, table, area, change), undefined),
+    merge: (page, table, area) => submit((view) => planMerge(view, page, table, area), undefined),
+    unmerge: (page, table, area) => submit((view) => planUnmerge(view, page, table, area), undefined),
+    setHeaderRow: (page, table, on) => submit((view) => planSetHeaderRow(view, page, table, on), undefined),
+    cellForTyping: (page, table, row, col) => submit<string | null>((view) => planCellForTyping(view, page, table, row, col), null),
   };
 }
