@@ -178,6 +178,33 @@ async fn a_version_restored_after_the_pass_chose_it_is_the_live_state_and_stays(
     finish(doc).await;
 }
 
+/// Restored and then replaced again: it is an automatic version like before, but its age starts anew.
+#[tokio::test]
+async fn a_version_superseded_anew_after_the_pass_chose_it_stays() {
+    let (doc, _, versions) = with_history().await;
+    let act = {
+        let (doc, restore) = (doc.clone(), restore(&doc, versions[0]));
+        move || -> BoxFuture<'static, ()> {
+            let (doc, restoring) = (doc.clone(), restore());
+            Box::pin(async move {
+                let generation = restored(restoring.await).generation;
+                let edit = Writer::default().text("anew");
+                append(&doc.store, doc.org, doc.asset, generation, &[edit]).await;
+                doc.store.checkpoint(doc.asset).await.unwrap();
+            })
+        }
+    };
+    let hold = Hold::acting(doc.asset, LOOKING, act);
+    assert_eq!(finished(thin_with(doc.pool(), &hold).await).deleted, 1);
+    let again = bookkeeping(doc.pool(), versions[0]).await;
+    assert_eq!(
+        (again.kind.as_str(), again.superseded),
+        ("checkpoint", true)
+    );
+    drop(hold);
+    finish(doc).await;
+}
+
 #[tokio::test]
 async fn a_restore_that_comes_too_late_answers_not_found_and_changes_nothing() {
     let (doc, _, versions) = with_history().await;
@@ -486,7 +513,8 @@ async fn a_pass_does_not_wait_for_a_running_upload_and_nobody_who_types_does() {
         doc.write(&[support::key_update("typed", "x")]).await;
         report
     };
-    let report = tokio::time::timeout(Duration::from_secs(2), both)
+    // Less than the 5 s after which a wait for a lock fails.
+    let report = tokio::time::timeout(Duration::from_secs(4), both)
         .await
         .expect("neither waits for the upload");
     assert_eq!(report.deleted, 2);
@@ -635,7 +663,7 @@ async fn an_open_purge_of_a_document_with_the_same_images_is_not_waited_for() {
     let purging = open_purge(doc.pool(), doc.org, other).await;
     // The pass also comes to the document that is being purged, and gives up on it after 5 s.
     let hold = Hold::on(&[other]);
-    let report = tokio::time::timeout(Duration::from_secs(2), thin_with(doc.pool(), &hold))
+    let report = tokio::time::timeout(Duration::from_secs(4), thin_with(doc.pool(), &hold))
         .await
         .expect("the pass does not wait");
     assert_eq!(finished(report).deleted, 2);

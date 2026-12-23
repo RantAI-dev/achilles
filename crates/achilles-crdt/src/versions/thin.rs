@@ -41,6 +41,8 @@ pub struct ThinningLimits {
     pub transactions: u32,
     /// Transactions of one pass on one document.
     pub transactions_per_document: u32,
+    /// How long one transaction may work while it holds a document's head, which typing waits for.
+    pub lock_limit: Duration,
 }
 
 impl Default for ThinningLimits {
@@ -48,6 +50,7 @@ impl Default for ThinningLimits {
         Self {
             transactions: 2_000,
             transactions_per_document: 200,
+            lock_limit: Duration::from_secs(2),
         }
     }
 }

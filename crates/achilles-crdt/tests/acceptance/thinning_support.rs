@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use achilles_core::workspace_hooks::{LegalHoldGuard, NoopLegalHoldGuard, StorageHookError};
 use achilles_crdt::{
@@ -60,13 +61,21 @@ pub async fn one_day(pool: &PgPool, org: Uuid, asset: Uuid, count: i32) -> Vec<U
     ids
 }
 
-/// One pass with nothing held and the usual limits.
+/// The usual limits, but time enough under the locks for a test that is not about time.
+pub fn patient_limits() -> ThinningLimits {
+    ThinningLimits {
+        lock_limit: Duration::from_secs(30),
+        ..ThinningLimits::default()
+    }
+}
+
+/// One pass with nothing held and [`patient_limits`].
 pub async fn thin(pool: &PgPool) -> ThinningReport {
     finished(thin_with(pool, &NoopLegalHoldGuard).await)
 }
 
 pub async fn thin_with(pool: &PgPool, hold: &dyn LegalHoldGuard<PgConnection>) -> ThinningOutcome {
-    run_version_thinning_once(pool, hold, &ThinningLimits::default(), None)
+    run_version_thinning_once(pool, hold, &patient_limits(), None)
         .await
         .unwrap()
 }
