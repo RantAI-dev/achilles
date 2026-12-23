@@ -214,9 +214,10 @@ document near it may be refused a little early.
 
 ## What closes the socket
 
-The server answers a refused update with close `4400`, after an `ERROR` frame. Do what
-[realtime.md](realtime.md) says for it, and never send that update again: the third `4400` within five
-minutes refuses your joins to that Sheet for five minutes, with `4429`.
+The server answers a refused update with close `4400`, or with `4413` when it is over the cost limit,
+after an `ERROR` frame. Do what [realtime.md](realtime.md) says for each, and never send that update
+again: the third of them within five minutes refuses your joins to that Sheet for five minutes, with
+`4429`.
 
 The server refuses:
 
