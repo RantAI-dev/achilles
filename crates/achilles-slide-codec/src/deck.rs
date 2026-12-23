@@ -48,7 +48,7 @@ pub struct Deck {
     pub masters: Vec<Master>,
     /// By the order of their masters, then `pos`, then id.
     pub layouts: Vec<Layout>,
-    /// In reading order.
+    /// In reading order: the place in this list, from 1, is the number a slide shows (R13).
     pub slides: Vec<Slide>,
     /// How many stored parts and values broke a rule and were left out.
     pub skipped: usize,

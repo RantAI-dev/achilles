@@ -7,6 +7,7 @@ use crate::Plain;
 use crate::deck::{
     Content, Deck, Element, Layout, Master, Page, Picture, Slide, Source, Sourced, Transition,
 };
+use crate::defaults;
 use crate::grid;
 use crate::inherit::{Chain, Counterparts, TextChain, family, linked, theme_color};
 use crate::keys::{Kind, PageType};
@@ -14,15 +15,13 @@ use crate::paint::Fill;
 use crate::parse::{Parser, StoredElement, StoredPage};
 use crate::raw::RawDeck;
 
-const DEFAULT_SIZE: [u32; 2] = [12_192_000, 6_858_000];
-const TRANSITION_MS: u32 = 500;
-
 impl<'a, V: Plain<'a>> RawDeck<'a, V> {
     /// The deck these parts read as, by the reading rules.
     #[must_use]
     pub fn assemble(&self) -> Deck {
         let mut parser = Parser::default();
-        let size = parser.size(&self.settings).unwrap_or(DEFAULT_SIZE);
+        let size = parser.size(&self.settings);
+        let size = size.unwrap_or_else(|| defaults::SLIDE_SIZE.map(|side| side as u32));
         let images = self.images.iter().filter_map(|(id, value)| {
             let entry = parser.image(id, *value)?;
             Some(((*id).to_owned(), entry))
@@ -174,7 +173,7 @@ fn deck(pages: &[StoredPage<'_>], size: [u32; 2]) -> Deck {
             layout.and_then(|at| layout_holders.get(at)),
             master.and_then(|at| master_holders.get(at)),
         );
-        let (kind, ms) = stored.transition.unwrap_or(("none", None));
+        let (kind, ms) = stored.transition.unwrap_or((defaults::TRANSITION, None));
         Slide {
             page: reader.page(stored, bg, holders, of),
             layout: layout.and_then(|at| layout_places.get(at).copied().flatten()),
@@ -183,7 +182,7 @@ fn deck(pages: &[StoredPage<'_>], size: [u32; 2]) -> Deck {
             hide_parent: stored.hide_parent,
             transition: Transition {
                 kind,
-                ms: ms.unwrap_or(TRANSITION_MS),
+                ms: ms.unwrap_or(defaults::TRANSITION_MS),
             },
             notes: TextChain::notes().body(&stored.notes, &reader.links),
         }
@@ -206,7 +205,12 @@ fn background<'s, 'a: 's>(
         let bg = page.bg.clone()?;
         Some(Sourced::new(bg, from))
     });
-    found.unwrap_or_else(|| Sourced::new(Fill::Solid(theme_color("bg1")), Source::Default))
+    found.unwrap_or_else(|| {
+        Sourced::new(
+            Fill::Solid(theme_color(defaults::BACKGROUND)),
+            Source::Default,
+        )
+    })
 }
 
 /// What every page of a deck is read with.
@@ -272,7 +276,7 @@ impl Pages<'_> {
                 }
             }
             Kind::Line => Content::Line {
-                ends: own.ends.unwrap_or(["none", "none"]),
+                ends: own.ends.unwrap_or(defaults::ENDS),
             },
             Kind::Image => Content::Image(Picture {
                 image: own.image.clone(),

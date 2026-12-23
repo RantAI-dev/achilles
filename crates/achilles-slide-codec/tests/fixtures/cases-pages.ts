@@ -16,7 +16,45 @@ const baseDeck = (slide = {}, layout = {}, master = {}) =>
     slides: [slidePage("s1", "l1", "m1", slide)],
   });
 
+const numberBox = TEXT({ body: [p([{ element: "slideNumber" }])] });
+const numberRead = (shown: string) => is.text("num", own(AT), { body: [is.para([is.slideNumber(shown)])] });
+
+const numbers: Case = {
+  name: "R13 a slide number is the place of its slide among those not deleted",
+  doc: {
+    pages: {
+      m1: MASTER({ elements: { num: { ...numberBox, frame: AT } } }),
+      l1: LAYOUT(),
+      gone: SLIDE({ pos: "A", deleted: true }),
+      first: SLIDE({ pos: "B", hidden: true }),
+      second: SLIDE({
+        pos: "C",
+        notes: [p([{ element: "slideNumber" }])],
+        elements: {
+          t: TEXT({ frame: AT, body: [p(["Page ", { element: "slideNumber" }])] }),
+        },
+      }),
+    },
+  },
+  deck: deck({
+    // A layout or master shown alone has no place.
+    masters: [masterPage("m1", { elements: [numberRead("#")] })],
+    layouts: [layoutPage("l1", "m1")],
+    slides: [
+      slidePage("first", "l1", "m1", { hidden: true, under: [{ ...numberRead("1"), page: "m1" }] }),
+      slidePage("second", "l1", "m1", {
+        elements: [
+          is.text("t", own(AT), { body: [is.para([is.run("Page "), is.slideNumber("2")])] }),
+        ],
+        under: [{ ...numberRead("2"), page: "m1" }],
+        notes: [is.para([{ ...is.slideNumber("2"), ...is.NOTES }], is.NOTES)],
+      }),
+    ],
+  }),
+};
+
 export const cases: Case[] = [
+  numbers,
   { name: "an empty document", doc: {}, deck: deck() },
 
   {
