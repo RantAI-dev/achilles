@@ -45,7 +45,7 @@ function hasForbiddenQueryParam(rawUrl: string): boolean {
   }
 }
 
-function resolveSocketOrigin(
+export function resolveSocketOrigin(
   opts?: ContractSocketOptions
 ): { ok: true; origin: string | null } | { ok: false } {
   if (!opts || opts.headers === undefined) {
@@ -262,7 +262,7 @@ export function createContractSocketClass(
       }
 
       const ticket = store.chat.redeemWsTicket(frame.ticket);
-      if (!ticket) {
+      if (!ticket || ticket.assetId !== null) {
         this.closeWithError('unauthenticated', CLOSE_UNAUTHENTICATED);
         return;
       }

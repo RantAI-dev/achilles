@@ -18,6 +18,7 @@ import { readWorkspaceBody } from '../workspaceBody';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit } from '../workspaceLists';
 import type { CallerContext, RequestContext } from './auth';
 import { openRequest, queryValue } from './docCommentsRequest';
+import { issueWsTicket } from './wsTicket';
 
 type DocumentVersion = components['schemas']['DocumentVersion'];
 
@@ -118,6 +119,15 @@ function bytesResponse(ctx: RequestContext, state: Uint8Array, headers: Record<s
   });
 }
 
+/** A single-use ticket scoped to this document's socket. */
+function handleDocWsTicket(ctx: RequestContext): Response {
+  const refused = missingOrigin(ctx);
+  if (refused) return refused;
+  const open = openDocument(ctx, false, ['assetId']);
+  if (!open.ok) return open.response;
+  return issueWsTicket(ctx, open.assetId);
+}
+
 /** Anyone who sees the document reads its live state. */
 function handleDocumentState(ctx: RequestContext): Response {
   const open = openDocument(ctx, false, ['assetId']);
@@ -213,6 +223,7 @@ type RouteHandler = (ctx: RequestContext) => Response | Promise<Response>;
  * handlers resolve the session themselves, after the `Origin` check, in the server's order.
  */
 export const DOC_VERSION_ROUTE_SPECS: [string, boolean, Record<string, RouteHandler>][] = [
+  ['/v1/crdt/:assetId/ws-ticket', false, { POST: handleDocWsTicket }],
   ['/v1/crdt/:assetId/state', false, { GET: handleDocumentState }],
   ['/v1/crdt/:assetId/versions', false, { GET: handleListVersions, POST: handleNameLive }],
   ['/v1/crdt/:assetId/versions/:versionId', false, { PATCH: handleRenameVersion }],
