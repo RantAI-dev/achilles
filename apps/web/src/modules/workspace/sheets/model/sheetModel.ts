@@ -57,7 +57,16 @@ export function createSheetModel(doc: Y.Doc, options: SheetModelOptions): SheetM
     if (telling) return;
     telling = true;
     for (let next = queue.shift(); next; next = queue.shift()) {
-      for (const listener of listeners) listener(...next);
+      for (const listener of listeners) {
+        try {
+          listener(...next);
+        } catch (error) {
+          // Thrown again from a timer, so it is reported and neither the others nor the action stop.
+          setTimeout(() => {
+            throw error;
+          }, 0);
+        }
+      }
     }
     telling = false;
   };

@@ -62,6 +62,8 @@ export class History {
     while (!changed && stack.length > 0) {
       const action = stack[stack.length - 1].meta.get('action');
       while (stack.length > 0 && stack[stack.length - 1].meta.get('action') === action) {
+        // The caller's turn, only when another transaction follows.
+        if (done > 0) yield done;
         // The manager goes on to older items when one changes nothing; give it one at a time.
         const below = stack.splice(0, stack.length - 1);
         this.current = action as number;
@@ -70,7 +72,6 @@ export class History {
         stack.unshift(...below);
         changed ||= result !== null;
         done += 1;
-        yield done;
       }
     }
   }
