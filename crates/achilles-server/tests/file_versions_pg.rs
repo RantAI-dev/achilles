@@ -26,6 +26,8 @@ mod schema;
 mod store;
 #[path = "file_versions_pg/support.rs"]
 mod support;
+#[path = "file_versions_pg/thinning_checks.rs"]
+mod thinning_checks;
 #[path = "file_versions_pg/thinning_hold.rs"]
 mod thinning_hold;
 #[path = "file_versions_pg/thinning_limits.rs"]
