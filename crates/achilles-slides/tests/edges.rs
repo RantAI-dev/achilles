@@ -13,7 +13,7 @@ mod support;
 use std::collections::BTreeSet;
 use std::task::{Context, Poll, Waker};
 
-use achilles_crdt::{BlobCheckError, Changes, CompactionExtractor, CrdtAssetHandler, WireUpdate};
+use achilles_crdt::{BlobCheckError, Changes, CrdtAssetHandler, WireUpdate};
 use achilles_slide_codec::limits::{MAX_DOCUMENT_BYTES, MAX_UPDATE_BYTES};
 use achilles_slides::SlidesHandler;
 use serde_json::json;
