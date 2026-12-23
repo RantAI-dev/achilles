@@ -427,3 +427,17 @@ describe('Shift+arrow and a tall merge', () => {
     expect(back.steps).toBeLessThan(5);
   });
 });
+
+describe('Enter with no row to go to', () => {
+  const last = { rows: 20, at: [20, 7] as [number, number], tabStart: 3 };
+
+  it('stays on the last row instead of returning to where the Tabs began', () => {
+    expect(moved('Enter', last)).toEqual(cell(20, 7));
+    expect(moved('Enter', { ...last, edit: 'typed' })).toEqual(cell(20, 7));
+    expect(moved('Enter', { ...last, rows: 25, hiddenRows: [21, 22, 23, 24, 25] })).toEqual(cell(20, 7));
+  });
+
+  it('stays on the first row with Shift', () => {
+    expect(moved('Shift+Enter', { at: [1, 7], tabStart: 3 })).toEqual(cell(1, 7));
+  });
+});
