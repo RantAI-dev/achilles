@@ -6,15 +6,13 @@ use achilles_crdt::{
 };
 use yrs::Doc;
 
-use crate::room_state::{SheetsRoomState, block_index, encoded};
+use crate::room_state::SheetsRoomState;
 use crate::schema::Node;
 use crate::test_support::count_steps;
 
 /// The most one update may cost, in copied items. A transaction of the size docs/sheets.md
 /// promises in W4 stays below it in the largest document.
 const MAX_UPDATE_COST: u64 = 1 << 26;
-/// An index this far above the document is built again before an update is refused.
-const DRIFT_RECOUNT: usize = 1_000;
 
 pub(crate) fn check(
     doc: &Doc,
@@ -25,13 +23,11 @@ pub(crate) fn check(
     if let Some(staged) = count(state, update, resolution) {
         return Ok(staged);
     }
-    if state.block_index.drift() < DRIFT_RECOUNT {
-        return Err(HandlerViolation::TooManyNodes);
-    }
-    let wire = encoded(doc).map_err(|_| HandlerViolation::Structural)?;
-    count_steps(wire.iter_blocks().count());
-    state.block_index = block_index(doc, &wire)?;
-    count(state, update, resolution).ok_or(HandlerViolation::TooManyNodes)
+    let Some(read) = state.block_index.recount(doc)? else {
+        return Err(HandlerViolation::TooCostly);
+    };
+    count_steps(read);
+    count(state, update, resolution).ok_or(HandlerViolation::TooCostly)
 }
 
 fn count(

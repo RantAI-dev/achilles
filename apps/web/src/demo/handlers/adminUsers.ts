@@ -264,6 +264,9 @@ export function handleDeactivateUser(ctx: RequestContext): Response {
   targetMembership.deactivatedAt = now;
   targetMembership.updatedAt = now;
   ctx.store.revokeOrgSessions(targetUser.id, caller.orgId);
+  // The browser demo's own sign-in ends with the membership too, as a cookie session does.
+  const acting = ctx.browserSession.current;
+  if (acting?.userId === targetUser.id && acting.orgId === caller.orgId) ctx.browserSession.current = null;
   ctx.store.audit(caller.orgId, 'member.deactivated', 'user', targetUser.id);
   handOverOwnedChannels(ctx.store, caller.orgId, targetUser.id);
   // Their live share links stop working with the membership: open tabs re-read at once.

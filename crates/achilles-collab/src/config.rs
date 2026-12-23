@@ -47,7 +47,7 @@ pub struct CollabConfig {
     pub join_grace: Duration,
     /// How often every member is checked again against the access check (item 17).
     pub revalidate_interval: Duration,
-    /// Frames that cause a 4400 on one asset before a user may not join it (item 20).
+    /// Frames that cause a 4400 or a 4413 on one asset before a user may not join it (item 20).
     pub strike_limit: u32,
     /// The window the strikes are counted in (item 20).
     pub strike_window: Duration,

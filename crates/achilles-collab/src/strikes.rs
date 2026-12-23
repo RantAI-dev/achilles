@@ -1,5 +1,5 @@
-//! The strikes of one user on one asset (W4-3 PR B, plan item 20). A frame that causes a 4400 is a
-//! strike. Enough strikes inside the window refuse that user's joins to the asset for the ban. The
+//! The strikes of one user on one asset (W4-3 PR B, plan item 20). A frame that causes a 4400 or
+//! a 4413 is a strike. Enough strikes inside the window refuse that user's joins to the asset for the ban. The
 //! book belongs to the manager, so the strikes outlive the room that counted them.
 
 use std::collections::{HashMap, VecDeque};

@@ -6,15 +6,19 @@
 //! uploads not attached yet.
 //!
 //! Lock order, in every transaction that takes more than one of these:
-//! `organizations -> workspace_assets -> blob_multipart_uploads -> workspace_org_storage ->
-//! workspace_upload_reservations -> blobs -> workspace_blob_refs`
-//! (`achilles_core::workspace_hooks`). The org row is always taken with
-//! `INSERT ... ON CONFLICT (org_id) DO NOTHING` and then `SELECT ... FOR UPDATE`, and never across
-//! S3 I/O.
+//! `organizations (FOR KEY SHARE) -> workspace_assets -> access rows -> blob_multipart_uploads ->
+//! workspace_org_storage -> workspace_upload_reservations -> blobs -> workspace_blob_refs ->
+//! scheduled_jobs`. The access rows are the membership, team, Space, group and chat rows, in the
+//! order of `share_links::gate`. Rows of `blobs` and `workspace_blob_refs` are taken in blob id
+//! order. A reclaim job is a plain insert that waits on no row, so a path may write one earlier.
+//! The org storage row is always taken with `INSERT ... ON CONFLICT (org_id) DO NOTHING` and then
+//! `SELECT ... FOR UPDATE`, and never across S3 I/O.
 //!
 //! Every writer of `workspace_blob_refs`, `workspace_file_versions` or a file asset's
 //! `trashed_at` locks the org's `workspace_org_storage` row `FOR UPDATE` before it writes its ledger
-//! delta. W4-2d must follow this rule, and the daily reconciliation depends on it.
+//! delta. W4-2d must follow this rule, and the daily reconciliation depends on it. Every writer of
+//! a version row also holds its file's `workspace_assets` row, locked or inserted in the same
+//! transaction, so version rows need no lock of their own.
 //!
 //! Doc and Slide image uploads reserve through the same upload-init route. Compaction
 //! releases the reservation through [`PgUploadReservationReleaser`]. W4-2d passes the same releaser
@@ -24,7 +28,8 @@
 //! Every function here runs on the caller's connection, inside the caller's transaction, and never
 //! begins or commits one, except [`prune_expired_committed`], [`retry_after_prune`] and
 //! [`reconcile_org`], which use the pool on purpose. Every reclaim goes through
-//! `achilles_blobs::schedule_blob_reclaim`, which waits the 24 hour grace period.
+//! `achilles_blobs::schedule_blob_reclaim` or `schedule_blob_reclaims`, which wait the 24 hour
+//! grace period.
 
 use std::sync::Arc;
 
@@ -44,8 +49,8 @@ mod retry;
 pub use asset_guard::QuotaAssetCreateGuard;
 pub use blob_guard::{PgBlobQuotaGuard, PgUploadReservationReleaser};
 pub use ledger::{
-    OrgStorage, apply_ref_delta, lock_org_storage, shift_blob_to_live, shift_blob_to_trashed,
-    take_reservation, used_bytes,
+    OrgStorage, RefDelta, apply_ref_delta, apply_ref_deltas, lock_org_storage, take_reservation,
+    used_bytes,
 };
 pub(crate) use ledger::{lock_organization_row, reserve_uncounted};
 pub use prune::{PruneOutcome, prune_expired, prune_expired_committed};

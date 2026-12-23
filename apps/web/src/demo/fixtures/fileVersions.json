@@ -1,0 +1,116 @@
+[
+  {
+    "assetId": "5d818efe-c077-5fa2-97d8-9dc438b39db8",
+    "title": "Northstar services agreement.txt",
+    "spaceId": "65b745b4-94e0-54c3-973e-c8f7d9271ecb",
+    "ownerId": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+    "versions": [
+      {
+        "id": "c12d7754-184f-53d0-9179-f21df719bba1",
+        "blobId": "c79b156a-9467-5e51-becb-e3b7143f455e",
+        "filename": "Northstar services agreement (draft).txt",
+        "contentType": "text/plain",
+        "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "daysAgo": 24,
+        "isPinned": false,
+        "text": "Services agreement between RantAI and Northstar Studio\n\n1. Scope: SAML pilot onboarding for the Northstar design team.\n2. Term: six months.\n3. Fee: to be agreed.\n",
+        "sha256": "b45d82417a795a65b33771378e79933072483f6ffe7b64ad00e5a9c3606d43ab"
+      },
+      {
+        "id": "34b29841-d780-5321-95dd-425dd97b8be0",
+        "blobId": "0dc7e41d-971a-5dda-957a-fbfd5a146e2c",
+        "filename": "Northstar services agreement (signed).txt",
+        "contentType": "text/plain",
+        "createdBy": "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "daysAgo": 15,
+        "isPinned": true,
+        "text": "Services agreement between RantAI and Northstar Studio\n\n1. Scope: SAML pilot onboarding for the Northstar design team.\n2. Term: twelve months.\n3. Fee: USD 48,000 a year.\nSigned by both parties.\n",
+        "sha256": "e3987575c9006b9233eeb7b67e459a0f5fcb6d79b0caabd087cbb5c006923567"
+      },
+      {
+        "id": "df03968e-89fc-5459-b9d4-46a1403fa154",
+        "blobId": "66c0bfe0-bd16-5227-b7ea-66346da4a97e",
+        "filename": "Northstar services agreement.txt",
+        "contentType": "text/plain",
+        "createdBy": "cfee272a-fb45-51e4-ae97-94771712ebae",
+        "daysAgo": 3,
+        "isPinned": false,
+        "text": "Services agreement between RantAI and Northstar Studio\n\n1. Scope: SAML pilot onboarding for the Northstar design team.\n2. Term: twelve months.\n3. Fee: USD 48,000 a year.\n4. Addendum: two more pilot seats.\n",
+        "sha256": "447f672e2ce5c2bf4cca35c5a4f3a466e1fc66f3e9c4014efdc4b13599611854"
+      }
+    ]
+  },
+  {
+    "assetId": "3dc565a7-2828-50b7-ad24-d20f1e7156f5",
+    "title": "2027 operating budget.csv",
+    "spaceId": "65b745b4-94e0-54c3-973e-c8f7d9271ecb",
+    "ownerId": "d4cc8050-8209-5c02-b950-b6469d957f36",
+    "versions": [
+      {
+        "id": "f93912ff-4777-57b2-ba69-a1a875d36b27",
+        "blobId": "24547ea5-6fcf-5b6e-a9f0-84138fb48db4",
+        "filename": "2027 operating budget.csv",
+        "contentType": "text/csv",
+        "createdBy": "d4cc8050-8209-5c02-b950-b6469d957f36",
+        "daysAgo": 18,
+        "isPinned": false,
+        "text": "line,q1,q2,q3,q4\nsalaries,410000,410000,425000,425000\ncloud,62000,66000,70000,74000\n",
+        "sha256": "c697fcbd40e72ac5b24ee5411aedf2bcd965fc5585ea923595ba5a9b64bcdff9"
+      },
+      {
+        "id": "b908830f-0492-5c19-b8a6-2a42ee6e46b7",
+        "blobId": "98e6435d-dd0d-54dd-ae3e-7abe1f87748e",
+        "filename": "2027 operating budget.csv",
+        "contentType": "text/csv",
+        "createdBy": "cfee272a-fb45-51e4-ae97-94771712ebae",
+        "daysAgo": 9,
+        "isPinned": false,
+        "text": "line,q1,q2,q3,q4\nsalaries,410000,418000,431000,431000\ncloud,62000,66000,70000,74000\n",
+        "sha256": "4236d0e451f302f054972c9984a5a1c86adc67e7ae505c6654b7fadfb4bb06d1"
+      },
+      {
+        "id": "e9a1f726-a3b5-5ec5-9db5-0f80dbf09a9b",
+        "blobId": "888ef24e-c879-552f-8a10-b1dea30d92b5",
+        "filename": "2027 operating budget.csv",
+        "contentType": "text/csv",
+        "createdBy": "94bcde57-5863-5a56-8dac-48bc39c90cef",
+        "daysAgo": 2,
+        "isPinned": false,
+        "text": "line,q1,q2,q3,q4\nsalaries,410000,418000,431000,431000\ncloud,58000,61000,64000,67000\ntravel,12000,9000,9000,14000\n",
+        "sha256": "35c4c294b1e2fce98fbf04186faddd1990b75e4821a13b5f19999446d85c22f8"
+      }
+    ]
+  },
+  {
+    "assetId": "133d8e26-4031-5327-9eb3-7db2109b1739",
+    "title": "Studio meeting room.webp",
+    "spaceId": "00637132-63b1-519f-89a2-5521e22275b6",
+    "ownerId": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+    "versions": [
+      {
+        "id": "1bcbfbbd-b9e6-5d6e-bed9-0a80ba125733",
+        "blobId": "24666bc0-3b52-5e59-9539-9ce8763c2a0f",
+        "filename": "Studio meeting room.webp",
+        "contentType": "image/webp",
+        "createdBy": "784de967-6af3-5f40-9bb5-287dd2f528e8",
+        "daysAgo": 11,
+        "isPinned": false,
+        "photo": "room-a-1.webp",
+        "sha256": "1beebcfe071d4545c640a6e87bc5b9ed3f7f6eae15c8d04532125b0d8c48976e",
+        "sizeBytes": 3280
+      },
+      {
+        "id": "3be42495-5c38-57b9-b216-fa46b14121ee",
+        "blobId": "c77f8f0c-7ff1-528b-b2a1-853f8bbec5b7",
+        "filename": "Studio meeting room (new chairs).webp",
+        "contentType": "image/webp",
+        "createdBy": "bbe2cf7c-b6d5-565d-80bc-6c8ba52fdf2e",
+        "daysAgo": 4,
+        "isPinned": false,
+        "photo": "room-a-2.webp",
+        "sha256": "9cba61574fa5baab3c8bf78dfd0221f82e449b60f4ccf4263f498c384d8b8d20",
+        "sizeBytes": 3060
+      }
+    ]
+  }
+]

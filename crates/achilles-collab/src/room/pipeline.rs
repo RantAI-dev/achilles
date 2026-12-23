@@ -5,7 +5,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
-use achilles_crdt::{BlobCheckError, ChangeRecorder, CrdtAssetHandler, WireUpdate};
+use achilles_crdt::{
+    BlobCheckError, ChangeRecorder, CrdtAssetHandler, HandlerViolation, WireUpdate,
+};
 use uuid::Uuid;
 use yrs::updates::decoder::Decode;
 use yrs::{ClientID, IdSet, ReadTxn, StateVector, Transact, Update};
@@ -14,7 +16,7 @@ use super::{End, Flow, Live, Room, Sizes, doc};
 use crate::access::DocRole;
 use crate::protocol::{
     CLOSE_FORBIDDEN, CLOSE_INVALID_FRAME, CLOSE_MESSAGE_TOO_BIG, CLOSE_STALE_GENERATION,
-    CLOSE_TRY_AGAIN_LATER, Close,
+    CLOSE_TOO_COSTLY, CLOSE_TRY_AGAIN_LATER, Close,
 };
 
 const MIB: usize = 1 << 20;
@@ -44,6 +46,9 @@ enum Gate {
     /// they leave a clock gap, or they write another user's client id. Nothing was applied, so
     /// the room is not rebuilt. The reason is logged, never sent.
     Invalid(String),
+    /// The handler refused the work of the update. Nothing was applied, and the update is not
+    /// invalid: its sender keeps its document.
+    TooCostly,
     /// The update would take the document past its cap.
     TooBig,
     /// The apply refused the update; the document may hold part of it and must be rebuilt.
@@ -118,6 +123,11 @@ impl Room {
             Gate::Invalid(reason) => {
                 tracing::warn!(asset_id = %self.asset_id, reason, "update refused before its apply");
                 self.reject(conn, Close::coded(CLOSE_INVALID_FRAME));
+                return Flow::Continue;
+            }
+            Gate::TooCostly => {
+                tracing::warn!(asset_id = %self.asset_id, "update refused as too costly");
+                self.reject(conn, Close::coded(CLOSE_TOO_COSTLY));
                 return Flow::Continue;
             }
             Gate::TooBig => {
@@ -215,27 +225,34 @@ fn gate(
     if !owns(bindings, &known, &inserted, user) {
         return Gate::Invalid("client id of another user".to_owned());
     }
-    let fresh: Vec<ClientID> = inserted
+    let fresh: Vec<ClientID> = past(&known, &inserted).collect();
+    // What the room already holds adds nothing, such as an update sent again after a lost ACK.
+    let adds_content = past(&known, &update.insertions(false)).next().is_some();
+    if !fits(sizes, bytes.len(), adds_content, max_document_bytes, || {
+        doc::measure(&live.doc)
+    }) {
+        return Gate::TooBig;
+    }
+    match handler.check_update(&live.doc, &wire, &mut *live.state) {
+        Ok(()) => {}
+        Err(HandlerViolation::TooCostly) => return Gate::TooCostly,
+        Err(violation) => return Gate::Invalid(format!("handler check: {violation:?}")),
+    }
+    match apply_update(live, handler, update) {
+        Ok(applied) => Gate::Applied { applied, fresh },
+        Err(failure) => Gate::Refused(failure),
+    }
+}
+
+/// The clients of `inserted` with a clock the room does not have.
+fn past<'a>(known: &'a StateVector, inserted: &'a IdSet) -> impl Iterator<Item = ClientID> + 'a {
+    inserted
         .iter()
         .filter(|(client, ranges)| {
             let held = known.get(client);
             ranges.iter().any(|range| range.end > held)
         })
         .map(|(client, _)| *client)
-        .collect();
-    let adds_content = !update.insertions(false).is_empty();
-    if !fits(sizes, bytes.len(), adds_content, max_document_bytes, || {
-        doc::measure(&live.doc)
-    }) {
-        return Gate::TooBig;
-    }
-    if let Err(violation) = handler.check_update(&live.doc, &wire, &mut *live.state) {
-        return Gate::Invalid(format!("handler check: {violation:?}"));
-    }
-    match apply_update(live, handler, update) {
-        Ok(applied) => Gate::Applied { applied, fresh },
-        Err(failure) => Gate::Refused(failure),
-    }
 }
 
 /// True when no client the update writes has a clock gap against the room: its ranges joined
@@ -353,7 +370,10 @@ fn apply_update(
 mod tests {
     use std::cell::Cell;
 
-    use super::{Sizes, fits};
+    use yrs::updates::decoder::Decode;
+    use yrs::{Doc, ReadTxn, StateVector, Text, Transact, Update};
+
+    use super::{Sizes, fits, past};
 
     fn sizes(estimate: usize, real: usize, applied_since: usize, deleted_since: bool) -> Sizes {
         Sizes {
@@ -425,6 +445,32 @@ mod tests {
         assert!(accepted);
         assert_eq!(calls.get(), 0, "no encode happens for a non-adding update");
         assert_eq!(sizes.estimate, 20_000, "the estimate is untouched");
+    }
+
+    #[test]
+    #[allow(clippy::expect_used, reason = "tests")]
+    fn an_update_the_room_already_holds_adds_no_content() {
+        let writer = Doc::with_client_id(1);
+        let text = writer.get_or_insert_text("body");
+        let update = |from: &StateVector| {
+            let bytes = writer.transact().encode_state_as_update_v1(from);
+            Update::decode_v1(&bytes)
+                .expect("decodes")
+                .insertions(false)
+        };
+        text.insert(&mut writer.transact_mut(), 0, "one");
+        let first = update(&StateVector::default());
+        let known = writer.transact().state_vector();
+        assert!(past(&StateVector::default(), &first).next().is_some());
+        assert!(past(&known, &first).next().is_none());
+
+        // Half of it is new: that is content.
+        text.insert(&mut writer.transact_mut(), 3, " two");
+        assert!(
+            past(&known, &update(&StateVector::default()))
+                .next()
+                .is_some()
+        );
     }
 
     #[test]

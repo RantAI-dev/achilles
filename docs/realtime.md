@@ -71,6 +71,8 @@ socket above. It speaks binary frames: `[u8 tag][payload]`, every integer a Yjs 
 only the auth frame. The largest frame is `ACHILLES_CRDT_MAX_FRAME_BYTES` (default 1048576, range
 65536 to 16777216); a longer message closes the socket with `1009`.
 
+A Sheet uses this socket too; its document rules are in [sheets.md](sheets.md).
+
 Opening one:
 
 1. `POST /v1/crdt/{assetId}/ws-ticket` with the session cookie and the app's `Origin`, like
@@ -109,22 +111,25 @@ fetch the thread over HTTP ([doc-comments.md](doc-comments.md)), which refuses a
 role. It is a hint: the server drops it when the document has no open room or the member's queue is
 full, and another server process never hears of it. Refetch when you rejoin and on focus.
 
-After SYNC, send your own missing diff first — the update from the server's state vector to
-yours — and only then apply the server's diff and go live. Applying the server's diff first lets
-Yjs's format clean-up emit a delete for offline clocks the server does not have, which the server
-refuses with `4400`.
+After SYNC, send every queued update ([Sending your own edits](#sending-your-own-edits)) from the front in order, as its original bytes and never as a
+merged diff, and hold the server's SYNC diff and any UPDATE frames that arrive meanwhile until those
+queued updates are acknowledged. Only then apply the held diff and waiting updates in order and go
+live. New edits typed while draining go to the end of the queue and do not extend the wait. Applying
+the server's diff first lets Yjs's format clean-up emit a delete for offline clocks the server does
+not have, which the server refuses with `4400`.
 
 Close codes:
 
 | Code | Why | Client rule |
 |---|---|---|
-| 4400 | A malformed or out-of-order frame, or an update the document rules refuse. | Discard the local document and reload it from `GET .../state`. |
-| 4401 | A missing or malformed auth frame; a missing, expired, used, or wrongly scoped ticket; or a revoked session. | Get a new ticket and reconnect. |
-| 4403 | You lost view access, you may not write (a viewer's or commenter's UPDATE), or the asset has no handler. | Reconnect read-only if you can still view it, or stop. |
+| 4400 | A malformed or out-of-order frame, or an update the document rules refuse. | Do not reconnect automatically or resend queued updates. Move the queue to a recovery copy compared against a fresh `GET .../state` into a new document, show the fresh copy read-only, and rejoin only when the person chooses to continue editing. |
+| 4401 | A missing or malformed auth frame; a missing, expired, used, or wrongly scoped ticket; or a revoked session. | Stop reconnecting and keep the local document and queue. Check `GET /v1/auth/me` to tell a signed-out session from a refused connection, and rejoin only when the person retries. |
+| 4403 | You lost view access, you may not write (a viewer's or commenter's UPDATE), or the asset has no handler. | Move queued updates to a recovery copy and read `GET .../state` into a new document. Show it read-only without reconnecting (or drop the document and stop if `GET .../state` answers `403` or `404`). |
 | 4408 | Auth or HELLO did not arrive in time, or the socket went idle. | Reconnect. |
-| 4409 | The generation is not the document's, or the SYNC did not fit. `ERROR` says `conflict`, or `state_refetch` when the SYNC itself did not fit. | Fetch the state again. If its generation is the one you sent, merge it into your document, rejoin, and send your missing diff first after SYNC. If it is another generation, discard your local document, reload from the fetched state, and rejoin with the new generation. |
-| 4429 | Too many sockets or frames, or too many refused frames on this asset. | Back off, then reconnect. |
-| 1009 | A message longer than `ACHILLES_CRDT_MAX_FRAME_BYTES`. | Send smaller updates. |
+| 4409 | The generation is not the document's, or the SYNC did not fit. `ERROR` says `conflict`, or `state_refetch` when the SYNC itself did not fit. | Fetch `GET .../state`. If its generation matches the one you sent, keep the local document and queue without applying the fetched state yet, rejoin with the fetched state's vector in HELLO, send the queued updates in order first after SYNC, and then apply the fetched state and SYNC diff (waiting before retrying a second `state_refetch` in a row). If it is another generation, move queued updates to a recovery copy compared against the fetched state, load the fetched state into a new document, and rejoin with the new generation. |
+| 4413 | Applying the update costs more than the server spends on one document update. `ERROR` says `update_too_costly`. Nothing of it is stored. | Treat it like `4400`: stop reconnecting, move the queue to a recovery copy, reload `GET .../state` into a new document read-only, and rejoin only when the person continues editing. |
+| 4429 | Too many sockets or frames, or too many frames refused with `4400` or `4413` on this asset. | Back off, then reconnect. |
+| 1009 | A message longer than `ACHILLES_CRDT_MAX_FRAME_BYTES`, or an update past a size limit. | Treat it like `4400`: stop reconnecting, move the queue to a recovery copy, reload `GET .../state` into a new document read-only, and rejoin only when the person continues editing. |
 | 1013 | A dependency is down, or the room did not open. | Reconnect later. |
 | 1001 | The server is shutting down. | Reconnect later. |
 
@@ -150,6 +155,22 @@ Viewers and commenters join and sync but their UPDATEs close with `4403`; nobody
 uncommitted update. Presence is per document socket: awareness you send reaches the other
 members under your session's identity, and a member who leaves (or clears with an empty payload)
 reaches you with `state: null`.
+
+### Sending your own edits
+
+The server bounds the cost of one document update, so a client sends its edits as it made them.
+It keeps one queue of the edits that have no ACK yet.
+
+- Every update the document produces that did not come from the server goes into the queue, in the
+  order the document produced it: typing, undo, redo, updates that only delete, and updates another
+  tab of the same person handed over.
+- An entry leaves the queue on its ACK, or when a close code above moves the queue to a recovery copy.
+- Send each entry alone. Never join entries into one update, and never send one difference from the
+  server's state vector in their place.
+- The server does no format clean-up. A client cleans up its own document, and what that deletes is
+  an edit like any other, so it goes into the queue.
+- An update larger than a frame cannot be sent: do as for `1009`.
+- A client that meets a `44xx` code it does not know never sends the same update again.
 
 ## Load check, 2026-12-19
 

@@ -110,6 +110,10 @@ export interface BlobRecord {
   expiresAtMs: number;
   stagedBytes: Uint8Array | null;
   finalBytes: Uint8Array | null;
+  /** A `ready` upload in parts is held as a Blob, never as bytes: it may be far larger than memory. */
+  finalBlob?: Blob | null;
+  /** The first bytes of an image held as a Blob, for the dimension probe that cannot await. */
+  headBytes?: Uint8Array | null;
   /** The type `detectMediaType` found in the bytes at complete; null before that (room media reads it). */
   detectedType: string | null;
   /** Fixture blobs: where the bytes are fetched on first download, instead of being uploaded. */
@@ -130,14 +134,19 @@ export interface DownloadTokenRecord {
   disposition?: 'inline' | 'attachment';
   /** The clamped type the presigned URL signs; served instead of the declared type when set. */
   responseContentType?: string;
+  /** The name the download serves when it is not the blob's own, as a file version's is. */
+  filename?: string;
 }
 
 export interface WsTicketRecord {
   token: string;
   userId: string;
   orgId: string;
+  assetId: string | null;
   sessionKey: string;
   sessionToken: string | null;
+  /** The browser session's epoch at issue, or null for a cookie session. */
+  browserEpoch: number | null;
   origin: string | null;
   expiresAtMs: number;
 }
@@ -350,8 +359,10 @@ export class ChatStore {
     token: string;
     userId: string;
     orgId: string;
+    assetId?: string | null;
     sessionKey: string;
     sessionToken: string | null;
+    browserEpoch: number | null;
     origin: string | null;
   }): WsTicketRecord {
     const now = Date.now();
@@ -371,8 +382,10 @@ export class ChatStore {
       token: opts.token,
       userId: opts.userId,
       orgId: opts.orgId,
+      assetId: opts.assetId ?? null,
       sessionKey: opts.sessionKey,
       sessionToken: opts.sessionToken,
+      browserEpoch: opts.browserEpoch,
       origin: opts.origin,
       expiresAtMs: now + WS_TICKET_TTL_MS,
     };

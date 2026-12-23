@@ -80,7 +80,7 @@ describe('DriveUploadQueue', () => {
     const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
 
     await waitFor(queue, id, 'done');
-    const thumbnailCall = transport.calls.find((c) => c.path.endsWith('/thumbnail'));
+    const thumbnailCall = transport.calls.find((c) => c.path.split('?')[0].endsWith('/thumbnail'));
     expect(thumbnailCall?.rawBody?.contentType).toBe('image/webp');
   });
 
@@ -99,7 +99,7 @@ describe('DriveUploadQueue', () => {
 
     await waitFor(queue, id, 'done');
     expect(refreshed).toEqual(['attached', 'thumbnail']);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
   });
 
   test('no refresh when no thumbnail was made', async () => {
@@ -118,7 +118,7 @@ describe('DriveUploadQueue', () => {
 
     await waitFor(queue, id, 'done');
     expect(stored).toBe(0);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toEqual([]);
   });
 
   test('no refresh when storing the thumbnail failed', async () => {
@@ -163,9 +163,59 @@ describe('DriveUploadQueue', () => {
     const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
 
     await waitFor(queue, id, 'done');
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(2);
     expect(waits).toEqual([{ status: 503, retries: 0 }]);
     expect(refreshed).toEqual(['attached', 'thumbnail']);
+  });
+
+  test('the first thumbnail PUT and its retry both carry the version id of the attach answer', async () => {
+    const transport = new FakeTransport();
+    transport.thumbnailFailures = [new ApiError({ status: 500, code: 'internal', message: 'later' })];
+    let stored = 0;
+    const queue = new DriveUploadQueue({
+      transport,
+      external: new FakeExternal().fetch,
+      thumbnailRetryDelayMs: () => 0,
+      onThumbnailStored: () => {
+        stored += 1;
+      },
+      makeThumbnail: () => Promise.resolve(new Blob(['thumb'], { type: 'image/webp' })),
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    for (let i = 0; i < 200 && stored === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+    const path = '/v1/workspace/assets/asset-1/thumbnail?versionId=version-1';
+    expect(transport.calls.filter((c) => c.method === 'PUT').map((c) => c.path)).toEqual([path, path]);
+  });
+
+  test('an attach answer without a current version makes no thumbnail and sends none', async () => {
+    class UnversionedTransport extends FakeTransport {
+      override async request<T>(req: TransportRequest): Promise<T> {
+        const answer = await super.request<T>(req);
+        return req.path === '/v1/workspace/files' ? { ...answer, currentVersion: null } : answer;
+      }
+    }
+    const transport = new UnversionedTransport();
+    const seen = { made: 0, retried: 0 };
+    const queue = new DriveUploadQueue({
+      transport,
+      external: new FakeExternal().fetch,
+      thumbnailRetryDelayMs: () => {
+        seen.retried += 1;
+        return 0;
+      },
+      makeThumbnail: () => {
+        seen.made += 1;
+        return Promise.resolve(new Blob(['thumb'], { type: 'image/webp' }));
+      },
+    });
+    const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
+
+    await waitFor(queue, id, 'done');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(seen).toEqual({ made: 0, retried: 0 });
+    expect(transport.calls.filter((c) => c.method === 'PUT')).toEqual([]);
   });
 
   test('a thumbnail that fails once with a 500 is tried again and stored', async () => {
@@ -185,7 +235,7 @@ describe('DriveUploadQueue', () => {
     const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
 
     await waitFor(queue, id, 'done');
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(2);
     expect(stored).toBe(1);
   });
 
@@ -211,7 +261,7 @@ describe('DriveUploadQueue', () => {
     expect(done.assetId).toBe('asset-1');
     expect(done.error).toBeNull();
     // One first try and THUMBNAIL_MAX_RETRIES more, then it gives up: a fifth try would land.
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(THUMBNAIL_MAX_RETRIES + 1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(THUMBNAIL_MAX_RETRIES + 1);
     expect(stored).toBe(0);
   });
 
@@ -236,7 +286,7 @@ describe('DriveUploadQueue', () => {
       const [id] = queue.enqueue([source('photo.jpg', JPEG_BYTES, 'image/jpeg')], null);
 
       await waitFor(queue, id, 'done');
-      expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+      expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
       expect(stored).toBe(0);
     }
   });
@@ -271,9 +321,9 @@ describe('DriveUploadQueue', () => {
     queue.cancelAll();
     await waitFor(queue, id, 'done');
     expect(stored).toBe(0);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
   });
 
   test('a refused thumbnail retries in the background without holding the row or the batch', async () => {
@@ -315,12 +365,12 @@ describe('DriveUploadQueue', () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     expect(stored).toBe(1);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(2);
 
     // Ending the queue clears the pending retry timer: no late try, no late refresh.
     queue.cancelAll();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(2);
     expect(stored).toBe(1);
   });
 
@@ -334,7 +384,7 @@ describe('DriveUploadQueue', () => {
     retryHoldMs = 40;
 
     override async request<T>(req: TransportRequest): Promise<T> {
-      if (req.method === 'PUT' && req.path.endsWith('/thumbnail')) {
+      if (req.method === 'PUT' && req.path.split('?')[0].endsWith('/thumbnail')) {
         const attempt = (this.attempts.get(req.path) ?? 0) + 1;
         this.attempts.set(req.path, attempt);
         // The first try of every file meets the busy refusal; each retry is held
@@ -388,7 +438,7 @@ describe('DriveUploadQueue', () => {
 
     queue.cancelAll();
     await sleep(350);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
     expect(state.stored).toBe(0);
 
     // The queue stays usable: the next spawn gets the fresh lifecycle cancelAll installed.
@@ -396,7 +446,7 @@ describe('DriveUploadQueue', () => {
     await waitFor(queue, next, 'done');
     for (let i = 0; i < 200 && state.stored === 0; i += 1) await sleep(5);
     expect(state.stored).toBe(1);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(2);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(2);
   });
 
   test('cancelAll stops a detached thumbnail retry whose row was dismissed', async () => {
@@ -406,7 +456,7 @@ describe('DriveUploadQueue', () => {
     queue.dismiss(id);
     queue.cancelAll();
     await sleep(350);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
     expect(state.stored).toBe(0);
   });
 
@@ -434,7 +484,7 @@ describe('DriveUploadQueue', () => {
     expect(transport.retryPeak).toBeLessThanOrEqual(2);
     expect([...transport.attempts.values()]).toHaveLength(32);
     expect([...transport.attempts.values()].every((n) => n === 2)).toBe(true);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(32);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(32);
   });
 
   test('cancelAll drops retries still queued for a retry slot', async () => {
@@ -496,7 +546,7 @@ describe('DriveUploadQueue', () => {
     releaseThumbnail();
     await waitFor(queue, id, 'done');
     expect(stored).toBe(0);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toEqual([]);
   });
 
   test('a thumbnailStored throw after the store still settles done', async () => {
@@ -616,7 +666,7 @@ describe('DriveUploadQueue', () => {
     const done = await waitFor(queue, id, 'done');
     expect(done.assetId).toBe('asset-1');
     expect(transport.deletes).toEqual([]);
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toEqual([]);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toEqual([]);
   });
 
   test('no refresh when the queue is aborted while the thumbnail PUT is in flight', async () => {
@@ -639,10 +689,10 @@ describe('DriveUploadQueue', () => {
     // The PUT has started and is held at the gate; aborting the queue now still lets this
     // fake PUT land, so only the queue's post-store abort check can hold the refresh back.
     for (let i = 0; i < 200; i += 1) {
-      if (transport.calls.some((c) => c.path.endsWith('/thumbnail'))) break;
+      if (transport.calls.some((c) => c.path.split('?')[0].endsWith('/thumbnail'))) break;
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
-    expect(transport.calls.filter((c) => c.path.endsWith('/thumbnail'))).toHaveLength(1);
+    expect(transport.calls.filter((c) => c.path.split('?')[0].endsWith('/thumbnail'))).toHaveLength(1);
 
     queue.cancelAll();
     releasePut();

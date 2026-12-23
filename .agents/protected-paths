@@ -160,13 +160,27 @@
 ^crates/achilles-doc-codec/tests/acceptance\.rs$
 ^apps/web/src/lib/__tests__/fixtures/doc-(extract|markdown|validate|y)-cases\.json$
 
+# W4-7 acceptance tests of the shared office package module, written before the build.
+^crates/achilles-office/tests/ooxml/
+
 # W4-6 acceptance tests of the sheet codec, written before the build.
 ^crates/achilles-sheet-codec/tests/(formula|resolve)\.rs$
+
+# W4-7 acceptance tests of the slide codec, written before the build.
+^crates/achilles-slide-codec/tests/(documented|values|positions|keys|hostile|adapters)\.rs$
+^crates/achilles-slide-codec/tests/support/
 
 # W4-6 acceptance tests of the sheet handler, their builders and the first content of a sheet.
 ^crates/achilles-sheets/tests/(grammar|structure)\.rs$
 ^crates/achilles-sheets/tests/limits\.rs$
 ^crates/achilles-sheets/tests/(support|fixtures)/
+^crates/achilles-sheets/tests/(fixtures|projection)\.rs$
+^apps/web/src/lib/__tests__/fixtures/sheet-doc-cases\.json$
+^tests/contract/crdt-sheet\.contract\.test\.ts$
+^crates/achilles-server/tests/sheet_document_pg\.rs$
+# Acceptance tests of the sheet calculation and the cases both languages read, written before the build.
+^crates/achilles-sheet-calc/tests/
+^apps/web/src/lib/__tests__/fixtures/sheet-calc-cases\.json$
 
 # WebAssembly pipeline acceptance test, written by the lead before the build.
 ^apps/web/src/lib/__tests__/docCodecWasm\.test\.ts$
@@ -220,6 +234,11 @@
 ^crates/achilles-docs/tests/(acceptance|blobs_pg|honest|hostile)\.rs$
 ^crates/achilles-docs/tests/fixtures/
 
+# Acceptance tests of the bound on the work of one document update, written before the build.
+^crates/achilles-docs/tests/(update_cost|honest_session)\.rs$
+^crates/achilles-docs/tests/cost_support/
+^crates/achilles-collab/tests/too_costly\.rs$
+
 # W4-4 Docs comments: the two migrations and the acceptance tests, written before the build.
 ^migrations/2027012409(0000_doc_comments|0100_notifications_doc_comment_index)\.sql$
 ^tests/contract/doc-comments(-[a-z]+)?(\.contract\.test)?\.ts$
@@ -242,5 +261,11 @@
 
 # Document sync client: the acceptance tests and their fake server, written before the build.
 ^apps/web/src/lib/docSync/__tests__/(closeTable|convergence|fakeRoom\.selftest|frames|interrupted|join|limit|presence|queue|reconnect|restore|sessions|unsent)\.test\.ts$
+^apps/web/src/api/__tests__/doc(Runtime|Socket)\.test\.ts$
+^apps/web/src/demo/__tests__/doc(Rules|Socket)\.test\.ts$
 ^apps/web/src/lib/docSync/__tests__/support/
 ^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$
+
+# File version history acceptance tests, written before the build (contract tests are under tests/contract/).
+^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
+^crates/achilles-server/tests/file_versions_pg(\.rs$|/)

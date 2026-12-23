@@ -3,10 +3,9 @@
 //! yrs does: what a split copies, the block list entries moved when blocks are split and joined,
 //! and the blocks walked to place each new one.
 //!
-//! What a deleted nested type takes with it is not counted: a handler that lets structure be
-//! deleted has to bound that itself.
+//! A deleted nested type takes all it holds with it, which is counted as if the update named it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::places::{NominalPlace, PlaceIndex, Resolution};
 use crate::wire::{Wid, WireBlock, WireContent, WireUpdate};
@@ -15,10 +14,12 @@ mod cuts;
 mod deletes;
 mod index;
 mod joins;
+mod reach;
 mod walks;
 
 pub use index::{BlockIndex, StagedBlocks};
-use index::{ClientBlocks, follows, keyed, last_id};
+use index::{ClientBlocks, Left, Start, keyed, last_id, parent_of};
+use reach::Reach;
 
 /// Block list entries that move in the time one item is copied.
 const MOVES_PER_COPY: u64 = 16;
@@ -40,14 +41,32 @@ struct New<'a> {
     /// The left origin yrs integrates it with: for a block the document holds the start of, the
     /// last clock it holds.
     origin: Option<Wid>,
+    left: Left,
     place: Option<u64>,
+    /// The nested type it is in.
+    parent: Option<Wid>,
     keyed: bool,
     /// Whether this apply leaves its first clock deleted, and its last one. Entries of one key
     /// count as deleted: all but one are.
     deleted: bool,
     deleted_last: bool,
-    /// Whether its parent is deleted, so that yrs collects it.
+    /// Whether a type it is in is deleted, so that yrs collects it.
     collected: bool,
+}
+
+impl New<'_> {
+    fn id(&self) -> Wid {
+        Wid::new(self.block.id.client, self.start)
+    }
+
+    /// The origin it shares with the blocks yrs may walk to place it.
+    fn shared(&self) -> Option<Left> {
+        self.left.shared(self.id())
+    }
+
+    fn right(&self) -> Option<Wid> {
+        self.block.item().and_then(|item| item.right_origin)
+    }
 }
 
 /// The new blocks and cuts of one place.
@@ -65,9 +84,12 @@ struct Count<'a, F> {
     limit: u64,
     copies: u64,
     moved: u64,
+    /// The bytes of strings copied, kept whole so that short ones are not each rounded to none.
+    chars: u64,
     /// The length, once the update is in, of the block list of each client the update names.
     lists: HashMap<u64, u64>,
     added: HashMap<u64, Added>,
+    reach: Reach,
     staged: StagedBlocks,
 }
 
@@ -93,19 +115,24 @@ pub fn check_update_cost(
         limit,
         copies: 0,
         moved: 0,
+        chars: 0,
         lists: HashMap::new(),
         added: HashMap::new(),
+        reach: Reach::default(),
         staged: StagedBlocks::default(),
     };
     count.lists();
-    let new = count.new_blocks(resolution);
+    let mut new = count.new_blocks(resolution);
+    count.reach = count.reach(&new);
+    count.delete_lists();
+    count.collect(&mut new);
     count.cuts(&new)?;
     count.deletes()?;
     count.walks(&new)?;
     count.joins(&new)?;
     #[cfg(test)]
     {
-        count.staged.cost = count.copies + count.moved / MOVES_PER_COPY;
+        count.staged.cost = count.cost();
         count.staged.clients_read = count.lists.len();
     }
     Ok(count.staged)
@@ -115,10 +142,22 @@ impl<'a, F: Fn(Wid) -> u64> Count<'a, F> {
     fn spend(&mut self, copies: u64, moved: u64) -> Result<(), UpdateTooCostly> {
         self.copies = self.copies.saturating_add(copies);
         self.moved = self.moved.saturating_add(moved);
-        if self.copies.saturating_add(self.moved / MOVES_PER_COPY) > self.limit {
+        if self.cost() > self.limit {
             return Err(UpdateTooCostly);
         }
         Ok(())
+    }
+
+    /// Copies `bytes` of strings.
+    fn spend_chars(&mut self, bytes: u64) -> Result<(), UpdateTooCostly> {
+        self.chars = self.chars.saturating_add(bytes);
+        self.spend(0, 0)
+    }
+
+    fn cost(&self) -> u64 {
+        let moves = self.moved / MOVES_PER_COPY;
+        let chars = self.chars / CHARS_PER_COPY;
+        self.copies.saturating_add(moves).saturating_add(chars)
     }
 
     fn client(&self, client: u64) -> Option<&'a ClientBlocks> {
@@ -149,9 +188,35 @@ impl<'a, F: Fn(Wid) -> u64> Count<'a, F> {
         for entry in &update.clients {
             self.grow_list(entry.client, entry.blocks.len() as u64);
         }
-        // A delete range adds at most a cut at each end.
-        for entry in &update.delete_set {
-            self.grow_list(entry.client, 2 * entry.ranges.len() as u64);
+    }
+
+    /// A delete range adds at most a cut at each end.
+    fn delete_lists(&mut self) {
+        let ranges = std::mem::take(&mut self.reach.ranges);
+        for (&client, ranges) in &ranges {
+            self.grow_list(client, 2 * ranges.len() as u64);
+        }
+        self.reach.ranges = ranges;
+    }
+
+    /// Marks the new blocks that are in a deleted type, however deep.
+    fn collect(&self, new: &mut [New<'_>]) {
+        let types: HashMap<Wid, Option<Wid>> =
+            new.iter().map(|new| (new.block.id, new.parent)).collect();
+        for new in new {
+            let mut parent = new.parent;
+            // Short: the resolution refuses a new type nested past `MAX_NEW_TYPE_DEPTH`.
+            let mut seen = HashSet::new();
+            while let Some(held) = parent.filter(|held| seen.insert(*held)) {
+                if self.reach.contains(held) || self.blocks.deleted(held) {
+                    new.collected = true;
+                    break;
+                }
+                parent = match types.get(&held) {
+                    Some(&above) => above,
+                    None => self.places.nominal_at(held).as_ref().and_then(parent_of),
+                };
+            }
         }
     }
 
@@ -171,17 +236,27 @@ impl<'a, F: Fn(Wid) -> u64> Count<'a, F> {
                 self.added.entry(place).or_default().new += 1;
                 self.staged.places.push(place);
                 if keyed {
+                    if parent_of(&resolved.nominal).is_some() {
+                        self.staged.keys.push(Wid::new(block.id.client, start));
+                    }
                     self.staged.entries.push((place, last_id(block)));
                 }
             }
             let trimmed = start > block.id.clock;
-            let follows = trimmed || follows(block);
+            let left = if trimmed {
+                Left::Prev
+            } else {
+                Left::of(block, place)
+            };
+            let parent = block.item().and_then(|_| parent_of(&resolved.nominal));
             let origin = if trimmed {
                 Some(Wid::new(block.id.client, start - 1))
             } else {
                 block.item().and_then(|item| item.origin)
             };
-            self.staged.starts.push((block.id.client, start, follows));
+            let id = Wid::new(block.id.client, start);
+            let right = block.item().and_then(|item| item.right_origin);
+            self.staged.starts.push((id, Start { left, right }, parent));
             self.staged.ends.push((block.id.client, block.end_clock()));
             // yrs deletes a block of deleted content as it takes it in, named or not.
             let content = block.item().map(|item| &item.content);
@@ -189,18 +264,14 @@ impl<'a, F: Fn(Wid) -> u64> Count<'a, F> {
             let named = |clock| self.update.delete_contains(block.id.client, clock);
             let deleted = born_deleted || named(start);
             let deleted_last = born_deleted || named(block.end_clock().saturating_sub(1));
-            let collected = block.item().is_none()
-                || resolved.exact == NominalPlace::Collected
-                || matches!(
-                    &resolved.nominal,
-                    NominalPlace::Child { parent, .. }
-                        if self.update.delete_contains(parent.client, parent.clock)
-                );
+            let collected = block.item().is_none() || resolved.exact == NominalPlace::Collected;
             new.push(New {
                 block,
                 start,
                 origin,
+                left,
                 place,
+                parent,
                 keyed,
                 deleted,
                 deleted_last,

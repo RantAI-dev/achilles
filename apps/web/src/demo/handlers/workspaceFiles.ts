@@ -1,3 +1,4 @@
+import { createBlobFieldErrors, createBlobShapeErrors, newBlobFields } from '../blobFields';
 import type { BlobRecord } from '../chatStore';
 import {
   collectUnknownFields,
@@ -9,18 +10,15 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
-import { detectMediaType, isGifBytes } from '../../lib/mediaSniff';
+import { type FileVersionRecord, NEW_VERSION_FACTS } from '../fileVersionsStore';
 import { randomUuid } from '../../lib/randomUuid';
+import { sniffFileType } from '../sniffFileType';
 import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
 import { readWorkspaceBody } from '../workspaceBody';
 import { type CallerContext, type RequestContext, resolveCaller } from './auth';
 import {
-  computeSha256Hex,
   contentDisposition,
-  createBlobFieldErrors,
-  createBlobShapeErrors,
   MAX_SIZE_BYTES,
-  newBlobFields,
   storePendingBlob,
   toBlobResource,
 } from './blobs';
@@ -35,70 +33,27 @@ import {
   standingQualifies,
 } from '../workspaceShareLinkAccess';
 import { stringField, stringTypeErrors } from './workspaceShareLinks';
-import { withinThumbnailCap } from './workspaceImageDims';
 
 const WORKSPACE_CREATE_KEYS = new Set(['filename', 'contentType', 'sizeBytes', 'sha256', 'spaceId', 'assetId']);
 const ATTACH_KEYS = new Set(['blobId', 'spaceId', 'title']);
-const THUMBNAIL_MAX_BYTES = 262_144;
 const DOWNLOAD_TTL_MS = 300 * 1000;
-const UPLOAD_TTL_MS = 900 * 1000;
 
-function invalid(requestId: string, errors: FieldError[]): Response {
+export function invalid(requestId: string, errors: FieldError[]): Response {
   return errorResponse('invalid_request', requestId, { errors });
 }
 
-function storageLimit(requestId: string): Response {
+export function storageLimit(requestId: string): Response {
   return errorResponse('workspace_storage_limit_reached', requestId);
 }
 
-function asciiAt(bytes: Uint8Array, at: number, length: number): string {
-  return bytes.length >= at + length ? String.fromCharCode(...bytes.subarray(at, at + length)) : '';
-}
-
-/** crates/achilles-blobs/src/sniff.rs is_mpeg_audio: an ID3 tag or a valid MPEG frame sync. */
-function isMpegAudio(bytes: Uint8Array): boolean {
-  if (asciiAt(bytes, 0, 3) === 'ID3') return true;
-  if (bytes.length < 3) return false;
-  const layer = (bytes[1] >> 1) & 0x03;
-  return (
-    bytes[0] === 0xff &&
-    bytes[1] !== 0xd8 &&
-    (bytes[1] & 0xe0) === 0xe0 &&
-    ((bytes[1] >> 3) & 0x03) !== 0b01 &&
-    (layer === 0b01 || layer === 0b10) &&
-    (bytes[2] >> 4) !== 0x0f &&
-    ((bytes[2] >> 2) & 0x03) !== 0b11
-  );
-}
-
-/**
- * The type sniffed from a blob's bytes: `detectMediaType` plus the `detect_file` extras it
- * misses (GIF, PDF, and the audio types), in the server's order.
- */
+/** A blob's type as sniffed: what complete or the check stored, else read off the held bytes. */
 export function detectedTypeOf(blob: BlobRecord): string | null {
   if (blob.detectedType) return blob.detectedType;
   const bytes = blob.finalBytes ?? blob.stagedBytes;
-  if (!bytes) return null;
-  const sniffed = detectMediaType(bytes);
-  if (sniffed) return sniffed;
-  // sniff.rs detect_file: an ftyp box the five-type sniff rejects never falls through,
-  // except the audio brand `M4A `.
-  if (asciiAt(bytes, 4, 4) === 'ftyp') {
-    return asciiAt(bytes, 8, 4) === 'M4A ' ? 'audio/mp4' : null;
-  }
-  // crates/achilles-blobs/src/sniff.rs:73-75 detect_file names a PDF the five-type sniff misses.
-  const pdf =
-    bytes.length >= 5 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2d;
-  if (pdf) return 'application/pdf';
-  if (isGifBytes(bytes)) return 'image/gif';
-  // sniff.rs detect_file audio: OggS, RIFF/WAVE, then MPEG audio.
-  if (asciiAt(bytes, 0, 4) === 'OggS') return 'audio/ogg';
-  if (asciiAt(bytes, 0, 4) === 'RIFF' && asciiAt(bytes, 8, 4) === 'WAVE') return 'audio/wav';
-  if (isMpegAudio(bytes)) return 'audio/mpeg';
-  return null;
+  return bytes ? sniffFileType(bytes) : null;
 }
 
-function parseTargetId(
+export function parseTargetId(
   raw: unknown,
   field: string,
   requestId: string
@@ -111,6 +66,16 @@ function parseTargetId(
     };
   }
   return { ok: true, id: raw };
+}
+
+/** Whether the caller may upload into `spaceId`, or into their own Drive when it is null. */
+export function uploadSpaceRefusal(ctx: RequestContext, caller: CallerContext, spaceId: string | null): Response | null {
+  if (spaceId === null) {
+    return caller.role === 'guest' ? errorResponse('permission_denied', ctx.requestId) : null;
+  }
+  const seen = viewedSpace(ctx, caller, spaceId);
+  if (!seen) return errorResponse('not_found', ctx.requestId);
+  return seen.rel.editor ? null : errorResponse('permission_denied', ctx.requestId);
 }
 
 // crates/achilles-server/src/workspace/files.rs create_workspace_upload, and
@@ -145,12 +110,9 @@ export async function handleCreateWorkspaceUpload(ctx: RequestContext): Promise<
     if (role !== 'owner' && role !== 'editor') return errorResponse('permission_denied', ctx.requestId);
     if (asset.kind !== 'doc' && asset.kind !== 'slide') return errorResponse('conflict', ctx.requestId);
     if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
-  } else if (spaceParsed.id !== null) {
-    const seen = viewedSpace(ctx, caller, spaceParsed.id);
-    if (!seen) return errorResponse('not_found', ctx.requestId);
-    if (!seen.rel.editor) return errorResponse('permission_denied', ctx.requestId);
-  } else if (caller.role === 'guest') {
-    return errorResponse('permission_denied', ctx.requestId);
+  } else {
+    const refusal = uploadSpaceRefusal(ctx, caller, spaceParsed.id);
+    if (refusal) return refusal;
   }
 
   const fieldErrors = createBlobFieldErrors(obj);
@@ -260,8 +222,11 @@ export async function handleAttachWorkspaceFile(ctx: RequestContext): Promise<Re
     versionNumber: 1,
     blobId,
     thumbnailBlobId: null,
+    filename: blob.filename,
     createdBy: caller.userId,
     createdAt: now,
+    ...NEW_VERSION_FACTS,
+    uploadedBlobId: null,
   });
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', asset.id);
   ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', asset.id, {
@@ -270,92 +235,6 @@ export async function handleAttachWorkspaceFile(ctx: RequestContext): Promise<Re
     sizeBytes: blob.sizeBytes,
   });
   return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 201, ctx.requestId);
-}
-
-async function readBodyBytes(init: RequestInit): Promise<Uint8Array> {
-  if (init.body === undefined || init.body === null) return new Uint8Array(0);
-  return new Uint8Array(await new Response(init.body).arrayBuffer());
-}
-
-// crates/achilles-server/src/workspace/files.rs set_asset_thumbnail (permission before the body
-// is read, the byte cap while reading, then type and dimensions on /body), and
-// crates/achilles-workspace/src/files/thumbnail.rs:30-80 prepare_thumbnail.
-export async function handleSetAssetThumbnail(ctx: RequestContext): Promise<Response> {
-  const auth = resolveCaller(ctx, ctx.init.headers, ctx.requestId);
-  if (!auth.ok) return auth.response;
-  const caller = auth.caller;
-  const assetId = parseUuid(ctx.params.assetId ?? '');
-  if (!assetId) {
-    return invalid(ctx.requestId, [fieldError('/assetId', 'invalid', 'Use a valid UUID.')]);
-  }
-  const asset = viewedAsset(ctx.store, caller, assetId);
-  if (!asset) return errorResponse('not_found', ctx.requestId);
-  const role = assetAccess(ctx.store, asset, caller).role;
-  if (role !== 'owner' && role !== 'editor') return errorResponse('permission_denied', ctx.requestId);
-  if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
-  if (asset.kind !== 'file') return errorResponse('conflict', ctx.requestId);
-  const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
-  if (!version) return errorResponse('conflict', ctx.requestId);
-  const fileBlob = ctx.store.chat.blobs.get(version.blobId);
-  const detected = fileBlob ? detectedTypeOf(fileBlob) : null;
-  if (!detected || !detected.startsWith('image/')) return errorResponse('conflict', ctx.requestId);
-
-  const bytes = await readBodyBytes(ctx.init);
-  if (bytes.byteLength > THUMBNAIL_MAX_BYTES) {
-    return errorResponse('payload_too_large', ctx.requestId);
-  }
-  const declared = (new Headers(ctx.init.headers).get('content-type') ?? '')
-    .split(';')[0]
-    .trim()
-    .toLowerCase();
-  const sniffed = detectMediaType(bytes);
-  const typeMatches =
-    (sniffed === 'image/webp' || sniffed === 'image/jpeg') && sniffed === declared;
-  if (!typeMatches || !withinThumbnailCap(bytes)) {
-    return invalid(ctx.requestId, [
-      fieldError('/body', 'invalid', 'Thumbnail must be a WebP or JPEG image no larger than 400 by 400 pixels.'),
-    ]);
-  }
-  if (!ctx.store.workspaceFiles.fitsAfterPrune(ctx.store, caller.orgId, bytes.byteLength)) {
-    return storageLimit(ctx.requestId);
-  }
-
-  const nowMs = Date.now();
-  const thumbnailId = randomUuid();
-  const thumbnail: BlobRecord = {
-    id: thumbnailId,
-    orgId: caller.orgId,
-    ownerUserId: caller.userId,
-    filename: declared === 'image/webp' ? 'thumbnail.webp' : 'thumbnail.jpg',
-    contentType: declared,
-    sizeBytes: bytes.byteLength,
-    sha256: await computeSha256Hex(bytes),
-    status: 'ready',
-    createdAt: new Date(nowMs).toISOString(),
-    uploadedAt: new Date(nowMs).toISOString(),
-    expiresAt: new Date(nowMs + UPLOAD_TTL_MS).toISOString(),
-    expiresAtMs: nowMs + UPLOAD_TTL_MS,
-    stagedBytes: null,
-    finalBytes: bytes,
-    detectedType: declared,
-    sourceUrl: null,
-  };
-  ctx.store.chat.blobs.set(thumbnailId, thumbnail);
-  const replacedThumbnailId = version.thumbnailBlobId;
-  version.thumbnailBlobId = thumbnailId;
-  if (replacedThumbnailId !== null) {
-    // The server drops the replaced thumbnail's refs row and schedules its reclaim only when no
-    // version still references the blob (a duplicate copies the version onto the same blob).
-    const stillReferenced = [...ctx.store.workspaceFiles.versionsByAsset.values()].some(
-      (other) => other.blobId === replacedThumbnailId || other.thumbnailBlobId === replacedThumbnailId
-    );
-    if (!stillReferenced) {
-      ctx.store.chat.blobs.delete(replacedThumbnailId);
-      ctx.store.workspaceFiles.recordReclaim(caller.orgId, replacedThumbnailId);
-    }
-  }
-  ctx.store.audit(caller.orgId, 'workspace.thumbnail_set', 'asset', asset.id);
-  return jsonResponse(toAssetResponse(ctx.store, asset, caller, { detail: true }), 200, ctx.requestId);
 }
 
 // crates/achilles-blobs/src/mime_policy.rs:34-47 PREVIEW_ALLOWLIST (the twelve types a download
@@ -391,12 +270,12 @@ function clampDisposition(
     : 'attachment';
 }
 
-type ParsedDownloadField =
+export type ParsedDownloadField =
   | { ok: true; raw: string | undefined }
   | { ok: false; response: Response };
 
 /** downloads.rs parse_variant: `file` by default, or `thumbnail`. */
-function parseDownloadVariant(raw: string | undefined, requestId: string): ParsedDownloadField {
+export function parseDownloadVariant(raw: string | undefined, requestId: string): ParsedDownloadField {
   if (raw !== undefined && raw !== 'file' && raw !== 'thumbnail') {
     return {
       ok: false,
@@ -407,7 +286,7 @@ function parseDownloadVariant(raw: string | undefined, requestId: string): Parse
 }
 
 /** downloads.rs parse_disposition: `attachment` by default, or `inline` (clamped when signed). */
-function parseDownloadDisposition(raw: string | undefined, requestId: string): ParsedDownloadField {
+export function parseDownloadDisposition(raw: string | undefined, requestId: string): ParsedDownloadField {
   if (raw !== undefined && raw !== 'attachment' && raw !== 'inline') {
     return {
       ok: false,
@@ -419,7 +298,7 @@ function parseDownloadDisposition(raw: string | undefined, requestId: string): P
   return { ok: true, raw };
 }
 
-type ResolvedFileBlob = { ok: true; blob: BlobRecord } | { ok: false; response: Response };
+type ResolvedFileBlob = { ok: true; blob: BlobRecord; filename: string } | { ok: false; response: Response };
 
 /**
  * files/download.rs resolve_blob beside the caller's own trashed check: not a live file with
@@ -431,12 +310,21 @@ function resolveFileBlob(ctx: RequestContext, assetId: string, variantRaw: strin
   if (!asset || asset.kind !== 'file') return { ok: false, response: errorResponse('conflict', ctx.requestId) };
   const version = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
   if (!version) return { ok: false, response: errorResponse('conflict', ctx.requestId) };
+  return resolveVersionBlob(ctx, version, variantRaw);
+}
+
+/** The blob and filename one version's download serves: a thumbnail keeps its own name. */
+export function resolveVersionBlob(
+  ctx: RequestContext,
+  version: FileVersionRecord,
+  variantRaw: string | undefined,
+): ResolvedFileBlob {
   const targetBlobId = variantRaw === 'thumbnail' ? version.thumbnailBlobId : version.blobId;
   if (targetBlobId === null) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   const blob = ctx.store.chat.blobs.get(targetBlobId);
   if (!blob) return { ok: false, response: errorResponse('not_found', ctx.requestId) };
   if (blob.status !== 'ready') return { ok: false, response: errorResponse('conflict', ctx.requestId) };
-  return { ok: true, blob };
+  return { ok: true, blob, filename: variantRaw === 'thumbnail' ? blob.filename : version.filename };
 }
 
 /** downloads.rs issue_download: mint the presigned answer and audit it, with the link when one opened it. */
@@ -446,6 +334,7 @@ export function issueFileDownload(
   blob: BlobRecord,
   dispositionRaw: string | undefined,
   shareLinkId: string | null,
+  filename: string = blob.filename,
 ): Response {
   const nowMs = Date.now();
   const expiresAtMs = nowMs + DOWNLOAD_TTL_MS;
@@ -459,6 +348,7 @@ export function issueFileDownload(
     expiresAtMs,
     disposition,
     responseContentType: signedType,
+    filename,
   });
   ctx.store.audit(
     caller.orgId,
@@ -472,7 +362,7 @@ export function issueFileDownload(
   const signedQuery = new URLSearchParams({
     token,
     'X-Amz-Expires': '300',
-    'response-content-disposition': contentDisposition(blob.filename, disposition),
+    'response-content-disposition': contentDisposition(filename, disposition),
     'response-content-type': signedType,
     'response-cache-control': 'private, no-store',
   });
@@ -480,7 +370,7 @@ export function issueFileDownload(
     {
       url: `https://blobs.demo.invalid/demo-downloads/${blob.id}?${signedQuery}`,
       expiresAt: new Date(expiresAtMs).toISOString(),
-      filename: blob.filename,
+      filename,
       // The JSON answers the declared type (downloads.rs FileDownloadResponse copies
       // blob.content_type), never the sniff or the storage clamp signed into the URL.
       contentType: blob.contentType,
@@ -515,7 +405,7 @@ export function handleDownloadAssetFile(ctx: RequestContext): Response {
   if (asset.trashedAt !== null) return errorResponse('asset_trashed', ctx.requestId);
   const resolved = resolveFileBlob(ctx, asset.id, variant.raw);
   if (!resolved.ok) return resolved.response;
-  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, null);
+  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, null, resolved.filename);
 }
 
 const SHARE_LINK_DOWNLOAD_KEYS = new Set(['token', 'linkId', 'variant', 'disposition']);
@@ -596,5 +486,5 @@ export async function handleDownloadShareLinkFile(ctx: RequestContext): Promise<
   if (!resolved.ok) return resolved.response;
   // Only a token open records a use: the server's link_access_by_id (share_links/access.rs) does not.
   if (linkId === null) recordShareLinkUse(ctx.store, caller.orgId, link.id, caller.userId);
-  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, link.id);
+  return issueFileDownload(ctx, caller, resolved.blob, disposition.raw, link.id, resolved.filename);
 }

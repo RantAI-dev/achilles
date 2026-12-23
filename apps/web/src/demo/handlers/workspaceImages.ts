@@ -48,7 +48,7 @@ function pastedImage(
 
 /** The pixel size from the object's head, or null when it is not a raster image within the cap. */
 function probeSize(blob: BlobRecord): { width: number; height: number } | null {
-  const size = imageDimensions((blob.finalBytes ?? new Uint8Array(0)).subarray(0, HEAD_MAX_BYTES));
+  const size = imageDimensions((blob.finalBytes ?? blob.headBytes ?? new Uint8Array(0)).subarray(0, HEAD_MAX_BYTES));
   if (!size) return null;
   const { width, height } = size;
   return width >= 1 && width <= MAX_SIDE_PX && height >= 1 && height <= MAX_SIDE_PX ? size : null;
@@ -67,10 +67,7 @@ function countImage(ctx: RequestContext, caller: CallerContext, blob: BlobRecord
     reservation.expiresAtMs = Math.max(reservation.expiresAtMs, expiresAtMs);
     return true;
   }
-  const referenced = [...files.versionsByAsset.values()].some(
-    (version) => version.orgId === caller.orgId && (version.blobId === blob.id || version.thumbnailBlobId === blob.id),
-  );
-  if (referenced) return true;
+  if (files.holds(caller.orgId, blob.id)) return true;
   if (!files.fitsAfterPrune(ctx.store, caller.orgId, blob.sizeBytes)) return false;
   files.reservations.set(blob.id, { orgId: caller.orgId, blobId: blob.id, sizeBytes: blob.sizeBytes, expiresAtMs });
   return true;

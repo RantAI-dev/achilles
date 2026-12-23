@@ -303,8 +303,8 @@ describe('PUT thumbnail (copies workspace-files 18)', () => {
     });
   }
 
-  function putThumbnail(fetch: Fetch, cookie: string, assetId: string, declared: string, bytes: Uint8Array) {
-    return fetch(`/v1/workspace/assets/${assetId}/thumbnail`, {
+  function putThumbnail(fetch: Fetch, cookie: string, assetId: string, declared: string, bytes: Uint8Array, query = '') {
+    return fetch(`/v1/workspace/assets/${assetId}/thumbnail${query}`, {
       method: 'PUT',
       headers: { cookie, 'content-type': declared },
       body: bytes,
@@ -357,6 +357,59 @@ describe('PUT thumbnail (copies workspace-files 18)', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { currentVersion: { hasThumbnail: boolean } | null };
     expect(body.currentVersion?.hasThumbnail).toBe(true);
+  });
+
+  test('a versionId that is not the current version is 409 conflict (copies workspace-file-versions)', async () => {
+    const { fetch, store } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await photoFile(fetch, alex);
+    const current = store.workspaceFiles.versionsByAsset.get(asset.id)!.id;
+    const put = (versionId: string) =>
+      putThumbnail(fetch, alex, asset.id, 'image/jpeg', jpegBytes(100, 100), `?versionId=${versionId}`);
+    const other = await put(crypto.randomUUID());
+    expect(other.status).toBe(409);
+    expect(await codeOf(other)).toBe('conflict');
+    expect((await put(current)).status).toBe(200);
+  });
+
+  test('without a versionId a file past version 1 is 409 conflict (files/thumbnail.rs)', async () => {
+    const { fetch, store } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await photoFile(fetch, alex);
+    // The demo door cannot upload a second version yet, so the row is aged in the store.
+    store.workspaceFiles.versionsByAsset.get(asset.id)!.versionNumber = 2;
+    const res = await putThumbnail(fetch, alex, asset.id, 'image/jpeg', jpegBytes(100, 100));
+    expect(res.status).toBe(409);
+    expect(await codeOf(res)).toBe('conflict');
+  });
+
+  test('a version replaced while the body is read is 409 conflict and stores nothing (commit_thumbnail)', async () => {
+    const { fetch, store } = setup();
+    const alex = await login(fetch, 'alex@rantai.test');
+    const { asset } = await photoFile(fetch, alex);
+    const version = store.workspaceFiles.versionsByAsset.get(asset.id)!;
+    const blobs = store.chat.blobs.size;
+    // No highWaterMark, so the pull runs only when the handler reads, after its first checks.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          store.workspaceFiles.versionsByAsset.set(asset.id, { ...version, id: crypto.randomUUID() });
+          controller.enqueue(jpegBytes(100, 100));
+          controller.close();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const res = await fetch(`/v1/workspace/assets/${asset.id}/thumbnail`, {
+      method: 'PUT',
+      headers: { cookie: alex, 'content-type': 'image/jpeg' },
+      body,
+    });
+    expect(res.status).toBe(409);
+    expect(await codeOf(res)).toBe('conflict');
+    expect(store.chat.blobs.size).toBe(blobs);
+    expect(store.workspaceFiles.versionsByAsset.get(asset.id)!.thumbnailBlobId).toBeNull();
+    expect(store.workspaceFiles.reclaimCounts.size).toBe(0);
   });
 });
 

@@ -1,27 +1,23 @@
+import { createBlobFieldErrors, createBlobShapeErrors, newBlobFields, type NewBlobFields } from '../blobFields';
 import type { BlobRecord, BlobResource } from '../chatStore';
 import {
-  charLength,
-  collectUnknownFields,
   errorResponse,
-  type FieldError,
   fieldError,
   generateToken,
-  hasControlChars,
   jsonResponse,
   MAX_BODY_BYTES,
   noContentResponse,
   parseRawQuery,
   parseUuid,
-  trimWhitespace,
 } from '../http';
 import { detectMediaType } from '../../lib/mediaSniff';
+import { findUpload } from '../multipartStore';
 import { type RequestContext, resolveCaller } from './auth';
 import { demoBlobInUse } from './blobInUse';
 import { isPlainObject, parseChatJsonBody } from './chatShared';
 import { randomUuid } from '../../lib/randomUuid';
 import { requireSubtle } from '../../lib/subtleCrypto';
 
-const MAX_FILENAME_CHARS = 255;
 export const MAX_SIZE_BYTES = 26_214_400;
 const UPLOAD_TTL_MS = 900 * 1000;
 const DOWNLOAD_TTL_MS = 300 * 1000;
@@ -47,8 +43,6 @@ function storageContentType(declared: string): string {
 }
 
 const CREATE_BLOB_KEYS = new Set(['filename', 'contentType', 'sizeBytes', 'sha256']);
-const MEDIA_PART_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/;
-const SHA256_RE = /^[0-9a-fA-F]{64}$/;
 const utf8Encoder = new TextEncoder();
 
 export function toBlobResource(blob: BlobRecord): BlobResource {
@@ -144,12 +138,6 @@ export async function computeSha256Hex(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function isValidContentType(value: string): boolean {
-  const slash = value.indexOf('/');
-  if (slash <= 0 || value.indexOf('/', slash + 1) !== -1) return false;
-  return MEDIA_PART_RE.test(value.slice(0, slash)) && MEDIA_PART_RE.test(value.slice(slash + 1));
-}
-
 export function issueDemoBlobDownload(
   ctx: RequestContext,
   auditOrgId: string,
@@ -182,75 +170,6 @@ export function issueDemoBlobDownload(
     ctx.requestId,
     { 'Cache-Control': 'no-store' }
   );
-}
-
-export interface NewBlobFields {
-  filename: string;
-  contentType: string;
-  sizeBytes: number;
-  sha256: string;
-}
-
-/** Unknown-field and type errors of a create-blob body; `allowedKeys` widens the plain blob keys. */
-export function createBlobShapeErrors(value: Record<string, unknown>, allowedKeys: Set<string>): FieldError[] {
-  const shapeErrors = collectUnknownFields(value, allowedKeys);
-  if (!('filename' in value) || typeof value.filename !== 'string') {
-    shapeErrors.push(fieldError('/filename', 'invalid_type', 'filename must be a string.'));
-  }
-  if (!('contentType' in value) || typeof value.contentType !== 'string') {
-    shapeErrors.push(fieldError('/contentType', 'invalid_type', 'contentType must be a string.'));
-  }
-  if (
-    !('sizeBytes' in value) ||
-    typeof value.sizeBytes !== 'number' ||
-    !Number.isSafeInteger(value.sizeBytes)
-  ) {
-    shapeErrors.push(fieldError('/sizeBytes', 'invalid_type', 'sizeBytes must be an integer.'));
-  }
-  if (!('sha256' in value) || typeof value.sha256 !== 'string') {
-    shapeErrors.push(fieldError('/sha256', 'invalid_type', 'sha256 must be a string.'));
-  }
-  return shapeErrors;
-}
-
-/** Field validation of a create-blob body whose shape already passed. */
-export function createBlobFieldErrors(value: Record<string, unknown>): FieldError[] {
-  const errors: FieldError[] = [];
-  const filename = trimWhitespace(value.filename as string);
-  if (filename.length === 0) {
-    errors.push(fieldError('/filename', 'required', 'Must not be empty.'));
-  } else if (charLength(filename) > MAX_FILENAME_CHARS) {
-    errors.push(fieldError('/filename', 'too_long', 'Must be at most 255 characters.'));
-  } else if (filename.includes('/') || filename.includes('\\') || hasControlChars(filename)) {
-    errors.push(fieldError('/filename', 'invalid_format', 'Must not contain slashes or control characters.'));
-  }
-
-  const contentType = (value.contentType as string).toLowerCase();
-  if (!isValidContentType(contentType)) {
-    errors.push(fieldError('/contentType', 'invalid_format', 'Must be a valid media type such as application/pdf.'));
-  }
-
-  const sizeBytes = value.sizeBytes as number;
-  if (sizeBytes < 1) {
-    errors.push(fieldError('/sizeBytes', 'out_of_range', 'Must be at least 1 byte.'));
-  }
-
-  const rawSha = value.sha256 as string;
-  if (!SHA256_RE.test(rawSha)) {
-    errors.push(fieldError('/sha256', 'invalid_format', 'Must be 64 hexadecimal characters.'));
-  }
-
-  return errors;
-}
-
-/** The normalized fields of a validated create-blob body. */
-export function newBlobFields(value: Record<string, unknown>): NewBlobFields {
-  return {
-    filename: trimWhitespace(value.filename as string),
-    contentType: (value.contentType as string).toLowerCase(),
-    sizeBytes: value.sizeBytes as number,
-    sha256: (value.sha256 as string).toLowerCase(),
-  };
 }
 
 export interface StoredPendingBlob {
@@ -363,12 +282,16 @@ export function handleGetBlob(ctx: RequestContext): Response {
     });
   }
 
+  const inParts = findUpload(ctx.store, id);
   const blob = ctx.store.chat.blobs.get(id);
   if (!blob || blob.orgId !== auth.caller.orgId) {
     return errorResponse('not_found', ctx.requestId);
   }
   if (blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('permission_denied', ctx.requestId);
+  }
+  if (inParts && inParts.state !== 'ready') {
+    return errorResponse('conflict', ctx.requestId);
   }
   return jsonResponse({ blob: toBlobResource(blob) }, 200, ctx.requestId);
 }
@@ -384,12 +307,17 @@ export function handleDeleteBlob(ctx: RequestContext): Response {
     });
   }
 
+  const inParts = findUpload(ctx.store, id);
   const blob = ctx.store.chat.blobs.get(id);
   if (!blob || blob.orgId !== auth.caller.orgId) {
     return errorResponse('not_found', ctx.requestId);
   }
   if (blob.ownerUserId !== auth.caller.userId) {
     return errorResponse('permission_denied', ctx.requestId);
+  }
+  // An upload in parts that is not `ready` is cancelled by its own route.
+  if (inParts && inParts.state !== 'ready') {
+    return errorResponse('conflict', ctx.requestId);
   }
   if (blob.status === 'ready') {
     // W4-41: a ready blob nothing references cancels like a pending one, except its row and
@@ -545,15 +473,17 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
     if (!loaded) return errorResponse('not_found', ctx.requestId);
     blob.finalBytes = loaded;
   }
-  if (!blob.finalBytes) {
+  const bytes = blob.finalBytes;
+  const held = blob.finalBlob ?? null;
+  if (!held && !bytes) {
     return errorResponse('not_found', ctx.requestId);
   }
 
-  const total = blob.finalBytes.byteLength;
+  const total = held ? held.size : bytes!.byteLength;
   // The token is authoritative: on the server the disposition is signed into the presigned URL,
   // so editing `response-content-disposition` fails verification there. Never let the unverified
   // query parameter override what was issued — general blobs (no token disposition) are attachment.
-  const disposition = contentDisposition(blob.filename, tokenRec.disposition ?? 'attachment');
+  const disposition = contentDisposition(tokenRec.filename ?? blob.filename, tokenRec.disposition ?? 'attachment');
   const servedType = tokenRec.responseContentType ?? blob.contentType;
   const rangeHeader = new Headers(ctx.init.headers).get('range');
   const range = rangeHeader ? parseByteRange(rangeHeader, total) : null;
@@ -568,22 +498,21 @@ export async function handleDemoBlobDownload(ctx: RequestContext): Promise<Respo
     });
   }
   if (range) {
-    const slice = blob.finalBytes.slice(range.start, range.end + 1);
+    // `Blob.slice` reads nothing, so a video held as a Blob can seek.
+    const slice = held ? held.slice(range.start, range.end + 1) : bytes!.slice(range.start, range.end + 1);
     return new Response(slice, {
       status: 206,
       headers: {
         'Content-Type': servedType,
         'Content-Disposition': disposition,
         'Content-Range': `bytes ${range.start}-${range.end}/${total}`,
-        'Content-Length': String(slice.byteLength),
+        'Content-Length': String(range.end - range.start + 1),
         'Accept-Ranges': 'bytes',
         'X-Request-Id': ctx.requestId,
       },
     });
   }
-  const body = new Uint8Array(total);
-  body.set(blob.finalBytes);
-  return new Response(body, {
+  return new Response(held ?? new Uint8Array(bytes!), {
     status: 200,
     headers: {
       'Content-Type': servedType,

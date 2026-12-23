@@ -1,9 +1,11 @@
 import type { DemoRuntime } from '../api/demoRuntimeTypes';
 import { attachDemoCallPeers } from './callPeers';
+import { seedFileVersions } from './fileVersionsSeed';
 import { resolveChannelWorkspaceIntersection } from './channelWorkspaceIntersection';
 import orgFixture from './fixtures/org.json';
 import { createStoreRosterSource } from './media/rosterSource';
 import { createSimulatedAdapter } from './media/simulatedSession';
+import { createDemoDocSocketClass } from './docSocket';
 import { demoNotify, setDemoNotifyStore } from './notifyBridge';
 import { seedWorkspaceDataSource } from './seedDataSource';
 import { createContractSocketClass } from './socket';
@@ -21,8 +23,13 @@ export function createDemoRuntime(store: DemoStore = new DemoStore()): DemoRunti
   return {
     seedDataSource: seedWorkspaceDataSource,
     fetch,
+    showExampleFiles: () => {
+      store.seedExamples = seedFileVersions;
+      seedFileVersions(store);
+    },
     initialMe: buildDemoMe(DEFAULT_DEMO_USER),
     ws: createDemoWs({ fetch, WebSocketImpl }),
+    DocWebSocket: createDemoDocSocketClass(store),
     notify: (draft) => demoNotify(draft, { store }),
     resolveChannelWorkspaceIntersection: (channelId, callerId, candidateAssetIds) =>
       resolveChannelWorkspaceIntersection(store, channelId, callerId, candidateAssetIds),

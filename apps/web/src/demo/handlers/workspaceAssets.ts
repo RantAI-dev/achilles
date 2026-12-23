@@ -25,6 +25,7 @@ import {
   toAssetResponse,
   viewedAsset,
 } from '../workspaceAccess';
+import { NEW_VERSION_FACTS } from '../fileVersionsStore';
 import { directGrantRole } from '../workspaceGrantAccess';
 import { decodeWorkspaceCursor, encodeWorkspaceCursor, keysetPage, listScope, parseWorkspaceLimit, type KeyedRow } from '../workspaceLists';
 import { starKey, type AssetRecord } from '../workspaceStore';
@@ -305,19 +306,22 @@ export async function handleDuplicateAsset(ctx: RequestContext): Promise<Respons
   copy.aiExcluded = asset.aiExcluded;
   ctx.store.workspace.assets.set(copy.id, copy);
   ctx.store.audit(caller.orgId, 'workspace.asset_created', 'asset', copy.id);
-  // A duplicated file copy shares the source version's blobs (and its thumbnail).
+  // A duplicated file copy shares the current version's blobs (and its thumbnail) and none of the history.
   const sourceVersion = ctx.store.workspaceFiles.versionsByAsset.get(asset.id);
   if (sourceVersion) {
     ctx.store.workspaceFiles.versionsByAsset.set(copy.id, {
       ...sourceVersion,
       id: randomUuid(),
       assetId: copy.id,
+      versionNumber: 1,
+      ...NEW_VERSION_FACTS,
+      uploadedBlobId: null,
       createdBy: caller.userId,
       createdAt: ctx.store.nowIso(),
     });
     // The server's duplicate hook audits the copied version like an attach does.
     ctx.store.audit(caller.orgId, 'workspace.file_version_created', 'asset', copy.id, {
-      versionNumber: sourceVersion.versionNumber,
+      versionNumber: 1,
       blobId: sourceVersion.blobId,
       sizeBytes: ctx.store.chat.blobs.get(sourceVersion.blobId)?.sizeBytes ?? 0,
     });

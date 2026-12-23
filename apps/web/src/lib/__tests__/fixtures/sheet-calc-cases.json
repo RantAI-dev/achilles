@@ -1,0 +1,2282 @@
+{
+  "note": "A workbook in, its calculated values out; the server and the browser run this file. Numbers agree within one part in a billion, texts exactly. Every value is Excel's. A case with `known` is one where the engine differs: its values are not the engine's.",
+  "cases": [
+    {
+      "name": "arithmetic and precedence",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 2,
+              "1:2": {"f": "=`r1,c1`+`r2,c1`*`r3,c1`"},
+              "1:3": {"f": "=1/3"},
+              "2:1": 3,
+              "2:2": {"f": "=(`r1,c1`+`r2,c1`)*`r3,c1`"},
+              "2:3": {"f": "=0.1+0.2"},
+              "3:1": 4,
+              "3:2": {"f": "=`r1,c1`^`r2,c1`"},
+              "3:3": {"f": "=`r1,c1`>`r2,c1`"},
+              "4:2": {"f": "=2^3^2"},
+              "4:3": {"f": "=`r1,c1`<>`r2,c1`"},
+              "5:2": {"f": "=50%*`r3,c1`"},
+              "5:3": {"f": "=`r2,c1`&`r3,c1`"},
+              "6:2": {"f": "=`r3,c1`/`r1,c1`-1"},
+              "6:3": {"f": "=`r1,c1`+`r2,c1`>=5"},
+              "7:2": {"f": "=`r1,c1`-`r2,c1`-`r3,c1`"},
+              "7:3": {"f": "={1,2;3,4}+0"},
+              "8:2": {"f": "=1/4"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 2, "text": "2"},
+              "1:2": {"value": 14, "text": "14"},
+              "1:3": {"value": 0.3333333333333333, "text": "0.333333333"},
+              "2:1": {"value": 3, "text": "3"},
+              "2:2": {"value": 20, "text": "20"},
+              "2:3": {"value": 0.3, "text": "0.3"},
+              "3:1": {"value": 4, "text": "4"},
+              "3:2": {"value": 8, "text": "8"},
+              "3:3": {"value": false, "text": "FALSE"},
+              "4:2": {"value": 64, "text": "64"},
+              "4:3": {"value": true, "text": "TRUE"},
+              "5:2": {"value": 2, "text": "2"},
+              "5:3": {"value": "34", "text": "34"},
+              "6:2": {"value": 1, "text": "1"},
+              "6:3": {"value": true, "text": "TRUE"},
+              "7:2": {"value": -5, "text": "-5"},
+              "7:3": {"value": 1, "text": "1"},
+              "7:4": {"value": 2, "text": "2"},
+              "8:2": {"value": 0.25, "text": "0.25"},
+              "8:3": {"value": 3, "text": "3"},
+              "8:4": {"value": 4, "text": "4"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a sign binds before a power",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 2, "1:2": {"f": "=-`r1,c1`^2"}, "2:2": {"f": "=-2^2"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {"1:1": {"value": 2, "text": "2"}, "1:2": {"value": 4, "text": "4"}, "2:2": {"value": 4, "text": "4"}}
+          }
+        ]
+      }
+    },
+    {
+      "name": "an empty cell",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:2": {"f": "=`r5,c1`"},
+              "2:2": {"f": "=`r5,c1`&\"x\""},
+              "3:2": {"f": "=`r5,c1`=\"\""},
+              "4:2": {"f": "=ISBLANK(`r5,c1`)"},
+              "5:2": {"f": "=`r5,c1`+1"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:2": {"value": 0, "text": "0"},
+              "2:2": {"value": "x", "text": "x"},
+              "3:2": {"value": true, "text": "TRUE"},
+              "4:2": {"value": true, "text": "TRUE"},
+              "5:2": {"value": 1, "text": "1"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "text",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": "  Hello   World  ",
+              "1:2": {"f": "=LEN(\"héllo\")"},
+              "1:3": {"f": "=SUBSTITUTE(\"2026-12-23\",\"-\",\"/\")"},
+              "1:4": {"f": "=\"A1\"&`r2,c1`"},
+              "2:1": "abc",
+              "2:2": {"f": "=UPPER(`r2,c1`)"},
+              "2:3": {"f": "=CONCAT(`r2,c1`,\"-\",42)"},
+              "2:4": {"f": "=PROPER(\"jakarta selatan\")"},
+              "3:2": {"f": "=LOWER(\"ABC\")"},
+              "3:3": {"f": "=TEXTJOIN(\", \",TRUE,\"a\",\"b\")"},
+              "4:2": {"f": "=TRIM(`r1,c1`)"},
+              "4:3": {"f": "=TEXT(1234.5,\"#,##0.00\")"},
+              "5:2": {"f": "=LEFT(\"spreadsheet\",6)"},
+              "5:3": {"f": "=VALUE(\"42\")"},
+              "6:2": {"f": "=RIGHT(\"spreadsheet\",5)"},
+              "6:3": {"f": "=\"say \"\"hi\"\"\""},
+              "7:2": {"f": "=MID(\"spreadsheet\",7,5)"},
+              "7:3": {"f": "=EXACT(\"a\",\"A\")"},
+              "8:2": {"f": "=FIND(\"a\",\"banana\",3)"},
+              "8:3": {"f": "=\"a\"=\"A\""},
+              "9:2": {"f": "=SEARCH(\"NA\",\"banana\")"},
+              "9:3": {"f": "=REPT(\"ab\",3)"},
+              "10:3": {"f": "=\"`r1,c1`\""}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": "  Hello   World  ", "text": "  Hello   World  "},
+              "1:2": {"value": 5, "text": "5"},
+              "1:3": {"value": "2026/12/23", "text": "2026/12/23"},
+              "1:4": {"value": "A1abc", "text": "A1abc"},
+              "2:1": {"value": "abc", "text": "abc"},
+              "2:2": {"value": "ABC", "text": "ABC"},
+              "2:3": {"value": "abc-42", "text": "abc-42"},
+              "2:4": {"value": "Jakarta Selatan", "text": "Jakarta Selatan"},
+              "3:2": {"value": "abc", "text": "abc"},
+              "3:3": {"value": "a, b", "text": "a, b"},
+              "4:2": {"value": "Hello World", "text": "Hello World"},
+              "4:3": {"value": "1,234.50", "text": "1,234.50"},
+              "5:2": {"value": "spread", "text": "spread"},
+              "5:3": {"value": 42, "text": "42"},
+              "6:2": {"value": "sheet", "text": "sheet"},
+              "6:3": {"value": "say \"hi\"", "text": "say \"hi\""},
+              "7:2": {"value": "sheet", "text": "sheet"},
+              "7:3": {"value": false, "text": "FALSE"},
+              "8:2": {"value": 4, "text": "4"},
+              "8:3": {"value": true, "text": "TRUE"},
+              "9:2": {"value": 3, "text": "3"},
+              "9:3": {"value": "ababab", "text": "ababab"},
+              "10:3": {"value": "`r1,c1`", "text": "`r1,c1`"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "TEXTJOIN leaves empty texts out",
+      "known": "IronCalc keeps an empty text argument: \"a, , b\"",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=TEXTJOIN(\", \",TRUE,\"a\",\"\",\"b\")"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {"sheets": [{"id": "s1", "cells": {"1:1": {"value": "a, b", "text": "a, b"}}}]}
+    },
+    {
+      "name": "logic",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 10,
+              "1:2": {"f": "=IF(`r1,c1`>5,\"big\",\"small\")"},
+              "1:3": {"f": "=TRUE+1"},
+              "2:2": {"f": "=AND(`r1,c1`>5,`r1,c1`<20)"},
+              "3:2": {"f": "=OR(`r1,c1`<0,FALSE)"},
+              "4:2": {"f": "=NOT(`r1,c1`=10)"},
+              "5:2": {"f": "=IFERROR(`r1,c1`/0,\"none\")"},
+              "6:2": {"f": "=IFNA(NA(),7)"},
+              "7:2": {"f": "=IFS(`r1,c1`>20,\"x\",`r1,c1`>5,\"y\")"},
+              "8:2": {"f": "=SWITCH(`r1,c1`,10,\"ten\",\"other\")"},
+              "9:2": {"f": "=XOR(TRUE,TRUE)"},
+              "10:2": {"f": "=IF(FALSE,1)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 10, "text": "10"},
+              "1:2": {"value": "big", "text": "big"},
+              "1:3": {"value": 2, "text": "2"},
+              "2:2": {"value": true, "text": "TRUE"},
+              "3:2": {"value": false, "text": "FALSE"},
+              "4:2": {"value": false, "text": "FALSE"},
+              "5:2": {"value": "none", "text": "none"},
+              "6:2": {"value": 7, "text": "7"},
+              "7:2": {"value": "y", "text": "y"},
+              "8:2": {"value": "ten", "text": "ten"},
+              "9:2": {"value": false, "text": "FALSE"},
+              "10:2": {"value": false, "text": "FALSE"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "sums, counts and conditions",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 10,
+              "1:2": "apple",
+              "1:3": {"f": "=SUM(`r1,c1:r5,c1`)"},
+              "1:4": {"f": "=MAX(`r1,c1:r3,c1`)"},
+              "2:1": 20,
+              "2:2": "pear",
+              "2:3": {"f": "=AVERAGE(`r1,c1:r5,c1`)"},
+              "2:4": {"f": "=SUMPRODUCT(`r1,c1:r3,c1`,`r1,c1:r3,c1`)"},
+              "3:1": 30,
+              "3:2": "Apple",
+              "3:3": {"f": "=COUNT(`r1,c1:r5,c1`)"},
+              "3:4": {"f": "=ROUND(2.5,0)"},
+              "4:1": "40",
+              "4:2": "plum",
+              "4:3": {"f": "=COUNTA(`r1,c1:r5,c1`)"},
+              "4:4": {"f": "=ROUND(-2.5,0)"},
+              "5:1": true,
+              "5:2": "fig",
+              "5:3": {"f": "=SUMIF(`r1,c2:r5,c2`,\"apple\",`r1,c1:r5,c1`)"},
+              "5:4": {"f": "=INT(-2.5)"},
+              "6:3": {"f": "=COUNTIF(`r1,c2:r5,c2`,\"apple\")"},
+              "6:4": {"f": "=MOD(-3,2)"},
+              "7:3": {"f": "=COUNTIF(`r1,c1:r3,c1`,\">15\")"},
+              "7:4": {"f": "=SUM(`r1,c1:r3,c1`,5,`r1,c1`)"},
+              "8:3": {"f": "=SUMIF(`r1,c1:r3,c1`,\">=20\")"},
+              "8:4": {"f": "=AVERAGE(`r10,c3:r10,c3`,`r1,c4`)"},
+              "9:3": {"f": "=COUNTIF(`r1,c2:r5,c2`,\"p*\")"},
+              "10:3": {"f": "=MIN(`r1,c1:r3,c1`)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 10, "text": "10"},
+              "1:2": {"value": "apple", "text": "apple"},
+              "1:3": {"value": 60, "text": "60"},
+              "1:4": {"value": 30, "text": "30"},
+              "2:1": {"value": 20, "text": "20"},
+              "2:2": {"value": "pear", "text": "pear"},
+              "2:3": {"value": 20, "text": "20"},
+              "2:4": {"value": 1400, "text": "1400"},
+              "3:1": {"value": 30, "text": "30"},
+              "3:2": {"value": "Apple", "text": "Apple"},
+              "3:3": {"value": 3, "text": "3"},
+              "3:4": {"value": 3, "text": "3"},
+              "4:1": {"value": "40", "text": "40"},
+              "4:2": {"value": "plum", "text": "plum"},
+              "4:3": {"value": 5, "text": "5"},
+              "4:4": {"value": -3, "text": "-3"},
+              "5:1": {"value": true, "text": "TRUE"},
+              "5:2": {"value": "fig", "text": "fig"},
+              "5:3": {"value": 40, "text": "40"},
+              "5:4": {"value": -3, "text": "-3"},
+              "6:3": {"value": 2, "text": "2"},
+              "6:4": {"value": 1, "text": "1"},
+              "7:3": {"value": 2, "text": "2"},
+              "7:4": {"value": 75, "text": "75"},
+              "8:3": {"value": 50, "text": "50"},
+              "8:4": {"value": 20, "text": "20"},
+              "9:3": {"value": 2, "text": "2"},
+              "10:3": {"value": 10, "text": "10"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "lookups",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11", "r12"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": "apel",
+              "1:2": 3000,
+              "1:3": 0,
+              "1:4": "C",
+              "1:5": {"f": "=VLOOKUP(\"jeruk\",`r1,c1:r3,c2`,2,FALSE)"},
+              "1:6": {"f": "=INDEX(`r1,c2:r3,c2`,MATCH(\"mangga\",`r1,c1:r3,c1`,0))"},
+              "2:1": "jeruk",
+              "2:2": 5000,
+              "2:3": 50,
+              "2:4": "B",
+              "2:5": {"f": "=VLOOKUP(\"JERUK\",`r1,c1:r3,c2`,2,FALSE)"},
+              "2:6": {"f": "=MATCH(65,`r1,c3:r3,c3`,1)"},
+              "3:1": "mangga",
+              "3:2": 7000,
+              "3:3": 80,
+              "3:4": "A",
+              "3:5": {"f": "=VLOOKUP(\"nanas\",`r1,c1:r3,c2`,2,FALSE)"},
+              "3:6": {"f": "=INDEX(`r1,c1:r3,c2`,2,1)"},
+              "4:5": {"f": "=VLOOKUP(65,`r1,c3:r3,c4`,2,TRUE)"},
+              "4:6": {"f": "=MATCH(\"nanas\",`r1,c1:r3,c1`,0)"},
+              "5:5": {"f": "=VLOOKUP(\"jeruk\",`r1,c1:r3,c2`,3,FALSE)"},
+              "5:6": {"f": "=INDEX(`r1,c1:r3,c2`,4,1)"},
+              "6:5": {"f": "=XLOOKUP(\"mangga\",`r1,c1:r3,c1`,`r1,c2:r3,c2`)"},
+              "7:5": {"f": "=XLOOKUP(\"nanas\",`r1,c1:r3,c1`,`r1,c2:r3,c2`,\"tidak ada\")"},
+              "8:5": {"f": "=XLOOKUP(\"nanas\",`r1,c1:r3,c1`,`r1,c2:r3,c2`)"},
+              "9:5": {"f": "=XLOOKUP(60,`r1,c3:r3,c3`,`r1,c4:r3,c4`,\"-\",-1)"},
+              "10:5": {"f": "=XLOOKUP(60,`r1,c3:r3,c3`,`r1,c4:r3,c4`,\"-\",1)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": "apel", "text": "apel"},
+              "1:2": {"value": 3000, "text": "3000"},
+              "1:3": {"value": 0, "text": "0"},
+              "1:4": {"value": "C", "text": "C"},
+              "1:5": {"value": 5000, "text": "5000"},
+              "1:6": {"value": 7000, "text": "7000"},
+              "2:1": {"value": "jeruk", "text": "jeruk"},
+              "2:2": {"value": 5000, "text": "5000"},
+              "2:3": {"value": 50, "text": "50"},
+              "2:4": {"value": "B", "text": "B"},
+              "2:5": {"value": 5000, "text": "5000"},
+              "2:6": {"value": 2, "text": "2"},
+              "3:1": {"value": "mangga", "text": "mangga"},
+              "3:2": {"value": 7000, "text": "7000"},
+              "3:3": {"value": 80, "text": "80"},
+              "3:4": {"value": "A", "text": "A"},
+              "3:5": {"value": {"error": "#N/A"}, "text": "#N/A"},
+              "3:6": {"value": "jeruk", "text": "jeruk"},
+              "4:5": {"value": "B", "text": "B"},
+              "4:6": {"value": {"error": "#N/A"}, "text": "#N/A"},
+              "5:5": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "5:6": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "6:5": {"value": 7000, "text": "7000"},
+              "7:5": {"value": "tidak ada", "text": "tidak ada"},
+              "8:5": {"value": {"error": "#N/A"}, "text": "#N/A"},
+              "9:5": {"value": "B", "text": "B"},
+              "10:5": {"value": "A", "text": "A"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "PMT, NPV and IRR",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": -10000,
+              "1:2": -70000,
+              "1:3": {"f": "=PMT(0.05/12,360,200000)"},
+              "1:4": {"f": "=IRR(`r1,c2:r6,c2`)"},
+              "2:1": 3000,
+              "2:2": 12000,
+              "2:3": {"f": "=PMT(8%/12,10,10000)"},
+              "2:4": {"f": "=IRR(`r1,c2:r5,c2`)"},
+              "3:1": 4200,
+              "3:2": 15000,
+              "3:3": {"f": "=NPV(10%,`r1,c1:r4,c1`)"},
+              "3:4": {"f": "=IRR(`r2,c2:r6,c2`)"},
+              "4:1": 6800,
+              "4:2": 18000,
+              "4:4": {"f": "=PMT(0,4,1000)"},
+              "5:2": 21000,
+              "6:2": 26000
+            },
+            "cellStyles": {"1:3": "money", "1:4": "pct", "2:3": "money", "2:4": "pct", "3:3": "money"},
+            "merges": []
+          }
+        ],
+        "styles": {"money": {"numFmt": "#,##0.00"}, "pct": {"numFmt": "0.00%"}},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": -10000, "text": "-10000"},
+              "1:2": {"value": -70000, "text": "-70000"},
+              "1:3": {"value": -1073.6432460242795, "text": "-1,073.64"},
+              "1:4": {"value": 0.0866309480365316, "text": "8.66%"},
+              "2:1": {"value": 3000, "text": "3000"},
+              "2:2": {"value": 12000, "text": "12000"},
+              "2:3": {"value": -1037.0320893591636, "text": "-1,037.03"},
+              "2:4": {"value": -0.021244848273410943, "text": "-2.12%"},
+              "3:1": {"value": 4200, "text": "4200"},
+              "3:2": {"value": 15000, "text": "15000"},
+              "3:3": {"value": 1188.4434123352212, "text": "1,188.44"},
+              "3:4": {"value": {"error": "#NUM!"}, "text": "#NUM!"},
+              "4:1": {"value": 6800, "text": "6800"},
+              "4:2": {"value": 18000, "text": "18000"},
+              "4:4": {"value": -250, "text": "-250"},
+              "5:2": {"value": 21000, "text": "21000"},
+              "6:2": {"value": 26000, "text": "26000"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "dates and serial numbers",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": {"f": "=DATE(2026,12,23)"},
+              "1:2": {"f": "=DATE(2026,3,1)-DATE(2026,2,1)"},
+              "2:1": {"f": "=DATE(2026,12,23)"},
+              "2:2": {"f": "=YEAR(46379)"},
+              "3:1": {"f": "=DATE(2026,12,23)"},
+              "3:2": {"f": "=MONTH(46379)"},
+              "4:1": {"f": "=DATE(2026,12,23)"},
+              "4:2": {"f": "=DAY(46379)"},
+              "5:1": 46379,
+              "5:2": {"f": "=WEEKDAY(DATE(2026,12,23))"},
+              "6:1": {"f": "=EOMONTH(DATE(2026,1,15),1)"},
+              "6:2": {"f": "=`r2,c1`+9"},
+              "7:1": {"f": "=EOMONTH(DATE(2024,2,1),0)"},
+              "7:2": {"f": "=TIME(6,30,0)"},
+              "8:1": {"f": "=DATE(2026,14,1)"},
+              "8:2": 0.75,
+              "9:1": {"f": "=EDATE(DATE(2026,1,31),1)"}
+            },
+            "cellStyles": {
+              "1:1": "g",
+              "1:2": "g",
+              "2:1": "iso",
+              "3:1": "long",
+              "4:1": "us",
+              "5:1": "iso",
+              "6:1": "iso",
+              "6:2": "iso",
+              "7:1": "iso",
+              "7:2": "hm",
+              "8:1": "iso",
+              "8:2": "hm",
+              "9:1": "iso"
+            },
+            "merges": []
+          }
+        ],
+        "styles": {
+          "g": {"numFmt": "General"},
+          "iso": {"numFmt": "yyyy-mm-dd"},
+          "long": {"numFmt": "d mmm yyyy"},
+          "us": {"numFmt": "m/d/yyyy"},
+          "hm": {"numFmt": "h:mm"}
+        },
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 46379, "text": "46379"},
+              "1:2": {"value": 28, "text": "28"},
+              "2:1": {"value": 46379, "text": "2026-12-23"},
+              "2:2": {"value": 2026, "text": "2026"},
+              "3:1": {"value": 46379, "text": "23 Dec 2026"},
+              "3:2": {"value": 12, "text": "12"},
+              "4:1": {"value": 46379, "text": "12/23/2026"},
+              "4:2": {"value": 23, "text": "23"},
+              "5:1": {"value": 46379, "text": "2026-12-23"},
+              "5:2": {"value": 4, "text": "4"},
+              "6:1": {"value": 46081, "text": "2026-02-28"},
+              "6:2": {"value": 46388, "text": "2027-01-01"},
+              "7:1": {"value": 45351, "text": "2024-02-29"},
+              "7:2": {"value": 0.2708333333333333, "text": "6:30"},
+              "8:1": {"value": 46419, "text": "2027-02-01"},
+              "8:2": {"value": 0.75, "text": "18:00"},
+              "9:1": {"value": 46081, "text": "2026-02-28"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "the day before March 1900",
+      "known": "IronCalc counts from 1899-12-30, so 1900-01-01 is 2; Excel gives 1 and keeps a 29 February 1900",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=DATE(1900,1,1)"}, "2:1": {"f": "=DATE(1900,3,1)"}},
+            "cellStyles": {"1:1": "g", "2:1": "g"},
+            "merges": []
+          }
+        ],
+        "styles": {
+          "g": {"numFmt": "General"},
+          "iso": {"numFmt": "yyyy-mm-dd"},
+          "long": {"numFmt": "d mmm yyyy"},
+          "us": {"numFmt": "m/d/yyyy"},
+          "hm": {"numFmt": "h:mm"}
+        },
+        "names": []
+      },
+      "values": {"sheets": [{"id": "s1", "cells": {"1:1": {"value": 1, "text": "1"}, "2:1": {"value": 61, "text": "61"}}}]}
+    },
+    {
+      "name": "array formulas fill their area",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": {"f": "=`r1,c1:r3,c1`*10", "to": "3:2"},
+              "1:3": {"f": "=`r1,c1:r3,c1`*2", "to": "3:3"},
+              "1:4": {"f": "=SUM(`r1,c1:r3,c1`*`r1,c1:r3,c1`)", "to": "1:4"},
+              "1:5": {"f": "=7", "to": "2:6"},
+              "2:1": 2,
+              "3:1": 3,
+              "6:1": {"f": "=SUM(`r1,c2:r3,c2`)+SUM(`r1,c5:r2,c6`)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 10, "text": "10"},
+              "1:3": {"value": 2, "text": "2"},
+              "1:4": {"value": 14, "text": "14"},
+              "1:5": {"value": 7, "text": "7"},
+              "1:6": {"value": 7, "text": "7"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:2": {"value": 20, "text": "20"},
+              "2:3": {"value": 4, "text": "4"},
+              "2:5": {"value": 7, "text": "7"},
+              "2:6": {"value": 7, "text": "7"},
+              "3:1": {"value": 3, "text": "3"},
+              "3:2": {"value": 30, "text": "30"},
+              "3:3": {"value": 6, "text": "6"},
+              "6:1": {"value": 88, "text": "88"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an array area longer than its result is filled with #N/A",
+      "known": "IronCalc fills the cells past the result with #VALUE!",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:2": {"f": "=`r1,c1:r2,c1`*2", "to": "3:2"}, "2:1": 2},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 2, "text": "2"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:2": {"value": 4, "text": "4"},
+              "3:2": {"value": {"error": "#N/A"}, "text": "#N/A"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "an array formula on its anchor alone shows the first value",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 5, "1:2": {"f": "=`r1,c1:r2,c1`", "to": "1:2"}, "2:1": 6, "3:2": {"f": "=`r1,c2`+1"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 5, "text": "5"},
+              "1:2": {"value": 5, "text": "5"},
+              "2:1": {"value": 6, "text": "6"},
+              "3:2": {"value": 6, "text": "6"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a formula spills",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": {"f": "=`r1,c1:r3,c1`*2"},
+              "1:3": {"f": "=SEQUENCE(2,2)"},
+              "1:5": {"f": "=SUM(`r1,c2`#)"},
+              "2:1": 2,
+              "3:1": 3,
+              "4:3": {"f": "=SUM(`r1,c2:r3,c2`)"},
+              "5:3": {"f": "=`r2,c2`+`r2,c4`"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 2, "text": "2"},
+              "1:3": {"value": 1, "text": "1"},
+              "1:4": {"value": 2, "text": "2"},
+              "1:5": {"value": 12, "text": "12"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:2": {"value": 4, "text": "4"},
+              "2:3": {"value": 3, "text": "3"},
+              "2:4": {"value": 4, "text": "4"},
+              "3:1": {"value": 3, "text": "3"},
+              "3:2": {"value": 6, "text": "6"},
+              "4:3": {"value": 12, "text": "12"},
+              "5:3": {"value": 8, "text": "8"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a spilled cell takes the number format of its place",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {"c2": {"style": "two"}},
+            "cells": {"1:1": 1, "1:2": {"f": "=`r1,c1:r3,c1`"}, "2:1": 2, "3:1": 3},
+            "cellStyles": {"3:2": "pct0"},
+            "merges": []
+          }
+        ],
+        "styles": {"two": {"numFmt": "0.00"}, "pct0": {"numFmt": "0%"}},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 1, "text": "1.00"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:2": {"value": 2, "text": "2.00"},
+              "3:1": {"value": 3, "text": "3"},
+              "3:2": {"value": 3, "text": "300%"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a blocked spill",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": {"f": "=`r1,c1:r3,c1`*2"},
+              "1:3": {"f": "=`r1,c2`"},
+              "2:1": 2,
+              "2:3": {"f": "=`r3,c2`"},
+              "3:1": 3,
+              "3:2": "keep"
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": {"error": "#SPILL!"}, "text": "#SPILL!"},
+              "1:3": {"value": {"error": "#SPILL!"}, "text": "#SPILL!"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:3": {"value": "keep", "text": "keep"},
+              "3:1": {"value": 3, "text": "3"},
+              "3:2": {"value": "keep", "text": "keep"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a spill into merged cells is blocked",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:2": {"f": "=`r1,c1:r3,c1`"}, "2:1": 2, "3:1": 3},
+            "cellStyles": {},
+            "merges": [{"top": 2, "left": 2, "bottom": 2, "right": 3}]
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": {"error": "#SPILL!"}, "text": "#SPILL!"},
+              "2:1": {"value": 2, "text": "2"},
+              "3:1": {"value": 3, "text": "3"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "references to sheets whose names need quotes",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Summary",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": {"f": "=`s2!r2_1,c2_1`+1"},
+              "1:2": {"f": "=`s7!r7_1,c7_1`"},
+              "2:1": {"f": "=SUM(`s3!r3_1,c3_1:r3_3,c3_1`)"},
+              "3:1": {"f": "=`s4!r4_2,c4_2`"},
+              "4:1": {"f": "=`s5!r5_1,c5_1`*2"},
+              "5:1": {"f": "=SUM(`s2!,c2_1:,c2_1`)"},
+              "6:1": {"f": "=SUM(`s2!r2_1,:r2_1,`)"},
+              "7:1": {"f": "=`s6!r6_1,c6_1`&\"!\""},
+              "8:1": {"f": "=`s1!r1,c1`"}
+            },
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s2",
+            "name": "Q1 Data",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r2_1", "r2_2", "r2_3", "r2_4", "r2_5", "r2_6", "r2_7", "r2_8", "r2_9", "r2_10"],
+            "cols": ["c2_1", "c2_2", "c2_3", "c2_4", "c2_5", "c2_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 10, "1:2": 100, "2:1": 20},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s3",
+            "name": "O'Brien",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r3_1", "r3_2", "r3_3", "r3_4", "r3_5", "r3_6", "r3_7", "r3_8", "r3_9", "r3_10"],
+            "cols": ["c3_1", "c3_2", "c3_3", "c3_4", "c3_5", "c3_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "2:1": 2, "3:1": 3},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s4",
+            "name": "Wow! 2026",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r4_1", "r4_2", "r4_3", "r4_4", "r4_5", "r4_6", "r4_7", "r4_8", "r4_9", "r4_10"],
+            "cols": ["c4_1", "c4_2", "c4_3", "c4_4", "c4_5", "c4_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"2:2": "x"},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s5",
+            "name": "A1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r5_1", "r5_2", "r5_3", "r5_4", "r5_5", "r5_6", "r5_7", "r5_8", "r5_9", "r5_10"],
+            "cols": ["c5_1", "c5_2", "c5_3", "c5_4", "c5_5", "c5_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 7},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s6",
+            "name": "Été",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r6_1", "r6_2", "r6_3", "r6_4", "r6_5", "r6_6", "r6_7", "r6_8", "r6_9", "r6_10"],
+            "cols": ["c6_1", "c6_2", "c6_3", "c6_4", "c6_5", "c6_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": "été"},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s7",
+            "name": "Data-2026",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r7_1", "r7_2", "r7_3", "r7_4", "r7_5", "r7_6", "r7_7", "r7_8", "r7_9", "r7_10"],
+            "cols": ["c7_1", "c7_2", "c7_3", "c7_4", "c7_5", "c7_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`s2!r2_1,c2_1`+`s2!r2_1,c2_1`+1"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 11, "text": "11"},
+              "1:2": {"value": 21, "text": "21"},
+              "2:1": {"value": 6, "text": "6"},
+              "3:1": {"value": "x", "text": "x"},
+              "4:1": {"value": 14, "text": "14"},
+              "5:1": {"value": 30, "text": "30"},
+              "6:1": {"value": 110, "text": "110"},
+              "7:1": {"value": "été!", "text": "été!"},
+              "8:1": {"value": 11, "text": "11"}
+            }
+          },
+          {
+            "id": "s2",
+            "cells": {
+              "1:1": {"value": 10, "text": "10"},
+              "1:2": {"value": 100, "text": "100"},
+              "2:1": {"value": 20, "text": "20"}
+            }
+          },
+          {
+            "id": "s3",
+            "cells": {"1:1": {"value": 1, "text": "1"}, "2:1": {"value": 2, "text": "2"}, "3:1": {"value": 3, "text": "3"}}
+          },
+          {"id": "s4", "cells": {"2:2": {"value": "x", "text": "x"}}},
+          {"id": "s5", "cells": {"1:1": {"value": 7, "text": "7"}}},
+          {"id": "s6", "cells": {"1:1": {"value": "été", "text": "été"}}},
+          {"id": "s7", "cells": {"1:1": {"value": 21, "text": "21"}}}
+        ]
+      }
+    },
+    {
+      "name": "a chain across sheets is calculated in one pass",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "First",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`s2!r2_1,c2_1`+1"}, "1:2": 1},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s2",
+            "name": "Second",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r2_1", "r2_2", "r2_3", "r2_4", "r2_5", "r2_6", "r2_7", "r2_8", "r2_9", "r2_10"],
+            "cols": ["c2_1", "c2_2", "c2_3", "c2_4", "c2_5", "c2_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`s3!r3_1,c3_1`+1"}},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s3",
+            "name": "Third",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r3_1", "r3_2", "r3_3", "r3_4", "r3_5", "r3_6", "r3_7", "r3_8", "r3_9", "r3_10"],
+            "cols": ["c3_1", "c3_2", "c3_3", "c3_4", "c3_5", "c3_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`s1!r1,c2`+1"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {"id": "s1", "cells": {"1:1": {"value": 4, "text": "4"}, "1:2": {"value": 1, "text": "1"}}},
+          {"id": "s2", "cells": {"1:1": {"value": 3, "text": "3"}}},
+          {"id": "s3", "cells": {"1:1": {"value": 2, "text": "2"}}}
+        ]
+      }
+    },
+    {
+      "name": "a hidden sheet is calculated",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Shown",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`s2!r2_1,c2_1`*2"}},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s2",
+            "name": "Hidden",
+            "state": "hidden",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r2_1", "r2_2", "r2_3", "r2_4", "r2_5", "r2_6", "r2_7", "r2_8", "r2_9", "r2_10"],
+            "cols": ["c2_1", "c2_2", "c2_3", "c2_4", "c2_5", "c2_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=2+3"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {"id": "s1", "cells": {"1:1": {"value": 10, "text": "10"}}},
+          {"id": "s2", "cells": {"1:1": {"value": 5, "text": "5"}}}
+        ]
+      }
+    },
+    {
+      "name": "hidden rows still count",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {"r2": {"hidden": true}},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:2": {"f": "=SUM(`r1,c1:r3,c1`)"}, "2:1": 2, "3:1": 3},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 6, "text": "6"},
+              "2:1": {"value": 2, "text": "2"},
+              "3:1": {"value": 3, "text": "3"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "defined names",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Data",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": 100,
+              "1:3": {"f": "=SUM(Rates)"},
+              "1:4": {"f": "=Rates"},
+              "2:1": 2,
+              "2:3": {"f": "=Total+1"},
+              "3:1": 3,
+              "3:3": {"f": "=INDEX(rates,1)"},
+              "4:3": {"f": "=Missing"},
+              "5:3": {"f": "=Local"}
+            },
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s2",
+            "name": "Other",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r2_1", "r2_2", "r2_3", "r2_4", "r2_5", "r2_6", "r2_7", "r2_8", "r2_9", "r2_10"],
+            "cols": ["c2_1", "c2_2", "c2_3", "c2_4", "c2_5", "c2_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 500, "1:2": {"f": "=Total"}, "2:2": {"f": "=SUM(Rates)"}, "3:2": {"f": "=Local"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": [
+          {"name": "Rates", "formula": "=`s1!$r1,$c1:$r3,$c1`"},
+          {"name": "Total", "formula": "=`s1!$r1,$c2`"},
+          {"sheet": "s1", "name": "Local", "formula": "=`s1!$r1,$c2`"},
+          {"sheet": "s2", "name": "Total", "formula": "=`s2!$r2_1,$c2_1`"}
+        ]
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 100, "text": "100"},
+              "1:3": {"value": 6, "text": "6"},
+              "1:4": {"value": 1, "text": "1"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:3": {"value": 101, "text": "101"},
+              "2:4": {"value": 2, "text": "2"},
+              "3:1": {"value": 3, "text": "3"},
+              "3:3": {"value": 1, "text": "1"},
+              "3:4": {"value": 3, "text": "3"},
+              "4:3": {"value": {"error": "#NAME?"}, "text": "#NAME?"},
+              "5:3": {"value": 100, "text": "100"}
+            }
+          },
+          {
+            "id": "s2",
+            "cells": {
+              "1:1": {"value": 500, "text": "500"},
+              "1:2": {"value": 500, "text": "500"},
+              "2:2": {"value": 6, "text": "6"},
+              "3:2": {"value": {"error": "#NAME?"}, "text": "#NAME?"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a name whose row is gone",
+      "known": "IronCalc defines no name for a reference that is gone, so the cell shows #NAME?",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "~r2", "r3"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:2": {"f": "=Lost"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": [{"name": "Lost", "formula": "=`s1!r2,c1`"}]
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {"1:1": {"value": 1, "text": "1"}, "1:2": {"value": {"error": "#REF!"}, "text": "#REF!"}}
+          }
+        ]
+      }
+    },
+    {
+      "name": "a name of a constant",
+      "known": "IronCalc defines a name for a reference or a LAMBDA only; Excel also names a constant or a formula",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 100, "1:2": {"f": "=`r1,c1`*TaxRate"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": [{"name": "TaxRate", "formula": "=0.11"}]
+      },
+      "values": {
+        "sheets": [{"id": "s1", "cells": {"1:1": {"value": 100, "text": "100"}, "1:2": {"value": 11, "text": "11"}}}]
+      }
+    },
+    {
+      "name": "a reference to a deleted row or column",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "~r2", "r3", "r4"],
+            "cols": ["c1", "~c2", "c3"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": {"f": "=`r2,c1`"},
+              "2:1": 3,
+              "2:2": {"f": "=`r1,c2`"},
+              "3:1": 4,
+              "3:2": {"f": "=SUM(`r2,c1:r2,c1`)"},
+              "4:2": {"f": "=IFERROR(`r2,c1`,\"gone\")"},
+              "5:2": {"f": "=`r2,c1`+1"},
+              "6:2": {"f": "=SUM(`,c2:,c2`)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "2:1": {"value": 3, "text": "3"},
+              "2:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "3:1": {"value": 4, "text": "4"},
+              "3:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "4:2": {"value": "gone", "text": "gone"},
+              "5:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "6:2": {"value": {"error": "#REF!"}, "text": "#REF!"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a range shrinks past deleted rows and columns",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "~r2", "r3", "r4", "~r5"],
+            "cols": ["c1", "~c2", "c3", "c4"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": 10,
+              "1:3": {"f": "=SUM(`r1,c1:r4,c1`)"},
+              "2:1": 3,
+              "2:3": {"f": "=SUM(`r2,c1:r4,c1`)"},
+              "3:1": 4,
+              "3:3": {"f": "=SUM(`r1,c1:r5,c1`)"},
+              "4:3": {"f": "=SUM(`r1,c1:r1,c3`)"},
+              "5:3": {"f": "=SUM(`r1,c1:r2,c1`)"},
+              "6:3": {"f": "=ROWS(`r1,c1:r5,c1`)"},
+              "7:3": {"f": "=SUM(`,c1:,c2`)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 10, "text": "10"},
+              "1:3": {"value": 8, "text": "8"},
+              "2:1": {"value": 3, "text": "3"},
+              "2:3": {"value": 7, "text": "7"},
+              "3:1": {"value": 4, "text": "4"},
+              "3:3": {"value": 8, "text": "8"},
+              "4:3": {"value": 11, "text": "11"},
+              "5:3": {"value": 1, "text": "1"},
+              "6:3": {"value": 3, "text": "3"},
+              "7:3": {"value": 8, "text": "8"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "references past the end of the sheet",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3"],
+            "cols": ["c1", "c2", "c3"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1,
+              "1:2": {"f": "=`#5,c1`"},
+              "1:3": {"f": "=`#2,c1`"},
+              "2:1": 2,
+              "2:2": {"f": "=SUM(`r1,c1:#100,c1`)"},
+              "2:3": {"f": "=SUM(`r1,c1:r1,#16383`)"},
+              "3:1": 3,
+              "3:2": {"f": "=`r1,#27`"},
+              "3:3": {"f": "=`#1048576,c1`"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 0, "text": "0"},
+              "1:3": {"value": 2, "text": "2"},
+              "2:1": {"value": 2, "text": "2"},
+              "2:2": {"value": 6, "text": "6"},
+              "2:3": {"value": 3, "text": "3"},
+              "3:1": {"value": 3, "text": "3"},
+              "3:2": {"value": 0, "text": "0"},
+              "3:3": {"value": 0, "text": "0"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a position past the end counts live rows only",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "~r2", "r3"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:2": {"f": "=`#2,c1`"}, "2:1": 3, "2:2": {"f": "=`#3,c1`"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:2": {"value": 3, "text": "3"},
+              "2:1": {"value": 3, "text": "3"},
+              "2:2": {"value": 0, "text": "0"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reference to a sheet that is gone",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`s9!r1,c1`"}, "2:1": {"f": "=SUM(`s9!r1,c1:r2,c1`)"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "2:1": {"value": {"error": "#REF!"}, "text": "#REF!"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a reference outside a token is never that cell",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 5,
+              "1:2": {"f": "=A1"},
+              "2:2": {"f": "=A1+1"},
+              "3:2": {"f": "=IFERROR(A1,7)"},
+              "4:2": {"f": "=SUM(A:A)"},
+              "5:2": {"f": "=Sheet1!A1"},
+              "6:2": {"f": "=`r1,c1`+A1"},
+              "7:2": {"f": "=\"A1\""},
+              "8:2": {"f": "=`r2,c2`"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 5, "text": "5"},
+              "1:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "2:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "3:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "4:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "5:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "6:2": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "7:2": {"value": "A1", "text": "A1"},
+              "8:2": {"value": {"error": "#REF!"}, "text": "#REF!"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "every error code",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": {"f": "=#NULL!"},
+              "1:2": {"f": "=1/0"},
+              "1:3": {"f": "=`r1,c2`+1"},
+              "1:4": 1,
+              "2:1": {"f": "=#DIV/0!"},
+              "2:2": {"f": "=\"a\"+1"},
+              "2:3": {"f": "=SUM(`r1,c2:r2,c2`)"},
+              "2:4": 2,
+              "3:1": {"f": "=#VALUE!"},
+              "3:2": {"f": "=NOSUCHFUNCTION(1)"},
+              "3:3": {"f": "=ISERROR(`r1,c2`)"},
+              "4:1": {"f": "=#REF!"},
+              "4:2": {"f": "=SQRT(-1)"},
+              "4:3": {"f": "=ERROR.TYPE(`r1,c2`)"},
+              "5:1": {"f": "=#NAME?"},
+              "5:2": {"f": "=NA()"},
+              "5:3": {"f": "=ISNA(`r5,c2`)"},
+              "6:1": {"f": "=#NUM!"},
+              "6:2": {"f": "=SEQUENCE(2)"},
+              "7:1": {"f": "=#N/A"},
+              "7:2": "x",
+              "8:2": {"f": "=FILTER(`r1,c4:r2,c4`,`r1,c4:r2,c4`>100)"}
+            },
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": {"error": "#NULL!"}, "text": "#NULL!"},
+              "1:2": {"value": {"error": "#DIV/0!"}, "text": "#DIV/0!"},
+              "1:3": {"value": {"error": "#DIV/0!"}, "text": "#DIV/0!"},
+              "1:4": {"value": 1, "text": "1"},
+              "2:1": {"value": {"error": "#DIV/0!"}, "text": "#DIV/0!"},
+              "2:2": {"value": {"error": "#VALUE!"}, "text": "#VALUE!"},
+              "2:3": {"value": {"error": "#DIV/0!"}, "text": "#DIV/0!"},
+              "2:4": {"value": 2, "text": "2"},
+              "3:1": {"value": {"error": "#VALUE!"}, "text": "#VALUE!"},
+              "3:2": {"value": {"error": "#NAME?"}, "text": "#NAME?"},
+              "3:3": {"value": true, "text": "TRUE"},
+              "4:1": {"value": {"error": "#REF!"}, "text": "#REF!"},
+              "4:2": {"value": {"error": "#NUM!"}, "text": "#NUM!"},
+              "4:3": {"value": 2, "text": "2"},
+              "5:1": {"value": {"error": "#NAME?"}, "text": "#NAME?"},
+              "5:2": {"value": {"error": "#N/A"}, "text": "#N/A"},
+              "5:3": {"value": true, "text": "TRUE"},
+              "6:1": {"value": {"error": "#NUM!"}, "text": "#NUM!"},
+              "6:2": {"value": {"error": "#SPILL!"}, "text": "#SPILL!"},
+              "7:1": {"value": {"error": "#N/A"}, "text": "#N/A"},
+              "7:2": {"value": "x", "text": "x"},
+              "8:2": {"value": {"error": "#CALC!"}, "text": "#CALC!"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "ranges that do not meet",
+      "known": "IronCalc has no intersection operator",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:3": {"f": "=SUM(`r1,c1:r2,c1` `r1,c2:r2,c2`)"}, "2:2": 2},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1, "text": "1"},
+              "1:3": {"value": {"error": "#NULL!"}, "text": "#NULL!"},
+              "2:2": {"value": 2, "text": "2"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a circular reference",
+      "known": "Excel warns and shows 0; IronCalc shows #CIRC!",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=`r1,c2`"}, "1:2": {"f": "=`r1,c1`+1"}, "1:3": {"f": "=2+3"}, "2:1": {"f": "=`r2,c1`+1"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 0, "text": "0"},
+              "1:2": {"value": 0, "text": "0"},
+              "1:3": {"value": 5, "text": "5"},
+              "2:1": {"value": 0, "text": "0"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "number, currency and percent formats",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": 1234.5,
+              "1:2": 0.1234,
+              "1:3": 1234.5,
+              "2:1": 1234.6,
+              "2:2": 0.1234,
+              "2:3": -7,
+              "3:1": 1234.5,
+              "3:2": 1.5,
+              "4:1": 2.6,
+              "4:2": 12345,
+              "5:1": -1234.5,
+              "5:2": {"f": "=`r1,c1`*2"},
+              "6:1": 1234.5,
+              "6:2": "text",
+              "7:1": -1234.5,
+              "7:2": true,
+              "8:1": 1500000,
+              "8:2": {"f": "=1/0"},
+              "9:1": 1234.5,
+              "9:2": 1234567.891
+            },
+            "cellStyles": {
+              "1:1": "thousands",
+              "1:2": "pct",
+              "2:1": "whole",
+              "2:2": "pct2",
+              "3:1": "fixed",
+              "3:2": "pct",
+              "4:1": "int",
+              "4:2": "sci",
+              "5:1": "parens",
+              "5:2": "usd",
+              "6:1": "usd",
+              "6:2": "usd",
+              "7:1": "usd",
+              "7:2": "usd",
+              "8:1": "idr",
+              "8:2": "usd",
+              "9:1": "eur",
+              "9:2": "thousands"
+            },
+            "merges": []
+          }
+        ],
+        "styles": {
+          "thousands": {"numFmt": "#,##0.00"},
+          "whole": {"numFmt": "#,##0"},
+          "fixed": {"numFmt": "0.00"},
+          "int": {"numFmt": "0"},
+          "parens": {"numFmt": "#,##0.00;(#,##0.00)"},
+          "usd": {"numFmt": "$#,##0.00"},
+          "idr": {"numFmt": "\"Rp\"#,##0"},
+          "eur": {"numFmt": "€#,##0.00"},
+          "pct": {"numFmt": "0%"},
+          "pct2": {"numFmt": "0.00%"},
+          "sci": {"numFmt": "0.00E+00"}
+        },
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 1234.5, "text": "1,234.50"},
+              "1:2": {"value": 0.1234, "text": "12%"},
+              "1:3": {"value": 1234.5, "text": "1234.5"},
+              "2:1": {"value": 1234.6, "text": "1,235"},
+              "2:2": {"value": 0.1234, "text": "12.34%"},
+              "2:3": {"value": -7, "text": "-7"},
+              "3:1": {"value": 1234.5, "text": "1234.50"},
+              "3:2": {"value": 1.5, "text": "150%"},
+              "4:1": {"value": 2.6, "text": "3"},
+              "4:2": {"value": 12345, "text": "1.23E+04"},
+              "5:1": {"value": -1234.5, "text": "(1,234.50)"},
+              "5:2": {"value": 2469, "text": "$2,469.00"},
+              "6:1": {"value": 1234.5, "text": "$1,234.50"},
+              "6:2": {"value": "text", "text": "text"},
+              "7:1": {"value": -1234.5, "text": "-$1,234.50"},
+              "7:2": {"value": true, "text": "TRUE"},
+              "8:1": {"value": 1500000, "text": "Rp1,500,000"},
+              "8:2": {"value": {"error": "#DIV/0!"}, "text": "#DIV/0!"},
+              "9:1": {"value": 1234.5, "text": "€1,234.50"},
+              "9:2": {"value": 1234567.891, "text": "1,234,567.89"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a half rounds away from zero in a format",
+      "known": "IronCalc rounds a half to even in a format: \"2\" and \"1,234\"",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 2.5, "2:1": 1234.5},
+            "cellStyles": {"1:1": "int", "2:1": "whole"},
+            "merges": []
+          }
+        ],
+        "styles": {
+          "thousands": {"numFmt": "#,##0.00"},
+          "whole": {"numFmt": "#,##0"},
+          "fixed": {"numFmt": "0.00"},
+          "int": {"numFmt": "0"},
+          "parens": {"numFmt": "#,##0.00;(#,##0.00)"},
+          "usd": {"numFmt": "$#,##0.00"},
+          "idr": {"numFmt": "\"Rp\"#,##0"},
+          "eur": {"numFmt": "€#,##0.00"},
+          "pct": {"numFmt": "0%"},
+          "pct2": {"numFmt": "0.00%"},
+          "sci": {"numFmt": "0.00E+00"}
+        },
+        "names": []
+      },
+      "values": {
+        "sheets": [{"id": "s1", "cells": {"1:1": {"value": 2.5, "text": "3"}, "2:1": {"value": 1234.5, "text": "1,235"}}}]
+      }
+    },
+    {
+      "name": "text that looks like a number stays text",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {
+              "1:1": "00123",
+              "1:2": {"f": "=`r1,c1`"},
+              "2:1": 123,
+              "2:2": {"f": "=LEN(`r1,c1`)"},
+              "3:1": "TRUE",
+              "3:2": {"f": "=`r1,c1`&\"\""},
+              "4:1": "=1+1",
+              "4:2": {"f": "=`r1,c1`=`r2,c1`"},
+              "5:1": "'x",
+              "5:2": {"f": "=SUM(`r1,c1:r1,c1`)"},
+              "6:1": "1/2",
+              "6:2": {"f": "=ISTEXT(`r1,c1`)"},
+              "7:1": "1e5",
+              "7:2": {"f": "=ISLOGICAL(`r3,c1`)"},
+              "8:1": "#N/A",
+              "8:2": {"f": "=LEN(`r4,c1`)"},
+              "9:2": {"f": "=ISNA(`r8,c1`)"},
+              "10:2": {"f": "=`r5,c1`"}
+            },
+            "cellStyles": {"1:1": "fixed"},
+            "merges": []
+          }
+        ],
+        "styles": {"fixed": {"numFmt": "0.00"}},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": "00123", "text": "00123"},
+              "1:2": {"value": "00123", "text": "00123"},
+              "2:1": {"value": 123, "text": "123"},
+              "2:2": {"value": 5, "text": "5"},
+              "3:1": {"value": "TRUE", "text": "TRUE"},
+              "3:2": {"value": "00123", "text": "00123"},
+              "4:1": {"value": "=1+1", "text": "=1+1"},
+              "4:2": {"value": false, "text": "FALSE"},
+              "5:1": {"value": "'x", "text": "'x"},
+              "5:2": {"value": 0, "text": "0"},
+              "6:1": {"value": "1/2", "text": "1/2"},
+              "6:2": {"value": true, "text": "TRUE"},
+              "7:1": {"value": "1e5", "text": "1e5"},
+              "7:2": {"value": false, "text": "FALSE"},
+              "8:1": {"value": "#N/A", "text": "#N/A"},
+              "8:2": {"value": 4, "text": "4"},
+              "9:2": {"value": false, "text": "FALSE"},
+              "10:2": {"value": "'x", "text": "'x"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a cell's style wins over its row's, a row's over its column's",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6"],
+            "cols": ["c1", "c2", "c3", "c4"],
+            "rowProps": {"r2": {"style": "money"}, "r3": {"style": "money"}, "r6": {"style": "bold"}},
+            "colProps": {"c2": {"style": "two"}},
+            "cells": {
+              "1:1": 0.5,
+              "1:2": 0.5,
+              "1:3": 0.5,
+              "1:4": {"f": "=`r1,c2`"},
+              "2:1": 0.5,
+              "2:2": 0.5,
+              "2:3": 0.5,
+              "2:4": {"f": "=`r1,c1`*2"},
+              "3:1": 0.5,
+              "3:2": 0.5,
+              "4:2": 0.5,
+              "5:2": 0.5,
+              "6:2": 0.5
+            },
+            "cellStyles": {"2:2": "pct", "4:2": "plain", "5:2": "bold"},
+            "merges": []
+          }
+        ],
+        "styles": {
+          "pct": {"numFmt": "0%"},
+          "money": {"numFmt": "$#,##0.00"},
+          "two": {"numFmt": "0.00"},
+          "plain": {},
+          "bold": {"bold": true}
+        },
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {
+              "1:1": {"value": 0.5, "text": "0.5"},
+              "1:2": {"value": 0.5, "text": "0.50"},
+              "1:3": {"value": 0.5, "text": "0.5"},
+              "1:4": {"value": 0.5, "text": "0.5"},
+              "2:1": {"value": 0.5, "text": "$0.50"},
+              "2:2": {"value": 0.5, "text": "50%"},
+              "2:3": {"value": 0.5, "text": "$0.50"},
+              "2:4": {"value": 1, "text": "$1.00"},
+              "3:1": {"value": 0.5, "text": "$0.50"},
+              "3:2": {"value": 0.5, "text": "$0.50"},
+              "4:2": {"value": 0.5, "text": "0.5"},
+              "5:2": {"value": 0.5, "text": "0.5"},
+              "6:2": {"value": 0.5, "text": "0.5"}
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "styles alone hold no value",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {},
+            "cellStyles": {"1:1": "bold"},
+            "merges": []
+          },
+          {
+            "id": "s2",
+            "name": "Empty",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r2_1", "r2_2", "r2_3", "r2_4", "r2_5", "r2_6", "r2_7", "r2_8", "r2_9", "r2_10"],
+            "cols": ["c2_1", "c2_2", "c2_3", "c2_4", "c2_5", "c2_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {"bold": {"bold": true}},
+        "names": []
+      },
+      "values": {"sheets": [{"id": "s1", "cells": {}}, {"id": "s2", "cells": {}}]}
+    },
+    {
+      "name": "the time zone of the workbook is not used",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=DATE(2026,12,23)"}},
+            "cellStyles": {"1:1": "iso"},
+            "merges": []
+          }
+        ],
+        "styles": {
+          "g": {"numFmt": "General"},
+          "iso": {"numFmt": "yyyy-mm-dd"},
+          "long": {"numFmt": "d mmm yyyy"},
+          "us": {"numFmt": "m/d/yyyy"},
+          "hm": {"numFmt": "h:mm"}
+        },
+        "names": [],
+        "locale": "en-US",
+        "timeZone": "Asia/Jakarta"
+      },
+      "values": {"sheets": [{"id": "s1", "cells": {"1:1": {"value": 46379, "text": "2026-12-23"}}}]}
+    },
+    {
+      "name": "an unknown time zone is not an error",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": {"f": "=1+1"}},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": [],
+        "locale": "en",
+        "timeZone": "Mars/Base"
+      },
+      "values": {"sheets": [{"id": "s1", "cells": {"1:1": {"value": 2, "text": "2"}}}]}
+    },
+    {
+      "name": "an Indonesian locale",
+      "known": "IronCalc has no id locale; the text is in the en one",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet1",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1234.5},
+            "cellStyles": {"1:1": "n"},
+            "merges": []
+          }
+        ],
+        "styles": {"n": {"numFmt": "#,##0.00"}},
+        "names": [],
+        "locale": "id-ID",
+        "timeZone": "Asia/Jakarta"
+      },
+      "values": {"sheets": [{"id": "s1", "cells": {"1:1": {"value": 1234.5, "text": "1.234,50"}}}]}
+    },
+    {
+      "name": "two sheet names that the engine would take for one",
+      "workbook": {
+        "sheets": [
+          {
+            "id": "s1",
+            "name": "Sheet",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10"],
+            "cols": ["c1", "c2", "c3", "c4", "c5", "c6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 1, "1:2": {"f": "=`s2!r2_1,c2_1`"}, "2:2": {"f": "=`s1!r1,c1`"}},
+            "cellStyles": {},
+            "merges": []
+          },
+          {
+            "id": "s2",
+            "name": "ſheet",
+            "state": "visible",
+            "frozenRows": 0,
+            "frozenCols": 0,
+            "rows": ["r2_1", "r2_2", "r2_3", "r2_4", "r2_5", "r2_6", "r2_7", "r2_8", "r2_9", "r2_10"],
+            "cols": ["c2_1", "c2_2", "c2_3", "c2_4", "c2_5", "c2_6"],
+            "rowProps": {},
+            "colProps": {},
+            "cells": {"1:1": 2},
+            "cellStyles": {},
+            "merges": []
+          }
+        ],
+        "styles": {},
+        "names": []
+      },
+      "values": {
+        "sheets": [
+          {
+            "id": "s1",
+            "cells": {"1:1": {"value": 1, "text": "1"}, "1:2": {"value": 2, "text": "2"}, "2:2": {"value": 1, "text": "1"}}
+          },
+          {"id": "s2", "cells": {"1:1": {"value": 2, "text": "2"}}}
+        ]
+      }
+    }
+  ]
+}
