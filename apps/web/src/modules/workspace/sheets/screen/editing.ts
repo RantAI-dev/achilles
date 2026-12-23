@@ -4,12 +4,13 @@
  */
 import { parseInput } from '../calc/parseInput';
 import { anchorOf, selectCell } from '../grid/selection';
-import type { AfterCommit, GridEdit, Pos } from '../grid/types';
+import type { AfterCommit, Area, GridEdit, Pos } from '../grid/types';
 import type { ActionResult, ActionReturn, SheetView } from '../model/types';
 import { contentOf, FORMULAS_UNAVAILABLE, writeFor, type Write } from './cellContent';
 import type { Controller } from './controller';
 import { HeldStructure } from './heldStructure';
 import { stepFrom } from './movePos';
+import { canPoint, referenceTo } from './pointing';
 import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
 
 export interface Edit {
@@ -22,6 +23,8 @@ export interface Edit {
   from: 'cell' | 'bar';
   problem: string | null;
   caret: number;
+  /** The part of the text the last pointing wrote, which the next one replaces. */
+  span: [start: number, end: number] | null;
   /** A caret the screen has to set in the field that has the focus. */
   moveCaret: number | null;
 }
@@ -50,7 +53,7 @@ export class Editing {
     const opened = contentOf(c.workbook.model, view, row, col, c.text);
     if (typed === null && opened === null) return c.say(FORMULAS_UNAVAILABLE, 'cell');
     const text = typed ?? (opened as string);
-    this.edit = { sheet: view.id, row: rowId, col: colId, text, opened, from, problem: null, caret: text.length, moveCaret: null };
+    this.edit = { sheet: view.id, row: rowId, col: colId, text, opened, from, problem: null, caret: text.length, span: null, moveCaret: null };
     this.held.begin(text, typed === null);
     c.callout = null;
     c.emit();
@@ -59,9 +62,45 @@ export class Editing {
   setText(text: string, caret: number): void {
     const { edit } = this;
     if (!edit) return;
-    Object.assign(edit, { text, caret, problem: null });
+    Object.assign(edit, { text, caret, problem: null, span: null });
     this.held.typed(text, caret);
     this.c.emit();
+  }
+
+  /** A click in the grid now writes a reference. */
+  pointing(): boolean {
+    const { edit } = this;
+    if (!edit || this.composing || this.c.text.getSnapshot() !== 'ready') return false;
+    return (edit.span !== null && edit.span[1] === edit.caret) || canPoint(edit.text, edit.caret);
+  }
+
+  /** A formula goes on while another sheet is looked at, so that it can name a cell there. */
+  keepsAcrossSheets(): boolean {
+    const { edit } = this;
+    return this.pointing() || (edit !== null && edit.sheet !== this.c.sheetId && edit.text.startsWith('='));
+  }
+
+  point = (area: Area): void => {
+    const { c, edit } = this;
+    if (!edit || !this.pointing()) return;
+    const view = c.view();
+    const sheet = view.id === edit.sheet ? undefined : c.tabs.find((tab) => tab.id === view.id)?.name;
+    const reference = referenceTo(area, view, view.merges, sheet);
+    const [start, end] = edit.span ?? [edit.caret, edit.caret];
+    const caret = start + reference.length;
+    const text = edit.text.slice(0, start) + reference + edit.text.slice(end);
+    Object.assign(edit, { text, caret, moveCaret: caret, span: [start, caret], problem: null });
+    c.emit();
+  };
+
+  /** The caret moved without the text changing. */
+  noteCaret(caret: number): void {
+    const { edit } = this;
+    if (!edit || edit.caret === caret) return;
+    const was = this.pointing();
+    edit.caret = caret;
+    edit.span = null;
+    if (was !== this.pointing()) this.c.emit();
   }
 
   setFrom(from: 'cell' | 'bar'): void {
@@ -262,7 +301,7 @@ export class Editing {
     if (!edit) return;
     if (moved.opened !== null) edit.opened = moved.opened;
     if (moved.text === null || moved.text === typed) return;
-    Object.assign(edit, { text: moved.text, caret: moved.caret, moveCaret: moved.caret });
+    Object.assign(edit, { text: moved.text, caret: moved.caret, moveCaret: moved.caret, span: null });
     c.emit();
   }
 

@@ -8,6 +8,7 @@ import { Notices } from './Notices';
 import { switchSheet, undoKeys } from './rootKeys';
 import { SheetTabs, tabId } from './SheetTabs';
 import type { SheetEditorProps } from './types';
+import { usePresence } from './usePresence';
 import { useSheetModel } from './useSheetModel';
 
 const now: Today = () => {
@@ -27,6 +28,7 @@ function OpenSheet({ session, text, today = now, startCalc = startCalcWorker, cl
   const status = useSyncExternalStore(text.subscribe, text.getSnapshot);
   useSyncExternalStore(controller.signal.subscribe, controller.signal.version);
   useSheetModel(controller, snapshot.doc, startCalc);
+  usePresence(controller, session);
 
   useLayoutEffect(() => {
     if (status === 'ready') controller.editing.textReady();
@@ -85,6 +87,5 @@ function Editor({ controller, clipboard }: { controller: Controller; clipboard: 
 
 /** The caret also moves without the text changing. */
 function noteCaret(controller: Controller, event: SyntheticEvent): void {
-  const { edit } = controller.editing;
-  if (edit && event.target instanceof HTMLTextAreaElement) edit.caret = event.target.selectionStart;
+  if (event.target instanceof HTMLTextAreaElement) controller.editing.noteCaret(event.target.selectionStart);
 }
