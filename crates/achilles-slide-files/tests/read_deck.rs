@@ -135,6 +135,49 @@ fn paragraphs_lists_and_levels_are_read() {
 }
 
 #[test]
+fn nested_groups_keep_every_object_in_its_place() {
+    let group = |box_: [i64; 4], turn: &str, inner: [i64; 2], shapes: String| {
+        let [x, y, w, h] = box_;
+        let [cw, ch] = inner;
+        format!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="9" name="g"/></p:nvGrpSpPr><p:grpSpPr><a:xfrm {turn}><a:off x="{x}" y="{y}"/><a:ext cx="{w}" cy="{h}"/><a:chOff x="0" y="0"/><a:chExt cx="{cw}" cy="{ch}"/></a:xfrm></p:grpSpPr>{shapes}</p:grpSp>"#
+        )
+    };
+    let at = |box_| shape("", &xfrm(box_), "");
+    let square = [1_000_000, 1_000_000];
+    let turned = group(
+        [0, 0, 1_000_000, 1_000_000],
+        r#"rot="5400000""#,
+        square,
+        at([0, 0, 1_000_000, 500_000]),
+    );
+    let shapes = group(
+        [1_000_000, 1_000_000, 4_000_000, 2_000_000],
+        "",
+        [2_000_000, 1_000_000],
+        turned + &at([1_000_000, 500_000, 500_000, 250_000]),
+    );
+    let (_, deck) = read(&one_slide(&(shapes + &at([5, 5, 5, 5]))));
+
+    let elements = &slide(&deck, 0).page.elements;
+    let placed: Vec<_> = elements
+        .iter()
+        .map(|e| (e.frame.value, e.rot.value))
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            ([1_500_000, 1_500_000, 2_000_000, 1_000_000], 5_400_000),
+            ([3_000_000, 2_000_000, 1_000_000, 500_000], 0),
+            ([5, 5, 5, 5], 0),
+        ]
+    );
+    assert!(elements[0].group.is_some());
+    assert_eq!(elements[0].group, elements[1].group);
+    assert_eq!(elements[2].group, None);
+}
+
+#[test]
 fn one_picture_used_twice_is_listed_once() {
     let mut pptx = Pptx::default();
     let logo = "ppt/media/image1.png";
@@ -165,4 +208,68 @@ fn one_picture_used_twice_is_listed_once() {
     }
     assert!(slide(&deck, 3).page.elements.is_empty());
     assert_eq!(dropped(&read), [("pictures", 1)]);
+}
+
+#[test]
+fn each_dropped_feature_is_named_once_with_its_count() {
+    let frame = |uri: &str| {
+        format!(
+            r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="f"/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/{uri}"/></a:graphic></p:graphicFrame>"#
+        )
+    };
+    let place = xfrm([0, 0, 1, 1]);
+    let shadow = r#"<a:effectLst><a:outerShdw/></a:effectLst>"#;
+    let custom = shape("", &format!("{place}<a:custGeom/>"), "");
+    let worded = shape(
+        "",
+        &format!("{place}<a:custGeom/>"),
+        &words(&format!("<a:p>{}</a:p>", run("", "kept"))),
+    );
+    let columns = r#"<p:txBody><a:bodyPr numCol="2" vert="vert270"/><a:p/></p:txBody>"#;
+    let radial = r#"<a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst><a:path path="circle"/></a:gradFill>"#;
+    let shapes = [
+        frame("chart"),
+        frame("chart"),
+        frame("diagram"),
+        frame("table"),
+        custom,
+        worded,
+        shape("", &format!("{place}{shadow}"), ""),
+        shape("", &format!("{place}{shadow}"), ""),
+        shape("", &format!("{place}{radial}"), ""),
+        shape("", &format!("{place}<a:pattFill/>"), ""),
+        shape("", &place, columns),
+        r#"<p:sp><p:nvSpPr><p:cNvPr id="5" name="h" hidden="1"/></p:nvSpPr></p:sp>"#.to_owned(),
+        r#"<p:contentPart r:id="rId9"/>"#.to_owned(),
+    ]
+    .concat();
+    let timing = r#"<p:timing><p:tnLst><p:par><p:cTn presetClass="entr"/></p:par><p:par><p:cTn presetClass="exit"/></p:par></p:tnLst></p:timing>"#;
+    let mut pptx = Pptx::default();
+    let comments = "ppt/comments/comment1.xml";
+    pptx.add(comments, part("cmLst", "", "<p:cm/><p:cm/><p:cm/>"));
+    pptx.add("ppt/vbaProject.bin", vec![0]);
+    pptx.slide_with("", &shapes, timing, &[Rel::Part("comments", comments)]);
+    let (read, deck) = read(&pptx.build());
+
+    assert_eq!(
+        dropped(&read),
+        [
+            ("animations", 2),
+            ("charts", 2),
+            ("comments", 3),
+            ("customShapes", 2),
+            ("effects", 2),
+            ("gradients", 1),
+            ("hiddenObjects", 1),
+            ("ink", 1),
+            ("macros", 1),
+            ("patternFills", 1),
+            ("smartArt", 1),
+            ("tables", 1),
+            ("textColumns", 1),
+            ("verticalText", 1),
+        ]
+    );
+    // The custom shape with text stays as a text box, so its words are kept.
+    assert_eq!(slide(&deck, 0).page.elements.len(), 6);
 }
