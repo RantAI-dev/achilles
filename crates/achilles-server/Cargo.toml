@@ -228,3 +228,8 @@ required-features = ["pg-tests"]
 [[test]]
 name = "sheet_document_pg"
 required-features = ["pg-tests"]
+
+# Blob routes on uploads in parts that are not ready, against an in-process router.
+[[test]]
+name = "multipart_blob_routes_pg"
+required-features = ["pg-tests"]
