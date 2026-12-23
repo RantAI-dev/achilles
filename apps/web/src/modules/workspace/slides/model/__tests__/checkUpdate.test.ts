@@ -120,6 +120,16 @@ describe('an update that breaks the contract', () => {
     ['an unknown mark', /body\/.*code: unknown/, ({ body }) => typed(body, 'x', { code: {} })],
     ['a mark out of range', /body\/.*size: bad value/, ({ body }) => typed(body, 'x', { size: { value: 1 } })],
     ['another element in a body', /body\/.*not a paragraph/, ({ body }) => body.insert(1, [new Y.XmlElement('heading')])],
+    ['a row position that is none', /rows\/r\/pos: bad value/, ({ elements }) =>
+      ((elements.get('g')!.get('rows') as Y.Map<Shared>).get('r') as Shared).set('pos', 'V0')],
+    ['more rows stored than a table holds', /rows: more than 300 stored/, ({ elements }) => {
+      const rows = elements.get('g')!.get('rows') as Y.Map<Shared>;
+      for (let at = 0; at < 300; at++) rows.set(`x${at}`, new Y.Map(Object.entries({ pos: 'W', size: 1, deleted: true })));
+    }],
+    ['more cells than a table holds', /cells: more than 10000 stored/, ({ elements }) => {
+      const cells = elements.get('g')!.get('cells') as Y.Map<Shared>;
+      for (let at = 0; at < 10_000; at++) cells.set(`r:c:x${at}`, cellOf({}));
+    }],
     ['too much text in a body', /body: too long/, ({ body }) => typed(body, 'x'.repeat(32_768))],
   ];
   for (const [name, expected, change] of bad) {

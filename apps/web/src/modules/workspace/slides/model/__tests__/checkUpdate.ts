@@ -210,11 +210,17 @@ function walk(doc: Y.Doc): Walk {
   return out;
 }
 
-/** Live slides, elements, rows and columns past their limits. */
+/** Live slides, elements, rows and columns, and stored rows, columns and cells past their limits. */
 function crowded(out: Walk): void {
   const live = new Map<string, number>();
+  const stored = new Map<string, number>();
   for (const path of out.things) {
     const parent = path.slice(0, path.lastIndexOf('/'));
+    const most = parent.endsWith('/rows') || parent.endsWith('/cols') ? 300 : parent.endsWith('/cells') ? 10_000 : 0;
+    if (most > 0) {
+      stored.set(parent, (stored.get(parent) ?? 0) + 1);
+      if (stored.get(parent)! > most) out.wrong.add(`${parent}: more than ${most} stored`);
+    }
     const tracked = parent.endsWith('/elements') ? 500 : parent.endsWith('/rows') || parent.endsWith('/cols') ? 75 : 0;
     const held = parent === 'pages' ? (out.kept.has(`${path}/notes`) ? 500 : 0) : tracked;
     if (held === 0 || out.hidden.get(path) === true) continue;

@@ -88,6 +88,16 @@ export class Build {
     return { made, nested };
   }
 
+  /** A row or column. */
+  track(into: Y.Map<unknown>, id: string, values: Values): Y.Map<unknown> {
+    return this.thing(into, id, values).made;
+  }
+
+  /** An empty cell. */
+  cell(cells: Y.Map<unknown>, key: string): Y.Map<unknown> {
+    return this.thing(cells, key, {}, [['body', [EMPTY]]]).made;
+  }
+
   box(elements: Y.Map<unknown>, id: string, { values, body, table }: BoxSpec): Y.Map<unknown> {
     const { made, nested } = this.thing(elements, id, values, body ? [['body', body]] : [], table ? ['rows', 'cols', 'cells'] : []);
     if (table) {

@@ -2,6 +2,7 @@
 // contract, no document ever lacks something it must have, and after each exchange both read the same.
 import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import type { TableBox } from '../../deck';
 import type { ColorScheme, Fonts } from '../keyValues';
 import { checkUpdate } from './checkUpdate';
 import { copyOf } from './docOf';
@@ -25,8 +26,9 @@ type Chooser = ReturnType<typeof makeChooser>;
 function type({ doc, model }: Person, pick: Chooser): void {
   const slide = pick.one(model.slides())?.id;
   if (!slide) return;
-  const element = pick.one(model.page(slide)!.elements.filter((found) => found.from === 'slide' && (found.kind === 'text' || found.kind === 'shape')));
-  const body = model.body(element && pick.under(4) > 0 ? { page: slide, element: element.id } : { page: slide, notes: true });
+  const element = pick.one(model.page(slide)!.elements.filter((found) => found.from === 'slide' && (found.kind === 'text' || found.kind === 'shape' || found.kind === 'table')));
+  const cell = element?.kind === 'table' ? (pick.one(element.cells.flatMap((found) => found.bodies))?.key ?? undefined) : undefined;
+  const body = model.body(element && pick.under(4) > 0 ? { page: slide, element: element.id, cell } : { page: slide, notes: true });
   if (!body) return;
   doc.transact(() => {
     const paragraph = body.get(pick.under(body.length)) as Y.XmlElement;
@@ -55,6 +57,29 @@ const themeOf = ({ pages }: Person) => {
   const master = pages.get('m')!;
   return { colors: master.get('colors') as ColorScheme, fonts: master.get('fonts') as Fonts };
 };
+
+/** Something done to one table of a slide. */
+function onTable({ model, actions }: Person, slide: string, pick: Chooser): void {
+  const box = pick.one((model.page(slide)?.elements ?? []).filter((found): found is TableBox => found.kind === 'table' && found.from === 'slide'));
+  if (!box) return;
+  const row = () => pick.one(box.rows)?.id ?? '';
+  const col = () => pick.one(box.cols)?.id ?? '';
+  const area = { from: [row(), col()], to: [row(), col()] } as const;
+  const line = { type: 'solid' as const, color: { c: 'tx1' }, width: 12_700 };
+  pick.one<() => unknown>([
+    () => actions.insertRows(slide, box.id, pick.under(2) === 0 ? row() : null, 1 + pick.under(2)),
+    () => actions.insertCols(slide, box.id, pick.under(2) === 0 ? col() : null, 1),
+    () => actions.deleteRows(slide, box.id, [row()]),
+    () => actions.deleteCols(slide, box.id, [col()]),
+    () => actions.sizeRow(slide, box.id, row(), 1 + pick.under(1000)),
+    () => actions.sizeCol(slide, box.id, col(), 1 + pick.under(1000)),
+    () => actions.formatCells(slide, box.id, area, pick.one([{ fill: null }, { fill: { type: 'none' as const } }, { vAlign: 'middle' as const }, { borderTop: line }])!),
+    () => actions.merge(slide, box.id, area),
+    () => actions.unmerge(slide, box.id, area),
+    () => actions.setHeaderRow(slide, box.id, pick.under(2) === 0),
+    () => actions.cellForTyping(slide, box.id, row(), col()),
+  ])!();
+}
 
 function act(person: Person, pick: Chooser, pressed: Pressed): void {
   const { model, actions, history } = person;
@@ -89,6 +114,11 @@ function act(person: Person, pick: Chooser, pressed: Pressed): void {
     () => actions.setThemeFonts('m', { minor: pick.one(['Arial', 'Georgia'])! }),
     () => actions.setTheme('m', { ...themeOf(person), name: pick.one(['Night', null])! }),
     () => actions.setSize(pick.one([[12_192_000, 6_858_000], [9_144_000, 6_858_000]] as const)!),
+    () => actions.addTable(slide, 1 + pick.under(3), 1 + pick.under(3), pick.frame()),
+    () => onTable(person, slide, pick),
+    () => onTable(person, slide, pick),
+    () => onTable(person, slide, pick),
+    () => onTable(person, slide, pick),
     () => type(person, pick),
     () => type(person, pick),
     () => type(person, pick),

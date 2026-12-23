@@ -42,7 +42,7 @@ export function frameOf(value: Frame): Frame | null {
 const turnOf = (value: number): number => (Number.isFinite(value) ? ((Math.round(value) % MAX_TURN) + MAX_TURN) % MAX_TURN : 0);
 
 /** New elements on top of a page: made hidden, then shown. */
-function onTop<T>(view: View, page: string, result: T, ids: string[], specs: BoxSpec[], first: Write[] = [], images = 0): Planned<T> {
+export function onTop<T>(view: View, page: string, result: T, ids: string[], specs: BoxSpec[], first: Write[] = [], images = 0): Planned<T> {
   const elements = elementsOf(view, page);
   const room = elements && roomAt(elements.all, elements.all.length, specs.length, view.random);
   if (!elements || !room) return null;
@@ -134,10 +134,10 @@ export function planRemove(view: View, page: string, ids: readonly string[]): Pl
 export const flipOf = ({ flipH, flipV }: SlideElement): Flip => (flipH ? (flipV ? 'hv' : 'h') : flipV ? 'v' : null);
 
 /** One write that sets each key to its value, or deletes it for `undefined`. */
-function patch(map: Y.Map<unknown>, keys: [string, unknown][]): Write[] {
+export function patch(map: Y.Map<unknown>, keys: [string, unknown][]): Write[] {
   if (keys.length === 0) return [];
   const run = () => keys.forEach(([key, value]) => (value === undefined ? map.delete(key) : map.set(key, value)));
-  return [change(run, keys)];
+  return [{ ...change(run, keys), places: keys.length }];
 }
 
 export function planPlace(view: View, page: string, changes: ReadonlyMap<string, Placed>): Planned<undefined> {

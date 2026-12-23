@@ -4,7 +4,7 @@ import * as rule from './keyValues';
 import { LINE_NAMES, SHAPE_NAMES } from './shapes';
 import { color, fill, fontSize, levels, line, link, MAX_ANGLE, PARAGRAPH_RULES } from './styleValues';
 import type { Kind } from './raw';
-import { alt, font, id, name, oneOf, only, whole } from './values';
+import { alt, font, id, name, oneOf, only, position, whole } from './values';
 
 export type Rule = (value: unknown) => unknown;
 export type Values = Record<string, unknown>;
@@ -38,7 +38,7 @@ export const BOX_RULES: Readonly<Record<Kind, Readonly<Record<string, Rule>>>> =
 };
 
 export const TRACK_RULES: Readonly<Record<string, Rule>> = {
-  pos: (v) => v, size: (v) => whole(v, 1, 51_206_400),
+  pos: position, size: (v) => whole(v, 1, 51_206_400),
 };
 
 /** A cell but for `spanTo`, whose rows and columns a copy has to rename. */
