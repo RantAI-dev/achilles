@@ -162,24 +162,45 @@ fn an_array_where_one_value_goes_is_an_error_in_the_cell() {
 
 #[test]
 fn a_name_over_several_cells_is_known_before_the_cell_that_uses_it() {
-    let cells = [(1, 1, "=SUM(Area)"), (1, 2, "2"), (2, 2, "3")];
-    let mut raw = raw(vec![sheet("Sheet1", 2, 2, &cells)]);
+    let cells = [
+        (1, 1, "=SUM(Area)"),
+        (1, 2, "2"),
+        (2, 2, "3"),
+        (1, 3, "=Area"),
+    ];
+    let mut raw = raw(vec![sheet("Sheet1", 2, 3, &cells)]);
     raw.names
         .insert("Area".to_owned(), "=`s1!r1,c2:r2,c2`".to_owned());
     let values = evaluate(&raw.assemble()).unwrap();
     assert_eq!(*value(&values, 0, 1, 1), Value::Number(5.0));
+    // The name alone spills only when the engine knows it as the cell is written.
+    assert_eq!(*value(&values, 0, 1, 3), Value::Number(2.0));
+    assert_eq!(*value(&values, 0, 2, 3), Value::Number(3.0));
 }
 
 #[test]
 fn sheets_whose_names_the_engine_takes_for_one_stay_two() {
-    // The long s is an S in upper case.
+    // The long s is an S in upper case. The third sheet has the first one's name.
     let long_s = "\u{17f}heet";
-    let workbook = book(vec![
-        sheet("Sheet", 1, 2, &[(1, 1, "1"), (1, 2, "=`s2!r1,c1`")]),
+    let first = [
+        (1, 1, "1"),
+        (1, 2, "=`s2!r1,c1`"),
+        (1, 3, "=`s3!r1,c1`"),
+        (1, 4, "=Second"),
+    ];
+    let mut raw = raw(vec![
+        sheet("Sheet", 1, 4, &first),
         sheet(long_s, 1, 2, &[(1, 1, "2"), (1, 2, "=`s1!r1,c1`")]),
+        sheet("Sheet", 1, 1, &[(1, 1, "3")]),
     ]);
+    // The engine looks a name's sheet up in upper case.
+    raw.names
+        .insert("Second".to_owned(), "=`s2!r1,c1`".to_owned());
+    let workbook = raw.assemble();
     let values = evaluate(&workbook).unwrap();
     assert_eq!(*value(&values, 0, 1, 2), Value::Number(2.0));
+    assert_eq!(*value(&values, 0, 1, 3), Value::Number(3.0));
+    assert_eq!(*value(&values, 0, 1, 4), Value::Number(2.0));
     assert_eq!(*value(&values, 1, 1, 2), Value::Number(1.0));
     let shown = to_a1("=`s2!r1,c1`", &workbook.resolver(), 0);
     assert_eq!(shown, format!("={long_s}!A1"));
