@@ -62,7 +62,8 @@ export class DriveUploadQueue {
 
   /** Uploads `source` as the next version of a file. It shows as a row like any other upload. */
   enqueueVersion(source: UploadSource, target: VersionTarget): string {
-    const id = this.add(source, null, new VersionUpload(this.deps.versionDoor ?? this.deps, target));
+    const version = new VersionUpload(this.deps.versionDoor ?? this.deps, target, this.deps.versionAnswerLimitMs);
+    const id = this.add(source, null, version);
     this.emit();
     this.pump();
     return id;
@@ -392,7 +393,7 @@ export class DriveUploadQueue {
         item.view.error = refused ? null : err;
         item.view.message = forVersion?.message ?? refused?.message ?? null;
         item.view.offersTrash = forVersion?.offersTrash ?? false;
-        item.view.retryable = forVersion ? false : refused ? !refused.final : !isFinalError(err, item.view.step);
+        item.view.retryable = forVersion ? forVersion.retryable : refused ? !refused.final : !isFinalError(err, item.view.step);
         if (item.version) this.deps.onStale?.();
         this.setStatus(item, 'failed');
         // A final failure is never retried (the panel hides Retry), so its payload can go.
