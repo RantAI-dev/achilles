@@ -4,7 +4,7 @@ import type { Node } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view';
 import type { TextRange } from './anchors';
-import type { CommentsStore } from './commentsStore';
+import { NEW_DRAFT, type CommentsStore } from './commentsStore';
 
 export interface Mark extends TextRange {
   id: string;
@@ -54,7 +54,8 @@ export function showMarks(view: EditorView, next: Marks): void {
 /** The innermost thread at `pos`; a second choice there takes the next one out. */
 function threadAt(marks: readonly Mark[], pos: number, chosen: string | undefined): string | null {
   const here = marks
-    .filter((mark) => mark.from <= pos && pos <= mark.to)
+    // The comment still being written has a mark too, and no thread behind it.
+    .filter((mark) => mark.id !== NEW_DRAFT && mark.from <= pos && pos <= mark.to)
     .sort((a, b) => a.to - a.from - (b.to - b.from));
   if (here.length === 0) return null;
   return here[(here.findIndex((mark) => mark.id === chosen) + 1) % here.length].id;
