@@ -3,6 +3,7 @@ import { columnName } from '../grid/columnName';
 import type { GridAxisName, GridMenu } from '../grid/types';
 import type { SheetView } from '../model/types';
 import type { Controller } from './controller';
+import { sortEntries } from './sortEntries';
 
 export interface LineEntry {
   label: string;
@@ -50,6 +51,7 @@ function entriesFor(c: Controller, target: GridMenu['target'], resize: (axis: Gr
     return [
       [...rows.insert, ...cols.insert],
       [rows.remove, cols.remove],
+      sortEntries(c, target),
       [
         { label: 'Freeze up to here', run: run(() => actions.freeze(sheet, area.bottom, area.right)) },
         ...unfreeze(c, 'Unfreeze', true, true),
@@ -72,6 +74,7 @@ function entriesFor(c: Controller, target: GridMenu['target'], resize: (axis: Gr
 
   return [
     insert,
+    sortEntries(c, target),
     [
       remove,
       { label: `Hide ${noun}`, run: run(() => (row ? actions.hideRows : actions.hideCols)(sheet, from, to)) },
