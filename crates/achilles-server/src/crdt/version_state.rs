@@ -1,10 +1,13 @@
 //! The content of one kept version (`/v1/crdt/{assetId}/versions/{versionId}/state`), for the preview
 //! before a restore. It has the access rule of the other version routes.
 
+use achilles_core::error::ApiError;
+use achilles_core::error_codes::ErrorCode;
 use achilles_core::request_id::RequestId;
 use axum::extract::{Extension, Path, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use tracing::Instrument;
 
 use crate::auth::Session;
 use crate::crdt::CrdtState;
@@ -56,12 +59,19 @@ pub(crate) async fn document_version_state(
         let version_id = parse_uuid("/versionId", &raw_version_id)?;
         require_editor(&state, &session, asset_id).await?;
         // A version is a whole state in memory, so it takes a slot of the state merges.
-        let _permit = try_merge_permit(&state.merge_permits)?;
+        let permit = try_merge_permit(&state.merge_permits)?;
         let (scope, guard) = scope_and_guard(&state, &session, request_id, asset_id);
-        state
-            .store
-            .read_version(&scope, version_id, &guard)
-            .await
+        let store = state.store.clone();
+        // A task of its own, so a dropped request keeps its slot until the decompression ends.
+        let task = tokio::spawn(
+            async move {
+                let _permit = permit;
+                store.read_version(&scope, version_id, &guard).await
+            }
+            .in_current_span(),
+        );
+        task.await
+            .map_err(|err| ApiError::new(ErrorCode::Internal).with_cause(err))?
             .map_err(failure)
     };
     match read.await {

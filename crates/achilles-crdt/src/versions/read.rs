@@ -4,8 +4,10 @@ use uuid::Uuid;
 
 use super::restore::{KEPT_SQL, begin_read};
 use super::{VersionError, VersionGuard, VersionScope};
-use crate::compact::prepare;
+use crate::codec;
 use crate::error::CrdtError;
+use crate::extract::ExtractError;
+use crate::snapshot::snapshot_meta;
 use crate::store::CrdtStore;
 
 pub(super) async fn content(
@@ -26,7 +28,16 @@ pub(super) async fn content(
     if kept.is_none() {
         return Err(VersionError::NotFound);
     }
-    let bytes = prepare::load_snapshot(&mut tx, store, scope.org_id, version_id).await?;
+    let meta = snapshot_meta(&mut tx, scope.org_id, version_id).await?;
+    let stored = store.snapshots.get(&mut tx, &meta).await?;
     tx.commit().await.map_err(CrdtError::from)?;
+    // Up to `max_snapshot_bytes` of output: not while the connection is held, and not on a thread
+    // that serves the sockets.
+    let limit = store.config.max_snapshot_bytes;
+    let bytes = tokio::task::spawn_blocking(move || codec::decompress(&stored, limit))
+        .await
+        .map_err(|err| {
+            CrdtError::Extract(ExtractError(format!("the decompress task failed: {err}")))
+        })??;
     Ok(bytes)
 }
