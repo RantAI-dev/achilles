@@ -109,6 +109,20 @@ impl WorkspaceService {
             ));
         }
 
+        // An import deletes its source when it ends, so the source never becomes a file. Read
+        // under the same storage lock the import is queued under.
+        let importing: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM office_import_jobs \
+             WHERE org_id = $1 AND active_source_blob_id = $2)",
+        )
+        .bind(caller.org_id)
+        .bind(blob_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if importing {
+            return Err(WorkspaceError::Conflict("This upload is being imported."));
+        }
+
         let consumed = take_reservation(&mut tx, caller.org_id, blob_id).await?;
 
         let ready = lock_ready_blob(&mut tx, caller.org_id, blob_id)

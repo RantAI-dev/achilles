@@ -257,6 +257,7 @@ fn module_routes(
         .merge(org::router().with_state(org.clone()))
         .merge(calendar::router().with_state(org.clone()))
         .merge(crate::docs::router().with_state(org.clone()))
+        .merge(crate::office::router().with_state(org.clone()))
         .merge(workspace::router().with_state(org))
         .merge(ws::router().with_state(ws))
         .merge(chat::router().with_state(chat))

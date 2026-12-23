@@ -30,6 +30,11 @@ zip.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [[test]]
+name = "import_migration_pg"
+path = "tests/import_migration_pg.rs"
+required-features = ["pg-tests"]
+
+[[test]]
 name = "import_jobs_pg"
 path = "tests/import_jobs_pg.rs"
 required-features = ["pg-tests"]

@@ -5,8 +5,10 @@
 pub mod archive;
 pub mod error;
 pub mod format;
+pub mod importer;
 pub mod jobs;
 pub mod ooxml;
+pub mod payload;
 pub mod semaphore;
 pub mod worker;
 pub mod xml;
@@ -14,10 +16,13 @@ pub mod xml;
 pub use archive::{CountingReader, SafeEntry, SafeZipArchive, extract_safe_entries};
 pub use error::OfficeError;
 pub use format::{MAX_ZIP_ENTRIES, OfficeFormat, ZipLimits};
+pub use importer::{ImportContext, OfficeImporter, OfficeImporters, PreparedDocument};
 pub use jobs::{
-    OfficeImportHandler, OfficeImportJob, OfficeImportJobError, OfficeImportJobResponse,
-    OfficeImportJobStatus, OfficeImportJobView, OfficeImportService, PreparedImport,
+    ClaimedImport, NewImport, OfficeImportHandler, OfficeImportJob, OfficeImportJobError,
+    OfficeImportJobResponse, OfficeImportJobStatus, OfficeImportJobView, OfficeImportService,
+    PreparedImport, SourceBlob,
 };
+pub use payload::{Dropped, ImportPayload};
 pub use semaphore::{OfficePermit, OfficeSemaphore, QUEUE_WAIT_TIMEOUT};
 pub use worker::{ChildLimits, OfficeWorker, RESULT_PATH, SUBCOMMAND, exit_code};
 pub use xml::validate_xml;
