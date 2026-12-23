@@ -104,7 +104,7 @@ export function SheetTabs({ controller, prefix }: { controller: Controller; pref
               }}
               onGone={(typed) => {
                 setRenaming((now) => (now === tab.id ? null : now));
-                controller.fieldGone(tab.id, 'new name', typed && typed !== tab.name ? typed : null);
+                controller.fieldGone(tab.id, 'new name', typed);
               }}
             />
           ) : (
