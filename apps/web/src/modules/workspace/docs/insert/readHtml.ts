@@ -18,6 +18,7 @@ interface Context {
   images: Map<string, string | null>;
   /** Whether there was any image, kept or not. */
   pictured: boolean;
+  fromEditor: boolean;
 }
 
 interface State {
@@ -127,9 +128,14 @@ class Reader {
     else if (/^l\d+/.test(style.get('mso-list') ?? '')) this.wordItem(element, style, state);
     else if (BLOCKS.has(name)) {
       this.flush();
+      const before = this.blocks.length;
       this.children(element, state);
-      // `<p>&nbsp;</p>` is an empty line; an empty element is nothing.
+      // `<p>&nbsp;</p>` is an empty line; an empty element is nothing, except from an editor like
+      // this one, which writes its empty lines that way.
       this.flush();
+      if (this.context.fromEditor && name === 'p' && this.blocks.length === before) {
+        this.push(schema.nodes.paragraph.create());
+      }
     } else this.children(element, state);
   }
 
@@ -168,7 +174,7 @@ class Reader {
         content.push(...block.content.content);
       }
     }
-    const parts = content.length > 0 ? pieces(schema, content) : [];
+    const parts = content.length > 0 ? pieces(schema, content) : this.context.fromEditor ? [[]] : [];
     this.push(...parts.map((part) => schema.nodes.heading.create({ level }, part)), ...rest);
   }
 
@@ -298,9 +304,9 @@ export interface Pasted {
 /** `room` is how many levels of nodes fit below the node the paste goes into. */
 export function readHtml(schema: Schema, html: string, room: number): Pasted {
   const { body } = new DOMParser().parseFromString(html, 'text/html');
-  const context: Context = { schema, images: new Map(), pictured: false };
-  const reader = new Reader(context, room);
   const fromEditor = !!body.querySelector('[data-pm-slice]');
+  const context: Context = { schema, images: new Map(), pictured: false, fromEditor };
+  const reader = new Reader(context, room);
   reader.children(body, { marks: [], kept: fromEditor, depth: 0 });
   return { blocks: reader.end(), images: context.images, pictured: context.pictured, fromEditor };
 }
