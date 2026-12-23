@@ -31,7 +31,7 @@ export function setCells({ book }: Context, sheetId: string, cells: readonly Cel
       // Clears first, so that the count never stands higher than it ends.
       changes.sort((a, b) => Number(a[1] !== null) - Number(b[1] !== null));
       let added = 0;
-      for (const [key, value] of changes) added += (value === null ? 0 : 1) - list.holding(key).length;
+      for (const [key, value] of changes) added += (value === null ? 0 : 1) - list.count(key);
       let held = 0;
       for (const other of book.all.values()) held += other.cells.items;
       if (added > 0 && held + added > MAX_CELLS) return refused('cells');

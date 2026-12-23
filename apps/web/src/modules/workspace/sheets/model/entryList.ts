@@ -6,6 +6,8 @@ interface Batch<V> {
   /** Its place in the list. */
   order: number;
   own: Map<string, V>;
+  /** The earlier values of a key this batch holds more than once. */
+  repeats: Map<string, V[]>;
   size: number;
 }
 
@@ -61,7 +63,7 @@ export class EntryList<V> {
       present.add(item);
       let batch = this.batches.get(item);
       if (!batch) {
-        batch = { type: item, order, own: new Map(), size: 0 };
+        batch = { type: item, order, own: new Map(), repeats: new Map(), size: 0 };
         this.batches.set(item, batch);
         this.adopt(item);
         this.read(batch);
@@ -104,11 +106,25 @@ export class EntryList<V> {
     return changes;
   }
 
-  /** The batches that hold a key, and the number of entries of the key in all of them. */
+  /** The batches that hold a key, in list order. */
   holding(key: string): Y.Array<unknown>[] {
+    return this.held(key).map((batch) => batch.type);
+  }
+
+  /** How many entries a key has: writers who were offline each leave one. */
+  count(key: string): number {
+    return this.held(key).reduce((sum, batch) => sum + 1 + (batch.repeats.get(key)?.length ?? 0), 0);
+  }
+
+  /** The values of all entries of a key, in the order they are read. */
+  entries(key: string): V[] {
+    return this.held(key).flatMap((batch) => [...(batch.repeats.get(key) ?? []), batch.own.get(key) as V]);
+  }
+
+  private held(key: string): Batch<V>[] {
     const held = this.holders.get(key);
     if (!held) return [];
-    return (Array.isArray(held) ? held : [held]).map((batch) => batch.type);
+    return Array.isArray(held) ? [...held].sort((a, b) => a.order - b.order) : [held];
   }
 
   /** The batch that new entries go to: the one that is last in the list. */
@@ -118,8 +134,19 @@ export class EntryList<V> {
 
   private read(batch: Batch<V>): void {
     const own = new Map<string, V>();
+    const repeats = new Map<string, V[]>();
     const items = batch.type.toArray() as unknown[];
-    for (const item of items) if (Array.isArray(item)) own.set(item[0] as string, item[1] as V);
+    for (const item of items) {
+      if (!Array.isArray(item)) continue;
+      const key = item[0] as string;
+      const earlier = own.get(key);
+      if (earlier !== undefined) {
+        const list = repeats.get(key);
+        if (list) list.push(earlier);
+        else repeats.set(key, [earlier]);
+      }
+      own.set(key, item[1] as V);
+    }
     this.items += items.length - batch.size;
     batch.size = items.length;
     for (const [key, value] of batch.own) {
@@ -134,6 +161,7 @@ export class EntryList<V> {
       this.dirty.add(key);
     }
     batch.own = own;
+    batch.repeats = repeats;
   }
 
   private hold(key: string, batch: Batch<V>): void {
