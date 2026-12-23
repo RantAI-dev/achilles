@@ -24,7 +24,14 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
   );
   const [openFor, setOpenFor] = useState<string | null>(null);
   const [refused, setRefused] = useState(false);
-  const opener = useRef<HTMLElement | null>(null);
+  const opener = useRef<{ button: HTMLElement; bar: HTMLElement | null } | null>(null);
+  // The button goes with the right to edit, so focus then goes to the header's next control.
+  const finalFocus = useRef({
+    get current(): HTMLElement | null {
+      const from = opener.current;
+      return from?.button.isConnected ? from.button : (from?.bar?.querySelector('button') ?? null);
+    },
+  }).current;
   const open = openFor === screenKey && (allowed || refused);
   // While rendering, so the panel never asks about a file or a person it was not opened for.
   if (openFor !== null && !open) setOpenFor(null);
@@ -32,7 +39,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
   return {
     onOpen: allowed
       ? (from: HTMLElement) => {
-          opener.current = from;
+          opener.current = { button: from, bar: from.parentElement };
           setRefused(false);
           setOpenFor(screenKey);
         }
@@ -46,7 +53,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
         onOpenChange={(next) => {
           if (!next) setOpenFor(null);
         }}
-        finalFocus={opener}
+        finalFocus={finalFocus}
         onAccessRefused={() => setRefused(true)}
         renderPreview={(state) => (
           <Suspense
