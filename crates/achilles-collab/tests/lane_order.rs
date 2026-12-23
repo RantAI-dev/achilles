@@ -110,7 +110,8 @@ async fn a_socket_keeps_its_place_for_the_persons_turn_over_its_pings() {
     // The second socket's ping is due before the third's, and before the turn comes.
     let mut second = rig.join(&ada, Uuid::now_v7()).await;
     pass(Duration::from_secs(10)).await;
-    let third = rig.join(&ada, Uuid::now_v7()).await;
+    let third_room = Uuid::now_v7();
+    let third = rig.join(&ada, third_room).await;
     pass(Duration::from_secs(5)).await;
     rig.handler.hold(12);
     rig.handler.hold(13);
@@ -121,5 +122,9 @@ async fn a_socket_keeps_its_place_for_the_persons_turn_over_its_pings() {
 
     rig.handler.open(11);
     rig.applying(12).await;
+    // An edit of a second person there is answered: the third socket's update is not ahead of it.
+    let mut ben = rig.join(&rig.person(), third_room).await;
+    send(&ben, 2).await;
+    acked(&mut ben).await;
     assert_eq!(rig.handler.checks_of(13), 0);
 }

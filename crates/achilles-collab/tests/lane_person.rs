@@ -51,6 +51,8 @@ async fn one_person_has_one_update_applying_over_all_their_documents() {
         rig.handler.open(12);
         rig.applying(13).await;
         rig.handler.open(13);
+        // The edit of the second person reached this socket before its ACK.
+        sockets[2].expect_update().await;
         acked(&mut sockets[2]).await;
     }
 }
