@@ -4,6 +4,7 @@ import { DOC_PARTS } from './docParts';
 import { followSession } from './editor/docEditor';
 import type { DocEditorEvent, DocEditorHandle, DocPartContext } from './editor/parts';
 import { TextAttributes } from './textAttributes';
+import { TextKeys } from './textKeys';
 
 export interface EditorNoticeState {
   broken: boolean;
@@ -52,6 +53,7 @@ export function useDocEditor(context: DocPartContext) {
     const next = followSession(session, {
       element: host.current!,
       extensions: (doc) => [
+        TextKeys,
         TextAttributes,
         ...DOC_PARTS.flatMap((part) => part.extensions?.(latest.current, doc) ?? []),
       ],
