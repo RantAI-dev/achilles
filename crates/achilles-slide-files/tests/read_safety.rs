@@ -65,11 +65,10 @@ fn a_deck_over_a_limit_is_refused() {
     assert!(too_large(&paragraphs(1_001)));
 }
 
-/// Slides whose one body is `runs` letters, bold and not bold in turn: every run costs blocks.
-fn alternating(slides: usize, runs: usize) -> Vec<u8> {
-    let text: String = (0..runs)
-        .map(|n| run(if n % 2 == 0 { r#"b="1""# } else { r#"b="0""# }, "x"))
-        .collect();
+/// Slides whose one body is `runs` letters, each a run of its own with the properties given for
+/// its place.
+fn runs(slides: usize, runs: usize, properties: fn(usize) -> &'static str) -> Vec<u8> {
+    let text: String = (0..runs).map(|n| run(properties(n), "x")).collect();
     let body = shape(
         "",
         &xfrm([0, 0, 1, 1]),
@@ -84,11 +83,15 @@ fn alternating(slides: usize, runs: usize) -> Vec<u8> {
 
 #[test]
 fn a_document_with_too_many_blocks_is_refused() {
-    assert!(read_pptx(&alternating(1, 20_000)).is_ok());
+    // Bold and not bold in turn: every run costs blocks.
+    let turns = |n| if n % 2 == 0 { r#"b="1""# } else { r#"b="0""# };
+    assert!(read_pptx(&runs(1, 20_000, turns)).is_ok());
     // Under the count of what was read, over the count of the built document.
-    assert!(too_large(&alternating(4, 30_000)));
+    assert!(too_large(&runs(4, 30_000, turns)));
     // Over before anything is built.
-    assert!(too_large(&alternating(6, 30_000)));
+    assert!(too_large(&runs(6, 30_000, turns)));
+    // Runs that look the same are one piece of text, however a program splits them.
+    assert!(read_pptx(&runs(4, 30_000, |_| r#"b="1" i="1" sz="900""#)).is_ok());
 }
 
 #[test]
@@ -148,16 +151,23 @@ fn a_relationship_loop_ends() {
         .unwrap();
     pptx.slide_ids =
         format!(r#"<p:sldId id="900" r:id="rId3"/><p:sldId id="901" r:id="{again}"/>"#);
+    let comments = "ppt/comments/comment1.xml";
+    pptx.add(comments, part("cmLst", "", "<p:cm/>"));
     pptx.slide_with(
         "",
         &(picture("rId2") + &text_box(&["kept"])),
         "",
-        &[Rel::Part("image", &own), Rel::Part("notesSlide", &own)],
+        &[
+            Rel::Part("image", &own),
+            Rel::Part("notesSlide", &own),
+            Rel::Part("comments", comments),
+            Rel::Part("comments", comments),
+        ],
     );
     let (read, deck) = read(&pptx.build());
     assert_eq!(deck.slides.len(), 1);
     assert_eq!(slide(&deck, 0).page.elements.len(), 1);
-    assert_eq!(dropped(&read), [("images", 1)]);
+    assert_eq!(dropped(&read), [("comments", 1), ("images", 1)]);
 }
 
 #[test]
