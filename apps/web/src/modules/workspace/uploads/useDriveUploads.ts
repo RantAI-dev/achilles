@@ -384,7 +384,8 @@ export class DriveUploadQueue {
     try {
       await runMultipartUpload(this.multipartHost, item);
     } finally {
-      clearAttachCancelWait(item);
+      // A cancelled row may still wait for the server's check, and goes on saying so.
+      if (!item.cancelled) clearAttachCancelWait(item);
       item.running = false;
       state.holdsSlot = false;
       this.emit();
