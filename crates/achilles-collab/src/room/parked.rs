@@ -131,6 +131,20 @@ impl Parked {
         self.forget_slot_when_empty();
     }
 
+    /// Removes the updates whose time is over, and names their senders.
+    fn take_expired(&mut self, now: Instant) -> Vec<Uuid> {
+        let mut expired = Vec::new();
+        self.updates.retain(|update| {
+            let waits = update.deadline > now;
+            if !waits {
+                expired.push(update.conn);
+            }
+            waits
+        });
+        self.forget_slot_when_empty();
+        expired
+    }
+
     /// Takes the wait out while the room is busy; [`put_back`](Self::put_back) returns it.
     pub(crate) fn take_wait(&mut self) -> Option<Wait> {
         self.slot.take()
@@ -185,14 +199,7 @@ impl Room {
 
     /// Closes the senders of the updates that have waited their time.
     pub(crate) fn expire_parked(&mut self) {
-        let now = Instant::now();
-        let expired = self
-            .parked
-            .updates
-            .iter()
-            .filter(|update| update.deadline <= now)
-            .map(|update| update.conn)
-            .collect();
+        let expired = self.parked.take_expired(Instant::now());
         self.close_conns(expired, Close::plain(CLOSE_TRY_AGAIN_LATER));
     }
 
