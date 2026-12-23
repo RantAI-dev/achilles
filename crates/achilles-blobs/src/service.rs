@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use achilles_audit::{Actor, ActorType, AuditContext, AuditEvent, Outcome};
 use achilles_core::request_id::RequestId;
-use achilles_core::s3_config::S3Config;
+use achilles_core::s3_config::{LargeFileConfig, S3Config};
 use achilles_core::time::format_epoch_ms;
 use achilles_perm::{
     ObjectRef, ObjectType, OrgId, PermError, PermissionService, PgTupleWriter, Relation, Subject,
@@ -187,6 +187,7 @@ pub struct BlobService {
     perm: Arc<dyn PermissionService>,
     store: Arc<dyn ObjectStore>,
     config: S3Config,
+    large_files: LargeFileConfig,
     creds: Credentials,
     outbox_wake: Option<Arc<Notify>>,
     server_object_timeout: Duration,
@@ -240,6 +241,7 @@ impl BlobService {
             perm,
             store,
             config,
+            large_files: LargeFileConfig::default(),
             creds,
             outbox_wake: None,
             server_object_timeout: SERVER_OBJECT_STREAM_TIMEOUT,
@@ -249,6 +251,13 @@ impl BlobService {
             export_limiter: Arc::new(ExportLimiter::new()),
             commit_seam: None,
         }
+    }
+
+    /// Replaces the default large-file settings.
+    #[must_use]
+    pub fn with_large_files(mut self, large_files: LargeFileConfig) -> Self {
+        self.large_files = large_files;
+        self
     }
 
     /// Installs the commit seam used by the commit-outcome tests. Hidden: production

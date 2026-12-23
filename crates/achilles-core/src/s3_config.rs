@@ -15,6 +15,8 @@ const VAR_TIMEOUT_MS: &str = "ACHILLES_S3_TIMEOUT_MS";
 const VAR_UPLOAD_TTL: &str = "ACHILLES_BLOB_UPLOAD_TTL_SECONDS";
 const VAR_DOWNLOAD_TTL: &str = "ACHILLES_BLOB_DOWNLOAD_TTL_SECONDS";
 const VAR_MAX_SIZE: &str = "ACHILLES_BLOB_MAX_SIZE_BYTES";
+const VAR_MULTIPART_MAX_SIZE: &str = "ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES";
+const VAR_MEDIA_DOWNLOAD_TTL: &str = "ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS";
 
 const DEFAULT_REGION: &str = "us-east-1";
 const TIMEOUT_MS_MIN: u64 = 500;
@@ -29,6 +31,12 @@ const DEFAULT_DOWNLOAD_TTL_SECONDS: u64 = 300;
 const MAX_SIZE_BYTES_MIN: u64 = 1;
 const MAX_SIZE_BYTES_MAX: u64 = 104_857_600;
 const DEFAULT_MAX_SIZE_BYTES: u64 = 26_214_400;
+const MULTIPART_MAX_SIZE_MIN: u64 = 16_777_216;
+const MULTIPART_MAX_SIZE_MAX: u64 = 4_294_967_296;
+const DEFAULT_MULTIPART_MAX_SIZE: u64 = 1_073_741_824;
+const MEDIA_DOWNLOAD_TTL_MIN: u64 = 30;
+const MEDIA_DOWNLOAD_TTL_MAX: u64 = 900;
+const DEFAULT_MEDIA_DOWNLOAD_TTL_SECONDS: u64 = 300;
 
 /// Validated S3 settings. Present only when the four required variables are set.
 #[derive(Clone, PartialEq, Eq)]
@@ -66,6 +74,48 @@ impl fmt::Debug for S3Config {
     }
 }
 
+/// Settings for files too large for one request. Present exactly when [`S3Config`] is; kept apart
+/// from it because tests build `S3Config` field by field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LargeFileConfig {
+    pub multipart_max_size_bytes: u64,
+    /// How long a link to play a Drive or shared video or audio file stays valid.
+    pub media_download_ttl: Duration,
+}
+
+impl Default for LargeFileConfig {
+    fn default() -> Self {
+        Self {
+            multipart_max_size_bytes: DEFAULT_MULTIPART_MAX_SIZE,
+            media_download_ttl: Duration::from_secs(DEFAULT_MEDIA_DOWNLOAD_TTL_SECONDS),
+        }
+    }
+}
+
+/// Parses the [`LargeFileConfig`] variables. [`parse`] refuses them when S3 is not configured.
+pub(crate) fn parse_large_files(
+    non_empty: &impl Fn(&str) -> Option<String>,
+) -> Result<LargeFileConfig, ConfigError> {
+    let mut config = LargeFileConfig::default();
+    if let Some(raw) = non_empty(VAR_MULTIPART_MAX_SIZE) {
+        config.multipart_max_size_bytes = parse_u64_range(
+            &raw,
+            MULTIPART_MAX_SIZE_MIN,
+            MULTIPART_MAX_SIZE_MAX,
+            VAR_MULTIPART_MAX_SIZE,
+        )?;
+    }
+    if let Some(raw) = non_empty(VAR_MEDIA_DOWNLOAD_TTL) {
+        config.media_download_ttl = Duration::from_secs(parse_u64_range(
+            &raw,
+            MEDIA_DOWNLOAD_TTL_MIN,
+            MEDIA_DOWNLOAD_TTL_MAX,
+            VAR_MEDIA_DOWNLOAD_TTL,
+        )?);
+    }
+    Ok(config)
+}
+
 /// Parses `ACHILLES_S3_*` and `ACHILLES_BLOB_*` settings.
 pub(crate) fn parse(
     non_empty: &impl Fn(&str) -> Option<String>,
@@ -88,6 +138,8 @@ pub(crate) fn parse(
             VAR_UPLOAD_TTL,
             VAR_DOWNLOAD_TTL,
             VAR_MAX_SIZE,
+            VAR_MULTIPART_MAX_SIZE,
+            VAR_MEDIA_DOWNLOAD_TTL,
         ] {
             if non_empty(var).is_some() {
                 return Err(ConfigError::new(
