@@ -252,7 +252,9 @@ describe('with no calculation and no text functions', () => {
     expect(screen.queryByText('Could not be calculated') === null).toBe(true);
     expect(screen.queryByText('Formulas cannot be edited now') === null).toBe(true);
     expect(foot().getByText('Formulas are not calculated').closest('.text-destructive') === null).toBe(true);
-    expect(foot().getAllByRole('button', { name: 'Try again' }).length).toBe(1);
+    expect(foot().getAllByRole('button', { name: 'Try formulas again' }).length).toBe(1);
+    // A stopped session offers its own "Try again".
+    expect(foot().queryByRole('button', { name: 'Try again' }) === null).toBe(true);
   }, 20000);
 
   it('shows values as they are and a formula cell by its stored text', async () => {

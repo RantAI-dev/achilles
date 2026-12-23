@@ -27,6 +27,15 @@ function formatter(locale: string | undefined): (value: number) => string {
   }
 }
 
+/** Named apart from the "Try again" of a stopped session, which may show at the same time. */
+function TryAgain({ onClick }: { onClick(): void }) {
+  return (
+    <Button variant="outline" size="sm" className="h-6" onClick={onClick}>
+      Try formulas again
+    </Button>
+  );
+}
+
 export function StatusLine({ controller }: { controller: Controller }) {
   const { calc, model } = controller.workbook!;
   const calculation = useSyncExternalStore(calc.subscribe, calc.getSnapshot);
@@ -36,6 +45,7 @@ export function StatusLine({ controller }: { controller: Controller }) {
   const number = formatter(model.raw.locale);
   const { progress } = controller;
   const noFormulas = controller.text.getSnapshot() === 'failed';
+  const textMayCome = controller.text.canRetry?.() ?? true;
   // Neither typed nor calculated is one thing to the person, so it is said once.
   const neither = noFormulas && status === 'failed';
 
@@ -52,33 +62,24 @@ export function StatusLine({ controller }: { controller: Controller }) {
         {neither && (
           <span className="flex items-center gap-2">
             Formulas are not calculated
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-6"
+            <TryAgain
               onClick={() => {
                 controller.text.retry();
                 calc.retry();
               }}
-            >
-              Try again
-            </Button>
+            />
           </span>
         )}
         {status === 'failed' && !neither && (
           <span className="flex items-center gap-2 text-destructive">
             Could not be calculated
-            <Button variant="outline" size="sm" className="h-6" onClick={() => calc.retry()}>
-              Try again
-            </Button>
+            <TryAgain onClick={() => calc.retry()} />
           </span>
         )}
         {noFormulas && !neither && (
           <span className="flex items-center gap-2">
             {FORMULAS_UNAVAILABLE}
-            <Button variant="outline" size="sm" className="h-6" onClick={() => controller.text.retry()}>
-              Try again
-            </Button>
+            {textMayCome && <TryAgain onClick={() => controller.text.retry()} />}
           </span>
         )}
       </span>
