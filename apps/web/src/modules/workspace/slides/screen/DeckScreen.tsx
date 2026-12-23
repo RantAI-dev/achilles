@@ -24,6 +24,7 @@ import { bodyName, caretsIn, dragOf, marksOf, peersOn, type Cursor, type Person 
 import { NotesPane } from './NotesPane';
 import { SlideCanvas, type Zoom } from './SlideCanvas';
 import type { Strip } from './strip';
+import { textStays } from './textPress';
 import { Toolbar } from './Toolbar';
 import { useDeckVersion, type Deck } from './useDeck';
 import type { Send } from './usePresence';
@@ -102,8 +103,9 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
     if (model.body(place)) flushSync(() => setText({ place, at }));
   };
 
-  const latest = useRef({ replay, editable });
-  latest.current = { replay, editable };
+  const boxed = text && 'element' in text.place ? text.place.element : null;
+  const latest = useRef({ replay, editable, page, boxed });
+  latest.current = { replay, editable, page, boxed };
   const textModel = useMemo<TextModel>(() => {
     // Nothing more is written to a document that was replaced, or once the right is gone.
     const current = () => session.getSnapshot().doc === doc;
@@ -131,10 +133,11 @@ export function DeckScreen({ deck, session, people, send, title, imageUrl, edita
   const open = !!text;
   useEffect(() => {
     if (!open) return;
-    // A press anywhere else closes the text, and then does what it does. A menu or a panel over the
-    // screen belongs to the toolbar, its edge and scrollbar too.
-    const away = (event: Event) => {
-      if (!(event.target as Element).closest?.('[data-text-layer], [data-keeps-text], [role="menu"], [role="dialog"]')) setText(null);
+    // A press anywhere else closes the text, and then does what it does.
+    const away = (event: PointerEvent) => {
+      const { page, boxed } = latest.current;
+      const box = page?.elements.find((element) => element.from === page.type && element.id === boxed) ?? null;
+      if (!textStays(event, root.current!, page, box)) setText(null);
     };
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);

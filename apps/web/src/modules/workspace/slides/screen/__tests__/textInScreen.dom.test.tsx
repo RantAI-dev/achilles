@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { act, fireEvent } from '@testing-library/react';
+import { act, createEvent, fireEvent } from '@testing-library/react';
 import type { DeckModel } from '../../model/deckModel';
 import { EMU_PER_PX } from '../../stage/units';
 import { mount, other, room, served, slidesOf } from './support';
@@ -66,6 +66,34 @@ describe('the text of a box', () => {
       fireEvent.click(view.options()[1]);
     });
     expect([view.open(), view.find('[data-text-layer]') === null]).toStrictEqual([2, true]);
+  });
+
+  it('stays open on a press in the box beside its letters, with the caret at the nearest place', async () => {
+    const view = await mount(room(withBox));
+    await openBox(view);
+    await put(view, field(view), 'Plan');
+    const asked: [number, number][] = [];
+    const page = document as unknown as { caretPositionFromPoint?: (x: number, y: number) => unknown };
+    page.caretPositionFromPoint = (x, y) => {
+      asked.push([x, y]);
+      return { offsetNode: field(view).querySelector('span')!.firstChild!, offset: 1 };
+    };
+    field(view).getBoundingClientRect = () => ({ left: 110, top: 320, right: 490, bottom: 340 }) as DOMRect;
+    // The margin of the box as the text layer has it, and the slide seen through the hole of the overlay.
+    const beside = [view.find('[data-text-body]'), view.find('[data-text-layer]').parentElement!];
+    try {
+      for (const target of beside) {
+        const press = createEvent.pointerDown(target, { clientX: 105, clientY: 305, button: 0 });
+        await act(async () => void fireEvent(target, press));
+        expect([press.defaultPrevented, field(view) === null]).toStrictEqual([true, false]);
+      }
+    } finally {
+      delete page.caretPositionFromPoint;
+    }
+    expect(asked).toStrictEqual([[111, 321], [111, 321]]);
+    expect([getSelection()!.anchorNode?.textContent, getSelection()!.anchorOffset]).toStrictEqual(['Plan', 1]);
+    await act(async () => void fireEvent.pointerDown(beside[1], { clientX: 50, clientY: 50, button: 0 }));
+    expect(field(view) === null).toBe(true);
   });
 
   it('is formatted from the toolbar, which shows how it is', async () => {
