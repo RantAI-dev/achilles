@@ -79,9 +79,18 @@ export function parseSavedExplorer(raw: unknown): Explorer | null {
   return isExplorer(raw) ? structuredClone(raw) : null;
 }
 
+/** Saving an empty query in place of an invalid one would lose the rules without telling anyone. */
+export class InvalidExplorerError extends Error {
+  constructor() {
+    super('This search is too large to save. Remove some rules or shorten its values.');
+  }
+}
+
 /** Stores definitions only: never evaluated dates, resolved actor IDs or global focus. */
 export function encodeExplorer(explorer: Explorer): Explorer {
-  return parseSavedExplorer(explorer) ?? emptyExplorer();
+  const valid = parseSavedExplorer(explorer);
+  if (!valid) throw new InvalidExplorerError();
+  return valid;
 }
 
 export function encodeSavedFilters(

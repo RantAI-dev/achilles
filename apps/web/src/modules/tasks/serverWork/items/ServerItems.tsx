@@ -114,7 +114,7 @@ function ServerItemsApi(props: ServerItemsProps) {
     () =>
       flattenPages<SummaryWithFacets>(itemsQuery.data?.pages ?? []).filter(
         (item) => (!personalBucket || inPersonalBucket(item, personalBucket, today))
-          && (!(openOnly || filters.category === 'open') ||
+          && (!((openOnly && !filters.category) || filters.category === 'open') ||
               (item.typeKey !== 'epic' && ['backlog', 'todo', 'in_progress', 'in_review'].includes(item.category))),
       ),
     [itemsQuery.data, filters.category, openOnly, personalBucket, today],
@@ -380,7 +380,7 @@ function ServerItemsApi(props: ServerItemsProps) {
     !allPagesError &&
     !refusedList;
 
-  const displayItems = displayReady ? filteredItems : [];
+  const displayItems = displayReady && !refusedList ? filteredItems : [];
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 text-foreground">

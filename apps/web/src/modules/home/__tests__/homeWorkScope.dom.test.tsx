@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
@@ -212,6 +212,12 @@ afterEach(async () => {
   await tick(10);
 });
 
+/** The Projects widget is opt-in, so place it in the saved layout before Home reads it. */
+function showProjects() {
+  const layout = JSON.stringify([{ id: 'due', size: 's' }, { id: 'projects', size: 'm' }]);
+  window.localStorage.setItem(`achilles.home.layout.v1.${ALEX_ID}`, layout);
+}
+
 describe('Home demo work scope', () => {
   it('uses ACL, project and product focus, excludes archived and epics, and opens the real item', async () => {
     let shell: ReturnType<typeof useAchilles> | null = null;
@@ -268,6 +274,21 @@ describe('Home demo work scope', () => {
     });
     expect(await within(due).findByText('Visible today task')).toBeTruthy();
     expect(within(due).getByText('Other project task')).toBeTruthy();
+  });
+
+  it('counts finished work in demo project progress', async () => {
+    let shell: ReturnType<typeof useAchilles> | null = null;
+    function Probe() {
+      shell = useAchilles();
+      return null;
+    }
+    showProjects();
+    baseProviders(<><Probe /><HomeModule /></>, demoDataSource());
+    await screen.findByRole('region', { name: 'My tasks' });
+    const name = shell!.projects.find((project) => project.id === Q4_LAUNCH_ID)!.name;
+    const before = Number((await screen.findByRole('progressbar', { name: `${name} progress` })).getAttribute('aria-valuenow'));
+    act(() => { shell!.updateTask('visible-today', { status: 'done' }); });
+    await waitFor(() => expect(screen.getByRole('progressbar', { name: `${name} progress` }).getAttribute('aria-valuenow')).toBe(String(before + 1)));
   });
 
   it('switches the visible work to the next demo user', async () => {
@@ -486,5 +507,30 @@ describe('Home API work', () => {
       const key = query.queryKey;
       return key[0] === 'work' && key[1] === 1 && key[2] === ORG_ID && key[3] === ALEX_ID;
     })).toBe(true);
+  });
+
+  it('lists API projects without invented totals and names the focused product', async () => {
+    showProjects();
+    const id = '33333333-3333-5333-8333-333333333333';
+    const { runtime } = apiRuntime((url) => {
+      if (url.pathname === '/v1/work-items') return Response.json({ data: [], nextCursor: null });
+      if (url.pathname === '/v1/projects') return Response.json({ data: [
+        { id: 'p1', key: 'LCH', name: 'Real launch', color: '#345', state: 'active' },
+        { id: 'p2', key: 'OLD', name: 'Old launch', color: '#345', state: 'archived' },
+      ], nextCursor: null });
+      if (url.pathname === `/v1/products/${id}`) return Response.json({ id, name: 'Payments' });
+      return envelope(404, 'not_found');
+    });
+    function Focus() {
+      const nav = useServerNavigation();
+      return <button type="button" onClick={() => nav.setFocus(`product:${id}`)}>Focus product</button>;
+    }
+    apiProviders(runtime, ['tasks', 'home'], seedWorkspaceDataSource, <><Focus /><HomeModule /></>,
+      new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    expect(await screen.findByText('Real launch')).toBeTruthy();
+    expectAbsent(screen.queryByText('Old launch'));
+    expectAbsent(screen.queryByRole('progressbar', { name: 'Real launch progress' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Focus product' }));
+    expect((await screen.findAllByText('No open tasks in Payments.')).length).toBeGreaterThan(0);
   });
 });

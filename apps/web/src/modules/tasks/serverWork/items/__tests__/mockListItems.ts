@@ -36,7 +36,8 @@ export function listMockItems(query: URLSearchParams, d: ListItemsDeps): Respons
     if (query.get('isUnassignedToTeam') === 'true') rows = rows.filter((row) => row.teamId === null);
     for (const assigneeId of getAll('assigneeId')) rows = rows.filter((row) => row.assigneeId === assigneeId);
     for (const typeKey of getAll('typeKey')) rows = rows.filter((row) => row.typeKey === typeKey);
-    for (const category of getAll('category')) rows = rows.filter((row) => row.category === category);
+    const categories = getAll('category');
+    if (categories.length > 0) rows = rows.filter((row) => categories.includes(row.category));
     for (const priority of getAll('priority')) rows = rows.filter((row) => row.priority === priority);
     for (const label of getAll('label')) rows = rows.filter((row) => row.labels.includes(label));
     const dueFrom = query.get('dueFromOn');

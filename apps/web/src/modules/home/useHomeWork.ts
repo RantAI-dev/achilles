@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useAccess } from '../../api/AccessProvider';
 import type { WorkItemListQuery } from '../../api/clients/work/items';
 import { useAchilles } from '../../store/AchillesContext';
@@ -25,9 +25,9 @@ export interface HomeWorkItem {
 }
 
 export interface HomeProjectProgress {
-  project: TaskProject;
-  done: number;
-  total: number;
+  project: Pick<TaskProject, 'id' | 'name' | 'color'>;
+  /** The server has no per-project totals yet, so API rows leave this out instead of guessing. */
+  progress?: { done: number; total: number };
 }
 
 export interface HomeWorkView {
@@ -93,7 +93,7 @@ function refused(error: unknown): boolean {
 
 function useApiWork(enabled: boolean) {
   const nav = useServerNavigation();
-  const { items } = useWorkClients();
+  const { items, contexts } = useWorkClients();
   const scope = useWorkScope();
   const queryClient = useWorkQueryClient();
 
@@ -156,6 +156,36 @@ function useApiWork(enabled: boolean) {
       }));
   }, [enabled, result.data, result.isError]);
 
+  const projectList = useInfiniteQuery(
+    {
+      queryKey: workKeys.projects(scope),
+      initialPageParam: null as string | null,
+      queryFn: ({ pageParam, signal }) =>
+        contexts.listProjects({ limit: API_PAGE_SIZE, cursor: pageParam ?? undefined }, signal),
+      getNextPageParam: (last) => last.nextCursor ?? undefined,
+      enabled,
+      retry: workReadRetry(queryClient),
+    },
+    queryClient,
+  );
+  const focusProduct = useQuery(
+    {
+      queryKey: [...workKeys.root(scope), 'home-product', focusKind === 'product' ? focusId : ''],
+      queryFn: ({ signal }) => contexts.getProduct(focusId!, signal),
+      enabled: enabled && focusKind === 'product' && Boolean(focusId),
+      retry: workReadRetry(queryClient),
+    },
+    queryClient,
+  );
+  const allProjects = projectList.isError ? [] : flattenPages(projectList.data?.pages ?? []);
+  const focusName = focusKind === 'project'
+    ? allProjects.find((project) => project.id === focusId)?.name ?? null
+    : focusKind === 'product' && !focusProduct.isError ? focusProduct.data?.name ?? null : null;
+  const projects = allProjects
+    .filter((project) => project.state !== 'archived' && (focusKind !== 'project' || project.id === focusId))
+    .slice(0, 4)
+    .map((project) => ({ project: { id: project.id, name: project.name, color: project.color } }));
+
   let status: HomeWorkStatus = 'ready';
   if (enabled) {
     if (result.isLoading) status = 'loading';
@@ -170,6 +200,8 @@ function useApiWork(enabled: boolean) {
     rows,
     status,
     focusKey: nav.focusKey,
+    focusName,
+    projects,
   };
 }
 
@@ -206,16 +238,18 @@ export function useHomeWork(): HomeWorkView {
     const projectProgress = surface.projects
       .filter((project) => project.status !== 'archived')
       .map((project) => {
-        const own = focused.filter(
-          (task) => task.projectId === project.id && task.issueType !== 'epic',
+        const own = surface.items.filter(
+          (task) =>
+            task.projectId === project.id &&
+            task.issueType !== 'epic' &&
+            task.status !== 'triage' &&
+            task.status !== 'declined' &&
+            (!focus || surface.inContext(task, focus)),
         );
-        return {
-          project,
-          done: own.filter((task) => task.completed || task.status === 'done').length,
-          total: own.length,
-        };
+        const done = own.filter((task) => task.completed || task.status === 'done').length;
+        return { project, progress: { done, total: own.length } };
       })
-      .filter((row) => row.total > 0)
+      .filter((row) => row.progress.total > 0)
       .slice(0, 4);
     return {
       tasks: mine,
@@ -261,11 +295,6 @@ export function useHomeWork(): HomeWorkView {
   }, [route, surface, api.nav]);
 
   if (route === 'api') {
-    const focusKind = api.focusKey?.startsWith('product:')
-      ? 'product'
-      : api.focusKey?.startsWith('project:')
-        ? 'project'
-        : null;
     return {
       route,
       status: api.status,
@@ -273,10 +302,10 @@ export function useHomeWork(): HomeWorkView {
       dueTodayCount: api.rows.filter((task) => isTaskDueToday(task.dueDate, task.completed, task.status)).length,
       overdueTaskCount: api.rows.filter((task) => isTaskOverdue(task.dueDate, task.completed, task.status)).length,
       hiddenCount: 0,
-      projectProgress: [],
+      projectProgress: api.projects,
       scopedProject: null,
       focusActive: api.focusKey !== null,
-      focusName: focusKind ? api.focusKey.slice(focusKind.length + 1) : null,
+      focusName: api.focusName,
       canCompleteInline: false,
       error: api.result.error,
       hasNextPage: api.status === 'ready' && Boolean(api.result.hasNextPage),
