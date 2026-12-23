@@ -107,6 +107,166 @@ async fn put_export_over_the_size_limit_is_too_large() {
 }
 
 #[tokio::test]
+async fn put_export_up_to_takes_the_callers_cap_above_the_configured_maximum() {
+    let f = Fixture::with_max_size_bytes(4).await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let exported = f
+        .service
+        .put_export_up_to(&me, "big.xlsx", bytes::Bytes::from_static(b"12345678"), 8)
+        .await
+        .unwrap();
+    assert_eq!(f.store.keys(), [export_key(org_id, exported.export_id)]);
+
+    // The configured maximum still binds every other export.
+    let err = f
+        .service
+        .put_export(&me, "big.csv", bytes::Bytes::from_static(b"12345"))
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BlobError::TooLarge), "{err:?}");
+    assert_eq!(f.store.keys().len(), 1);
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn put_export_up_to_refuses_one_byte_over_the_callers_cap() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+
+    let err = f
+        .service
+        .put_export_up_to(&me, "big.csv", bytes::Bytes::from_static(b"123456789"), 8)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BlobError::TooLarge), "{err:?}");
+    assert!(f.store.keys().is_empty(), "nothing was stored");
+
+    f.finish().await;
+}
+
+/// Records where each written buffer lives, without copying it, and holds each write for
+/// `delay`.
+#[derive(Default)]
+struct WriteProbeStore {
+    delay: Duration,
+    written: Mutex<Vec<(usize, usize)>>,
+}
+
+impl ObjectStore for WriteProbeStore {
+    fn head<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<Option<u64>, StoreError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn copy<'a>(&'a self, _from: &'a str, _to: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async { Err(StoreError::Missing) })
+    }
+
+    fn read_verified<'a>(
+        &'a self,
+        _key: &'a str,
+        _max_bytes: u64,
+    ) -> BoxFuture<'a, Result<VerifiedObject, StoreError>> {
+        Box::pin(async { Err(StoreError::Missing) })
+    }
+
+    fn delete<'a>(&'a self, _key: &'a str) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn put_with_content_disposition<'a>(
+        &'a self,
+        _key: &'a str,
+        bytes: bytes::Bytes,
+        _content_type: &'a str,
+        _content_disposition: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), StoreError>> {
+        Box::pin(async move {
+            self.written
+                .lock()
+                .unwrap()
+                .push((bytes.as_ptr() as usize, bytes.len()));
+            tokio::time::sleep(self.delay).await;
+            Ok(())
+        })
+    }
+}
+
+fn probe_service(f: &Fixture, store: Arc<WriteProbeStore>, timeout: Duration) -> BlobService {
+    let config = S3Config {
+        endpoint: "http://s3.internal:8333".to_owned(),
+        public_endpoint: "https://blobs.example.test".to_owned(),
+        bucket: "achilles-test".to_owned(),
+        region: "us-east-1".to_owned(),
+        access_key_id: "test-key".to_owned(),
+        secret_access_key: "test-secret".to_owned(),
+        timeout,
+        upload_ttl: Duration::from_secs(900),
+        download_ttl: Duration::from_secs(300),
+        max_size_bytes: 26_214_400,
+    };
+    BlobService::new(f.db.pool.clone(), f.perm.clone(), store, config)
+}
+
+#[tokio::test]
+async fn put_export_up_to_hands_the_store_the_callers_buffer() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let store = Arc::new(WriteProbeStore::default());
+    let service = probe_service(&f, store.clone(), Duration::from_secs(30));
+
+    let payload = bytes::Bytes::from(vec![7_u8; 4096]);
+    let sent = (payload.as_ptr() as usize, payload.len());
+    service
+        .put_export_up_to(&me, "deck.pptx", payload, 8192)
+        .await
+        .unwrap();
+    assert_eq!(
+        *store.written.lock().unwrap(),
+        [sent],
+        "the bytes were copied"
+    );
+
+    f.finish().await;
+}
+
+#[tokio::test]
+async fn put_export_up_to_waits_longer_for_a_large_file_than_the_configured_timeout() {
+    let f = Fixture::new().await;
+    let org_id = f.create_org("Org").await;
+    let user_id = f.create_user(org_id, "member").await;
+    let me = caller(org_id, user_id, false);
+    let store = Arc::new(WriteProbeStore {
+        delay: Duration::from_millis(700),
+        ..WriteProbeStore::default()
+    });
+    let service = probe_service(&f, store, Duration::from_millis(200));
+    let cap = 8 * 1_048_576;
+
+    // 2 MiB is allowed two seconds, whatever the configured timeout.
+    let large = bytes::Bytes::from(vec![0_u8; 2 * 1_048_576]);
+    service
+        .put_export_up_to(&me, "large.xlsx", large, cap)
+        .await
+        .unwrap();
+
+    let err = service
+        .put_export_up_to(&me, "small.xlsx", bytes::Bytes::from_static(b"x"), cap)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, BlobError::Timeout), "{err:?}");
+
+    f.finish().await;
+}
+
+#[tokio::test]
 async fn the_twenty_first_export_put_in_a_window_is_rate_limited() {
     let f = Fixture::new().await;
     let org_id = f.create_org("Org").await;
