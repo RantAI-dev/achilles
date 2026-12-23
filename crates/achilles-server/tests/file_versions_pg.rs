@@ -2,18 +2,27 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 #![allow(clippy::panic, clippy::indexing_slicing, reason = "tests")]
 //! Version history of Drive files against PostgreSQL: the columns, the trigger that keeps
-//! `superseded_at`, the migration on a live database and the thumbnail route's version rule.
-//! Written before the build; do not edit to make a test pass. Needs `--features pg-tests`,
-//! `TEST_DATABASE_URL` and, for the thumbnail route, `TEST_S3_*`.
+//! `superseded_at`, the migration on a live database, the thumbnail route's version rule, the
+//! upload of a new version and its races. Written before the build; do not edit to make a test
+//! pass. Needs `--features pg-tests`, `TEST_DATABASE_URL` and, for the thumbnail route,
+//! `TEST_S3_*`.
 
 #[path = "../../achilles-perm/tests/support/pg.rs"]
 mod pg;
 
 #[path = "file_versions_pg/migration.rs"]
 mod migration;
+#[path = "file_versions_pg/new_version.rs"]
+mod new_version;
+#[path = "file_versions_pg/rows.rs"]
+mod rows;
 #[path = "file_versions_pg/schema.rs"]
 mod schema;
+#[path = "file_versions_pg/store.rs"]
+mod store;
 #[path = "file_versions_pg/support.rs"]
 mod support;
 #[path = "file_versions_pg/thumbnail.rs"]
 mod thumbnail;
+#[path = "file_versions_pg/world.rs"]
+mod world;
