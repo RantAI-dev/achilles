@@ -165,4 +165,34 @@ describe('a value and its format that wait behind another action', () => {
     expect(at(workbook, 1)).toEqual([undefined, undefined]);
     expect(controller.notices).toEqual([]);
   });
+
+  it.each([
+    ['row', 'deleteRows'],
+    ['column', 'deleteCols'],
+  ] as const)('come back to copy when another person deleted their %s', async (line, remove) => {
+    const { controller, others, release, pauses } = await behindALargeWrite();
+    expect(pauses.length).toBeGreaterThan(0);
+    await act(async () => {
+      controller.editing.start({ row: 1, col: 1 }, '50%');
+      controller.editing.commit();
+    });
+    await act(async () => void others.actions[remove]('s1', 1, 1));
+    await release();
+
+    expect(controller.notices.map(({ text, copy }) => [text, copy])).toEqual([[`Your edit was not saved: its ${line} was deleted.`, '50%']]);
+  });
+
+  it('say nothing when what waited only cleared the cell that was deleted', async () => {
+    const { controller, workbook, others, release } = await behindALargeWrite();
+    await act(async () => {
+      controller.editing.start({ row: 1, col: 1 }, '');
+      controller.editing.edit!.opened = 'held';
+      controller.editing.commit();
+    });
+    await act(async () => void others.actions.deleteRows('s1', 1, 1));
+    await release();
+
+    expect(workbook.model.view('s1').cellAt(1, 1)).toBeUndefined();
+    expect(controller.notices).toEqual([]);
+  });
 });
