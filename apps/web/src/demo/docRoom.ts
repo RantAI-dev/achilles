@@ -1,5 +1,6 @@
-// One open document of the demo: its Y.Doc, members, updates and presence.
-// Brings yjs and the codec, so only the document socket imports it, and lazily.
+// One open document of the demo: its Y.Doc, members, updates and presence. What the document may
+// hold is up to the rules of its kind, which the room is given.
+// Brings yjs, so only the document socket imports it, and lazily.
 //
 // Not in the demo (one browser holds the whole demo):
 // - frame and byte rate budgets (60 frames/s)
@@ -7,9 +8,8 @@
 // - room and memory caps
 // - 4413 update_too_costly and 1013 for a busy server
 import * as Y from 'yjs';
-import { type DocCodec, loadDocCodec } from '../lib/docCodec';
 import { concatFrame, decodeVarUint, encodeVarUint } from '../lib/docSync/frames';
-import { refusalIn } from './docRules';
+import { documentRulesOf } from './docKinds';
 import {
   type DemoCommentChange,
   type DemoDocMember,
@@ -17,6 +17,7 @@ import {
   type DemoDocRoomHandle,
   docRoleFor,
 } from './docSockets';
+import { createServerDoc, type DocumentCheck, type DocumentRules } from './documentRules';
 import type { DemoStore } from './store';
 
 export const TAG = { hello: 0x01, sync: 0x02, update: 0x03, ack: 0x04, awareness: 0x05, error: 0x06, comments: 0x07 } as const;
@@ -45,18 +46,6 @@ function ackFrame(generation: number, seq: number): Uint8Array {
 
 function jsonFrame(tag: number, body: unknown): Uint8Array {
   return concatFrame(tag, [], utf8Encoder.encode(JSON.stringify(body)));
-}
-
-/**
- * The server is yrs, which keeps formats as they arrive. A plain Y.Doc runs formatting cleanup on
- * remote transactions, which would leave the room holding something no member holds.
- */
-function createServerDoc(): Y.Doc {
-  const doc = new Y.Doc();
-  doc.on('afterTransaction', (transaction: Y.Transaction) => {
-    (transaction as unknown as { _needFormattingCleanup: boolean })._needFormattingCleanup = false;
-  });
-  return doc;
 }
 
 /**
@@ -114,21 +103,20 @@ export class DemoRoom implements DemoDocRoomHandle {
   readonly generation: number;
 
   private readonly store: DemoStore;
-  private readonly codec: DocCodec;
+  private readonly rules: DocumentRules;
   private readonly doc: Y.Doc;
   private readonly members = new Map<RoomPeer, MemberState>();
   private readonly blobAllowed: (blobId: string) => boolean;
   /** Who first wrote under a client id while this room was open. */
   private readonly writers = new Map<number, string>();
-  private scratch: Y.Doc | null = null;
-  private touched = new Set<number>();
+  private check: DocumentCheck | null = null;
   private seq = 0;
   private dropped = false;
 
-  constructor(store: DemoStore, assetId: string, codec: DocCodec) {
+  constructor(store: DemoStore, assetId: string, rules: DocumentRules) {
     this.store = store;
     this.assetId = assetId;
-    this.codec = codec;
+    this.rules = rules;
     const record = store.docVersions.documentOf(assetId);
     this.generation = record.generation;
     this.doc = createServerDoc();
@@ -255,7 +243,7 @@ export class DemoRoom implements DemoDocRoomHandle {
     if (this.dropped) return;
     this.dropped = true;
     this.store.docVersions.sockets.clearRoom(this.assetId, this);
-    this.resetScratch();
+    this.resetCheck();
     this.doc.destroy();
   }
 
@@ -294,7 +282,7 @@ export class DemoRoom implements DemoDocRoomHandle {
     try {
       Y.applyUpdate(this.doc, update, 'room');
     } catch {
-      this.resetScratch();
+      this.resetCheck();
       member.peer.refuse(4400, 'invalid_request');
       return;
     } finally {
@@ -317,90 +305,18 @@ export class DemoRoom implements DemoDocRoomHandle {
       for (const client of clients) {
         if ((this.writers.get(client) ?? userId) !== userId) return null;
       }
-      this.touched = new Set<number>();
-      const scratch = this.getScratch();
-      Y.applyUpdate(scratch, update, 'check');
-      if (scratch.store.pendingStructs !== null || scratch.store.pendingDs !== null) {
-        this.resetScratch();
-        return null;
-      }
-      for (const key of scratch.share.keys()) {
-        if (key !== 'default') {
-          this.resetScratch();
-          return null;
-        }
-      }
-      const root = scratch.share.get('default');
-      // A key set on the root touches no block, so it is looked for by itself.
-      if (root !== undefined && (!(root instanceof Y.XmlFragment) || root._map.size > 0)) {
-        this.resetScratch();
-        return null;
-      }
-      if (root && this.touched.size > 0) {
-        const all = root.toArray();
-        if (all.length !== root.length) {
-          this.resetScratch();
-          return null;
-        }
-        const blocks: Y.XmlElement[] = [];
-        for (const index of this.touched) {
-          if (index < 0 || index >= all.length) continue;
-          const block = all[index];
-          // Only elements sit at the top; an empty text would convert to nothing and pass.
-          if (!(block instanceof Y.XmlElement)) {
-            this.resetScratch();
-            return null;
-          }
-          blocks.push(block);
-        }
-        if (refusalIn(this.codec, blocks, this.blobAllowed) !== null) {
-          this.resetScratch();
-          return null;
-        }
-      }
-      return clients;
+      this.check ??= this.rules.open(this.doc, { blobAllowed: this.blobAllowed });
+      if (this.check.takes(update)) return clients;
     } catch {
-      this.resetScratch();
-      return null;
+      // A check that throws is a refusal.
     }
+    this.resetCheck();
+    return null;
   }
 
-  private getScratch(): Y.Doc {
-    if (!this.scratch) {
-      const scratch = createServerDoc();
-      Y.applyUpdate(scratch, Y.encodeStateAsUpdate(this.doc));
-      scratch.getXmlFragment('default').observeDeep((events) => {
-        this.recordTouched(scratch.getXmlFragment('default'), events);
-      });
-      this.scratch = scratch;
-    }
-    return this.scratch;
-  }
-
-  private resetScratch(): void {
-    if (this.scratch) {
-      this.scratch.destroy();
-      this.scratch = null;
-    }
-  }
-
-  private recordTouched(fragment: Y.XmlFragment, events: Y.YEvent<Y.AbstractType<unknown>>[]): void {
-    for (const event of events) {
-      if (event.path.length > 0 && typeof event.path[0] === 'number') {
-        this.touched.add(event.path[0]);
-      } else if (event.target === fragment) {
-        let index = 0;
-        for (const op of event.changes.delta) {
-          if (typeof op.retain === 'number') {
-            index += op.retain;
-          } else if (op.insert !== undefined) {
-            const count = Array.isArray(op.insert) ? op.insert.length : 1;
-            for (let i = 0; i < count; i += 1) this.touched.add(index + i);
-            index += count;
-          }
-        }
-      }
-    }
+  private resetCheck(): void {
+    this.check?.destroy();
+    this.check = null;
   }
 
   private handleAwareness(member: MemberState, payload: Uint8Array): void {
@@ -447,14 +363,13 @@ export class DemoRoom implements DemoDocRoomHandle {
   }
 }
 
-export async function loadCodec(): Promise<DocCodec> {
-  return loadDocCodec();
-}
+/** The rules of a Doc, with its codec loaded. */
+export const loadCodec = (): Promise<DocumentRules> => documentRulesOf('doc');
 
-export function getOrOpenDemoRoom(store: DemoStore, assetId: string, codec: DocCodec): DemoRoom {
+export function getOrOpenDemoRoom(store: DemoStore, assetId: string, rules: DocumentRules): DemoRoom {
   const existing = store.docVersions.sockets.roomOf(assetId);
   if (existing instanceof DemoRoom) return existing;
-  const room = new DemoRoom(store, assetId, codec);
+  const room = new DemoRoom(store, assetId, rules);
   store.docVersions.sockets.setRoom(assetId, room);
   return room;
 }
