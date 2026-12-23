@@ -10,7 +10,6 @@ import {
   parseRawQuery,
   parseUuid,
 } from '../http';
-import { detectMediaType } from '../../lib/mediaSniff';
 import { randomUuid } from '../../lib/randomUuid';
 import { sniffFileType } from '../sniffFileType';
 import { assetAccess, toAssetResponse, viewedAsset } from '../workspaceAccess';
