@@ -139,6 +139,15 @@ function result(ctx: RequestContext, asset: AssetRecord, caller: CallerContext, 
 
 type NewContent = Pick<FileVersionRecord, 'blobId' | 'thumbnailBlobId' | 'filename' | 'restoredFromVersion' | 'uploadedBlobId'>;
 
+/** What every audit row about one version carries. */
+function auditFacts(ctx: RequestContext, version: FileVersionRecord) {
+  return {
+    versionNumber: version.versionNumber,
+    blobId: version.blobId,
+    sizeBytes: ctx.store.chat.blobs.get(version.blobId)?.sizeBytes ?? 0,
+  };
+}
+
 /** Writes the file's next version and makes it current. */
 function addVersion(ctx: RequestContext, caller: CallerContext, asset: AssetRecord, content: NewContent): Response {
   const files = ctx.store.workspaceFiles;
@@ -157,9 +166,7 @@ function addVersion(ctx: RequestContext, caller: CallerContext, asset: AssetReco
   asset.updatedAt = now;
   const restored = version.restoredFromVersion !== null;
   ctx.store.audit(caller.orgId, `workspace.file_version_${restored ? 'restored' : 'created'}`, 'asset', asset.id, {
-    versionNumber: version.versionNumber,
-    blobId: version.blobId,
-    sizeBytes: ctx.store.chat.blobs.get(version.blobId)?.sizeBytes ?? 0,
+    ...auditFacts(ctx, version),
     ...(restored ? { restoredFromVersion: version.restoredFromVersion } : {}),
   });
   applyRetention(ctx, asset);
@@ -330,7 +337,7 @@ async function handlePinVersion(ctx: RequestContext): Promise<Response> {
       isPinned ? 'workspace.file_version_pinned' : 'workspace.file_version_unpinned',
       'asset',
       asset.id,
-      { versionNumber: version.versionNumber },
+      auditFacts(ctx, version),
     );
   }
   return jsonResponse(
