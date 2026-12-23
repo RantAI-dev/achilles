@@ -20,7 +20,6 @@ achilles-crdt.workspace = true
 achilles-slides = { workspace = true, features = ["test-support"] }
 # For the shared cases in apps/web.
 serde_json.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true
