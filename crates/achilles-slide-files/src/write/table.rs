@@ -130,7 +130,7 @@ impl PageRefs<'_, '_> {
 fn cell_size(table: &Table, merge: Option<&Merge>, row: usize, col: usize) -> [i64; 2] {
     let (cols, rows) = merge.map_or((1, 1), |m| (m.cols, m.rows));
     let total = |tracks: &[achilles_slide_codec::deck::Track], from: usize, count: usize| {
-        let covered = tracks.iter().skip(from).take(count);
+        let covered = tracks.get(from..).unwrap_or_default().iter().take(count);
         covered.map(|track| i64::from(track.size)).sum()
     };
     [total(&table.cols, col, cols), total(&table.rows, row, rows)]
