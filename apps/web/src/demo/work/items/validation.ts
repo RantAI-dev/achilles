@@ -1,3 +1,4 @@
+import { isExplorer } from '../../../modules/tasks/workQuery/validation';
 import { charLength, type FieldError, fieldError, trimWhitespace } from '../../http';
 
 export const ALLOWED_CATEGORIES = [
@@ -24,6 +25,7 @@ export const ALLOWED_GROUP_BY = [
 ];
 export const ALLOWED_FILTER_KEYS = new Set([
   'q',
+  'explorer',
   'projectId',
   'productId',
   'featureId',
@@ -161,6 +163,9 @@ export function validateViewName(raw: string, field: string): Checked<string> {
 
 export function validateViewFilters(filters: Record<string, unknown>, field: string): FieldError | null {
   for (const key of Object.keys(filters)) {
+    if (key === 'explorer' && !isExplorer(filters[key])) {
+      return fieldError(field + '/explorer', 'invalid_value', 'Check the value of this field.');
+    }
     if (key === 'focusKind' || key === 'focusId' || !ALLOWED_FILTER_KEYS.has(key)) {
       return fieldError(`${field}/${key}`, 'invalid_value', 'Check the value of this field.');
     }

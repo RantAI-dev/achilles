@@ -8,6 +8,7 @@ use achilles_tasks::{
     Page, Result, invalid,
     items::{
         approvals::{CreateItemApprovalRequest, WorkItemApproval},
+        facets::{WorkChoice, WorkFacets},
         parse_sort,
         types::{
             ArchiveFilter, BulkEditResult, BulkEditTarget, BulkEditWorkItems, ChecklistEntry,
@@ -70,6 +71,8 @@ use utoipa::OpenApi;
         BulkEditWorkItems,
         BulkEditResult,
         WorkItemSummary,
+        WorkFacets,
+        WorkChoice,
         WorkItemDetail,
         WorkItemCapabilities,
         ProductContribution,

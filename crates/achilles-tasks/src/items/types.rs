@@ -45,7 +45,7 @@ pub struct NewWorkItem {
     #[serde(default)]
     pub feature_ids: Vec<String>,
     #[serde(default)]
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Value>)]
     pub field_values: Map<String, Value>,
     #[serde(default)]
     pub description: String,
@@ -82,7 +82,7 @@ pub struct WorkItemChanges {
     #[schema(value_type = Option<String>, required = false)]
     pub published_at: Option<Option<String>>,
     pub labels: Option<Vec<String>>,
-    #[schema(value_type = Option<Object>, required = false)]
+    #[schema(value_type = Option<HashMap<String, Value>>, required = false)]
     pub field_values: Option<Map<String, Value>>,
     pub is_archived: Option<bool>,
 }
@@ -180,6 +180,8 @@ pub struct BulkEditResult {
 #[derive(Debug, Clone, Deserialize, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkItemSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facets: Option<super::facets::WorkFacets>,
     pub id: String,
     pub key: String,
     pub title: String,
@@ -263,7 +265,7 @@ pub struct WorkItemDetail {
     pub publish_on: Option<String>,
     pub published_at: Option<String>,
     pub labels: Vec<String>,
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Value>)]
     pub field_values: Map<String, Value>,
     pub is_archived: bool,
     pub is_blocked: bool,
@@ -371,7 +373,7 @@ pub struct WorkHistoryEntry {
 pub struct NewWorkView {
     pub name: String,
     #[serde(default)]
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Value>)]
     pub filters: Map<String, Value>,
     #[serde(default = "default_sort")]
     pub sort: String,
@@ -389,7 +391,7 @@ pub struct NewWorkView {
 pub struct PatchWorkView {
     pub expected_version: i64,
     pub name: Option<String>,
-    #[schema(value_type = Option<Object>, required = false)]
+    #[schema(value_type = Option<HashMap<String, Value>>, required = false)]
     pub filters: Option<Map<String, Value>>,
     pub sort: Option<String>,
     pub layout: Option<String>,
@@ -406,7 +408,7 @@ pub struct SavedWorkView {
     pub id: String,
     pub owner_id: String,
     pub name: String,
-    #[schema(value_type = Object)]
+    #[schema(value_type = HashMap<String, Value>)]
     pub filters: Map<String, Value>,
     pub sort: String,
     pub layout: String,

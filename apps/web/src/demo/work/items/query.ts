@@ -1,3 +1,4 @@
+import { resolveSource } from '../resources/source';
 import type { WorkScope } from './access';
 import { getResourceExtras } from '../resources/state';
 
@@ -27,28 +28,26 @@ export function sourceFilterTerms(values: readonly string[]): {
   return { modules, personal, baseAsset };
 }
 
-/** True when the item has an active origin link matching the requested source terms. */
-export function itemMatchesSources(
-  work: WorkScope,
-  itemId: string,
-  values: readonly string[],
-): boolean {
-  const { modules, personal, baseAsset } = sourceFilterTerms(values);
-  if (modules.length === 0 && !personal) return false;
-  const origins = [...getResourceExtras(work.state).links.values()].filter(
-    (link) =>
-      link.itemId === itemId && link.removedAt === null && link.relation === 'origin',
-  );
-  if (modules.length > 0) {
-    const matched = origins.some(
-      (link) =>
-        modules.includes(link.source.sourceModule) ||
-        modules.includes(link.source.resourceType) ||
-        (baseAsset &&
-          link.source.sourceModule === 'workspace' &&
-          link.source.resourceType === 'base'),
-    );
-    if (matched) return true;
+function activeOrigin(work: WorkScope, itemId: string) {
+  for (const link of getResourceExtras(work.state).links.values()) {
+    if (link.itemId === itemId && link.removedAt === null && link.relation === 'origin') return link.source;
   }
-  return personal && origins.length === 0;
+  return undefined;
+}
+
+export function originChoices(work: WorkScope, itemId: string): string[] {
+  const origin = activeOrigin(work, itemId);
+  if (!origin) return ['personal'];
+  if (!resolveSource(work, origin)) return [];
+  return origin.sourceModule === 'workspace' && origin.resourceType === 'base'
+    ? ['workspace', 'base']
+    : [origin.sourceModule];
+}
+
+export function itemMatchesSources(work: WorkScope, itemId: string, values: readonly string[]): boolean {
+  const { modules, personal, baseAsset } = sourceFilterTerms(values);
+  const origin = activeOrigin(work, itemId);
+  if (!origin) return personal;
+  return !!resolveSource(work, origin) && (modules.includes(origin.sourceModule) || modules.includes(origin.resourceType) ||
+    (baseAsset && origin.sourceModule === 'workspace' && origin.resourceType === 'base'));
 }

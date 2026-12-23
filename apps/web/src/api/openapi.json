@@ -16933,7 +16933,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Search query across key and title",
+            "description": "Search query across key, title, description and labels",
             "required": false,
             "schema": {
               "type": "string"
@@ -30441,7 +30441,11 @@
             }
           },
           "fieldValues": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "labels": {
             "type": "array",
@@ -30556,7 +30560,11 @@
             }
           },
           "filters": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "groupBy": {
             "type": [
@@ -32799,7 +32807,11 @@
                   "type": "string"
                 },
                 "filters": {
-                  "type": "object"
+                  "type": "object",
+                  "additionalProperties": {},
+                  "propertyNames": {
+                    "type": "string"
+                  }
                 },
                 "groupBy": {
                   "type": [
@@ -33392,6 +33404,16 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "facets": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/WorkFacets"
+                    }
                   ]
                 },
                 "hasRestrictedBlockers": {
@@ -34644,7 +34666,11 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "groupBy": {
             "type": [
@@ -36797,7 +36823,11 @@
             "type": "string"
           },
           "filters": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "groupBy": {
             "type": [
@@ -38507,6 +38537,21 @@
           }
         }
       },
+      "WorkChoice": {
+        "type": "object",
+        "required": [
+          "value",
+          "label"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
       "WorkComment": {
         "type": "object",
         "description": "One threaded comment on a work item.",
@@ -38549,6 +38594,53 @@
           },
           "updatedAt": {
             "type": "string"
+          }
+        }
+      },
+      "WorkFacets": {
+        "type": "object",
+        "required": [
+          "products",
+          "features",
+          "sprints",
+          "description",
+          "fields",
+          "sources"
+        ],
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkChoice"
+            }
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkChoice"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sprints": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkChoice"
+            }
           }
         }
       },
@@ -38752,7 +38844,11 @@
             "type": [
               "object",
               "null"
-            ]
+            ],
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "isArchived": {
             "type": [
@@ -38913,7 +39009,11 @@
             }
           },
           "fieldValues": {
-            "type": "object"
+            "type": "object",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
           },
           "hasRestrictedBlockers": {
             "type": "boolean"
@@ -39061,6 +39161,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "facets": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WorkFacets"
+              }
             ]
           },
           "hasRestrictedBlockers": {

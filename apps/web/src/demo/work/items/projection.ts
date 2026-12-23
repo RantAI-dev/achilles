@@ -1,3 +1,4 @@
+import { originChoices } from './query';
 import type { Schema, WorkItem } from '../state';
 import type { WorkScope } from './access';
 import { activeBlockers, itemDepth } from './graph';
@@ -201,10 +202,25 @@ export function toDetail(work: WorkScope, row: WorkItem): Detail {
   };
 }
 
-export function toSummary(work: WorkScope, row: WorkItem): Summary {
+function registryFacets(work: WorkScope, row: WorkItem) {
+  const choice = (entry: {id: string; name: string}) => ({ value: entry.id, label: entry.name });
+  return {
+    products: productContributions(work, row).map(p => choice(work.state.products.get(p.productId)!)),
+    features: visibleFeatureIds(work, row).map(id => choice(work.state.features.get(id)!)),
+    sprints: [...work.state.sprints.values()]
+      .filter(s => s.projectId === row.projectId && s.itemIds.includes(row.id))
+      .sort((a, b) => a.id.localeCompare(b.id)).map(choice),
+    fields: { ...row.fieldValues },
+    sources: originChoices(work, row.id),
+    description: row.description,
+  };
+}
+
+export function toSummary(work: WorkScope, row: WorkItem, registry = false): Summary {
   const flags = blockedFlags(work, row);
   const counts = childCounts(work, row);
   return {
+    ...(registry ? { facets: registryFacets(work, row) } : {}),
     id: row.id,
     key: row.key,
     title: row.title,

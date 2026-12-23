@@ -436,11 +436,12 @@ function sprintMatches(work: WorkScope, row: WorkItem, sprintIds: string[]): boo
 }
 
 function matchesFilters(work: WorkScope, row: WorkItem, filter: ItemsFilter): boolean {
-  if (filter.archive === 'exclude' && row.isArchived) return false;
-  if (filter.archive === 'only' && !row.isArchived) return false;
+  const archived = row.isArchived || (!!row.projectId && work.state.projects.get(row.projectId)?.state === 'archived');
+  if (filter.archive === 'exclude' && archived) return false;
+  if (filter.archive === 'only' && !archived) return false;
   if (filter.q !== null) {
     const needle = filter.q.toLowerCase();
-    if (!row.title.toLowerCase().includes(needle) && !row.key.toLowerCase().includes(needle)) return false;
+    if (![row.title, row.key, row.description, ...row.labels].some(v => v.toLowerCase().includes(needle))) return false;
   }
   if (filter.focus !== null) {
     if (filter.focus.kind === 'project' && row.projectId !== filter.focus.id) return false;
@@ -522,7 +523,7 @@ export function handleListWorkItems(ctx: RequestContext): Response {
     nextCursor = encodeOpaque({ q: fingerprint, id: last.id, k: sortKey(last, filter.sort.field) });
   }
   return jsonResponse(
-    { data: dataRows.map((row) => toSummary(work, row)), nextCursor },
+    { data: dataRows.map((row) => toSummary(work, row, true)), nextCursor },
     200,
     ctx.requestId,
   );

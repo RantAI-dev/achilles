@@ -4,6 +4,8 @@ pub mod actions;
 pub mod approvals;
 pub mod collab;
 pub mod detail;
+mod explorer;
+pub mod facets;
 pub mod links;
 pub mod mutations;
 pub mod query;
