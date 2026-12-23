@@ -155,6 +155,22 @@ export class Controller {
     this.emit();
   }
 
+  /** A field went away under the person's hands: what they typed is handed back, and the grid gets the focus. */
+  fieldGone(sheetId: string, what: string, typed: string | null): void {
+    if (typed !== null) this.notify(`The ${what} was not saved: ${this.whyGone(sheetId)}.`, typed);
+    this.after.focusGrid = true;
+    this.emit();
+  }
+
+  private whyGone(sheetId: string): string {
+    const raw = this.workbook?.model.raw;
+    if (raw && !raw.order.includes(sheetId)) return 'its sheet was deleted';
+    if (raw && !this.tabs.some((tab) => tab.id === sheetId)) return 'its sheet was hidden';
+    const { editable, phase, notice } = this.session.getSnapshot();
+    if (this.phone || notice?.kind === 'accessLost' || (!editable && phase === 'live')) return 'you can no longer edit';
+    return !raw || phase === 'loading' || phase === 'joining' ? 'the document was reloaded' : 'another sheet was opened';
+  }
+
   dismiss(id: number): void {
     this.notices = this.notices.filter((notice) => notice.id !== id);
     this.emit();
