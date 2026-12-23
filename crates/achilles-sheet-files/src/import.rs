@@ -7,9 +7,9 @@ use std::time::Duration;
 use achilles_office::{ChildLimits, ImportPayload, OfficeError, OfficeFormat};
 
 use crate::first_update::first_update;
-use crate::import_csv;
+use crate::{import_csv, import_xlsx};
 
-/// The task name, with one argument: the format, `csv`.
+/// The task name, with one argument: the format, `csv` or `xlsx`.
 pub const IMPORT_SHEET: &str = "import-sheet";
 
 /// What the child of this task may use.
@@ -31,6 +31,7 @@ pub const IMPORT_SHEET_LIMITS: ChildLimits = ChildLimits {
 pub fn import_sheet(args: &[String], input: &mut dyn Read) -> Result<Vec<u8>, OfficeError> {
     let format = match args {
         [format] if format == "csv" => OfficeFormat::Csv,
+        [format] if format == "xlsx" => OfficeFormat::Xlsx,
         _ => {
             return Err(OfficeError::Internal(format!(
                 "{IMPORT_SHEET} takes a format"
@@ -46,10 +47,14 @@ pub fn import_sheet(args: &[String], input: &mut dyn Read) -> Result<Vec<u8>, Of
     if file.len() as u64 > most {
         return Err(OfficeError::PayloadTooLarge);
     }
-    let answer = ImportPayload {
+    let (workbook, dropped) = match format {
+        OfficeFormat::Xlsx => import_xlsx::read(file)?,
         // A CSV file holds nothing a sheet document does not.
-        dropped: Vec::new(),
-        payload: first_update(&import_csv::read(&file)?)?,
+        _ => (import_csv::read(&file)?, Vec::new()),
+    };
+    let answer = ImportPayload {
+        dropped,
+        payload: first_update(&workbook)?,
     };
     answer.encode()
 }

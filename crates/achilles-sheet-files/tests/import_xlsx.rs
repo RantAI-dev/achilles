@@ -166,7 +166,7 @@ fn what_is_left_out_is_named_and_counted() {
             .left
             .unwrap()
             .style,
-        "dashed"
+        "thin"
     );
 }
 
@@ -243,7 +243,8 @@ fn the_axis_ends_at_content_and_a_far_reference_is_lost() {
     let Some(CellContent::Formula { formula }) = cell(sheet, "A1") else {
         panic!("no formula");
     };
-    assert_eq!(formula, "=#n+1");
+    // A reference past the end of the sheet keeps its place.
+    assert_eq!(formula, "=`#1048576,#16384`+1");
 }
 
 #[test]

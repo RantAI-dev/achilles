@@ -163,9 +163,11 @@ fn no_cell_holds_nul() {
         .strings(&["<t>a_x0000_b</t>"]);
     let result = Package::rows(r#"<row r="1"><c r="A1" t="str"><v>a_x0000_b</v></c></row>"#);
     let reference = Package::rows(&format!(r#"<row r="1">{}</row>"#, inline("A1", "a&#0;b")));
-    for package in [shared, result, reference] {
+    for package in [shared, result] {
         assert_eq!(refused(&package), Some(OfficeError::Invalid));
     }
+    // The XML guard refuses the reference before any cell is read.
+    assert_eq!(refused(&reference), Some(OfficeError::UnsafeXml));
 }
 
 #[test]
