@@ -18,6 +18,15 @@ export function seededDoc(clientId?: number): Y.Doc {
   return doc;
 }
 
+/** What another person does, in their own page, brought back into this document. */
+export async function other(doc: Y.Doc, act: (model: SheetModel) => unknown): Promise<void> {
+  const replica = new Y.Doc();
+  Y.applyUpdate(replica, Y.encodeStateAsUpdate(doc));
+  const { model } = open({}, replica);
+  await act(model);
+  Y.applyUpdate(doc, Y.encodeStateAsUpdate(replica, Y.encodeStateVector(doc)), 'remote');
+}
+
 export async function done(result: ActionReturn): Promise<ActionResult> {
   const settled = await result;
   if (!('done' in settled)) throw new Error(`not done: ${JSON.stringify(settled)}`);
