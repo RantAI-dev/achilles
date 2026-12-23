@@ -13,6 +13,11 @@ const refusing = (data: Parameters<typeof benchOf>[0]) => {
   const text = open(bench, undefined, { onRefused: (why) => void refused.push(why) });
   return { ...bench, ...text, refused, body: bodyIn(bench.doc) };
 };
+const copied = ({ editor }: ReturnType<typeof refusing>): [string, string] => {
+  editor.commands.selectAll();
+  const { dom, text } = editor.view.serializeForClipboard(editor.state.selection.content());
+  return [text, dom.innerHTML];
+};
 
 describe('paste', () => {
   test('of plain text gives a paragraph a line, like the one it is put in', () => {
@@ -31,10 +36,8 @@ describe('paste', () => {
       { attrs: { align: 'right' }, content: [{ el: 'slideNumber' }] },
     ] as Parameters<typeof deckOf>[0];
     const from = refusing(deckOf(source));
-    from.editor.commands.selectAll();
-    const { dom, text } = from.editor.view.serializeForClipboard(from.editor.state.selection.content());
     const { editor, body } = refusing(deckOf([{}]));
-    pasteText(editor, text, dom.innerHTML);
+    pasteText(editor, ...copied(from));
     expect(stored(body)).toEqual(stored(from.body));
   });
 
@@ -73,11 +76,9 @@ describe('a change past a limit is refused whole', () => {
     // Few units, but every one with marks of its own.
     const letter = (i: number) => [String(i % 10), { font: { value: `${i}`.padEnd(64, 'f') }, link: { href: `https://example.com/${'p'.repeat(1_000)}${i}` } }];
     const from = refusing(deckOf([{ content: Array.from({ length: 600 }, (_, i) => letter(i)) as never }]));
-    from.editor.commands.selectAll();
-    const { dom, text } = from.editor.view.serializeForClipboard(from.editor.state.selection.content());
     const { editor, doc, refused } = refusing(deckOf([{}]));
     const before = snapshot(doc);
-    pasteText(editor, text, dom.innerHTML);
+    pasteText(editor, ...copied(from));
     expect([refused, unchanged(doc, before)]).toEqual([['length'], true]);
   });
 

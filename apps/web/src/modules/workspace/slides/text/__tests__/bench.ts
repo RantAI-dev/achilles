@@ -2,11 +2,11 @@
 // boxes, and an open text.
 import type { Editor } from '@tiptap/core';
 import * as Y from 'yjs';
-import { attachDom } from '../../../../../test/dom';
+export { openDom, pasteText, type, unchanged, written as snapshot } from '../../../docs/editor/__tests__/helpers';
 import type { BodyPlace } from '../../model/deckModel';
 import { createDeckReader } from '../../model/reader';
 import { layout, master, slide, text } from '../../model/__tests__/cases';
-import { docOf, elementOf, type DocData, type ParagraphData } from '../../model/__tests__/docOf';
+import { docOf, type DocData, type ParagraphData } from '../../model/__tests__/docOf';
 import { cleanBodyAttrs } from '../bodyRules';
 import { openText, type OpenText, type OpenTextOptions } from '../openText';
 import type { Placed, TextModel } from '../textModel';
@@ -15,13 +15,6 @@ import { allKnown } from '../unknown';
 
 /** What another part of the screen writes with. */
 export const SCREEN = 'the screen';
-
-export function openDom(): void {
-  attachDom();
-  // happy-dom has no `Selection.modify`, which ProseMirror calls to place a caret.
-  const selection = Object.getPrototypeOf(document.getSelection()) as { modify?: () => void };
-  selection.modify ??= () => {};
-}
 
 export const BOX: BodyPlace = { page: 's', element: 'a' };
 
@@ -49,27 +42,19 @@ export function benchOf(data: DocData | Y.Doc): Bench {
   const reader = createDeckReader(doc, { textOrigin: TEXT_ORIGIN });
   const undo = new Y.UndoManager(doc.getMap('pages'), { trackedOrigins: new Set([TEXT_ORIGIN, SCREEN]) });
   const calls: unknown[][] = [];
-  const element = (page: string, id: string) =>
-    ((doc.getMap('pages').get(page) as Y.Map<unknown>).get('elements') as Y.Map<Y.Map<unknown>>).get(id)!;
   const model: TextModel = {
-    page: (id) => reader.page(id),
-    body: (place) => reader.body(place),
-    textRules: (place) => reader.textRules(place),
-    subscribe: (run) => reader.subscribe(run),
+    page: reader.page, body: reader.body, textRules: reader.textRules, subscribe: reader.subscribe,
     history: { undo: () => undo.undo(), redo: () => undo.redo(), cut: () => undo.stopCapturing() },
     actions: {
       place(page, changes: ReadonlyMap<string, Placed>) {
         calls.push(['place', page, [...changes]]);
         doc.transact(() => {
-          for (const [id, { frame, rot }] of changes) {
-            element(page, id).set('frame', frame);
-            element(page, id).set('rot', rot);
-          }
+          for (const [id, { frame }] of changes) elementsOf(doc, page).get(id)!.set('frame', frame);
         }, SCREEN);
       },
       format(page, ids, { fit }) {
         calls.push(['format', page, ids, { fit }]);
-        doc.transact(() => ids.forEach((id) => element(page, id).set('fit', fit)), SCREEN);
+        doc.transact(() => ids.forEach((id) => elementsOf(doc, page).get(id)!.set('fit', fit)), SCREEN);
       },
     },
   };
@@ -82,6 +67,8 @@ export function open(bench: Bench, place: BodyPlace = BOX, more: Partial<OpenTex
   return openText({ model: bench.model, place, body: bench.model.body(place)!, element, editable: true, label: 'Text box', ...more });
 }
 
+export const editorIn = (root: Element): Editor => (root.querySelector('.ProseMirror') as HTMLElement & { editor: Editor }).editor;
+
 /** A change of somebody else, applied the way the session applies it. */
 export function fromOther(doc: Y.Doc, change: (doc: Y.Doc) => void): void {
   const other = new Y.Doc();
@@ -93,7 +80,6 @@ export function fromOther(doc: Y.Doc, change: (doc: Y.Doc) => void): void {
 
 export const elementsOf = (doc: Y.Doc, page = 's') => (doc.getMap('pages').get(page) as Y.Map<unknown>).get('elements') as Y.Map<Y.Map<unknown>>;
 export const bodyIn = (doc: Y.Doc, element = 'a') => elementsOf(doc).get(element)!.get('body') as Y.XmlFragment;
-export { elementOf };
 
 /** The body as text, a paragraph a line; a break is `|` and a slide number `#`. */
 export const words = (body: Y.XmlFragment): string[] =>
@@ -128,19 +114,6 @@ export function allowed(body: Y.XmlFragment): boolean {
   );
 }
 
-export const snapshot = (doc: Y.Doc) => Y.snapshot(doc);
-export const unchanged = (doc: Y.Doc, before: Y.Snapshot) => Y.equalSnapshots(before, Y.snapshot(doc));
-
-/** Types as a keyboard does. */
-export function type(editor: Editor, value: string): void {
-  for (const char of value) {
-    const { view } = editor;
-    const { from, to } = view.state.selection;
-    const insert = () => view.state.tr.insertText(char, from, to);
-    if (!view.someProp('handleTextInput', (handle) => handle(view, from, to, char, insert))) view.dispatch(insert());
-  }
-}
-
 /** Whether the editor took the key. */
 export function press(editor: Editor, key: string, held: KeyboardEventInit = {}): boolean {
   const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...held });
@@ -158,10 +131,3 @@ export function select(editor: Editor, at: number, from = 0, to = from, last = a
   editor.commands.setTextSelection({ from: start(at) + from, to: start(last) + to });
 }
 export const end = (editor: Editor, at = editor.state.doc.childCount - 1) => select(editor, at, editor.state.doc.child(at).content.size);
-
-export function pasteText(editor: Editor, value: string, html?: string): void {
-  const clipboardData = new DataTransfer();
-  clipboardData.setData('text/plain', value);
-  if (html) clipboardData.setData('text/html', html);
-  editor.view.dom.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
-}

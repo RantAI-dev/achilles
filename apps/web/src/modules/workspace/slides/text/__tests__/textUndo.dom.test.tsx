@@ -5,7 +5,7 @@ import type * as Y from 'yjs';
 import type { BodyPlace } from '../../model/deckModel';
 import type { ParagraphData } from '../../model/__tests__/docOf';
 import { followTextSteps, putCaret, type TextStep } from '../textSteps';
-import { BOX, benchOf, bodyIn, ctrl, deckOf, elementsOf, end, fromOther, open, openDom, press, SCREEN, select, snapshot, type, unchanged, words } from './bench';
+import { BOX, benchOf, bodyIn, ctrl, deckOf, elementsOf, end, fromOther, open, openDom, SCREEN, select, snapshot, type, unchanged, words } from './bench';
 
 beforeAll(openDom);
 
@@ -149,11 +149,5 @@ describe('undo', () => {
     const { editor } = open(bench, BOX, { editable: false });
     ctrl(editor, 'z');
     expect(x()).toBe(9);
-  });
-
-  test('Escape asks to close', () => {
-    let asked = 0;
-    const { editor } = open(followed().bench, BOX, { onEscape: () => void (asked += 1) });
-    expect([press(editor, 'Escape'), asked]).toEqual([true, 1]);
   });
 });

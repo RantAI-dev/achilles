@@ -16,14 +16,14 @@ const TOP_LEVEL = 8;
 
 export interface Place { node: Node; pos: number; index: number }
 
-export function chosen(state: EditorState): Place[] {
-  const { from, to } = state.selection;
-  const found: Place[] = [];
-  state.doc.forEach((node, pos, index) => {
-    if (pos < to && pos + node.nodeSize > from) found.push({ node, pos, index });
-  });
-  return found;
+function places({ doc }: EditorState): Place[] {
+  const all: Place[] = [];
+  doc.forEach((node, pos, index) => void all.push({ node, pos, index }));
+  return all;
 }
+
+export const chosen = (state: EditorState): Place[] =>
+  places(state).filter(({ node, pos }) => pos < state.selection.to && pos + node.nodeSize > state.selection.from);
 
 export const listOf = (rules: TextRules, attrs: Attrs): ListKind => rules.paragraph(attrs).list;
 
@@ -65,8 +65,7 @@ function above(doc: Node, rules: TextRules, index: number, level: number): Attrs
 
 /** The places of the paragraphs of the whole lists that the selection touches. */
 function wholeLists(state: EditorState, rules: TextRules): Place[] {
-  const all: Place[] = [];
-  state.doc.forEach((node, pos, index) => void all.push({ node, pos, index }));
+  const all = places(state);
   const read = all.map(({ node }) => rules.paragraph(node.attrs));
   const numbers = numberParagraphs(
     read.map(({ style, list, numbering, start }) => ({ level: style.level, list, numbering: numbering as Numbering, start })),
@@ -93,11 +92,11 @@ const each =
   (state, dispatch) => {
     const { rules } = lookOf(state);
     const { tr } = state;
-    const places = which(state, rules);
+    const found = which(state, rules);
     // An attribute moves nothing, so every place stays true. `tr.doc` holds the changes before this one.
-    for (const place of places) setAttrs(tr, place.pos, place.node.attrs, change(rules, place, tr));
+    for (const place of found) setAttrs(tr, place.pos, place.node.attrs, change(rules, place, tr));
     if (tr.docChanged) dispatch?.(tr.setStoredMarks(state.storedMarks).scrollIntoView());
-    return places.length > 0;
+    return found.length > 0;
   };
 
 export const setAlign = (align: Align): TextCommand =>

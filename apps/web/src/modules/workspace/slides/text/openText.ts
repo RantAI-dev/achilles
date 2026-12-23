@@ -1,7 +1,6 @@
 // The editor of one text body of a deck: it is bound to the body itself, so what it shows is the
 // document's, and it leaves the deck's undo alone.
 import { Editor, Extension } from '@tiptap/core';
-import type { EditorState } from '@tiptap/pm/state';
 import { ySyncPlugin } from '@tiptap/y-tiptap';
 import type * as Y from 'yjs';
 import { cursorState, sameCursor, type CaretCursor } from '../../docs/carets/cursorState';
@@ -14,6 +13,7 @@ import { THEME_NAMES } from '../model/styleValues';
 import { bodyLimits } from './bodyLimits';
 import { cleanBodyAttrs } from './bodyRules';
 import { composedText } from './composing';
+import { elementAt } from './editing';
 import { backspace, enter, moveLevel, setAlign, setLineSpacing, setList, setNumbering, setStart, tab, type TextCommand } from './lists';
 import { lookKey, lookPlugin, type Look } from './look';
 import { clearFormatting, removeLink, setColor, setFont, setLink, setSize, toggle, linkEnd } from './marks';
@@ -27,7 +27,14 @@ import { allKnown } from './unknown';
 
 export type CaretJson = ReturnType<typeof cursorState>['cursor'];
 
-export interface OpenTextOptions {
+export interface TextEvents {
+  onCaret?: (caret: CaretJson | null) => void;
+  onRefused?: (why: 'length') => void;
+  /** The body is gone, or may not be written any more. `text` is what this person had typed in, else `null`. */
+  onLost?: (text: string | null) => void;
+}
+
+export interface OpenTextOptions extends TextEvents {
   model: TextModel;
   place: BodyPlace;
   body: Y.XmlFragment;
@@ -35,10 +42,6 @@ export interface OpenTextOptions {
   editable: boolean;
   /** What the text box is called. */
   label: string;
-  onCaret?: (caret: CaretJson | null) => void;
-  onRefused?: (why: 'length') => void;
-  /** The body is gone, or may not be written any more. `text` is `null` when this person had not typed. */
-  onLost?: (text: string | null) => void;
   onEscape?: () => void;
   /** The text, the selection or what may be done with them changed. */
   onState?: () => void;
@@ -49,9 +52,8 @@ const COMMANDS = {
   removeLink: () => removeLink,
   clearFormatting: () => clearFormatting,
 };
-type Made = typeof COMMANDS;
 /** Each answers whether it could do what it was asked. */
-export type TextCommands = { readonly [K in keyof Made]: (...args: Parameters<Made[K]>) => boolean };
+export type TextCommands = { readonly [K in keyof typeof COMMANDS]: (...args: Parameters<(typeof COMMANDS)[K]>) => boolean };
 
 export interface OpenText {
   readonly editor: Editor;
@@ -78,7 +80,7 @@ function lookAt(model: TextModel, place: BodyPlace): Look | null {
   const page = model.page(place.page);
   const rules = model.textRules(place);
   if (!page || !rules) return null;
-  const element = 'notes' in place ? undefined : page.elements.find(({ id, from }) => id === place.element && from === page.type);
+  const element = elementAt(page, place);
   return { rules, number: page.number, fit: element && 'text' in element ? element.text.fit : 'none' };
 }
 
@@ -165,12 +167,14 @@ export function openText(options: OpenTextOptions): OpenText {
         role: 'textbox',
         'aria-multiline': 'true',
         'aria-label': label,
+        // A text that is read-only is reached by keys too.
+        tabindex: '0',
         // Tiptap turns ligatures off, which would break lines elsewhere than the stage does.
-        style: 'outline: none; white-space: normal; font-variant-ligatures: normal; font-feature-settings: normal',
+        style: 'outline: none; white-space: pre-wrap; font-variant-ligatures: normal; font-feature-settings: normal',
       },
     },
-    onTransaction({ transaction, appendedTransactions }) {
-      if ([transaction, ...appendedTransactions].some((tr) => tr.docChanged && !fromBinding(tr))) typed = true;
+    onTransaction({ transaction }) {
+      if (transaction.docChanged && !fromBinding(transaction)) typed = true;
     },
   });
   model.history.cut();
@@ -179,7 +183,8 @@ export function openText(options: OpenTextOptions): OpenText {
     const caret = editor.view.hasFocus() ? cursorAt(editor.state) : told;
     if (!caret || (told && sameCursor(told, caret))) return;
     told = caret;
-    onCaret?.(cursorState(caret).cursor);
+    // Yjs leaves its own objects in there, which a reader of plain data refuses.
+    onCaret?.(JSON.parse(JSON.stringify(cursorState(caret).cursor)) as CaretJson);
   };
   const changed = () => {
     if (over) return;
@@ -197,7 +202,7 @@ export function openText(options: OpenTextOptions): OpenText {
   };
   function lose() {
     if (over) return;
-    const text = typed ? plainText(editor.state) : null;
+    const text = typed ? editor.getText({ blockSeparator: '\n' }) : null;
     end();
     onLost?.(text);
   }
@@ -245,6 +250,7 @@ export function openText(options: OpenTextOptions): OpenText {
     },
     close(beforeEnd) {
       if (over) return;
+      model.history.cut();
       beforeEnd?.();
       model.history.cut();
       end();
@@ -252,7 +258,4 @@ export function openText(options: OpenTextOptions): OpenText {
     lose,
   };
 }
-
-export const plainText = ({ doc }: EditorState): string =>
-  doc.textBetween(0, doc.content.size, '\n', (leaf) => (leaf.type.name === 'hardBreak' ? '\n' : '#'));
 

@@ -1,6 +1,8 @@
 // The commands on the text itself: its marks and links.
+import { getMarkRange } from '@tiptap/core';
 import type { Mark, Node } from '@tiptap/pm/model';
 import { Plugin, type EditorState, type Transaction } from '@tiptap/pm/state';
+import type { RunStyle } from '../deck';
 import type { ColorValue, LinkValue } from '../model/styleValues';
 import { clearParagraph, type TextCommand } from './lists';
 import { lookOf } from './look';
@@ -42,13 +44,12 @@ function rewrite(tr: Transaction, from: number, to: number, before: readonly Mar
   for (const mark of after) if (!mark.isInSet(before)) tr.addMark(from, to, mark);
 }
 
-export function isOn(state: EditorState, name: Toggle): boolean {
+/** How the selected text looks, or else what would be typed next. */
+export function chosenRuns(state: EditorState): RunStyle[] {
   const { rules } = lookOf(state);
-  const on = (marks: readonly Mark[], paragraph: Node) =>
-    rules.run(paragraph.attrs, Object.fromEntries(marks.map((mark) => [mark.type.name, mark.attrs])))[name];
-  const found = pieces(state);
-  if (state.selection.empty || found.length === 0) return on(typedMarks(state), state.selection.$from.parent);
-  return found.every(({ node, parent }) => on(node.marks, parent));
+  const found = state.selection.empty ? [] : pieces(state).map(({ node, parent }) => ({ marks: node.marks, parent }));
+  if (found.length === 0) found.push({ marks: typedMarks(state), parent: state.selection.$from.parent });
+  return found.map(({ marks, parent }) => rules.run(parent.attrs, Object.fromEntries(marks.map((mark) => [mark.type.name, mark.attrs]))));
 }
 
 /** On or off for the whole selection. A mark is written only where the level style says otherwise. */
@@ -56,7 +57,7 @@ export const toggle =
   (name: Toggle): TextCommand =>
   (state, dispatch) => {
     const { rules } = lookOf(state);
-    const want = !isOn(state, name);
+    const want = !chosenRuns(state).every((run) => run[name]);
     return remark((marks, paragraph, { doc }) => {
       const type = doc.type.schema.marks[name];
       const bare = type.removeFromSet(marks);
@@ -81,24 +82,11 @@ const dress = (state: EditorState) => [state.schema.marks.underline.create({}), 
 const linkIn = (node: Node | null | undefined) => node?.marks.find(({ type }) => type.name === 'link');
 
 /** The link around the caret, over all the runs that hold it. */
-export function linkAround(state: EditorState): { from: number; to: number; link: Mark } | null {
-  const { $from } = state.selection;
-  const { parent } = $from;
-  const at = $from.index() - ($from.textOffset === 0 && !linkIn(parent.maybeChild($from.index())) ? 1 : 0);
-  const link = linkIn(parent.maybeChild(at));
-  if (!link) return null;
-  const same = (index: number) => {
-    const node = parent.maybeChild(index);
-    return !!node && link.isInSet(node.marks);
-  };
-  let [first, last] = [at, at];
-  while (same(first - 1)) first -= 1;
-  while (same(last + 1)) last += 1;
-  let from = $from.start();
-  for (let index = 0; index < first; index += 1) from += parent.child(index).nodeSize;
-  let to = from;
-  for (let index = first; index <= last; index += 1) to += parent.child(index).nodeSize;
-  return { from, to, link };
+export function linkAround({ selection: { $from } }: EditorState): { from: number; to: number; link: Mark } | null {
+  const { parent, parentOffset } = $from;
+  const link = linkIn(parent.childAfter(parentOffset).node) ?? linkIn(parent.childBefore(parentOffset).node);
+  const range = link && getMarkRange($from, link.type, link.attrs);
+  return range ? { ...range, link } : null;
 }
 
 /** Links the selection, the link around the caret, or else the address itself, written there. */

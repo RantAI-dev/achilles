@@ -6,17 +6,9 @@ import { font, only, whole } from '../model/values';
 type Attrs = Readonly<Record<string, unknown>>;
 
 export const PARAGRAPH_ATTRS: Readonly<Record<string, (value: unknown) => unknown>> = {
-  align: PARAGRAPH_RULES.align,
+  ...PARAGRAPH_RULES,
   level: (value) => whole(value, 0, 8),
-  list: PARAGRAPH_RULES.list,
-  bullet: PARAGRAPH_RULES.bullet,
-  numbering: PARAGRAPH_RULES.numbering,
   start: (value) => whole(value, 1, 32_767),
-  indent: PARAGRAPH_RULES.indent,
-  hanging: PARAGRAPH_RULES.hanging,
-  lineSpacing: PARAGRAPH_RULES.lineSpacing,
-  spaceBefore: PARAGRAPH_RULES.spaceBefore,
-  spaceAfter: PARAGRAPH_RULES.spaceAfter,
 };
 
 const toggle = (attrs: Attrs) => {

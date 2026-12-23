@@ -20,11 +20,6 @@ export interface TextModel extends Pick<DeckReading, 'page' | 'body' | 'textRule
   };
 }
 
-export const samePlace = (a: BodyPlace, b: BodyPlace): boolean => {
-  if (a.page !== b.page) return false;
-  if ('notes' in a || 'notes' in b) return 'notes' in a && 'notes' in b;
-  return a.element === b.element && a.cell === b.cell;
-};
-
 /** One string for a place, for a key or a dependency. */
 export const placeKey = (place: BodyPlace): string => JSON.stringify('notes' in place ? [place.page] : [place.page, place.element, place.cell ?? null]);
+export const samePlace = (a: BodyPlace, b: BodyPlace): boolean => placeKey(a) === placeKey(b);

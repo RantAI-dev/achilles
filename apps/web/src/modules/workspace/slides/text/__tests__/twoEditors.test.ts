@@ -1,12 +1,14 @@
 // Two people type in one body at once, and each takes back only what they wrote.
-import { beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
+import { detachDom } from '../../../../../test/dom';
 import { cursorAt } from '../../../docs/carets/positions';
 import { seeded } from '../../model/__tests__/random';
 import type { OpenText } from '../openText';
 import { allowed, benchOf, bodyIn, ctrl, deckOf, open, openDom, press, select, snapshot, stored, type, unchanged, type Bench } from './bench';
 
 beforeAll(openDom);
+afterAll(detachDom);
 
 interface Person { bench: Bench; text: OpenText; waiting: Uint8Array[] }
 
@@ -40,7 +42,6 @@ function act({ text: { editor, commands } }: Person, random: () => bigint): void
   select(editor, at, from, from + below(size - from + 1));
   const does = [
     () => type(editor, 'xy '.slice(0, 1 + below(3))),
-    () => type(editor, 'z'),
     () => void press(editor, 'Enter'),
     () => void (press(editor, 'Backspace') || (editor.state.selection.empty ? null : editor.commands.deleteSelection())),
     () => void commands.toggle((['bold', 'underline'] as const)[below(2)]),

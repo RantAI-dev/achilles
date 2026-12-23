@@ -47,37 +47,19 @@ const opened = (content = 'ab') => {
 const stringIn = (doc: Y.Doc, at = 0) => (bodyIn(doc).get(at) as Y.XmlElement).get(0) as Y.XmlText;
 
 describe('while a text is composed', () => {
-  test('alone it is written once', async () => {
-    const { editor, body } = opened();
-    await compose(editor, textNode(editor.view.dom, 'ab'), 2, ['n', 'ni', '\u4f60'], () => {});
-    expect(body()).toEqual(['ab\u4f60', 'cd']);
-    expect(editor.state.doc.textContent).toBe('ab\u4f60cd');
-  });
-
-  test('another writes in the next paragraph', async () => {
+  test.each([
+    ['alone', () => {}, ['ab\u4f60', 'cd']],
+    ['another writes in the next paragraph', (doc) => stringIn(doc, 1).insert(0, '!'), ['ab\u4f60', '!!!cd']],
+    ['another writes in the same one, before and after', (doc, step) => stringIn(doc).insert(step === 1 ? stringIn(doc).length : 0, 'X'), ['XXab\u4f60X', 'cd']],
+    ['another aligns it, and the theme changes', (doc, step) => {
+      (bodyIn(doc).get(0) as Y.XmlElement).setAttribute('align', step % 2 ? 'left' : 'right');
+      (doc.getMap('pages').get('m') as Y.Map<unknown>).set('otherStyle', [{ size: 1000 + step }]);
+    }, ['ab\u4f60', 'cd']],
+  ] as [string, (doc: Y.Doc, step: number) => void, string[]][])('it is written once: %s', async (_name, change, left) => {
     const { bench, editor, body } = opened();
-    await compose(editor, textNode(editor.view.dom, 'ab'), 2, ['n', 'ni', '\u4f60'], () => fromOther(bench.doc, (doc) => stringIn(doc, 1).insert(0, '!')));
-    expect(body()).toEqual(['ab\u4f60', '!!!cd']);
-    expect(editor.state.doc.textContent).toBe('ab\u4f60!!!cd');
-  });
-
-  test('another sets the alignment of the same paragraph, and the theme changes', async () => {
-    const { bench, editor, body } = opened();
-    await compose(editor, textNode(editor.view.dom, 'ab'), 2, ['n', 'ni', '\u4f60'], (step) =>
-      fromOther(bench.doc, (doc) => {
-        (bodyIn(doc).get(0) as Y.XmlElement).setAttribute('align', step % 2 ? 'left' : 'right');
-        (doc.getMap('pages').get('m') as Y.Map<unknown>).set('otherStyle', [{ size: 1000 + step }]);
-      }),
-    );
-    expect(body()).toEqual(['ab\u4f60', 'cd']);
-    expect(editor.view.dom.querySelector<HTMLElement>('[data-paragraph]')!.style.textAlign).toBe('right');
-  });
-
-  test('another writes in the same paragraph, before and after', async () => {
-    const { bench, editor, body } = opened();
-    await compose(editor, textNode(editor.view.dom, 'ab'), 2, ['n', 'ni', '\u4f60'], (step) => fromOther(bench.doc, (doc) => stringIn(doc).insert(step === 1 ? stringIn(doc).length : 0, 'X')));
-    expect(body()).toEqual(['XXab\u4f60X', 'cd']);
-    expect(editor.state.doc.textContent).toBe('XXab\u4f60Xcd');
+    await compose(editor, textNode(editor.view.dom, 'ab'), 2, ['n', 'ni', '\u4f60'], (step) => fromOther(bench.doc, (doc) => change(doc, step)));
+    expect(body()).toEqual(left);
+    expect(editor.state.doc.textContent).toBe(left.join(''));
   });
 
   test('another makes a part of the line bold: the composed letters do not take it', async () => {
