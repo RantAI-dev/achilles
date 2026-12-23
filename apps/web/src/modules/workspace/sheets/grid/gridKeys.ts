@@ -153,6 +153,8 @@ function advance(state: KeyState, key: 'Tab' | 'Enter', back: boolean): Moved {
     return goTo(sheet, move.step(sheet, from, back ? 'left' : 'right'), memory.tabStart ?? from.col);
   }
   const to = move.step(sheet, from, back ? 'up' : 'down');
+  // With no row to go to, Enter does not go sideways either.
+  if (to === from) return goTo(sheet, from, memory.tabStart);
   return goTo(sheet, { row: to.row, col: memory.tabStart ?? to.col });
 }
 
