@@ -17,6 +17,8 @@ ACCOUNT="fakeacct0123456789"
 failures=0; passed=0; case_name=""; case_ok=1; STUB_PID=""; PROBE_PID=""
 # Seconds one probe run may take before the test ends it: a hung probe must fail by its case's name.
 PROBE_LIMIT=60
+# The cases count on the probe's own waits, and set others per run.
+unset SMOKE_LIST_WAITS
 fail() { echo "FAIL [$case_name] $*"; failures=$((failures + 1)); case_ok=0; }
 
 CERTS="$(mktemp -d)"
@@ -140,7 +142,8 @@ class Handler(BaseHTTPRequestHandler):
             fault = next((r for r in rules() if r[0] == op and r[1] in ("*", name)
                           and r[2] in ("0", str(nth))), None)
             with open(os.path.join(work, "ops"), "a", encoding="utf-8") as fh:
-                fh.write(f"{op} {name}{' theirs' if upload in THEIRS else ''}\n")
+                how = "" if op != "LIST" else " query" if "X-Amz-Signature" in query else " header"
+                fh.write(f"{op} {name}{' theirs' if upload in THEIRS else ''}{how}\n")
         etag, self.twist = None, []
         if fault and fault[3] in ("foreign", "hide", "ghost", "paged", "loop", "endless",
                                   "garbled", "bogus", "empty", "untimed", "cut",
@@ -571,6 +574,11 @@ expect_rc 1
 out_has "FAILED at create: HTTP 000"
 left_nothing
 nothing_leaks
+# The clean-up's listing has 30 s a call; every other call keeps its 300 s.
+lists="$(grep -E '/cleanup\.body .*-X GET' "$T/argv")"
+if [ -z "$lists" ] || grep -qvF -- '--max-time 30 ' <<<"$lists"; then fail "the listing's limit is not 30 s"; fi
+others="$(grep -F -- '--max-time' "$T/argv" | grep -vE '/cleanup\.body .*-X GET')"
+! grep -qvF -- '--max-time 300 ' <<<"$others" || fail "another call's limit is not 300 s"
 teardown
 
 setup "a listing with other people's uploads" external
@@ -690,6 +698,9 @@ for mode in local external; do
   expect_rc 0
   out_has "list uploads ok: after 0 s"
   out_has "multipart probe ok ($mode)"
+  # The first page is signed in the header, a later one in its URL.
+  [ "$(grep -m2 '^LIST ' "$T/ops" | tr '\n' ';')" = "LIST - header;LIST - query;" ] ||
+    fail "the two pages are not signed as header, then URL"
   other_uploads_untouched
   left_nothing
   nothing_leaks
@@ -777,6 +788,37 @@ grep -q '^ABORT complete.bin' "$T/ops" || fail "the upload on the first page was
 out_lacks "clean-up FAILED"
 left_nothing
 nothing_leaks
+teardown
+
+# Each curl call costs 95 s of the probe's clock here, so of the two minutes 25 s are left for the
+# second page, and none for a third. The create made nothing, so only a whole listing could say so.
+setup "the clean-up stops reading the listing after two minutes" external
+fault CREATE complete.bin 1 500 InternalError
+fault LIST - 0 endless
+cat >"$T/slow_calls" <<'EOF'
+set -T
+trap 'if [ "${FUNCNAME[0]:-}" = call ]; then SECONDS=$((SECONDS + 95)); fi' RETURN
+EOF
+BASH_ENV="$T/slow_calls" SMOKE_LIST_WAITS="0 1" run_probe
+expect_rc 1
+out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
+# The create call comes before the clean-up and takes its 95 s before the two minutes start.
+limits="$(sed -nE 's/.* --max-time ([0-9]+) .*\/cleanup\.body .*-X GET.*/\1/p' "$T/argv" | tr '\n' ' ')"
+[[ $limits =~ ^30\ 2[3-5]\ $ ]] || fail "limits of the listing's calls: $limits"
+nothing_leaks
+teardown
+
+# sleep is a stand-in that takes no time and notes what it was asked for.
+setup "without SMOKE_LIST_WAITS the waits are 1, 2, 4, 8 and 15 s" external
+# shellcheck disable=SC2016 # the stand-in expands it
+printf '#!/usr/bin/env bash\necho "$1" >>"%s/slept"\n' "$T" >"$T/fakebin/sleep"
+chmod +x "$T/fakebin/sleep"
+fault LIST - 0 hide complete.bin
+run_probe
+expect_rc 1
+out_has "complete.bin not listed after 30 s"
+[ "$(grep -vx -e 0 -e 0.1 "$T/slept" | tr '\n' ' ')" = "1 2 4 8 15 " ] || fail "waits: $(tr '\n' ' ' <"$T/slept")"
+left_nothing
 teardown
 
 # Ctrl-C, Ctrl-\ and a lost terminal reach the whole process group, SIGTERM only the script.
