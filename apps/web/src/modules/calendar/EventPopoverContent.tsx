@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import { AlignLeft, Building2, CalendarX, Eye, FileText, Lock, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
+import { AlignLeft, Building2, CalendarX, Eye, FileText, MapPin, Pencil, Repeat, Trash2, Video, X } from 'lucide-react';
 import type { RoomResponse } from '../../api/clients/calendar';
 import { formatMutationError, isRefused } from '../../api/errors';
 import { useWorkspaceAsset } from '../../api/queries/useWorkspaceAssets';
@@ -25,58 +25,15 @@ import { summarizeRule } from './recurrenceSummary';
 import { cancelScopeQuery, isMovedOccurrence, isSeriesOccurrence, scopeTargetFor, type SeriesScope } from './recurrenceScope';
 import { useRecurrenceEnabled } from './useRecurrenceEnabled';
 import { useRsvpEnabled } from './useRsvpEnabled';
-import { instantToWallClock } from '../../lib/zonedTime';
 import {
   formatInstantRange,
   mapEventResponseToView,
-  type CalendarBusyBlock,
   type CalendarViewEvent,
 } from './calendarMappers';
 import { useActingCaller } from '../../store/useActingCaller';
 import { useMeetingsList } from '../../api/queries/useMeetings';
 import { describeMeeting } from '../meetings/state/meetingPresentation';
 import { cancelledByLine, isCancelledEvent } from './cancelledEvent';
-
-interface BusyPopoverBodyProps {
-  busy: CalendarBusyBlock;
-  viewerTimeZone: string;
-}
-
-export const BusyPopoverBody: React.FC<BusyPopoverBodyProps> = ({ busy, viewerTimeZone }) => {
-  const endDate = instantToWallClock(busy.endAt, viewerTimeZone).slice(0, 10);
-  return (
-    <>
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            <Lock className="h-3 w-3" />
-            Team Free/Busy
-          </span>
-          <h3 className="text-sm font-semibold text-foreground mt-0.5 leading-snug">
-            Busy · {busy.ownerDisplayName}
-          </h3>
-        </div>
-        <Tooltip content="Close">
-          <Popover.Close
-            aria-label="Close availability details"
-            className="h-8 w-8 shrink-0 inline-flex items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground transition-[transform,background-color,color] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] cursor-pointer active:scale-[0.97]"
-          >
-            <X className="h-4 w-4" />
-          </Popover.Close>
-        </Tooltip>
-      </div>
-      <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-        {formatShortDate(busy.date)} · {formatInstantRange(busy.startAt, busy.endAt, viewerTimeZone)}
-        {endDate !== busy.date ? ` · ends ${formatShortDate(endDate)}` : ''} (
-        {Number(busy.durationHours.toFixed(1))}h)
-      </p>
-      <p className="mt-2.5 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground leading-relaxed">
-        Only availability is shared for this booking. Event title, attendees, and notes remain
-        private.
-      </p>
-    </>
-  );
-};
 
 interface EventPopoverBodyProps {
   event: CalendarViewEvent;

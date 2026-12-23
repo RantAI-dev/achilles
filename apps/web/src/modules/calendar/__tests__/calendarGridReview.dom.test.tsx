@@ -226,7 +226,7 @@ describe('the week grid labels, stacks and reads its keys', () => {
     const card = cardByTitle('Busy · Grace Hopper');
     const user = userEvent.setup();
     await user.click(card);
-    expect(await screen.findByText(/ends Wed, Dec 16/)).toBeTruthy();
+    expect(await screen.findByText('Tue, Dec 15 · 22:00 – Wed 02:00')).toBeTruthy();
   });
 });
 
