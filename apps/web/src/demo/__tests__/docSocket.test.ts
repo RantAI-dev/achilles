@@ -13,6 +13,8 @@ import { decodeServerFrame, encodeAuth } from '../../lib/docSync/frames';
 import type { DocSocket, ServerFrame } from '../../lib/docSync/types';
 import { getOrOpenDemoRoom, loadCodec } from '../docRoom';
 import { createDemoDocSocketClass, type DemoDocSocketOptions } from '../docSocket';
+import orgFixture from '../fixtures/org.json';
+import { buildSessionSetCookie } from '../http';
 import { DemoStore } from '../store';
 import { createDemoFetchWithStore, DEFAULT_DEMO_USER } from '../transport';
 
@@ -158,6 +160,19 @@ test('a socket that sends no auth or no HELLO in time is closed as a timeout', a
   await joined.write(1, 'Still here');
 });
 
+test('a listener object is removed like a function', async () => {
+  const app = demo();
+  const socket = new app.Socket(`ws://demo.invalid/v1/crdt/${LAUNCH}/ws`);
+  const heard: string[] = [];
+  const removed = { handleEvent: () => heard.push('removed') };
+  socket.addEventListener('open', removed);
+  socket.addEventListener('open', { handleEvent: () => heard.push('kept') });
+  socket.removeEventListener('open', removed);
+  await until('open', () => heard.length > 0);
+  expect(heard).toEqual(['kept']);
+  socket.close();
+});
+
 // Item 15.
 describe('the room loads after the socket has opened', () => {
   test('what arrives while it loads is kept, in order', async () => {
@@ -283,6 +298,22 @@ describe('after a request that changes something', () => {
     late.hello(1);
     await until('synced', () => late.count('sync') === 1);
     await member.write(1, 'Still here');
+  });
+
+  test('deactivating the person of the browser demo closes their socket as unauthenticated', async () => {
+    const app = demo();
+    app.fetch.setActingUser(OTHER_PERSON);
+    const member = await join(app);
+    expect(member.count('sync')).toBe(1);
+    // An owner elsewhere, signed in with a cookie of their own.
+    app.store.createSession('owner-session', DEFAULT_DEMO_USER.id, orgFixture.id);
+    const answer = await app.fetch(`/v1/admin/users/${OTHER_PERSON}/deactivate`, {
+      method: 'POST',
+      headers: { Cookie: buildSessionSetCookie('owner-session').split(';')[0] },
+    });
+    expect(answer.status).toBe(200);
+    await member.ends(4401);
+    expect(member.errors()).toEqual(['unauthenticated']);
   });
 
   test('a restore closes the sockets as a conflict', async () => {

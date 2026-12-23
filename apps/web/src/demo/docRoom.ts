@@ -261,7 +261,8 @@ export class DemoRoom implements DemoDocRoomHandle {
 
   private handleUpdate(member: MemberState, bytes: Uint8Array): void {
     const gen = decodeVarUint(bytes, 1);
-    if (!gen || gen.next >= bytes.length) {
+    // No bytes after the generation are judged like any content, after role and generation.
+    if (!gen) {
       member.peer.refuse(4400, 'invalid_request');
       return;
     }
