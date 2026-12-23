@@ -15,9 +15,9 @@ const CAP = 2 ** 40;
 /**
  * `count` positions, in order, between `before` and `after`; an end that is `null` is open. `null`
  * when no position of 256 characters is left between the two (equal neighbours have none), when a
- * neighbour is no position, and when `count` is more than any list holds. `random` gives 0 to 1.
+ * neighbour is no position, and when `count` is more than any list holds. `random` gives 64 bits.
  */
-export function between(before: string | null, after: string | null, count: number, random: () => number): string[] | null {
+export function between(before: string | null, after: string | null, count: number, random: () => bigint): string[] | null {
   const valid = (end: string | null) => end === null || isPosition(end) !== null;
   if (count > MAX_COUNT || !valid(before) || !valid(after) || (before !== null && after !== null && before >= after)) return null;
   if (count === 0) return [];
@@ -29,12 +29,13 @@ export function between(before: string | null, after: string | null, count: numb
     for (let rest = count + 1; rest >= BASE; rest = Math.floor(rest / BASE)) extra += 1;
   }
   const open = (before === null) !== (after === null);
-  const at = random();
+  const bits = BigInt.asUintN(64, random());
+  // All 64 bits count, so the remainder is taken before the number is made small.
+  const among = (choices: number) => 1 + Number(bits % BigInt(choices));
   for (let length = 1; length <= MAX_LENGTH - extra; length++) {
     const gap = gapOf(before, after, length, count > 1);
     if (gap.choices < CHOICES) continue;
-    const window = open ? Math.min(gap.choices, OPEN_STEPS) : gap.choices;
-    const step = 1 + Math.floor(at * window);
+    const step = among(open ? Math.min(gap.choices, OPEN_STEPS) : gap.choices);
     const slot = before === null && after !== null ? take(gap.top, step) : add(gap.low, step);
     if (count === 1) return [written(slot)];
     const width = BASE ** extra;
@@ -45,7 +46,7 @@ export function between(before: string | null, after: string | null, count: numb
   // A tight gap: everything that is left of it, at the longest length.
   const gap = gapOf(before, after, MAX_LENGTH, false);
   if (gap.choices < count) return null;
-  if (count === 1) return [written(add(gap.low, 1 + Math.floor(at * gap.choices)))];
+  if (count === 1) return [written(add(gap.low, among(gap.choices)))];
   const width = Math.floor((gap.choices + 1) / (count + 1));
   return Array.from({ length: count }, (_, i) => written(add(gap.low, (i + 1) * width)));
 }
@@ -121,7 +122,7 @@ export interface Placement {
  * neighbours leave none, as few neighbours as possible get new positions too, the later ones first.
  * `null` only when `count` is more than a list holds.
  */
-export function placeBetween(existing: readonly string[], at: number, count: number, random: () => number): Placement | null {
+export function placeBetween(existing: readonly string[], at: number, count: number, random: () => bigint): Placement | null {
   for (let moving = 0; moving <= existing.length && count + moving <= MAX_COUNT; moving++) {
     for (let earlier = 0; earlier <= Math.min(moving, at); earlier++) {
       const later = moving - earlier;
