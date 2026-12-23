@@ -228,6 +228,13 @@ async fn a_slot_that_comes_during_a_short_message_is_not_lost() {
     busy_when_the_slot_comes(&rig, &mut holder, Duration::ZERO).await;
 }
 
+/// The deadline of the waiting update passes while the room is still busy and has its slot.
+#[tokio::test(start_paused = true)]
+async fn an_update_whose_slot_is_there_is_applied_though_its_time_is_over() {
+    let (rig, mut holder) = taken().await;
+    busy_when_the_slot_comes(&rig, &mut holder, Duration::from_millis(29_900)).await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn rooms_with_waiting_updates_take_turns() {
     let (rig, _holder) = taken().await;

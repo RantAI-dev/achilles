@@ -341,10 +341,6 @@ impl Room {
                     self.flush_awareness();
                     Flow::Continue
                 }
-                () = wait_until(wait_due), if wait_due.is_some() => {
-                    self.expire_parked();
-                    Flow::Continue
-                }
                 // The grace ends an empty room only when nobody is joining: a queued join is
                 // read first however due the grace is (a zero grace must not refuse the join
                 // that opened the room).
@@ -376,6 +372,11 @@ impl Room {
                     let flow = self.run_parked(slot).await;
                     self.parked.let_go_first(rx.len());
                     flow
+                }
+                // Below the slot: an update whose slot is there is applied, however late.
+                () = wait_until(wait_due), if wait_due.is_some() => {
+                    self.expire_parked();
+                    Flow::Continue
                 }
                 message = rx.recv() => match message {
                     Some(message) => {

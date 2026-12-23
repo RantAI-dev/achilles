@@ -208,10 +208,6 @@ impl Room {
     /// access may have changed. One whose sender is on the way out is dropped.
     pub(crate) async fn run_parked(&mut self, slot: OwnedSemaphorePermit) -> Flow {
         while let Some(update) = self.parked.pop() {
-            if update.deadline <= Instant::now() {
-                self.reject(update.conn, Close::plain(CLOSE_TRY_AGAIN_LATER));
-                continue;
-            }
             // Its socket has queued its close or ended, and its leave is still on the way.
             let leaving = self
                 .members
