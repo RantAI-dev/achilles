@@ -135,7 +135,9 @@ class Handler(BaseHTTPRequestHandler):
                           and r[2] in ("0", str(nth))), None)
             with open(os.path.join(work, "ops"), "a", encoding="utf-8") as fh:
                 fh.write(f"{op} {name}\n")
-        etag = None
+        etag, self.foreign = None, bool(fault and fault[3] == "foreign")
+        if self.foreign:
+            fault = None
         if fault and fault[3] == "etag":
             etag, fault = fault[4], None
         if fault and fault[3] == "stall":
@@ -166,7 +168,10 @@ class Handler(BaseHTTPRequestHandler):
             prefix = query.get("prefix", "")
             return self.xml("ListMultipartUploadsResult", "<IsTruncated>false</IsTruncated>" + "".join(
                 f"<Upload><Key>{u['key']}</Key><UploadId>{i}</UploadId></Upload>"
-                for i, u in uploads.items() if u["key"].startswith(prefix)))
+                for i, u in uploads.items() if u["key"].startswith(prefix)) + (
+                "<Upload><Key>people/report.pdf</Key><UploadId>theirs</UploadId></Upload>"
+                f"<Upload><Key>{prefix}other.bin</Key><UploadId>theirs</UploadId></Upload>"
+                "<Upload><UploadId>theirs</UploadId></Upload>" if self.foreign else ""))
         if upload and pending is None:
             return self.refuse(404, "NoSuchUpload")
         if op == "PART":
@@ -267,7 +272,7 @@ teardown() {
   rm -rf "$T"
 }
 
-# fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag> [code|seconds|value]
+# fault <op> <name|*> <nth, 0 for all> <status|accept|stall|etag|foreign> [code|seconds|value]
 fault() { printf '%s\n' "$*" >>"$T/rules"; }
 
 run_probe() {
@@ -420,6 +425,29 @@ left_nothing
 nothing_leaks
 teardown
 
+setup "a listing with other people's uploads" external
+fault LIST - 0 foreign
+run_probe
+expect_rc 0
+others="$(grep '^ABORT ' "$T/ops" | grep -vE ' (complete|aborted|burst)\.bin$')"
+[ -z "$others" ] || fail "another upload was aborted"
+left_nothing
+nothing_leaks
+teardown
+
+setup "the answers go before the clean-up calls" external
+fault COMPLETE complete.bin 1 500 InternalError
+fault ABORT complete.bin 1 stall 2
+run_probe &
+run_pid=$!
+for _ in $(seq 1 300); do [ -f "$T/stalled" ] && break; sleep 0.1; done
+[ -f "$T/stalled" ] || fail "the run never reached the clean-up"
+ls "$T"/tmp/*/create-*.body >/dev/null 2>&1 && fail "answers are still on disk"
+wait "$run_pid"
+expect_rc 1
+left_nothing
+teardown
+
 setup "no server to reach" external
 kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
 run_probe
@@ -438,18 +466,19 @@ out_has "clean-up FAILED: remove by hand complete.bin (prefix _smoke/multipart-"
 nothing_leaks
 teardown
 
-# Ctrl-C reaches the whole process group, SIGTERM only the script.
-for signal in INT TERM; do
+# Ctrl-C, Ctrl-\ and a lost terminal reach the whole process group, SIGTERM only the script.
+for signal in INT TERM HUP QUIT; do
   setup "stopped by SIG$signal" external
   fault PART burst.bin 1 stall 2
   set -m
-  # CI starts this test with SIGINT ignored, and bash cannot trap a signal it inherits as ignored.
-  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" env --default-signal=INT bash "$PROBE" >"$T/out" 2>&1 &
+  # CI starts this test with SIGINT and SIGQUIT ignored, and bash cannot trap a signal it
+  # inherits as ignored.
+  PATH="$T/fakebin:$PATH" TMPDIR="$T/tmp" env --default-signal=INT,QUIT bash "$PROBE" >"$T/out" 2>&1 &
   pid=$!
   set +m
   for _ in $(seq 1 300); do [ -f "$T/stalled" ] && break; sleep 0.1; done
   [ -f "$T/stalled" ] || fail "the run never reached the burst"
-  if [ "$signal" = INT ]; then kill -INT -- "-$pid"; else kill -TERM "$pid"; fi
+  if [ "$signal" = TERM ]; then kill -TERM "$pid"; else kill "-$signal" -- "-$pid"; fi
   wait "$pid"
   echo $? >"$T/rc"
   [ "$(cat "$T/rc")" != 0 ] || fail "exit 0 after SIG$signal"
