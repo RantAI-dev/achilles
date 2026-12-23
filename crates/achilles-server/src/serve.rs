@@ -421,6 +421,13 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
         Arc::clone(&notify),
         shutdown_tx.subscribe(),
     ));
+    let version_thinning_handle = tokio::spawn(achilles_crdt::run_version_thinning_loop(
+        db.pool().clone(),
+        Arc::clone(purge_trash_hooks.legal_hold_guard()),
+        achilles_crdt::VERSION_THINNING_FIRST_DELAY,
+        achilles_crdt::VERSION_THINNING_INTERVAL,
+        shutdown_tx.subscribe(),
+    ));
     let purge_trash_handle = tokio::spawn(achilles_workspace::storage::run_purge_trash_loop(
         db.pool().clone(),
         purge_trash_hooks,
@@ -480,6 +487,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                     sweeper_handle,
                     recovery_handle,
                     purge_trash_handle,
+                    version_thinning_handle,
                     session_repair_handle,
                     leftover_repair_handle,
                     recording_workers,
@@ -504,6 +512,7 @@ pub async fn run(config: Config) -> Result<(), ServerError> {
                         sweeper_handle,
                         recovery_handle,
                         purge_trash_handle,
+                        version_thinning_handle,
                         session_repair_handle,
                         leftover_repair_handle,
                         recording_workers,
@@ -553,6 +562,7 @@ pub(crate) async fn drain_and_join_workers(
     sweeper_handle: JoinHandle<()>,
     recovery_handle: JoinHandle<()>,
     purge_trash_handle: JoinHandle<()>,
+    version_thinning_handle: JoinHandle<()>,
     session_repair_handle: JoinHandle<()>,
     leftover_repair_handle: JoinHandle<()>,
     recording_workers: RecordingWorkers,
@@ -571,6 +581,7 @@ pub(crate) async fn drain_and_join_workers(
         sweeper_handle,
         recovery_handle,
         purge_trash_handle,
+        version_thinning_handle,
         session_repair_handle,
         leftover_repair_handle,
         recording_workers.join(),
