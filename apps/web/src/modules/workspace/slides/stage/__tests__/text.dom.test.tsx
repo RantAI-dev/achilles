@@ -35,6 +35,16 @@ describe('text', () => {
     expect(second.textContent).toBe('Second');
   });
 
+  it('draws the slide number of a layout or master shown alone as #', () => {
+    for (const type of ['layout', 'master'] as const) {
+      const number = withRuns([{ type: 'slideNumber', style: runStyle(), link: null }]);
+      const box = shape('a', { from: type, text: textBox('x', { paragraphs: [number] }) });
+      const { container, unmount } = render(<Stage page={page([box], { type, number: null })} scale={1} imageUrl={noPictures} />);
+      expect(blocks(container)[0].textContent).toBe('#');
+      unmount();
+    }
+  });
+
   it('gives a line that ends in a break a line to stand on', () => {
     const { container } = draw({ paragraphs: [withRuns([run('One'), { type: 'break' }])] });
     expect(blocks(container)[0].querySelectorAll('br').length).toBe(2);

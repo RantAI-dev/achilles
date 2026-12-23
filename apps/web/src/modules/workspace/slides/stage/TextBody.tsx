@@ -35,7 +35,7 @@ function ParagraphBlock({ paragraph, number, live }: Written & { paragraph: Para
           <br key={i} />
         ) : (
           <Linked key={i} link={run.link} live={live} style={runCss(run.style)}>
-            {run.type === 'text' ? run.text : (number ?? '‹#›')}
+            {run.type === 'text' ? run.text : (number ?? '#')}
           </Linked>
         ),
       )}
