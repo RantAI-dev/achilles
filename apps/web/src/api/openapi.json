@@ -17024,6 +17024,105 @@
         }
       }
     },
+    "/v1/workspace/assets/{assetId}/versions/{versionId}": {
+      "patch": {
+        "tags": [],
+        "summary": "Keeps one version forever, or lets the retention rule have it again. The same value again\nchanges nothing.",
+        "operationId": "pin_file_version",
+        "parameters": [
+          {
+            "name": "assetId",
+            "in": "path",
+            "description": "Asset id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "description": "Version id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PinVersionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The version and the file's pin count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileVersionPinResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid id or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No live session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller may not edit this file",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Asset or version not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not a file, the file is in Trash, or no more versions can be pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/workspace/assets/{assetId}/versions/{versionId}/download": {
       "get": {
         "tags": [],
@@ -22370,6 +22469,29 @@
           }
         }
       },
+      "FileVersionPinResponse": {
+        "type": "object",
+        "description": "The version as the request left it.",
+        "required": [
+          "version",
+          "pinnedCount",
+          "pinLimit"
+        ],
+        "properties": {
+          "pinLimit": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "pinnedCount": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The pinned versions of the whole file."
+          },
+          "version": {
+            "$ref": "#/components/schemas/FileVersionResponse"
+          }
+        }
+      },
       "FileVersionResponse": {
         "type": "object",
         "description": "One version of a Drive file.",
@@ -24819,6 +24941,20 @@
             "type": "string"
           }
         }
+      },
+      "PinVersionRequest": {
+        "type": "object",
+        "description": "Request body for the pin of one version.",
+        "required": [
+          "isPinned"
+        ],
+        "properties": {
+          "isPinned": {
+            "type": "boolean",
+            "description": "`true` keeps the version forever."
+          }
+        },
+        "additionalProperties": false
       },
       "ProposeTimeRequest": {
         "type": "object",
