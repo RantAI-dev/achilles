@@ -46,21 +46,20 @@ pub(crate) fn body(
             pieces: Vec::new(),
         };
         for piece in &node.kids {
-            let added = match &*piece.name {
-                "r" => {
-                    let marks = marks(reader, part, piece.child("rPr"));
-                    let content = piece.child("t").map_or("", |t| &t.text);
-                    units += content.encode_utf16().count();
-                    push_text(&mut paragraph.pieces, content, &marks);
-                    continue;
+            match &*piece.name {
+                "br" => paragraph.pieces.push(Piece::Break),
+                "fld" if piece.attr("type") == Some("slidenum") => {
+                    paragraph.pieces.push(Piece::SlideNumber);
                 }
-                "br" => Piece::Break,
-                "fld" if piece.attr("type") == Some("slidenum") => Piece::SlideNumber,
                 // Another field, such as a date, stays as the text it shows.
-                "fld" => {
-                    let marks = marks(reader, part, piece.child("rPr"));
+                "r" | "fld" => {
                     let content = piece.child("t").map_or("", |t| &t.text);
                     units += content.encode_utf16().count();
+                    // Before the text is copied: one run can be as long as its part.
+                    if units > MAX_BODY_UTF16 {
+                        return Err(OfficeError::PayloadTooLarge);
+                    }
+                    let marks = marks(reader, part, piece.child("rPr"));
                     push_text(&mut paragraph.pieces, content, &marks);
                     continue;
                 }
@@ -69,9 +68,8 @@ pub(crate) fn body(
                     continue;
                 }
                 _ => continue,
-            };
+            }
             units += 1;
-            paragraph.pieces.push(added);
         }
         body.push(paragraph);
         // Text is never cut: a body over a limit refuses the file.
@@ -85,15 +83,18 @@ pub(crate) fn body(
     Ok(body)
 }
 
-/// A line feed inside a run is a break of the line, as `a:br` is.
+/// A line feed inside a run is a break of the line, as `a:br` is. Runs that look the same are
+/// one piece of text, as the document holds them.
 fn push_text(pieces: &mut Vec<Piece>, content: &str, marks: &Keys) {
     for (at, line) in content.split('\n').enumerate() {
         if at > 0 {
             pieces.push(Piece::Break);
         }
         let line = line.replace('\r', "");
-        if !line.is_empty() {
-            pieces.push(Piece::Text(line, marks.clone()));
+        match pieces.last_mut() {
+            _ if line.is_empty() => {}
+            Some(Piece::Text(text, last)) if last == marks => text.push_str(&line),
+            _ => pieces.push(Piece::Text(line, marks.clone())),
         }
     }
 }
@@ -156,15 +157,17 @@ pub(crate) fn link(reader: &mut Reader<'_>, part: &Part<'_>, click: &Xml) -> Opt
     let action = click.attr("action").unwrap_or_default();
     let target = if action.starts_with("ppaction://hlinksldjump") {
         let slide = part.rels.part(id);
-        slide.and_then(|slide| Some(("page", reader.slides.get(&slide)?.clone())))
+        slide.and_then(|slide| Some(("page", text(reader.slides.get(&slide)?))))
     } else if action.is_empty() {
         let address = part.rels.address(id);
-        address.filter(|url| is_link(url)).map(|url| ("href", url))
+        // The same string for every run that names it.
+        let address = address.filter(|url| is_link(url));
+        address.map(|url| ("href", Any::String(url)))
     } else {
         None
     };
     match target {
-        Some((key, value)) => Some(map(vec![(key, text(&value))])),
+        Some((key, value)) => Some(map(vec![(key, value)])),
         None => {
             reader.dropped.add(ACTIONS);
             None

@@ -105,8 +105,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Xml, OfficeError> {
                 parent.kids.push(done);
             }
             Node::Text(text) => {
-                if let Some(node) = open.last_mut() {
-                    node.text.push_str(&text);
+                match open.last_mut() {
+                    // A run of text can be as long as the part: it is moved, not copied.
+                    Some(node) if node.text.is_empty() => node.text = text,
+                    Some(node) => node.text.push_str(&text),
+                    None => {}
                 }
             }
             Node::Eof => break,

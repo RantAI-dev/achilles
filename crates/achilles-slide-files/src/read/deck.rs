@@ -104,22 +104,30 @@ impl Budget {
             return Err(OfficeError::PayloadTooLarge);
         }
         self.elements += page.elements.len();
-        self.blocks += page.keys.len() + 1;
+        self.blocks += 1;
+        self.keys(&page.keys);
         let notes = page.notes.iter();
         let bodies = page.elements.iter().filter_map(|e| e.body.as_ref());
         for paragraph in notes.chain(bodies).flatten() {
-            self.blocks += 1 + paragraph.attrs.len();
+            self.blocks += 1;
+            self.keys(&paragraph.attrs);
+            let mut before: &[(&str, Any)] = &[];
             for piece in &paragraph.pieces {
                 self.blocks += 1;
                 if let Piece::Text(text, marks) = piece {
                     self.bytes += text.len();
-                    // A mark begins and ends with a block of its own.
-                    self.blocks += marks.len();
+                    // A mark that goes on from the run before costs nothing more.
+                    for mark in marks.iter().filter(|mark| !before.contains(mark)) {
+                        self.blocks += 1;
+                        self.bytes += strings(&mark.1);
+                    }
+                    before = marks;
                 }
             }
         }
         for element in &page.elements {
-            self.blocks += element.keys.len() + 1;
+            self.blocks += 1;
+            self.keys(&element.keys);
         }
         let over = self.elements > MAX_ELEMENTS
             || self.blocks > MAX_BLOCKS
@@ -128,5 +136,20 @@ impl Budget {
             return Err(OfficeError::PayloadTooLarge);
         }
         Ok(())
+    }
+
+    fn keys(&mut self, keys: &Keys) {
+        self.blocks += keys.len();
+        self.bytes += keys.iter().map(|(_, value)| strings(value)).sum::<usize>();
+    }
+}
+
+/// The bytes of the strings in a value, which the document holds at least.
+fn strings(value: &Any) -> usize {
+    match value {
+        Any::String(text) => text.len(),
+        Any::Array(items) => items.iter().map(strings).sum(),
+        Any::Map(entries) => entries.values().map(strings).sum(),
+        _ => 0,
     }
 }
