@@ -192,6 +192,52 @@ describe('subscribers', () => {
   });
 });
 
+describe('a subscriber', () => {
+  const broken = () => {
+    throw new Error('subscriber broke');
+  };
+
+  test('that throws stops neither the others nor the client, and its error is thrown again from a timer', async () => {
+    const world = await opened([['r1:c1', 1]]);
+    let heard = 0;
+    world.client.subscribe(broken);
+    world.client.subscribe(() => (heard += 1));
+    world.set(['r1:c1', 2]);
+    expect(heard).toBe(1);
+    expect(() => world.clock.advance(0)).toThrow('subscriber broke');
+  });
+
+  test.each(['change', 'load', 'a worker message'])('that throws does not throw out of %s', async (from) => {
+    const world = await opened([['r1:c1', 1]]);
+    world.set(['r1:c1', 2]);
+    world.clock.advance(FRAME);
+    world.client.subscribe(broken);
+    if (from === 'change') world.set(['r1:c1', 3]);
+    else if (from === 'load') world.client.load();
+    else world.last().toPage({ kind: 'values', version: 2, sheets: [['s1', [['r1:c1', value(2)]]]], done: true });
+    expect(() => world.clock.advance(0)).toThrow('subscriber broke');
+  });
+
+  test('that takes another off keeps it from being called in the same round', async () => {
+    const world = await opened([['r1:c1', 1]]);
+    let heard = 0;
+    let leave = () => {};
+    world.client.subscribe(() => leave());
+    leave = world.client.subscribe(() => (heard += 1));
+    world.set(['r1:c1', 2]);
+    expect(heard).toBe(0);
+  });
+
+  test('that destroys the client keeps the others from being called', async () => {
+    const world = await opened([['r1:c1', 1]]);
+    let heard = 0;
+    world.client.subscribe(() => world.client.destroy());
+    world.client.subscribe(() => (heard += 1));
+    world.set(['r1:c1', 2]);
+    expect(heard).toBe(0);
+  });
+});
+
 describe('old answers', () => {
   test('of a version already shown are dropped', async () => {
     const world = await opened([['r1:c1', 1]]);
