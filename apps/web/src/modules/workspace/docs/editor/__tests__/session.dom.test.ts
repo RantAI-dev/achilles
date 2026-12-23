@@ -121,6 +121,24 @@ describe('following the session', () => {
     expect(at().parent.textContent.slice(0, at().parentOffset)).toBe('The Second');
   });
 
+  // One person makes the words code while another underlines them; the shared text keeps both.
+  test('marks two people merged do not stop the editor from following', async () => {
+    const { h, editor, reports } = await live();
+    h.room.edit(() => textAt(h.room.doc, 0).format(0, 6, { code: {}, underline: {} }));
+    await h.settle();
+    h.room.edit((root) => root.push([paragraph('later')]));
+    await h.settle();
+    h.room.edit((root) => root.push([paragraph('latest')]));
+    await h.settle();
+    expect(reports.broken).toBe(0);
+    expect(editor().getText()).toContain('latest');
+    expect(editor().isEditable).toBe(true);
+    caret(editor(), 'end');
+    type(editor(), '!');
+    await h.settle();
+    expect(linesOf(h.room.doc).slice(-2)).toEqual(['later', 'latest!']);
+  });
+
   test('the editor stays editable while the session reconnects', async () => {
     const { h, editor, session } = await live();
     h.room.drop();

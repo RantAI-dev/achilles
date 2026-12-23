@@ -54,6 +54,16 @@ const DocMention = Mention.extend({ addProseMirrorPlugins: () => [] }).configure
   renderHTML: ({ options, node }) => ['span', options.HTMLAttributes, mentionText(node.attrs.label)],
 });
 
+// Tiptap adds a second content check that stays off for good once it has failed, and it fails on marks
+// two people merged, which can be shown. The binding's own check covers what cannot be, and recovers.
+const DocCollaboration = Collaboration.extend({
+  addProseMirrorPlugins() {
+    return (this.parent?.() ?? []).filter(
+      (plugin) => !(plugin as unknown as { key: string }).key.startsWith('filterInvalidContent'),
+    );
+  },
+});
+
 /** With `document`, the editor is bound to its fragment; without, this is the schema alone. */
 export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensions {
   return [
@@ -77,6 +87,6 @@ export function docExtensions({ document }: { document?: Y.Doc } = {}): Extensio
     DocImage,
     DocMention,
     PlainInput,
-    ...(document ? [Collaboration.configure({ document, field: 'default' })] : []),
+    ...(document ? [DocCollaboration.configure({ document, field: 'default' })] : []),
   ];
 }

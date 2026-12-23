@@ -288,6 +288,49 @@ describe('a local change holds only allowed attributes', () => {
   });
 });
 
+describe('a local change holds only allowed marks', () => {
+  test('a node that is not text carries none', async () => {
+    const { editor } = open();
+    editor.commands.toggleBold();
+    type(editor, 'a');
+    editor.commands.setHardBreak();
+    type(editor, 'b');
+    editor.commands.selectAll();
+    editor.commands.setLink({ href: '/a' });
+
+    const inline = editor.getJSON().content?.[0].content ?? [];
+    expect(inline.map((node) => [node.type, node.marks?.map((mark) => mark.type) ?? []])).toEqual([
+      ['text', ['link', 'bold']],
+      ['hardBreak', []],
+      ['text', ['link', 'bold']],
+    ]);
+    expect(await violations(editor)).toEqual([]);
+  });
+
+  test('a repair keeps the marks chosen for what is typed next', () => {
+    const { editor } = open(p('a'));
+    const bold = editor.schema.marks.bold.create();
+    const hardBreak = editor.schema.nodes.hardBreak.create(null, null, [bold]);
+    caret(editor, 2);
+    editor.view.dispatch(editor.state.tr.insert(2, hardBreak).setStoredMarks([bold]));
+    type(editor, 'b');
+    expect(editor.getJSON().content?.[0].content?.at(-1)).toEqual(text('b', { type: 'bold' }));
+  });
+
+  // Two people formatting the same text at once can leave it so.
+  test('text typed into code that carries another mark is code only', () => {
+    const { editor } = open(block('paragraph', [text('ab', { type: 'underline' }, { type: 'code' })]));
+    caret(editor, 2);
+    type(editor, 'x');
+    const inline = editor.getJSON().content?.[0].content ?? [];
+    expect(inline.map((node) => [node.text, node.marks?.map((mark) => mark.type)])).toEqual([
+      ['a', ['underline', 'code']],
+      ['x', ['code']],
+      ['b', ['underline', 'code']],
+    ]);
+  });
+});
+
 describe('text a person did not touch', () => {
   const oddHeading = block('heading', [text('old', { type: 'link', attrs: { href: 'ftp://x', class: 'a' } })], {
     level: 9,
