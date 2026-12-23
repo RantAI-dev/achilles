@@ -487,12 +487,12 @@ async fn state_route_answers_503_before_loading_when_every_merge_slot_is_held() 
     db.finish().await;
 }
 
-/// Waits until a statement of this database waits for a table lock.
-async fn wait_for_a_blocked_statement(pool: &PgPool) {
+/// Waits until a statement waits for the lock on `workspace_assets`.
+async fn wait_for_a_blocked_reader(pool: &PgPool) {
     for _ in 0..200 {
         let blocked: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted \
-             AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))",
+             AND relation = 'workspace_assets'::regclass)",
         )
         .fetch_one(pool)
         .await
@@ -505,23 +505,12 @@ async fn wait_for_a_blocked_statement(pool: &PgPool) {
     panic!("no statement waits for the lock");
 }
 
-#[tokio::test]
-async fn a_version_read_refuses_an_editor_deactivated_after_the_session_check() {
-    let Served {
-        db,
-        pool,
-        org_id,
-        owner_id,
-        owner_cookie,
-        view,
-        boot,
-        app,
-        ..
-    } = serve().await;
+/// Names the live state of `asset_id` and returns the path of that version's content.
+async fn named_version(app: &Router, cookie: &str, asset_id: Uuid) -> String {
     let naming = Request::builder()
         .method("POST")
-        .uri(format!("/v1/crdt/{}/versions", view.id))
-        .header(header::COOKIE, &owner_cookie)
+        .uri(format!("/v1/crdt/{asset_id}/versions"))
+        .header(header::COOKIE, cookie)
         .header(header::ORIGIN, WEB_ORIGIN)
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"name":"Draft for legal"}"#))
@@ -531,33 +520,141 @@ async fn a_version_read_refuses_an_editor_deactivated_after_the_session_check() 
     let named = res.into_body().collect().await.unwrap().to_bytes();
     let named: Value = serde_json::from_slice(&named).unwrap();
     let id = named["id"].as_str().unwrap();
-    let version = format!("/v1/crdt/{}/versions/{id}/state", view.id);
-    let (status, _headers, _body) = request_get(&app, &owner_cookie, version.clone()).await;
-    assert_eq!(status, StatusCode::OK, "an editor reads the version");
+    format!("/v1/crdt/{asset_id}/versions/{id}/state")
+}
 
-    // The request passes the session check and stops at the first look at the document. The membership
-    // ends there, which only the check inside the read's own snapshot sees.
-    let mut tx = pool.begin().await.unwrap();
+/// Reads `version` as an editor whose right ends through `change`, run on `(object, user)` while the
+/// request waits behind the session check and the first look at the role. Only the check inside the
+/// read's own snapshot sees that.
+async fn read_while_the_right_ends(
+    served: &Served,
+    cookie: &str,
+    version: String,
+    change: &'static str,
+    (object, user): (Uuid, Uuid),
+) -> (StatusCode, HeaderMap, Value) {
+    let (status, _headers, _body) = request_get(&served.app, cookie, version.clone()).await;
+    assert_eq!(status, StatusCode::OK, "an editor reads the version");
+    let mut tx = served.pool.begin().await.unwrap();
     sqlx::query("LOCK TABLE workspace_assets IN ACCESS EXCLUSIVE MODE")
         .execute(&mut *tx)
         .await
         .unwrap();
-    let (reader, cookie) = (app.clone(), owner_cookie.clone());
-    let reading = tokio::spawn(async move { request_get(&reader, &cookie, version).await });
-    wait_for_a_blocked_statement(&pool).await;
-    sqlx::query("UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2")
-        .bind(org_id)
-        .bind(owner_id)
+    let (app, cookie) = (served.app.clone(), cookie.to_owned());
+    let reading = tokio::spawn(async move { request_get(&app, &cookie, version).await });
+    wait_for_a_blocked_reader(&served.pool).await;
+    let changed = sqlx::query(change)
+        .bind(object)
+        .bind(user)
         .execute(&mut *tx)
         .await
         .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
     tx.commit().await.unwrap();
-    let (status, _headers, body) = reading.await.unwrap();
+    reading.await.unwrap()
+}
+
+#[tokio::test]
+async fn a_version_read_refuses_an_editor_deactivated_after_the_session_check() {
+    let served = serve().await;
+    let version = named_version(&served.app, &served.owner_cookie, served.view.id).await;
+    let (status, _headers, body) = read_while_the_right_ends(
+        &served,
+        &served.owner_cookie,
+        version,
+        "UPDATE org_members SET deactivated_at = now() WHERE org_id = $1 AND user_id = $2",
+        (served.org_id, served.owner_id),
+    )
+    .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["code"], "permission_denied");
 
-    boot.drain_after_gateway().await;
-    db.finish().await;
+    served.boot.drain_after_gateway().await;
+    served.db.finish().await;
+}
+
+#[tokio::test]
+async fn a_version_read_refuses_an_editor_made_a_viewer_during_the_request() {
+    let served = serve().await;
+    let version = named_version(&served.app, &served.owner_cookie, served.view.id).await;
+    let (mira, cookie) = invite_member(
+        &served.pool,
+        &served.auth_svc,
+        served.org_id,
+        served.owner_id,
+        "mira@acme.test",
+        "Mira",
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO permission_tuples \
+         (id, org_id, object_type, object_id, relation, subject_type, subject_id) \
+         VALUES ($1, $2, 'asset', $3, 'editor', 'user', $4)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(served.org_id)
+    .bind(served.view.id)
+    .bind(mira)
+    .execute(&served.pool)
+    .await
+    .unwrap();
+    let (status, _headers, body) = read_while_the_right_ends(
+        &served,
+        &cookie,
+        version,
+        "UPDATE permission_tuples SET relation = 'viewer' \
+         WHERE object_id = $1 AND subject_id = $2 AND relation = 'editor'",
+        (served.view.id, mira),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["error"]["code"], "permission_denied");
+
+    served.boot.drain_after_gateway().await;
+    served.db.finish().await;
+}
+
+/// A client that takes its answer slowly keeps a whole state in memory, so the answers that are still
+/// under way are bounded too, apart from the slots everybody needs to open a document.
+#[tokio::test]
+async fn version_answers_that_nobody_takes_are_bounded_and_hold_up_no_document() {
+    let served = serve().await;
+    let (app, cookie) = (&served.app, &served.owner_cookie);
+    let version = named_version(app, cookie, served.view.id).await;
+    let ask = async || {
+        let request = Request::builder()
+            .uri(version.clone())
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        app.clone().oneshot(request).await.unwrap()
+    };
+    let mut untaken = Vec::new();
+    let refused = loop {
+        let res = ask().await;
+        if res.status() != StatusCode::OK {
+            break res;
+        }
+        untaken.push(res);
+        assert!(untaken.len() <= 64, "the answers under way have no bound");
+    };
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(refused.headers().contains_key(header::RETRY_AFTER));
+    assert!(untaken.len() > 4, "more than the merge slots");
+
+    let (status, _headers, _body) = request_state(app, cookie, served.view.id).await;
+    assert_eq!(status, StatusCode::OK, "the live document still opens");
+
+    // One answer taken, one dropped by its client: both give their place back.
+    let taken = untaken.pop().unwrap().into_body().collect().await.unwrap();
+    assert!(!taken.to_bytes().is_empty());
+    assert_eq!(ask().await.status(), StatusCode::OK);
+    drop(untaken.pop());
+    assert_eq!(ask().await.status(), StatusCode::OK);
+
+    drop(untaken);
+    served.boot.drain_after_gateway().await;
+    served.db.finish().await;
 }
 
 /// One boot store after a compaction that pinned a ready blob carrying a reservation.

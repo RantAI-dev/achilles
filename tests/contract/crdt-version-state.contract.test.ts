@@ -87,6 +87,8 @@ describeContract("crdt-versions", (target) => {
     expect(fieldsOf(await expectErrorEnvelope(badVersion, "invalid_request"))).toEqual(["/versionId"]);
     const badAsset = await read(target(), owner, "not-a-uuid", elsewhere.id);
     expect(fieldsOf(await expectErrorEnvelope(badAsset, "invalid_request"))).toEqual(["/assetId"]);
+    const both = await read(target(), owner, "not-a-uuid", "neither");
+    expect(fieldsOf(await expectErrorEnvelope(both, "invalid_request"))).toEqual(["/assetId", "/versionId"]);
   });
 
   test("an image that only the old version still shows can be downloaded for its preview", async () => {
