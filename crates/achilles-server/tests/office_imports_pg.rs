@@ -323,3 +323,26 @@ async fn a_repeat_does_not_depend_on_the_formats_of_this_server() {
     assert_eq!(id_of(&again), job);
     world.finish().await;
 }
+
+#[tokio::test]
+async fn an_upload_that_is_an_image_of_a_document_is_not_imported() {
+    let world = World::new().await;
+    world.queued(&world.owner, None).await;
+    let run = world.imports.clone().run_next().await.unwrap().unwrap();
+    let blob = world.upload(&world.owner, "Budget.xlsx", XLSX).await;
+    sqlx::query(
+        "INSERT INTO workspace_asset_images (org_id, asset_id, blob_id, width, height) \
+         VALUES ($1, $2, $3, 640, 480)",
+    )
+    .bind(world.org_id)
+    .bind(run.result_asset_id.unwrap())
+    .bind(blob)
+    .execute(&world.pool)
+    .await
+    .unwrap();
+    let body = json!({ "blobId": blob, "format": "xlsx" });
+    let (status, refused) = world.start(&world.owner, body).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(error_code(&refused), "conflict");
+    world.finish().await;
+}
