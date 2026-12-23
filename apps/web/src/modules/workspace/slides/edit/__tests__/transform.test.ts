@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { Frame } from '../../deck';
-import { corners, type Point } from '../geometry';
-import { move, resize, rotate, type Handle, type Item } from '../transform';
+import { center, corners, turned, type Point } from '../geometry';
+import { HANDLES, move, resize, rotate, type Handle, type Item } from '../transform';
 
 const item = (id: string, frame: Frame, over: Partial<Item> = {}): Item => ({ id, frame, rot: 0, flipH: false, flipV: false, turns: true, ...over });
 const still = { keepRatio: false, fromCentre: false };
@@ -79,34 +79,59 @@ describe('resize of one box', () => {
     expect(Math.hypot(now[2][0] - before[2][0] - 40, now[2][1] - before[2][1] - 70) <= 2).toBe(true);
   });
 
-  it('gives the start again when sized there and back', () => {
+  it('gives the start again when sized there and back, or with the ratio kept holds it and the fixed point', () => {
     let seed = 7;
     const random = () => (seed = (seed * 48_271) % 2_147_483_647) / 2_147_483_647;
     const between = (low: number, high: number) => Math.round(low + random() * (high - low));
     const handles: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
-    let tried = 0;
-    for (let i = 0; i < 2000; i += 1) {
+    const flipOf = (h: boolean, v: boolean) => (h && v ? 'hv' : h ? 'h' : v ? 'v' : null);
+    let [free, held] = [0, 0];
+    for (let i = 0; i < 3000; i += 1) {
       const from = item('a', [between(-9e6, 9e6), between(-9e6, 9e6), between(100, 5e6), between(100, 5e6)], {
         rot: random() < 0.5 ? 0 : between(0, 21_599_999),
         flipH: random() < 0.5,
+        flipV: random() < 0.5,
       });
       const handle = handles[between(0, 7)];
       const by: Point = [between(-9e6, 9e6), between(-9e6, 9e6)];
-      const options = { keepRatio: false, fromCentre: random() < 0.3 };
+      const options = { keepRatio: random() < 0.4, fromCentre: random() < 0.3 };
       const there = one(resize([from], handle, by, options));
-      if (there.frame[2] < 2 || there.frame[3] < 2) continue;
-      tried += 1;
+      const [, , w, h] = from.frame;
+      const [, , width, height] = there.frame;
+      // A side cut at the end of the deck's range holds no ratio and gives nothing back.
+      if (width < 2 || height < 2 || width === 51_206_400 || height === 51_206_400) continue;
       const flips = [there.flip?.includes('h') ?? false, there.flip?.includes('v') ?? false];
+      const crossed = [flips[0] !== from.flipH, flips[1] !== from.flipV];
+      // The side crosses over exactly when the handle is dragged past the one opposite.
+      const [across, down] = HANDLES[handle];
+      const [dx, dy] = turned(by, [0, 0], -from.rot);
+      const both = options.fromCentre ? 2 : 1;
+      expect([i, there.rot, ...crossed]).toEqual([i, from.rot, w + across * dx * both < 0, h + down * dy * both < 0]);
+      if (options.keepRatio) {
+        held += 1;
+        // Each side is rounded to a whole unit.
+        expect([i, Math.abs(width * h - height * w) <= (w + h) / 2 + 1]).toEqual([i, true]);
+        // The opposite corner, or the middle of the opposite side; past it, that lies on the other hand.
+        const fixed = (frame: Frame, signs: readonly number[]) => {
+          const [cx, cy] = center(frame);
+          if (options.fromCentre) return [cx, cy] as const;
+          return turned([cx - (across * frame[2] * signs[0]) / 2, cy - (down * frame[3] * signs[1]) / 2], [cx, cy], from.rot);
+        };
+        const [was, is] = [fixed(from.frame, [1, 1]), fixed(there.frame, crossed.map((over) => (over ? -1 : 1)))];
+        expect([i, Math.hypot(is[0] - was[0], is[1] - was[1]) <= 1.5]).toEqual([i, true]);
+        continue;
+      }
+      free += 1;
       // A side that crossed over is now held by the handle of the other side.
       const mirrored = handle
-        .replace(/[ew]/, (side) => (flips[0] !== from.flipH ? (side === 'e' ? 'w' : 'e') : side))
-        .replace(/[ns]/, (side) => (flips[1] !== from.flipV ? (side === 'n' ? 's' : 'n') : side)) as Handle;
+        .replace(/[ew]/, (side) => (crossed[0] ? (side === 'e' ? 'w' : 'e') : side))
+        .replace(/[ns]/, (side) => (crossed[1] ? (side === 'n' ? 's' : 'n') : side)) as Handle;
       const next = item('a', there.frame, { rot: there.rot, flipH: flips[0], flipV: flips[1] });
       const back = one(resize([next], mirrored, [-by[0], -by[1]], options));
       const off = back.frame.map((value, at) => Math.abs(value - from.frame[at]));
-      expect([i, Math.max(...off) <= 1, back.rot, back.flip]).toEqual([i, true, from.rot, from.flipH ? 'h' : null]);
+      expect([i, Math.max(...off) <= 1, back.rot, back.flip]).toEqual([i, true, from.rot, flipOf(from.flipH, from.flipV)]);
     }
-    expect(tried > 1500).toBe(true);
+    expect([free > 1500, held > 500]).toEqual([true, true]);
   });
 });
 
