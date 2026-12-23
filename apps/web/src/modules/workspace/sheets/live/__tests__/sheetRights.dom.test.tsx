@@ -1,6 +1,7 @@
 // Who may write comes from the document socket, also while the sheet is open.
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
 import { act, fireEvent, screen, within } from '@testing-library/react';
+import { PHONE_QUERY } from '../../../../../lib/phone';
 import { resetDemo } from '../../../drive/__tests__/demoDriveHarness';
 import { useGridSize } from '../../screen/__tests__/support/mount';
 import { ALEX_ID, bar, cell, click, input, opened, root, settle, status, storedCell, type, write } from './sheetHarness';
@@ -70,5 +71,30 @@ describe('a right that goes away while a cell is open', () => {
     expect(screen.getByRole('link', { name: 'Sign in' })).toBeTruthy();
     expect(within(offered()!).getByText('Half typed')).toBeTruthy();
     expect(status()).toBe('Read-only');
+  }, 20000);
+});
+
+describe('a phone', () => {
+  it('gets the reading screen, also for an editor', async () => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: query === PHONE_QUERY,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const doc = await opened({ fill: (model) => void model.actions.setCells(model.raw.order[0], [[1, 1, 'Rent']]) });
+      expect(cell(1, 1)).toBe('Rent');
+      expect(status()).toBe('Saved');
+      for (const name of ['Add sheet', 'Undo', 'Sheet options']) expect(button(name) === null).toBe(true);
+      expect(bar().readOnly).toBe(true);
+      expect(button('Editor options') !== null).toBe(true);
+      write(1, 1, 'Changed');
+      await settle(doc);
+      expect(storedCell(doc, 1, 1)).toBe('Rent');
+    } finally {
+      window.matchMedia = original;
+    }
   }, 20000);
 });
