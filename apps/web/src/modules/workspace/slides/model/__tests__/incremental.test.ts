@@ -4,10 +4,8 @@ import { describe, expect, test } from 'bun:test';
 import * as Y from 'yjs';
 import type { DeckChange } from '../deckModel';
 import { createDeckReader } from '../reader';
-import { CASES } from './cases';
-
-const named = (start: string) => CASES.find((found) => found.name.startsWith(start))!.doc;
 import { cellOf, docOf, elementOf, pageOf, paragraphOf } from './docOf';
+import { GROUPS, PLACEHOLDERS, RICH } from './docs';
 import { seeded } from './random';
 
 type Shared = Y.Map<unknown>;
@@ -86,7 +84,7 @@ describe('two writers whose updates cross', () => {
   for (const seed of [1, 2, 3, 4]) {
     test(`seed ${seed}`, () => {
       const random = seeded(seed);
-      const first = docOf(named(seed % 2 === 0 ? 'placeholders' : 'text properties'));
+      const first = docOf(seed % 2 === 0 ? PLACEHOLDERS : RICH);
       const second = new Y.Doc();
       Y.applyUpdate(second, Y.encodeStateAsUpdate(first));
       const followed = reader(first);
@@ -122,7 +120,7 @@ describe('two writers whose updates cross', () => {
 
 describe('what a change costs', () => {
   const setUp = () => {
-    const doc = docOf(named('groups'));
+    const doc = docOf(GROUPS);
     const model = reader(doc);
     const changes: DeckChange[] = [];
     model.subscribe((change) => changes.push(change));
@@ -162,7 +160,7 @@ describe('what a change costs', () => {
   });
 
   test('a format on one cell of a table is read', () => {
-    const doc = docOf(named('text properties'));
+    const doc = docOf(RICH);
     const model = reader(doc);
     const fillOfFirst = () => {
       const table = model.page('s')!.elements[2];
