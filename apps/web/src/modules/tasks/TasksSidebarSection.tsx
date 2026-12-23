@@ -1,4 +1,5 @@
 import { ServerSidebar } from './serverWork/ServerSidebar';
+import { TeamIcon } from './workTeams/TeamIcon';
 import { openPeopleTeamsDirectory } from './workTeams/ui/WorkTeamBits';
 import React, { useMemo } from 'react';
 import NumberFlow from '@number-flow/react';
@@ -15,7 +16,6 @@ import {
   List,
   Pin,
   Sun,
-  Users,
 } from 'lucide-react';
 import { Select } from '../../components/ui/select';
 import { useAccess } from '../../api/AccessProvider';
@@ -238,7 +238,7 @@ const LocalSidebar: React.FC = () => {
                     onClick={() => openTeam(team.id)}
                     className={itemClass(active)}
                   >
-                    <Users className="h-4 w-4 shrink-0 opacity-80" />
+                    <TeamIcon name={team.name} />
                     <span className="truncate">{team.name}</span>
                   </button>
                   <button type="button" onClick={() => surface.teams.togglePin(team.id)}

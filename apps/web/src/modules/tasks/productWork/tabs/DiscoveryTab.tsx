@@ -68,7 +68,7 @@ export const DiscoveryTab: React.FC<
           }
         />
       ) : (
-        <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+        <div className="min-w-0 divide-y divide-border border-y border-border">
           {opportunities.map((opportunity) => {
             const status = opportunityStatusFromTeams(workspace, opportunity, teams, items, productKey);
             return (

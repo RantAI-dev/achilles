@@ -147,71 +147,80 @@ export const WorkDetailBody: React.FC<WorkDetailBodyProps> = ({
         </p>
       )}
 
-      <WorkFieldsForm detail={detail} people={people} teams={teams} projects={projects} />
-      <WorkStatusSection detail={detail} />
-      <WorkApprovals detail={detail} people={people} />
-
-      <Section title="Linked resources">
-        {renderResources ? renderResources(detail) : <p className="text-[13px] text-fg-3">No linked resources.</p>}
-      </Section>
-
-      <WorkProductLinks
+      <WorkFieldsForm
         detail={detail}
-        products={products}
-        hasMoreProducts={hasMoreProducts}
-        loadingMoreProducts={loadingMoreProducts}
-        onLoadMoreProducts={onLoadMoreProducts}
-      />
-      <WorkStructure
-        detail={detail}
-        items={items}
-        getRef={getRef}
-        onOpen={onOpen}
-        onAddChild={() => setChildOpen(true)}
-      />
-      <WorkBlockers detail={detail} items={items} getRef={getRef} onOpen={onOpen} />
-      <WorkChecklist detail={detail} onOpen={onOpen} />
+        people={people}
+        teams={teams}
+        projects={projects}
+        side={
+          <>
+            <WorkStatusSection detail={detail} />
+            <WorkApprovals detail={detail} people={people} />
+          </>
+        }
+      >
+        <Section title="Linked resources">
+          {renderResources ? renderResources(detail) : <p className="text-[13px] text-fg-3">No linked resources.</p>}
+        </Section>
 
-      <Section title="Move">
-        <p className="text-xs text-fg-3">
-          Move changes the project context without changing the item key. Items with a parent or child cannot move.
-        </p>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          {canMove ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setMoveError('');
-                setMoveNotice('');
-                setMoveOpen(true);
-              }}
-              className="max-md:h-11"
-            >
-              Move work
-            </Button>
-          ) : (
-            <span className="text-xs text-fg-3">
-              Move is unavailable for this item or your access.
-            </span>
+        <WorkProductLinks
+          detail={detail}
+          products={products}
+          hasMoreProducts={hasMoreProducts}
+          loadingMoreProducts={loadingMoreProducts}
+          onLoadMoreProducts={onLoadMoreProducts}
+        />
+        <WorkStructure
+          detail={detail}
+          items={items}
+          getRef={getRef}
+          onOpen={onOpen}
+          onAddChild={() => setChildOpen(true)}
+        />
+        <WorkBlockers detail={detail} items={items} getRef={getRef} onOpen={onOpen} />
+        <WorkChecklist detail={detail} onOpen={onOpen} />
+
+        <Section title="Move">
+          <p className="text-xs text-fg-3">
+            Move changes the project context without changing the item key. Items with a parent or child cannot move.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {canMove ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setMoveError('');
+                  setMoveNotice('');
+                  setMoveOpen(true);
+                }}
+                className="max-md:h-11"
+              >
+                Move work
+              </Button>
+            ) : (
+              <span className="text-xs text-fg-3">
+                Move is unavailable for this item or your access.
+              </span>
+            )}
+          </div>
+          {moveError && !moveOpen && (
+            <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
+              {moveError}
+            </p>
           )}
-        </div>
-        {moveError && !moveOpen && (
-          <p role="alert" className="cal-tone-red mt-2 rounded-md bg-[var(--ce-bg)] px-2.5 py-2 text-xs text-[var(--ce-text)]">
-            {moveError}
-          </p>
-        )}
-        {moveNotice && (
-          <p role="status" className="mt-1.5 text-xs text-fg-2">
-            {moveNotice}
-          </p>
-        )}
-      </Section>
+          {moveNotice && (
+            <p role="status" className="mt-1.5 text-xs text-fg-2">
+              {moveNotice}
+            </p>
+          )}
+        </Section>
 
-      <WorkWatchers detail={detail} people={people} />
-      <WorkComments detail={detail} people={people} />
-      <WorkHistory detail={detail} people={people} />
+        <WorkWatchers detail={detail} people={people} />
+        <WorkComments detail={detail} people={people} />
+        <WorkHistory detail={detail} people={people} />
+      </WorkFieldsForm>
 
       <MoveWorkDialog
         open={moveOpen}

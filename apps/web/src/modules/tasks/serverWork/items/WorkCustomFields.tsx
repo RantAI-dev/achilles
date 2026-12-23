@@ -174,7 +174,7 @@ export const WorkCustomFields: React.FC<WorkCustomFieldsProps> = ({
                     type="button"
                     onClick={() => removeRow(row.id)}
                     aria-label={`Remove ${nameForLabel || 'field'}`}
-                    className="inline-flex h-8 items-center justify-center rounded-md px-2 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
+                    className="inline-flex h-8 items-center justify-center rounded-md px-2 text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
                   >
                     Remove
                   </button>

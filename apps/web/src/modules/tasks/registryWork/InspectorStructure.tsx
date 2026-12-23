@@ -5,6 +5,7 @@ import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
 import type { TaskItem, TaskProject, UserProfile } from '../../../types/achilles';
 import { Prop, Section } from '../taskDetailParts';
+import { propInputClass } from '../workDetail/detailStyles';
 import { inputClass } from './formStyles';
 import { isTaskArchived } from './workRules';
 import {
@@ -72,14 +73,14 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
   return (
     <>
       <Section title="Parent & children">
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+        <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <Prop label="Parent">
             <select
               aria-label="Parent"
               value={parent?.id ?? ''}
               disabled={readOnly || item.issueType === 'epic'}
               onChange={(event) => patch({ parentId: event.target.value || undefined })}
-              className={cn(inputClass, 'h-8 max-md:h-11')}
+              className={propInputClass}
             >
               <option value="">No parent</option>
               {parentOptions.map((option) => (
@@ -100,7 +101,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
             <button
               type="button"
               onClick={() => onOpen(parent.id)}
-              className="font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+              className="font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
             >
               {parent.key ?? parent.title}
             </button>
@@ -161,14 +162,14 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
       </Section>
 
       <Section title="Dependencies">
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
+        <dl className="grid grid-cols-[72px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
           <Prop label="Blocker">
             <select
               aria-label="Blocker"
               value={item.blockedByKey ?? ''}
               disabled={readOnly}
               onChange={(event) => patch({ blockedByKey: event.target.value || undefined })}
-              className={cn(inputClass, 'h-8 max-md:h-11')}
+              className={propInputClass}
             >
               <option value="">No prerequisite</option>
               {blockerOptions.map((option) => (
@@ -236,7 +237,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
               <button
                 type="button"
                 onClick={() => onOpen(step.promotedId!)}
-                className="shrink-0 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+                className="shrink-0 text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
               >
                 Promoted
               </button>
@@ -246,7 +247,7 @@ export const InspectorStructure: React.FC<InspectorStructureProps> = ({
                   type="button"
                   disabled={readOnly}
                   onClick={() => onPromoteStep(step.id)}
-                  className="shrink-0 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 disabled:no-underline cursor-pointer"
+                  className="shrink-0 text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 disabled:no-underline cursor-pointer"
                 >
                   Promote
                 </button>

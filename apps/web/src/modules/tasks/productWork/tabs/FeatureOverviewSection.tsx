@@ -79,7 +79,7 @@ export const FeatureOverviewSection: React.FC<{
   onNavigateInsights,
   today,
 }) => (
-  <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+  <div className="grid min-w-0 gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
     <div className="min-w-0 space-y-4">
       <Card title="Purpose">
         <p className="text-[13px] leading-relaxed text-foreground">
@@ -92,7 +92,7 @@ export const FeatureOverviewSection: React.FC<{
           title="Subfeatures"
           aside={
             editable && !retired ? (
-              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onAddChild}>
+              <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={onAddChild}>
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 Add
               </Button>
@@ -124,7 +124,7 @@ export const FeatureOverviewSection: React.FC<{
       <Card
         title="Delivery"
         aside={
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onSetActiveTab('Work')}>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onSetActiveTab('Work')}>
             View work
           </Button>
         }
@@ -140,10 +140,10 @@ export const FeatureOverviewSection: React.FC<{
               key={label as string}
               type="button"
               onClick={() => onSetActiveTab(nextTab as string)}
-              className="min-w-0 rounded-md border border-border px-2.5 py-2 text-left outline-none hover:bg-hover/60 focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="-mx-2 min-w-0 rounded-md px-2 py-1.5 text-left outline-none cursor-pointer hover:bg-hover focus-visible:ring-2 focus-visible:ring-ring/40"
             >
-              <span className="block text-lg font-semibold tabular-nums text-foreground">{count}</span>
-              <span className="block truncate text-[11px] text-muted-foreground">{label}</span>
+              <span className="block text-xl font-semibold tabular-nums text-foreground">{count}</span>
+              <span className="block truncate text-xs text-fg-3">{label}</span>
             </button>
           ))}
         </div>
@@ -187,7 +187,7 @@ export const FeatureOverviewSection: React.FC<{
         title="Specifications"
         aside={
           editable && !retired ? (
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onAddSpec}>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={onAddSpec}>
               <Plus className="h-3.5 w-3.5" aria-hidden="true" />
               Add spec
             </Button>
@@ -199,7 +199,7 @@ export const FeatureOverviewSection: React.FC<{
         ) : (
           <ul className="space-y-2">
             {feature.documents.map((doc) => (
-              <li key={doc.id} className="min-w-0 rounded-md border border-border p-2.5">
+              <li key={doc.id} className="min-w-0">
                 <p className="flex items-center gap-1.5 text-[13px] font-medium text-foreground">
                   <FileText className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
                   {doc.title}
@@ -212,7 +212,7 @@ export const FeatureOverviewSection: React.FC<{
       </Card>
     </div>
 
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-4 lg:border-l lg:border-border lg:pl-8">
       <Card title="Feature details">
         <dl>
           <KeyValue label="Owner"><PersonLabel user={getUser(feature.ownerId)} /></KeyValue>
@@ -235,7 +235,7 @@ export const FeatureOverviewSection: React.FC<{
       <Card
         title="Releases"
         aside={
-          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onSetActiveTab('Releases')}>
+          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onSetActiveTab('Releases')}>
             History
           </Button>
         }
@@ -258,7 +258,7 @@ export const FeatureOverviewSection: React.FC<{
         title="Depends on"
         aside={
           editable ? (
-            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onEdit}>
+            <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={onEdit}>
               <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               Edit
             </Button>

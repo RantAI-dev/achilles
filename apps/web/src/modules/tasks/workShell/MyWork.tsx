@@ -13,6 +13,7 @@ import type { WorkSurface } from '../workSurface';
 import { PhoneTaskGroupMenu, PhoneTaskList, usePhoneTaskGrouping } from '../PhoneTaskList';
 import { TaskBoard } from '../TaskBoard';
 import { TaskListTable } from '../TaskListTable';
+import { useWorkPrefs } from '../registryWork/useWorkPrefs';
 
 const BUCKET_LABEL: Record<TasksFilter, string> = {
   all: 'My work',
@@ -29,6 +30,7 @@ export interface MyWorkProps extends WorkSurface {
 
 /** My work: the viewer's assigned, accepted items, intersected with the global focus after ACL. */
 export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) => {
+  const { customTypes } = useWorkPrefs().state;
   const { currentUser, toggleTask, updateTask, addTask, getUserById, showToast, selectedTaskId } = useAchilles();
   const [query, setQuery] = useState('');
   const [view, setView] = useState<'list' | 'board'>('list');
@@ -204,6 +206,7 @@ export const MyWork: React.FC<MyWorkProps> = ({ bucket, isPhone, ...surface }) =
         ) : (
           <>
             <TaskListTable
+              customTypes={customTypes}
               omitColumns={['assignee']}
               tasks={tasks}
               projects={surface.projects}

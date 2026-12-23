@@ -106,7 +106,7 @@ export const ProjectsTab: React.FC<TabBase> = ({
           }
         />
       ) : (
-        <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+        <div className="min-w-0 divide-y divide-border border-y border-border">
           {scopeRows.map(({ project, scope, total, linkedCount }) => {
             const lead = getUser(project.leadId);
             const isArchived = project.status === 'archived';

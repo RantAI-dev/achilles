@@ -122,7 +122,7 @@ export function ProjectsTab({ product, open }: { product: WorkProduct; open: Ser
       ) : entries.length === 0 ? (
         <EmptyState>No linked projects for this product yet.</EmptyState>
       ) : (
-        <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+        <div className="min-w-0 divide-y divide-border border-y border-border">
           {entries.map((entry) => {
             const { project } = entry;
             const lead = findUser(users, project.leadId);

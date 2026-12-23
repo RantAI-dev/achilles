@@ -257,7 +257,7 @@ export const FeedbackDetailDialog: React.FC<
             title={`Delivery · ${countOf(opportunity.itemIds.length, 'required item')}`}
             aside={
               editable ? (
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => setPanel('work')}>
+                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => setPanel('work')}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                   New work
                 </Button>
@@ -332,7 +332,7 @@ export const FeedbackDetailDialog: React.FC<
             <Card
               title="Release history"
               aside={
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onNavigateTab('releases')}>
+                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onNavigateTab('releases')}>
                   Open releases
                 </Button>
               }

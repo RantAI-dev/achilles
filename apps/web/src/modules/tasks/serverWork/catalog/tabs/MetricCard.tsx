@@ -72,7 +72,7 @@ export function MetricCard({
   const owner = users.find((user) => user.id === metric.ownerId)?.name;
 
   return (
-    <section aria-label={`Metric ${metric.name}`} className="min-w-0 rounded-lg border border-border bg-card p-4">
+    <section aria-label={`Metric ${metric.name}`} className="min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0">
       <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h3 className="break-words text-sm font-semibold text-foreground">{metric.name}</h3>

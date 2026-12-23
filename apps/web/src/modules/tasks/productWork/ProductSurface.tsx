@@ -143,7 +143,7 @@ const ProductSurfaceInner: React.FC<
         <header className="min-w-0 border-b border-border px-4 md:px-6">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 items-center gap-2.5">
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border border-border bg-card text-muted-foreground" aria-hidden="true">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg cal-tone-blue bg-[var(--ce-bg)] text-[var(--ce-text)]" aria-hidden="true">
                 <Box className="h-4.5 w-4.5" />
               </span>
               <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">

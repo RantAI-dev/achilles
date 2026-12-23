@@ -5,7 +5,7 @@ import { useContactsStore } from '../../../contacts/contactsStore';
 import { teamMemberIds } from '../../../contacts/teamMembers';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { cn } from '../../../../lib/cn';
-import { toneClass, toneForSeed } from '../../../../lib/calendarTone';
+import { toneClass } from '../../../../lib/calendarTone';
 import type { Team, UserProfile } from '../../../../types/achilles';
 import type { ContextKey, WorkContext, WorkTeams } from '../contract';
 
@@ -83,19 +83,6 @@ export const ContextGlyph: React.FC<{ context: WorkContext | undefined; classNam
     </span>
   );
 };
-
-export const TeamTile: React.FC<{ team: Team; className?: string }> = ({ team, className }) => (
-  <span
-    aria-hidden="true"
-    className={cn(
-      toneClass(toneForSeed(team.id)),
-      'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[var(--ce-bg)] text-[var(--ce-text)]',
-      className
-    )}
-  >
-    <UsersRound className="h-4 w-4" />
-  </span>
-);
 
 export const AvatarStack: React.FC<{ ids: readonly string[]; users: readonly UserProfile[]; max?: number }> = ({ ids, users, max = 3 }) => {
   const visible = ids.slice(0, max);

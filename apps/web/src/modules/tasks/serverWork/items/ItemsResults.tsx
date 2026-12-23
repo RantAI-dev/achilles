@@ -12,6 +12,7 @@ import type { PersonOption } from './people';
 import type { SummaryWithFacets } from './rowModel';
 import { rowsToItems } from './rowModel';
 import { ItemsList } from './ItemsList';
+import { ItemsOutline, type ItemsOutlineOptions } from './itemOutline';
 import { ItemsBoard } from './ItemsBoard';
 import { ItemsTimeline } from './ItemsTimeline';
 
@@ -25,6 +26,8 @@ export interface ItemsGroupedResultsProps {
   teams: readonly TeamResponse[];
   people: readonly PersonOption[];
   columns: ColumnPrefs;
+  /** Set where the list reads as a tree of epics and their work. */
+  outline?: ItemsOutlineOptions;
   getRef: (id: string | null | undefined) => WorkRef | undefined;
   hideProject?: boolean;
   hideTeam?: boolean;
@@ -53,6 +56,7 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
   teams,
   people,
   columns,
+  outline,
   getRef,
   hideProject,
   hideTeam,
@@ -86,6 +90,21 @@ export const ItemsGroupedResults: React.FC<ItemsGroupedResultsProps> = ({
       <GroupedResults rows={[...rows]} groups={[...groups]} context={context}>
         {(groupRows, label) => {
           const groupItems = rowsToItems(groupRows, itemById);
+          if (outline) {
+            return (
+              <ItemsOutline
+                {...outline}
+                items={groupItems}
+                teams={teams}
+                people={people}
+                columns={columns}
+                getRef={getRef}
+                onOpen={onOpen}
+                selectedIds={canBulkEdit ? selectedIds : undefined}
+                onToggleSelect={canBulkEdit ? onToggleSelect : undefined}
+              />
+            );
+          }
           if (layout === 'List') {
             return (
               <ItemsList

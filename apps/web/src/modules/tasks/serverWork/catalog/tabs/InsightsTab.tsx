@@ -210,7 +210,7 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
       <InlineAlert>{error}</InlineAlert>
       {status && <StatusNote>{status}</StatusNote>}
 
-      <section aria-label="Goals" className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-4">
+      <section aria-label="Goals" className="min-w-0 space-y-3 border-b border-border pb-5 last:border-b-0 last:pb-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">
             Goals{' '}
@@ -292,7 +292,7 @@ export function InsightsTab({ product, open }: { product: WorkProduct; open: Ser
         )}
       </section>
 
-      <section aria-label="Initiatives" className="min-w-0 space-y-3 rounded-lg border border-border bg-card p-4">
+      <section aria-label="Initiatives" className="min-w-0 space-y-3 border-b border-border pb-5 last:border-b-0 last:pb-0">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-foreground">
             Initiatives{' '}

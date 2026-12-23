@@ -126,7 +126,7 @@ export const RoadmapTab: React.FC<
             {released.length === 0 ? (
               <p className="text-[13px] text-muted-foreground">No released feedback yet.</p>
             ) : (
-              <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+              <div className="min-w-0 divide-y divide-border border-y border-border">
                 {released.map((opportunity) => (
                   <button
                     key={opportunity.id}

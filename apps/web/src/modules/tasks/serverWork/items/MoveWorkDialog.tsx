@@ -85,7 +85,7 @@ export const MoveWorkDialog: React.FC<MoveWorkDialogProps> = ({
                   type="button"
                   onClick={onLoadMoreProjects}
                   disabled={loadingMoreProjects || pending}
-                  className="text-left text-[11px] font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+                  className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
                 >
                   {loadingMoreProjects ? 'Loading projects…' : 'Load more projects'}
                 </button>

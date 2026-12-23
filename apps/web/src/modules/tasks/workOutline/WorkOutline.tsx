@@ -1,0 +1,328 @@
+import React, { useRef } from 'react';
+import { ChevronDown, ChevronRight, Lock, Plus } from 'lucide-react';
+import { cn } from '../../../lib/cn';
+import type { TaskPriority } from '../../../types/achilles';
+import { PRIORITY_TEXT, PriorityIcon } from '../taskVisuals';
+import { teamVisual } from '../workTeams/teamVisual';
+import { TypeCheck } from './TypeCheck';
+import { MAX_LEVEL, type OutlineNode, type OutlineRow, type OutlineSource, outlineRows } from './tree';
+import type { OutlineFold } from './useOutlineFold';
+
+export interface OutlineItem extends OutlineSource {
+  /** Shown in the first column; an item without one still opens by its title. */
+  key: string;
+  title: string;
+  /** Type name as people read it: "Epic", "Content", "Approval". */
+  kind: string;
+  team?: string;
+  status: { label: string; tone: string };
+  /** Why the work cannot move. The pill then says "Blocked" and keeps the status in its tooltip. */
+  blockedReason?: string;
+  priority?: TaskPriority;
+  person?: { name: string; avatar: React.ReactNode };
+  due?: string;
+  late?: boolean;
+  points?: number;
+  progress?: { done: number; total: number };
+  /** Named when the parent is not part of the loaded rows. */
+  parentLabel?: string;
+  canAddChild?: boolean;
+}
+
+export interface OutlineColumn {
+  key: string;
+  label: string;
+  width: number;
+  render: (item: OutlineItem) => React.ReactNode;
+}
+
+export interface WorkOutlineProps {
+  label: string;
+  nodes: readonly OutlineNode<OutlineItem>[];
+  fold: OutlineFold;
+  onOpen: (id: string) => void;
+  onAddChild?: (item: OutlineItem) => void;
+  /** Row actions beyond opening the item, drawn as one menu button. */
+  renderMenu?: (item: OutlineItem) => React.ReactNode;
+  selectedIds?: ReadonlySet<string>;
+  onToggleSelect?: (id: string, checked: boolean) => void;
+  /** Shown from 1000px of list width, after the priority. */
+  columns?: readonly OutlineColumn[];
+}
+
+const STATUS = 118;
+/** Fits a date with its year: "Jan 16, 2027". */
+const DUE = 82;
+const GAP = 'gap-x-2';
+
+function template(menu: boolean, add: boolean, points: boolean, columns: readonly OutlineColumn[]) {
+  const actions = `${(menu ? 28 : 0) + (add ? 28 : 0) || 8}px`;
+  const extra = columns.map((column) => `${column.width}px`).join(' ');
+  return {
+    '--outline-xs': `auto minmax(0,1fr) ${menu ? 36 : 24}px`,
+    '--outline-sm': `minmax(0,1fr) ${STATUS}px 28px ${DUE}px ${menu ? 28 : 8}px`,
+    '--outline-md': `minmax(0,1fr) ${STATUS}px 60px ${DUE}px ${actions}`,
+    '--outline-lg': `minmax(0,1fr) 124px ${STATUS}px 60px ${DUE}px ${actions}`,
+    '--outline-xl': `minmax(0,1fr) 124px ${STATUS}px 84px ${extra} 60px ${DUE}px ${points ? '32px' : ''} ${actions}`,
+  } as React.CSSProperties;
+}
+
+const gridClass = cn(
+  'grid items-center grid-cols-(--outline-xs) @[480px]:grid-cols-(--outline-sm) @[640px]:grid-cols-(--outline-md)',
+  '@[780px]:grid-cols-(--outline-lg) @[1000px]:grid-cols-(--outline-xl)',
+  GAP,
+);
+const FROM_SM = '@max-[480px]:hidden';
+const FROM_MD = '@max-[640px]:hidden';
+const FROM_LG = '@max-[780px]:hidden';
+const FROM_XL = '@max-[1000px]:hidden';
+const iconButton =
+  'grid h-6 w-6 shrink-0 place-items-center rounded-md text-fg-3 transition-colors duration-150 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer';
+
+export const OutlineStatus: React.FC<{ item: Pick<OutlineItem, 'status' | 'blockedReason'> }> = ({ item }) => {
+  const blocked = item.blockedReason;
+  return (
+    <span
+      title={blocked ? `${item.status.label} · ${blocked}` : undefined}
+      className={cn(
+        blocked ? 'cal-tone-orange' : item.status.tone,
+        'inline-flex h-[22px] max-w-full items-center gap-1.5 rounded-full bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)]',
+      )}
+    >
+      {blocked ? (
+        <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
+      ) : (
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
+      )}
+      <span className="truncate">{blocked ? 'Blocked' : item.status.label}</span>
+      {blocked && <span className="sr-only">{`. ${item.status.label}. ${blocked}`}</span>}
+    </span>
+  );
+};
+
+export const TeamCell: React.FC<{ name?: string }> = ({ name }) =>
+  name ? (
+    <span className={cn(teamVisual(name).tone, 'flex min-w-0 items-center gap-2')}>
+      <span className="h-2 w-2 shrink-0 rounded-[3px] bg-[var(--ce-bar)]" aria-hidden="true" />
+      <span className="truncate text-fg-2" title={name}>{name}</span>
+    </span>
+  ) : (
+    <span className="text-fg-3">No team</span>
+  );
+
+const Progress: React.FC<{ item: OutlineItem }> = ({ item }) => {
+  const { progress } = item;
+  if (!progress?.total) return null;
+  return (
+    <span className="flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
+      {item.isEpic && (
+        <span className="h-1 w-12 overflow-hidden rounded-full bg-border @max-[900px]:hidden" aria-hidden="true">
+          <span className="block h-full rounded-full bg-ok" style={{ width: `${(progress.done / progress.total) * 100}%` }} />
+        </span>
+      )}
+      <span aria-hidden="true">{`${progress.done}/${progress.total}`}</span>
+      <span className="sr-only">{`${progress.done} of ${progress.total} done`}</span>
+    </span>
+  );
+};
+
+/** Lines from a row back to its parent, unbroken from the first child to the last. */
+const Branches: React.FC<{ row: OutlineRow<OutlineItem> }> = ({ row }) => {
+  if (!row.level) return null;
+  const line = 'absolute border-fg-3/35';
+  return (
+    <span aria-hidden="true" className="pointer-events-none absolute inset-0">
+      {row.guides.slice(1).map((goesOn, index) =>
+        goesOn ? <span key={index} className={cn(line, '-top-px bottom-0 border-l')} style={{ left: 16 + index * 22 }} /> : null)}
+      {row.position < row.siblings && <span className={cn(line, '-top-px bottom-0 border-l')} style={{ left: 16 + (row.level - 1) * 22 }} />}
+      <span className={cn(line, '-top-px h-[23px] w-2.5 rounded-bl-md border-b border-l')} style={{ left: 16 + (row.level - 1) * 22 }} />
+    </span>
+  );
+};
+
+/**
+ * Work as a tree of epics, items and their children. Arrow keys move between rows; Right and Left
+ * open and close the one in focus, as in a file tree.
+ */
+export const WorkOutline: React.FC<WorkOutlineProps> = ({
+  label,
+  nodes,
+  fold,
+  onOpen,
+  onAddChild,
+  renderMenu,
+  selectedIds,
+  onToggleSelect,
+  columns = [],
+}) => {
+  const root = useRef<HTMLDivElement>(null);
+  const rows = outlineRows(nodes, fold.isFolded);
+  const points = rows.some((row) => row.item.points !== undefined);
+  const selecting = !!selectedIds?.size;
+
+  const move = (event: React.KeyboardEvent<HTMLElement>, row: OutlineRow<OutlineItem>, index: number) => {
+    const target = event.target as HTMLElement;
+    if (!target.matches('[data-outline-open],[data-outline-fold]') || event.altKey || event.ctrlKey || event.metaKey) return;
+    const focusRow = (next: number) =>
+      root.current?.querySelectorAll<HTMLElement>('[data-outline-open]')[next]?.focus();
+    if (event.key === 'ArrowDown') focusRow(Math.min(rows.length - 1, index + 1));
+    else if (event.key === 'ArrowUp') focusRow(Math.max(0, index - 1));
+    else if (event.key === 'ArrowRight' && row.hasChildren && !row.expanded) fold.setFolded(row.item.id, false);
+    else if (event.key === 'ArrowLeft' && row.expanded) fold.setFolded(row.item.id, true);
+    else if (event.key === 'ArrowLeft' && row.level > 0) {
+      let parent = index - 1;
+      while (parent > 0 && rows[parent]!.level >= row.level) parent -= 1;
+      focusRow(parent);
+    } else return;
+    event.preventDefault();
+  };
+
+  return (
+    <div className="@container min-w-0">
+      <div ref={root} role="treegrid" aria-label={label} style={template(!!renderMenu, !!onAddChild, points, columns)}>
+        <div role="row" className={cn(gridClass, '@max-[480px]:sr-only min-h-9 border-b border-border px-1 text-xs text-fg-3')}>
+          <span role="columnheader" className="pl-1.5">Work item</span>
+          <span role="columnheader" className={FROM_LG}>Team</span>
+          <span role="columnheader">Status</span>
+          <span role="columnheader" className={FROM_XL}>Priority</span>
+          {columns.map((column) => (
+            <span key={column.key} role="columnheader" className={cn('truncate', FROM_XL)}>{column.label}</span>
+          ))}
+          <span role="columnheader" className={cn(renderMenu && FROM_SM)}>
+            <span className="@max-[640px]:sr-only">Assignee</span>
+          </span>
+          <span role="columnheader" className={FROM_SM}>Due</span>
+          {points && <span role="columnheader" className={cn('text-right', FROM_XL)}>Pts</span>}
+          <span role="columnheader" className={cn(!renderMenu && FROM_SM)}><span className="sr-only">Actions</span></span>
+        </div>
+        {rows.map((row, index) => {
+          const { item } = row;
+          const selected = selectedIds?.has(item.id) ?? false;
+          return (
+            <div
+              key={item.id}
+              role="row"
+              data-work-id={item.id}
+              // On phones the status sits under the title, so it starts where the title does.
+              style={{ '--outline-indent': `${54 + row.level * 22}px` } as React.CSSProperties}
+              aria-level={row.level + 1}
+              aria-posinset={row.position}
+              aria-setsize={row.siblings}
+              aria-expanded={row.hasChildren ? row.expanded : undefined}
+              aria-selected={onToggleSelect ? selected : undefined}
+              onKeyDown={(event) => move(event, row, index)}
+              className={cn(
+                gridClass,
+                'group/row relative min-h-11 border-b border-border px-1 text-[13px] transition-colors duration-150 hover:bg-hover @max-[480px]:py-1.5',
+                item.isEpic && 'bg-muted/45',
+                selected && 'bg-primary/5',
+              )}
+            >
+              <Branches row={row} />
+              <div
+                role="gridcell"
+                className={cn(
+                  'relative flex min-w-0 items-center gap-2 self-stretch @max-[640px]:gap-1.5 @max-[480px]:col-span-2',
+                  row.level === 1 && 'pl-[22px]',
+                  row.level >= 2 && 'pl-11',
+                )}
+              >
+                {row.hasChildren ? (
+                  <button
+                    type="button"
+                    data-outline-fold
+                    onClick={() => fold.setFolded(item.id, row.expanded)}
+                    aria-label={`${row.expanded ? 'Collapse' : 'Expand'} ${item.title}`}
+                    className={cn(iconButton, 'relative max-md:h-11')}
+                  >
+                    {row.expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+                  </button>
+                ) : (
+                  <span className="w-6 shrink-0" aria-hidden="true" />
+                )}
+                <TypeCheck
+                  kind={item.kind}
+                  itemKey={item.key}
+                  selected={selected}
+                  selecting={selecting}
+                  onToggle={onToggleSelect && ((checked) => onToggleSelect(item.id, checked))}
+                />
+                <span className="flex min-w-0 flex-1 items-center gap-2.5 @max-[640px]:flex-col @max-[640px]:items-start @max-[640px]:gap-0 @max-[640px]:py-1.5 @max-[480px]:py-0.5">
+                  <span className="shrink-0 text-xs tabular-nums text-fg-3 @min-[640px]:min-w-[54px]">
+                    <span className="sr-only">{`${item.kind} `}</span>
+                    {item.key}
+                    {row.level === 0 && item.parentLabel && <span className="ml-1.5">{`in ${item.parentLabel}`}</span>}
+                  </span>
+                  <span className="flex min-w-0 max-w-full items-center gap-2.5">
+                    <button
+                      type="button"
+                      data-outline-open
+                      onClick={() => onOpen(item.id)}
+                      title={item.title}
+                      className={cn(
+                        'min-w-0 truncate rounded-sm py-1 text-left hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer @max-[480px]:line-clamp-2 @max-[480px]:whitespace-normal @max-[480px]:py-0 @max-[480px]:leading-snug',
+                        item.isEpic ? 'font-semibold' : 'font-normal',
+                        row.context ? 'text-fg-3' : 'text-foreground',
+                      )}
+                    >
+                      {item.title}
+                    </button>
+                    <Progress item={item} />
+                  </span>
+                </span>
+              </div>
+              <div role="gridcell" className={cn('min-w-0', FROM_LG)}><TeamCell name={item.team} /></div>
+              <div
+                role="gridcell"
+                className="flex min-w-0 @max-[480px]:col-start-1 @max-[480px]:row-start-2 @max-[480px]:pl-(--outline-indent)"
+              >
+                <OutlineStatus item={item} />
+              </div>
+              <div role="gridcell" className={cn('flex min-w-0 items-center text-xs text-fg-2', FROM_XL)}>
+                {item.priority && !item.isEpic && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <PriorityIcon priority={item.priority} />
+                    {PRIORITY_TEXT[item.priority]}
+                  </span>
+                )}
+              </div>
+              {columns.map((column) => (
+                <div key={column.key} role="gridcell" className={cn('min-w-0 truncate text-xs text-fg-2', FROM_XL)}>{column.render(item)}</div>
+              ))}
+              <div role="gridcell" className={cn('flex min-w-0 items-center @max-[480px]:col-start-3 @max-[480px]:row-start-1', renderMenu && FROM_SM)} title={item.person?.name ?? 'Unassigned'}>
+                {item.person ? (
+                  <>
+                    {item.person.avatar}
+                    <span className="sr-only">{item.person.name}</span>
+                  </>
+                ) : (
+                  <span className="text-fg-3"><span aria-hidden="true">–</span><span className="sr-only">Unassigned</span></span>
+                )}
+              </div>
+              <div role="gridcell" className={cn('truncate whitespace-nowrap text-xs tabular-nums @max-[480px]:col-start-2 @max-[480px]:row-start-2', !item.due && FROM_SM, item.late ? 'cal-tone-red font-medium text-[var(--ce-text)]' : 'text-fg-2')}>
+                {item.due ?? <span className="text-fg-3">–</span>}
+                {item.late && <span className="sr-only"> overdue</span>}
+              </div>
+              {points && <div role="gridcell" className={cn('text-right text-xs tabular-nums text-fg-2', FROM_XL)}>{item.points ?? '–'}</div>}
+              <div role="gridcell" className={cn('flex items-center justify-end @max-[480px]:col-start-3 @max-[480px]:row-span-2 @max-[480px]:row-start-1', !renderMenu && FROM_SM)}>
+                {renderMenu?.(item)}
+                {onAddChild && item.canAddChild && row.level < MAX_LEVEL && (
+                  <button
+                    type="button"
+                    onClick={() => onAddChild(item)}
+                    aria-label={`Add ${item.isEpic ? 'work' : 'child'} to ${item.key}`}
+                    title={item.isEpic ? 'Add work' : 'Add child'}
+                    className={cn(iconButton, 'ml-0.5', FROM_MD)}
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                )}
+                {onAddChild && !(item.canAddChild && row.level < MAX_LEVEL) && renderMenu && <span className={cn('ml-0.5 w-6 shrink-0', FROM_MD)} aria-hidden="true" />}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

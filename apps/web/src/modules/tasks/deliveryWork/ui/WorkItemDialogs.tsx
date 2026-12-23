@@ -3,6 +3,7 @@ import type { TaskIssueType, TaskItem, TaskPriority, TaskStatus, UserProfile } f
 import type { Team } from '../../../../types/achilles';
 import { dateError, validateDateRange } from '../dates';
 import type { ApprovalAction } from '../approvals';
+import type { AddWorkDefaults } from './context';
 import {
   ButtonRow,
   DialogShell,
@@ -290,10 +291,12 @@ export const AddWorkDialog: React.FC<{
   onOpenChange: (open: boolean) => void;
   orgTeams: Team[];
   users: UserProfile[];
-  epics: TaskItem[];
+  /** Items that can still take a child: epics, and work directly below them or on its own. */
+  parents: readonly { id: string; key: string; title: string }[];
+  defaults?: AddWorkDefaults;
   leadId: string;
   onCreate: (payload: AddWorkPayload) => string | null;
-}> = ({ open, onOpenChange, orgTeams, users, epics, leadId, onCreate }) => {
+}> = ({ open, onOpenChange, orgTeams, users, parents, defaults, leadId, onCreate }) => {
   const [draft, setDraft] = useState<AddWorkPayload>({
     title: '',
     issueType: 'task',
@@ -311,16 +314,17 @@ export const AddWorkDialog: React.FC<{
     if (!open) return;
     setDraft({
       title: '',
-      issueType: 'task',
+      issueType: defaults?.issueType ?? 'task',
       priority: 'medium',
       startDate: '',
       dueDate: '',
       assigneeId: leadId,
-      teamId: '',
-      parentId: '',
+      teamId: defaults?.teamId ?? '',
+      parentId: defaults?.parentId ?? '',
     });
     setErrors({});
     setFormError('');
+    // The defaults are read when the form opens; a later change must not wipe what was typed.
   }, [open, leadId]);
 
   const assignable = users.filter((user) => user.orgRole !== 'guest');
@@ -363,7 +367,7 @@ export const AddWorkDialog: React.FC<{
   };
 
   return (
-    <DialogShell open={open} onOpenChange={onOpenChange} title="Add work" description="Create real project work in this project.">
+    <DialogShell open={open} onOpenChange={onOpenChange} title={defaults?.issueType === 'epic' ? 'New epic' : 'Add work'} description={defaults?.parentId ? `Below ${parents.find((parent) => parent.id === defaults.parentId)?.title ?? 'the selected item'}` : 'Added to this project.'}>
       <form onSubmit={submit} className="space-y-4" noValidate>
         <FormError>{formError}</FormError>
         <Field label="Title" htmlFor="work-title" error={errors.title}>
@@ -451,19 +455,18 @@ export const AddWorkDialog: React.FC<{
             />
           </Field>
         </div>
-        {draft.issueType !== 'epic' && epics.length > 0 && (
-          <Field label="Parent epic" htmlFor="work-parent">
+        {draft.issueType !== 'epic' && parents.length > 0 && (
+          <Field label="Parent" htmlFor="work-parent">
             <select
               id="work-parent"
               className={selectClass}
               value={draft.parentId}
               onChange={(event) => setDraft((d) => ({ ...d, parentId: event.target.value }))}
             >
-              <option value="">No parent epic</option>
-              {epics.map((epic) => (
-                <option key={epic.id} value={epic.id}>
-                  {epic.key ? `${epic.key} · ` : ''}
-                  {epic.title}
+              <option value="">No parent</option>
+              {parents.map((parent) => (
+                <option key={parent.id} value={parent.id}>
+                  {`${parent.key} · ${parent.title}`}
                 </option>
               ))}
             </select>

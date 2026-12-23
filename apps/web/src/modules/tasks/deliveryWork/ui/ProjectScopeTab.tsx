@@ -4,7 +4,8 @@ import { canManageProject } from '../../../../lib/permissions';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { formatDate } from '../dates';
 import { activeDeliverables, isItemDone } from '../items';
-import { STATUS_TEXT } from '../../taskVisuals';
+import { useWorkPrefs } from '../../registryWork/useWorkPrefs';
+import { WorkStatusBadge } from '../../registryWork/Visuals';
 import { updateScopeBrief } from '../controls';
 import { linkedProductKeys } from '../permissions';
 import {
@@ -26,6 +27,7 @@ import {
 import type { ProjectTabProps } from './context';
 
 export const ProjectScopeTab: React.FC<ProjectTabProps> = (tab) => {
+  const { customTypes } = useWorkPrefs().state;
   const {
     props,
     project,
@@ -255,14 +257,14 @@ export const ProjectScopeTab: React.FC<ProjectTabProps> = (tab) => {
                   <button
                     type="button"
                     onClick={() => props.open({ kind: 'item', id: item.id })}
-                    className="grid w-full grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 text-left md:grid-cols-[72px_minmax(0,1fr)_72px_104px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    className="grid w-full grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-2 text-left md:grid-cols-[72px_minmax(0,1fr)_88px_124px] hover:bg-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   >
                     <span className="text-xs tabular-nums text-fg-3">{item.key ?? '—'}</span>
                     <span className={done ? 'truncate text-sm text-fg-3 line-through' : 'truncate text-sm text-foreground'}>
                       {item.title}
                     </span>
                     <span className="text-xs tabular-nums text-fg-3 max-md:hidden">{formatDate(item.dueDate)}</span>
-                    <Badge tone={done ? 'green' : 'gray'} className="justify-self-start">{done ? 'Done' : STATUS_TEXT[item.status]}</Badge>
+                    <WorkStatusBadge item={done ? { ...item, status: 'done' } : item} customTypes={customTypes} className="justify-self-start" />
                   </button>
                 </li>
               );

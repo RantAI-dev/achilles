@@ -349,7 +349,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                     type="button"
                     onClick={onLoadMoreProjects}
                     disabled={loadingMoreProjects}
-                    className="text-left text-[11px] font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+                    className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
                   >
                     {loadingMoreProjects ? 'Loading projects…' : 'Load more projects'}
                   </button>
@@ -499,7 +499,7 @@ export const CreateWorkDialog: React.FC<CreateWorkDialogProps> = ({
                   type="button"
                   onClick={onLoadMoreProducts}
                   disabled={loadingMoreProducts}
-                  className="text-left text-[11px] font-medium text-primary hover:underline disabled:opacity-50 cursor-pointer"
+                  className="text-left text-[11px] font-medium text-link hover:underline disabled:opacity-50 cursor-pointer"
                 >
                   {loadingMoreProducts ? 'Loading products…' : 'Load more products'}
                 </button>

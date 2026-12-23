@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Button } from '../../../../components/ui/button';
 import { formatMutationError } from '../../../../api/errors';
@@ -7,7 +7,15 @@ import type { WorkProject } from '../../../../api/clients/work/contexts';
 import type { TeamResponse } from '../../../../api/clients/teams';
 import { useAchilles } from '../../../../store/AchillesContext';
 import { GrowingText, Prop, Section } from '../../taskDetailParts';
-import { inputClass, textareaClass } from '../../registryWork/formStyles';
+import { textareaClass } from '../../registryWork/formStyles';
+import {
+  detailAboutClass,
+  detailGridClass,
+  detailRestClass,
+  detailSideClass,
+  propInputClass,
+  propListClass,
+} from '../../workDetail/detailStyles';
 import { useWorkApi, isWorkConflict, isGuestUser } from './api';
 import { projectName } from './grouping';
 import { personName, type PersonOption } from './people';
@@ -99,6 +107,10 @@ export interface WorkFieldsFormProps {
   people: readonly PersonOption[];
   teams: readonly TeamResponse[];
   projects: readonly WorkProject[];
+  /** Blocks under the properties, such as the status. */
+  side?: React.ReactNode;
+  /** Everything after the fields. */
+  children?: React.ReactNode;
 }
 
 export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
@@ -106,7 +118,11 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   people,
   teams,
   projects,
+  side,
+  children,
 }) => {
+  // The blocks around the fields hold forms of their own, so the fields join this one by id.
+  const formId = useId();
   const api = useWorkApi();
   const app = useAchilles();
   const isGuest = isGuestUser(app.currentUser.orgRole);
@@ -205,7 +221,8 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
   };
 
   return (
-    <form onSubmit={submit} noValidate className="space-y-1">
+    <>
+      <form id={formId} onSubmit={submit} noValidate />
       <GrowingText
         aria-label="Title"
         value={draft.title}
@@ -227,156 +244,176 @@ export const WorkFieldsForm: React.FC<WorkFieldsFormProps> = ({
         </p>
       </div>
 
-      <Section title="Description">
-        <textarea
-          aria-label="Description"
-          value={draft.description}
-          disabled={readOnly}
-          onChange={(event) => update('description', event.target.value)}
-          placeholder="Add a description…"
-          rows={3}
-          className="w-full resize-y rounded-md border border-transparent bg-transparent px-0 py-1 text-sm leading-relaxed text-foreground placeholder:text-fg-3 hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-70"
-        />
-      </Section>
+      <div className={detailGridClass}>
+        <div className={detailAboutClass}>
+          <Section title="Description">
+            <textarea
+              aria-label="Description"
+              value={draft.description}
+              disabled={readOnly}
+              onChange={(event) => update('description', event.target.value)}
+              placeholder="Add a description…"
+              rows={3}
+              className="min-h-12 w-full resize-none field-sizing-content rounded-md border border-transparent bg-transparent px-0 py-1 text-sm leading-relaxed text-foreground placeholder:text-fg-3 hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-70"
+            />
+          </Section>
 
-      <Section title="Acceptance criteria">
-        <textarea
-          aria-label="Acceptance criteria"
-          value={draft.acceptance}
-          disabled={readOnly}
-          onChange={(event) => update('acceptance', event.target.value)}
-          placeholder="What must be true before completion?"
-          rows={2}
-          className={textareaClass}
-        />
-      </Section>
+          <Section title="Acceptance criteria">
+            <textarea
+              aria-label="Acceptance criteria"
+              value={draft.acceptance}
+              disabled={readOnly}
+              onChange={(event) => update('acceptance', event.target.value)}
+              placeholder="What must be true before completion?"
+              rows={2}
+              className={textareaClass}
+            />
+          </Section>
 
-      <Section title="Properties">
-        <dl className="grid grid-cols-[112px_minmax(0,1fr)] gap-x-3 gap-y-0.5">
-          <Prop label="Project">
-            <span className="truncate text-[13px] text-fg-2">
-              {projectName({ projects }, detail.projectId)}
-            </span>
-          </Prop>
-          <Prop label="Priority">
-            <select
-              aria-label="Priority"
-              value={draft.priority}
-              disabled={readOnly}
-              onChange={(event) => update('priority', event.target.value)}
-              className={`${inputClass} h-8 max-md:h-11`}
-            >
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-              <option value="urgent">Urgent</option>
-            </select>
-          </Prop>
-          <Prop label="Assignee">
-            <select
-              aria-label="Assignee"
-              value={draft.assigneeId}
-              disabled={readOnly || isGuest}
-              onChange={(event) => update('assigneeId', event.target.value)}
-              className={`${inputClass} h-8 max-md:h-11`}
-            >
-              {assigneeMissing && (
-                <option value={draft.assigneeId}>{personName(people, draft.assigneeId)}</option>
-              )}
-              {people.map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
-            </select>
-          </Prop>
-          <Prop label="Owning team">
-            <select
-              aria-label="Team"
-              value={draft.teamId || '__none__'}
-              disabled={readOnly || isGuest}
-              onChange={(event) =>
-                update('teamId', event.target.value === '__none__' ? '' : event.target.value)
-              }
-              className={`${inputClass} h-8 max-md:h-11`}
-            >
-              <option value="__none__">No team</option>
-              {teamMissing && <option value={draft.teamId}>Current team</option>}
-              {teams.map((team) => (
-                <option key={team.id} value={team.id}>
-                  {team.name}
-                </option>
-              ))}
-            </select>
-          </Prop>
-          <Prop label="Start date">
-            <input
-              type="date"
-              aria-label="Start date"
-              value={draft.startOn}
-              disabled={readOnly}
-              onChange={(event) => update('startOn', event.target.value)}
-              className={`${inputClass} h-8 max-md:h-11`}
-            />
-          </Prop>
-          <Prop label="Due date">
-            <input
-              type="date"
-              aria-label="Due date"
-              value={draft.dueOn}
-              disabled={readOnly}
-              onChange={(event) => update('dueOn', event.target.value)}
-              className={`${inputClass} h-8 max-md:h-11`}
-            />
-          </Prop>
-          <Prop label="Publish date">
-            <input
-              type="date"
-              aria-label="Publish date"
-              value={draft.publishOn}
-              disabled={readOnly}
-              onChange={(event) => update('publishOn', event.target.value)}
-              className={`${inputClass} h-8 max-md:h-11`}
-            />
-          </Prop>
-          <Prop label="Labels">
-            <input
-              aria-label="Labels"
-              value={draft.labels}
-              disabled={readOnly}
-              onChange={(event) => update('labels', event.target.value)}
-              placeholder="Comma separated"
-              className={`${inputClass} h-8 max-md:h-11`}
-            />
-          </Prop>
-        </dl>
-        {isGuest && canEdit && (
-          <p className="mt-2 text-[11px] text-fg-3">
-            Guests can update their own work details but cannot change the assignee or team.
-          </p>
-        )}
-        <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-          {dirty && <span className="mr-auto text-[11px] text-fg-3">Unsaved changes</span>}
-          <Button
-            type="submit"
-            size="sm"
-            disabled={readOnly || !dirty || patchMutation.isPending}
-            className="max-md:h-11"
-          >
-            {patchMutation.isPending ? 'Saving…' : 'Save changes'}
-          </Button>
         </div>
-      </Section>
 
-      <Section title="Custom fields">
-        <WorkCustomFields
-          typeKey={detail.typeKey}
-          draft={draft.custom}
-          baseFieldValues={detail.fieldValues}
-          disabled={readOnly}
-          onChange={(custom) => update('custom', custom)}
-        />
-      </Section>
-    </form>
+        <div className={detailSideClass}>
+          <Section title="Properties">
+            <dl className={propListClass}>
+              <Prop label="Project">
+                <span className="truncate text-[13px] text-fg-2">
+                  {projectName({ projects }, detail.projectId)}
+                </span>
+              </Prop>
+              <Prop label="Priority">
+                <select
+                  aria-label="Priority"
+                  value={draft.priority}
+                  disabled={readOnly}
+                  onChange={(event) => update('priority', event.target.value)}
+                  form={formId}
+                  className={propInputClass}
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </Prop>
+              <Prop label="Assignee">
+                <select
+                  aria-label="Assignee"
+                  value={draft.assigneeId}
+                  disabled={readOnly || isGuest}
+                  onChange={(event) => update('assigneeId', event.target.value)}
+                  form={formId}
+                  className={propInputClass}
+                >
+                  {assigneeMissing && (
+                    <option value={draft.assigneeId}>{personName(people, draft.assigneeId)}</option>
+                  )}
+                  {people.map((person) => (
+                    <option key={person.id} value={person.id}>
+                      {person.name}
+                    </option>
+                  ))}
+                </select>
+              </Prop>
+              <Prop label="Owning team">
+                <select
+                  aria-label="Team"
+                  value={draft.teamId || '__none__'}
+                  disabled={readOnly || isGuest}
+                  onChange={(event) =>
+                    update('teamId', event.target.value === '__none__' ? '' : event.target.value)
+                  }
+                  form={formId}
+                  className={propInputClass}
+                >
+                  <option value="__none__">No team</option>
+                  {teamMissing && <option value={draft.teamId}>Current team</option>}
+                  {teams.map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+                </select>
+              </Prop>
+              <Prop label="Start date">
+                <input
+                  type="date"
+                  aria-label="Start date"
+                  value={draft.startOn}
+                  disabled={readOnly}
+                  onChange={(event) => update('startOn', event.target.value)}
+                  form={formId}
+                  className={propInputClass}
+                />
+              </Prop>
+              <Prop label="Due date">
+                <input
+                  type="date"
+                  aria-label="Due date"
+                  value={draft.dueOn}
+                  disabled={readOnly}
+                  onChange={(event) => update('dueOn', event.target.value)}
+                  form={formId}
+                  className={propInputClass}
+                />
+              </Prop>
+              <Prop label="Publish date">
+                <input
+                  type="date"
+                  aria-label="Publish date"
+                  value={draft.publishOn}
+                  disabled={readOnly}
+                  onChange={(event) => update('publishOn', event.target.value)}
+                  form={formId}
+                  className={propInputClass}
+                />
+              </Prop>
+              <Prop label="Labels">
+                <input
+                  aria-label="Labels"
+                  value={draft.labels}
+                  disabled={readOnly}
+                  onChange={(event) => update('labels', event.target.value)}
+                  placeholder="Comma separated"
+                  form={formId}
+                  className={propInputClass}
+                />
+              </Prop>
+            </dl>
+            {isGuest && canEdit && (
+              <p className="mt-2 text-[11px] text-fg-3">
+                Guests can update their own work details but cannot change the assignee or team.
+              </p>
+            )}
+            <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+              {dirty && <span className="mr-auto text-[11px] text-fg-3">Unsaved changes</span>}
+              <Button
+                type="submit"
+                form={formId}
+                size="sm"
+                disabled={readOnly || !dirty || patchMutation.isPending}
+                className="max-md:h-11"
+              >
+                {patchMutation.isPending ? 'Saving…' : 'Save changes'}
+              </Button>
+            </div>
+          </Section>
+
+          {side}
+        </div>
+
+        <div className={detailRestClass}>
+          <Section title="Custom fields">
+            <WorkCustomFields
+              typeKey={detail.typeKey}
+              draft={draft.custom}
+              baseFieldValues={detail.fieldValues}
+              disabled={readOnly}
+              onChange={(custom) => update('custom', custom)}
+            />
+          </Section>
+          {children}
+        </div>
+      </div>
+    </>
   );
 };

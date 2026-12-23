@@ -31,7 +31,7 @@ export const Badge: React.FC<{
   <span
     className={cn(
       TONE_CLASS[tone],
-      'inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--ce-bg)] px-2 py-0.5 text-[11px] font-medium leading-4 text-[var(--ce-text)]',
+      'inline-flex h-[22px] max-w-full items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)]',
       className
     )}
   >
@@ -80,20 +80,21 @@ export const TASK_STATUS_TONE: Record<TaskStatus, Tone> = {
   backlog: 'gray',
   todo: 'gray',
   in_progress: 'blue',
-  in_review: 'orange',
+  in_review: 'purple',
   done: 'green',
   declined: 'red',
 };
 
+/** A titled part of a page. Flat, with a rule below, so lists inside it are not boxes in a box. */
 export const Card: React.FC<{
   title: string;
   aside?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }> = ({ title, aside, children, className }) => (
-  <section className={cn('min-w-0 rounded-lg border border-border bg-card p-4', className)}>
+  <section className={cn('min-w-0 border-b border-border pb-5 last:border-b-0 last:pb-0', className)}>
     <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
-      <h2 className="min-w-0 text-[13px] font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
+      <h2 className="min-w-0 text-sm font-semibold tracking-[-0.01em] text-foreground">{title}</h2>
       {aside && <div className="flex shrink-0 flex-wrap items-center gap-1">{aside}</div>}
     </div>
     {children}
@@ -213,11 +214,13 @@ export const SelectField: React.FC<{
   options: ReadonlyArray<{ value: string; label: string }>;
   disabled?: boolean;
   hint?: string;
-}> = ({ label, value, onChange, options, disabled, hint }) => {
+  /** For filter rows, where the first option already says what the field is. */
+  hideLabel?: boolean;
+}> = ({ label, value, onChange, options, disabled, hint, hideLabel }) => {
   const id = useId();
   return (
     <div className="min-w-0 space-y-1">
-      <label htmlFor={id} className="block text-xs font-medium text-fg-2">
+      <label htmlFor={id} className={hideLabel ? 'sr-only' : 'block text-xs font-medium text-fg-2'}>
         {label}
       </label>
       <div className="flex">
@@ -288,7 +291,7 @@ export const InlineLinkButton: React.FC<{
   disabled?: boolean;
   title?: string;
 }> = ({ children, onClick, disabled, title }) => (
-  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onClick} disabled={disabled} title={title}>
+  <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={onClick} disabled={disabled} title={title}>
     {children}
   </Button>
 );

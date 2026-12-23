@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../../api/AccessProvider';
 import { CURRENT_USER_ID, SEED_PROJECTS, SEED_TASKS, SEED_USERS } from '../../../../data/seedData';
+import { withWorkStructure } from '../../../../demo/seedWorkStructure';
 import { seedWorkspaceDataSource } from '../../../../demo/seedDataSource';
 import { PHONE_QUERY } from '../../../../lib/phone';
 import { AchillesProvider, useAchilles } from '../../../../store/AchillesContext';
@@ -88,7 +89,7 @@ describe('Work shell navigation, focus and views', () => {
       expect(screen.getByRole('button', { name: /Q4 Launch/ })).toBeTruthy(),
     );
     const expected = new Set(
-      SEED_TASKS.filter((task) => task.projectId === Q4L.id).map((task) => task.id),
+      withWorkStructure(SEED_TASKS).filter((task) => task.projectId === Q4L.id).map((task) => task.id),
     ).size;
     await waitFor(() => expect(document.querySelector('[data-work-count]')?.textContent).toBe(`${expected} items`));
 
@@ -165,7 +166,7 @@ describe('Work shell navigation, focus and views', () => {
     expect(app.activeProjectScope).toBe(Q4L.id);
 
     fireEvent.click(screen.getByRole('tab', { name: 'Work' }));
-    const classic = await screen.findByRole('button', { name: /Board, sprints & backlog/ });
+    const classic = await screen.findByRole('button', { name: /Sprints & backlog/ });
     fireEvent.click(classic);
     expect(await screen.findByRole('button', { name: 'Board' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Backlog' })).toBeTruthy();

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Pencil, Plus, Search } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
 import { Button } from '../../../../../components/ui/button';
 import type { WorkProduct } from '../../../../../api/clients/work/contexts';
 import type { FeatureSummary, ProductArea } from '../client';
@@ -10,7 +10,6 @@ import { AreaDialog } from './AreaDialog';
 import { CreateFeatureDialog } from './CreateFeatureDialog';
 import { FeatureDetail } from './FeatureDetail';
 import {
-  Badge,
   EmptyState,
   ErrorState,
   LoadingState,
@@ -21,7 +20,8 @@ import {
   inputClass,
   selectClass,
 } from '../ui';
-import { useId, type ReactNode } from 'react';
+import { PersonAvatar } from '../../../../../components/profile/PersonAvatar';
+import { FeatureTable, type FeatureArea, type FeatureItem } from '../../../workOutline';
 
 export function CatalogTab({ product, open }: { product: WorkProduct; open: ServerNavigation['open'] }) {
   const { currentUser, users, isGuest } = useDirectoryIdentity();
@@ -105,6 +105,36 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
     setCreateDialog({ areaId });
   };
 
+  const byName = (a: FeatureSummary, b: FeatureSummary) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+  const toItem = (feature: FeatureSummary, parent?: FeatureSummary, isLast?: boolean): FeatureItem => {
+    const owner = findUser(users, feature.ownerId);
+    const childCount = childMap.get(feature.id)?.length ?? 0;
+    return {
+      id: feature.id,
+      name: feature.name,
+      isChild: !!parent,
+      isLast,
+      childCount,
+      expanded: !parent && childCount > 0 && !activeFilter ? !collapsed.has(feature.id) : undefined,
+      stage: { label: STAGE_LABEL[feature.stage] ?? feature.stage, tone: `cal-tone-${STAGE_TONE[feature.stage] ?? 'gray'}` },
+      owner: {
+        name: owner?.name ?? 'Unassigned',
+        avatar: owner && <PersonAvatar userId={owner.id} name={owner.name} size="xs" />,
+      },
+    };
+  };
+  const tableAreas = filteredAreas.flatMap((area): FeatureArea[] => {
+    const inArea = features.filter((feature) => feature.areaId === area.id);
+    const roots = inArea.filter((feature) => !feature.parentId || !inArea.some((p) => p.id === feature.parentId)).sort(byName);
+    const rows = roots.flatMap((root) => {
+      const children = childMap.get(root.id) ?? [];
+      const shown = activeFilter ? children.filter(matches) : collapsed.has(root.id) ? [] : children;
+      if (activeFilter && !matches(root) && shown.length === 0) return [];
+      return [toItem(root), ...shown.map((child, index) => toItem(child, root, index === shown.length - 1))];
+    });
+    return rows.length === 0 && activeFilter ? [] : [{ id: area.id, name: area.name, count: inArea.length, features: rows }];
+  });
+
   return (
     <div className="min-w-0 space-y-4 p-4 md:px-6">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-2">
@@ -115,7 +145,7 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
           </span>
         </h2>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" size="sm" variant="outline" disabled={!canManage} onClick={() => setAreaDialog({})}>
+          <Button type="button" size="sm" variant="ghost" className="text-link" disabled={!canManage} onClick={() => setAreaDialog({})}>
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             New area
           </Button>
@@ -139,9 +169,8 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
         </ReadOnlyNotice>
       ) : null}
 
-      <div className="flex min-w-0 flex-wrap items-end gap-2 rounded-lg border border-border bg-card p-3">
-        <div className="min-w-[180px] flex-1 space-y-1">
-          <label htmlFor="catalog-find" className="block text-xs font-medium text-fg-2">Find features</label>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="min-w-[180px] flex-1 md:max-w-xs">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-3" aria-hidden="true" />
             <input
@@ -155,8 +184,8 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
             />
           </div>
         </div>
-        <div className="w-[145px] min-w-0 space-y-1">
-          <label htmlFor="catalog-area" className="block text-xs font-medium text-fg-2">Area</label>
+        <div className="w-[145px] min-w-0">
+          <label htmlFor="catalog-area" className="sr-only">Area</label>
           <select id="catalog-area" value={areaFilter} onChange={(e) => setAreaFilter(e.target.value)} className={selectClass}>
             <option value="">All areas</option>
             {activeAreas.map((area) => (
@@ -164,8 +193,8 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
             ))}
           </select>
         </div>
-        <div className="w-[135px] min-w-0 space-y-1">
-          <label htmlFor="catalog-stage" className="block text-xs font-medium text-fg-2">Lifecycle</label>
+        <div className="w-[135px] min-w-0">
+          <label htmlFor="catalog-stage" className="sr-only">Lifecycle</label>
           <select id="catalog-stage" value={stageFilter} onChange={(e) => setStageFilter(e.target.value)} className={selectClass}>
             <option value="all">All stages</option>
             {Object.entries(STAGE_LABEL).map(([value, label]) => (
@@ -212,91 +241,13 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
             </EmptyState>
           )}
 
-          {filteredAreas.map((area) => {
-            const inArea = features.filter((feature) => feature.areaId === area.id);
-            const roots = inArea
-              .filter((feature) => !feature.parentId || !inArea.some((p) => p.id === feature.parentId))
-              .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-            const rows: ReactNode[] = [];
-            for (const root of roots) {
-              const children = (childMap.get(root.id) ?? []).filter((child) => matches(child) || !activeFilter);
-              const rootMatches = matches(root);
-              const childMatches = activeFilter ? children.filter(matches) : children;
-              if (activeFilter && !rootMatches && childMatches.length === 0) continue;
-              const visibleChildren = activeFilter ? childMatches : children;
-              const isCollapsed = collapsed.has(root.id);
-              const hasChildren = (childMap.get(root.id)?.length ?? 0) > 0;
-              const expandedNow = activeFilter || !isCollapsed;
-              rows.push(
-                <FeatureRow
-                  key={root.id}
-                  feature={root}
-                  ownerName={findUser(users, root.ownerId)?.name ?? 'Unassigned'}
-                  childCount={childMap.get(root.id)?.length ?? 0}
-                  isChild={false}
-                  hasToggle={hasChildren && !activeFilter}
-                  expanded={expandedNow}
-                  onToggle={() => toggleCollapsed(root.id)}
-                  onOpen={() => setSelectedFeatureId(root.id)}
-                />,
-              );
-              if (expandedNow) {
-                for (const child of visibleChildren) {
-                  if (activeFilter && !matches(child) && !rootMatches) continue;
-                  rows.push(
-                    <FeatureRow
-                      key={child.id}
-                      feature={child}
-                      ownerName={findUser(users, child.ownerId)?.name ?? 'Unassigned'}
-                      parentName={root.name}
-                      isChild
-                      onOpen={() => setSelectedFeatureId(child.id)}
-                    />,
-                  );
-                }
-              }
-            }
-            if (rows.length === 0 && activeFilter) return null;
-            return (
-              <section key={area.id} aria-label={`Area ${area.name}`} className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
-                <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2">
-                  <h3 className="flex min-w-0 items-center gap-2 text-[13px] font-semibold text-foreground">
-                    <span className="truncate">{area.name}</span>
-                    <span className="text-[11px] font-normal tabular-nums text-fg-3">{inArea.length}</span>
-                  </h3>
-                  {canManage && (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Add feature in ${area.name}`}
-                        disabled={!canManage}
-                        onClick={() => openCreate(area.id)}
-                      >
-                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Edit area ${area.name}`}
-                        disabled={!canManage}
-                        onClick={() => setAreaDialog({ editing: area })}
-                      >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                    </div>
-                  )}
-                </div>
-                {rows.length === 0 ? (
-                  <p className="px-3 py-4 text-xs text-fg-3">No features in this area yet.</p>
-                ) : (
-                  <div className="min-w-0 divide-y divide-border">{rows}</div>
-                )}
-              </section>
-            );
-          })}
+          <FeatureTable
+            areas={tableAreas}
+            onOpen={setSelectedFeatureId}
+            onToggle={toggleCollapsed}
+            onAdd={canManage ? openCreate : undefined}
+            onEditArea={canManage ? (id) => setAreaDialog({ editing: areas.find((area) => area.id === id) }) : undefined}
+          />
         </>
       )}
 
@@ -326,66 +277,6 @@ export function CatalogTab({ product, open }: { product: WorkProduct; open: Serv
           }}
         />
       )}
-    </div>
-  );
-}
-
-function FeatureRow({
-  feature,
-  ownerName,
-  parentName,
-  childCount,
-  isChild,
-  hasToggle,
-  expanded,
-  onToggle,
-  onOpen,
-}: {
-  feature: FeatureSummary;
-  ownerName: string;
-  parentName?: string;
-  childCount?: number;
-  isChild: boolean;
-  hasToggle?: boolean;
-  expanded?: boolean;
-  onToggle?: () => void;
-  onOpen: () => void;
-}) {
-  const labelId = useId();
-  return (
-    <div className={`flex min-w-0 items-center gap-2 px-3 py-2 ${isChild ? 'pl-7' : ''}`}>
-      {hasToggle ? (
-        <button
-          type="button"
-          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${feature.name}`}
-          aria-expanded={expanded}
-          onClick={onToggle}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
-          {expanded ? <ChevronDown className="h-4 w-4" aria-hidden="true" /> : <ChevronRight className="h-4 w-4" aria-hidden="true" />}
-        </button>
-      ) : (
-        <span className="w-7 shrink-0" aria-hidden="true" />
-      )}
-      <button
-        type="button"
-        id={labelId}
-        onClick={onOpen}
-        className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-      >
-        <span className="block truncate text-[13px] font-medium text-foreground hover:underline">
-          {feature.name}
-        </span>
-        <span className="block truncate text-[11px] text-fg-3">
-          {parentName ? `${parentName} · ` : ''}
-          {ownerName}
-          {childCount ? ` · ${childCount} subfeature${childCount === 1 ? '' : 's'}` : ''}
-        </span>
-      </button>
-      <Badge tone={STAGE_TONE[feature.stage] ?? 'gray'}>{STAGE_LABEL[feature.stage] ?? feature.stage}</Badge>
-      <Button type="button" variant="ghost" size="sm" aria-label={`Open ${feature.name}`} onClick={onOpen}>
-        <ChevronRight className="h-4 w-4" aria-hidden="true" />
-      </Button>
     </div>
   );
 }

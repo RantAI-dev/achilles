@@ -1,8 +1,8 @@
 import React from 'react';
-import { AlarmClock, AlertCircle } from 'lucide-react';
+import { AlarmClock, Lock } from 'lucide-react';
 import { PersonAvatar } from '../../../../components/profile/PersonAvatar';
 import { cn } from '../../../../lib/cn';
-import { PRIORITY_TEXT, PriorityIcon, STATUS_TONE_CLASS, StatusIcon } from '../../taskVisuals';
+import { PRIORITY_TEXT, PriorityIcon, STATUS_TONE_CLASS } from '../../taskVisuals';
 import { WorkTypeIcon } from '../../registryWork/Visuals';
 import {
   formatDateOnly,
@@ -42,7 +42,7 @@ export const WorkStatusBadge: React.FC<{
         className,
       )}
     >
-      <StatusIcon status={status} className="h-3 w-3" />
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" aria-hidden="true" />
       <span className="truncate">{statusLabel(typeKey, category)}</span>
     </span>
   );
@@ -110,11 +110,11 @@ export const BlockedLabel: React.FC<{ blocked: boolean; restricted?: boolean; cl
   return (
     <span
       className={cn(
-        'cal-tone-red inline-flex items-center gap-1 text-xs font-medium text-[var(--ce-text)]',
+        'cal-tone-orange inline-flex items-center gap-1 text-xs font-medium text-[var(--ce-text)]',
         className,
       )}
     >
-      <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
       {restricted && !blocked ? 'Restricted blockers' : 'Blocked'}
     </span>
   );

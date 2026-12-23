@@ -4,7 +4,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { AccessProvider } from '../../../api/AccessProvider';
+import { SEED_TASKS } from '../../../data/seedData';
 import { seedWorkspaceDataSource } from '../../../demo/seedDataSource';
+import { withWorkStructure } from '../../../demo/seedWorkStructure';
 import { AchillesProvider, useAchilles } from '../../../store/AchillesContext';
 import { ProjectScopeMenu } from '../../../components/layout/ProjectScopeMenu';
 import { TooltipProvider } from '../../../components/ui/tooltip';
@@ -95,7 +97,10 @@ describe('WorkTeams tasks integration', () => {
     await user.click(within(screen.getByRole('list', { name: 'Linked contexts' })).getByRole('button', { name: /Q4 Launch/ }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Q4 Launch' })).toBeTruthy();
     const openWork = await screen.findByRole('button', { name: 'View open work for Engineering in Q4 Launch' });
-    expect(openWork.textContent).toContain('1 open');
+    const seeded = withWorkStructure(SEED_TASKS).filter(
+      (task) => `project:${task.projectId}` === Q4L && task.teamId === ENGINEERING && task.issueType !== 'epic' && !task.completed,
+    ).length;
+    expect(openWork.textContent).toContain(`${seeded + 1} open`);
     await user.click(openWork);
     expect(await screen.findByText('Open work only')).toBeTruthy();
     expect(screen.getByTestId('task-probe').dataset.page).toBe(`team:${ENGINEERING}:work:true`);

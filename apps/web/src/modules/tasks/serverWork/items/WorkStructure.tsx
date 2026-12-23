@@ -187,7 +187,7 @@ export const WorkStructure: React.FC<WorkStructureProps> = ({
           <button
             type="button"
             onClick={() => onOpen(detail.parentId!)}
-            className="text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+            className="text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
           >
             Open parent {parentRef.key ?? parentRef.title}
           </button>

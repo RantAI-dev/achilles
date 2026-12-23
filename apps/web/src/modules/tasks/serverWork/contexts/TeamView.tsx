@@ -6,7 +6,6 @@ import {
   Box,
   FolderKanban,
   Settings2,
-  UsersRound,
 } from 'lucide-react';
 import { Button } from '../../../../components/ui/button';
 import { PageHeader } from '../../../../components/layout/PageHeader';
@@ -23,6 +22,7 @@ import {
   ErrorState,
   LoadingState,
 } from './shared';
+import { TeamTile } from '../../workTeams/TeamIcon';
 
 type TeamTab = 'work' | 'members' | 'contexts' | 'intake' | 'calendar';
 
@@ -122,9 +122,7 @@ export const TeamView: React.FC<React.PropsWithChildren<ServerContextsProps>> = 
       <PageHeader
         title={team.name}
         leading={
-          <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand-soft text-brand-text" aria-hidden="true">
-            <UsersRound className="h-4 w-4" />
-          </span>
+          <TeamTile name={team.name} className="h-8 w-8" />
         }
         className="max-md:h-auto max-md:px-4 max-md:flex-wrap max-md:gap-y-2 max-md:py-2.5"
       >

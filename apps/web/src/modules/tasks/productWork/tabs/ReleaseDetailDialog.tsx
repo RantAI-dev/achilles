@@ -361,7 +361,7 @@ export const ReleaseDetailDialog: React.FC<
             <Card
               title="Results"
               aside={
-                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => onNavigateTab('insights')}>
+                <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-link hover:text-link" onClick={() => onNavigateTab('insights')}>
                   View insights
                 </Button>
               }

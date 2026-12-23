@@ -208,7 +208,7 @@ export const WorkChecklist: React.FC<WorkChecklistProps> = ({ detail, onOpen }) 
                 <button
                   type="button"
                   onClick={() => onOpen(entry.promotedItemId!)}
-                  className="shrink-0 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
+                  className="shrink-0 text-xs font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 cursor-pointer"
                 >
                   Open promoted work
                 </button>

@@ -63,7 +63,7 @@ export const Badge: React.FC<{
   <span
     className={cn(
       TONE[tone],
-      'inline-flex h-[22px] max-w-full items-center gap-1.5 rounded-full bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)]',
+      'inline-flex h-[22px] max-w-full items-center gap-1.5 whitespace-nowrap rounded-full bg-[var(--ce-bg)] px-2 text-xs font-medium text-[var(--ce-text)]',
       className
     )}
   >
@@ -96,7 +96,7 @@ export const HealthBadge: React.FC<{ health: ProjectHealth; className?: string }
             ? TriangleAlert
             : Clock3;
   return (
-    <Badge tone={HEALTH_TONE[health]} className={className}>
+    <Badge tone={HEALTH_TONE[health]} className={cn('shrink-0', className)}>
       <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
       {health}
     </Badge>
@@ -210,6 +210,7 @@ export const SecondaryButton: React.FC<React.ComponentProps<typeof Button>> = (p
   <Button size="sm" variant="outline" {...props} />
 );
 
-export const GhostButton: React.FC<React.ComponentProps<typeof Button>> = (props) => (
-  <Button size="sm" variant="ghost" {...props} />
+/** A quiet action beside a heading or in a row. It reads as a link, so it does not look like a label. */
+export const GhostButton: React.FC<React.ComponentProps<typeof Button>> = ({ className, ...props }) => (
+  <Button size="sm" variant="ghost" className={cn('text-link hover:text-link', className)} {...props} />
 );

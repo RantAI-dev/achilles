@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import { Checkbox } from '../../../components/ui/checkbox';
 import { cn } from '../../../lib/cn';
 import { formatTaskDueDate, isTaskOverdue } from '../../../lib/taskDates';
@@ -18,8 +18,9 @@ export interface AllWorkBoardProps {
   projects: TaskProject[];
   getUser: (id: string) => UserProfile;
   customTypes: CustomWorkType[];
-  selectedIds: Set<string>;
-  onToggleSelect: (id: string, checked: boolean) => void;
+  /** Left out where the page has no bulk edit. */
+  selectedIds?: Set<string>;
+  onToggleSelect?: (id: string, checked: boolean) => void;
   onOpen: (id: string) => void;
   onMove: (id: string, status: TaskStatus) => void;
   /** Drawn once per group, so empty columns stay short. */
@@ -109,14 +110,14 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                     )}
                   >
                     <div className="flex items-start gap-2">
-                      <span onClick={(event) => event.stopPropagation()}>
+                      {onToggleSelect && <span onClick={(event) => event.stopPropagation()}>
                         <Checkbox
-                          checked={selectedIds.has(task.id)}
+                          checked={selectedIds?.has(task.id) ?? false}
                           disabled={archived}
                           onCheckedChange={(checked) => onToggleSelect(task.id, checked)}
                           aria-label={`Select ${task.key ?? task.title}`}
                         />
-                      </span>
+                      </span>}
                       <button
                         type="button"
                         draggable={!archived}
@@ -145,8 +146,8 @@ export const AllWorkBoard: React.FC<AllWorkBoardProps> = ({
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       {stageLabel(task, customTypes) === label ? null : <WorkStatusBadge item={task} customTypes={customTypes} />}
                       {blocked && (
-                        <span className="cal-tone-red inline-flex items-center gap-1 text-xs font-medium text-[var(--ce-text)]">
-                          <AlertCircle className="h-3 w-3" />
+                        <span className="cal-tone-orange inline-flex items-center gap-1 text-xs font-medium text-[var(--ce-text)]">
+                          <Lock className="h-3 w-3" />
                           Blocked
                         </span>
                       )}

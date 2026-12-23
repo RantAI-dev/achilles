@@ -6,9 +6,11 @@ import type { WorkSurface } from '../workSurface';
 import { TaskListTable } from '../TaskListTable';
 import { provenanceColumn } from '../taskProvenance';
 import { LegacyReportIssueDialog } from './LegacyReportIssueDialog';
+import { useWorkPrefs } from '../registryWork/useWorkPrefs';
 
 /** Old "Reported by me" deep links stay readable in Work. */
 export const LegacyReported: React.FC<WorkSurface> = (surface) => {
+  const { customTypes } = useWorkPrefs().state;
   const { currentUser, getUserById, setSelectedTaskId, toggleTask, selectedTaskId } = useAchilles();
   const [reportOpen, setReportOpen] = useState(false);
   const focus = surface.teams.focus;
@@ -34,6 +36,7 @@ export const LegacyReported: React.FC<WorkSurface> = (surface) => {
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-24 md:px-6">
         <TaskListTable
+          customTypes={customTypes}
           ariaLabel="Reported by me"
           tasks={rows}
           projects={surface.projects}

@@ -132,7 +132,7 @@ export const WorkBlockers: React.FC<WorkBlockersProps> = ({ detail, items, getRe
                     <button
                       type="button"
                       onClick={() => onOpen(blockerId)}
-                      className="min-h-7 min-w-0 truncate font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
+                      className="min-h-7 min-w-0 truncate font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 max-md:min-h-11 cursor-pointer"
                     >
                       {label}
                     </button>
@@ -147,7 +147,7 @@ export const WorkBlockers: React.FC<WorkBlockersProps> = ({ detail, items, getRe
                       onClick={() =>
                         void replaceBlockers(detail.blockedByIds.filter((id) => id !== blockerId))
                       }
-                      className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 cursor-pointer"
+                      className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-link hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50 cursor-pointer"
                     >
                       Remove
                     </button>

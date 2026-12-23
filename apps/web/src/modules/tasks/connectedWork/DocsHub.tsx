@@ -267,7 +267,7 @@ export const DocsHub: React.FC<WorkHubProps> = (props) => {
                   </p>
                 </div>
                 {link.pinned && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-link">
                     <Pin className="h-3 w-3" />
                     Pinned
                   </span>

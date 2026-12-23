@@ -84,7 +84,7 @@ export function DiscoveryTab({ product, open }: { product: WorkProduct; open: Se
           No feedback yet. Add what customers tell you, then turn it into work.
         </EmptyState>
       ) : (
-        <div className="min-w-0 divide-y divide-border rounded-lg border border-border bg-card">
+        <div className="min-w-0 divide-y divide-border border-y border-border">
           {opportunities.map((opportunity) => {
             const meta = STAGE_META[opportunity.stage] ?? { label: opportunity.stage, tone: 'gray' as Tone };
             return (
