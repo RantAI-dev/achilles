@@ -51,6 +51,28 @@ describe('cut', () => {
     expect(notices(view)).toEqual([]);
   });
 
+  test('moves the cells to another sheet', async () => {
+    const view = await open(
+      filled((model, sheet) => {
+        table(model, sheet);
+        model.actions.addSheet('Other');
+      }),
+    );
+    const clip = await cutTwo(view);
+    fireEvent.click(view.getByRole('tab', { name: 'Other' }));
+    await view.settle();
+    expect(marked(view)).toBe(false);
+    select(view, 4, 1);
+    await paste(view, clip, 180);
+    const held = view.serverModel((model) =>
+      model.raw.order.map((sheet) => [1, 2, 4, 5].map((row) => model.view(sheet).cellAt(row, 1) ?? '')),
+    );
+    expect(held).toEqual([
+      ['', '', '', ''],
+      ['', '', 'one', 'two'],
+    ]);
+  });
+
   test('adds the rows a move needs', async () => {
     const view = await open(filled(table));
     const rows = sheetOf(view, (model, sheet) => model.view(sheet).rowCount);
