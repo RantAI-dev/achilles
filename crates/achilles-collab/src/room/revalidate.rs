@@ -483,6 +483,8 @@ mod tests {
                 byte_cap: 0,
                 org_cap: 0,
             },
+            lanes: crate::lanes::Lanes::default(),
+            slots: Arc::new(Semaphore::new(1)),
             access_epoch: std::sync::atomic::AtomicU64::new(0),
             #[cfg(feature = "test-support")]
             serve_pause: Mutex::new(None),
@@ -512,6 +514,7 @@ mod tests {
             check_handle: None,
             round_dones: vec![done_tx],
             pending_recheck: None,
+            parked: crate::room::Parked::default(),
         };
         let (_, session_rx) = watch::channel(session);
         room.members.insert(

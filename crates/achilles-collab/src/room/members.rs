@@ -264,6 +264,7 @@ impl Room {
     /// Removes `conn` and announces its leave. Returns the recipients whose queue is full, so the
     /// caller closes them.
     pub(crate) fn leave(&mut self, conn: Uuid) -> Vec<Uuid> {
+        self.parked.remove(conn);
         let Some(member) = self.members.remove(&conn) else {
             return Vec::new();
         };
