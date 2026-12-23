@@ -5,6 +5,7 @@ import type { Limited } from './actions';
 import { newId, type BoxSpec, type CellSpec, type PageSpec } from './build';
 import * as rule from './keyValues';
 import { ATTRIBUTE_RULES, BOX_RULES, CELL_RULES, keep, MARK_RULES, SLIDE_RULES, TRACK_RULES, type Values } from './keys';
+import { LIMIT } from './limits';
 import { fragment, inOrder, sharedMap, type Kind } from './raw';
 import { bodyUnits, readBody, type RawParagraph } from './text';
 import { id, oneOf, position } from './values';
@@ -34,7 +35,7 @@ function copyBody(value: unknown): RawParagraph[] {
     attrs: keep(Object.entries(attrs), ATTRIBUTE_RULES),
     items: items.map((item) => ('el' in item ? item : { text: item.text, marks: keep(Object.entries(item.marks), MARK_RULES) })),
   }));
-  if (paragraphs.length > 1000 || bodyUnits(body) > 32_767) throw new TooLarge('text');
+  if (paragraphs.length > LIMIT.paragraphs || bodyUnits(body) > LIMIT.units) throw new TooLarge('text');
   return paragraphs;
 }
 
@@ -42,7 +43,7 @@ function copyBody(value: unknown): RawParagraph[] {
 function copyTracks(value: unknown) {
   const all = ordered(value);
   const live = all.filter(({ map }) => map.get('deleted') !== true);
-  if (live.length > 75) throw new TooLarge('table');
+  if (live.length > LIMIT.tracks) throw new TooLarge('table');
   const renamed = new Map(live.map((track) => [track.id, newId()]));
   const entries = live.map(({ id: old, map }): [string, Values] => [renamed.get(old)!, keep(map, TRACK_RULES)]);
   const end = (old: string): string | undefined => {

@@ -202,7 +202,21 @@ function walk(doc: Y.Doc): Walk {
       });
     });
   });
+  crowded(out);
   return out;
+}
+
+/** Live slides, elements, rows and columns past their limits. */
+function crowded(out: Walk): void {
+  const live = new Map<string, number>();
+  for (const path of out.things) {
+    const parent = path.slice(0, path.lastIndexOf('/'));
+    const tracked = parent.endsWith('/elements') ? 500 : parent.endsWith('/rows') || parent.endsWith('/cols') ? 75 : 0;
+    const held = parent === 'pages' ? (out.kept.has(`${path}/notes`) ? 500 : 0) : tracked;
+    if (held === 0 || out.hidden.get(path) === true) continue;
+    live.set(parent, (live.get(parent) ?? 0) + 1);
+    if (live.get(parent)! > held) out.wrong.add(`${parent}: more than ${held}`);
+  }
 }
 
 const parentOf = (path: string) => path.slice(0, path.lastIndexOf('/'));

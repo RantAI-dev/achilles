@@ -5,16 +5,23 @@ import type { Limited } from './actions';
 import { sharedMap } from './raw';
 import type { Adds } from './writer';
 
-const MAX = { slides: 500, pages: 2000, elements: 20_000, cells: 40_000, images: 2000, blocks: 300_000, bytes: 16 * 1024 * 1024 } as const;
+export const MAX = { slides: 500, pages: 2000, elements: 20_000, cells: 40_000, images: 2000, blocks: 300_000, bytes: 16 * 1024 * 1024 } as const;
 type Total = keyof typeof MAX;
 const TOTALS = Object.keys(MAX) as Total[];
-const MAX_ON_PAGE = 500;
+/** The limits of one page, table or body. */
+export const LIMIT = { onPage: 500, tracks: 75, paragraphs: 1000, units: 32_767 } as const;
+
+export function blocksOf(doc: Y.Doc): number {
+  let blocks = 0;
+  for (const structs of doc.store.clients.values()) blocks += structs.length;
+  return blocks;
+}
 
 const share = (room: number): number => (room > 0 ? Math.max(1, Math.floor(room / 2)) : 0);
 
-const things = (value: unknown): Y.Map<unknown>[] =>
+export const things = (value: unknown): Y.Map<unknown>[] =>
   [...(sharedMap(value)?.values() ?? [])].filter((map): map is Y.Map<unknown> => map instanceof Y.Map);
-const live = (maps: readonly Y.Map<unknown>[]) => maps.filter((map) => map.get('deleted') !== true).length;
+export const live = (maps: readonly Y.Map<unknown>[]) => maps.filter((map) => map.get('deleted') !== true).length;
 
 function count(doc: Y.Doc) {
   const totals: Record<Total, number> = { slides: 0, pages: 0, elements: 0, cells: 0, images: doc.getMap('images').size, blocks: 0, bytes: 0 };
@@ -28,7 +35,7 @@ function count(doc: Y.Doc) {
     for (const element of elements) totals.cells += sharedMap(element.get('cells'))?.size ?? 0;
     onPage.set(id, live(elements));
   }
-  for (const structs of doc.store.clients.values()) totals.blocks += structs.length;
+  totals.blocks = blocksOf(doc);
   totals.bytes = Y.encodeStateAsUpdate(doc).length;
   return { totals, onPage };
 }
@@ -67,7 +74,7 @@ export function createLimits(doc: () => Y.Doc) {
         if (more > 0 && (used[key] ?? 0) + more > share(MAX[key] - base().totals[key])) return key;
       }
       for (const [page, more] of adds.onPage ?? []) {
-        if (more > 0 && (usedOnPage.get(page) ?? 0) + more > share(MAX_ON_PAGE - onPage(page))) return 'pageElements';
+        if (more > 0 && (usedOnPage.get(page) ?? 0) + more > share(LIMIT.onPage - onPage(page))) return 'pageElements';
       }
       return null;
     },
