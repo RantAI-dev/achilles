@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 const MAX_RENEWALS = 2;
 const EXPIRY_SAFETY_MS = 15_000;
+/** Chrome pauses an element that fails and says so right after the error event. */
+const ERROR_PAUSE_MS = 500;
 
 export interface MediaSource {
   src: string;
@@ -96,13 +98,16 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
   const releaseRef = useRef<(() => void) | null>(null);
   const oldReleasesRef = useRef<(() => void)[]>([]);
   const playingRef = useRef(false);
-  // Chrome pauses an element that fails, before its error event. That is not the viewer's pause.
   const pausedByErrorRef = useRef(false);
+  const erroredAtMsRef = useRef(0);
+  // From a new link until the element loads it, an error still belongs to the old one.
+  const switchingRef = useRef(false);
 
   const adopt = useCallback((key: string, next: MediaSource) => {
     if (releaseRef.current) oldReleasesRef.current.push(releaseRef.current);
     releaseRef.current = next.revoke;
     expiresAtMsRef.current = next.expiresAtMs;
+    switchingRef.current = true;
     setSource({ key, src: next.src });
   }, []);
 
@@ -148,6 +153,7 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
     } catch {
       // Loading is best-effort here; the new src still applies on the next play.
     }
+    switchingRef.current = false;
     oldReleasesRef.current.splice(0).forEach((release) => release());
   }, [source]);
 
@@ -202,10 +208,15 @@ export function useMediaRenewal(options: MediaRenewalOptions) {
 
   const onPause = () => {
     playingRef.current = false;
+    if (Date.now() - erroredAtMsRef.current > ERROR_PAUSE_MS) pausedByErrorRef.current = false;
   };
 
   const onError = () => {
-    if (playingRef.current && elementRef.current?.paused) pausedByErrorRef.current = true;
+    if (switchingRef.current) return;
+    if (playingRef.current) {
+      pausedByErrorRef.current = true;
+      erroredAtMsRef.current = Date.now();
+    }
     if (!renewingRef.current) void renewLink();
   };
 
