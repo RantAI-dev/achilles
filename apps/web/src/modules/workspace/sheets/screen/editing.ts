@@ -8,6 +8,7 @@ import type { AfterCommit, GridEdit, Pos } from '../grid/types';
 import type { ActionResult, ActionReturn, SheetView } from '../model/types';
 import { contentOf, FORMULAS_UNAVAILABLE, writeFor, type Write } from './cellContent';
 import type { Controller } from './controller';
+import { HeldStructure } from './heldStructure';
 import { stepFrom } from './movePos';
 import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
 
@@ -28,10 +29,7 @@ export interface Edit {
 export class Editing {
   edit: Edit | null = null;
   composing = false;
-  /** The structure changed and is not passed on yet. */
-  private held = false;
-  /** The text of the edit at the first change not passed on: what was typed later is written for what is shown. */
-  private stood: string | null = null;
+  private readonly held = new HeldStructure();
   private swallow = false;
 
   constructor(private readonly c: Controller) {}
@@ -61,6 +59,7 @@ export class Editing {
     const { edit } = this;
     if (!edit) return;
     Object.assign(edit, { text, caret, problem: null });
+    this.held.typed(text);
     this.c.emit();
   }
 
@@ -112,9 +111,10 @@ export class Editing {
     const result = this.write(view, at, edit, write);
     if (result instanceof Promise) {
       // Behind another action the write waits. The edit closes now and comes back as a notice if it fails.
-      void result.then((later) => {
+      const lost = (later: ActionResult) => {
         if (!('done' in later)) c.notify(`Your edit was not saved: ${whyNot(later)}.`, edit.text || null);
-      });
+      };
+      void result.then(lost, failedAs(lost));
     } else if ('refused' in result) return this.keep(REFUSAL_TEXT[result.refused]);
     else if (!('done' in result)) {
       this.drop(whyNot(result));
@@ -142,7 +142,7 @@ export class Editing {
         return written;
       };
       const styled = step.setStyle(edit.sheet, { top: row, left: col, bottom: row, right: col }, { numFmt });
-      return styled instanceof Promise ? styled.then(told) : told(styled);
+      return styled instanceof Promise ? styled.then(told, failedAs(told)) : told(styled);
     };
     return value instanceof Promise ? value.then(format) : format(value);
   }
@@ -231,8 +231,7 @@ export class Editing {
 
   /** Rows, columns or names moved: an open formula follows, but never under an input method. */
   structureChanged(): void {
-    if (!this.held) this.stood = this.edit?.text ?? null;
-    this.held = true;
+    this.held.add(this.c.workbook!.structure(), this.edit?.text ?? '');
     if (!this.composing) this.flushStructure();
   }
 
@@ -245,22 +244,25 @@ export class Editing {
   textReady(): void {
     const { c } = this;
     if (!c.workbook) return;
-    if (!this.held) c.text.setStructure(c.workbook.structure());
+    if (!this.held.pending) c.text.setStructure(c.workbook.structure());
     else if (!this.composing) this.flushStructure();
     c.emit();
   }
 
   private flushStructure(): void {
     const { c, edit } = this;
-    if (!this.held || !c.workbook) return;
+    if (!this.held.pending || !c.workbook) return;
     const ready = c.text.getSnapshot() === 'ready';
     // An open formula is written for the structure the text functions hold, so that stays until it can follow.
-    if (!ready && edit && this.isFormulaText(this.stood ?? edit.text)) return;
-    this.held = false;
-    const next = c.workbook.structure();
-    if (ready && edit) this.retarget(edit, next);
-    this.stood = null;
-    c.text.setStructure(next);
+    if (!ready && edit && this.isFormulaText(edit.text)) return;
+    const movable = (text: string | null | undefined) => (ready && typeof text === 'string' && this.isFormulaText(text) ? text : null);
+    const typed = movable(edit?.text);
+    const moved = this.held.release(c.text, edit?.sheet ?? '', { text: typed, caret: edit?.caret ?? 0, opened: movable(edit?.opened) });
+    if (!edit) return;
+    if (moved.opened !== null) edit.opened = moved.opened;
+    if (moved.text === null || moved.text === typed) return;
+    Object.assign(edit, { text: moved.text, caret: moved.caret, moveCaret: moved.caret });
+    c.emit();
   }
 
   private isFormulaText(text: string): boolean {
@@ -268,22 +270,15 @@ export class Editing {
     const locale = c.workbook!.model.raw.locale;
     return text.startsWith('=') || parseInput(text, { locale, today: c.today() }).kind === 'formula';
   }
-
-  private retarget(edit: Edit, next: Parameters<Controller['text']['retarget']>[3]): void {
-    const { c } = this;
-    if (edit.opened !== null && this.isFormulaText(edit.opened)) {
-      edit.opened = c.text.retarget(edit.opened, edit.sheet, edit.opened.length, next).text;
-    }
-    // What was typed after the change already names cells where they are now.
-    const old = this.stood !== null && edit.text.startsWith(this.stood) ? this.stood : edit.text;
-    if (!this.isFormulaText(old)) return;
-    const moved = c.text.retarget(old, edit.sheet, Math.min(edit.caret, old.length), next);
-    if (moved.text === old) return;
-    const caret = edit.caret <= old.length ? moved.caret : edit.caret + moved.text.length - old.length;
-    Object.assign(edit, { text: moved.text + edit.text.slice(old.length), caret, moveCaret: caret });
-    c.emit();
-  }
 }
+
+/** A write that failed is as lost as a dropped one. What made it fail is logged, not shown. */
+const failedAs =
+  <T>(then: (result: ActionResult) => T) =>
+  (error: unknown): T => {
+    console.error('A write of a sheet edit failed', error);
+    return then({ dropped: true });
+  };
 
 const whyNot = (result: Exclude<ActionResult, { done: true }>): string => {
   if ('refused' in result) return REFUSAL_TEXT[result.refused].toLowerCase();

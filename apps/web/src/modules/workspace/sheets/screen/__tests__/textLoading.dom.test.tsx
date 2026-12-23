@@ -1,4 +1,4 @@
-import { act } from '@testing-library/react';
+import { act, fireEvent } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mount, person, room, useGridSize } from './support/mount';
 import { StandInText } from './support/standInText';
@@ -55,5 +55,52 @@ describe('a formula typed while the text functions load', () => {
     expect(sheet.bar().value).toBe('=A2');
     await insertRowOnTop();
     expect(sheet.bar().value).toBe('=A3');
+  });
+
+  // `null` is a row inserted on top by the other person: a reference moves one down for each that
+  // came after it was typed.
+  it.each([
+    ['moves what came before two changes twice and what came between them once', ['=A2', null, '=A2+A1', null], '=A4+A2'],
+    ['leaves a formula typed anew after the change as it was typed', ['=A2', null, '=A9'], '=A9'],
+    ['keeps the age of what stays around an edit in the middle', ['=A2+A5', null, '=A7+A5', null], '=A8+A7'],
+    ['keeps the age of what a deletion between two changes leaves alone', ['=A2+A5', null, '=A2', null], '=A4'],
+    ['takes a reference that a deletion changed as typed then', ['=A25', null, '=A2', null], '=A3'],
+    ['gives a reference typed in two parts the age of the last', ['=A', null, '=A2'], '=A2'],
+    ['leaves what only looks like a reference in a text', ['=A2&"A2"', null], '=A3&"A2"'],
+  ])('%s', async (_what, steps, written) => {
+    const { sheet, insertRowOnTop, ready } = await loading();
+    for (const step of steps) {
+      if (step === null) await insertRowOnTop();
+      else sheet.type(step);
+    }
+    await ready();
+
+    expect(sheet.bar().value).toBe(written);
+  });
+
+  it('moves a formula composed after the first change with the second', async () => {
+    const { sheet, insertRowOnTop, ready } = await loading();
+    fireEvent.compositionStart(sheet.input());
+    sheet.type('x');
+    await insertRowOnTop();
+    sheet.type('=A2');
+    await insertRowOnTop();
+    fireEvent.compositionEnd(sheet.input());
+    await ready();
+
+    expect(sheet.bar().value).toBe('=A3');
+  });
+
+  it('lets go of the old structure when no formula stands any more', async () => {
+    const { sheet, insertRowOnTop, ready } = await loading();
+    sheet.type('=A2');
+    await insertRowOnTop();
+    sheet.type('x');
+    await insertRowOnTop();
+    expect(sheet.text.structure.sheets[0][1].rows).toHaveLength(1002);
+    sheet.type('=A2');
+    await ready();
+
+    expect(sheet.bar().value).toBe('=A2');
   });
 });
