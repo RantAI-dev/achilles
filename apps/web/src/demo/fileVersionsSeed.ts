@@ -62,7 +62,7 @@ export function seedFileVersions(store: DemoStore): void {
         createdBy: seed.createdBy,
         createdAt,
         isPinned: seed.isPinned,
-        uploadedBlobId: seed.blobId,
+        uploadedBlobId: null,
       });
     });
   }
