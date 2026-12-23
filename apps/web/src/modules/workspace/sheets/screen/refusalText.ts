@@ -1,5 +1,5 @@
 /** Each refusal of the model in plain words. */
-import type { Refusal } from '../model/types';
+import type { ActionResult, Refusal } from '../model/types';
 
 export const REFUSAL_TEXT: Record<Refusal, string> = {
   cells: 'The workbook is full, so no more cells can be filled',
@@ -27,3 +27,10 @@ export const REFUSAL_TEXT: Record<Refusal, string> = {
 export const NO_LONGER_EDITABLE = 'You can no longer edit';
 export const STILL_WRITING = 'Wait for the last change to finish';
 export const REST_NOT_WRITTEN = 'The document changed, so the rest of the change was not written';
+
+/** Why an action was not done, or not all of it. */
+export const stoppedBy = (result: Exclude<ActionResult, { done: true }>): string => {
+  if ('refused' in result) return REFUSAL_TEXT[result.refused];
+  if ('readOnly' in result) return NO_LONGER_EDITABLE;
+  return result.reason ? REFUSAL_TEXT[result.reason] : REST_NOT_WRITTEN;
+};

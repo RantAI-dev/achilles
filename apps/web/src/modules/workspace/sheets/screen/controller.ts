@@ -7,7 +7,7 @@ import { selectCell } from '../grid/selection';
 import type { GridAxisName, GridSelection, SheetGridHandle } from '../grid/types';
 import type { ActionResult, ActionReturn, RawChange, SheetTab, SheetView } from '../model/types';
 import { Editing } from './editing';
-import { NO_LONGER_EDITABLE, REFUSAL_TEXT, REST_NOT_WRITTEN, STILL_WRITING } from './refusalText';
+import { STILL_WRITING, stoppedBy } from './refusalText';
 import { sameSelection, toIds, toPositions, type IdSelection } from './selectionIds';
 import type { PeerPlace } from './sheetPresence';
 import { Signal } from './signal';
@@ -30,11 +30,6 @@ export interface Callout {
 }
 
 export type Today = () => { year: number; month: number; day: number };
-
-const stoppedBy = (result: Exclude<ActionResult, { done: true }>): string => {
-  if ('refused' in result) return REFUSAL_TEXT[result.refused];
-  return 'readOnly' in result ? NO_LONGER_EDITABLE : REST_NOT_WRITTEN;
-};
 
 export class Controller {
   readonly signal = new Signal();
