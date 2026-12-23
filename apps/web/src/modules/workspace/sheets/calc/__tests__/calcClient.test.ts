@@ -131,13 +131,28 @@ describe('changes', () => {
     expect(world.read('r1:c1')).toEqual(value(0));
   });
 
-  test('of a style keep the value, stale until it is formatted again', async () => {
+  test('of a style leave the value as it is, and the new text arrives', async () => {
     const world = await opened([['r1:c1', 2]]);
     world.change({ kind: 'cellStyles', sheet: 's1', set: [['r1:c1', 'bold']] });
     expect(world.read('r1:c1')).toEqual(value(2));
-    expect(world.stale('r1:c1')).toBe(true);
+    expect(world.stale('r1:c1')).toBe(false);
     await world.run();
+    expect(world.last().received.at(-1)).toMatchObject({ kind: 'changes', changes: [{ kind: 'cellStyles' }] });
     expect(world.read('r1:c1')).toEqual(value(2, '2|bold'));
+  });
+
+  test('of a style do not hold up a cell that was already stale', async () => {
+    const world = await opened([['r1:c1', 2]]);
+    world.set(['r1:c1', 3]);
+    world.clock.advance(FRAME);
+    world.change({ kind: 'cellStyles', sheet: 's1', set: [['r1:c1', 'bold']] });
+    await world.last().step();
+    await world.last().step();
+    await world.last().step();
+    expect(world.read('r1:c1')).toEqual(value(3));
+    expect(world.stale('r1:c1')).toBe(false);
+    await world.run();
+    expect(world.read('r1:c1')).toEqual(value(3, '3|bold'));
   });
 
   test('before load, or none at all, start nothing', async () => {
