@@ -99,7 +99,9 @@ describe('setStyle', () => {
     expect(refused({ bold: true }, { top: 1, left: 1, bottom: 1001, right: 1 })).toEqual({ refused: 'area' });
     model.actions.insertCols('s1', 1, 300);
     expect(refused({ bold: true }, { top: 1, left: 1, bottom: 999, right: 300 })).toEqual({ refused: 'cellStyles' });
-    for (let i = 0; i < 4_000; i += 1) doc.getMap('styles').set(`full${i}`, { size: 1 });
+    doc.transact(() => {
+      for (let i = 0; i < 4_000; i += 1) doc.getMap('styles').set(`full${i}`, { size: 1 });
+    });
     expect(refused({ bold: true })).toEqual({ refused: 'styles' });
     expect(model.raw.sheets.get('s1')?.cellStyles.size).toBe(0);
   });
