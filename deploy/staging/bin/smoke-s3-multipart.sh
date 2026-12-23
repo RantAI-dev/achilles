@@ -58,6 +58,9 @@ declare -A unanswered=()
 listed_keys=()
 listed_ids=()
 failed=()
+# Seconds one curl call may take, and the SECONDS by which the clean-up's listing must be read.
+call_max=300
+list_deadline=""
 
 cacert_args=()
 if [ "$mode" = local ]; then
@@ -84,7 +87,7 @@ call() {
       printf 'user = "%s:%s"\n' "$(cfg_quote "$access_key")" "$(cfg_quote "$secret_key")"
     fi
     printf 'url = "%s"\n' "$(cfg_quote "$url")"
-  } | curl -sS --connect-timeout 20 --max-time 300 "${cacert_args[@]}" "${extra[@]}" -K - \
+  } | curl -sS --connect-timeout 20 --max-time "$call_max" "${cacert_args[@]}" "${extra[@]}" -K - \
     -D "$base.headers" -o "$base.body" -w '%{http_code}' "$@" 2>/dev/null)" || code="000"
   printf '%s' "${code:-000}" >"$base.code"
 }
@@ -241,14 +244,23 @@ abort_upload() { on_upload "$tmpdir/abort" DELETE "$1" "$2"; }
 # encoded.
 list_uploads() { call "$1" signed "$s3_base/$bucket?prefix=${prefix//\//%2F}&uploads=" -X GET; }
 
+# Gives the next call of the listing its limit, or returns 1 once the time for reading it is over.
+within_list_time() {
+  [ -n "$list_deadline" ] || return 0
+  local rest=$((list_deadline - SECONDS))
+  [ "$rest" -gt 0 ] || return 1
+  call_max=$((rest < 30 ? rest : 30))
+}
+
 # Every page of that listing, into listed_keys and listed_ids. Returns 1, with the reason in
 # listing_fault, when the listing itself fails; the arrays then hold what was read before.
 #   read_listing <base>
 read_listing() {
-  local base="$1" page body block url key_marker="" id_marker="" next_key next_id
+  local base="$1" page body block url key_marker="" id_marker="" next_key next_id call_max="$call_max"
   listed_keys=()
   listed_ids=()
   for ((page = 1; page <= LIST_PAGES; page++)); do
+    within_list_time || { listing_fault="the listing took too long"; return 1; }
     if [ "$page" -eq 1 ]; then
       list_uploads "$base"
     else
@@ -402,6 +414,8 @@ cleanup() {
     done
     # A lost create answer's upload may reach the listing late: such a name is asked for with the
     # waits of the steps above. One that never shows up was not made, which is no error.
+    # Signals are ignored by now, so all of this has two minutes, and one call of it 30 s.
+    list_deadline=$((SECONDS + 120))
     # shellcheck disable=SC2086 # a list of numbers
     for pause in 0 $list_waits; do
       sleep "$pause"
