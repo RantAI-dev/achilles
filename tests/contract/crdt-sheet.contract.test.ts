@@ -5,8 +5,9 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 
 import * as Y from "../../apps/web/node_modules/yjs";
 import { type ContractTarget, describeContract, expectErrorEnvelope } from "./harness.ts";
-import { api, type Person, person } from "./org-fixtures.ts";
+import { api, json, type Person, person } from "./org-fixtures.ts";
 import {
+  ASSETS,
   CRDT,
   docOfState,
   editOf,
@@ -17,6 +18,7 @@ import {
   sharedWith,
   TAG,
 } from "./crdt-fixtures.ts";
+import { nameLive, restore, type Restored } from "./crdt-versions-fixtures.ts";
 
 // Each test signs several people in, and every sign-in is one argon2id hash on each side.
 setDefaultTimeout(30_000);
@@ -144,6 +146,40 @@ describeContract("crdt-sheet", (target) => {
       A.socket.update(A.generation, editOf(A.doc, () => A.doc.getMap("settings").set("locale", "en-US")));
       await A.socket.expectClose(4400);
       expect((await stored(target(), owner, asset.id)).getMap("settings").size).toBe(0);
+    });
+
+    test("a restored version of a sheet has its old cells, closes the open sockets and takes new edits", async () => {
+      const { owner, asset } = await ownedDoc(target(), "sheet");
+      const A = await join(target(), owner, asset.id);
+      await sendSeed(A);
+      await send(A, writeCell(A.doc, "r1:c1", "January"));
+      const first = await nameLive(target(), owner, asset.id, "First month");
+      await send(A, writeCell(A.doc, "r1:c1", "February"));
+
+      const done = await json<Restored>(await restore(target(), owner, asset.id, first.id), 200);
+      expect(done.generation).toBe(2);
+      await A.socket.expectClose(4409);
+      expect(cellValues(await stored(target(), owner, asset.id))).toEqual({ "r1:c1": "January" });
+      const again = await join(target(), owner, asset.id);
+      await send(again, writeCell(again.doc, "r2:c1", 12));
+      expect(cellValues(await stored(target(), owner, asset.id))).toEqual({ "r1:c1": "January", "r2:c1": 12 });
+      again.socket.close();
+    });
+
+    test("a duplicated sheet starts with the cells of its source, and the two change apart", async () => {
+      const { owner, asset } = await ownedDoc(target(), "sheet");
+      const A = await join(target(), owner, asset.id);
+      await sendSeed(A);
+      await send(A, writeCell(A.doc, "r1:c1", "Rent"));
+      const copy = await json<{ id: string }>(await api(target(), "POST", `${ASSETS}/${asset.id}/duplicate`, { cookie: owner.cookie, body: {} }), 201);
+
+      const B = await join(target(), owner, copy.id);
+      expect(cellValues(B.doc)).toEqual({ "r1:c1": "Rent" });
+      await send(B, writeCell(B.doc, "r2:c1", "Water"));
+      expect(cellValues(await stored(target(), owner, copy.id))).toEqual({ "r1:c1": "Rent", "r2:c1": "Water" });
+      expect(cellValues(await stored(target(), owner, asset.id))).toEqual({ "r1:c1": "Rent" });
+      A.socket.close();
+      B.socket.close();
     });
   });
 });
