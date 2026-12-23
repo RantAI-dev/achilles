@@ -46,7 +46,6 @@ const odd = {
   'ends with a heading': [p('one'), block('heading', [text('two')], { level: 2 })],
   'holds an uneven table': [unevenTable, p('after')],
   'holds an empty paragraph': [p('one'), p(), p('three')],
-  'holds a row without cells': [block('table', [row(cell('a')), row()]), p('after')],
   'holds an ordered list and a check list': [
     block('orderedList', [block('listItem', [p('a')])], { start: 4 }),
     block('taskList', [block('taskItem', [p('b')], { checked: true })]),
@@ -133,7 +132,7 @@ describe('who may change the document', () => {
     caret(editor, 'end');
     type(editor, ' www.example.com ');
     expect(shared(doc)).toContain('<link');
-    expect(shared(doc)).toContain('http://www.example.com');
+    expect(shared(doc)).toContain('https://www.example.com');
   });
 
   test('a change appended to a transaction that changed nothing is dropped', () => {

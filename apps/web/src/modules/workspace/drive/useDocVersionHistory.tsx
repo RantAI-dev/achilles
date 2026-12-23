@@ -3,6 +3,8 @@ import { useAccess } from '../../../api/AccessProvider';
 import type { AssetResponse } from '../../../api/clients/workspace';
 import { isRefused } from '../../../api/errors';
 import { VersionHistoryPanel } from '../../../components/version-history/VersionHistoryPanel';
+import { useOwnRestore } from '../docs/docSessions';
+import { useShowsDocScreen } from '../docs/liveEditor';
 
 const DocVersionPreview = lazy(() => import('../docs/DocVersionPreview'));
 
@@ -32,6 +34,8 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
       return from?.button.isConnected ? from.button : (from?.bar?.querySelector('button') ?? null);
     },
   }).current;
+  const live = useShowsDocScreen(asset, readError);
+  const ownRestore = useOwnRestore(asset, live);
   const open = openFor === screenKey && (allowed || refused);
   // While rendering, so the panel never asks about a file or a person it was not opened for.
   if (openFor !== null && !open) setOpenFor(null);
@@ -55,6 +59,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
         }}
         finalFocus={finalFocus}
         onAccessRefused={() => setRefused(true)}
+        {...ownRestore}
         renderPreview={(state) => (
           <Suspense
             fallback={
@@ -63,7 +68,7 @@ export function useDocVersionHistory(screenKey: string, asset: AssetResponse | u
               </p>
             }
           >
-            <DocVersionPreview assetId={asset.id} state={state} prototypeNote={route('workspace.doc') === 'demo'} />
+            <DocVersionPreview assetId={asset.id} state={state} prototypeNote={!live && route('workspace.doc') === 'demo'} />
           </Suspense>
         )}
       />

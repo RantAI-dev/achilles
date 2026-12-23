@@ -136,6 +136,16 @@ sudo /opt/achilles-staging/bin/smoke-s3.sh
 `smoke-s3.sh` uploads, reads back and deletes a probe object through `:8444` with a SigV4
 signature, which proves Caddy passes the `Host` header unchanged, and checks `/ready` on `:8443`.
 
+`sudo /opt/achilles-staging/repo/deploy/staging/bin/smoke-s3-multipart.sh` probes multipart uploads
+on the storage service `staging.env` names, in either S3 mode. It writes only under a fresh
+`_smoke/multipart-…/` prefix and removes what it wrote, also when stopped. It prints one line per
+step (no key, signature, URL or bucket name), ends with `multipart probe ok (<mode>)`, and says how
+many of six parts sent at once were answered `429`. `part ETag form: DIFFERENT` means the service
+writes part ETags in a form multipart uploads will not accept; the run then fails at its end. If it
+prints `clean-up FAILED`, delete the named object, or abort its upload, under that prefix in the
+storage console. After `kill -9` or a power loss nothing is cleaned up: do the same for all three
+objects under the prefix of the first line, and delete the script's directory in `/tmp`.
+
 Ask the office network admin to reserve `192.168.18.171` for this VM in DHCP. The app origin, the
 S3 origin and the certificate all use that address.
 

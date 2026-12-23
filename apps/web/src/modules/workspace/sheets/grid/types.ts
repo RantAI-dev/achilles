@@ -53,6 +53,7 @@ export interface GridSource {
   colSize(col: number): number;
   /** Null when there is nothing to draw, not even a style. */
   cell(row: number, col: number): GridCell | null;
+  /** A change gives a new array and never alters this one: the index of the merges is kept by array. */
   readonly merges: readonly Area[];
   /** 'layout': counts, sizes, frozen parts or merges changed. 'cells': only contents. */
   subscribe(run: (change: 'cells' | 'layout') => void): () => void;
@@ -135,6 +136,10 @@ export interface SheetGridProps {
   readOnly: boolean;
   selection: GridSelection;
   onSelect(selection: GridSelection): void;
+  /**
+   * Null as soon as its cell is gone. While an input method composes, `at` may follow the cell when
+   * lines move, but never go to another cell: the composition would be written there.
+   */
   edit: GridEdit | null;
   /** `text` null: edit the present content (F2, double click). A string replaces it. */
   onEditStart(at: Pos, text: string | null): void;

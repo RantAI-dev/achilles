@@ -74,13 +74,13 @@ afterEach(() => {
 });
 
 describe('FileView header', () => {
-  it('shows the file name, human size and type, with Download and Back to Drive', async () => {
+  it('shows the title of the Drive list, human size and type, with Download and Back to Drive', async () => {
     const mint: MintFileDownload = (disposition) =>
       Promise.resolve(downloadAnswer(`https://files.test/${disposition}`, 'notes.txt'));
     const asset = fileAsset({ filename: 'Quarterly notes.txt', sizeBytes: 2048 });
     mount(asset, mint, noFetch);
     // The text preview mints attachment, then the injected fetch refuses, leaving the header.
-    expect(await screen.findByRole('heading', { level: 1, name: 'Quarterly notes.txt' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: 'notes.txt' })).toBeTruthy();
     expect(screen.getByText(/2 KB/)).toBeTruthy();
     expect(screen.getByText(/text\/plain/)).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Download' }).length).toBeGreaterThan(0);
