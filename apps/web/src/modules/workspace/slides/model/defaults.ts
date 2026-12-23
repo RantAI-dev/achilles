@@ -28,10 +28,6 @@ export const NOTES_SIZE = 1200;
 export const INSET: Inset = [91_440, 45_720, 91_440, 45_720];
 export const TRANSITION_MS = 500;
 
-/** A row or column whose size cannot be read. */
-export const ROW_SIZE = 370_840;
-export const COL_SIZE = 914_400;
-
 /** The colour map without one (R6); every other name goes to itself. */
 export const PLAIN_MAP: ColorMap = { bg1: 'lt1', tx1: 'dk1', bg2: 'lt2', tx2: 'dk2' };
 
