@@ -175,6 +175,8 @@ export class Controller {
   }
 
   undoPart = (id: number): void => {
+    const notice = this.notices.find((one) => one.id === id);
+    if (!notice || !this.offersUndo(notice)) return;
     this.after.focusGrid = true;
     this.dismiss(id);
     this.undo();
@@ -239,14 +241,20 @@ export class Controller {
       else this.notify(stoppedBy(result));
       this.emit();
     };
-    const result = action();
+    const failed = (error: unknown) => {
+      console.error('A sheet action failed', error);
+      end({ dropped: true });
+    };
+    let result: ActionReturn;
+    try {
+      result = action();
+    } catch (error) {
+      return failed(error);
+    }
     if (!(result instanceof Promise)) return end(result);
     this.progress = { done: 0, total: 0 };
     this.emit();
-    void result.then(end, (error: unknown) => {
-      console.error('A sheet action failed', error);
-      end({ dropped: true });
-    });
+    void result.then(end, failed);
   }
 
   undo = (): void => this.step('undo');
