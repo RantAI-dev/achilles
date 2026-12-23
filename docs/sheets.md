@@ -203,7 +203,6 @@ client can always delete its way back under one.
 | Items of `order` | 200 |
 | Entries of `sheets` (a sheet once made stays) | 1,000 |
 | Live items of one batch | 8,192 |
-| Cost of one update | 67,108,864 |
 
 The server counts the cost of an update before it applies it. The cost grows with the new blocks,
 the items deleted and the number of blocks in the document. What the document already has, in an
@@ -214,9 +213,9 @@ document near it may be refused a little early.
 
 ## What closes the socket
 
-The server answers a refused update with close `4400`, after an `ERROR` frame. Discard the local
-document and reload it from `GET /v1/crdt/{assetId}/state`. The third `4400` within five minutes
-refuses your joins to that Sheet for five minutes, with `4429`, so do not send the same update again.
+The server answers a refused update with close `4400`, after an `ERROR` frame. Do what
+[realtime.md](realtime.md) says for it, and never send that update again: the third `4400` within five
+minutes refuses your joins to that Sheet for five minutes, with `4429`.
 
 The server refuses:
 
