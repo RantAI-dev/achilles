@@ -242,7 +242,7 @@
 
 # Document sync client: the acceptance tests and their fake server, written before the build.
 ^apps/web/src/lib/docSync/__tests__/(closeTable|convergence|fakeRoom\.selftest|frames|interrupted|join|limit|presence|queue|reconnect|restore|sessions|unsent)\.test\.ts$
-^apps/web/src/lib/docSync/__tests__/support/
-^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$
 ^apps/web/src/api/__tests__/doc(Runtime|Socket)\.test\.ts$
 ^apps/web/src/demo/__tests__/doc(Rules|Socket)\.test\.ts$
+^apps/web/src/lib/docSync/__tests__/support/
+^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$
