@@ -11,7 +11,7 @@ use achilles_db::Db;
 use achilles_workspace::storage::reconcile_org;
 use sqlx::migrate::MigrateError;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
-use sqlx::{AssertSqlSafe, ConnectOptions, PgConnection, PgPool};
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection, PgConnection, PgPool};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -256,11 +256,16 @@ async fn wait_for_first_try<T>(pool: &PgPool, migration: &JoinHandle<T>) {
     }
 }
 
-/// Runs the two migrations and no later one, whose own locks would answer instead of theirs.
+/// Runs the two migrations and no later one, whose own locks would answer instead of theirs. The
+/// connection is its own and closes at the end, as a `migrate` process does: a migrator that fails
+/// keeps its advisory lock on the connection, and the next one on the pool would wait for ever.
 async fn migrate_versions(db: &Db) -> Result<(), MigrateError> {
-    sqlx::migrate!("../../migrations")
-        .run_to(INDEX, db.pool())
-        .await
+    let mut conn = db.pool().connect_options().connect().await?;
+    let outcome = sqlx::migrate!("../../migrations")
+        .run_to(INDEX, &mut conn)
+        .await;
+    conn.close().await?;
+    outcome
 }
 
 fn spawn_migration(db: &Db) -> JoinHandle<Result<(), MigrateError>> {
