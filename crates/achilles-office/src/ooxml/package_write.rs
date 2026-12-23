@@ -22,7 +22,6 @@ struct Part {
 }
 
 struct Link {
-    source: Option<PartName>,
     id: String,
     kind: String,
     target: Target,
@@ -37,7 +36,8 @@ struct Link {
 pub struct PackageWriter {
     parts: Vec<Part>,
     names: BTreeSet<PartName>,
-    links: Vec<Link>,
+    /// The links of each source, of the package under `None`, in call order.
+    links: BTreeMap<Option<PartName>, Vec<Link>>,
 }
 
 impl PackageWriter {
@@ -93,10 +93,9 @@ impl PackageWriter {
         target: Target,
     ) -> Result<String, OfficeError> {
         let source = source.map(writable).transpose()?;
-        let earlier = self.links.iter().filter(|link| link.source == source);
-        let id = format!("rId{}", earlier.count() + 1);
-        self.links.push(Link {
-            source,
+        let links = self.links.entry(source).or_default();
+        let id = format!("rId{}", links.len() + 1);
+        links.push(Link {
             id: id.clone(),
             kind: kind.to_owned(),
             target,
@@ -107,12 +106,12 @@ impl PackageWriter {
     /// Writes the package, and stops with [`OfficeError::PayloadTooLarge`] as soon as it
     /// would pass `max_bytes`.
     pub fn write(self, max_bytes: u64) -> Result<Vec<u8>, OfficeError> {
-        for link in &self.links {
-            let target = match &link.target {
+        for (source, links) in &self.links {
+            let targets = links.iter().filter_map(|link| match &link.target {
                 Target::Part(name) => Some(name),
                 Target::External(_) => None,
-            };
-            for name in link.source.iter().chain(target) {
+            });
+            for name in source.iter().chain(targets) {
                 if !self.names.contains(name) {
                     return Err(broken("relationship without its part", name.as_str()));
                 }
@@ -150,14 +149,9 @@ impl PackageWriter {
         &self,
         source: Option<&PartName>,
     ) -> Result<Option<(PartName, Vec<u8>)>, OfficeError> {
-        let links: Vec<&Link> = self
-            .links
-            .iter()
-            .filter(|link| link.source.as_ref() == source)
-            .collect();
-        if links.is_empty() {
+        let Some(links) = self.links.get(&source.cloned()) else {
             return Ok(None);
-        }
+        };
         let root = [("xmlns", namespace::PACKAGE_RELATIONSHIPS)];
         let data = document("Relationships", &root, |writer| {
             for link in links {
