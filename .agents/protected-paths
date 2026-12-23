@@ -244,3 +244,7 @@
 ^apps/web/src/lib/docSync/__tests__/(closeTable|convergence|fakeRoom\.selftest|frames|interrupted|join|limit|presence|queue|reconnect|restore|sessions|unsent)\.test\.ts$
 ^apps/web/src/lib/docSync/__tests__/support/
 ^apps/web/src/api/__tests__/docSync(Http|Import)\.test\.ts$
+
+# File version history acceptance tests, written before the build (contract tests are under tests/contract/).
+^crates/achilles-workspace/tests/file_version_ledger_pg\.rs$
+^crates/achilles-server/tests/file_versions_pg(\.rs$|/)
