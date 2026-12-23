@@ -4,6 +4,9 @@
 // How fixtures/docVersions.json was made: each version was written out as ProseMirror JSON, built
 // into a fresh Y.Doc (fragment `default`, fixed clientID, the shapes @tiptap/y-tiptap writes) and
 // stored as the base64 of `Y.encodeStateAsUpdate`. Its test reads every state back.
+// The sheet's versions were written with the document model instead (`createSheetModel`, fixed
+// clientID): the `sheetCells` of fixtures/workspace-content.json in three steps (the plan, the
+// actual spend, the share spent with formats and a frozen row), its A1 formulas turned into ids.
 import { randomUuid } from '../lib/randomUuid';
 import { DocSockets } from './docSockets';
 import seeds from './fixtures/docVersions.json';
