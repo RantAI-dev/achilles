@@ -228,6 +228,7 @@ pub struct Call {
     method: &'static str,
     uri: String,
     body: Option<Value>,
+    key: Option<&'static str>,
 }
 
 pub fn call(who: &Person, method: &'static str, uri: String, body: Option<Value>) -> Call {
@@ -236,6 +237,7 @@ pub fn call(who: &Person, method: &'static str, uri: String, body: Option<Value>
         method,
         uri,
         body,
+        key: None,
     }
 }
 
@@ -256,12 +258,20 @@ pub fn comment(who: &Person, asset: Uuid) -> Call {
 }
 
 impl Call {
+    pub fn keyed(mut self, key: &'static str) -> Self {
+        self.key = Some(key);
+        self
+    }
+
     pub fn request(&self) -> Request<Body> {
         let mut builder = Request::builder()
             .method(self.method)
             .uri(&self.uri)
             .header(header::COOKIE, &self.cookie)
             .header(header::ORIGIN, WEB_ORIGIN);
+        if let Some(key) = self.key {
+            builder = builder.header("idempotency-key", key);
+        }
         let body = match &self.body {
             Some(value) => {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");

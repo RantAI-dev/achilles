@@ -208,4 +208,6 @@ same document and the counts of that moment, also after the chat was archived, a
 caller can no longer view the document. The same key with another chat or title is `409 conflict`.
 
 The document, the grant, the key and the card (chat.md "`docs.document`") commit in one
-transaction. It writes the workspace rows first and takes the chat's counter lock last.
+transaction. It locks the caller's membership first, then writes the workspace rows, and takes the
+chat's counter lock last. A caller deactivated or made a guest while the request runs gets `403`
+and nothing is kept, on a repeat too.

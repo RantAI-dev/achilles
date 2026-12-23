@@ -109,6 +109,36 @@ async fn a_create_that_waits_for_the_chat_judges_it_again_and_leaves_nothing_beh
 }
 
 #[tokio::test]
+async fn a_create_that_waits_on_its_creators_membership_judges_it_again() {
+    let deactivate = "UPDATE org_members SET deactivated_at = now() \
+                      WHERE org_id = $1 AND user_id = $2";
+    let demote = "UPDATE org_members SET role = 'guest' WHERE org_id = $1 AND user_id = $2";
+    // What commits meanwhile, and whether the request repeats one that already went through.
+    for (change, replay) in [(deactivate, false), (demote, false), (deactivate, true)] {
+        let world = World::new().await;
+        let creator = world.member("dimas").await;
+        let chat = world.channel(&world.owner, "Rollout", &[&creator]).await;
+        let request = || create_doc(&creator, chat, "Rollout checklist").keyed("rollout-1");
+        if replay {
+            world.ok(request(), StatusCode::CREATED).await;
+        }
+        let (mut holder, pid) = world.holder().await;
+        let ids = [world.org_id, creator.id];
+        assert_eq!(exec(&mut holder, change, &ids).await, 1);
+        let (_, create) = world.behind(pid, request()).await;
+        commit(holder).await;
+
+        let (got, body) = create.await.unwrap();
+        let refused = (StatusCode::FORBIDDEN, Some("permission_denied"));
+        assert_eq!((got, body["error"]["code"].as_str()), refused, "{change}");
+        if !replay {
+            assert_nothing_created(&world, chat).await;
+        }
+        world.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn a_leave_waits_for_the_write_of_a_member_who_only_has_the_chat() {
     #[derive(Debug, Clone, Copy)]
     enum Chore {

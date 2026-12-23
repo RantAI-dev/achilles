@@ -162,7 +162,7 @@ async fn lock_caller_roster_rows(
 /// Locks the caller's membership row `FOR SHARE` and reads its role and state under the lock.
 /// The deactivation write takes the same row `FOR NO KEY UPDATE`, so it either committed before
 /// this read (and the read sees it) or waits until the caller's transaction ends.
-async fn lock_caller_membership(
+pub(crate) async fn lock_caller_membership(
     conn: &mut PgConnection,
     org_id: Uuid,
     caller_user_id: Uuid,
