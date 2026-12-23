@@ -182,3 +182,13 @@ fn a_new_picture_is_named_for_the_blob_check() {
     });
     assert_eq!(base.room().run(&update), Ok(BTreeSet::from([blob(2)])));
 }
+
+/// A block the sender collected carries no content, so its delete has to come with it.
+#[test]
+fn a_collected_block_comes_with_its_delete() {
+    let base = base();
+    let gone = || UpdateSpec::one_client(CLIENT, 0, vec![RawBlock::gc(1)]);
+    base.refused(&gone().encode(), "a collected block nobody deleted");
+    let deleted = gone().with_deletes(vec![(CLIENT, vec![(0, 1)])]);
+    base.accepted(&deleted.encode(), "a collected block and its delete");
+}
