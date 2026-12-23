@@ -182,6 +182,27 @@ describe('the room loads after the socket has opened', () => {
     expect(lines.indexOf('Second while loading')).toBe(lines.indexOf('First while loading') + 1);
   });
 
+  test('a frame over the limit waits its turn behind HELLO and the changes before it', async () => {
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = demo({ loadRoom: () => gate.then(() => import('../docRoom')) });
+    const ticket = await ticketOf(app, LAUNCH);
+    const member = new Member(app, LAUNCH);
+    await until('open', () => member.opened);
+    member.socket.send(encodeAuth(ticket));
+    member.hello(1);
+    member.send(1, 'Typed while loading');
+    member.socket.send(new Uint8Array(1024 * 1024 + 1));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(member.closed).toBeNull();
+    release();
+    await member.ends(1009);
+    expect(member.frames.map((frame) => frame.type)).toEqual(['sync', 'ack']);
+    expect(await stored(app)).toContain('Typed while loading');
+  });
+
   test('a load that fails closes 1013, and the next socket tries again', async () => {
     let offline = true;
     const app = demo({
