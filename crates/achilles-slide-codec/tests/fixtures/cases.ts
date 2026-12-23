@@ -5,6 +5,7 @@ import * as edges from "./cases-edges";
 import * as page from "./cases-pages";
 import * as inherit from "./cases-inherit";
 import * as tables from "./cases-tables";
+import * as values from "./cases-values";
 import type { Case } from "./documents";
 
 export const cases: Case[] = [
@@ -12,4 +13,5 @@ export const cases: Case[] = [
   ...inherit.cases,
   ...tables.cases,
   ...edges.cases,
+  ...values.cases,
 ];
