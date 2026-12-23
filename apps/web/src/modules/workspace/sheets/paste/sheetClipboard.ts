@@ -111,8 +111,8 @@ export function createSheetClipboard(): SheetClipboard {
     heard = true;
     const copied = copyTable(c, cut);
     if (!copied) return c.say(TOO_LARGE, 'cell');
-    const { table, ids } = copied;
-    const extra: Extra = { corner: `${ids.rows[0]}:${ids.cols[0]}` };
+    const { table, ids, unknown } = copied;
+    const extra: Extra = { corner: `${ids.rows[0]}:${ids.cols[0]}`, unknown };
     if (!putTable(event.clipboardData, table, extra)) return c.say(TOO_LARGE, 'cell');
     // Reading only, a cut is a copy.
     forget({ id: table.source!.copyId, table, extra, cut: cut && !c.readOnly ? holdCut(c, table.source!.sheet, ids) : null });

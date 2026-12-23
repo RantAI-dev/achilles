@@ -15,6 +15,8 @@ export const markedCopy = (html: string): string | undefined => new RegExp(`${MA
 export interface Extra {
   /** The ids of the first source cell, `rowId:colId`: they find it again after lines shifted. */
   corner: string;
+  /** The formulas, by `row:col` of the table, whose value was not known at the copy. */
+  unknown: string[];
 }
 
 const CORNER = /^[A-Za-z0-9_-]{1,16}:[A-Za-z0-9_-]{1,16}$/;
@@ -25,8 +27,9 @@ export function readExtra(own: string): Extra | undefined {
   const at = own.lastIndexOf(EXTRA);
   if (at < 0) return undefined;
   try {
-    const { corner } = JSON.parse(own.slice(at + EXTRA.length, -1)) as { corner?: unknown };
-    return typeof corner === 'string' && CORNER.test(corner) ? { corner } : undefined;
+    const { corner, unknown } = JSON.parse(own.slice(at + EXTRA.length, -1)) as { corner?: unknown; unknown?: unknown };
+    if (typeof corner !== 'string' || !CORNER.test(corner) || !Array.isArray(unknown)) return undefined;
+    return { corner, unknown: unknown.filter((place) => typeof place === 'string') };
   } catch {
     return undefined;
   }
