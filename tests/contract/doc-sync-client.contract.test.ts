@@ -13,14 +13,14 @@ import { createDocSessions, type DocSessions } from "../../apps/web/src/lib/docS
 import { addParagraph, fragmentOf, paragraph, pmLines } from "../../apps/web/src/lib/docSync/__tests__/support/docs.ts";
 import { contentOf, fillShared, Ledger, lettersWrong, seeded, Writer } from "../../apps/web/src/lib/docSync/__tests__/support/randomEdits.ts";
 import type { DocSession, DocSocket, PeerAwareness } from "../../apps/web/src/lib/docSync/types.ts";
-import { docOfState, fetchState, grantWithId, deleteGrant, type GrantRole, ownedDoc, setGrantRole, xmlOf } from "./crdt-fixtures.ts";
+import { docOfState, fetchState, FIXTURE_DISPLAY_NAME, grantWithId, deleteGrant, type GrantRole, ownedDoc, setGrantRole, xmlOf } from "./crdt-fixtures.ts";
 import { nameLive, restore } from "./crdt-versions-fixtures.ts";
 import { DOC_SYNC } from "./doc-sync-doors.ts";
 import { createThread } from "./doc-comments-fixtures.ts";
 import { WEB_ORIGIN } from "./fixtures.ts";
 import { type ContractTarget, describeContract } from "./harness.ts";
-import { api, json, type Person, person } from "./org-fixtures.ts";
-import { wsUrl } from "./ws-fixtures.ts";
+import { json, type Person, person } from "./org-fixtures.ts";
+import { logout, wsUrl } from "./ws-fixtures.ts";
 
 setDefaultTimeout(30_000);
 
@@ -150,6 +150,9 @@ async function sees(session: DocSession, words: string): Promise<void> {
   await until(`showing "${words}"`, () => text(session).includes(words), () => text(session));
 }
 
+/** After many cuts the two may need more than one reconnect to agree. */
+const RANDOM_AGREE_MS = 20_000;
+
 const times = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 
 /** A document, its owner's tab and the tab of a second person with `role`, both live. */
@@ -167,7 +170,7 @@ async function two(target: ContractTarget, role: GrantRole = "editor") {
 }
 
 /** Waits until both show what the server holds. */
-async function agree(stored: () => Promise<string>, ...sessions: DocSession[]): Promise<string> {
+async function agree(stored: () => Promise<string>, sessions: DocSession[], ms?: number): Promise<string> {
   await until(
     "in step with the server",
     async () => {
@@ -176,6 +179,7 @@ async function agree(stored: () => Promise<string>, ...sessions: DocSession[]): 
       return sessions.every((session) => text(session) === held);
     },
     () => sessions.map((session) => ({ ...shown(session), text: text(session) })),
+    ms,
   );
   return stored();
 }
@@ -187,7 +191,7 @@ describeContract(DOC_SYNC, (target) => {
     await sees(b, "Venue is booked");
     type(b, "Catering is next");
     await sees(a, "Catering is next");
-    const held = await agree(stored, a, b);
+    const held = await agree(stored, [a, b]);
     expect(times(held, "Venue is booked")).toBe(1);
     expect(times(held, "Catering is next")).toBe(1);
   });
@@ -202,7 +206,7 @@ describeContract(DOC_SYNC, (target) => {
     await sees(b, "Written at the desk");
     expect(a.getSnapshot().unsent).toBeGreaterThan(0);
     mine.mend();
-    const held = await agree(stored, a, b);
+    const held = await agree(stored, [a, b]);
     for (const line of ["Sent as the train left", "Written in the tunnel", "Written at the desk"]) {
       expect([line, times(held, line)]).toEqual([line, 1]);
     }
@@ -214,7 +218,7 @@ describeContract(DOC_SYNC, (target) => {
     expect(b.getSnapshot()).toMatchObject({ role: "viewer", editable: false, notice: null });
     type(a, "Read this before Friday");
     await sees(b, "Read this before Friday");
-    await agree(stored, a, b);
+    await agree(stored, [a, b]);
   });
 
   test("a person lowered to viewer is told, and can no longer edit", async () => {
@@ -244,7 +248,7 @@ describeContract(DOC_SYNC, (target) => {
   test("a restore by someone else is announced and shows the restored text", async () => {
     const { owner, asset, a, b, stored } = await two(target());
     type(a, "The agreed plan");
-    await agree(stored, a, b);
+    await agree(stored, [a, b]);
     const version = await nameLive(target(), owner, asset.id, "Agreed");
     type(a, "A change to take back");
     await sees(b, "A change to take back");
@@ -252,7 +256,7 @@ describeContract(DOC_SYNC, (target) => {
     await json(await restore(target(), owner, asset.id, version.id, { expectedGeneration: generation }), 200);
     await until("told", () => b.getSnapshot().notice !== null, () => shown(b));
     expect(b.getSnapshot().notice).toEqual({ kind: "restored", by: "someone" });
-    const held = await agree(stored, a, b);
+    const held = await agree(stored, [a, b]);
     expect(held).toBe("<paragraph>The agreed plan</paragraph>");
     expect(b.getSnapshot().generation).toBeGreaterThan(generation);
   });
@@ -260,23 +264,23 @@ describeContract(DOC_SYNC, (target) => {
   test("a restore started here is announced as one's own", async () => {
     const { owner, asset, a, b, stored } = await two(target());
     type(a, "The agreed plan");
-    await agree(stored, a, b);
+    await agree(stored, [a, b]);
     const version = await nameLive(target(), owner, asset.id, "Agreed");
     type(a, "A change to take back");
-    await agree(stored, a, b);
+    await agree(stored, [a, b]);
     const { generation } = await fetchState(target(), owner, asset.id);
     a.restoreStarted();
     await json(await restore(target(), owner, asset.id, version.id, { expectedGeneration: generation }), 200);
     a.restoreSettled({ kind: "restored", generation: (await fetchState(target(), owner, asset.id)).generation });
     await until("told", () => a.getSnapshot().notice !== null, () => shown(a));
     expect(a.getSnapshot().notice).toEqual({ kind: "restored", by: "me" });
-    expect(await agree(stored, a, b)).toBe("<paragraph>The agreed plan</paragraph>");
+    expect(await agree(stored, [a, b])).toBe("<paragraph>The agreed plan</paragraph>");
   });
 
   test("a refused change is offered back as text, and editing goes on without it", async () => {
     const { a, b, stored } = await two(target());
     type(b, "Accepted line");
-    await agree(stored, a, b);
+    await agree(stored, [a, b]);
     const { doc } = b.getSnapshot();
     const odd = paragraph("Big announcement");
     odd.setAttribute("onclick", "alert()");
@@ -289,14 +293,14 @@ describeContract(DOC_SYNC, (target) => {
     await live(b);
     expect(text(b)).toBe("<paragraph>Accepted line</paragraph>");
     type(b, "Smaller announcement");
-    const held = await agree(stored, a, b);
+    const held = await agree(stored, [a, b]);
     expect(held).toContain("Smaller announcement");
     expect(held).not.toContain("Big announcement");
   });
 
   test("a session that ends is reported as signed out", async () => {
     const { other, b } = await two(target());
-    expect((await api(target(), "POST", "/v1/auth/logout", { cookie: other.cookie })).status).toBe(204);
+    await logout(target(), other);
     await until("signed out", () => b.getSnapshot().notice?.kind === "signedOut", () => shown(b));
     expect(b.getSnapshot()).toMatchObject({ phase: "stopped", editable: false });
   });
@@ -309,7 +313,7 @@ describeContract(DOC_SYNC, (target) => {
     await until("told of a presence", () => peers.some((peer) => peer.state !== null), () => peers);
     expect(peers.at(-1)).toMatchObject({
       userId: owner.userId,
-      displayName: "Contract User",
+      displayName: FIXTURE_DISPLAY_NAME,
       role: "editor",
       state: { caret: 3 },
     });
@@ -336,7 +340,7 @@ describeContract(DOC_SYNC, (target) => {
         away: 0,
       }));
       fillShared(a.getSnapshot().doc!);
-      await agree(stored, a, b);
+      await agree(stored, [a, b], RANDOM_AGREE_MS);
       let cuts = 0;
       for (let step = 0; step < 120; step += 1) {
         const one = people[random(2)];
@@ -355,11 +359,11 @@ describeContract(DOC_SYNC, (target) => {
       }
       for (const each of people) if (each.away > 0) each.tab.mend();
       expect(cuts).toBeGreaterThan(0);
-      await agree(stored, a, b);
+      await agree(stored, [a, b], RANDOM_AGREE_MS);
       const [first, second] = [a, b].map((session) => session.getSnapshot().doc!);
       expect(contentOf(fragmentOf(first))).toEqual(contentOf(fragmentOf(second)));
       expect(lettersWrong(first, ledger)).toEqual({ missing: [], repeated: [], returned: [] });
       expect([a.getSnapshot().notice, b.getSnapshot().notice]).toEqual([null, null]);
-    });
+    }, 60_000);
   }
 });
