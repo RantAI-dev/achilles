@@ -1,8 +1,10 @@
 /** One document: its model, the changes it sends to the calculation and the sources its grid reads. */
 import type * as Y from 'yjs';
 import type { CalcChange, CalcClient, CalcState } from '../calc/types';
+import { SheetMirror } from '../model/sheetMirror';
 import { createSheetModel } from '../model/sheetModel';
 import type { RawChange, SheetModel, SheetModelOptions } from '../model/types';
+import { a1Formula } from './a1Formula';
 import { bookOf, sheetOf, structureOf } from './calcState';
 import { createSheetSource, type SheetSource } from './gridSource';
 import type { SheetStructure } from './types';
@@ -13,6 +15,8 @@ export class Workbook {
   /** The sheets of the workbook now, and all the calculation was ever given. */
   private present = new Set<string>();
   private readonly held = new Set<string>();
+  /** For formulas read from the document alone; dropped at every change. */
+  private readonly mirrors = new Map<string, SheetMirror>();
   /** Nothing was written to the document yet, so the model reads the seed in its place. */
   private unseeded: boolean;
   private failed = false;
@@ -22,7 +26,7 @@ export class Workbook {
     readonly doc: Y.Doc,
     readonly calc: CalcClient,
     options: SheetModelOptions,
-    private readonly formulaText?: (stored: string, sheetId: string) => string,
+    private readonly formulaText?: (stored: string, sheetId: string) => string | null,
   ) {
     this.unseeded = doc.store.clients.size === 0;
     this.model = createSheetModel(doc, options);
@@ -60,10 +64,25 @@ export class Workbook {
     let source = this.sources.get(sheetId);
     if (!source) {
       const { formulaText } = this;
-      const written = formulaText && ((stored: string) => formulaText(stored, sheetId));
+      const written = formulaText && ((stored: string) => formulaText(stored, sheetId) ?? this.readFormula(stored, sheetId));
       this.sources.set(sheetId, (source = createSheetSource(this.model, this.calc, sheetId, written)));
     }
     return source;
+  }
+
+  /** A formula with addresses while the text functions cannot write it, never with its ids. */
+  private readFormula(stored: string, sheetId: string): string {
+    try {
+      return a1Formula(stored, sheetId, (id) => {
+        const map = this.doc.getMap<Y.Map<unknown>>('sheets').get(id);
+        if (!map || !this.model.raw.order.includes(id)) return null;
+        let mirror = this.mirrors.get(id);
+        if (!mirror) this.mirrors.set(id, (mirror = new SheetMirror(id, map, () => {})));
+        return mirror;
+      });
+    } catch {
+      return '';
+    }
   }
 
   private remember(): void {
@@ -72,6 +91,7 @@ export class Workbook {
   }
 
   private follow(changes: RawChange[], origin: 'mine' | 'other'): void {
+    this.mirrors.clear();
     const first = this.unseeded && origin === 'other';
     this.unseeded = false;
     // A sheet that comes back may differ from what the calculation kept of it.

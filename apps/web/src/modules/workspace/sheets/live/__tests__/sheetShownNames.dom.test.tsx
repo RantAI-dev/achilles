@@ -6,9 +6,9 @@ import { openWorkspaceAsset, resetDemo } from '../../../drive/__tests__/demoDriv
 import { LAUNCH_ID } from '../../../docs/__tests__/screenHarness';
 import { SHEET_SEED } from '../../model/seed';
 import { createSheetModel } from '../../model/sheetModel';
-import { createSheetText as failedText } from '../failedSheetText';
 import { linesText, nameSheetsAs, sheetOpenOptions } from '../sheetSessions';
 import * as sheetText from '../sheetText';
+import { failedSheetText } from './failedSheetText';
 import { BUDGET_ID, opened, root, useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
@@ -43,10 +43,8 @@ describe('the names a screen shows its sheets by', () => {
   it('are not asked of a screen that has gone', async () => {
     const { sheet, read } = line(BUDGET_ID);
     const stored = read();
-    // Held first: the spy replaces the export the stand-in is reached by too.
-    const real = failedText;
     const made = spyOn(sheetText, 'createSheetText').mockImplementation(() => ({
-      ...real(),
+      ...failedSheetText(),
       shownNames: () => new Map([[sheet, 'On screen']]),
     }));
     try {

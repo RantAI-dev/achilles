@@ -4,6 +4,7 @@ import { fireEvent, waitFor, within, type RenderResult } from '@testing-library/
 import { ALEX_ID, ELENA_ID } from '../../../drive/__tests__/demoDriveHarness';
 import { at } from '../../screen/__tests__/support/mount';
 import { closeAll, server } from './demoDoor';
+import { cellOf, inputOf, saved, screenOf, tabNames, tabsOf } from './demoSheet';
 import { useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
@@ -13,21 +14,6 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
 });
-
-const screenOf = (view: RenderResult) => view.container.querySelector<HTMLElement>('[data-sheet-screen]')!;
-const statusOf = (view: RenderResult) => within(screenOf(view)).getAllByRole('status')[0].textContent;
-const inputOf = (view: RenderResult) => screenOf(view).querySelector<HTMLTextAreaElement>('[data-grid-scroller] textarea')!;
-const cellOf = (view: RenderResult, row: number, col: number) =>
-  screenOf(view).querySelector(`[role="grid"] [role="row"][aria-rowindex="${row + 1}"] [role="gridcell"][aria-colindex="${col + 1}"]`)
-    ?.textContent;
-const tabsOf = (view: RenderResult) => within(screenOf(view)).queryAllByRole('tab');
-// A tab says after its name who else has that sheet open.
-const tabNames = (view: RenderResult) => tabsOf(view).map((tab) => tab.firstChild?.textContent);
-
-async function saved(view: RenderResult): Promise<void> {
-  await waitFor(() => expect(inputOf(view)).toBeTruthy(), { timeout: 8000 });
-  await waitFor(() => expect(statusOf(view)).toBe('Saved'), { timeout: 8000 });
-}
 
 // Column A only: the budget sheet has widths of its own, so a place further right is not known here.
 function write(view: RenderResult, row: number, value: string): void {

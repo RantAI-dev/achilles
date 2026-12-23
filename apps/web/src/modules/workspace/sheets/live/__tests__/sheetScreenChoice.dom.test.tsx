@@ -1,5 +1,5 @@
 // Who gets the new sheet screen, and what is loaded for those who did not choose it.
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -18,6 +18,7 @@ import {
 } from '../../../drive/__tests__/demoDriveHarness';
 import { CHOICE_KEY, isDocEditorOn, isSheetEditorOn, SHEET_CHOICE_KEY, useShowsSheetScreen } from '../../../docs/liveEditor';
 import { LiveSheetScreen } from '../LiveSheetScreen';
+import * as sheetText from '../sheetText';
 import { BUDGET_ID, NoEngineWorker, opened, openSheet, root, useSheetBrowser } from './sheetHarness';
 
 useSheetBrowser(beforeAll, afterAll);
@@ -46,6 +47,8 @@ const Probe = () => {
 describe('the choice of the sheet screen', () => {
   it('is off until a browser chooses it, and nothing of the new screen is asked for', async () => {
     const workers = NoEngineWorker.started;
+    // Only this call fetches the text functions, and only the worker the engine.
+    const texts = spyOn(sheetText, 'createSheetText');
     const doc = openSheet({ chosen: false });
     await findOldScreen();
     await doc.settle();
@@ -55,6 +58,8 @@ describe('the choice of the sheet screen', () => {
     expect(doc.loads()).toBe(0);
     expect(doc.h.room.connections.length).toBe(0);
     expect(NoEngineWorker.started).toBe(workers);
+    expect(texts).not.toHaveBeenCalled();
+    texts.mockRestore();
   }, 20000);
 
   it('is not the choice of the document screen', () => {
