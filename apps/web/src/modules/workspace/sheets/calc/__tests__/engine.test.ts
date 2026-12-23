@@ -49,6 +49,16 @@ describe('the engine', () => {
     expect(of(engine)['r2:c1']).toEqual(error('#REF!'));
   });
 
+  test('reads a value that breaks the rules as absent, in a change as in a load', async () => {
+    const tooLong: StoredCell[] = ['x'.repeat(32_768), `=${'1+'.repeat(5_000)}1`];
+    const sum: [string, StoredCell] = ['r3:c1', '=SUM(`r1,c1:r2,c1`)+1'];
+    const changed = await loaded([['r1:c1', 5], ['r2:c1', 7], sum]);
+    changed.apply([{ kind: 'cells', sheet: 's1', set: [['r1:c1', tooLong[0]!], ['r2:c1', tooLong[1]!]] }]);
+    const fresh = await loaded([['r1:c1', tooLong[0]!], ['r2:c1', tooLong[1]!], sum]);
+    expect(of(changed)).toEqual(of(fresh));
+    expect(of(fresh)).toEqual({ 'r3:c1': number(1) });
+  });
+
   test('reads a deleted row as the document does', async () => {
     const engine = await loaded([['r1:c1', 1], ['r2:c1', 2], ['r3:c1', '=SUM(`r1,c1:r2,c1`)']], { deletedRows: ['r2'] });
     expect(of(engine)).toEqual({ 'r1:c1': number(1), 'r3:c1': number(1) });
