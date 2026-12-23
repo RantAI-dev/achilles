@@ -12,6 +12,12 @@ export interface Area { top: number; left: number; bottom: number; right: number
 /** docs/sheets.md "Cell content". */
 export type StoredCell = number | boolean | string | { f: string; to: string };
 
+/**
+ * A clipboard can be written by anyone. Its formulas are checked for their `=` and length only, not for
+ * the rest the server refuses (nesting, brackets, control characters, tokens). Whoever pastes checks
+ * each cell with the model before writing; for a refused formula it writes `value` and names `formulas`
+ * as dropped, so that one cell does not cost the whole paste.
+ */
 export interface ClipCell {
   /** What the document holds; in formulas references are tokens with ids. */
   stored?: StoredCell;
@@ -34,6 +40,7 @@ export interface ClipTable {
   rows: number; cols: number;
   /** Only cells with something in them, key `row:col`, 1-based inside the table. */
   cells: ReadonlyMap<string, ClipCell>;
+  /** They lie inside the table and do not overlap. */
   merges: readonly Area[];
   colSizes?: readonly (number | undefined)[];
   /** Only for our own format. */
