@@ -27,7 +27,13 @@ pub(super) fn rgb_to_hsl([red, green, blue]: [f64; 3]) -> [f64; 3] {
     if chroma <= 0.0 {
         return [0.0, 0.0, lightness];
     }
-    let saturation = chroma / (1.0 - (2.0 * lightness - 1.0).abs());
+    // `1 - |2L - 1|`, summed so that it cannot round to 0 beside black or white.
+    let room = if max + min <= 1.0 {
+        max + min
+    } else {
+        (1.0 - max) + (1.0 - min)
+    };
+    let saturation = (chroma / room).clamp(0.0, 1.0);
     let sector = if max <= red {
         ((green - blue) / chroma).rem_euclid(6.0)
     } else if max <= green {
@@ -57,4 +63,18 @@ pub(super) fn hsl_to_rgb([hue, saturation, lightness]: [f64; 3]) -> [f64; 3] {
 /// The nearest of 0 to 255, a half upwards. The cast clamps what arithmetic pushed outside.
 pub(super) fn byte(part: f64) -> u8 {
     (part * 255.0).round() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rgb_to_hsl;
+
+    #[test]
+    fn saturation_stays_in_range_at_both_ends_of_lightness() {
+        let below_one = 1.0 - f64::EPSILON / 2.0;
+        for rgb in [[1.0, below_one, below_one], [1e-25, 0.0, 0.0]] {
+            let [_, saturation, _] = rgb_to_hsl(rgb);
+            assert_eq!(saturation, 1.0, "{rgb:?}");
+        }
+    }
 }
