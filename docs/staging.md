@@ -498,8 +498,11 @@ Recordings that already exist stay listable, playable, downloadable and deletabl
 
 `ACHILLES_BLOB_MAX_SIZE_BYTES` in `staging.env` sets the largest single-upload blob the server
 accepts (range 1 to 104857600 bytes, default 26214400). Empty means the default; `compose.yaml`
-passes the value through, so staging can set 50 MiB (52428800) there until multipart uploads
-ship (W4-12m).
+passes the value through, so staging can set 50 MiB (52428800) there. Drive sends a file over
+16 MiB (or over this limit, when that is lower) in parts, on a server that offers uploads in parts;
+the limit for those is `ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` (default 1 GiB, see
+`docs/ARCHITECTURE.md`). This setting still bounds every other upload, such as a Chat attachment,
+and Drive's too on a server without uploads in parts.
 
 `ACHILLES_BLOB_MULTIPART_MAX_SIZE_BYTES` sets the largest file uploaded in parts (range 16777216 to
 4294967296 bytes, default 1073741824). `ACHILLES_BLOB_MEDIA_DOWNLOAD_TTL_SECONDS` sets how long a
