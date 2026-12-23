@@ -77,6 +77,41 @@ describe('a drag of boxes', () => {
     expect(ui.calls.drag.at(-1)).toBeNull();
   });
 
+  it('takes the point and the keys of the release, and sends no frame after it', async () => {
+    const ui = mount();
+    ui.down(50, 50);
+    ui.to(60, 50);
+    ui.up(200, 200);
+    expect(ui.calls.place).toEqual([[{ a: { frame: frame(160, 170, 200, 100), rot: 0, flip: null } }, false]]);
+    await frameOf();
+    expect(ui.calls.drag).toEqual([]);
+    ui.change({ page: page([a, b]) });
+    ui.down(50, 50);
+    ui.to(150, 60, { shiftKey: true });
+    ui.up(150, 60);
+    expect(ui.calls.place[1][0].a.frame).toEqual(frame(110, 30, 200, 100));
+    ui.down(50, 50);
+    ui.to(90, 50);
+    await frameOf();
+    ui.up(70, 50);
+    expect(ui.calls.drag.map((places) => places && places.a.frame)).toEqual([frame(50, 20, 200, 100), null]);
+  });
+
+  it('draws the box of an empty place to where it is released, adding only with Shift still down', () => {
+    const ui = mount([a, b], { selection: ['a'] });
+    ui.down(700, 500, { shiftKey: true });
+    ui.to(600, 450, { shiftKey: true });
+    ui.up(450, 350);
+    expect(ui.selected()).toEqual(['b']);
+  });
+
+  it('leaves a press that barely moves what it was', () => {
+    const ui = mount([a, b], { selection: ['a', 'b'] });
+    ui.down(50, 50);
+    ui.up(52, 51, { shiftKey: true });
+    expect([ui.selected(), ui.calls.place]).toEqual([['a'], []]);
+  });
+
   it('counts the zoom', () => {
     const ui = mount([a], { scale: 0.5 });
     ui.drag([20, 20], [70, 20]);
