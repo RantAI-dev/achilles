@@ -10,7 +10,7 @@ mod pg;
 use std::collections::HashSet;
 use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use achilles_auth::{AuthService, AuthSettings, ClientInfo, LogOnly, SessionContext};
@@ -38,7 +38,6 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
-use tracing::instrument::WithSubscriber;
 use tracing::level_filters::LevelFilter;
 use uuid::Uuid;
 
@@ -229,6 +228,7 @@ fn start_body() -> Value {
 
 #[tokio::test]
 async fn without_storage_every_multipart_route_answers_503() {
+    recorded_log();
     let db = pg::TestDb::new().await;
     let app = App::new(&db.pool, None).await;
     let upload = format!("/v1/blobs/multipart/{}", Uuid::now_v7());
@@ -299,16 +299,27 @@ impl Write for Log {
     }
 }
 
+/// The log of every test here. One recorder for the whole binary: a test without one would switch the
+/// log lines off for a test that runs beside it.
+fn recorded_log() -> Log {
+    static LOG: LazyLock<Log> = LazyLock::new(|| {
+        let log = Log::default();
+        let writer = log.clone();
+        // Every level, so a debug line added later is caught too.
+        let subscriber = logging::subscriber(LevelFilter::TRACE, move || writer.clone());
+        tracing::subscriber::set_global_default(subscriber).unwrap();
+        log
+    });
+    LOG.clone()
+}
+
 #[tokio::test]
 async fn a_part_url_never_reaches_the_log() {
+    let log = recorded_log();
     let db = pg::TestDb::new().await;
     let app = App::new(&db.pool, Some(stub_s3().await)).await;
-    let log = Log::default();
-    let writer = log.clone();
-    // Every level, so a debug line added later is caught too.
-    let subscriber = logging::subscriber(LevelFilter::TRACE, move || writer.clone());
 
-    let (url, failed) = async {
+    let (url, failed) = {
         let (status, _, body) = app
             .call(
                 "POST",
@@ -342,9 +353,7 @@ async fn a_part_url_never_reaches_the_log() {
             )
             .await;
         (url, [status_answer, complete_answer])
-    }
-    .with_subscriber(subscriber)
-    .await;
+    };
 
     assert!(url.contains(UPLOAD_ID), "{url}");
     let signature = url.split("X-Amz-Signature=").nth(1).unwrap();
@@ -354,8 +363,11 @@ async fn a_part_url_never_reaches_the_log() {
         assert!(!body.contains(UPLOAD_ID), "{body}");
     }
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    // The other test logs the same route with a 503.
     assert!(
-        log.contains("/v1/blobs/multipart/{id}/parts"),
+        log.lines().any(|line| {
+            line.contains("/v1/blobs/multipart/{id}/parts") && line.contains("\"status\":200")
+        }),
         "the request was not logged: {log}"
     );
     assert!(
