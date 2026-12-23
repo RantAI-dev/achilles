@@ -1,0 +1,115 @@
+{
+  "settings": {"size": [12192000, 6858000]},
+  "images": {
+    "wide": ["/v1/blobs/00000000-0000-0000-0000-000000000001", 160, 90],
+    "tall": ["/v1/blobs/00000000-0000-0000-0000-000000000002", 90, 120],
+    "square": ["/v1/blobs/00000000-0000-0000-0000-000000000003", 64, 64],
+    "gone": ["/v1/blobs/00000000-0000-0000-0000-000000000004", 64, 64]
+  },
+  "pages": {
+    "m1": {
+      "type": "master", "pos": "V", "name": "Northwind",
+      "colors": {"dk1": "#111827", "lt1": "#FFFFFF", "dk2": "#1F2937", "lt2": "#F3F4F6", "accent1": "#2563EB", "accent2": "#0E7490", "accent3": "#15803D", "accent4": "#C2410C", "accent5": "#BE185D", "accent6": "#7E22CE", "hlink": "#1D4ED8", "folHlink": "#6D28D9"},
+      "fonts": {"major": "Georgia", "minor": "Arial"},
+      "colorMap": {"accent6": "accent5"},
+      "titleStyle": [{"size": 3600, "font": "+major", "color": {"c": "tx2"}, "bold": true}],
+      "bodyStyle": [
+        {"size": 2400, "list": "bullet", "bullet": "•", "indent": 342900, "hanging": 342900, "spaceBefore": 600},
+        {"size": 2000, "list": "bullet", "bullet": "–", "indent": 685800, "hanging": 285750}
+      ],
+      "otherStyle": [{"size": 1600, "color": {"c": "tx1"}}],
+      "bg": {"type": "solid", "color": {"c": "bg1"}},
+      "elements": {
+        "mt": {"kind": "text", "pos": "A", "ph": ["title", 0], "frame": [838200, 365125, 10515600, 1325563], "vAlign": "middle", "body": []},
+        "mb": {"kind": "text", "pos": "B", "ph": ["body", 1], "frame": [838200, 1825625, 10515600, 4351338], "inset": [91440, 91440, 91440, 91440], "body": []},
+        "bar": {"kind": "shape", "pos": "C", "geom": "rect", "name": "Accent bar", "frame": [0, 6735000, 12192000, 123000], "fill": {"type": "solid", "color": {"c": "accent1", "mod": 75000}}, "body": []},
+        "num": {"kind": "text", "pos": "D", "frame": [11100000, 6250000, 900000, 400000], "body": [{"name": "paragraph", "attrs": {"align": "right"}, "content": [{"element": "slideNumber"}]}]}
+      }
+    },
+    "l1": {
+      "type": "layout", "pos": "A", "parent": "m1", "name": "Title and content",
+      "elements": {
+        "lt": {"kind": "text", "pos": "A", "ph": ["title", 0], "body": []},
+        "lb": {"kind": "text", "pos": "B", "ph": ["body", 1], "body": []}
+      }
+    },
+    "l2": {
+      "type": "layout", "pos": "B", "parent": "m1", "name": "Dark section", "hideParent": true,
+      "colorMap": {"bg1": "dk2", "tx1": "lt1", "tx2": "lt2"},
+      "elements": {
+        "st": {"kind": "text", "pos": "A", "ph": ["title", 0], "frame": [838200, 2200000, 10515600, 1600000], "body": []}
+      }
+    },
+    "s1": {
+      "type": "slide", "pos": "B", "parent": "l1", "name": "Summary",
+      "transition": {"type": "fade", "ms": 700},
+      "notes": [
+        {"name": "paragraph", "attrs": {}, "content": [{"text": "Open with the renewal numbers, then ask Dana about the pilot.", "marks": {}}]},
+        {"name": "paragraph", "attrs": {}, "content": [{"text": "Keep it under ten minutes.", "marks": {"bold": {}}}, {"element": "hardBreak"}, {"text": "Full report", "marks": {"link": {"href": "https://example.com/report"}}}]}
+      ],
+      "elements": {
+        "t": {"kind": "text", "pos": "A", "ph": ["title", 0], "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Third quarter review", "marks": {}}]}]},
+        "b": {"kind": "text", "pos": "B", "ph": ["body", 1], "fit": [92500, 10000], "body": [
+          {"name": "paragraph", "attrs": {}, "content": [{"text": "Renewals are ", "marks": {}}, {"text": "up 8%", "marks": {"bold": {}, "color": {"value": {"c": "accent3", "shade": 75000}}}}, {"text": " on the second quarter", "marks": {}}]},
+          {"name": "paragraph", "attrs": {"level": 1}, "content": [{"text": "Mostly from ", "marks": {}}, {"text": "annual plans", "marks": {"italic": {}, "underline": {}}}]},
+          {"name": "paragraph", "attrs": {"list": "number", "numbering": "a)", "start": 3}, "content": [{"text": "Read the ", "marks": {}}, {"text": "pricing notes", "marks": {"link": {"href": " https://example.com/pricing notes?q=a&b=<1> "}}}]},
+          {"name": "paragraph", "attrs": {"list": "number", "numbering": "a)", "start": 3}, "content": [{"text": "See the ", "marks": {}}, {"text": "plan on slide 3", "marks": {"link": {"page": "s3"}}}, {"text": " (", "marks": {}}, {"text": "not the old one", "marks": {"strike": {}, "link": {"page": "old"}}}, {"text": ")", "marks": {}}]},
+          {"name": "paragraph", "attrs": {"list": "none", "align": "center", "lineSpacing": 90000, "spaceAfter": 1200, "indent": 0, "hanging": 0}, "content": [{"text": "Prepared for the Monday meeting", "marks": {"size": {"value": 1400}, "font": {"value": "Courier New"}, "bold": {"off": true}}}, {"element": "hardBreak"}, {"text": "Slide ", "marks": {}}, {"element": "slideNumber"}]}
+        ]}
+      }
+    },
+    "s2": {
+      "type": "slide", "pos": "C", "parent": "l1", "name": "Shapes and pictures",
+      "transition": {"type": "push", "ms": 400},
+      "notes": [{"name": "paragraph", "attrs": {}, "content": []}],
+      "elements": {
+        "t": {"kind": "text", "pos": "A", "ph": ["title", 0], "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Where the work stands", "marks": {}}]}]},
+        "g1": {"kind": "shape", "pos": "B", "group": "g", "geom": "roundRect", "adjust": [30000], "frame": [838200, 1900000, 2400000, 1100000], "fill": {"type": "gradient", "angle": 5400000, "stops": [[0, {"c": "accent1", "tint": 60000}], [100000, {"c": "accent1"}]]}, "stroke": {"type": "solid", "color": {"c": "#111827", "alpha": 50000}, "width": 25400, "dash": "longDash"}, "vAlign": "middle", "body": [{"name": "paragraph", "attrs": {"align": "center"}, "content": [{"text": "Design", "marks": {"color": {"value": {"c": "lt1"}}}}]}]},
+        "g2": {"kind": "shape", "pos": "C", "group": "g", "geom": "hexagon", "adjust": [25000, 115470], "rot": 900000, "flip": "h", "frame": [3600000, 1900000, 1600000, 1100000], "fill": {"type": "solid", "color": {"c": "accent2", "mod": 60000, "off": 40000}}, "stroke": {"type": "none"}, "body": []},
+        "ln": {"kind": "line", "pos": "D", "frame": [3238200, 2450000, 361800, 0], "stroke": {"type": "solid", "color": {"c": "tx1"}, "width": 19050}, "ends": ["oval", "triangle"]},
+        "bent": {"kind": "line", "pos": "E", "geom": "bentConnector3", "adjust": [40000], "frame": [5200000, 2450000, 900000, 700000], "stroke": {"type": "solid", "color": {"c": "accent4"}, "width": 19050, "dash": "dot"}, "ends": ["none", "arrow"]},
+        "crop": {"kind": "image", "pos": "F", "image": "wide", "alt": "Weekly sign-ups, cropped to the last month", "crop": [25000, 0, 10000, 0], "alpha": 80000, "frame": [6400000, 1900000, 2600000, 1900000]},
+        "round": {"kind": "image", "pos": "G", "image": "square", "geom": "ellipse", "link": {"href": "https://example.com/team"}, "name": "Team badge", "frame": [9400000, 1900000, 1700000, 1700000]},
+        "cover": {"kind": "shape", "pos": "H", "group": "apart", "geom": "rect", "frame": [838200, 3500000, 3000000, 1500000], "fill": {"type": "image", "image": "tall", "mode": "cover"}, "body": []},
+        "tile": {"kind": "shape", "pos": "I", "geom": "wedgeRectCallout", "adjust": [-20833, 62500], "frame": [4200000, 3500000, 3000000, 1500000], "fill": {"type": "image", "image": "square", "mode": "tile", "alpha": 40000}, "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Tiled", "marks": {}}]}]},
+        "odd": {"kind": "shape", "pos": "J", "group": "apart", "geom": "shapeFromTheFuture", "adjust": [1], "frame": [7600000, 3500000, 1400000, 900000], "fill": {"type": "solid", "color": {"c": "lt2", "shade": 90000}}, "body": []},
+        "missing": {"kind": "image", "pos": "K", "image": "gone", "frame": [9400000, 3900000, 1700000, 1200000]},
+        "missingFill": {"kind": "shape", "pos": "L", "geom": "rect", "frame": [9400000, 5300000, 1700000, 800000], "fill": {"type": "image", "image": "gone"}, "stroke": {"type": "solid", "color": {"c": "accent5"}, "width": 12700}, "body": []}
+      }
+    },
+    "s3": {
+      "type": "slide", "pos": "D", "parent": "l1", "name": "Plan",
+      "transition": {"type": "wipe", "ms": 2000},
+      "notes": [{"name": "paragraph", "attrs": {}, "content": []}],
+      "elements": {
+        "t": {"kind": "text", "pos": "A", "ph": ["title", 0], "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Plan for the fourth quarter", "marks": {}}]}]},
+        "tb": {
+          "kind": "table", "pos": "B", "name": "Plan table", "headerRow": true, "frame": [838200, 2000000, 9000000, 1800000],
+          "cols": {"c1": {"pos": "A", "size": 3000000}, "c2": {"pos": "B", "size": 3000000}, "c3": {"pos": "C", "size": 3000000}},
+          "rows": {"r1": {"pos": "A", "size": 600000}, "r2": {"pos": "B", "size": 600000}, "r3": {"pos": "C", "size": 600000}},
+          "cells": {
+            "r1:c1:a": {"fill": {"type": "solid", "color": {"c": "accent1"}}, "vAlign": "middle", "borderBottom": {"type": "solid", "color": {"c": "tx1"}, "width": 38100}, "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Work", "marks": {"bold": {}, "color": {"value": {"c": "lt1"}}}}]}]},
+            "r1:c2:a": {"fill": {"type": "solid", "color": {"c": "accent1"}}, "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Owner", "marks": {"bold": {}, "color": {"value": {"c": "lt1"}}}}]}]},
+            "r1:c3:a": {"fill": {"type": "solid", "color": {"c": "accent1"}}, "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Due", "marks": {"bold": {}, "color": {"value": {"c": "lt1"}}}}]}]},
+            "r2:c1:a": {"spanTo": ["r3", "c2"], "inset": [182880, 91440, 182880, 91440], "fill": {"type": "solid", "color": {"c": "lt2"}}, "borderTop": {"type": "none"}, "borderLeft": {"type": "solid", "color": {"c": "accent2"}, "width": 12700}, "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Billing move, owned by the platform group", "marks": {}}]}]},
+            "r2:c2:a": {"body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "kept under the merge", "marks": {}}]}]},
+            "r2:c3:a": {"borderRight": {"type": "solid", "color": {"c": "accent2"}, "width": 12700, "dash": "dashDot"}, "body": [{"name": "paragraph", "attrs": {}, "content": [{"text": "14 October", "marks": {}}]}]},
+            "r3:c3:a": {"fill": {"type": "image", "image": "square", "mode": "cover"}, "body": []}
+          }
+        },
+        "back": {"kind": "shape", "pos": "C", "geom": "leftArrow", "link": {"page": "s1"}, "frame": [838200, 4600000, 1200000, 600000], "fill": {"type": "solid", "color": {"c": "accent6"}}, "body": []},
+        "dead": {"kind": "shape", "pos": "D", "geom": "rect", "link": {"page": "old"}, "frame": [2300000, 4600000, 1200000, 600000], "fill": {"type": "none"}, "stroke": {"type": "solid", "color": {"c": "tx1"}, "width": 12700}, "body": []}
+      }
+    },
+    "s4": {
+      "type": "slide", "pos": "E", "parent": "l2", "name": "Thanks", "hidden": true, "hideParent": true,
+      "colorMap": {"accent1": "accent4"},
+      "bg": {"type": "image", "image": "wide", "mode": "cover", "alpha": 30000},
+      "notes": [{"name": "paragraph", "attrs": {}, "content": [{"text": "Backup slide ", "marks": {}}, {"element": "slideNumber"}]}],
+      "elements": {
+        "t": {"kind": "text", "pos": "A", "ph": ["title", 0], "body": [{"name": "paragraph", "attrs": {"align": "center"}, "content": [{"text": "Thank you", "marks": {}}]}]}
+      }
+    },
+    "old": {"type": "slide", "pos": "F", "parent": "l1", "deleted": true, "notes": [], "elements": {}}
+  }
+}
