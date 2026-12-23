@@ -278,32 +278,62 @@ fn attributes(properties: Option<&Xml>) -> Keys {
     keys
 }
 
-/// The level styles of a `lstStyle`, or of one of the text styles of a master. `color` is what
-/// the style of the shape gives a level that names none.
-pub(crate) fn levels(style: Option<&Xml>, color: Option<Any>) -> Option<Any> {
-    let mut levels: Vec<Keys> = (1..=MAX_LEVEL_STYLES)
-        .map(|level| {
-            let node = style.and_then(|style| style.child(&format!("lvl{level}pPr")));
-            let mut keys = node.map(shared).unwrap_or_default();
-            keys.extend(
-                node.and_then(|n| n.child("defRPr"))
-                    .map(text_style)
-                    .unwrap_or_default(),
-            );
-            keys
-        })
-        .collect();
-    if let Some(color) = color {
-        for keys in &mut levels {
-            if !keys.iter().any(|(key, _)| *key == "color") {
-                keys.push(("color", color.clone()));
-            }
+/// What each level of a `lstStyle`, or of another list of styles, sets.
+pub(crate) fn level_keys(style: Option<&Xml>) -> Vec<Keys> {
+    let level = |at| style.and_then(|style| style.child(&format!("lvl{at}pPr")));
+    let keys = |node: &Xml| {
+        let mut keys = shared(node);
+        keys.extend(node.child("defRPr").map(text_style).unwrap_or_default());
+        keys
+    };
+    (1..=MAX_LEVEL_STYLES)
+        .map(|at| level(at).map(keys).unwrap_or_default())
+        .collect()
+}
+
+/// Gives `keys` what of `more` it does not set.
+fn complete(keys: &mut Keys, more: &[(&'static str, Any)]) {
+    for (key, value) in more {
+        if !keys.iter().any(|(set, _)| set == key) {
+            keys.push((key, value.clone()));
         }
     }
+}
+
+/// `over` on top of `under`, level by level and key by key, and beside it what of `under` this
+/// puts out of sight.
+pub(crate) fn merged(over: &[Keys], under: Vec<Keys>) -> (Vec<Keys>, Vec<Keys>) {
+    let both = over.iter().zip(under).map(|(over, under)| {
+        let lost = |(key, value): &&(&str, Any)| over.iter().any(|(k, v)| k == key && v != value);
+        let lost: Keys = under.iter().filter(lost).cloned().collect();
+        let mut keys = over.clone();
+        complete(&mut keys, &under);
+        (keys, lost)
+    });
+    both.unzip()
+}
+
+/// A list of level styles as it is stored, or nothing when no level sets anything.
+pub(crate) fn packed(mut levels: Vec<Keys>) -> Option<Any> {
     let set = levels.iter().rposition(|keys| !keys.is_empty())?;
     // A missing level takes the last one before it, so one empty level ends what is set.
     levels.truncate(set + 2);
     Some(list(levels.into_iter().map(map).collect()))
+}
+
+/// The level styles of a list. `color` is what the style of the shape gives a level that names
+/// none, and `under` what else a level takes where it says nothing.
+pub(crate) fn levels(style: Option<&Xml>, color: Option<Any>, under: &[Keys]) -> Option<Any> {
+    let mut levels = level_keys(style);
+    for (keys, more) in levels.iter_mut().zip(under) {
+        complete(keys, more);
+    }
+    if let Some(color) = color {
+        for keys in &mut levels {
+            complete(keys, &[("color", color.clone())]);
+        }
+    }
+    packed(levels)
 }
 
 /// The `inset` of a box or a cell, when one of its four sides is set: left, top, right, bottom.

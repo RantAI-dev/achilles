@@ -81,6 +81,8 @@ struct Reader<'p> {
 struct Part<'p> {
     rels: Rels,
     theme: &'p Theme,
+    /// For a master: what of its `otherStyle` the presentation's defaults put out of sight.
+    lost: Vec<deck::Keys>,
 }
 
 impl Reader<'_> {
